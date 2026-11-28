@@ -2482,10 +2482,10 @@ fn record_shape_for(
     members: arena::RootRows<'_, DataMember>,
 ) -> Checked<()> {
     let unserved = |what| Err(refuse_at(id, Unserved::Type(what)));
-    if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque && !members.is_empty() {
-        return unserved("opaque data with declared members");
-    }
     if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
+        if !members.is_empty() {
+            return unserved("opaque data with declared members");
+        }
         if !data.requires_facts.is_empty() {
             return unserved("opaque data without its checked value predicates");
         }
