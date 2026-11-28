@@ -564,10 +564,9 @@ evidence shows that one ordinary model, the integers, satisfies every law at
 every tested value. It is not a derivation: each row stays provisional until
 the core checks a proof of it.
 
-What the kernel does *not* discharge: faithfulness of the encoding to a
-*source* declaration — positivity, nominal identity and statement fidelity
-are elaboration-side obligations owned by `PROOF-CONTRACT-MIGRATION`. The
-kernel's guarantee ends at the checked declaration graph.
+The source compiler must check positivity and preserve nominal identity and the
+stated proposition when it translates a declaration. The kernel checks the
+declaration graph it receives.
 
 ## Reference rule correspondence
 

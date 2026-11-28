@@ -1,7 +1,5 @@
 # Local content reunion
 
-Current owning task: **PROOF-KERNEL-CORE**.
-
 One owned root may be partitioned and reconstructed from its complete live
 descendant claims; equal geometry alone supplies no ownership.
 

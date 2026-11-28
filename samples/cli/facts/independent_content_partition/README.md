@@ -1,7 +1,5 @@
 # Independent content partition
 
-Current owning task: **PROOF-KERNEL-CORE**.
-
 Fact: Two independent routed interval claims on one owned region remain independently conserved by one checked split.
 
 Historical parent context: `BUMP-ALLOCATOR-CANARY` and `BUILD-OWNED-TARGET-SELECTION`.

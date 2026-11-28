@@ -1,7 +1,6 @@
 # Resident backing survives transport
 
-Current identity migration: **PROOF-KERNEL-CORE**. The existing backing and
-allocator acceptance remains owned by **BUMP-ALLOCATOR-CANARY** in `TASKS.md`.
+**BUMP-ALLOCATOR-CANARY** in `TASKS.md` tracks the backing and allocator work.
 
 Fact: **A granted vacant extent retains actual backing through transport,
 initialization, permitted writes, and extraction.**

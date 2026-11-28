@@ -8,7 +8,6 @@ safe for every `Small` argument.
 
 Each invalid program supplies 6 at the same assignment, directly or through
 the constant in `const_name`. Its cast fails the predicate `within(5, self)`.
-These examples exercise **PROOF-CONTRACT-MIGRATION**.
 
 | Place | Positive | Reject twin |
 | --- | --- | --- |

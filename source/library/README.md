@@ -39,9 +39,8 @@ The standard distribution ships the ordinary packages in this directory.
 Build source selects them by declared package name. See
 [selecting a bundled package](../../wiki/spec/packages/toolchain.md#selecting-a-bundled-package).
 
-The specified import for the numeric laws is
-`use {omega}/language/core/foundation.omg as proof;`. The resolver and
-library migration is tracked under `PROOF-KERNEL-CORE` in [TASKS.md](../../TASKS.md).
+Import the mathematical foundation with
+`use {omega}/language/core/foundation.omg as proof;`.
 [Mathematical declarations](../../wiki/spec/proofs/mathematical_bindings.md#importing-the-mathematical-foundation)
 
 The specification gives core one `Real` type. A regular rational sequence may

@@ -1,7 +1,5 @@
 # Generic content conservation
 
-Current owning task: **PROOF-KERNEL-CORE**.
-
 Fact: a generic transfer conserves the complete counted content of its owned input.
 Every place sends a linear region containing 29 through the explicitly selected
 `ConservingTransfer` implementation of `Transfer<Payload>`, observes 29 and
