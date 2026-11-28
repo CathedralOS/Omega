@@ -98,76 +98,51 @@ impl Program<'_> {
             .typed
             .statement_table
             .transition_patterns(transition.patterns);
-        let condition = match (transition.guard, patterns) {
-            (TransitionGuardNode::Always, []) => None,
-            (TransitionGuardNode::When(guard), []) => Some(self.expression(
-                id,
-                slots,
-                guard,
-                Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
-            )?),
-            // A pattern that decomposes a record cannot fail, so its arm is
-            // unconditional. Stage 01 has replaced each binding by a read of
-            // its field from the local that holds the subject.
-            (TransitionGuardNode::Always, [pattern])
-                if pattern.is_structural && !self.names_case(pattern) =>
-            {
+        let boolean = Some(ValueType::plain(ScalarType::Boolean));
+        let condition = match patterns {
+            [] => match transition.guard {
+                TransitionGuardNode::Always => None,
+                TransitionGuardNode::When(guard) => {
+                    Some(self.expression(id, slots, guard, boolean)?)
+                }
+            },
+            [pattern] if pattern.is_structural && !self.names_case(pattern) => {
                 let subject = self.expression(id, slots, pattern.subject, None)?;
                 let record = match self.opened(id, subject.result, Access::Read)? {
                     Some(record) if self.data_type(id, record.record())?.cases().is_empty() => {
                         record
                     }
-                    _ => {
-                        return Err(refuse_at(id, Unserved::Transition("destructuring pattern")));
-                    }
+                    _ => return Err(refuse_at(id, Unserved::Transition("destructuring pattern"))),
                 };
                 self.record_arm(
                     id,
+                    slots,
                     record,
                     &pattern.pattern,
                     SourceOrigin::of(transition.source_span),
-                )?;
-                None
+                )?
             }
-            (TransitionGuardNode::Always, [pattern]) => {
+            [pattern] => {
                 let condition = self.value_pattern(id, pattern)?;
-                Some(self.expression(
-                    id,
-                    slots,
-                    condition,
-                    Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
-                )?)
+                Some(self.expression(id, slots, condition, boolean)?)
             }
-            // Stage 03 keeps the arm's value test twice: as the
-            // transition guard and, as a separate copy, as the
-            // pattern's condition. The guard is evaluated once;
-            // the copy must read to the same computation.
-            (TransitionGuardNode::When(guard), [pattern]) => {
-                let condition = self.value_pattern(id, pattern)?;
-                let read_guard = self.expression(
-                    id,
-                    slots,
-                    guard,
-                    Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
-                )?;
-                let read_condition = self.expression(
-                    id,
-                    slots,
-                    condition,
-                    Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
-                )?;
-                if !same_computation(&read_guard, &read_condition) {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Transition("guard and pattern condition differ"),
-                    ));
-                }
-                Some(read_guard)
-            }
-            (_, [_, _, ..]) => {
-                return Err(refuse_at(id, Unserved::Transition("tuple pattern")));
-            }
+            [_, _, ..] => return Err(refuse_at(id, Unserved::Transition("tuple pattern"))),
         };
+        // A transition can also carry the resolved pattern predicate as its
+        // guard. Both descriptions must agree before one evaluation serves them.
+        if let (TransitionGuardNode::When(guard), [_]) = (transition.guard, patterns) {
+            let guard = self.expression(id, slots, guard, boolean)?;
+            let agrees = match &condition {
+                Some(condition) => same_computation(&guard, condition),
+                None => matches!(guard.kind, ExpressionKind::Boolean(true)),
+            };
+            if !agrees {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Transition("guard and pattern condition differ"),
+                ));
+            }
+        }
         if condition.as_ref().is_some_and(|guard| {
             guard.result != Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE))
         }) {
@@ -343,7 +318,7 @@ impl Program<'_> {
                             .as_deref()
                             .is_some_and(|condition| same_computation(&guard, condition))
                     {
-                        return Err(unserved("case arm with a guard"));
+                        return Err(unserved("case arm guard and pattern condition differ"));
                     }
                     // Generated visitation candidates name callbacks for precisely
                     // the cases that can occur. Use the same record and contracts

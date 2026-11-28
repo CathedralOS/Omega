@@ -122,14 +122,14 @@ pub(crate) fn defined_record<'program>(
 /// The field at `position` of the record `receiver` holds, for the read a
 /// positional pattern generates. `at` is where the pattern wrote that place.
 pub(crate) fn positional_field<'program>(
-    program: &'program resolved::SymbolResolvedTrees,
     expressions: &ExpressionTable,
     receiver: ExpressionHandle,
     position: u32,
     at: SourceSpan,
+    record: Result<Record<'program>, NoRecord<'program>>,
 ) -> Result<&'program DataField, Diagnostic> {
-    let record = subject_record(program, expressions, receiver)
-        .map_err(|reason| no_positional_decomposition(expressions, receiver, reason, at))?;
+    let record =
+        record.map_err(|reason| no_positional_decomposition(expressions, receiver, reason, at))?;
     record
         .fields
         .get(position as usize)
@@ -157,18 +157,16 @@ pub(crate) struct FieldRows<'program> {
 /// record identity. An explicit `let` head can supply its declared record;
 /// lowering still checks that the actual subject holds that record.
 pub(crate) fn field_rows<'program>(
-    program: &'program resolved::SymbolResolvedTrees,
     expressions: &ExpressionTable,
     subject: ExpressionHandle,
     rows: &[TableMatchField],
-    head: Option<Record<'program>>,
+    record: Result<Record<'program>, NoRecord<'program>>,
 ) -> Result<Option<FieldRows<'program>>, Diagnostic> {
     let names_only = rows.iter().all(|row| row.selector == PatternSelector::Name);
     let whole = written_span(rows, expressions.source_span(subject));
     let positional = rows
         .iter()
         .any(|row| matches!(row.selector, PatternSelector::Position(_)));
-    let record = head.map_or_else(|| subject_record(program, expressions, subject), Ok);
     let record = match record {
         Ok(record) => record,
         Err(_) if names_only => return Ok(None),
@@ -288,15 +286,27 @@ fn written_span(rows: &[TableMatchField], otherwise: SourceSpan) -> SourceSpan {
     )
 }
 
-/// The subject as its author wrote it. A dispatch reads its subject through
-/// a local the compiler made, and that local keeps the authored expression.
+/// Use the authored spelling when available. An inferred temporary that
+/// holds a computed subject has no source name to show the reader.
 fn shown(expressions: &ExpressionTable, subject: ExpressionHandle) -> String {
     let authored = expressions.materialization_source(subject);
-    expressions.display_name(if authored.is_valid() {
+    let subject = if authored.is_valid() {
         authored
     } else {
         subject
-    })
+    };
+    if let resolved::expression::ExpressionNode::Name(path) = expressions.expression(subject)
+        && expressions
+            .name_path_members(path.members)
+            .iter()
+            .all(|name| {
+                let at = name.source_span().span;
+                at.start == at.end
+            })
+    {
+        return "the subject expression".to_owned();
+    }
+    format!("`{}`", expressions.display_name(subject))
 }
 
 fn counted(count: usize, noun: &str) -> String {
@@ -326,17 +336,17 @@ fn no_positional_decomposition(
     let subject = shown(expressions, subject);
     Diagnostic::error(match reason {
         NoRecord::Sum(sum) => format!(
-            "a positional pattern decomposes a record into its fields, and `{subject}` is the \
+            "a positional pattern decomposes a record into its fields, and {subject} is the \
              sum `{}`: match its cases instead",
             sum.name.as_str()
         ),
         NoRecord::NotData => format!(
-            "a positional pattern decomposes a record into its fields, and `{subject}` is not a \
+            "a positional pattern decomposes a record into its fields, and {subject} is not a \
              record"
         ),
         NoRecord::UnknownType => format!(
             "a positional pattern selects fields by their place in the subject's record, and \
-             the record of `{subject}` is not declared here: give `{subject}` a declared record \
+             the record of {subject} is not declared here: give {subject} a declared record \
              type"
         ),
     })
@@ -352,16 +362,16 @@ fn no_rest(
     let subject = shown(expressions, subject);
     Diagnostic::error(match reason {
         NoRecord::Sum(sum) => format!(
-            "`..` waives the remaining fields of a record, and `{subject}` is the sum `{}`: \
+            "`..` waives the remaining fields of a record, and {subject} is the sum `{}`: \
              match its cases instead",
             sum.name.as_str()
         ),
         NoRecord::NotData => {
-            format!("`..` waives the remaining fields of a record, and `{subject}` is not a record")
+            format!("`..` waives the remaining fields of a record, and {subject} is not a record")
         }
         NoRecord::UnknownType => format!(
-            "`..` waives the fields this pattern does not name, and the record of `{subject}` \
-             is not declared here: give `{subject}` a declared record type"
+            "`..` waives the fields this pattern does not name, and the record of {subject} \
+             is not declared here: give {subject} a declared record type"
         ),
     })
     .with_source_span(at)
@@ -382,14 +392,11 @@ pub(crate) fn check_head<'program>(
     use resolved::types::TypeReferenceNode;
     let (symbol, name, at) = match head {
         TypeReferenceNode::Named { symbol, name } => (*symbol, name.as_str(), name.source_span()),
-        TypeReferenceNode::Generic { base_name, .. } => {
-            return Err(Diagnostic::error(format!(
-                "a data pattern cannot name `{}` with type arguments yet: decompose the value \
-                 with the headless `{{ ... }}` pattern",
-                base_name.as_str()
-            ))
-            .with_source_span(base_name.source_span()));
-        }
+        TypeReferenceNode::Generic {
+            base_symbol,
+            base_name,
+            ..
+        } => (*base_symbol, base_name.as_str(), base_name.source_span()),
         _ => {
             return Err(Diagnostic::error(
                 "a data pattern names the record it decomposes, and this is not a record's name",
@@ -433,16 +440,16 @@ pub(crate) fn check_head<'program>(
     match subject_record(program, expressions, subject) {
         Ok(actual) if actual.definition.symbol == named.definition.symbol => Ok(named),
         Ok(actual) => refused(format!(
-            "this pattern names `{name}`, but `{shown}` is a `{}`",
+            "this pattern names `{name}`, but {shown} is a `{}`",
             actual.definition.name.as_str()
         )),
         Err(NoRecord::Sum(sum)) => refused(format!(
-            "this pattern names the record `{name}`, but `{shown}` is the sum `{}`: match its \
+            "this pattern names the record `{name}`, but {shown} is the sum `{}`: match its \
              cases instead",
             sum.name.as_str()
         )),
         Err(NoRecord::NotData) => refused(format!(
-            "this pattern names the record `{name}`, but `{shown}` is not a record"
+            "this pattern names the record `{name}`, but {shown} is not a record"
         )),
         Err(NoRecord::UnknownType) => Ok(named),
     }

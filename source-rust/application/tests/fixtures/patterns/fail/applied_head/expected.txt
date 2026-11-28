@@ -1,0 +1,2 @@
+the record pattern requires `Pair` with `T = u16`, but this value carries `u8`
+main.omg:4:39

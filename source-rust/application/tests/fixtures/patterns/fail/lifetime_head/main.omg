@@ -1,0 +1,13 @@
+data View<'s> { bytes: @'s [u8]; marker: bool; }
+machine inspect<'a, 'b>(first: @View<'a>, second: @View<'b>) -> bool {
+    let View<'b> { marker, .. } = first;
+    marker
+}
+machine main() crashes Trap {
+    let bytes: [u8; 1] = [9u8];
+    let first: View = View { bytes: @bytes[..], marker: true };
+    let second: View = View { bytes: @bytes[..], marker: false };
+    transition inspect(@first, @second) { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

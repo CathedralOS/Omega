@@ -884,11 +884,33 @@ impl Lowering<'_> {
             if let (Some(capture), Some(tested)) = (capture, tested) {
                 self.scalar_subjects.push((capture, tested));
             }
-            let result = self.scalar_match(tested, subject_type, arms, default, finish);
+            let result = self.ordered_match(
+                tested.map(|value| (value, subject_type)),
+                arms,
+                default,
+                finish,
+            );
             if capture.is_some() && tested.is_some() {
                 self.scalar_subjects.pop();
             }
             return result;
+        }
+        if arms
+            .iter()
+            .any(|(selector, _)| matches!(selector, Selector::Guard(_)))
+        {
+            let (_, selected) =
+                continuing!(self.select(subject, &[], Some(source), source, capture));
+            let (block, chosen) =
+                selected.ok_or_else(|| self.internal("record dispatch lost its subject"))?;
+            self.enter(block);
+            let temporary = chosen.temporary();
+            self.selected.push(chosen);
+            let read = self.ordered_match(None, arms, default, |lowering, value, _| {
+                finish(lowering, value, temporary)
+            });
+            self.selected.pop();
+            return read;
         }
         let cases = arms
             .iter()
@@ -1068,13 +1090,12 @@ impl Lowering<'_> {
         Ok(ended.map_or(Reached::Value(()), Reached::Ended))
     }
 
-    /// Scalar patterns retain their authored order and decisions. A pattern
+    /// Scalar values and Boolean conditions retain their authored order and decisions. A pattern
     /// that ends control preserves any earlier completed arms through the
     /// caller's ordinary value-arrival or invocation-completion owner.
-    fn scalar_match(
+    fn ordered_match(
         &mut self,
-        tested: Option<ValueId>,
-        subject_type: ScalarType,
+        tested: Option<(ValueId, ScalarType)>,
         arms: &[(Selector, Expression)],
         default: Option<&Expression>,
         mut finish: impl FnMut(&mut Self, &Expression, Option<PlaceId>) -> Checked<()>,
@@ -1086,7 +1107,7 @@ impl Lowering<'_> {
             let (condition, pattern) = match (selector, tested) {
                 // A condition arm is its own branch condition.
                 (Selector::Guard(guard), _) => (continuing!(self.scalar(guard)), guard),
-                (Selector::Value(pattern), Some(tested)) => {
+                (Selector::Value(pattern), Some((tested, subject_type))) => {
                     let expected = continuing!(self.scalar(pattern));
                     let Value::Scalar(condition) = self.strict(
                         Strict::Equal,

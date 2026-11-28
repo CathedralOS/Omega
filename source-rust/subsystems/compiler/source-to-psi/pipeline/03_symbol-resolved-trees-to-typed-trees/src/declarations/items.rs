@@ -1458,6 +1458,7 @@ pub(crate) mod machine {
                 source_owner: SymbolHandle::invalid(),
                 type_reference_exposure: None,
                 admits_contract_policy_operators: false,
+                local_types: Default::default(),
                 pending_blocks: Vec::new(),
                 block_captures: Vec::new(),
             };
@@ -2016,12 +2017,23 @@ pub(crate) mod state {
             ));
         }
         let statements = lowerer.source_trees.state_body(state);
-        let mut local_types = LocalTypes::new(
+        let locals = LocalTypes::new(
             &lowerer.typed_trees,
             typed_state,
             lowerer.source_trees,
             statements,
         )?;
+        let outer = std::mem::replace(&mut lowerer.local_types, locals);
+        let result = lower_body_statements(lowerer, typed_state, statements);
+        lowerer.local_types = outer;
+        result
+    }
+
+    fn lower_body_statements(
+        lowerer: &mut Lowerer,
+        typed_state: &mut typed::state::State,
+        statements: &[resolved::statement::StatementNode],
+    ) -> Result<(), Diagnostic> {
         let mut pending = Vec::new();
         for (index, statement) in statements.iter().enumerate() {
             let closes_run = matches!(statement,
@@ -2081,13 +2093,7 @@ pub(crate) mod state {
                     });
                 continue;
             }
-            pending.extend(lower_statement(
-                lowerer,
-                state,
-                &mut local_types,
-                statement,
-                closes_run,
-            )?);
+            pending.extend(lower_statement(lowerer, statement, closes_run)?);
         }
 
         // Every block value is typed by the statement that holds it.

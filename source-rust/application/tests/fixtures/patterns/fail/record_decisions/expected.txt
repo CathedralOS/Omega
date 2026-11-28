@@ -1,0 +1,2 @@
+cannot prove the last guard covers every remaining arrival in machine `pick` state `entry`
+main.omg:6:48
