@@ -2629,7 +2629,9 @@ pub(crate) mod record {
                             vec![StructuralPathSegment::Field(declaration.identity)],
                         ));
                         let child = ConstructorValue::resolve(self, argument)?;
-                        if matches!(declaration.field_type, StructuralFieldType::Structural(_)) {
+                        if matches!(declaration.field_type, StructuralFieldType::Structural(_))
+                            || declaration.field_type.byte_sequence_carrier().is_some()
+                        {
                             child.append_memberships(
                                 &[StructuralPathSegment::Field(declaration.identity)],
                                 &mut value.projected_qualifications,

@@ -3,6 +3,7 @@ mod program;
 #[path = "../support/mod.rs"]
 mod support;
 
+mod byte_field_memberships;
 mod constant_domain_qualifications;
 mod content_projection_domains;
 mod copied_invocation_contracts;
