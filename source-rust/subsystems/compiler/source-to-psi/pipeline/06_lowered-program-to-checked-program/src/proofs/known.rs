@@ -30,7 +30,7 @@ use semantic_vocabulary::{
     IntegerCarrier, IntegerMathTerm, Proposition, PropositionContext, ScalarApplicationId,
     ScalarTerm, ScalarType, ValueId,
 };
-use terminal_check_tables::values::ValueRow;
+use terminal_check_tables::values::{ValueOrigin, ValueRow};
 use terminal_psi::PrimitiveJudgment;
 
 /// Declaration terms have logical inputs even when they have no executable
@@ -40,6 +40,10 @@ pub(crate) trait ProofValues {
     fn identity(&self, position: usize) -> Option<ValueId>;
     fn scalar_type(&self, value: ValueId) -> Option<ScalarType>;
 
+    fn is_scalar_input(&self, _: ValueId) -> bool {
+        false
+    }
+
     // Declaration-only values have no storage origin.
     fn is_storage_content(&self, _: ValueId) -> bool {
         false
@@ -47,6 +51,12 @@ pub(crate) trait ProofValues {
 }
 
 impl ProofValues for terminal_check_tables::MachineValues {
+    fn is_scalar_input(&self, value: ValueId) -> bool {
+        self.get(value).is_some_and(|row| {
+            row.rigid.is_none() && matches!(row.origin, ValueOrigin::MachineParameter { .. })
+        })
+    }
+
     fn count(&self) -> usize {
         self.len()
     }
@@ -66,6 +76,12 @@ impl ProofValues for terminal_check_tables::MachineValues {
 }
 
 impl ProofValues for IdTable<ValueId, ValueRow> {
+    fn is_scalar_input(&self, value: ValueId) -> bool {
+        self.get(value).is_some_and(|row| {
+            row.rigid.is_none() && matches!(row.origin, ValueOrigin::MachineParameter { .. })
+        })
+    }
+
     fn count(&self) -> usize {
         self.len()
     }
