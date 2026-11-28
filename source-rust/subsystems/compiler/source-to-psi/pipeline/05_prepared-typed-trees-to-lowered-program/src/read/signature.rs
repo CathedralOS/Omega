@@ -251,17 +251,6 @@ impl Program<'_> {
                 ));
             }
         }
-        // A quotient is declared with the laws of its relation, before any
-        // machine that states something of it.
-        for quotient in &self.quotients {
-            if let Err(refusal) = converter.data(diagnostic, quotient.record) {
-                refused.push(self.read_failure_at(
-                    refusal,
-                    quotient.declaration,
-                    "the mathematical declaration",
-                ));
-            }
-        }
         // A law whose requirement states associativity or commutativity of
         // an operation is read before the other machines, and then one whose
         // requirement states distributivity of one operation over another. A
@@ -354,6 +343,17 @@ impl Program<'_> {
                     .copied()
                     .unwrap_or_else(SymbolHandle::invalid);
                 refused.push(self.read_failure_at(refusal, symbol, "the mathematical declaration"));
+            }
+        }
+        // An equivalence proof may use the carrier's arithmetic laws. Put
+        // those statements before the quotient and its consumers.
+        for quotient in &self.quotients {
+            if let Err(refusal) = converter.data(diagnostic, quotient.record) {
+                refused.push(self.read_failure_at(
+                    refusal,
+                    quotient.declaration,
+                    "the mathematical declaration",
+                ));
             }
         }
         for (id, symbol) in self.symbols.iter() {

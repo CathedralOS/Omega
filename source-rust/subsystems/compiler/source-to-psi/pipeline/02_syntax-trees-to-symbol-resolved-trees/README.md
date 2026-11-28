@@ -20,6 +20,12 @@ Start at [resolver.rs](src/resolver.rs). A spelling such as `kit::pick` becomes 
 | Where does a constant initializer go? | [Constants](src/constants/mod.rs) owns the initializer, dependencies and substitution across phases. |
 | A build generated another source file. How does it see existing declarations? | [Generated source](src/generated_source.rs) extends the retained base and joins the new selections to its existing identities. |
 
+When a product names an imported proof declaration, the resolver follows
+the parameter types and the definition to find the machine bodies typing
+will need. A stored condition can be the only reference to one of those
+bodies. For a quotient the resolver follows its relation and selected
+equivalence conformance. [Declaration dependencies](src/constants/initializer_dependencies.rs)
+
 ## Porting the pass to Omega
 
 The Omega-written stage starts at [resolver.omg](../../../../../source/subsystems/compiler/source_to_psi/pipeline/syntax_trees_to_symbol_resolved_trees/resolver.omg). Follow the operation on each side. For example, in Rust a qualified use leads from [names/paths.rs](src/names/paths.rs) into the [name lookup](src/names/lookup.rs) for a visible declaration. In Omega, [imports.omg](../../../../../source/subsystems/compiler/source_to_psi/pipeline/syntax_trees_to_symbol_resolved_trees/imports.omg) determines which source units are visible, and [names.omg](../../../../../source/subsystems/compiler/source_to_psi/pipeline/syntax_trees_to_symbol_resolved_trees/names.omg) binds uses. The corresponding starting points for a contract or measure are [names/contracts.rs](src/names/contracts.rs) and [names/measures.rs](src/names/measures.rs), alongside Omega's [contracts.omg](../../../../../source/subsystems/compiler/source_to_psi/pipeline/syntax_trees_to_symbol_resolved_trees/contracts.omg) and [measures.omg](../../../../../source/subsystems/compiler/source_to_psi/pipeline/syntax_trees_to_symbol_resolved_trees/measures.omg).
