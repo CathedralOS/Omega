@@ -666,7 +666,12 @@ pub fn judge_rejection(
 ) -> Result<(), String> {
     expectations_usable(project)?;
     if exit != Some(1) {
-        return Err(format!("expected rejection exit 1, got {exit:?}"));
+        let mut reason = format!("expected rejection exit 1, got {exit:?}");
+        if !diagnostics.trim().is_empty() {
+            reason.push('\n');
+            reason.push_str(diagnostics.trim());
+        }
+        return Err(reason);
     }
     // A refusal the checker gives without judging the program ("not
     // supported yet ... with no claim that it is wrong", or no product
@@ -704,6 +709,23 @@ pub fn judge_rejection(
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GateMode {
+    Full,
+    CheckOnly,
+    SourceOnly,
+}
+
+impl GateMode {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Full => "full gate",
+            Self::CheckOnly => "check-only",
+            Self::SourceOnly => "source-only",
+        }
+    }
+}
+
 pub fn verify_sample(
     cli: &Path,
     project: &SampleProject,
@@ -718,7 +740,7 @@ pub fn verify_sample(
         project,
         target,
         evidence,
-        false,
+        GateMode::Full,
     )
 }
 
@@ -727,7 +749,7 @@ fn verify_sample_in_mode(
     project: &SampleProject,
     target: &str,
     evidence: &Path,
-    check_only: bool,
+    mode: GateMode,
 ) -> Result<String, String> {
     let Some(entry) = &project.entry else {
         return Err("missing unambiguous entry".to_owned());
@@ -761,7 +783,7 @@ fn verify_sample_in_mode(
         return Ok("not-host-runnable".to_owned());
     }
 
-    if project.package_workflow == PackageWorkflow::Locked {
+    if mode != GateMode::SourceOnly && project.package_workflow == PackageWorkflow::Locked {
         settle_review(
             cli,
             &project.directory,
@@ -771,7 +793,7 @@ fn verify_sample_in_mode(
         )?;
         // Review already checked the candidate for the requested target. A separate
         // whole-Product check may require policies for every target in the Build.
-        if check_only {
+        if mode == GateMode::CheckOnly {
             return Ok("reviewed".to_owned());
         }
     }
@@ -781,7 +803,9 @@ fn verify_sample_in_mode(
     let build = project.directory.join("build.omg");
     let product_entry = if build.is_file() { &build } else { entry };
 
-    if !check_only && let Some(fragments) = &project.native_rejection {
+    if mode == GateMode::Full
+        && let Some(fragments) = &project.native_rejection
+    {
         return verify_native_rejection(
             cli,
             entry,
@@ -794,7 +818,7 @@ fn verify_sample_in_mode(
     }
 
     let source_only_role = matches!(project.role.as_str(), "check-only" | "library");
-    if check_only || source_only_role {
+    if mode != GateMode::Full || source_only_role {
         let check_entry = if source_only_role || project.native_rejection.is_some() {
             entry
         } else {
@@ -870,21 +894,15 @@ fn verify_sample_in_mode(
 /// message, the failure reason for a `fail`.
 fn write_results(
     out: &Path,
-    repo: &Path,
+    source: &serde_json::Value,
     target: &str,
     projects: &[SampleProject],
     results: &[Result<String, String>],
-    check_only: bool,
+    mode: GateMode,
 ) -> Result<(), String> {
-    let commit = Command::new("git")
-        .args(["rev-parse", "--short=10", "HEAD"])
-        .current_dir(repo)
-        .stdin(Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        .ok_or("cannot read the commit being checked")?;
+    let commit = source["revision"]
+        .as_str()
+        .ok_or("compiler source revision missing")?;
     let rows: Vec<serde_json::Value> = projects
         .iter()
         .zip(results)
@@ -906,9 +924,11 @@ fn write_results(
         .collect();
     let text = serde_json::to_string(&serde_json::json!({
         "commit": commit,
+        "dirty_inputs_sha256": source["dirty_inputs_sha256"],
         "target": target,
         "samples": rows,
-        "check_only": check_only,
+        "check_only": mode != GateMode::Full,
+        "mode": mode.name(),
     }))
     .map_err(|error| error.to_string())?;
     if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
@@ -952,7 +972,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
         .map_or(available, |limit| available.min(limit.get()));
     let mut jobs = available;
-    let mut check_only = false;
+    let mut mode = GateMode::Full;
     let mut out: Option<PathBuf> = None;
     let mut cli_override: Option<PathBuf> = None;
     let mut target = host_target().to_owned();
@@ -962,11 +982,22 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         match args[i].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "usage: cargo xtask sample-gate [--filter <fragments>] [--facts] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
+                    "usage: cargo xtask sample-gate [--filter <fragments>] [--facts] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only | --source-only] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
                 );
                 return Ok(());
             }
-            "--check-only" => check_only = true,
+            "--check-only" | "--source-only" => {
+                let selected = if args[i] == "--check-only" {
+                    GateMode::CheckOnly
+                } else {
+                    GateMode::SourceOnly
+                };
+                if mode != GateMode::Full && mode != selected {
+                    eprintln!("sample-gate: select one check mode");
+                    return Err(2);
+                }
+                mode = selected;
+            }
             "--facts" => facts_only = true,
             "--programs-only" => programs_only = true,
             "--jobs" => {
@@ -1095,7 +1126,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                         proj,
                         &target,
                         &evidence.join(&proj.rel_path),
-                        check_only,
+                        mode,
                     );
                     match &outcome {
                         Ok(state) => println!("{state}\t{}", proj.rel_path),
@@ -1118,8 +1149,20 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         })
         .collect();
     let failed = results.iter().filter(|result| result.is_err()).count();
+    producer
+        .verify()
+        .and_then(|()| {
+            if producer::source_identity(&repo)? != producer.source {
+                return Err("sample or compiler sources changed during verification".to_owned());
+            }
+            Ok(())
+        })
+        .map_err(|e| {
+            eprintln!("sample-gate: {e}");
+            4u8
+        })?;
     if let Some(out) = &out {
-        write_results(out, &repo, &target, &projects, &results, check_only).map_err(|e| {
+        write_results(out, &producer.source, &target, &projects, &results, mode).map_err(|e| {
             eprintln!("sample-gate: {e}");
             4u8
         })?;
@@ -1130,10 +1173,6 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         );
     }
 
-    producer.verify().map_err(|e| {
-        eprintln!("sample-gate: {e}");
-        4u8
-    })?;
     if failed > 0 {
         eprintln!(
             "sample-gate: {failed} of {} sample(s) failed",
@@ -1144,11 +1183,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         println!(
             "sample-gate: {} sample(s) completed on {target} ({})",
             projects.len(),
-            if check_only {
-                "check-only"
-            } else {
-                "full gate"
-            }
+            mode.name()
         );
         Ok(())
     }
@@ -1306,6 +1341,14 @@ mod tests {
             "error: no product route yet: Build behavior exclusion admission may overflow `u64`\n";
         assert!(judge_rejection(&sample, Some(1), unrouted).is_err());
         assert!(judge_rejection(&sample, Some(101), verdict).is_err());
+        let incomplete = "  error: not supported yet: the checker cannot judge this form";
+        assert_eq!(
+            judge_rejection(&sample, Some(2), incomplete).unwrap_err(),
+            format!(
+                "expected rejection exit 1, got Some(2)\n{}",
+                incomplete.trim()
+            )
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1321,7 +1364,10 @@ mod tests {
             fs::write(directory.join("main.omg"), "machine main() {}\n").unwrap();
             fs::write(directory.join("build.omg"), "").unwrap();
         }
-        assert_eq!(project_at(&fixture, &root).unwrap().role, "intended-invalid");
+        assert_eq!(
+            project_at(&fixture, &root).unwrap().role,
+            "intended-invalid"
+        );
         assert_eq!(project_at(&owner, &root).unwrap().role, "check-only");
         fs::write(owner.join("expected.txt"), "cannot prove\n").unwrap();
         assert_eq!(project_at(&owner, &root).unwrap().role, "intended-invalid");
@@ -1834,12 +1880,23 @@ mod result_file_tests {
             Ok("no-oracle".to_owned()),
         ];
         let out = directory.join("results.json");
-        write_results(&out, &repo, "windows_x86_64", &projects, &results, false).unwrap();
+        let source = serde_json::json!({"revision": "initial-revision", "dirty_inputs_sha256": "fixture-digest"});
+        write_results(
+            &out,
+            &source,
+            "windows_x86_64",
+            &projects,
+            &results,
+            GateMode::Full,
+        )
+        .unwrap();
         let written: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
         let rows = written["samples"].as_array().unwrap();
         let row = |index: usize, key: &str| rows[index][key].as_str().unwrap().to_owned();
         assert_eq!(written["target"], "windows_x86_64");
+        assert_eq!(written["commit"], "initial-revision");
+        assert_eq!(written["dirty_inputs_sha256"], "fixture-digest");
         assert_eq!(row(0, "result"), "pass");
         assert_eq!(row(0, "detail"), "(native exit 0, Psi exit 0)");
         assert_eq!(row(1, "result"), "fail");

@@ -605,6 +605,9 @@ fn snapshot_is_cached(repo: &Path, version: &str) -> Result<bool, u8> {
     // Worktrees share immutable objects. Locally written snapshots need no
     // network fetch or shared fetch lock before the compare-and-swap push.
     let cached = Command::new("git")
+        // In a partial clone cat-file would otherwise fetch the missing
+        // commit and its ancestors before the bounded depth-one fetch.
+        .env("GIT_NO_LAZY_FETCH", "1")
         .args(["cat-file", "-e", &format!("{version}^{{commit}}")])
         .current_dir(repo)
         .stdin(Stdio::null())
@@ -1377,6 +1380,14 @@ mod tests {
     #[test]
     fn an_uncached_snapshot_uses_the_head_observed_after_fetch_admission() {
         let fixture = RegistryFixture::new();
+        RegistryFixture::git(
+            &fixture.reader,
+            &["config", "remote.origin.promisor", "true"],
+        );
+        RegistryFixture::git(
+            &fixture.reader,
+            &["config", "remote.origin.partialclonefilter", "blob:none"],
+        );
         let observed = fixture.publish(
             &json!({"protocol": PROTOCOL,
             "claims": [{"ticket": "old"}], "notes": []})

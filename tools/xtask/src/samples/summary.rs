@@ -9,6 +9,7 @@ struct Report {
     target: String,
     #[serde(default)]
     check_only: bool,
+    mode: Option<String>,
     samples: Vec<Row>,
 }
 
@@ -67,11 +68,11 @@ pub(super) fn summarize(path: &Path) -> Result<(), String> {
         "{} {} {}: {failures} failed of {} samples",
         report.commit,
         report.target,
-        if report.check_only {
+        report.mode.as_deref().unwrap_or(if report.check_only {
             "check-only"
         } else {
             "full gate"
-        },
+        }),
         report.samples.len()
     );
     println!("count\tfirst diagnostic or gate failure\texample");
