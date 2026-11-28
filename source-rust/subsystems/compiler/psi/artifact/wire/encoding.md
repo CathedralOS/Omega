@@ -3526,3 +3526,33 @@ template commitment and 32-byte capture-application commitment. The separate
 closed-reach capture payload must be present exactly when this declaration
 receipt requires it, and all three coordinates must agree. Every emitted checked
 specialization retains a closed-reach application, even with no call markers.
+
+## Static observation profile
+
+The inspection codec writes the profile as a separate file bound to the saved
+module. Its header contains the literal bytes of
+`omega.terminal.observation-profile.v2`, a little-endian `u16` schema version
+(2), the module's `u16` vocabulary marker, and its 32-byte semantic fingerprint.
+Six consecutive groups each start with a `u32` row count. The tags below are
+one byte at the start of each row. Site coordinates are three `u64` IDs in
+machine, block, and operation or edge order.
+
+| Group in wire order | Tag | Payload after the tag |
+| --- | --- | --- |
+| Entry (one row) | 1 | Entry machine, scalar and structural input schemas, result schema |
+| Crash edge | 2 | Edge coordinates, cause (1 Trap, 2 Abort) |
+| Boundary crash | 4 | Operation coordinates, boundary ID and identity text, canonical crash-route bucket |
+| Trapping operation | 5 | Operation coordinates, cause, failure denotation |
+| Ordinary event | 3 | Operation coordinates, event kind (1 boundary call, 2 port write), boundary or service ID and identity text, argument schemas, result schema |
+| External termination | 6 | Edge coordinates, public requirement ID and identity text, completion kind (1 process exit), argument schemas |
+
+Public identity text uses the declaration wire's length-prefixed UTF-8 encoding.
+Argument schemas use one counted list in declaration parameter order. Each input
+has a one-byte kind tag (1 scalar, 2 structural) followed by its value schema.
+Each value schema starts with comparison tag 1. A scalar then carries its
+declaration type. A structural value carries its type ID, multiplicity, access,
+counted root qualification IDs and a zero projected-qualification count.
+Result tags are 1 for unit, 2 for a scalar schema and 3 for a structural schema.
+The receiver derives each row from the module and compares the complete
+encoding, including empty group counts and the end of input.
+[Failure denotations and comparison rules](../../../../../../wiki/spec/terminal-psi/observations.md)
