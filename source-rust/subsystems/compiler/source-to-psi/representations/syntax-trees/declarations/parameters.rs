@@ -48,6 +48,12 @@ pub enum TypeParameterKind {
 }
 
 impl TypeParameterKind {
+    /// A nested declaration captures ordinary static binders. A value index or
+    /// package witness belongs to its value until explicitly supplied.
+    pub fn is_inherited_by_nested_data(&self) -> bool {
+        !matches!(self, Self::SomeType | Self::Value { .. })
+    }
+
     pub fn is_const_or_value(&self) -> bool {
         matches!(self, Self::Const { .. } | Self::Value { .. })
     }

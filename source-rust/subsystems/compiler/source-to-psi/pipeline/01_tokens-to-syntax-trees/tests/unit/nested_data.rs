@@ -314,3 +314,41 @@ fn a_nested_case_in_a_requirement_keeps_its_owner_and_authored_span() {
     assert_eq!(heads, ["Outer::Operation", "Operation"]);
     assert_eq!(constructors, ["Outer::Operation::Value"]);
 }
+
+#[test]
+fn nested_types_receive_only_the_parameters_their_identity_owns() {
+    let parsed = crate::tests::parse_source(
+        "data Packet<some S> {
+            payload: Payload<S>;
+            data Payload<U> { value: U; }
+        }
+        data Frame<n: u64> {
+            n: u64;
+            data Marker { tag: bool; }
+        }",
+    );
+    let nested = data(&parsed, "Packet::Payload");
+    let parameters = parsed.items.type_parameters(nested.type_parameters);
+    assert_eq!(parameters.len(), 1);
+    assert_eq!(parameters[0].name.as_str(&parsed), "U");
+    let field = &parsed.items.data_members(data(&parsed, "Packet").members)[0];
+    let DataMember::Field(field) = field else {
+        panic!("the package has one field")
+    };
+    let TypeReferenceNode::Generic {
+        base_name,
+        arguments,
+        ..
+    } = parsed.type_references.type_reference(field.type_reference)
+    else {
+        panic!("the package supplies its witness at the field")
+    };
+    assert_eq!(base_name.as_str(&parsed), "Packet::Payload");
+    let [argument] = parsed.type_references.type_reference_handles(*arguments) else {
+        panic!("one supplied witness")
+    };
+    assert!(
+        matches!(parsed.type_references.type_reference(*argument), TypeReferenceNode::Named(name) if name.as_str(&parsed) == "S")
+    );
+    assert!(data(&parsed, "Frame::Marker").type_parameters.is_empty());
+}
