@@ -36,13 +36,20 @@ mod support;
 ///   holds a record. The twin decomposes the scalar field `outer.tag`.
 /// - `computed_subject`: a call changes its input while returning a record.
 ///   Both fields come from the same invocation. Its twin requests a third field.
-const FORMS: [&str; 6] = [
+/// - `applied_head`: a pattern names the same applied record as its subject.
+///   Its twin names the same record with a different field type.
+/// - `const_head`: the const argument distinguishes records with identical fields.
+/// - `lifetime_head`: the pattern must name the lifetime of its own subject.
+const FORMS: [&str; 9] = [
     "positional_binding",
     "positional_rest",
     "positional_arm",
     "headed_binding",
     "field_subject",
     "computed_subject",
+    "applied_head",
+    "const_head",
+    "lifetime_head",
 ];
 
 fn invoke(arguments: &[&str], tier: &str, form: &str) -> (bool, String) {

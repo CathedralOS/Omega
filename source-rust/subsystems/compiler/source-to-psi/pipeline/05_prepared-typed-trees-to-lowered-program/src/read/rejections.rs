@@ -65,6 +65,7 @@ pub(super) enum Destination {
     Result,
     /// The common scalar type chosen by a match's destination or earlier arm.
     MatchArm,
+    RecordPattern,
     Field,
     Local,
     /// The place an assignment stores into.
@@ -81,6 +82,7 @@ impl Destination {
             Self::Parameter => "the parameter it is passed for",
             Self::AtomicOperand => "the atomic cell",
             Self::Result => "the machine's result",
+            Self::RecordPattern => "the record pattern",
             Self::MatchArm => "the match's common result type",
             Self::Field => "the field it initializes",
             Self::Local => "the local it initializes",

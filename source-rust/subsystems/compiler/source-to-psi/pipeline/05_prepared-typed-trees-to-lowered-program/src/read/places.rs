@@ -1500,6 +1500,33 @@ impl Program<'_> {
                 "record pattern over a value that is not a record",
             )));
         };
+        let types = &self.typed.type_reference_table;
+        if local.type_reference.is_valid() && !types.contains_type_reference(local.type_reference) {
+            return Err(refused(Unserved::Typing(
+                "record pattern with a missing type reference",
+            )));
+        }
+        if !local.type_is_inferred
+            && local.type_reference.is_valid()
+            && let TypeReferenceNode::Generic { .. } = types.type_reference(local.type_reference)
+        {
+            let head = self.local_type(id, local.type_reference)?;
+            // A record pattern preserves the subject's domains. Its explicit
+            // arguments must select the same carrier and lifetime arguments.
+            let carrier = subject
+                .result
+                .and_then(|ty| ty.qualified(Qualification::NONE));
+            if !self.same_type(carrier, head) {
+                return Err(self.mistyped(
+                    id,
+                    subject.source,
+                    super::rejections::Destination::RecordPattern,
+                    Some(head),
+                    carrier,
+                    "record pattern type arguments",
+                ));
+            }
+        }
         let source = terminal_check_tables::row(
             &self.record_sources,
             record.record(),

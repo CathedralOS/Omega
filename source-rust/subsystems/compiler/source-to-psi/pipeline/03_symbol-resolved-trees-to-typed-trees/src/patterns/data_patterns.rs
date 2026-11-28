@@ -387,14 +387,11 @@ pub(crate) fn check_head<'program>(
     use resolved::types::TypeReferenceNode;
     let (symbol, name, at) = match head {
         TypeReferenceNode::Named { symbol, name } => (*symbol, name.as_str(), name.source_span()),
-        TypeReferenceNode::Generic { base_name, .. } => {
-            return Err(Diagnostic::error(format!(
-                "a data pattern cannot name `{}` with type arguments yet: decompose the value \
-                 with the headless `{{ ... }}` pattern",
-                base_name.as_str()
-            ))
-            .with_source_span(base_name.source_span()));
-        }
+        TypeReferenceNode::Generic {
+            base_symbol,
+            base_name,
+            ..
+        } => (*base_symbol, base_name.as_str(), base_name.source_span()),
         _ => {
             return Err(Diagnostic::error(
                 "a data pattern names the record it decomposes, and this is not a record's name",
