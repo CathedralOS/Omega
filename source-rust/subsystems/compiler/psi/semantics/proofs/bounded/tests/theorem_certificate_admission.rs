@@ -132,24 +132,44 @@ fn the_symmetry_theorem_obligation_is_judged_by_the_kernel_at_admission() {
 fn a_wrong_goal_rejects_at_the_admission() {
     // The verifier reconstructs `b == c`; the certificate proves `b == a`.
     // The goal is bound by the receiver, never read from the certificate.
-    assert_eq!(
+    assert!(matches!(
         admit(equal(2, 3), &[equal(1, 2)], symmetry_certificate()).expect_err("wrong goal"),
-        EvidenceError::Certificate(ProofError::CertificateConclusionMismatch)
-    );
+        EvidenceError::Certificate(ProofError::CertificateConclusionMismatch(_))
+    ));
 }
 
 #[test]
 fn a_wrong_proof_rejects_at_the_admission() {
     // Citing the premise as if it already read `b == a`: the cited roster
     // entry is `a == b`, and symmetry is not applied for free.
-    assert_eq!(
+    assert!(matches!(
         admit(equal(2, 1), &[equal(1, 2)], cite(0, equal(2, 1))).expect_err("wrong proof"),
-        EvidenceError::Certificate(ProofError::AssumptionConclusionMismatch(0))
-    );
+        EvidenceError::Certificate(ProofError::AssumptionConclusionMismatch(0, _))
+    ));
     // A symmetry step over a premise that is not in the roster.
-    assert_eq!(
+    assert!(matches!(
         admit(equal(2, 1), &[equal(1, 3)], symmetry_certificate()).expect_err("missing premise"),
-        EvidenceError::Certificate(ProofError::AssumptionConclusionMismatch(0))
+        EvidenceError::Certificate(ProofError::AssumptionConclusionMismatch(0, _))
+    ));
+}
+
+#[test]
+fn a_wrong_axiom_names_the_cited_slot_and_both_statements() {
+    let proof = ProofNode {
+        conclusion: equal(2, 1),
+        rule: ProofRule::SemanticAxiom { index: 1 },
+    };
+    let error = verify_obligation(
+        &context(),
+        &obligation(equal(2, 1)),
+        &[],
+        &[Proposition::Truth, equal(1, 3)],
+        envelope(proof).as_ref(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "certificate: semantic axiom 1: proof requires %2 == %1; supplied %1 == %3"
     );
 }
 

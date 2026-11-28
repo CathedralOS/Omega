@@ -11,19 +11,19 @@ data BoxedSlot {
 }
 
 machine initialize_slot(destination: @write BoxedSlot) {
-    destination.value = 100u64;
+    destination.value = 100u64 as +SlotDomain;
 }
 
 machine probe(flag: bool) -> u64
 ensures
     result == 0u64 {
-    let mutable left_slot: BoxedSlot = BoxedSlot { value: 100u64 };
-    let mutable right_slot: BoxedSlot = BoxedSlot { value: 100u64 };
+    let mutable left_slot: BoxedSlot = BoxedSlot { value: 100u64 as +SlotDomain };
+    let mutable right_slot: BoxedSlot = BoxedSlot { value: 100u64 as +SlotDomain };
     initialize_slot(@write left_slot);
     initialize_slot(@write right_slot);
     let joined: u64 = match flag {
-        true -> left_slot.value,
-        false -> right_slot.value
+        true -> left_slot.value as -SlotDomain,
+        false -> right_slot.value as -SlotDomain
     };
     joined - 100u64
 }

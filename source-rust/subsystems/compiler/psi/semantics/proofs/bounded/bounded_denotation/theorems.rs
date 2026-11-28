@@ -388,7 +388,10 @@ pub fn verify_bounded_theorem(
     let term = elaboration.node(proof)?;
     if proof.conclusion != *goal {
         return Err(BoundedDenotationError::Certificate(
-            super::ProofError::CertificateConclusionMismatch,
+            super::ProofError::CertificateConclusionMismatch(crate::StatementMismatch::between(
+                goal,
+                &proof.conclusion,
+            )),
         )
         .into());
     }

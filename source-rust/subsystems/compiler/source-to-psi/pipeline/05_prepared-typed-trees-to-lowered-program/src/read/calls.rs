@@ -4567,10 +4567,7 @@ impl<'t> Program<'t> {
                 {
                     return unserved("argument for a borrowed formal that is not a borrow");
                 }
-                if access == ReferenceAccess::Mutable
-                    && lender.borrowed.is_none()
-                    && !lender.assignable
-                {
+                if access.is_exclusive() && lender.borrowed.is_none() && !lender.assignable {
                     return unserved("exclusive loan of an immutable binding");
                 }
             } else if !(explicit && matches!(root.kind, ExpressionKind::OwnedTemporary { .. })) {

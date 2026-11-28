@@ -11,7 +11,7 @@ data BoxedSlot {
 }
 
 machine initialize_slot(destination: @write BoxedSlot) {
-    destination.value = 99u64;
+    destination.value = 99u64 as +SlotDomain;
 }
 
 data Carrier {
@@ -19,10 +19,10 @@ data Carrier {
 }
 
 machine probe() -> u64 {
-    let mutable slot: BoxedSlot = BoxedSlot { value: 99u64 };
+    let mutable slot: BoxedSlot = BoxedSlot { value: 99u64 as +SlotDomain };
     initialize_slot(@write slot);
     let carrier: Carrier = Carrier { item: slot.value };
-    carrier.item - 100u64
+    (carrier.item as -SlotDomain) - 100u64
 }
 
 machine main() crashes Trap {

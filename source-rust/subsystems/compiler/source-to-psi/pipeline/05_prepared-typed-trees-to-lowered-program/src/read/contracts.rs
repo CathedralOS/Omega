@@ -944,6 +944,7 @@ impl Program<'_> {
             && let Some(proposition) =
                 self.applied_boolean_comparison(id, scope, comparison, binary.left, binary.right)?
         {
+            *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
             return Ok(proposition);
         }
         // A wholly anonymous operand lands in its partner's type; an

@@ -741,7 +741,9 @@ ensures same(a.value, b.value) {}",
 #[test]
 fn saved_operation_evidence_replays_the_integer_identity_premise() {
     use proof_admission::{EvidenceRoute, Obligation, ObligationClass, verify_obligation};
-    use semantic_vocabulary::{Proposition, PropositionContext};
+    use semantic_vocabulary::{
+        ClauseOperand, IntegerMathTerm, IntegerValue, Proposition, PropositionContext, ScalarTerm,
+    };
     use source_compiler::test_support::checking::{RouteVerdict, judge_compilation};
     use terminal_check_tables::compilation::TerminalCompilation;
 
@@ -782,13 +784,11 @@ fn saved_operation_evidence_replays_the_integer_identity_premise() {
         .iter()
         .find(|m| m.id == seal.machine)
         .unwrap();
-    assert!(
-        machine
-            .requires
-            .iter()
-            .any(|p| matches!(p, Proposition::DeclarationIdentity(_))),
-        "Psi must retain the identity at the parameter's original type"
-    );
+    let source_requirement = machine
+        .requires
+        .iter()
+        .find(|p| matches!(p, Proposition::DeclarationIdentity(_)))
+        .expect("Psi must retain the identity at the parameter's original type");
     let context = PropositionContext::from_value_types_and_places(
         machine
             .parameters
@@ -805,14 +805,53 @@ fn saved_operation_evidence_replays_the_integer_identity_premise() {
         class: ObligationClass::Derivable,
     };
     let route = EvidenceRoute::CertificateDerived(seal.certificate.clone());
-    verify_obligation(
-        &context,
-        &goal,
-        &seal.assumptions,
-        &seal.axioms,
-        route.as_ref(),
-    )
-    .unwrap();
+    let replay = |goal: &Obligation, assumptions: &[Proposition]| {
+        verify_obligation(&context, goal, assumptions, &seal.axioms, route.as_ref())
+    };
+    replay(&goal, &seal.assumptions).unwrap();
+
+    let Proposition::IntegerMathLessOrEqual(sum, _) = &goal.proposition else {
+        panic!("expected a bound on the sum");
+    };
+    let wrong_goal = Obligation {
+        proposition: Proposition::IntegerMathLessOrEqual(
+            sum.clone(),
+            IntegerMathTerm::literal(IntegerValue::Unsigned(254)),
+        ),
+        ..goal.clone()
+    };
+    let message = replay(&wrong_goal, &seal.assumptions)
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("requested ("), "{message}");
+    assert!(
+        message.contains(" <= 254; certificate proves ("),
+        "{message}"
+    );
+    assert!(message.ends_with(" <= 255"), "{message}");
+
+    let index = seal
+        .assumptions
+        .iter()
+        .position(|p| p == source_requirement)
+        .unwrap();
+    let mut assumptions = seal.assumptions.clone();
+    let Proposition::DeclarationIdentity(identity) = &mut assumptions[index] else {
+        unreachable!()
+    };
+    let ClauseOperand::Scalar(rhs) = &mut identity.values[identity.right as usize].operand else {
+        panic!("expected a scalar")
+    };
+    let (ty, required) = rhs.integer_value().unwrap();
+    assert_eq!(required, IntegerValue::Unsigned(1));
+    *rhs = ScalarTerm::integer(ty, IntegerValue::Unsigned(2)).unwrap();
+    let id = machine.parameters[0].id.get();
+    assert_eq!(
+        replay(&goal, &assumptions).unwrap_err().to_string(),
+        format!(
+            "certificate: assumption {index}: proof requires Identity<u8>(%{id}, 1); supplied Identity<u8>(%{id}, 2)"
+        )
+    );
     let without_identity = |inputs: &[Proposition]| {
         inputs
             .iter()

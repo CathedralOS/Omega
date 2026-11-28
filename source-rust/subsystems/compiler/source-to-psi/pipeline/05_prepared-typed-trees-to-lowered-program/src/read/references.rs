@@ -557,6 +557,18 @@ impl Program<'_> {
                 Ok(())
             },
         )?;
+        if let crate::ExpressionKind::Slot(holder) = root.kind
+            && slots.get(holder).and_then(|slot| slot.borrowed)
+                == Some(language_core::ReferenceAccess::WriteOnly)
+            && (requested != StructuralAccess::WriteOnlyBorrow || crossed)
+        {
+            return Err(reference_access_violation(
+                machine,
+                place.source,
+                requested,
+                StructuralAccess::WriteOnlyBorrow,
+            ));
+        }
         if crossed
             && requested != StructuralAccess::SharedBorrow
             && let crate::ExpressionKind::Slot(holder) = root.kind

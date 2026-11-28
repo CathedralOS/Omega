@@ -958,7 +958,7 @@ impl DescriptorInvocation {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DescriptorResultSlot {
     pub path: Vec<DescriptorPathSegment>,
     pub origins: Vec<DescriptorStoredOrigin>,

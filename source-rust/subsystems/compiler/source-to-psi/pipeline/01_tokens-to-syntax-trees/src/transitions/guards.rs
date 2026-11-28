@@ -443,11 +443,22 @@ fn parse_destructure_pattern_arm<'tokens, 'source>(
         )));
     }
 
-    let (path, after_path) = parse_path_handle_span(pattern_input, |member| {
-        syntax_trees
-            .expressions
-            .append_identifier_path_member(member)
-    })?;
+    let applied = crate::expressions::primary::try_uninvoked_application(
+        syntax_trees,
+        pattern_input,
+        Some(PunctuationKind::LeftBrace),
+    );
+    let (path, application_type, after_path) = if let Some((path, rest)) = applied {
+        let (members, carrier) = crate::patterns::bindings::retain_applied_head(syntax_trees, path);
+        (members, carrier, rest)
+    } else {
+        let (members, rest) = parse_path_handle_span(pattern_input, |member| {
+            syntax_trees
+                .expressions
+                .append_identifier_path_member(member)
+        })?;
+        (members, Default::default(), rest)
+    };
     if path.count() == 1
         && after_path.tokens.is_empty()
         && pattern_input
@@ -578,7 +589,7 @@ fn parse_destructure_pattern_arm<'tokens, 'source>(
             capture,
             pattern: MatchPattern::Destructure(TableDestructurePattern {
                 subject_binding: Default::default(),
-                application_type: Default::default(),
+                application_type,
                 head,
                 fields: syntax_trees
                     .expressions
