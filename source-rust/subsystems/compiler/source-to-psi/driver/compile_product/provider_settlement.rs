@@ -5,8 +5,7 @@ use crate::driver::judge_lowered_source;
 use checked_program_to_psi as production;
 use checked_program_to_psi::provider_choice_inputs;
 use checked_program_to_psi::provider_supply::{
-    JudgedProvider, PreparedTargetSupply, ReachedBoundaryRequirement, SupplySelection,
-    TargetSupplyRequest,
+    PreparedTargetSupply, ReachedBoundaryRequirement, SupplySelection, TargetSupplyRequest,
 };
 use diagnostics::Diagnostic;
 use prepared_typed_trees_to_lowered_program::source_roster;
@@ -117,20 +116,34 @@ struct ProviderScan {
     every_target_walked: bool,
 }
 
-/// The target walk follows prospective provider bodies during lowering and checked ones after judgment.
+/// Lowered and checked products retain the same source requirements and member declarations.
+enum ProviderEvidence<'a> {
+    Lowered(&'a terminal_check_tables::program::Elaboration),
+    Checked(&'a production::AcceptedTerminalSource),
+}
+
+impl<'a> ProviderEvidence<'a> {
+    fn elaboration(&self) -> &'a terminal_check_tables::program::Elaboration {
+        match self {
+            Self::Lowered(elaboration) => elaboration,
+            Self::Checked(accepted) => accepted.closure().elaboration(),
+        }
+    }
+}
+
 struct ModuleDemand<'a> {
-    lowered_conformances: Option<&'a [terminal_check_tables::contracts::StaticConformanceQuestion]>,
+    evidence: ProviderEvidence<'a>,
     declared: Vec<ReachedBoundaryRequirement>,
     roots: Vec<semantic_vocabulary::MachineId>,
-    judged: Vec<JudgedProvider>,
 }
 
 impl<'a> ModuleDemand<'a> {
-    fn read_from_elaboration(
+    fn read(
         source: &crate::source_state::FrozenTypedTrees,
-        elaboration: &'a terminal_check_tables::program::Elaboration,
+        evidence: ProviderEvidence<'a>,
         roster: &source_roster::SourceCompilationRoster,
     ) -> Result<Self, Vec<Diagnostic>> {
+        let elaboration = evidence.elaboration();
         let declared = production::boundary_requirements_declared_for(source, elaboration)
             .map_err(|error| vec![error])?;
         // Every entry the Build binds is a root of every target's walk. The
@@ -152,62 +165,16 @@ impl<'a> ModuleDemand<'a> {
                     })
             })
             .collect::<Result<_, _>>()?;
-        let judged = elaboration
-            .supplied
-            .iter()
-            .map(|supplied| JudgedProvider {
-                provider: supplied.provider,
-                requirement: supplied.requirement,
-                machine: supplied.machine,
-            })
-            .collect();
         Ok(Self {
-            lowered_conformances: Some(&elaboration.static_conformances),
+            evidence,
             declared,
             roots,
-            judged,
-        })
-    }
-
-    fn read(
-        accepted: &production::AcceptedTerminalSource,
-        roster: &source_roster::SourceCompilationRoster,
-    ) -> Result<Self, Vec<Diagnostic>> {
-        let declared = accepted
-            .boundary_requirements_declared()
-            .map_err(|error| vec![error])?;
-        let roots = roster
-            .entries
-            .iter()
-            .map(|entry| {
-                accepted.machine_of(*entry).ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "no product route yet: the accepted module does not hold a program entry the Build binds",
-                    )]
-                })
-            })
-            .collect::<Result<_, _>>()?;
-        let judged = accepted
-            .supplied_requirements()
-            .iter()
-            .map(|supplied| JudgedProvider {
-                provider: supplied.provider,
-                requirement: supplied.requirement,
-                machine: supplied.machine,
-            })
-            .collect();
-        Ok(Self {
-            lowered_conformances: None,
-            declared,
-            roots,
-            judged,
         })
     }
 
     fn prepare(
         &self,
         source: &crate::source_state::FrozenTypedTrees,
-        module: &terminal_psi::TerminalModule,
         build: &[crate::compile_product::provider_declarations::ProviderSelection],
         native_bindings: &[provider_choice_inputs::NativeBuildSupply],
         defaults: &[crate::compile_product::provider_declarations::TargetProviderDefaults],
@@ -216,6 +183,8 @@ impl<'a> ModuleDemand<'a> {
     ) -> Result<PreparedTargetSupply, Vec<Diagnostic>> {
         // An entryless supplier can still call services from an exported
         // operation. Follow those bodies just as for a bound program entry.
+        let elaboration = self.evidence.elaboration();
+        let module = &elaboration.module;
         let mut roots = std::borrow::Cow::Borrowed(self.roots.as_slice());
         if !module.interfaces.provider_exports.is_empty() {
             let roots = roots.to_mut();
@@ -234,16 +203,19 @@ impl<'a> ModuleDemand<'a> {
             module,
             declared: &self.declared,
             roots: &roots,
-            judged: &self.judged,
+            judged: &elaboration.supplied,
             build,
             native_bindings,
             defaults,
             target,
             numeric_support,
         };
-        match self.lowered_conformances {
-            Some(questions) => PreparedTargetSupply::prepare_from_lowered(request, questions),
-            None => PreparedTargetSupply::prepare(request),
+        match self.evidence {
+            ProviderEvidence::Lowered(elaboration) => PreparedTargetSupply::prepare_from_lowered(
+                request,
+                &elaboration.static_conformances,
+            ),
+            ProviderEvidence::Checked(_) => PreparedTargetSupply::prepare(request),
         }
     }
 }
@@ -252,7 +224,6 @@ impl<'a> ModuleDemand<'a> {
 fn scan_provider_work(
     demand: &ModuleDemand<'_>,
     source: &crate::source_state::FrozenTypedTrees,
-    module: &terminal_psi::TerminalModule,
     roster: &source_roster::SourceCompilationRoster,
     targets: &[super::source_targets::SourceTarget],
     build: &[crate::compile_product::provider_declarations::ProviderSelection],
@@ -260,6 +231,7 @@ fn scan_provider_work(
     defaults: &[crate::compile_product::provider_declarations::TargetProviderDefaults],
     layout_prepared: &[ChosenDefaultLayout],
 ) -> Result<ProviderScan, Vec<Diagnostic>> {
+    let external = &demand.evidence.elaboration().external_provider_candidates;
     let mut new_supplies = Vec::new();
     let mut unprepared = Vec::new();
     let mut chosen_layouts = Vec::new();
@@ -267,7 +239,6 @@ fn scan_provider_work(
     for profile in targets {
         let Ok(supply) = demand.prepare(
             source,
-            module,
             build,
             native_bindings,
             defaults,
@@ -305,10 +276,22 @@ fn scan_provider_work(
             if requirement.realization.is_some() {
                 continue;
             }
-            for chosen in selected_supplies(selection) {
-                if !roster.supplies.contains(&chosen) && !new_supplies.contains(&chosen) {
-                    new_supplies.push(chosen);
-                }
+            // A named provider may mix source bodies and external members. The
+            // exact external member already has a header for Stage 06 to check.
+            let chosen = production::TerminalSourceSupply {
+                slot: requirement.reached.requirement,
+                provider: selection.provider_type.symbol,
+            };
+            if external.iter().any(|candidate| {
+                candidate.requirement == requirement.reached.boundary
+                    && chosen
+                        .realization(source, chosen.slot)
+                        .is_ok_and(|machine| machine.symbol == candidate.source)
+            }) {
+                continue;
+            }
+            if !roster.supplies.contains(&chosen) && !new_supplies.contains(&chosen) {
+                new_supplies.push(chosen);
             }
         }
     }
@@ -373,11 +356,10 @@ pub(super) fn next_provider_work_from_lowered(
     };
     let roster = source.lowered.roster();
     let trees = source.lowered.source().trees();
-    let demand = ModuleDemand::read_from_elaboration(trees, elaboration, roster)?;
+    let demand = ModuleDemand::read(trees, ProviderEvidence::Lowered(elaboration), roster)?;
     let scan = scan_provider_work(
         &demand,
         trees,
-        &elaboration.module,
         roster,
         source.targets,
         source.build,
@@ -407,11 +389,14 @@ pub(super) fn next_provider_work(
 ) -> Result<ProviderWork, Vec<Diagnostic>> {
     let accepted = source.publication.accepted()?;
     let roster = source.publication.roster()?;
-    let demand = ModuleDemand::read(accepted, roster)?;
+    let demand = ModuleDemand::read(
+        accepted.source(),
+        ProviderEvidence::Checked(accepted),
+        roster,
+    )?;
     scan_provider_work(
         &demand,
         accepted.source(),
-        accepted.module(),
         roster,
         source.targets,
         source.build,
