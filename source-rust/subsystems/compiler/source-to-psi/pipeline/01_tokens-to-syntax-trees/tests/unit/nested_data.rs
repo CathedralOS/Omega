@@ -273,3 +273,82 @@ fn nested_declarations_reject_their_own_visibility_parameters_inline_and_order()
         );
     }
 }
+
+#[test]
+fn a_nested_case_in_a_requirement_keeps_its_owner_and_authored_span() {
+    use syntax_trees::expression::ExpressionNode;
+
+    let source = "data Outer
+        requires self.op == Operation::Stop
+        requires self.op == (Operation::Value { n: 1u8 })
+    {
+        op: Operation;
+        data Operation { case Stop; case Value(n: u8); }
+    }
+    data Operation { case Stop; }
+    data Outside requires self.op == Operation::Stop { op: Operation; }";
+    let parsed = crate::tests::parse_source(source);
+    let mut heads = Vec::new();
+    let mut constructors = Vec::new();
+    for (_, node) in parsed.expressions.iter_expressions() {
+        match node {
+            ExpressionNode::Name { members, .. } => {
+                let names = parsed.expressions.identifier_path_members(*members);
+                if let [owner, case] = names
+                    && case.as_str(&parsed) == "Stop"
+                {
+                    let at = owner.source_span().span;
+                    assert_eq!(&source[at.start..at.end], "Operation");
+                    heads.push(owner.as_str(&parsed));
+                }
+            }
+            ExpressionNode::StructLiteral(literal) => {
+                let name = &literal.constructor_name;
+                let at = name.source_span().span;
+                assert_eq!(&source[at.start..at.end], "Operation::Value");
+                constructors.push(name.as_str(&parsed));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(heads, ["Outer::Operation", "Operation"]);
+    assert_eq!(constructors, ["Outer::Operation::Value"]);
+}
+
+#[test]
+fn nested_types_receive_only_the_parameters_their_identity_owns() {
+    let parsed = crate::tests::parse_source(
+        "data Packet<some S> {
+            payload: Payload<S>;
+            data Payload<U> { value: U; }
+        }
+        data Frame<n: u64> {
+            n: u64;
+            data Marker { tag: bool; }
+        }",
+    );
+    let nested = data(&parsed, "Packet::Payload");
+    let parameters = parsed.items.type_parameters(nested.type_parameters);
+    assert_eq!(parameters.len(), 1);
+    assert_eq!(parameters[0].name.as_str(&parsed), "U");
+    let field = &parsed.items.data_members(data(&parsed, "Packet").members)[0];
+    let DataMember::Field(field) = field else {
+        panic!("the package has one field")
+    };
+    let TypeReferenceNode::Generic {
+        base_name,
+        arguments,
+        ..
+    } = parsed.type_references.type_reference(field.type_reference)
+    else {
+        panic!("the package supplies its witness at the field")
+    };
+    assert_eq!(base_name.as_str(&parsed), "Packet::Payload");
+    let [argument] = parsed.type_references.type_reference_handles(*arguments) else {
+        panic!("one supplied witness")
+    };
+    assert!(
+        matches!(parsed.type_references.type_reference(*argument), TypeReferenceNode::Named(name) if name.as_str(&parsed) == "S")
+    );
+    assert!(data(&parsed, "Frame::Marker").type_parameters.is_empty());
+}

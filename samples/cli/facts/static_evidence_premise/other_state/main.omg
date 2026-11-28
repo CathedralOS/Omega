@@ -7,18 +7,16 @@ trait Kept {
     machine holds(value: bool) -> bool terminates;
 }
 
-data Yes {}
-machine Yes::holds(value: bool) -> bool terminates { true }
+machine yes_holds(value: bool) -> bool terminates { true }
 
 YesKept satisfies Kept {
-    machine holds(value: bool) -> bool terminates { Yes::holds(value) }
+    machine holds(value: bool) -> bool terminates { yes_holds(value) }
 }
 
-data No {}
-machine No::holds(value: bool) -> bool terminates { false }
+machine no_holds(value: bool) -> bool terminates { false }
 
 NoKept satisfies Kept {
-    machine holds(value: bool) -> bool terminates { No::holds(value) }
+    machine holds(value: bool) -> bool terminates { no_holds(value) }
 }
 
 machine project<Proof satisfies Kept>(kept: bool) -> bool

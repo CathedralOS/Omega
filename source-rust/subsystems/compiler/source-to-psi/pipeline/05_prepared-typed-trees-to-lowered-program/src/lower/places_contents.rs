@@ -109,20 +109,22 @@ impl Lowering<'_> {
             result,
             argument_types,
         )?;
-        self.name_tested_cases(clause, bindings, result)
+        self.name_tested_cases(clause, bindings, result, argument_types)
     }
 
-    /// Name the case of each whole structural formal a clause tests, as an
-    /// input's case is named where the body reads it. A test beneath `||`
-    /// or `ensures` then reads that entry name, even when the body never
-    /// touches the formal. A test of a field's case is left to the readers
-    /// that name it, and refused by name where none does.
+    /// A clause observes the tag at its exact projected place, including when
+    /// the body never reads that field.
     fn name_tested_cases(
         &mut self,
         clause: &Proposition,
         bindings: &[(PlaceId, ExactPlaceId)],
         result: Option<PlaceId>,
+        argument_types: &[Option<(StructuralTypeId, StructuralTypeId)>],
     ) -> Checked<()> {
+        // A callable header has no body storage or snapshot names to publish.
+        if self.structural_types.is_empty() {
+            return Ok(());
+        }
         let mut pending = vec![clause];
         while let Some(clause) = pending.pop() {
             match clause {
@@ -141,21 +143,64 @@ impl Lowering<'_> {
                 | Proposition::Boxed(inner)
                 | Proposition::Universal { body: inner, .. } => pending.push(inner),
                 Proposition::StructuralCaseMembership { subject, .. }
-                    if subject.path().is_empty() && Some(subject.root()) != result =>
+                    if Some(subject.root()) != result =>
                 {
-                    let Some(&(_, leaf)) = bindings
+                    let Some((position, &(_, mut leaf))) = bindings
                         .iter()
-                        .find(|(formal, _)| *formal == subject.root())
+                        .enumerate()
+                        .find(|(_, (formal, _))| *formal == subject.root())
                     else {
                         continue;
                     };
-                    let (root, segments) = self.lineage(leaf)?;
-                    if !segments.is_empty() {
-                        continue;
+                    let mut path = subject.path().to_vec();
+                    let sum = if let Some(&Some((formal, actual))) = argument_types.get(position) {
+                        if formal != actual {
+                            path = terminal_semantics::call_projection::translate(
+                                self.structural_types,
+                                formal,
+                                actual,
+                                &path,
+                            )
+                            .ok_or_else(|| {
+                                self.internal("case test has no corresponding actual field")
+                            })?;
+                        }
+                        terminal_semantics::canonical_structural_path_tip(
+                            self.structural_types.iter(),
+                            actual,
+                            &path,
+                        )
+                    } else {
+                        let (root, segments) = self.lineage(leaf)?;
+                        let Some(&(_, carrier)) = self.roots.get(root) else {
+                            continue;
+                        };
+                        let prefix = segments
+                            .into_iter()
+                            .map(|segment| match segment {
+                                Segment::Field(f) => Some(CanonicalStructuralPathSegment::Field(f)),
+                                Segment::Case(c) => Some(CanonicalStructuralPathSegment::Case(c)),
+                                Segment::FixedIndex(i) => {
+                                    Some(CanonicalStructuralPathSegment::FixedIndex(i))
+                                }
+                                Segment::Referent => Some(CanonicalStructuralPathSegment::Referent),
+                                _ => None,
+                            })
+                            .collect::<Option<Vec<_>>>();
+                        let Some(mut exact) = prefix else { continue };
+                        exact.extend_from_slice(&path);
+                        terminal_semantics::canonical_structural_path_tip(
+                            self.structural_types.iter(),
+                            carrier,
+                            &exact,
+                        )
                     }
-                    if let Some(&(_, sum)) = self.roots.get(root) {
-                        self.initial_case(leaf, sum)?;
+                    .ok_or_else(|| self.internal("a tested case has no declared sum type"))?
+                    .id;
+                    for segment in path {
+                        leaf = self.project(leaf, projection(segment))?;
                     }
+                    self.initial_case(leaf, sum)?;
                 }
                 _ => {}
             }

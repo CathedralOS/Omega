@@ -18,6 +18,55 @@ impl Prover<'_> {
         })
     }
 
+    /// An input assignment can refute an obligation when every value it observes
+    /// follows from machine parameters and exact operation equations. A missing
+    /// call result, storage read or arrival cannot be supplied by guessing it.
+    pub(crate) fn has_input_counterexample(
+        &self,
+        goal: &Proposition,
+        unreached: &[ValueId],
+    ) -> bool {
+        if !unreached.is_empty() {
+            return false;
+        }
+        let mut determined = self.definitions.like(false);
+        let is_determined = |rows: &ValueRows<bool>, id| {
+            rows.get(id) == Some(&true) || self.values.is_scalar_input(id)
+        };
+        // Copies into local storage can occur on either side of the
+        // operation that uses them. The prepared equations include those
+        // unconditional aliases alongside the operation's defining axiom.
+        for &index in &self.equations {
+            let fact = &self.facts[index];
+            if let Some((ScalarTerm::Value { id, .. }, term)) = fact.proposition().as_equal()
+                && (fact.axiom.is_some() || self.values.is_storage_content(*id))
+                && term.visit_value_ids(|input| is_determined(&determined, input))
+                && let Some(slot) = determined.get_mut(*id)
+            {
+                *slot = true;
+            }
+        }
+        if !self
+            .assumptions
+            .iter()
+            .chain(self.axioms)
+            .chain([goal])
+            .all(|p| {
+                let mut grounded = true;
+                p.visit_value_ids(|id| grounded &= is_determined(&determined, id)) && grounded
+            })
+        {
+            return false;
+        }
+        let bounds = self.integer_seeds();
+        [false, true].into_iter().any(|upper| {
+            self.observe_scalar_assignment(upper, &bounds, None, |assigned| {
+                (known_predicate_with(goal, assigned) == Some(false)).then_some(())
+            })
+            .is_some()
+        })
+    }
+
     /// A feasible value disproves every proposed bound that excludes it.
     /// Replay the original premises for each assignment before exposing the value.
     pub(super) fn validated_endpoint_values(

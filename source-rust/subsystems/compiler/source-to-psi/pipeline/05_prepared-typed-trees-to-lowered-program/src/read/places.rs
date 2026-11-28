@@ -965,9 +965,7 @@ impl Program<'_> {
                 case,
             };
             owed.push(in_case(*case));
-            let mut disjuncts = vec![semantic_vocabulary::Proposition::Conjunction(
-                canonical::clauses(owed, Repeated::Refuse, id)?,
-            )];
+            let mut disjuncts = vec![canonical::conjunction(owed, id)?];
             disjuncts.extend(
                 cases
                     .iter()
@@ -1500,6 +1498,33 @@ impl Program<'_> {
                 "record pattern over a value that is not a record",
             )));
         };
+        let types = &self.typed.type_reference_table;
+        if local.type_reference.is_valid() && !types.contains_type_reference(local.type_reference) {
+            return Err(refused(Unserved::Typing(
+                "record pattern with a missing type reference",
+            )));
+        }
+        if !local.type_is_inferred
+            && local.type_reference.is_valid()
+            && let TypeReferenceNode::Generic { .. } = types.type_reference(local.type_reference)
+        {
+            let head = self.local_type(id, local.type_reference)?;
+            // A record pattern preserves the subject's domains. Its explicit
+            // arguments must select the same carrier and lifetime arguments.
+            let carrier = subject
+                .result
+                .and_then(|ty| ty.qualified(Qualification::NONE));
+            if !self.same_type(carrier, head) {
+                return Err(self.mistyped(
+                    id,
+                    subject.source,
+                    super::rejections::Destination::RecordPattern,
+                    Some(head),
+                    carrier,
+                    "record pattern type arguments",
+                ));
+            }
+        }
         let source = terminal_check_tables::row(
             &self.record_sources,
             record.record(),
@@ -1541,33 +1566,23 @@ impl Program<'_> {
         }
     }
 
-    /// A dispatch arm whose pattern decomposes the record `record`:
-    /// `Pair { first as _, second } -> ...`, or the positional
-    /// `(_, second) -> ...` whose rows typing already gave their fields. A
-    /// record has one shape, so the pattern selects nothing: it is served
-    /// when it cannot fail, and the arm then takes every value like `_`.
-    /// Stage 01 has replaced each use of a binding by a read of its field.
-    ///
-    /// `wiki/spec/language/patterns.md`, "Data and case decomposition":
-    /// "Named patterns account for every field once; positional patterns have
-    /// the corresponding exact arity. An explicit `..` may waive the
-    /// remaining components."
+    /// Check the arm's field coverage and read its optional predicate. The
+    /// resolved predicate tests projected fields in order, followed by the
+    /// authored guard. Both forms of dispatch evaluate it on their saved subject.
     pub(super) fn record_arm(
-        &self,
+        &mut self,
         id: MachineId,
+        slots: &[Slot],
         record: Opened,
         pattern: &TableDestructurePattern,
         at: SourceOrigin,
-    ) -> Checked<()> {
+    ) -> Checked<Option<Expression>> {
         let unserved = |what| refuse_at(id, Unserved::Transition(what));
         if pattern.application_type.is_valid() {
             return Err(unserved("pattern of an applied type"));
         }
         if !pattern.proof_selectors.is_empty() {
             return Err(unserved("pattern with proof selectors"));
-        }
-        if pattern.guard.is_valid() {
-            return Err(unserved("record arm with a guard"));
         }
         let source = self.source(id, record.record())?;
         if pattern.head.is_valid() {
@@ -1588,15 +1603,29 @@ impl Program<'_> {
             }
         }
         let roster = self.typed.expression_table.match_fields(pattern.fields);
-        for row in roster {
-            if row.component != language_core::PatternComponent::Fields {
-                return Err(unserved("pattern that binds its case"));
-            }
-            if matches!(row.action, MatchFieldAction::Equal(_)) {
-                return Err(unserved("record pattern that tests a field"));
-            }
+        if roster
+            .iter()
+            .any(|row| row.component != language_core::PatternComponent::Fields)
+        {
+            return Err(unserved("pattern that binds its case"));
         }
-        record_roster_coverage(id, &source.record_members(), roster, pattern.has_rest)
+        record_roster_coverage(id, &source.record_members(), roster, pattern.has_rest)?;
+        if !self.has_pattern_predicate(pattern) {
+            return Ok(None);
+        }
+        let condition = self.expression(
+            id,
+            slots,
+            pattern.condition,
+            Some(ValueType::plain(ScalarType::Boolean)),
+        )?;
+        if condition.result != Some(ValueType::plain(ScalarType::Boolean)) {
+            return Err(refuse_at(
+                id,
+                Unserved::Typing("record pattern condition is not bool"),
+            ));
+        }
+        Ok(Some(condition))
     }
 
     /// A member the typed trees hold only as a spelling. It is an error
@@ -2253,6 +2282,18 @@ impl Program<'_> {
         })
     }
 
+    /// Field tests and the optional guard can reject an otherwise matching
+    /// shape. Resolution already assembled their ordered Boolean condition.
+    fn has_pattern_predicate(&self, pattern: &TableDestructurePattern) -> bool {
+        pattern.guard.is_valid()
+            || self
+                .typed
+                .expression_table
+                .match_fields(pattern.fields)
+                .iter()
+                .any(|field| matches!(field.action, MatchFieldAction::Equal(_)))
+    }
+
     /// Preserve the checked projected-equality condition as an ordinary
     /// expression. It will execute only after lowering selects this case.
     pub(super) fn case_selector(
@@ -2271,13 +2312,8 @@ impl Program<'_> {
             pattern.condition,
             Some(ValueType::plain(ScalarType::Boolean)),
         )?;
-        let tests_fields = self
-            .typed
-            .expression_table
-            .match_fields(pattern.fields)
-            .iter()
-            .any(|field| matches!(field.action, MatchFieldAction::Equal(_)));
-        if !tests_fields
+        let conditional = self.has_pattern_predicate(pattern);
+        if !conditional
             && !super::expressions::same_computation(
                 &condition,
                 &super::expressions::case_condition(subject, case),
@@ -2290,7 +2326,7 @@ impl Program<'_> {
         }
         Ok(CaseSelector {
             case,
-            condition: tests_fields.then(|| Box::new(condition)),
+            condition: conditional.then(|| Box::new(condition)),
         })
     }
 
@@ -2321,9 +2357,6 @@ impl Program<'_> {
         }
         if !pattern.proof_selectors.is_empty() {
             return Err(unserved("pattern with proof selectors"));
-        }
-        if pattern.guard.is_valid() {
-            return Err(unserved("case arm with a guard"));
         }
         let Some(symbol) = self.named_case(pattern.head) else {
             return Err(unserved("pattern head that is not a case"));

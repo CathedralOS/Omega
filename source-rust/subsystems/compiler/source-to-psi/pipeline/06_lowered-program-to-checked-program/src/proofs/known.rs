@@ -30,7 +30,7 @@ use semantic_vocabulary::{
     IntegerCarrier, IntegerMathTerm, Proposition, PropositionContext, ScalarApplicationId,
     ScalarTerm, ScalarType, ValueId,
 };
-use terminal_check_tables::values::ValueRow;
+use terminal_check_tables::values::{ValueOrigin, ValueRow};
 use terminal_psi::PrimitiveJudgment;
 
 /// Declaration terms have logical inputs even when they have no executable
@@ -40,6 +40,10 @@ pub(crate) trait ProofValues {
     fn identity(&self, position: usize) -> Option<ValueId>;
     fn scalar_type(&self, value: ValueId) -> Option<ScalarType>;
 
+    fn is_scalar_input(&self, _: ValueId) -> bool {
+        false
+    }
+
     // Declaration-only values have no storage origin.
     fn is_storage_content(&self, _: ValueId) -> bool {
         false
@@ -47,6 +51,12 @@ pub(crate) trait ProofValues {
 }
 
 impl ProofValues for terminal_check_tables::MachineValues {
+    fn is_scalar_input(&self, value: ValueId) -> bool {
+        self.get(value).is_some_and(|row| {
+            row.rigid.is_none() && matches!(row.origin, ValueOrigin::MachineParameter { .. })
+        })
+    }
+
     fn count(&self) -> usize {
         self.len()
     }
@@ -66,6 +76,12 @@ impl ProofValues for terminal_check_tables::MachineValues {
 }
 
 impl ProofValues for IdTable<ValueId, ValueRow> {
+    fn is_scalar_input(&self, value: ValueId) -> bool {
+        self.get(value).is_some_and(|row| {
+            row.rigid.is_none() && matches!(row.origin, ValueOrigin::MachineParameter { .. })
+        })
+    }
+
     fn count(&self) -> usize {
         self.len()
     }
@@ -100,6 +116,9 @@ enum Origin {
         conjunct: usize,
     },
     IntegerEquality {
+        premise: usize,
+    },
+    TypedIntegerIdentity {
         premise: usize,
     },
     EqualitySymmetry {
@@ -214,6 +233,24 @@ impl Fact<'_> {
                     .clone(),
                 conjunct: *conjunct,
             },
+            Origin::TypedIntegerIdentity { premise } => {
+                let identity = &facts[*premise];
+                let Proposition::DeclarationIdentity(clause) = identity.proposition() else {
+                    unreachable!("the derived equality cites its typed identity");
+                };
+                let comparison = clause
+                    .true_integer_comparison()
+                    .expect("checked integer identity");
+                work.record_node();
+                ProofRule::PredicateDenotation {
+                    premise: Box::new(ProofNode {
+                        conclusion: comparison,
+                        rule: ProofRule::PredicateDenotation {
+                            premise: Box::new(identity.proof_with_work(facts, work)),
+                        },
+                    }),
+                }
+            }
             Origin::IntegerEquality { premise } => {
                 let Proposition::Equal(_, right) = facts[*premise].proposition() else {
                     unreachable!("integer equality originates in a scalar equality");
@@ -425,6 +462,22 @@ impl<'source> Known<'source> {
             );
         }
         let declared_count = facts.len();
+        // Only the exact integer subjects of an identity compare equal.
+        // Keep the original fact so reconstructing this arithmetic premise
+        // must cite the scoped identity proof.
+        for index in 0..declared_count {
+            if let Proposition::DeclarationIdentity(identity) = facts[index].proposition()
+                && let Some((_, left, right)) = identity.integer_subjects()
+            {
+                let equality = Proposition::Equal(left.clone(), right.clone());
+                facts.push(Fact {
+                    proposition: Cow::Owned(equality),
+                    origin: Origin::TypedIntegerIdentity { premise: index },
+                    conjunction_proof: OnceCell::new(),
+                    axiom: None,
+                });
+            }
+        }
         // A supplied equality can name the application on either side.
         // Orient its proved symmetry for substitution; operation equations
         // keep their original read-to-application direction.

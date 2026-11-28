@@ -43,14 +43,14 @@ data Main {
     pause: [u8; 256];
 }
 
-machine Main::set_value(main: @mutable Main, v: i32)
+machine set_value(main: @mutable Main, v: i32)
 requires
     v >= 0 && v <= 1000
 {
     main.state.inner.value = v;
 }
 
-machine Main::set_bonus(main: @mutable Main, b: i32)
+machine set_bonus(main: @mutable Main, b: i32)
 requires
     b >= 0 && b <= 1000
 {
@@ -62,25 +62,25 @@ requires
 // the outer `% 101` wraps to 0 at 101 exactly as before for a count in
 // 0..=100. The boundary behavior is declared IN the arithmetic, not silently
 // assumed -- nothing here can overflow, so no overflow domain is needed.
-machine Main::increment_count(main: @mutable Main) {
+machine increment_count(main: @mutable Main) {
     main.state.count = (main.state.count % 101 + 1) % 101;
 }
 
-machine Main::set_multiplier(main: @mutable Main, m: i32)
+machine set_multiplier(main: @mutable Main, m: i32)
 requires
     m >= 0 && m <= 100
 {
     main.state.multiplier = m;
 }
 
-machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("nested_counters: mutating struct-in-struct fields across sub-machine calls");
-    Main::set_value(main, 10);
-    Main::set_bonus(main, 20);
-    Main::increment_count(main);
-    Main::set_multiplier(main, 5);
-    Main::set_value(main, 40);
-    Main::increment_count(main);
+    set_value(main, 10);
+    set_bonus(main, 20);
+    increment_count(main);
+    set_multiplier(main, 5);
+    set_value(main, 40);
+    increment_count(main);
 
     // Verify nested field main.state.inner.value == 40.
     transition main.state.inner.value == 40 {
@@ -166,5 +166,5 @@ machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit + |p
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block Main::main(@mutable entry_storage);
+    block exercise(@mutable entry_storage);
 }

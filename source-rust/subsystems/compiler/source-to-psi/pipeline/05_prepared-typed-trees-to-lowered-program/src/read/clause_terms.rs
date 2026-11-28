@@ -54,6 +54,7 @@ pub(super) enum ClauseTerm {
     TypeParameter(u32),
     Proposition(Proposition),
     Scalar(ScalarTerm, ValueType),
+    Place(semantic_vocabulary::StructuralCaseSubject, ValueType),
     Integer(IntegerMathTerm),
 }
 
@@ -536,9 +537,13 @@ impl Program<'_> {
                                 },
                                 ValueType::Scalar(scalar_type, qualification),
                             ),
-                            ResultTerm::Structural(..) => {
-                                return Err(unavailable(
-                                    "whole structural result in a scalar clause",
+                            ResultTerm::Structural(root, ty) => {
+                                return Ok(ClauseTerm::Place(
+                                    semantic_vocabulary::StructuralCaseSubject::new(
+                                        root,
+                                        Vec::new(),
+                                    ),
+                                    ty,
                                 ));
                             }
                             ResultTerm::Absent(why) => return Err(unavailable(why)),
@@ -747,7 +752,10 @@ impl Program<'_> {
                                 return Err(unavailable("callable field in a clause"));
                             }
                             ValueType::Record(_, _, _) => {
-                                return Err(unavailable("data value compared whole in a clause"));
+                                return Ok(ClauseTerm::Place(
+                                    semantic_vocabulary::StructuralCaseSubject::new(root, path),
+                                    value_type,
+                                ));
                             }
                         };
                         (term, value_type)
@@ -811,6 +819,14 @@ impl Program<'_> {
                     }
                     ExpressionNode::Name(path) => {
                         let slot = self.slot_of(id, scope.slots, path)?;
+                        if matches!(scope.slots[slot].value_type, ValueType::Record(..))
+                            && let Some((root, path, ty)) = self.projected(id, scope, read)?
+                        {
+                            return Ok(ClauseTerm::Place(
+                                semantic_vocabulary::StructuralCaseSubject::new(root, path),
+                                ty,
+                            ));
+                        }
                         // A borrowed scalar named bare is the reference, not
                         // the value it refers to. expressions.md, "Explicit
                         // dereference": "Omega never inserts a dereference to
@@ -1388,13 +1404,7 @@ impl Program<'_> {
                 == Some(symbols::FixedCoreDeclaration::Identity)
         {
             return self
-                .identity_clause(
-                    id,
-                    scope,
-                    expression,
-                    call,
-                    matches!(usage, ClauseUse::ProofRelevantType),
-                )
+                .identity_clause(id, scope, expression, call)
                 .map(ClauseTerm::Proposition);
         }
         if matches!(usage, ClauseUse::ProofRelevantType | ClauseUse::Proposition)
@@ -1772,9 +1782,58 @@ impl Program<'_> {
                         .or(sibling.map(|(_, conformance)| conformance))
                         .or(self.clause_supplier)
                         .filter(|_| bodyless.is_none() && parameter.is_none());
+                    let evidence = if let Some(binder) = supplier.filter(|binder| {
+                        typed.symbols.get(*binder).kind == SymbolKind::ConformanceParameter
+                    }) {
+                        let lexical = typed.symbols.get(binder).parent;
+                        if receiver.is_some() {
+                            typed
+                                .evidence_bound_requirement(
+                                    self.machine_symbol(id)?,
+                                    binder,
+                                    target,
+                                )
+                                .map_err(|why| super::unavailable(id, why))?
+                                .map(|required| (required.signature, required.application))
+                        } else {
+                            let law = typed
+                                .evidence_bound_requirement(
+                                    lexical,
+                                    binder,
+                                    self.machine_symbol(id)?,
+                                )
+                                .map_err(|why| super::unavailable(id, why))?;
+                            law.and_then(|law| {
+                                let member = typed
+                                    .closed_requirement_application(target)
+                                    .map_or(target, |row| row.template);
+                                let application = law
+                                    .application
+                                    .declaring_scope(typed, typed.symbols.get(member).parent)?;
+                                let signature = typed.trait_machine_signature_by_symbol(
+                                    application.declaration,
+                                    member,
+                                )?;
+                                Some((signature, application))
+                            })
+                        }
+                        .ok_or_else(|| {
+                            unavailable("clause comparison is outside its evidence bound")
+                        })
+                        .map(Some)?
+                    } else {
+                        None
+                    };
                     let member = bodyless
                         .as_ref()
                         .map(|(machine, _)| *machine)
+                        .or_else(|| {
+                            evidence.as_ref().map(|(signature, _)| {
+                                typed
+                                    .closed_requirement_application(signature.symbol)
+                                    .map_or(signature.symbol, |row| row.template)
+                            })
+                        })
                         .unwrap_or_else(|| {
                             typed
                                 .closed_requirement_application(target)
@@ -1791,6 +1850,9 @@ impl Program<'_> {
                         Some(signature)
                     } else if let Some(realization) = &realization {
                         Some(realization)
+                    } else if let Some((signature, application)) = &evidence {
+                        inherited = Some(application.clone());
+                        Some(*signature)
                     } else if let Some(supplier) = supplier {
                         let lexical = typed.symbols.get(supplier).parent;
                         if receiver.is_some()
@@ -1856,11 +1918,8 @@ impl Program<'_> {
                     // implementation supplies it. Each satisfier's
                     // `equals` is read against these same clauses with its
                     // own envelope, so the abstract row needs none here.
-                    let evidence_law = parameter.is_none()
-                        && bodyless.is_none()
-                        && realization.is_none()
-                        && supplier.is_none()
-                        && {
+                    let evidence_law =
+                        parameter.is_none() && bodyless.is_none() && realization.is_none() && {
                             use language_core::sealed_intrinsics::SealedIntrinsic::{
                                 EqualityEvidence, EqualityProtocol,
                             };
@@ -1868,8 +1927,22 @@ impl Program<'_> {
                             let declaring = typed
                                 .closed_requirement_application(owner)
                                 .map_or(owner, |row| row.template);
-                            symbols.sealed_intrinsic(symbols.get(declaring).parent)
-                                == Some(EqualityEvidence)
+                            let owns_law = supplier.is_none()
+                                && symbols.sealed_intrinsic(symbols.get(declaring).parent)
+                                    == Some(EqualityEvidence);
+                            let bound_supplies_law = evidence.is_some()
+                                && supplier
+                                    .and_then(|binder| {
+                                        typed.machine_by_symbol(symbols.get(binder).parent)
+                                    })
+                                    .is_some_and(|machine| {
+                                        machine.conformance_bounds.iter().any(|bound| {
+                                            Some(bound.binder) == supplier
+                                                && symbols.sealed_intrinsic(bound.trait_symbol)
+                                                    == Some(EqualityEvidence)
+                                        })
+                                    });
+                            (owns_law || bound_supplies_law)
                                 && symbols.sealed_intrinsic(symbols.get(member).parent)
                                     == Some(EqualityProtocol)
                         };

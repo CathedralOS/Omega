@@ -256,9 +256,11 @@ use helper.omg as helper;
 use slot.omg;
 use provider.omg;
 use local.omg;
+use types.omg;
+use leaf.omg;
 machine build(builder: @mutable Build) {
     Build::bind(builder, |helper|::Entry, |app|::main);
-    Build::select_provider::<|slot|::Reading, |provider|::Selected>(builder);
+    Build::select_provider::<|slot|::Reading<|types|::Row<|leaf|::Word>>, |provider|::Selected<|leaf|::Word>>(builder);
     Helpers::select_provider::<|local|::Reader>(builder);
     |helper|::configure(builder);
 }"#;
@@ -289,6 +291,8 @@ machine build(builder: @mutable Build) {
             ("slot", true),
             ("provider", true),
             ("local", false),
+            ("types", true),
+            ("leaf", true),
         ]
     );
 }

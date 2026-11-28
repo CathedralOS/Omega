@@ -19,10 +19,16 @@ the native/Psi comparison on macOS ARM64 — native stdout `OD` (`ODOD` for
 `match_join`), exit 0, with the Terminal Psi leg agreeing — so retained
 backing and once-only cleanup hold identically in both engines.
 
-Each place keeps the same Room, count-10 premise and successor observation. Its
-hook requires count 10 and writes `D`; the successor writes `O` while borrowing
-the original Room. Exact stdout `OD` and exit 0 establish observation before
-once-only cleanup. `match_join` calls both Boolean arms and expects `ODOD`.
+Each place keeps the same Room, count-10 premise and successor observation.
+In the local, field, parameter, call-result, named-constant, nested-machine,
+helper-machine and target-body places, the entry lends the Room a transcript.
+The successor appends `O` and the
+selected cleanup receives the Room by value, appends `D`, writes 99 to its
+count and consumes the whole Room. The entry checks the number of appends
+before it writes the two recorded bytes to Console. Missing, repeated or
+early cleanup changes the count or the output. The standalone root keeps its
+original silent observation. `match_join` calls both Boolean arms and expects
+`ODOD`.
 
 ## Places
 

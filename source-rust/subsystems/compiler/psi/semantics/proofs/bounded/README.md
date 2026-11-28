@@ -60,6 +60,14 @@ at admission as the judgment `Γ ⊢ t : ⟦goal⟧`. The acceptance records
 `Judged` with the judgment's measurements, or `Refused` naming the uncovered
 family; a covered certificate the kernel rejects is rejected.
 
+A receiving verifier can replay a true builtin integer comparison as typed
+identity, or use that identity to recover the true comparison. It checks
+the cited proof in scope and matches both original operands and their
+computational type. The mathematical kernel checks the corresponding
+implication over two values of that type. The operands depend on the same
+exact values that a theorem binds. The [integer comparison rule](../../../../../../../wiki/spec/terminal-psi/integer_certificates.md#same-type-integer-identity)
+requires this in both directions.
+
 ## Normalization is not authority
 
 [integer_affine.rs](integer_affine.rs),

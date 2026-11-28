@@ -6,6 +6,45 @@ fn typed(units: &[(&str, &str)]) -> crate::source_state::TypedTrees {
     checked(units).unwrap()
 }
 
+#[test]
+fn compound_assignment_retains_the_written_integer_operator() {
+    use crate::declaration_selection::{
+        AuthoredDeclarationSelectionIntrinsic as Intrinsic,
+        AuthoredDeclarationSelectionTarget as Target,
+    };
+    let source =
+        "machine increment() { let mutable value: i32 in Wrapping = 0 as +Wrapping; value += 1; }";
+    let program = typed(&[("app.omg", source)]);
+    let at = source.find("+=").unwrap();
+    let selections = program
+        .expression_table
+        .iter_expressions()
+        .filter_map(|(handle, _)| {
+            let span = program.expression_table.source_span(handle).span;
+            (span.start == at && span.end == at + 2).then_some(handle)
+        })
+        .flat_map(|handle| {
+            program
+                .expression_table
+                .authored_selection_occurrences(handle)
+        })
+        .map(|id| {
+            program
+                .authored_declaration_selections()
+                .get(id)
+                .unwrap()
+                .target()
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(
+            selections.as_slice(),
+            [Target::Intrinsic(Intrinsic::CoreIntegerOperator(_))]
+        ),
+        "{selections:?}"
+    );
+}
+
 pub(crate) fn checked(units: &[(&str, &str)]) -> Result<crate::source_state::TypedTrees, String> {
     packages(
         &units

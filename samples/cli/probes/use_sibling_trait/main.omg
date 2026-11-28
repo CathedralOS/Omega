@@ -1,5 +1,5 @@
 // `use contracts/drawable.omg` brings a sibling file's trait into scope;
-// `Sprite::draw` satisfies it with the unqualified trait name.
+// `draw` satisfies it with the unqualified trait name.
 use contracts/drawable.omg;
 
 data Canvas {
@@ -9,11 +9,11 @@ data Sprite {
     id: i32;
 }
 data Main {}
-machine Sprite::draw(sprite: @Sprite, canvas: @mutable Canvas) satisfies |drawable|::Drawable<Sprite, Canvas>::draw {
+machine draw(sprite: @Sprite, canvas: @mutable Canvas) satisfies |drawable|::Drawable<Sprite, Canvas>::draw {
     canvas.width = 80;
 }
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     let sprite: Sprite;
     let mutable canvas: Canvas;
-    Sprite::draw(@sprite, @mutable canvas);
+    draw(@sprite, @mutable canvas);
 }

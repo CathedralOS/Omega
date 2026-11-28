@@ -1,0 +1,11 @@
+data Flag<const Tag: u64> { active: bool; }
+machine check(flag: @Flag<3>) -> bool {
+    let Flag<3> { active } = flag;
+    active
+}
+machine main() crashes Trap {
+    let flag: Flag<3> = Flag { active: true };
+    transition check(@flag) { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

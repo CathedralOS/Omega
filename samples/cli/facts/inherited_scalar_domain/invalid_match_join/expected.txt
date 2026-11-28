@@ -1,1 +1,2 @@
-false
+cannot prove the value of this cast is in the domain it adds
+domain `u64::Small` requires `self < 5`

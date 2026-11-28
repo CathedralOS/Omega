@@ -178,7 +178,11 @@ fn covered(
     }
     match goal {
         Proposition::Truth | Proposition::Falsehood => true,
-        Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => true,
+        Proposition::DeclarationIdentity(clause)
+            if clause.is_float_meaning() || clause.integer_subjects().is_some() =>
+        {
+            true
+        }
         Proposition::ScalarIeeeFloatComparison { .. }
         | Proposition::FloatIntegerConversion(_)
         | Proposition::IeeeFloatIntegerExact { .. }
@@ -673,7 +677,7 @@ impl ExactFactWork {
 /// ordinal so both passes retain their first proof when endpoints tie. Other
 /// searches, including contradiction, still read the complete fact context.
 struct BoundFacts {
-    has_mathematical_order: bool,
+    has_mathematical_relation: bool,
     by_value: ValueRows<Vec<usize>>,
     fallback: Vec<usize>,
 }
@@ -687,7 +691,7 @@ struct BoundFactCursor {
 impl BoundFacts {
     fn new(facts: &[Fact], declarations: &ValueRows<Option<usize>>) -> Self {
         let mut result = Self {
-            has_mathematical_order: false,
+            has_mathematical_relation: false,
             by_value: declarations.like(Vec::new()),
             fallback: Vec::new(),
         };
@@ -705,9 +709,11 @@ impl BoundFacts {
             ) {
                 continue;
             }
-            result.has_mathematical_order |= matches!(
+            result.has_mathematical_relation |= matches!(
                 fact.proposition(),
-                Proposition::IntegerMathLessThan(..) | Proposition::IntegerMathLessOrEqual(..)
+                Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
             );
             let complete = fact.proposition().visit_value_ids(|value| {
                 if let Some(indices) = result.by_value.get_mut(value)
@@ -2637,8 +2643,26 @@ impl<'a> Prover<'a> {
             Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
                 self.float_meaning(goal)
             }
-            Proposition::DeclarationIdentity(_) => {
-                Err("a typed Identity needs mathematical evidence")
+            Proposition::DeclarationIdentity(identity) => {
+                let (.., left, right) = identity
+                    .integer_subjects()
+                    .ok_or("a typed Identity needs mathematical evidence")?;
+                let comparison = identity
+                    .true_integer_comparison()
+                    .ok_or("identity has no builtin comparison")?;
+                let equality = self.prove(&Proposition::Equal(left.clone(), right.clone()))?;
+                let truth = node(
+                    comparison,
+                    ProofRule::PredicateDenotation {
+                        premise: Box::new(equality),
+                    },
+                );
+                Ok(node(
+                    goal.clone(),
+                    ProofRule::PredicateDenotation {
+                        premise: Box::new(truth),
+                    },
+                ))
             }
             Proposition::Falsehood => Err("the goal is false"),
             Proposition::Conjunction(parts) => {

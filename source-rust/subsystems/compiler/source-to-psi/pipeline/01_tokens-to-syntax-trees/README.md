@@ -6,6 +6,10 @@ through [declarations/items.rs](src/declarations/items.rs). The
 [streaming caller](../../driver/parse_source_batch.rs) calls this operation as it lexes each
 file, recycling each token buffer after parsing.
 
+The binary expression in a compound assignment carries the span of its operator
+token. For example, the addition in `count += step` points to `+=`, so typing
+can retain the declaration or core arithmetic rule selected at that site.
+
 The [source-files input](../../representations/source-files/source_files.rs) defines the origin and dependency scope retained on each parsed page. Run the parser unit, diagnostic and sample tests with `mbx test --locked -p source-parser`. Multi-file page scheduling and parallel dispatch live in [parse_source_batch](../../driver/parse_source_batch/batch.rs).
 
 | Follow this path | It owns |

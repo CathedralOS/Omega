@@ -350,7 +350,8 @@ impl<'syntax> TypeInputWalk<'syntax> {
                     inputs.extend(nested);
                 }
             }
-            TypeReferenceNode::StaticSelection(selection) => {
+            TypeReferenceNode::ConstructorCarrier(selection)
+            | TypeReferenceNode::StaticSelection(selection) => {
                 visit_static_argument_type_inputs(
                     syntax,
                     std::slice::from_ref(selection),
@@ -624,7 +625,7 @@ pub(in crate::resolution::declarations::generic_data) fn normalize_template_type
             );
             Ok(())
         }
-        TypeReferenceNode::StaticSelection(_) => Err(
+        TypeReferenceNode::ConstructorCarrier(_) | TypeReferenceNode::StaticSelection(_) => Err(
             "a scoped type selection must resolve before scalar template normalization".to_owned(),
         ),
         TypeReferenceNode::SomeOpening(_)
@@ -797,7 +798,8 @@ fn visit_type_positions(
                 });
             }
         }
-        TypeReferenceNode::StaticSelection(selection) => {
+        TypeReferenceNode::ConstructorCarrier(selection)
+        | TypeReferenceNode::StaticSelection(selection) => {
             super::super::uses::visit_static_argument_type_inputs(
                 syntax,
                 std::slice::from_ref(selection),

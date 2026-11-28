@@ -1,1 +1,2 @@
-cannot prove scalar result domain for return from @const-qualification-SCALAR-0 at statement 0: BelowIndex
+cannot prove the value of this cast is in the domain it adds
+domain `u64::BelowIndex` requires `self < 4`

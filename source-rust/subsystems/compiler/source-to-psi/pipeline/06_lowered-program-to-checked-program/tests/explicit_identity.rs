@@ -662,6 +662,131 @@ CoinByValue satisfies {kind}<Coin> {{
     )
 }
 
+#[test]
+fn integer_comparison_and_a_named_identity_prove_each_other() {
+    let named = |program| {
+        proof(&format!(
+            "let same(x: i32, y: i32): |proof|::Type<0> = |proof|::Identity::<i32>(x, y);\n{program}"
+        ))
+    };
+    accepted(&named(
+        "machine forward(x: i32, y: i32) requires x == y ensures same(x, y) {}",
+    ));
+    accepted(&named(
+        "machine backward(x: i32, y: i32) requires same(x, y) ensures x == y {}",
+    ));
+    accepted(&named(
+        "data Coin { value: i32; }
+machine field(a: Coin, b: Coin) requires |proof|::Identity::<Coin>(a, b)
+ensures same(a.value, b.value) {}",
+    ));
+    assert!(
+        !unproved(&named(
+            "machine wrong(x: i32, y: i32, z: i32) requires x == z ensures same(x, y) {}"
+        ))
+        .is_empty()
+    );
+}
+
+#[test]
+fn saved_operation_evidence_replays_the_integer_identity_premise() {
+    use proof_admission::{EvidenceRoute, Obligation, ObligationClass, verify_obligation};
+    use semantic_vocabulary::{Proposition, PropositionContext};
+    use source_compiler::test_support::checking::{RouteVerdict, judge_compilation};
+    use terminal_check_tables::compilation::TerminalCompilation;
+
+    let main = proof(
+        "machine increment(x: u8) -> u8 requires |proof|::Identity::<u8>(x, 1u8) { x + 1u8 }",
+    );
+    let program = Program::try_of(&[
+        ("core/foundation.omg", FOUNDATION),
+        ("product/main.omg", &main),
+    ])
+    .unwrap();
+    let verdict = judge_compilation(TerminalCompilation::Prepared(program.lowered))
+        .into_iter()
+        .next()
+        .unwrap()
+        .unwrap();
+    let RouteVerdict::Accepted(closure) = verdict else {
+        panic!("increment must be safe: {verdict:?}")
+    };
+    let published = closure.publish().unwrap();
+    let received =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&published.artifact.to_bytes())
+            .unwrap();
+    let evidence = terminal_codec::decode_operation_evidence(
+        &terminal_codec::encode_operation_evidence(&published.seals).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(evidence.module, received.view().identity());
+    let module = received.view().module();
+    terminal_codec::EvidenceSealValidator::new(module, &evidence.seals)
+        .validate_all()
+        .unwrap();
+    let [seal] = evidence.seals.as_slice() else {
+        panic!("the addition has one safety obligation")
+    };
+    let machine = module
+        .machines
+        .iter()
+        .find(|m| m.id == seal.machine)
+        .unwrap();
+    assert!(
+        machine
+            .requires
+            .iter()
+            .any(|p| matches!(p, Proposition::DeclarationIdentity(_))),
+        "Psi must retain the identity at the parameter's original type"
+    );
+    let context = PropositionContext::from_value_types_and_places(
+        machine
+            .parameters
+            .iter()
+            .chain(machine.block_parameters())
+            .chain(machine.operations().filter_map(|op| op.result.scalar_ref()))
+            .map(|v| (v.id, v.scalar_type)),
+        machine.structural_places.iter().map(|p| (p.id, p.kind)),
+    )
+    .unwrap();
+    let goal = Obligation {
+        id: seal.obligation,
+        proposition: seal.goal.clone(),
+        class: ObligationClass::Derivable,
+    };
+    let route = EvidenceRoute::CertificateDerived(seal.certificate.clone());
+    verify_obligation(
+        &context,
+        &goal,
+        &seal.assumptions,
+        &seal.axioms,
+        route.as_ref(),
+    )
+    .unwrap();
+    let without_identity = |inputs: &[Proposition]| {
+        inputs
+            .iter()
+            .map(|p| {
+                if matches!(p, Proposition::DeclarationIdentity(_)) {
+                    Proposition::Truth
+                } else {
+                    p.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        verify_obligation(
+            &context,
+            &goal,
+            &without_identity(&seal.assumptions),
+            &without_identity(&seal.axioms),
+            route.as_ref()
+        )
+        .is_err()
+    );
+}
+
 /// contracts.md, "Equality bridges and comparison facts": "a proof that
 /// builtin `x == y` is true establishes `|proof|::Identity::<T>(x, y)`."
 #[test]
@@ -812,6 +937,125 @@ fn a_synthesized_law_through_an_implementation_parameter_owes_its_comparison() {
 "
         ),
     ));
+}
+
+#[test]
+fn comparing_sum_fields_preserves_their_selected_cases() {
+    let compare = |case| {
+        format!(
+            "data Side {{ case Heads; case Tails; }}
+data Coin {{ side: Side; }}
+machine compare(a: Coin, b: Coin)
+requires a.side == b.side, a.side in Side::Heads
+ensures b.side in Side::{case} {{}}"
+        )
+    };
+    accepted(&compare("Heads"));
+    assert!(!unproved(&compare("Tails")).is_empty());
+}
+
+#[test]
+fn a_synthesized_record_comparison_preserves_its_sum_fields_case() {
+    let program = |result| {
+        format!(
+            "data Side {{ case Heads; case Tails; }}
+data Coin {{ side: Side; }}
+CoinEq satisfies Equatable<Coin> {{ }}
+machine same_side(a: Coin, b: Coin)
+requires a == b, a.side in Side::Heads
+ensures b.side in Side::{result} {{}}"
+        )
+    };
+    accepted(&program("Heads"));
+    assert!(!unproved(&program("Tails")).is_empty());
+}
+
+#[test]
+fn the_selected_field_law_proves_the_enclosing_structural_law() {
+    for kind in ["EqualImpliesIdentity", "IdentityImpliesEqual"] {
+        let inner =
+            field_law("value: i32;", "left.value == right.value", kind).replace("Coin", "Inner");
+        let outer = synthesized("inner: Inner;", kind, "")
+            .replace("use {omega}/language/core/foundation.omg as proof;", "");
+        accepted(&format!("{inner}\n{outer}"));
+    }
+    let inner = field_law(
+        "value: i32; ignored: i32;",
+        "left.value == right.value",
+        "IdentityImpliesEqual",
+    )
+    .replace("Coin", "Inner");
+    let outer = synthesized("inner: Inner;", "EqualImpliesIdentity", "")
+        .replace("use {omega}/language/core/foundation.omg as proof;", "");
+    assert!(!unproved(&format!("{inner}\n{outer}")).is_empty());
+}
+
+#[test]
+fn a_component_theorem_tracks_the_compared_field_after_a_write() {
+    let inner = field_law(
+        "value: i32;",
+        "left.value == right.value",
+        "EqualImpliesIdentity",
+    )
+    .replace("Coin", "Inner")
+    .replace("data Inner {", "data Inner [copy] {");
+    let check = |written| {
+        format!(
+            "{inner}
+data Pair {{ compared: Inner; other: Inner; }}
+machine need(a: Inner, b: Inner) requires |proof|::Identity::<Inner>(a, b) {{}}
+machine use_it(mutable a: Pair, b: Pair)
+requires InnerByValue::equals(@a.compared, @b.compared) {{
+    InnerByValue::identity_of_equal(a.compared, b.compared);
+    a.{written}.value = 9i32;
+    need(a.compared, b.compared);
+}}"
+        )
+    };
+    accepted(&check("other"));
+    call_requirement_unproved(&check("compared"));
+}
+
+#[test]
+fn a_record_comparison_proves_both_identity_laws_for_a_payload_free_sum() {
+    for kind in ["EqualImpliesIdentity", "IdentityImpliesEqual"] {
+        let cases = "data Side { case Heads; case Tails; case Edge; }";
+        accepted(&format!(
+            "{cases}\n{}",
+            synthesized("side: Side;", kind, "")
+        ));
+    }
+}
+
+fn template(body: &str) -> String {
+    format!("use {{omega}}/language/core/foundation.omg as proof;\nmachine entry() {{}}\n{body}")
+}
+
+#[test]
+fn an_uninstantiated_template_distinguishes_evidence_for_the_same_type() {
+    let comparison = |target| {
+        format!(
+            "machine forward<T [copy], E satisfies EqualImpliesIdentity<T>, F satisfies EqualImpliesIdentity<T>>(a: T, b: T) requires E::equals(@a, @b) ensures {target}::equals(@a, @b) {{}}"
+        )
+    };
+    accepted(&template(&comparison("E")));
+    assert!(!unproved(&template(&comparison("F"))).is_empty());
+}
+
+#[test]
+fn an_uninstantiated_template_owes_its_own_equality_law() {
+    accepted(&template(THROUGH_E));
+    let copy = THROUGH_E.replace("same<T,", "same<T [copy],");
+    accepted(&template(&copy));
+    let missing = copy.replace("    E::identity_of_equal(a, b);", "");
+    assert!(!unproved(&template(&missing)).is_empty());
+    let other = THROUGH_E
+        .replace(
+            "E satisfies EqualImpliesIdentity<T>>",
+            "E satisfies EqualImpliesIdentity<T>, F satisfies EqualImpliesIdentity<T>>",
+        )
+        .replace("    E::identity_of_equal", "    F::identity_of_equal");
+    call_requirement_unproved(&template(&other));
 }
 
 /// A field compared by a user comparison without evidence of its own

@@ -1229,9 +1229,33 @@ fn check_prepared_machine(
             ranking_bindings,
         )
         .and_then(|goal| {
+            let mut certify = |goal| {
+                decide_indexed(
+                    context,
+                    graph,
+                    tables,
+                    &mut knowledge,
+                    id,
+                    obligation,
+                    row.created_at,
+                    goal,
+                    unreached,
+                    activity,
+                )
+                .map(Discharged::Certificate)
+            };
             if let Proposition::DeclarationIdentity(clause) = &goal
                 && !clause.is_float_meaning()
             {
+                // Arithmetic can certify the same-type comparison directly. An
+                // enclosing record's identity or a cited law can also prove
+                // these operands identical through the mathematical signature.
+                if clause.integer_subjects().is_some() {
+                    match certify(goal.clone()) {
+                        Err(refusal) if matches!(refusal.reason, RefusalReason::Unproved(_)) => {}
+                        verdict => return verdict,
+                    }
+                }
                 return match row.kind {
                     ObligationKind::NormalGuarantee { exit, .. } => {
                         let mut at_exit = storage.at_return(
@@ -1365,19 +1389,7 @@ fn check_prepared_machine(
                 },
                 _ => Vec::new(),
             };
-            let decided = decide_indexed(
-                context,
-                graph,
-                tables,
-                &mut knowledge,
-                id,
-                obligation,
-                row.created_at,
-                goal,
-                unreached,
-                activity,
-            )
-            .map(Discharged::Certificate);
+            let decided = certify(goal);
             match decided {
                 Err(unproved)
                     if matches!(unproved.reason, RefusalReason::Unproved(_))
@@ -2813,6 +2825,12 @@ impl Bindings for ErasedTerms<'_> {
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Unbound> {
         self.runtime.whole_input(root)
     }
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Unbound> {
+        self.runtime.identity_input(subject)
+    }
     fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
         self.runtime.validate_float_meaning_source(source)
     }
@@ -4065,6 +4083,13 @@ fn search_certificate(
             );
         } else if prover.has_rules_for(goal) && !prover.beyond_rules(goal, unreached) {
             UnprovedCause::NoDerivation
+        } else if prover.has_input_counterexample(goal, unreached) {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                "an input allowed by the stated premises violates this obligation".to_owned(),
+            );
         } else {
             UnprovedCause::NoRuleForGoalForm
         };

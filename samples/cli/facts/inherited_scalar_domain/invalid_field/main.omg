@@ -6,10 +6,10 @@ domain u64::Nested::Inherited;
 
 data Box [copy] { held: u64 in Nested::Inherited; }
 machine consume(box: Box) -> u64 {
-    5 - box.held
+    5 - (box.held as -Nested::Inherited -Nested)
 }
 machine main() crashes Trap {
-    let held: Box = Box { held: 9 };
+    let held: Box = Box { held: 9u64 as +Nested +Nested::Inherited };
     transition consume(held) == 2 {
         true -> done(),
         _ -> bad()

@@ -3,9 +3,9 @@
 //
 //   * `data Cell<T> { value: T; touched: i32 in Wrapping }` — generic
 //     payload + independent domain field.
-//   * `machine Cell::set<T>` / `Cell::touch_count<T>` — unbounded
+//   * `machine set<T>` / `touch_count<T>` — unbounded
 //     generic attached machines.
-//   * `machine Cell::get<T [copy]>` — the getter alone needs a copy
+//   * `machine get<T [copy]>` — the getter alone needs a copy
 //     bound: returning the field through a shared borrow copies it.
 //     The container and setter carry no such bound.
 //   * `transition { _ -> (cell.value) }` — bare arm returning a field.
@@ -20,16 +20,16 @@ data Cell<T> {
     touched: i32 in Wrapping;
 }
 
-machine Cell::set<T>(cell: @mutable Cell<T>, v: T) {
+machine set<T>(cell: @mutable Cell<T>, v: T) {
     cell.value = v;
     cell.touched = cell.touched + 1;
 }
 
-machine Cell::get<T [copy]>(cell: @Cell<T>) -> T {
+machine get<T [copy]>(cell: @Cell<T>) -> T {
     transition { _ -> (cell.value) }
 }
 
-machine Cell::touch_count<T>(cell: @Cell<T>) -> i32 in Wrapping {
+machine touch_count<T>(cell: @Cell<T>) -> i32 in Wrapping {
     transition { _ -> (cell.touched) }
 }
 
@@ -39,23 +39,23 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
-    Cell::set(@mutable main.integer_cell, 41);
-    Cell::set(@mutable main.integer_cell, 42);
-    Cell::set(@mutable main.boolean_cell, true);
-    transition Cell::get(@main.integer_cell) == 42
-        && Cell::get(@main.boolean_cell)
-        && Cell::touch_count(@main.integer_cell) == 2 {
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
+    set(@mutable main.integer_cell, 41);
+    set(@mutable main.integer_cell, 42);
+    set(@mutable main.boolean_cell, true);
+    transition get(@main.integer_cell) == 42
+        && get(@main.boolean_cell)
+        && touch_count(@main.integer_cell) == 2 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

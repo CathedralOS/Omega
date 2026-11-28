@@ -3,12 +3,11 @@ use crate::expressions::parse::parse_expression_handle;
 use crate::token_input::cursor::Input;
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::statement::{StatementHandle, StatementNode, TableLocalData};
 use tokens::{KeywordKind, PunctuationKind};
 
-/// `let Pattern = place;`, the binding of `wiki/spec/language/patterns.md`,
+/// `let Pattern = expression;`, the binding of `wiki/spec/language/patterns.md`,
 /// "Irrefutable data bindings". The pattern is one of the data patterns a
 /// dispatch arm takes: named fields in braces, the same behind the record's
 /// name, or positional components in parentheses.
@@ -61,21 +60,34 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     };
     let rest = rest.take_punctuation(PunctuationKind::Equal, "=")?;
     let (value, after_value) = parse_expression_handle(syntax_trees, rest)?;
-    fn is_place(syntax_trees: &SyntaxTrees, expression: ExpressionHandle) -> bool {
-        match syntax_trees.expressions.expression(expression) {
-            ExpressionNode::Name { .. } => true,
-            ExpressionNode::Member(member) => is_place(syntax_trees, member.receiver),
-            _ => false,
-        }
+    let mut base = syntax_trees.expressions.expression(value);
+    while let ExpressionNode::Member(member) = base {
+        base = syntax_trees.expressions.expression(member.receiver);
     }
-    if !is_place(syntax_trees, value) {
-        // Each binding reads its field from the subject again, so the
-        // subject has to be storage that a second read finds unchanged.
-        return Err(rest.error_here(
-            "a data pattern decomposes a named value or one of its fields; bind this expression \
-             to a local first, then decompose that local",
-        ));
-    }
+    let mut statements = HandleSpan::empty();
+    let value = if matches!(base, ExpressionNode::Name { .. }) {
+        value
+    } else {
+        // Keep a computed record alive while its fields are bound. The
+        // generated name cannot be written by source and is local to this let.
+        let at = rest.source_span_until(after_value);
+        let name = Identifier::generated(format!("__pattern_subject#{}", at.span.start));
+        let capture = syntax_trees
+            .statements
+            .insert(StatementNode::LocalData(TableLocalData {
+                name: name.clone(),
+                initial_value: value,
+                ..Default::default()
+            }));
+        statements.push_contiguous(syntax_trees.items.append_statement_handle(capture));
+        let member = syntax_trees.expressions.append_identifier_path_member(name);
+        let subject = syntax_trees.expressions.insert(ExpressionNode::Name {
+            members: HandleSpan::from_parts(member, 1),
+            application: None,
+        });
+        syntax_trees.expressions.set_source_span(subject, at);
+        subject
+    };
     let rest = after_value.take_punctuation(PunctuationKind::Semicolon, ";")?;
 
     /*
@@ -99,7 +111,6 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
             pattern_fields,
         }));
     let marker = syntax_trees.items.append_statement_handle(marker);
-    let mut statements = arena::HandleSpan::empty();
     statements.push_contiguous(marker);
 
     for TableMatchField {

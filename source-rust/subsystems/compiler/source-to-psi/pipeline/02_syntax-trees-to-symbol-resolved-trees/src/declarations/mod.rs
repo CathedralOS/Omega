@@ -17,6 +17,7 @@ pub(in crate::resolution::declarations) mod callable_signatures;
 pub(crate) mod assembly;
 mod builtin_type_names;
 mod callable_types;
+mod constructor_aliases;
 mod core_policy_names;
 pub(crate) mod declaration_selection;
 pub(crate) mod declared_types;
@@ -26,6 +27,7 @@ pub(crate) mod integer_widths;
 pub(crate) mod machine_equations;
 pub(crate) mod target_families;
 pub(crate) mod trait_defaults;
+mod static_type_arguments;
 pub(crate) mod type_equations;
 
 use crate::source_inputs::SourceMap;

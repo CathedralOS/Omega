@@ -560,10 +560,7 @@ impl Program<'_> {
         let unavailable = |what| refuse_at(owner, Unserved::Call(what));
         let source = self.machine_symbol(owner)?;
         let position = self
-            .typed
-            .declaration_type_parameters(source)
-            .iter()
-            .position(|declared| declared.symbol == parameter)
+            .static_parameter_position(source, parameter)
             .and_then(|position| u32::try_from(position).ok())
             .ok_or_else(|| unavailable("static callback lost its exact parameter position"))?;
         let row = terminal_psi::static_reach::StaticReachParameter {

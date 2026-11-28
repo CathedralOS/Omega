@@ -41,7 +41,19 @@ Start at [`judge_compilation`](src/verdict.rs) to follow the checks in order. [P
 
 An abstract algebra can cite a law of its supplied record to prove identity of
 two operation results. The checker instantiates the law's signature and records
-the kernel-checked proof of the requested identity. For a concrete record determined by its fields, the
+the kernel-checked proof of the requested identity. When a caller passes a
+field by value, storage analysis traces its copy to the original input and
+field path. The field's cited theorem can then supply that field's identity
+to the enclosing record proof.
+
+A sum with only payload-free cases keeps its own inductive type in the
+kernel. Each case test eliminates a value of that type to a Boolean.
+Induction proves that choosing a constructor from those answers recovers the
+original value. The checker uses this proof to establish field identity
+from matching cases. In the opposite direction, applying each case test to
+identical values gives identical Boolean answers.
+
+For a concrete record determined by its fields, the
 [automatic discharge rule](../../../../../../wiki/spec/proofs/contracts.md#record-identity-from-field-identities)
 requires a kernel proof built from their identities. A raw float field's
 identity is one of them: an entry `Identity<f64>(a.x, b.x)` is known over the
@@ -67,6 +79,12 @@ as the truth an identity proves when the arithmetic prover leaves it open
 and an Identity is known (`Discharged::Identities`). An equality of two
 pairs gives the equality of each component (`paired`), so a record's
 identity gives each field's.
+
+When arithmetic needs a typed integer identity, the certificate cites that
+identity to prove the builtin comparison true. Conversely, a proof that the
+comparison is true can establish the typed identity. Both steps retain the
+original operands, so a receiver can replay an operation's safety proof from
+the same entry contract after publication.
 
 A law over data that contains itself is judged apart from every machine.
 Stage 05 hands this crate one

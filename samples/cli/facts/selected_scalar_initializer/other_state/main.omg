@@ -10,11 +10,11 @@ machine verify(observed: i32, first: i32, flag: bool) crashes Trap {
     machine bad() { crash Trap; }
 }
 machine exercise(flag: bool) crashes Trap {
-    let items: [i32 in Selected; 2] = [1, 38];
+    let items: [i32 in Selected; 2] = [1i32 as +Selected, 38i32 as +Selected];
     transition flag { true -> ready(items, true), false -> ready(items, false) }
     machine ready(items: [i32 in Selected; 2], flag: bool) {
     let observed: i32 in Selected = items[1];
-    verify(observed, items[0], flag);
+    verify(observed as -Selected, items[0] as -Selected, flag);
     }
 }
 machine main() crashes Trap { exercise(true); exercise(false); }

@@ -27,27 +27,13 @@ mod alias_constructors {
         payload_free: bool,
     ) -> Option<AliasConstructor> {
         let selection = selection?;
-        let (carrier, case) = if selection.type_alias_source(syntax, authored).is_some() {
-            (authored.clone(), None)
-        } else {
-            let (prefix, case) = authored.as_str(syntax).rsplit_once("::")?;
-            let mut span = authored.source_span();
-            span.span.end = span.span.start + prefix.len();
-            (
-                Identifier::new(prefix, span),
-                Some(Identifier::new(case, authored.trailing_span(case.len()))),
-            )
-        };
-        let declaration = selection.type_alias_source(syntax, &carrier)?;
-        let mut origins = syntax
-            .type_references
-            .type_alias_applications(expected)
-            .filter(|origin| origin.declaration == declaration);
-        origins.next()?;
-        if origins.next().is_some() {
-            return None;
-        }
-        drop(origins);
+        let crate::resolution::declarations::constructor_aliases::SelectedAlias {
+            carrier,
+            case,
+            declaration,
+        } = crate::resolution::declarations::constructor_aliases::selected(
+            syntax, selection, expected, authored,
+        )?;
         let template = syntax.root_item(instance.template).as_data()?;
         if let Some(case) = &case {
             let mut variants = syntax

@@ -38,7 +38,7 @@ ensures cells[index] >= 1 && cells[index] <= 12
     cells[index] = value;
 }
 
-machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput crashes Trap {
+machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput crashes Trap {
     store(@mutable main.cells);
     store_at(@mutable main.extra, 0, 6);
     transition { _ -> reduce(main) }
@@ -69,5 +69,5 @@ machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit + |p
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput crashes Trap {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }
