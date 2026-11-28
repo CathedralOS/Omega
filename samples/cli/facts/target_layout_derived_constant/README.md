@@ -43,7 +43,7 @@ producer identity. Explicit target checking/emission is not foreign-host executi
 | match join | both value arms | `through_match_join_exit` |
 | const name | named derived constant | `through_const_name_exit` |
 | other state | state arrival parameter | `through_other_state_exit` |
-| other machine | attached machine result | `through_other_machine_exit` |
+| other machine | result returned by the separate measure machine | `through_other_machine_exit` |
 | target body | ordinary selected `DerivedObservation` result | `through_target_body_exit` |
 
 The current source uses ordinary named implementations and explicit target-keyed
