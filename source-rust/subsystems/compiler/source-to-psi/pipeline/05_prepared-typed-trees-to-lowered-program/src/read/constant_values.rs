@@ -210,21 +210,8 @@ impl Program<'_> {
                 "a constant's type must permit copying",
             ));
         }
-        let qualification = match carrier {
-            ValueType::Scalar(_, qualification) | ValueType::Record(_, qualification, _) => {
-                qualification
-            }
-            ValueType::Rigid(_) => {
-                return Err(unserved("constant requires its pure snapshot materializer"));
-            }
-        };
-        // A declared domain on the constant is re-established by the
-        // materialized initializer's `as +D` entries, which this reading
-        // judges with the domain's issuer and predicate obligations.
-        if qualification.policy.is_some() {
-            return Err(unserved(
-                "qualified constant requires its declared value obligations",
-            ));
+        if matches!(carrier, ValueType::Rigid(_)) {
+            return Err(unserved("constant requires its pure snapshot materializer"));
         }
         if constant.pending_target_observation && constant.evaluated_value.is_none() {
             self.deferred_scalar_constant(id, constant)?;
@@ -337,18 +324,12 @@ impl Program<'_> {
         materialized: &Expression,
         initializer: Option<MachineId>,
     ) -> Checked<bool> {
-        let unserved = |what| refuse_at(id, Unserved::Declaration(what));
         let qualification = match materialized.result {
             Some(ValueType::Scalar(_, qualification) | ValueType::Record(_, qualification, _)) => {
                 qualification
             }
             _ => return Ok(false),
         };
-        if qualification.policy.is_some() {
-            return Err(unserved(
-                "qualified constant requires its declared value obligations",
-            ));
-        }
         // Each declared domain was added by an `as +D` entry that the cast
         // reader judged; the value is the operand beneath those entries.
         let mut leaf = materialized;
@@ -357,7 +338,7 @@ impl Program<'_> {
         {
             leaf = operand;
         }
-        if qualification.domains.is_empty() != std::ptr::eq(leaf, materialized) {
+        if qualification.is_none() != std::ptr::eq(leaf, materialized) {
             return Ok(false);
         }
         let materialized = leaf;

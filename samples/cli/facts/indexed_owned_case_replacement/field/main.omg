@@ -14,7 +14,7 @@ requires position < 4096 {
     requires position < 4096 {
         transition frames[position] {
             Frame::Empty -> 99,
-            Frame::Ready { value } -> (value - 1)
+            Frame::Ready { value } -> ((value as -PositiveSmall) - 1)
         }
     }
 }
@@ -24,7 +24,7 @@ machine run(payload: u64 in PositiveSmall) -> u64 {
 }
 data Input { payload: u64 in PositiveSmall; }
 machine witness() -> u64 {
-    let input: Input = Input { payload: 3 };
+    let input: Input = Input { payload: 3u64 as +PositiveSmall };
     run(input.payload)
 }
 machine main() crashes Trap {

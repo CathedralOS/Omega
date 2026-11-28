@@ -20,9 +20,9 @@ data DiffCarrier {
 }
 
 machine main() crashes Trap {
-    let lhs: i64 in Wrapping = 125;
-    let rhs: i64 in Wrapping = 20;
-    let carrier: DiffCarrier = DiffCarrier { diff: (compute_wrap(lhs, rhs)) as i64 };
+    let lhs: i64 in Wrapping = 125i64 as +Wrapping;
+    let rhs: i64 in Wrapping = 20i64 as +Wrapping;
+    let carrier: DiffCarrier = DiffCarrier { diff: compute_wrap(lhs, rhs) as -Wrapping };
     let check: i32 = verify_diff(carrier.diff);
     transition check == 0 {
         true -> done(),

@@ -2084,16 +2084,29 @@ impl Program<'_> {
         literal: &numeric_literals::IntegerLiteral,
         expected: Option<ScalarType>,
     ) -> Checked<(IntegerValue, IntegerType)> {
+        if literal
+            .landing()
+            .is_some_and(|landing| Policy::of_domain(landing.domain).is_some())
+        {
+            return Err(refuse_at(
+                id,
+                Unserved::Expression("integer literal in a non-exact domain"),
+            ));
+        }
+        self.integer_literal_value(id, literal, expected)
+    }
+
+    pub(super) fn integer_literal_value(
+        &self,
+        id: MachineId,
+        literal: &numeric_literals::IntegerLiteral,
+        expected: Option<ScalarType>,
+    ) -> Checked<(IntegerValue, IntegerType)> {
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
-        let landed = match literal.landing() {
-            Some(landing) => {
-                if landing.domain != numerics::arithmetic::ArithmeticDomain::Exact {
-                    return unserved("integer literal in a non-exact domain");
-                }
-                Some(landed_type(landing.landed_type, id)?)
-            }
-            None => None,
-        };
+        let landed = literal
+            .landing()
+            .map(|landing| landed_type(landing.landed_type, id))
+            .transpose()?;
         let scalar_type = match (landed, expected) {
             (Some(landed), Some(expected)) if landed != expected => {
                 return Err(refuse_at(id, Unserved::Typing("literal landed type")));

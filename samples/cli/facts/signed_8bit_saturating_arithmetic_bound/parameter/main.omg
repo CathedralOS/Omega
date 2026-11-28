@@ -22,10 +22,10 @@ machine check_param(val: i8) -> i32
 }
 
 machine main() crashes Trap {
-    let lhs: i8 in Saturating = 60;
-    let rhs: i8 in Saturating = 15;
+    let lhs: i8 in Saturating = 60i8 as +Saturating;
+    let rhs: i8 in Saturating = 15i8 as +Saturating;
     let sum_sat: i8 in Saturating = compute_sat(lhs, rhs);
-    let sum: i8 = sum_sat as i8;
+    let sum: i8 = sum_sat as -Saturating;
     let check: i32 = check_param(sum);
     transition check == 0 {
         true -> done(),
