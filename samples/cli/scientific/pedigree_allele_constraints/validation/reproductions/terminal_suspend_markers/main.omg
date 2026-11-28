@@ -1,3 +1,4 @@
+// Expected exit: 0
 // Marked terminal machine calls retain their ordinary operational envelope.
 // Contextual acknowledgement words followed by '(' remain callable names.
 public machine wait() -> bool blocks { true }
