@@ -228,7 +228,7 @@ impl AcceptedTerminalSource {
         primary
             .constructions
             .sort_unstable_by_key(|&(machine, operation, ..)| (machine, operation));
-        primary.folded_calls.sort_by_key(|&(machine, ..)| machine);
+        primary.folded_calls.sort_by_key(|call| call.machine);
         let generic_callables = source.correspondence.forms[1..]
             .iter()
             .zip(further_forms)

@@ -21,6 +21,7 @@ const MAX_EXPANSIONS_PER_MACHINE: usize = 64;
 /// Expand every edge whose affine disposal needs an active sum case.
 pub(crate) fn expand_unmatched_sums(
     module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     tables: &mut CheckTables,
     sources: &mut IdTable<MachineId, MachineSources>,
 ) -> Checked<()> {
@@ -44,7 +45,7 @@ pub(crate) fn expand_unmatched_sums(
     while machine_index < machine_count {
         let missing = {
             let module = &*module;
-            let walks = ModuleWalks::new(module);
+            let walks = ModuleWalks::new(module, nominal_calls);
             loop {
                 let Some(machine) = module.machines.get(machine_index) else {
                     break None;

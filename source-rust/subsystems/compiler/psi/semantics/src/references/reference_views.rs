@@ -47,6 +47,10 @@ pub fn descriptor_value_transfer_matches<'types>(
 /// A borrow of descriptor storage still requires its exact carrier.
 pub fn successor_argument_carrier_matches(
     types: &[StructuralTypeDeclaration],
+    tail: Option<(
+        crate::calls::NominalTailCalls<'_>,
+        &terminal_psi::Terminator,
+    )>,
     source: StructuralTypeId,
     argument: &terminal_psi::StructuralArgument,
     parameter: &terminal_psi::StructuralParameterDeclaration,
@@ -57,16 +61,18 @@ pub fn successor_argument_carrier_matches(
         &argument.path,
         Some(parameter.structural_type),
     )
-        .is_some_and(|actual| {
-            actual == parameter.structural_type
-                || crate::structural_declaration(types.iter(), parameter.structural_type)
-                    .is_some_and(|row| row.shape.is_canonical_view_descriptor())
-                    && structural_actual_matches(
-                        types,
-                        (actual, argument.access),
-                        (parameter.structural_type, parameter.access),
-                    )
-        })
+    .is_some_and(|actual| {
+        actual == parameter.structural_type
+            || tail
+                .is_some_and(|(calls, at)| calls.argument_matches(at, actual, argument, parameter))
+            || crate::structural_declaration(types.iter(), parameter.structural_type)
+                .is_some_and(|row| row.shape.is_canonical_view_descriptor())
+                && structural_actual_matches(
+                    types,
+                    (actual, argument.access),
+                    (parameter.structural_type, parameter.access),
+                )
+    })
 }
 
 pub(crate) fn structural_actual_matches(

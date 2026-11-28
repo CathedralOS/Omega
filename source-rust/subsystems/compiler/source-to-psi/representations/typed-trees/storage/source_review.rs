@@ -13,12 +13,12 @@ pub enum SourceNode {
 
 /// One actual emitted invocation and the typed occurrence that produced it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SourceCallCorrespondence {
+pub struct SourceCallCorrespondence<Site = semantic_vocabulary::InvocationSite> {
     /// The lowered machine that executes this invocation.
     pub machine: semantic_vocabulary::MachineId,
     /// The original member before call-component folding.
     pub source_member: semantic_vocabulary::MachineId,
-    pub site: semantic_vocabulary::InvocationSite,
+    pub site: Site,
     /// Combining a call cycle into one loop does not change this original
     /// source owner or its static argument environment.
     pub owner: SymbolHandle,

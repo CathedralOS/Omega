@@ -206,12 +206,12 @@ pub(crate) fn width_questions_are_minted(
                     .binary_search_by_key(
                         &(
                             caller.id,
-                            operation.id,
+                            terminal_psi::CallSite::Operation(operation.id),
                             terminal_psi::generic_calls::CallTypePosition::Parameter(
                                 ordinal as u32,
                             ),
                         ),
-                        |row| (row.caller, row.operation, row.position),
+                        |row| row.key(),
                     )
                     .is_ok()
                 {
@@ -890,13 +890,14 @@ impl<'s, 'r, 'm> ClaimRows<'s, 'r, 'm> {
 /// rows are the ones `lowered` itself owes and states.
 pub(crate) fn follow_the_lowered_form(
     id: MachineId,
-    module: &terminal_psi::TerminalModule,
+    formed: crate::formation::FormedModule<'_>,
     lowered: &TerminalMachine,
     tables: &MachineTables,
     types: &IdTable<ValueId, ScalarType>,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     rows: ClaimRows<'_, '_, '_>,
 ) -> Checked<NormalGuarantees> {
+    let module = formed.source();
     let replays = rows.replays();
     values_are_declared(id, lowered, tables)?;
     let returned =
@@ -975,7 +976,11 @@ pub(crate) fn follow_the_lowered_form(
                 None => terminal_semantics::plain_affine::MachineAffine::new(module, id),
             };
             own_claims = walks
-                .and_then(|walks| walks.verify_claims())
+                .and_then(|walks| {
+                    walks
+                        .with_nominal_calls(formed.nominal_calls())
+                        .verify_claims()
+                })
                 .map_err(|error| affine_refusal(id, error))?;
             Some(&own_claims)
         }

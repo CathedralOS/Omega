@@ -1069,9 +1069,9 @@ impl<'source> Questions<'source> {
                 }
             }
             let folded_calls = &correspondence.folded_calls;
-            let start = folded_calls.partition_point(|(emitted, ..)| *emitted < machine.id);
+            let start = folded_calls.partition_point(|call| call.machine < machine.id);
             let calls = &folded_calls[start..];
-            let count = calls.partition_point(|(emitted, ..)| *emitted == machine.id);
+            let count = calls.partition_point(|call| call.machine == machine.id);
             if count == 0 {
                 continue;
             }
@@ -1081,7 +1081,8 @@ impl<'source> Questions<'source> {
                 .flat_map(|block| block.terminator.successor_edges())
                 .collect::<Vec<_>>();
             successors.sort_unstable_by_key(|(edge, _)| *edge);
-            for &(_, edge, owner, node) in &calls[..count] {
+            for call in &calls[..count] {
+                let (edge, owner, node) = (call.site, call.owner, call.source);
                 let Ok(position) = successors.binary_search_by_key(&edge, |(edge, _)| *edge) else {
                     continue;
                 };

@@ -1245,6 +1245,7 @@ impl BorrowedStorageClosure for crate::module_analyses::ModuleAnalyses<'_> {
 /// callee summaries other walks over the bundle completed. Each answer is
 /// the one a walk alone would give.
 pub struct MachineAffine<'s> {
+    nominal_calls: &'s [terminal_psi::generic_calls::NominalCallType],
     module: &'s terminal_psi::TerminalModule,
     machine: &'s TerminalMachine,
     /// The bundle that builds this machine's closure, or `None` when the walk
@@ -1264,6 +1265,14 @@ pub struct MachineAffine<'s> {
 }
 
 impl<'s> MachineAffine<'s> {
+    pub fn with_nominal_calls(
+        mut self,
+        rows: &'s [terminal_psi::generic_calls::NominalCallType],
+    ) -> Self {
+        self.nominal_calls = rows;
+        self
+    }
+
     /// The walks of `identity` alone: they build the machine's closure and
     /// replay every callee themselves.
     pub fn new(
@@ -1274,6 +1283,7 @@ impl<'s> MachineAffine<'s> {
             module,
             machine: module_machine(module, identity)?,
             analyses: None,
+            nominal_calls: &[],
             graph: std::cell::OnceCell::new(),
             shared: None,
             fences: fences::CallFences::new(module),
@@ -1290,6 +1300,7 @@ impl<'s> MachineAffine<'s> {
             module,
             machine: module_machine(module, identity)?,
             analyses: Some(analyses),
+            nominal_calls: analyses.nominal_calls,
             graph: std::cell::OnceCell::new(),
             shared: Some((&analyses.fences, &analyses.type_permissions)),
             fences: fences::CallFences::new(module),
@@ -2311,8 +2322,24 @@ fn walk(
             ));
         }
         for ((edge, target), arguments) in successors.into_iter().zip(arguments) {
-            validate_successor(machine, types, &contracts, target, arguments)
-                .map_err(|error| error.at(Site::Edge(edge)))?;
+            validate_successor(
+                machine,
+                types,
+                &contracts,
+                target,
+                arguments,
+                walks.map(|w| {
+                    (
+                        crate::calls::NominalTailCalls {
+                            module: w.module,
+                            caller: machine,
+                            rows: w.nominal_calls,
+                        },
+                        &block.terminator,
+                    )
+                }),
+            )
+            .map_err(|error| error.at(Site::Edge(edge)))?;
         }
     }
     // Copy permission does not erase an explicitly destructive window.
@@ -2604,6 +2631,10 @@ fn validate_successor(
     )>],
     target: semantic_vocabulary::BlockId,
     arguments: &[StructuralArgument],
+    tail: Option<(
+        crate::calls::NominalTailCalls<'_>,
+        &terminal_psi::Terminator,
+    )>,
 ) -> Result<(), Error> {
     let target = machine
         .blocks
@@ -2634,7 +2665,7 @@ fn validate_successor(
             .ok_or(Error::malformed(
                 "structural successor argument has no actual source declaration",
             ))?;
-        if !crate::successor_argument_carrier_matches(types, source, argument, parameter) {
+        if !crate::successor_argument_carrier_matches(types, tail, source, argument, parameter) {
             return Err(Error::malformed(
                 "structural successor argument differs from its parameter type",
             ));

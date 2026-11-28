@@ -871,17 +871,19 @@ pub(crate) fn discharge_inner(
 ) -> Checked<Discharge> {
     let prepared = prepare_discharge(elaboration, laws, None, activity)?;
     let module = &elaboration.module;
-    let analyses = terminal_semantics::ModuleAnalyses::new(module).map_err(|error| {
-        refusal(
-            RefusalReason::Unsupported,
-            error.machine(),
-            error
-                .operation(module)
-                .map(Construct::Operation)
-                .unwrap_or(Construct::Machine),
-            &error.in_module(module),
-        )
-    })?;
+    let analyses = terminal_semantics::ModuleAnalyses::new(module)
+        .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
+        .map_err(|error| {
+            refusal(
+                RefusalReason::Unsupported,
+                error.machine(),
+                error
+                    .operation(module)
+                    .map(Construct::Operation)
+                    .unwrap_or(Construct::Machine),
+                &error.in_module(module),
+            )
+        })?;
     let discharged = finish_discharge(
         ElaborationView {
             module: &elaboration.module,
@@ -2237,7 +2239,7 @@ fn with_prepared_machine<'r, Outcome>(
     // A consumer re-checking a saved proof decides rows too, so it checks
     // them the same way.
     let normal_guarantees =
-        minted::follow_the_lowered_form(id, module, lowered, tables, &types, inhabitation, rows)?;
+        minted::follow_the_lowered_form(id, formed, lowered, tables, &types, inhabitation, rows)?;
     let graph = Graph::new(id, lowered, tables)?;
     theorems::validate(module, lowered, tables, &graph)?;
     // A machine check of the module the replays were built from reads the
@@ -2272,14 +2274,16 @@ fn with_prepared_machine<'r, Outcome>(
                 (references, analyses.types())
             }
             None => {
-                independent = terminal_semantics::ModuleAnalyses::new(module).map_err(|error| {
-                    refusal(
-                        RefusalReason::Unsupported,
-                        id,
-                        Construct::Machine,
-                        &error.in_module(module),
-                    )
-                })?;
+                independent = terminal_semantics::ModuleAnalyses::new(module)
+                    .map(|analyses| analyses.with_nominal_calls(formed.nominal_calls()))
+                    .map_err(|error| {
+                        refusal(
+                            RefusalReason::Unsupported,
+                            id,
+                            Construct::Machine,
+                            &error.in_module(module),
+                        )
+                    })?;
                 (
                     independent.analysis(
                         terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
@@ -2293,6 +2297,7 @@ fn with_prepared_machine<'r, Outcome>(
             id,
             lowered,
             module,
+            formed.nominal_calls(),
             &graph,
             tables,
             &types,

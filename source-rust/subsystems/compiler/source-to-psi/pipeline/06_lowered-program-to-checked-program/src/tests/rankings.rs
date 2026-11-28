@@ -1,4 +1,6 @@
 //! Loop progress controls tie each comparison to the cycle and value it checks.
+mod generic_slice;
+
 use super::*;
 use crate::reverify;
 use terminal_check_tables::obligations::ObligationRow;
@@ -281,7 +283,15 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
         text
     };
     let source = sources
-        .add("rankings/source.omg".into(), text.to_owned())
+        .add_checked_instance(
+            "rankings/source.omg".into(),
+            text,
+            "rankings".into(),
+            Some(semantic_vocabulary::PackageKeyIdentity::from_digest([0x71; 32]).unwrap()),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
         .source_id;
     let core = sources
         .add_with_metadata(

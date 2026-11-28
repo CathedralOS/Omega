@@ -90,6 +90,14 @@ impl Storage<'_> {
                 let source = self.argument(argument, Construct::Edge(edge))?;
                 if !terminal_semantics::successor_argument_carrier_matches(
                     self.types,
+                    Some((
+                        terminal_semantics::calls::NominalTailCalls {
+                            module: self.module,
+                            caller: self.lowered,
+                            rows: self.nominal_calls,
+                        },
+                        terminator,
+                    )),
                     self.root_type(argument.place, Construct::Edge(edge))?,
                     argument,
                     parameter,

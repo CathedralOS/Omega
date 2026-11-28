@@ -26,6 +26,69 @@ pub fn const_array_argument_matches(
     dependent_argument_matches(module, caller, callee, arguments, actual, expected, None)
 }
 
+/// Open nominal applications at tail calls whose bodies share one frame.
+/// Closed Psi has no such correspondence.
+#[derive(Clone, Copy)]
+pub struct NominalTailCalls<'a> {
+    pub module: &'a terminal_psi::TerminalModule,
+    pub caller: &'a terminal_psi::TerminalMachine,
+    pub rows: &'a [terminal_psi::generic_calls::NominalCallType],
+}
+
+impl NominalTailCalls<'_> {
+    pub(crate) fn argument_matches(
+        self,
+        terminator: &terminal_psi::Terminator,
+        actual: semantic_vocabulary::StructuralTypeId,
+        argument: &terminal_psi::StructuralArgument,
+        formal: &terminal_psi::StructuralParameterDeclaration,
+    ) -> bool {
+        use terminal_psi::generic_calls::CallTypePosition;
+        use terminal_psi::{CallSite, Terminator};
+        let Terminator::Jump {
+            edge,
+            arguments,
+            structural_arguments,
+            ..
+        } = terminator
+        else {
+            return false;
+        };
+        let position = formal.position;
+        let site = CallSite::Edge(*edge);
+        let key = (self.caller.id, site, CallTypePosition::Parameter(position));
+        let Ok(index) = self.rows.binary_search_by_key(&key, |row| row.key()) else {
+            return false;
+        };
+        let row = &self.rows[index];
+        let Some(callee) = self.module.machine(row.callee) else {
+            return false;
+        };
+        row.actual == actual
+            && row.expected == formal.structural_type
+            && argument.access == formal.access
+            && structural_arguments.get(position as usize) == Some(argument)
+            && callee
+                .structural_parameters
+                .get(position as usize)
+                .is_some_and(|declared| {
+                    declared.structural_type == formal.structural_type
+                        && declared.access == formal.access
+                        && declared.multiplicity == formal.multiplicity
+                        && declared.qualifications == formal.qualifications
+                        && declared.projected_qualifications == formal.projected_qualifications
+                        && declared.additional_input_qualifications
+                            == formal.additional_input_qualifications
+                })
+            && self
+                .caller
+                .call_formations
+                .iter()
+                .any(|formation| formation.site == site && formation.tail_callee == Some(callee.id))
+            && nominal_call_type_matches(self.module, self.caller, callee, arguments, row)
+    }
+}
+
 /// A checked source correspondence supplies nominal equality; the lowered
 /// representation still supplies and checks access, fields and array geometry.
 pub fn nominal_call_type_matches(

@@ -447,6 +447,7 @@ struct ReachedMachines {
 /// Everything derived from one immutable module that several checks read.
 /// See the module documentation for what may be shared.
 pub struct ModuleAnalyses<'m> {
+    pub(crate) nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
     tracks_native_addresses: bool,
     module: &'m TerminalModule,
     machine_slots: MachineSlots,
@@ -484,6 +485,7 @@ impl<'m> ModuleAnalyses<'m> {
             .map(|(_, slot)| &module.machines[*slot])
             .collect();
         Ok(Self {
+            nominal_calls: &[],
             tracks_native_addresses: crate::storage::native_borrows::tracks_native_addresses(
                 module,
             ),
@@ -499,6 +501,14 @@ impl<'m> ModuleAnalyses<'m> {
             callable_values: OnceLock::new(),
             package_sites: OnceLock::new(),
         })
+    }
+
+    pub fn with_nominal_calls(
+        mut self,
+        rows: &'m [terminal_psi::generic_calls::NominalCallType],
+    ) -> Self {
+        self.nominal_calls = rows;
+        self
     }
 
     /// Replay the package sites once for all consumers of this module's analyses.

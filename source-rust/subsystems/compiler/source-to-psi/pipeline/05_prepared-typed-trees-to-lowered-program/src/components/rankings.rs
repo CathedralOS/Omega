@@ -45,11 +45,10 @@ pub(super) fn carry(
                 if target.ranking.is_some() || site.arguments.len() != target.parameters.len() {
                     continue;
                 }
-                let inputs =
-                    forwarded_inputs(&source.parameters, &target.parameters, site.arguments);
+                let inputs = forwarded_inputs(source, target, site.arguments);
                 let Some(ranks) = source.ranking.as_ref().and_then(|ranks| {
                     carry_ranking(ranks, |rank| {
-                        substitute(rank, target, |slot| {
+                        substitute(rank, source, target, |slot| {
                             let position =
                                 inputs.binary_search_by_key(&slot, |(slot, _)| *slot).ok()?;
                             inputs[position].1.clone()
@@ -93,7 +92,9 @@ pub(super) fn carry(
             }
             let Some(ranks) = target.ranking.as_ref().and_then(|ranks| {
                 carry_ranking(ranks, |rank| {
-                    substitute(rank, source, |slot| site.arguments.get(slot).cloned())
+                    substitute(rank, target, source, |slot| {
+                        site.arguments.get(slot).cloned()
+                    })
                 })
             }) else {
                 continue;
@@ -131,8 +132,8 @@ fn carry_ranking(
 /// Invert only exact formal bindings. If two target formals receive the
 /// same source formal, neither is selected as that measure's identity.
 fn forwarded_inputs(
-    source: &[ValueType],
-    target: &[ValueType],
+    source: &Signature,
+    target: &Signature,
     arguments: &[Expression],
 ) -> Vec<(usize, Option<Expression>)> {
     let mut bindings = Vec::with_capacity(arguments.len());
@@ -150,14 +151,14 @@ fn forwarded_inputs(
             }
             _ => continue,
         };
-        let Some(parameter) = source.get(slot) else {
+        let Some(parameter) = source.parameters.get(slot) else {
             continue;
         };
-        let Some(received) = target.get(position) else {
+        let Some(received) = target.parameters.get(position) else {
             continue;
         };
         if !same_shape(Some(*parameter), argument.result)
-            || !same_shape(Some(*received), Some(*parameter))
+            || !same_rank_input(source, slot, target, position)
         {
             continue;
         }
@@ -182,6 +183,7 @@ fn forwarded_inputs(
 
 fn substitute(
     rank: &Expression,
+    owner: &Signature,
     caller: &Signature,
     actuals: impl Fn(usize) -> Option<Expression> + Copy,
 ) -> Option<Expression> {
@@ -203,8 +205,8 @@ fn substitute(
         } => ExpressionKind::Strict {
             operation: Strict::Subtract,
             policy: *policy,
-            left: Box::new(substitute(left, caller, actuals)?),
-            right: Box::new(substitute(right, caller, actuals)?),
+            left: Box::new(substitute(left, owner, caller, actuals)?),
+            right: Box::new(substitute(right, owner, caller, actuals)?),
         },
         ExpressionKind::CollectionMeasure {
             base,
@@ -217,7 +219,8 @@ fn substitute(
             let ExpressionKind::Slot(input) = actual.kind else {
                 return None;
             };
-            if !same_shape(actual.result, base.result)
+            if !same_shape(owner.parameters.get(slot).copied(), base.result)
+                || !same_rank_input(owner, slot, caller, input)
                 || caller.parameters.get(input).copied() != actual.result
                 || !matches!(actual.result, Some(ValueType::Record(..)))
             {
@@ -231,6 +234,27 @@ fn substitute(
         _ => return None,
     };
     Some(result)
+}
+
+/// A whole slice passed to a helper retains its element count. An applied
+/// element type can have distinct storage declarations in the two checking
+/// machines. The transfer checks that type and the actual const arguments;
+/// ranking only selects the receiving formal whose length is measured.
+fn same_rank_input(from: &Signature, slot: usize, to: &Signature, position: usize) -> bool {
+    let left = from.parameters.get(slot).copied();
+    let right = to.parameters.get(position).copied();
+    same_shape(left, right) || {
+        let slice = |signature: &Signature, position| {
+            signature
+                .borrowed(position)
+                .is_some_and(|formal| formal.referent == crate::body::BorrowedReferent::Slice)
+        };
+        matches!(
+            (left, right),
+            (Some(ValueType::Record(..)), Some(ValueType::Record(..)))
+        ) && slice(from, slot)
+            && slice(to, position)
+    }
 }
 
 /// A measure reads a value's shape, never its loans. A view lent again to a
@@ -274,6 +298,26 @@ fn integer_input(value: &Expression, caller: &Signature) -> bool {
 mod tests {
     use super::*;
 
+    fn signature(parameters: &[ValueType]) -> Signature {
+        Signature {
+            operational: Default::default(),
+            parameters: parameters.to_vec(),
+            erased: Vec::new(),
+            borrowed: Vec::new(),
+            result: None,
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            content_ensures: Vec::new(),
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            reaches: crate::Ceiling::Inferred,
+            invokes: crate::Ceiling::Inferred,
+            crashes: crate::body::CrashCeiling::Authored(Vec::new()),
+            termination: crate::body::Termination::Silent,
+            ranking: None,
+        }
+    }
+
     #[test]
     fn forwarded_rank_inputs_require_one_exact_formal() {
         let ty = ValueType::plain(ScalarType::Boolean);
@@ -283,9 +327,17 @@ mod tests {
             result: Some(ty),
             source: crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
         };
-        let ambiguous = forwarded_inputs(&[ty], &[ty, ty], &[slot(0), slot(0)]);
+        let ambiguous = forwarded_inputs(
+            &signature(&[ty]),
+            &signature(&[ty, ty]),
+            &[slot(0), slot(0)],
+        );
         assert!(ambiguous[0].1.is_none());
-        let permuted = forwarded_inputs(&[ty, ty], &[ty, ty], &[slot(1), slot(0)]);
+        let permuted = forwarded_inputs(
+            &signature(&[ty, ty]),
+            &signature(&[ty, ty]),
+            &[slot(1), slot(0)],
+        );
         assert!(matches!(
             permuted[0].1.as_ref().unwrap().kind,
             ExpressionKind::Slot(1)
@@ -298,7 +350,9 @@ mod tests {
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
                 .unwrap(),
         ));
-        assert!(forwarded_inputs(&[ty], &[different], &[slot(0)]).is_empty());
+        assert!(
+            forwarded_inputs(&signature(&[ty]), &signature(&[different]), &[slot(0)]).is_empty()
+        );
     }
 
     /// `count(items: @[T]) terminates by items -> Slice::Length` hands its
@@ -331,7 +385,9 @@ mod tests {
             result: Some(view(1)),
             source,
         };
-        let inputs = forwarded_inputs(&[view(1)], &[view(2)], std::slice::from_ref(&lent));
+        let owner = signature(&[view(1)]);
+        let helper = signature(&[view(2)]);
+        let inputs = forwarded_inputs(&owner, &helper, std::slice::from_ref(&lent));
         let [(0, Some(carried))] = inputs.as_slice() else {
             panic!("the reborrowed view is the helper's subject: {inputs:?}");
         };
@@ -353,24 +409,7 @@ mod tests {
             ))),
             source,
         };
-        let helper = Signature {
-            operational: Default::default(),
-            parameters: vec![view(2)],
-            erased: Vec::new(),
-            borrowed: Vec::new(),
-            result: None,
-            membership_requires: Vec::new(),
-            membership_ensures: Vec::new(),
-            content_ensures: Vec::new(),
-            requires: Vec::new(),
-            ensures: Vec::new(),
-            reaches: crate::Ceiling::Inferred,
-            invokes: crate::Ceiling::Inferred,
-            crashes: crate::body::CrashCeiling::Authored(Vec::new()),
-            termination: crate::body::Termination::Silent,
-            ranking: None,
-        };
-        let measure = substitute(&length(formal(0, view(1))), &helper, |_| {
+        let measure = substitute(&length(formal(0, view(1))), &owner, &helper, |_| {
             Some(carried.clone())
         })
         .expect("the helper observes the same length");
@@ -385,6 +424,6 @@ mod tests {
             crate::body::Qualification::NONE,
             crate::body::Regions(2),
         );
-        assert!(forwarded_inputs(&[view(1)], &[other], &[lent]).is_empty());
+        assert!(forwarded_inputs(&owner, &signature(&[other]), &[lent]).is_empty());
     }
 }

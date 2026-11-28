@@ -1614,6 +1614,7 @@ fn finish_reading_into<'source>(
     elaboration.nominal_calls = program.publish_nominal_calls(
         &source.calls,
         &source.folded_calls,
+        &components.forwarded_consts,
         &mut elaboration.module,
     )?;
     source.readiness = program.publish_readiness(diagnostic, &mut elaboration.module)?;
@@ -2131,7 +2132,7 @@ fn lower_program_with_parallel<'source>(
                 bodies,
                 component,
                 components.has_separate_entry(id),
-                components.forwarded_consts(id),
+                &components.forwarded_consts,
                 signatures,
                 &outcomes,
                 &declared.records,
@@ -2496,10 +2497,17 @@ fn finish_storage(
     let module = &mut elaboration.module;
     let tables = &mut elaboration.tables;
     let sources = &mut elaboration.sources;
-    sum_disposal::expand_unmatched_sums(module, tables, sources)?;
-    references::ends::install(module, tables, sources, further, parallel)?;
+    sum_disposal::expand_unmatched_sums(module, &elaboration.nominal_calls, tables, sources)?;
+    references::ends::install(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        further,
+        parallel,
+    )?;
     references::default_obligations::install(module, tables, sources, parallel)?;
-    sum_disposal::expand_unmatched_sums(module, tables, sources)?;
+    sum_disposal::expand_unmatched_sums(module, &elaboration.nominal_calls, tables, sources)?;
     let sources = &*sources;
     // Each machine's storage plan comes from its own ownership walk over the
     // module; the walks run on the invocation's workers (`plan_then_apply`).
@@ -2509,6 +2517,7 @@ fn finish_storage(
     // as reading every machine.
     lower::machine_order::plan_then_apply_with(
         module,
+        &elaboration.nominal_calls,
         parallel,
         |walks, machine| storage_plan(walks, machine, names, sources),
         |plan| match plan {
@@ -2532,7 +2541,7 @@ fn finish_storage(
         return Err(first);
     }
     lower::publish_write_frames(module)?;
-    publication::claims::publish(diagnostic, module, parallel)?;
+    publication::claims::publish(diagnostic, module, &elaboration.nominal_calls, parallel)?;
     // This is the emitted behavior before proving or publication. Keeping its
     // inventory here lets product consumers retain the exact judged module.
     module.execution.unoptimized_behavior = module

@@ -45,12 +45,8 @@ pub struct SourceFormCorrespondence {
         symbols::SymbolHandle,
         crate::source_state::expression::ExpressionHandle,
     )>,
-    pub folded_calls: Vec<(
-        MachineId,
-        semantic_vocabulary::EdgeId,
-        symbols::SymbolHandle,
-        crate::source_state::SourceNode,
-    )>,
+    pub folded_calls:
+        Vec<crate::source_state::SourceCallCorrespondence<semantic_vocabulary::EdgeId>>,
     pub selection_questions: Option<crate::selection_questions::RawSelectionQuestions>,
 }
 

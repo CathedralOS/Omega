@@ -141,7 +141,7 @@ fn walks_sharing_one_round_answer_as_they_do_alone() {
         .ok()
         .expect("the chain has reference-end candidates");
     for order in [ids(&module), ids(&module).into_iter().rev().collect()] {
-        let round = ModuleWalks::new(&module);
+        let round = ModuleWalks::new(&module, &[]);
         let sharing = round
             .reference_end_candidates()
             .ok()
@@ -271,6 +271,7 @@ fn storage_rounds_through_shared_walks_leave_the_module_planning_alone_leaves() 
         let mut module = chain().module;
         crate::lower::machine_order::plan_then_apply_with(
             &mut module,
+            &[],
             parallel,
             |round, machine| round.affine(machine.id).and_then(|walks| walks.plan()),
             |plan| {

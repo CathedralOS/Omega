@@ -28,6 +28,7 @@ use terminal_semantics::plain_affine::{self, MachineAffine, Site};
 /// module it leaves.
 pub(crate) struct ModuleWalks<'m> {
     module: &'m TerminalModule,
+    nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
     /// `None` when the module repeats a machine identity, which the bundle
     /// refuses. Each walk then builds its own closure, which refuses that
     /// module with the same error whenever the walk needs the closure, so
@@ -36,10 +37,16 @@ pub(crate) struct ModuleWalks<'m> {
 }
 
 impl<'m> ModuleWalks<'m> {
-    pub(crate) fn new(module: &'m TerminalModule) -> Self {
+    pub(crate) fn new(
+        module: &'m TerminalModule,
+        nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
+    ) -> Self {
         Self {
             module,
-            analyses: ModuleAnalyses::new(module).ok(),
+            nominal_calls,
+            analyses: ModuleAnalyses::new(module)
+                .map(|a| a.with_nominal_calls(nominal_calls))
+                .ok(),
         }
     }
 
@@ -60,7 +67,8 @@ impl<'m> ModuleWalks<'m> {
     ) -> Result<MachineAffine<'_>, plain_affine::Error> {
         match &self.analyses {
             Some(analyses) => analyses.affine(machine),
-            None => MachineAffine::new(self.module, machine),
+            None => MachineAffine::new(self.module, machine)
+                .map(|walks| walks.with_nominal_calls(self.nominal_calls)),
         }
     }
 
@@ -103,6 +111,7 @@ pub(crate) fn plan_then_apply<Plan: Send, Error>(
 ) -> Result<(), Error> {
     plan_then_apply_with(
         module,
+        &[],
         worker_budget::current_workers() > 1,
         plan,
         reads,
@@ -112,6 +121,7 @@ pub(crate) fn plan_then_apply<Plan: Send, Error>(
 
 pub(crate) fn plan_then_apply_with<Plan: Send, Error>(
     module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     parallel: bool,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
@@ -121,7 +131,7 @@ pub(crate) fn plan_then_apply_with<Plan: Send, Error>(
     let advance: Vec<Option<Plan>> = if parallel && count >= 2 {
         use rayon::prelude::*;
         let module = &*module;
-        let walks = ModuleWalks::new(module);
+        let walks = ModuleWalks::new(module, nominal_calls);
         module
             .machines
             .par_iter()
@@ -131,13 +141,19 @@ pub(crate) fn plan_then_apply_with<Plan: Send, Error>(
     } else {
         (0..count).map(|_| None).collect()
     };
-    plan_then_apply_from_advance(module, advance, plan, reads, |machine, _, planned| {
-        apply(machine, planned)
-    })
+    plan_then_apply_from_advance(
+        module,
+        nominal_calls,
+        advance,
+        plan,
+        reads,
+        |machine, _, planned| apply(machine, planned),
+    )
 }
 
 pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
     module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     mut advance: Vec<Option<Plan>>,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
@@ -187,7 +203,7 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
         // here, so the walks planned again share one `ModuleWalks` round.
         let edit = {
             let module = &*module;
-            let walks = ModuleWalks::new(module);
+            let walks = ModuleWalks::new(module, nominal_calls);
             loop {
                 let Some(machine) = module.machines.get(ordinal) else {
                     break None;

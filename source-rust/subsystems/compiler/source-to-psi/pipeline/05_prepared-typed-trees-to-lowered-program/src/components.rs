@@ -35,6 +35,8 @@ use crate::body::{
 };
 use crate::{Unserved, refuse};
 
+mod constant_inputs;
+pub(crate) use constant_inputs::ForwardedConsts;
 mod graph;
 pub(crate) use graph::Components;
 mod rankings;
@@ -231,27 +233,7 @@ pub(crate) fn components<'a>(
     for machine in forwarding {
         table.forward_entry(machine);
     }
-    for (machine, inputs) in const_scopes {
-        if inputs.is_empty() || table.members(machine)? != [machine] {
-            continue;
-        }
-        let signature =
-            terminal_check_tables::row(signatures, machine, machine, Construct::Machine)?;
-        for (slot, value) in signature.formal_values().into_iter().enumerate() {
-            if value.is_some_and(|value| inputs.iter().any(|input| input.value == value))
-                && calls
-                    .calls(index(machine))
-                    .iter()
-                    .filter(|site| site.callee == machine)
-                    .all(|site| {
-                        matches!(site.arguments.get(slot).map(|arg| &arg.kind),
-                        Some(ExpressionKind::Slot(actual)) if *actual == slot)
-                    })
-            {
-                table.forwarded_consts.push((machine, slot));
-            }
-        }
-    }
+    table.forwarded_consts = ForwardedConsts::discover(&calls, &table, signatures, const_scopes)?;
     share_loop_entries(bodies, signatures, &calls, &mut table)?;
     share_rank_preserving_entries(signatures, &calls, &mut table);
     Ok(table)
