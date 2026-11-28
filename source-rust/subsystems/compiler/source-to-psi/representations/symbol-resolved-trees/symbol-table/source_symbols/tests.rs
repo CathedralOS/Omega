@@ -2430,7 +2430,7 @@ mod integer_types {
     }
 
     #[test]
-    fn the_integer_family_heads_are_installed_once_and_are_not_carriers() {
+    fn the_integer_family_heads_are_installed_once_and_name_unbounded_carriers() {
         use numerics::integer_carrier::IntegerSign;
         let mut builder = SymbolTableBuilder::new();
         let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
@@ -2443,7 +2443,10 @@ mod integer_types {
         assert_ne!(unsigned, signed);
         assert_eq!(table.integer_family(unsigned), Some(IntegerSign::Unsigned));
         assert_eq!(table.integer_family(signed), Some(IntegerSign::Signed));
-        assert_eq!(table.builtin_type_atom(unsigned), None);
+        assert_eq!(
+            table.builtin_type_atom(unsigned),
+            Some(BuiltinTypeAtom::UnboundedInteger(IntegerSign::Unsigned))
+        );
         table.install_integer_families();
         assert_eq!(table.root_children_named("u").count(), 1);
         assert_eq!(table.root_children_named("i").count(), 1);

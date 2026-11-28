@@ -8,7 +8,7 @@ use crate::source_state::expression::{ExpressionHandle, ExpressionNode, TableCal
 use crate::source_state::mathematical::{
     MathematicalBody, MathematicalDefinition, MathematicalType,
 };
-use crate::source_state::types::TypeReferenceNode;
+use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use semantic_vocabulary::{MachineId, Proposition};
 use symbols::{BuiltinFunction, BuiltinTypeMember, FixedCoreDeclaration, SymbolHandle};
 use terminal_check_tables::Checked;
@@ -27,6 +27,61 @@ use crate::Unserved;
 /// (`semantic_vocabulary::Proposition::Universal`). Formals and results take
 /// places from 1 up, so no formal reaches these.
 pub(crate) const UNIVERSAL_BINDER_PLACE: u64 = u64::MAX >> 1;
+
+/// A domain in a record telescope that cannot be named by an ordinary
+/// closed layout. The field symbol belongs to the preceding type witness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FieldDomain {
+    Universe(u32),
+    Witness(SymbolHandle),
+}
+
+pub(super) fn field_domain(
+    typed: &crate::source_state::TypedTrees,
+    reference: TypeReferenceHandle,
+) -> Option<(SymbolHandle, FieldDomain)> {
+    let types = &typed.type_reference_table;
+    if !types.contains_type_reference(reference) {
+        return None;
+    }
+    match types.type_reference(reference) {
+        TypeReferenceNode::Generic { base_symbol, .. } => Some((
+            *base_symbol,
+            FieldDomain::Universe(universe(typed, reference)?),
+        )),
+        TypeReferenceNode::Named { symbol, .. } => {
+            let declared = typed.unique_declared_field_by_symbol(*symbol)?;
+            universe(typed, declared.type_reference)?;
+            Some((*symbol, FieldDomain::Witness(*symbol)))
+        }
+        _ => None,
+    }
+}
+
+impl super::Program<'_> {
+    /// A constructor cannot compare a dependent field to its open type before
+    /// the record's type witness is supplied. The kernel checks the whole
+    /// tuple against its dependent pair type, including any stored sampler.
+    pub(super) fn depends_on_type_field(&self, value: crate::body::ValueType) -> bool {
+        use crate::body::ValueType;
+        match value {
+            ValueType::Record(record, ..) => self
+                .mathematical_fields
+                .iter()
+                .any(|(domain, id)| *id == record && matches!(domain, FieldDomain::Witness(_))),
+            ValueType::Scalar(semantic_vocabulary::ScalarType::Callable(contract), _) => {
+                self.callables.contracts.get(contract).is_some_and(|row| {
+                    row.signature
+                        .parameters
+                        .iter()
+                        .chain(&row.signature.result)
+                        .any(|&ty| self.depends_on_type_field(ty))
+                })
+            }
+            _ => false,
+        }
+    }
+}
 
 pub(super) enum DefinitionBinder {
     Level(SymbolHandle),
@@ -52,15 +107,13 @@ pub(super) fn is_level_type_reference(
     )
 }
 
-pub(super) fn type_reference_sort_with_levels(
+/// Only the imported foundation sorts can bind a mathematical type.
+fn sort_argument(
     typed: &crate::source_state::TypedTrees,
-    reference: crate::source_state::types::TypeReferenceHandle,
-    level_binders: &[SymbolHandle],
-) -> Option<FixedCoreDeclaration> {
-    if !typed
-        .type_reference_table
-        .contains_type_reference(reference)
-    {
+    reference: TypeReferenceHandle,
+) -> Option<(FixedCoreDeclaration, &TypeReferenceNode)> {
+    let types = &typed.type_reference_table;
+    if !types.contains_type_reference(reference) {
         return None;
     }
     let TypeReferenceNode::Generic {
@@ -68,7 +121,7 @@ pub(super) fn type_reference_sort_with_levels(
         arguments,
         lifetime_arguments,
         ..
-    } = typed.type_reference_table.type_reference(reference)
+    } = types.type_reference(reference)
     else {
         return None;
     };
@@ -79,32 +132,54 @@ pub(super) fn type_reference_sort_with_levels(
         sort,
         FixedCoreDeclaration::Strict | FixedCoreDeclaration::Type
     ) || !lifetime_arguments.is_empty()
-        || arguments.len() != 1
     {
         return None;
     }
-    let arguments = typed
-        .type_reference_table
-        .type_reference_handles(*arguments);
-    let [argument] = arguments else { return None };
-    if !typed
-        .type_reference_table
-        .contains_type_reference(*argument)
-    {
+    let [argument] = types.type_reference_handles(*arguments) else {
         return None;
-    }
-    let valid_level = match typed.type_reference_table.type_reference(*argument) {
-        TypeReferenceNode::ConstExpression(expression) => {
-            typed.expression_table.expression_is_valid(*expression)
-                && matches!(
-                    typed.expression_table.expression(*expression),
-                    ExpressionNode::Integer(literal) if literal.value_u64() == Some(0)
-                )
-        }
-        TypeReferenceNode::Named { symbol, .. } => level_binders.contains(symbol),
-        _ => false,
     };
-    valid_level.then_some(sort)
+    types
+        .contains_type_reference(*argument)
+        .then(|| (sort, types.type_reference(*argument)))
+}
+
+fn closed_level(
+    typed: &crate::source_state::TypedTrees,
+    argument: &TypeReferenceNode,
+) -> Option<u32> {
+    let TypeReferenceNode::ConstExpression(expression) = argument else {
+        return None;
+    };
+    if !typed.expression_table.expression_is_valid(*expression) {
+        return None;
+    }
+    let ExpressionNode::Integer(level) = typed.expression_table.expression(*expression) else {
+        return None;
+    };
+    u32::try_from(level.value_u64()?).ok()
+}
+
+pub(super) fn universe(
+    typed: &crate::source_state::TypedTrees,
+    reference: TypeReferenceHandle,
+) -> Option<u32> {
+    let (FixedCoreDeclaration::Type, argument) = sort_argument(typed, reference)? else {
+        return None;
+    };
+    closed_level(typed, argument)
+}
+
+pub(super) fn type_reference_sort_with_levels(
+    typed: &crate::source_state::TypedTrees,
+    reference: TypeReferenceHandle,
+    level_binders: &[SymbolHandle],
+) -> Option<FixedCoreDeclaration> {
+    let (sort, argument) = sort_argument(typed, reference)?;
+    let valid = match argument {
+        TypeReferenceNode::Named { symbol, .. } => level_binders.contains(symbol),
+        _ => closed_level(typed, argument) == Some(0),
+    };
+    valid.then_some(sort)
 }
 
 pub(super) fn mathematical_sort_with_levels(

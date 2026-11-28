@@ -9,4 +9,4 @@ ensures result >= value - tolerance + 1
 }
 
 data Main { }
-machine Main::main(main: @mutable Main) {}
+machine exercise(main: @mutable Main) {}

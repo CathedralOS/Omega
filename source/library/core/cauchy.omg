@@ -12,6 +12,22 @@ public data Sequence<S, const At: Sampler<S>> {
     state: S;
 }
 
+// Keeping the type with its sampler lets regular sequences with different
+// state types enter one quotient. Each sampler still receives its own state.
+public data Samples {
+    State: |proof|::Type<0>;
+    at: Sampler<State>;
+    state: State;
+}
+
+public machine sample(input: Samples, n: |nat|::Nat) -> |rat|::Rat {
+    (input.at)(input.state, n)
+}
+
+public machine pack<S, const At: Sampler<S>>(input: Sequence<S, At>) -> Samples {
+    Samples { State: S, at: At, state: input.state }
+}
+
 public machine repeat(state: |rat|::Rat, n: |nat|::Nat) -> |rat|::Rat {
     state
 }

@@ -35,8 +35,12 @@ conformance. A `satisfies` clause may name its conformance
 different conformances of the same trait, and a law proved in one licenses
 nothing in another. A machine that returns a value and states an equality is read
 as a definition and as a law. Data with a field of mathematical data is
-mathematical too: a record of such fields is read as the product of their
-types, with field access and record literals as projections and tuples.
+mathematical too. Its fields form a dependent pair when a later field uses a
+type stored earlier in the record. For example, a sequence can store a type
+`S : Type<0>`, a sampler whose first parameter has type `S`, and a value of
+type `S`. Stage 05 retains those domains in field order and computes the
+universe of the record and its quotient from them. Field access and record
+literals elaborate to projections and tuples.
 Conformances are read in the order of the data they are about, so a record's
 laws come after the laws of its fields' type. A case of a law may call a nested machine that
 dispatches on another of its formals: its cases are read as a split inside
@@ -81,14 +85,13 @@ one formula is read where a clause of such a machine applies it: the formula,
 with each parameter standing for the argument written for it. Its declaration
 adds nothing to the signature. A quotient of mathematical data
 (`data Sign = Representative % same_sign requires same_sign satisfies
-Equivalence<Representative, same_sign> as SameSign;`) is mathematical data
-too (`read/quotients.rs`). The signature declares its relation as a
-definition over two values of the carrier and the quotient as the kernel's
-quotient of the carrier by that relation; `value as Sign` in a clause is the
-class of `value`. Each of the three rows of the conformance the quotient
-selects must have proved exactly the law an equivalence owes for this
-relation, so the signature records that sealed statement on the row's law
-for stage 06 to compare. A conformance whose every row is proved by a
+MereEquivalence<Representative, same_sign> as SameSign;`) is mathematical data
+too. The signature defines the relation on two representatives and forms the
+kernel quotient by that relation. In a clause, `value as Sign` denotes the
+class of `value`. Reading the quotient also reads its four selected laws,
+even when a product uses an imported quotient only in a type annotation.
+Stage 06 checks reflexivity, symmetry, transitivity and agreement of proofs
+against that exact relation. A conformance whose every row is proved by a
 machine over mathematical data states laws only, and the ordinary reader
 skips it. A quotient of data that has storage is run by the ordinary
 reader. A contract's class of such data, `value as Quotient`, is the
@@ -373,6 +376,10 @@ operand it is the proposition it states, and `L == R` is read as `(L && R)
 refused by name. Stage 06 decides each test, or states it over the Boolean
 that names the sum's case at entry or after a call, which lowering names
 for every sum of an input or a call result (`ValueOrigin::StorageCase`).
+A comparison of two payload-free sums tests whether both operands hold the
+same declared case by comparing their Boolean membership in each case.
+When a clause compares fields, lowering records the case
+names at each field's exact path, including fields the body never reads.
 A comparison `a == b` or `a != b` over data whose selected comparison is a
 user row (`CoinByValue satisfies Equatable<Coin> { machine equals ... }`)
 reaches the clause reader as stage 03's call `CoinByValue::equals(@a, @b)`,
@@ -504,6 +511,20 @@ it. `ret;` identifies the returned scalar and its register view for the
 selected calling plan. The current body reader serves a straight-line chain
 with one initialized result register. Conditional branches, register entry
 bindings, and hardware flag restoration still require additional lowering.
+
+An inline x86 `out port, byte` contributes the core `PortIo` service to the
+enclosing machine and its callers. Literal operands preserve the exact port
+and byte in Psi for physical authority review. Other operands carry their
+evaluated `u16` port and `u8` byte. Execution resumes after the assembly region
+on normal fallthrough.
+
+Package review currently refuses these instructions. The package policy needs
+a record of the target's physical mechanism, tied to its callable and
+instruction site, alongside the checked service reach. For immediate writes
+the target can classify the exact port. Computed ports require the receiving
+provider's scope. The existing terminal permission rows describe grants to
+service requirements. Direct instruction effects need their own review
+evidence. See [package review](../../../../../../wiki/spec/packages/review.md#distinct-evidence-roles).
 
 The base subset is machines with one state and a complete body whose
 formals, locals and result are builtin integers (`i8` to `u64`) or `bool`.
@@ -2155,3 +2176,7 @@ worked around by adding to `terminal-check-tables`.
     final expression as an expression, and the reader makes it the
     unguarded arm that completes the machine, so `machine f(n: u32) -> u32
     { f(n) }` is a jump back like `transition { _ -> f(n) }`.
+
+Atomic fetch lowering reads the selected atomic member and its operand from
+the typed event. A fetch requires exactly one member that agrees with its
+read-modify-write ordering.

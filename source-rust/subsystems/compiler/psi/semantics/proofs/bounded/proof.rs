@@ -2495,18 +2495,21 @@ pub(crate) mod power_of_two_order {
                 };
                 bound(&order(
                     value.clone(),
-                    IntegerMathTerm::carrier_maximum(carrier),
+                    IntegerMathTerm::carrier_maximum(carrier).unwrap(),
                 ))
                 .unwrap();
                 bound(&order(
-                    IntegerMathTerm::carrier_minimum(carrier),
+                    IntegerMathTerm::carrier_minimum(carrier).unwrap(),
                     value.clone(),
                 ))
                 .unwrap();
                 for wrong in [
                     order(value.clone(), power(binder())),
                     order(value.clone(), number(1)),
-                    order(IntegerMathTerm::carrier_maximum(carrier), value.clone()),
+                    order(
+                        IntegerMathTerm::carrier_maximum(carrier).unwrap(),
+                        value.clone(),
+                    ),
                 ] {
                     assert!(bound(&wrong).is_err(), "{wrong:?}");
                 }

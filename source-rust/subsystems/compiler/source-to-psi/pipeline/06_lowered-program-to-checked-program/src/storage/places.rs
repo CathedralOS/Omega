@@ -608,6 +608,9 @@ pub(crate) enum EntryContents {
 enum Reached {
     /// The complete inline value supplied by this invocation parameter.
     Input(PlaceId),
+    /// The structural value of this exact projection of an input, preserved
+    /// through transfers into a callee's by-value argument.
+    InputProjection(ExactPlaceId),
     /// No real arrival supplies this equation yet. A cycle of copies has
     /// no contents of its own.
     Cycle,
@@ -4630,6 +4633,10 @@ impl<'a> Storage<'a> {
                             let depth = leaf.segments.len();
                             if budget.observations == Observations::WholeInput && depth == 0 {
                                 Supply::Direct(Reached::Input(leaf.root))
+                            } else if budget.observations == Observations::WholeInput
+                                && let Some(exact) = self.interned(tables, leaf, concerns)?
+                            {
+                                Supply::Direct(Reached::InputProjection(exact))
                             } else if budget.observations == Observations::None {
                                 Supply::Direct(Reached::Established(depth))
                             } else {
@@ -5231,6 +5238,7 @@ impl<'a> Storage<'a> {
             Reached::Case(_)
             | Reached::NamedCase { .. }
             | Reached::Input(_)
+            | Reached::InputProjection(_)
             | Reached::ExcludedCase
             | Reached::Zero(_)
             | Reached::ErasedTerm(_)
@@ -7569,6 +7577,24 @@ impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
 
 impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
     type Error = crate::Unbound;
+
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+        if self
+            .structural
+            .as_ref()
+            .is_some_and(|(declared, _)| *declared == subject.root())
+        {
+            return Ok(semantic_vocabulary::StructuralCaseSubject::new(
+                self.whole_input(subject.root())?,
+                subject.path().to_vec(),
+            ));
+        }
+        self.formal_access(subject.root())?;
+        self.inputs.identity_input(subject)
+    }
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
         if let Some((declared, actual)) = self.structural.clone()
             && declared == root
@@ -8820,6 +8846,16 @@ impl<'a> CallObservations<'_, 'a> {
     }
 }
 
+fn canonical_segment(segment: &Segment) -> Option<CanonicalStructuralPathSegment> {
+    match segment {
+        Segment::Field(field) => Some(CanonicalStructuralPathSegment::Field(*field)),
+        Segment::Case(case) => Some(CanonicalStructuralPathSegment::Case(*case)),
+        Segment::FixedIndex(index) => Some(CanonicalStructuralPathSegment::FixedIndex(*index)),
+        Segment::Referent => Some(CanonicalStructuralPathSegment::Referent),
+        _ => None,
+    }
+}
+
 /// Only exact prefixes of this observation can name it. If several actuals
 /// match, keep the first formal in declaration order, even across prefixes.
 fn formal_observation_path(
@@ -8832,13 +8868,7 @@ fn formal_observation_path(
         Some((Segment::Extent, descriptor)) => descriptor,
         _ => &recorded.segments,
     };
-    let segment = |segment: &Segment| match segment {
-        Segment::Field(field) => Some(CanonicalStructuralPathSegment::Field(*field)),
-        Segment::Case(case) => Some(CanonicalStructuralPathSegment::Case(*case)),
-        Segment::FixedIndex(index) => Some(CanonicalStructuralPathSegment::FixedIndex(*index)),
-        Segment::Referent => Some(CanonicalStructuralPathSegment::Referent),
-        _ => None,
-    };
+    let segment = canonical_segment;
     // Any segment unavailable in a contract must lie inside the actual.
     let shortest = subject
         .iter()
@@ -8913,6 +8943,56 @@ fn crossing_name(
 
 impl crate::Bindings for AtCall<'_, '_> {
     type Error = crate::Unbound;
+
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+        let actual = self.actual(subject.root(), subject.path())?;
+        let mut trace = self.storage.budget();
+        trace.observations = Observations::WholeInput;
+        let origin = match self
+            .storage
+            .reaching(
+                self.references,
+                self.tables,
+                Asked::Contents(&actual),
+                (self.block, self.up_to),
+                &mut trace,
+                self.concerns,
+            )
+            .map_err(crate::Unbound::Refused)?
+        {
+            Reached::Input(root) => {
+                return Ok(semantic_vocabulary::StructuralCaseSubject::new(
+                    root,
+                    Vec::new(),
+                ));
+            }
+            Reached::InputProjection(exact) => {
+                lineage(self.storage.machine, &self.tables.places, exact)
+                    .map_err(crate::Unbound::Refused)?
+            }
+            _ if actual.segments.is_empty() => actual,
+            _ => {
+                return Err(crate::Unbound::Unproved(
+                    "no single input supplies this projected value",
+                ));
+            }
+        };
+        let path = origin
+            .segments
+            .iter()
+            .map(canonical_segment)
+            .collect::<Option<Vec<_>>>()
+            .ok_or(crate::Unbound::Unproved(
+                "an identity operand has no static input path",
+            ))?;
+        Ok(semantic_vocabulary::StructuralCaseSubject::new(
+            origin.root,
+            path,
+        ))
+    }
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
         let actual = self.actual(root, &[])?;
         let mut trace = self.storage.budget();

@@ -31,6 +31,39 @@ use crate::body::ValueType;
 use crate::canonical::{self, Repeated};
 use crate::{ClauseText, Piece, SourceOrigin, Unserved, reject};
 
+fn compare_conditions(
+    id: MachineId,
+    left: Proposition,
+    right: Proposition,
+    comparison: BinaryOperator,
+) -> Checked<Proposition> {
+    if left == right {
+        return Ok(if comparison == BinaryOperator::Equal {
+            Proposition::Truth
+        } else {
+            Proposition::Falsehood
+        });
+    }
+    let not = |condition: &Proposition| Proposition::Implication {
+        premise: Box::new(condition.clone()),
+        conclusion: Box::new(Proposition::Falsehood),
+    };
+    let branches = if comparison == BinaryOperator::Equal {
+        [[left.clone(), right.clone()], [not(&left), not(&right)]]
+    } else {
+        [[left.clone(), not(&right)], [not(&left), right]]
+    };
+    let alternatives = branches
+        .into_iter()
+        .map(|terms| canonical::conjunction(terms.into(), id))
+        .collect::<Checked<Vec<_>>>()?;
+    Ok(Proposition::Disjunction(canonical::clauses(
+        alternatives,
+        Repeated::Merge,
+        id,
+    )?))
+}
+
 /// Names a clause is being read through, each standing for an expression.
 /// For a named proposition: its declaration, which owns what its formula
 /// writes, and each parameter with the argument written for it where the
@@ -115,7 +148,7 @@ pub(super) fn needs_call_argument_formation(term: &ScalarTerm) -> bool {
         term,
         ScalarTerm::Value { .. }
             | ScalarTerm::Boolean(_)
-            | ScalarTerm::Integer { .. }
+            | semantic_vocabulary::scalar_integer_literal!()
             | ScalarTerm::IeeeFloatLiteral(_)
     )
 }
@@ -651,6 +684,7 @@ impl Program<'_> {
                 return match self.clause_term(id, scope, expression, ClauseUse::Proposition)? {
                     ClauseTerm::Proposition(proposition) => Ok(proposition),
                     ClauseTerm::Scalar(..)
+                    | ClauseTerm::Place(..)
                     | ClauseTerm::Integer(_)
                     | ClauseTerm::Operand(_)
                     | ClauseTerm::TypeParameter(_) => {
@@ -845,32 +879,7 @@ impl Program<'_> {
             *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
             let left = self.clause(id, scope, binary.left)?;
             let right = self.clause(id, scope, binary.right)?;
-            let not = |proposition: &Proposition| Proposition::Implication {
-                premise: Box::new(proposition.clone()),
-                conclusion: Box::new(Proposition::Falsehood),
-            };
-            let (first, second) = if operator == BinaryOperator::Equal {
-                ([left.clone(), right.clone()], [not(&left), not(&right)])
-            } else {
-                ([left.clone(), not(&right)], [not(&left), right.clone()])
-            };
-            let mut alternatives = Vec::with_capacity(2);
-            for parts in [first, second] {
-                let mut conjuncts = Vec::new();
-                for part in parts {
-                    match part {
-                        Proposition::Conjunction(inner) => conjuncts.extend(inner),
-                        other => conjuncts.push(other),
-                    }
-                }
-                alternatives.push(Proposition::Conjunction(canonical::clauses(
-                    conjuncts,
-                    Repeated::Refuse,
-                    id,
-                )?));
-            }
-            return canonical::clauses(alternatives, Repeated::Refuse, id)
-                .map(Proposition::Disjunction);
+            return compare_conditions(id, left, right, operator);
         }
         let comparison = match operator {
             BinaryOperator::And => {
@@ -951,9 +960,50 @@ impl Program<'_> {
                 right,
             )
         } else {
-            let left = self
-                .clause_term(id, scope, binary.left, ClauseUse::Scalar(None))?
-                .scalar(id)?;
+            let left = self.clause_term(id, scope, binary.left, ClauseUse::Scalar(None))?;
+            if let ClauseTerm::Place(subject, left_type) = left {
+                let right = self.clause_term(id, scope, binary.right, ClauseUse::Scalar(None))?;
+                let ClauseTerm::Place(other, right_type) = right else {
+                    return unserved("sum comparison needs two operands of the same type");
+                };
+                if !matches!(comparison, BinaryOperator::Equal | BinaryOperator::NotEqual)
+                    || !self.intrinsic_enum_equality(
+                        id,
+                        Some(left_type),
+                        Some(right_type),
+                        SourceOrigin::of(typed.expression_table.source_span(expression)),
+                    )?
+                {
+                    return unserved("sum comparison needs intrinsic tag equality");
+                }
+                *operands = [
+                    self.operator_operand_reference(left_type),
+                    self.operator_operand_reference(right_type),
+                ];
+                let ValueType::Record(record, ..) = left_type else {
+                    return unserved("sum comparison lost its declared case roster");
+                };
+                let mut tests = Vec::new();
+                for case in self.data_type(id, record)?.cases() {
+                    let [left, right] = [subject.clone(), other.clone()].map(|subject| {
+                        Proposition::StructuralCaseMembership {
+                            subject,
+                            case: case.id,
+                        }
+                    });
+                    tests.push(compare_conditions(id, left, right, BinaryOperator::Equal)?);
+                }
+                let same = canonical::conjunction(tests, id)?;
+                return Ok(if comparison == BinaryOperator::Equal {
+                    same
+                } else {
+                    Proposition::Implication {
+                        premise: Box::new(same),
+                        conclusion: Box::new(Proposition::Falsehood),
+                    }
+                });
+            }
+            let left = left.scalar(id)?;
             let expected = if self.wholly_anonymous(binary.right) {
                 left.1.scalar()
             } else {

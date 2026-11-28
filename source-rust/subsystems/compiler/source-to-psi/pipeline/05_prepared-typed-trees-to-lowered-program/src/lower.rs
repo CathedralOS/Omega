@@ -216,8 +216,8 @@ pub(crate) fn machine_with_read_only_qualifications(
         boundaries,
         &body.slots,
         qualifications,
+        structural_types,
     )?;
-    lowering.structural_types = structural_types;
     // A requirement is its formals, its result and its contract. It has no
     // block: the entry block opened above for those identities is dropped.
     if requirement {
@@ -337,6 +337,7 @@ fn callable_header(
         boundaries,
         &signature.parameters,
         qualifications,
+        &[],
     )?;
     let routes = match &signature.crashes {
         crate::body::CrashCeiling::DeclaredNone => Vec::new(),
@@ -377,6 +378,7 @@ fn begin<'a>(
     boundaries: &'a crate::declare::boundaries::BoundaryNamespace,
     slots: &'a [ValueType],
     qualifications: &'a crate::qualifications::Qualifications,
+    structural_types: &'a [terminal_psi::StructuralTypeDeclaration],
 ) -> Checked<(Lowering<'a>, BlockId, Formals, TerminalMachineResult)> {
     let mut lowering = Lowering::new(
         id,
@@ -389,6 +391,7 @@ fn begin<'a>(
         slots,
         qualifications,
     );
+    lowering.structural_types = structural_types;
     let entry = lowering.block(SourceOrigin::Unpositioned(Unpositioned::MachineEntry));
     let (formals, result) = lowering.formals()?;
     lowering.enter(entry);
@@ -1160,7 +1163,8 @@ impl<'a> Lowering<'a> {
                 | Statement::Evaluate {
                     expression: value, ..
                 } => Some(value.source),
-                Statement::AssemblyAdjacent { source, .. }
+                Statement::PortWrite { source, .. }
+                | Statement::AssemblyAdjacent { source, .. }
                 | Statement::Declare { source, .. }
                 | Statement::Store { source, .. }
                 | Statement::Dispatch { source, .. }

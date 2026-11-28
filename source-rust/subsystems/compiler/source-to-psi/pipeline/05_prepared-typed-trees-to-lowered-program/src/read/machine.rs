@@ -4706,7 +4706,10 @@ impl<'t> Program<'t> {
             ValueType::Scalar(scalar, _) => Some(
                 Some(self.typed.normalized_type_identity_text(match scalar {
                     semantic_vocabulary::ScalarType::Integer(integer)
-                        if integer.bits().is_none() =>
+                        if matches!(
+                            integer.width(),
+                            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+                        ) =>
                     {
                         carrier
                     }
@@ -4988,21 +4991,22 @@ impl<'t> Program<'t> {
                 ) => {
                     let graph = typed.statement_table.assembly(*graph);
                     let end = position + 1 + graph.statement_count as usize;
-                    if end != statements.len() {
-                        return Err(refuse_at(
+                    let local = statements.get(position + 1..end).ok_or_else(|| {
+                        refuse_at(
                             id,
-                            Unserved::Statement("inline assembly control flow"),
-                        ));
-                    }
-                    body.extend(self.assembly_machine(
+                            Unserved::Statement("assembly outside the containing statement body"),
+                        )
+                    })?;
+                    let (assembly, returns) = self.assembly_machine(
                         id,
                         state.symbol,
                         &slots,
                         graph,
-                        &statements[position + 1..end],
+                        local,
                         signature.result,
-                    )?);
-                    completed = true;
+                    )?;
+                    body.extend(assembly);
+                    completed = returns;
                     position = end;
                     continue;
                 }
@@ -5239,6 +5243,7 @@ fn bindings(statement: &Statement, slot_names: &[String], out: &mut Vec<(SourceS
         }
         Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
+        | Statement::PortWrite { .. }
         | Statement::CaptureReference { .. }
         | Statement::Decompose { .. }
         | Statement::Declare { .. }
@@ -5261,6 +5266,7 @@ fn value_exits(statement: &Statement, exits: &mut Vec<(SourceSpan, usize)>) {
             .collect(),
         Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
+        | Statement::PortWrite { .. }
         | Statement::CaptureReference { .. }
         | Statement::Decompose { .. }
         | Statement::Declare { .. }

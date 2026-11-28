@@ -353,8 +353,8 @@ pub(crate) fn authored_source_ceiling(
     crate::read::services::finite_reach(typed, context, row).map(Some)
 }
 
-/// A native borrow contributes the installed Core atom and its boundary parents
-/// even in a machine with no calls and no written reach annotation.
+/// Infer the services needed by native borrows and external instructions even
+/// in a machine with no calls or authored ceiling.
 fn operation_reach(
     module: &TerminalModule,
     machine: &terminal_psi::TerminalMachine,
@@ -364,6 +364,21 @@ fn operation_reach(
         let row = terminal_semantics::storage::native_borrows::required_services(module, operation)
             .map_err(|reason| crate::read::services::unavailable(machine.id, reason))?;
         union(&mut reached, &row);
+        if let Some(terminal_psi::ExternalReach::InstructionService(Some(service))) =
+            operation.kind.external_reach()
+        {
+            let mut pending = vec![service];
+            while let Some(service) = pending.pop() {
+                if reached.binary_search(&service).is_ok() {
+                    continue;
+                }
+                let declaration = module.service(service).ok_or_else(|| {
+                    unavailable(machine.id, "external instruction names an absent service")
+                })?;
+                union(&mut reached, &[service]);
+                pending.extend_from_slice(&declaration.parents);
+            }
+        }
     }
     Ok(reached)
 }

@@ -32,7 +32,7 @@ mod encoding {
                 integer_type,
                 value,
             } => {
-                if !integer_type.value_carrier().admits(value) {
+                if !integer_type.admits(value) {
                     return None;
                 }
                 framed("integer", [integer_type.name(), value.to_string()])
@@ -489,7 +489,7 @@ fn decode_node(
         if value.to_string() != spelling {
             return None;
         }
-        if !integer_type.value_carrier().admits(&value) {
+        if !integer_type.admits(&value) {
             return None;
         }
         return Some(DecodedCanonicalConstValue::Integer {

@@ -57,7 +57,7 @@ ensures result >= 0 && result <= 1020
     transition { _ -> total }
 }
 
-machine Main::main(main: @mutable Main) -> i32 {
+machine exercise(main: @mutable Main) -> i32 {
     let cells: @mutable [i32] = @mutable main.bag.cells[..];
     cells[0] = 3;
     cells[1] = 5;
@@ -73,7 +73,7 @@ machine Main::main(main: @mutable Main) -> i32 {
 
 machine main() crashes Trap {
     let mutable context: Main;
-    let observed: i32 = Main::main(@mutable context);
+    let observed: i32 = exercise(@mutable context);
     transition observed == 31 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

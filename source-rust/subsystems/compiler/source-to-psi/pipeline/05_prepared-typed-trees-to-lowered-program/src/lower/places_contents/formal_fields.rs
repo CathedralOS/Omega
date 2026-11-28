@@ -375,7 +375,7 @@ fn predicate_fields(
         let mut closed = true;
         clause.visit_scalar_terms(|term| match term {
             ScalarTerm::Boolean(_)
-            | ScalarTerm::Integer { .. }
+            | semantic_vocabulary::scalar_integer_literal!()
             | ScalarTerm::IeeeFloatLiteral(_) => {}
             ScalarTerm::BooleanField { path, .. }
             | ScalarTerm::IntegerField { path, .. }

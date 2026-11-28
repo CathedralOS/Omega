@@ -173,7 +173,9 @@ pub(super) fn seed_core_vocabulary(
     core_root: &Path,
     scope: source_provenance::DependencyScope,
 ) {
-    for file in ["code_layout.omg", "indexing/indexing.omg"] {
+    // Checked assembly reaches its catalog service even when source omits an
+    // authored ceiling and contains no qualified reference to the service.
+    for file in ["assembly.omg", "code_layout.omg", "indexing/indexing.omg"] {
         imports.seed(core_root.join(file), scope);
     }
 }

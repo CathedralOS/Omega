@@ -157,8 +157,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **ROLE-SEPARATED-BUILTIN-TYPE-NAMES.** Apply [builtin type roles](wiki/spec/language/modules.md#builtin-type-names) to same-named operation records. A domain annotation selects the builtin carrier and a named machine call can select the supplied record. Diagnose multiple owners eligible in the same role.
 
-- **QUALIFIED-OPERATOR-HOME.** Finish the [operator authority checks](wiki/spec/language/expressions.md#operator-families) on the [cross-package customer](source-rust/subsystems/compiler/tests/fixtures/operators/run/qualified_operator_home). A qualified operator defined in another module of its owning package must keep that module's lexical scope and visibility. Under a restricted domain access policy, selecting the operator must confer no extra establishment, read or write authority. Exercise the private-operator refusal at the caller's `+`.
-
 - **ARRAY-ELEMENT-VIEWS.** Implement [views of a fixed array](wiki/spec/language/expressions.md#views-of-a-fixed-array) and migrate the programs that assumed a conversion.
   - Diagnose an implicit fixed-array borrow used where a slice is required, and point to `@array[..]` or `@mutable array[..]`.
   - Full-range formation on a fixed array establishes `view.length == N` for the lowered-form checker.
@@ -304,9 +302,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **PROOF-KERNEL-CORE.** (covers **PROOF-CONTRACT-MIGRATION**, **QUOTIENT-THEOREM-LIFT**) Complete [source proofs](wiki/spec/proofs/foundation.md).
   - [Proof kernel core audit](wiki/drafts/designs/proof_kernel_core_audit.md): what #2823 removed, the three general rules still needed, the changes to stage 05's clause readers and the build order.
-  - Finish [explicit identity](wiki/drafts/designs/explicit_identity.md#implementation-sequence). Carry plain `i` and `u` through source, Psi and the receiving verifier for the [same-type integer identity bridge](wiki/spec/terminal-psi/integer_certificates.md#same-type-integer-identity). Read payload-less sum fields in clauses. Check a generic template's own clauses over `E::equals`. Derive structural laws from a field's authored evidence for the selected comparison.
-  - Replace the opaque [core `Real`](source/library/core/real.omg) with the [Cauchy quotient of regular sequences](wiki/spec/proofs/quotients.md#cauchy-sequences-and-the-real-quotient). Build on [core's convergence proofs](source/library/core/cauchy.omg) and preserve the relation, witness, quotient and receiving-axiom contracts.
-  - Check `Sequence<S, At>` through source, Psi and the independent checker. Use two named samplers: `repeat` with rational state, and `apply` with a theorem-supplied mathematical function from natural numbers to rationals as state. Given regularity for each and evidence that their samples converge together, project both into the same `Real` and establish identity. Reject projection with missing regularity or evidence for a different sequence. For independent sequences, regularity alone cannot prove that their projections are equal. Refuse direct projection when the sequence stores a pair consisting of a type `T : Type<0>` and a value of type `T`. Accept its regular samples through `apply` when the state is the mathematical function that samples that pair.
+  - Finish [explicit identity](wiki/drafts/designs/explicit_identity.md#implementation-sequence). Carry plain `i` and `u` through source, Psi and the receiving verifier for the [same-type integer identity bridge](wiki/spec/terminal-psi/integer_certificates.md#same-type-integer-identity).
 
 ## Build-level behavior exclusions
 

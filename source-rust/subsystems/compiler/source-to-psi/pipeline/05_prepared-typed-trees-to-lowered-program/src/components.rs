@@ -760,7 +760,12 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
             | Statement::Evaluate {
                 expression: value, ..
             } => expression(value, false, sites),
-            Statement::Store {
+            Statement::PortWrite {
+                port: destination,
+                byte: value,
+                ..
+            }
+            | Statement::Store {
                 destination, value, ..
             } => {
                 expression(destination, false, sites);

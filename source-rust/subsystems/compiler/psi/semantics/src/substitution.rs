@@ -520,7 +520,7 @@ fn substitute_scalar_term_places<'input>(
             }
             ScalarTerm::Value { .. }
             | ScalarTerm::Boolean(_)
-            | ScalarTerm::Integer { .. }
+            | semantic_vocabulary::scalar_integer_literal!()
             | ScalarTerm::IeeeFloatLiteral(_)
             | ScalarTerm::Application { .. } => {}
             ScalarTerm::DeclarationApplication { arguments, .. } => {
@@ -689,7 +689,7 @@ pub(crate) fn substitute_scalar_term_values_with<'input>(
         },
         semantic_vocabulary::scalar_term_predicate_quint_pattern!(..)
         | ScalarTerm::Boolean(_)
-        | ScalarTerm::Integer { .. }
+        | semantic_vocabulary::scalar_integer_literal!()
         | ScalarTerm::IeeeFloatLiteral(_)
         | ScalarTerm::Application { .. } => term.clone(),
         ScalarTerm::DeclarationApplication {

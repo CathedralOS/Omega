@@ -3,6 +3,7 @@
 //! the same selection whether the parser stored a simple fact or a Boolean
 //! expression combining several facts.
 
+use super::owner::{DataOwner, HiddenParameters};
 use arena::PagedArenaFrontier;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionFrontier, ExpressionHandle, ExpressionNode};
@@ -15,6 +16,11 @@ pub(super) struct NestedData {
     pub(super) declarations: Vec<Item>,
     pub(super) qualified_types: Vec<TypeReferenceHandle>,
     qualified_constructors: Vec<ExpressionHandle>,
+    hidden_scopes: Vec<(
+        TypeReferenceFrontier,
+        TypeReferenceFrontier,
+        HiddenParameters,
+    )>,
 }
 
 pub(super) struct ScopeStart {
@@ -34,16 +40,32 @@ impl ScopeStart {
 }
 
 impl NestedData {
+    /// Inner declarations finish first. A sibling reference selects the enclosing
+    /// arguments visible at the reference even if its own declaration shadows one.
+    pub(super) fn finish_scope(
+        &mut self,
+        syntax: &SyntaxTrees,
+        start: &ScopeStart,
+        hidden: HiddenParameters,
+    ) {
+        if !hidden.names.is_empty() {
+            self.hidden_scopes
+                .push((start.types, syntax.type_references.node_count(), hidden));
+        }
+    }
+
     pub(super) fn qualify_names(
         &mut self,
         syntax: &mut SyntaxTrees,
         start: ScopeStart,
-        owner: &str,
+        scope: &DataOwner,
         names: &[Identifier],
     ) {
         if names.is_empty() {
             return;
         }
+        let owner = &scope.qualified;
+        let applied = scope.requires_arguments(syntax);
         let names: Vec<_> = names.iter().map(|name| name.as_str(syntax)).collect();
         let qualify = |name: &Identifier, head: &str| {
             names.contains(&head).then(|| {
@@ -75,11 +97,21 @@ impl NestedData {
                 | TypeReferenceNode::Generic {
                     base_name: name, ..
                 } => name,
+                TypeReferenceNode::ConstructorCarrier(selection)
+                | TypeReferenceNode::StaticSelection(selection) => {
+                    let Some(head) = selection.path.first_mut() else {
+                        continue;
+                    };
+                    head
+                }
                 _ => continue,
             };
             if let Some(qualified) = joined(name) {
-                *name = qualified;
-                types.push((handle, node));
+                let span = name.source_span();
+                if !applied {
+                    *name = qualified;
+                }
+                types.push((handle, node, span));
             }
         }
 
@@ -121,7 +153,25 @@ impl NestedData {
             })
             .collect();
 
-        for (handle, node) in types {
+        for (handle, node, span) in types {
+            let node = if applied {
+                let hidden = self
+                    .hidden_scopes
+                    .iter()
+                    .find(|(start, end, _)| start.contains(handle) && !end.contains(handle))
+                    .map(|(_, _, hidden)| hidden);
+                let leaf = node
+                    .nominal_selection(&syntax.type_references)
+                    .expect("a nested type name has a nominal head");
+                let path = scope.applied_member(syntax, leaf, span, hidden);
+                if matches!(node, TypeReferenceNode::ConstructorCarrier(_)) {
+                    TypeReferenceNode::ConstructorCarrier(path)
+                } else {
+                    TypeReferenceNode::StaticSelection(path)
+                }
+            } else {
+                node
+            };
             syntax.type_references.replace_type_reference(handle, node);
             self.qualified_types.push(handle);
         }

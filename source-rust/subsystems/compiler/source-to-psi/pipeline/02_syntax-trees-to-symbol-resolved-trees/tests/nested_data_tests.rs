@@ -119,3 +119,41 @@ fn data_requirements_select_the_nested_case_at_its_authored_name() {
         .collect();
     assert_eq!(checked, expected);
 }
+
+#[test]
+fn nested_data_applies_each_owners_arguments_at_its_own_path_member() {
+    let data = "data Outer<A> { data Inner<B> { data Pair<C> { left: A; middle: B; right: C; } } }";
+    let good = format!("{data} machine take(x: @Outer<u32>::Inner<bool>::Pair<u64>) {{}}");
+    resolve(super::source_request(&good)).unwrap_or_else(|errors| panic!("{errors:?}"));
+
+    for (bad, owner) in [
+        ("Outer::Inner<u32, bool>::Pair<u64>", "Outer"),
+        ("Outer<u32>::Inner::Pair<bool, u64>", "Outer::Inner"),
+        (
+            "Outer<u32>::Inner<bool>::Pair<u64, u64>",
+            "Outer::Inner::Pair",
+        ),
+    ] {
+        let source = format!("{data} machine take(x: @{bad}) {{}}");
+        let Err(errors) = resolve(super::source_request(&source)) else {
+            panic!("accepted {bad}");
+        };
+        assert!(
+            errors.iter().any(|error| error
+                .message
+                .contains(&format!("requires 1 argument on `{owner}`"))),
+            "{bad}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn an_alias_substitutes_operands_on_both_sides_of_a_nested_selection() {
+    let source = "data Frame<T> {
+        data Pair<U> { left: T; right: U; }
+        data Alias<U> = Pair<U>;
+    }
+    data Forward<X> = Frame<X>::Alias<bool>;
+    machine read(pair: @Forward<u32>) -> bool { pair.right }";
+    resolve(super::source_request(source)).unwrap_or_else(|errors| panic!("{errors:?}"));
+}

@@ -2830,6 +2830,12 @@ impl Bindings for ErasedTerms<'_> {
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Unbound> {
         self.runtime.whole_input(root)
     }
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Unbound> {
+        self.runtime.identity_input(subject)
+    }
     fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
         self.runtime.validate_float_meaning_source(source)
     }

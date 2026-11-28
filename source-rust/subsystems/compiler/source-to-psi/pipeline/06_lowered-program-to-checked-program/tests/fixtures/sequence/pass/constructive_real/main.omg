@@ -1,0 +1,45 @@
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/cauchy.omg;
+use {omega}/language/core/real.omg;
+use {omega}/language/core/rat.omg;
+use {omega}/language/core/nat.omg;
+
+machine rational(q: |rat|::Rat) -> |cauchy|::Samples {
+    |cauchy|::pack::<|rat|::Rat, |cauchy|::repeat>(|cauchy|::constant(q))
+}
+machine function(f: |cauchy|::RationalFunction) -> |cauchy|::Samples {
+    |cauchy|::pack::<|cauchy|::RationalFunction, |cauchy|::apply>(|cauchy|::from_function(f))
+}
+machine regular(s: |cauchy|::Samples) -> |real|::Regular
+requires |proof|::Squash::<|real|::Positive(s)>, |proof|::Squash::<|real|::Regularity(s)>
+{ |real|::Regular { samples:s } }
+machine convergent_sequences(l: |rat|::Rat,
+                            r: |cauchy|::RationalFunction)
+requires |proof|::Squash::<|real|::Positive(rational(l))>, |proof|::Squash::<|real|::Regularity(rational(l))>,
+         |proof|::Squash::<|real|::Positive(function(r))>, |proof|::Squash::<|real|::Regularity(function(r))>,
+         |real|::converges(regular(rational(l)),regular(function(r)))
+ensures |proof|::Identity::<|real|::Real>(|real|::project(rational(l)), |real|::project(function(r))) {}
+
+machine equal_classes_converge(left: |real|::Regular, right: |real|::Regular)
+requires |proof|::Identity::<|real|::Real>(left as |real|::Real, right as |real|::Real)
+ensures |real|::converges(left, right) {}
+
+data Pair { T: |proof|::Type<0>; value: T; }
+data ReadPair = machine(x: Pair, n: |nat|::Nat) -> |rat|::Rat reaches none crashes none terminates;
+machine at_pair(read: ReadPair, x: Pair, n: |nat|::Nat) -> |rat|::Rat { read(x, n) }
+let ReadsPair(read: ReadPair, x: Pair, f: |cauchy|::RationalFunction): |proof|::Type<0> =
+    (n: |nat|::Nat) -> |proof|::Identity::<|rat|::Rat>(|cauchy|::apply(f, n), at_pair(read, x, n));
+
+machine project_pair_samples(read: ReadPair, x: Pair, f: |cauchy|::RationalFunction) -> |real|::Real
+requires ReadsPair(read, x, f), |proof|::Squash::<|real|::Positive(function(f))>,
+         |proof|::Squash::<|real|::Regularity(function(f))>
+{ |real|::project(function(f)) }
+
+machine samples_of_pair(read: ReadPair, x: Pair, f: |cauchy|::RationalFunction, n: |nat|::Nat)
+requires ReadsPair(read, x, f)
+ensures |proof|::Identity::<|rat|::Rat>(|cauchy|::sample(function(f), n), at_pair(read, x, n)) {}
+
+machine class_of_pair_samples(read: ReadPair, x: Pair, f: |cauchy|::RationalFunction)
+requires ReadsPair(read, x, f), |proof|::Squash::<|real|::Positive(function(f))>,
+         |proof|::Squash::<|real|::Regularity(function(f))>
+ensures |proof|::Identity::<|real|::Real>(project_pair_samples(read, x, f), |real|::project(function(f))) {}

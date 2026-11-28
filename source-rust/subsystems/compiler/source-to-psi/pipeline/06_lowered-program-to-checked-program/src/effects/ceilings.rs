@@ -1049,6 +1049,18 @@ fn judge_axes(
     }
     for machine in &module.machines {
         for operation in machine.operations() {
+            if let Some(terminal_psi::ExternalReach::InstructionService(Some(service))) =
+                operation.kind.external_reach()
+                && machine
+                    .published_service_ceiling
+                    .binary_search(&service)
+                    .is_err()
+            {
+                return Err(fault(
+                    machine.id,
+                    "external instruction exceeds its published service ceiling",
+                ));
+            }
             let required =
                 terminal_semantics::storage::native_borrows::required_services(module, operation)
                     .map_err(|detail| fault(machine.id, &detail))?;

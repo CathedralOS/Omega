@@ -435,7 +435,7 @@ pub fn application<'a>(
             || !matches!(
                 argument,
                 ScalarTerm::Value { .. }
-                    | ScalarTerm::Integer { .. }
+                    | semantic_vocabulary::scalar_integer_literal!()
                     | ScalarTerm::Boolean(_)
                     | ScalarTerm::IntegerField {
                         version: ContentPlaceVersion::Current,

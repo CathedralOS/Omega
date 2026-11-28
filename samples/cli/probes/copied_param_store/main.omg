@@ -3,7 +3,7 @@
 // or a count writes only the copy. `[copy]` data + `u64 in
 // Trapping` domain field.
 //
-//   * `Kind::tag(kind) -> u64 in Trapping` case dispatch on a
+//   * `tag(kind) -> u64 in Trapping` case dispatch on a
 //     copy enum.
 //   * `hits` records the reached arm.
 //
@@ -20,7 +20,7 @@ data Item [copy] {
     count: u64 in Trapping;
 }
 
-machine Kind::tag(kind: Kind) -> u64 in Trapping {
+machine tag(kind: Kind) -> u64 in Trapping {
     transition kind {
         Kind::First -> one(),
         _ -> two()
@@ -30,7 +30,7 @@ machine Kind::tag(kind: Kind) -> u64 in Trapping {
     machine two() -> u64 in Trapping { 2 }
 }
 
-machine Item::promoted(item: Item) -> Item {
+machine promoted(item: Item) -> Item {
     let mutable copy: Item = item;
     copy.kind = Kind::Second;
     copy.count = copy.count + 7;
@@ -39,22 +39,22 @@ machine Item::promoted(item: Item) -> Item {
 
 data Main { hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
     let original: Item = Item { kind: Kind::First, count: 2 };
-    let lifted: Item = Item::promoted(original);
+    let lifted: Item = promoted(original);
     transition original.kind == Kind::First
         && lifted.kind == Kind::Second
         && lifted.count == 9 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

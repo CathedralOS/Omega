@@ -7,7 +7,7 @@ machine braces() -> |settings|::Value { |settings|::Value::Empty {} }
 
 data Main {}
 
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     let a: |settings|::Value = bare();
     let b: |settings|::Value = braces();
 }

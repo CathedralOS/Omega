@@ -594,6 +594,22 @@ fn comparison_laws_hold_at_every_pair_of_small_integers() {
 }
 
 #[test]
+fn unbounded_round_trip_requires_only_the_original_domain() {
+    for (sign, required_bounds) in [(IntegerSign::Signed, 0), (IntegerSign::Unsigned, 1)] {
+        let ty = IntegerType::unbounded(sign);
+        let mut denotation = Denotation::new();
+        let round_trip = declared(&mut denotation, CoreLaw::IntegerValueRoundTrip(ty));
+        assert_eq!(premise_count(&denotation, round_trip), required_bounds);
+        let model = Model::new(&denotation, Arithmetic::Carriers, vec![-257, -1, 0, 1, 257]);
+        assert_holds(
+            &model,
+            round_trip,
+            "value round trip at its original unbounded type",
+        );
+    }
+}
+
+#[test]
 fn cast_laws_hold_at_every_value_of_their_source_carrier() {
     for op in cast_operations() {
         let IntegerOperation::Unary(_, source) = op else {

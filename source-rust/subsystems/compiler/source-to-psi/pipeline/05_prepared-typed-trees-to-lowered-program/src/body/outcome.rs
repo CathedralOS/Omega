@@ -483,7 +483,12 @@ impl<'b> Walk<'b> {
                         return Ok(normal);
                     }
                 }
-                Statement::Store {
+                Statement::PortWrite {
+                    port: destination,
+                    byte: value,
+                    ..
+                }
+                | Statement::Store {
                     destination, value, ..
                 } => {
                     if !self.expression(machine, destination)? {

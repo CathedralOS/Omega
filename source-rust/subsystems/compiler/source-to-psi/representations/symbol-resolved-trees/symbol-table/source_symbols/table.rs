@@ -766,7 +766,10 @@ mod modules {
                             file.package_root == importer.package_root
                                 && file.package_identity == importer.package_identity
                         }
-                        Owner::Core => file.origin == source_admission::SourceOrigin::Toolchain && file.path != file.package_root,
+                        Owner::Core => {
+                            file.origin == source_admission::SourceOrigin::Toolchain
+                                && file.path != file.package_root
+                        }
                         Owner::Dependency(target) => file.package_identity == Some(target),
                     };
                     owned && file.logical_filename().is_ok_and(|name| name == relative)
@@ -1086,9 +1089,7 @@ mod modules {
             let module = self.symbol_module(domain);
             let local = self
                 .symbol_provenance_source_span(domain)
-                .is_some_and(|span| {
-                    span.source_id == reference.source_id
-                });
+                .is_some_and(|span| span.source_id == reference.source_id);
             local
                 || (!module.is_valid() && self.is_ambient_toolchain_symbol(domain))
                 || self
@@ -1257,9 +1258,7 @@ mod modules {
                             || (self.name(*candidate) == name
                                 && !self.source_module(binding.declaration_source).is_valid()
                                 && self.symbol_provenance_source_span(*candidate).is_some_and(
-                                    |span| {
-                                        binding.declaration_source == span.source_id
-                                    },
+                                    |span| binding.declaration_source == span.source_id,
                                 ))
                     })
                 })
@@ -4238,8 +4237,11 @@ impl SymbolTable {
         if entry.parent != self.root || entry.generated_from.is_valid() {
             return None;
         }
-        FixedInteger::from_decimal_spelling(self.name(symbol))
-            .map(BuiltinTypeAtom::Integer)
+        self.integer_family(symbol)
+            .map(BuiltinTypeAtom::UnboundedInteger)
+            .or_else(|| {
+                FixedInteger::from_decimal_spelling(self.name(symbol)).map(BuiltinTypeAtom::Integer)
+            })
             .filter(|atom| atom.roster_ordinal().is_none())
     }
 
@@ -4306,9 +4308,8 @@ impl SymbolTable {
         compilation that keeps such an application: every position a table
         without one publishes stays where it was.
 
-        A head is not a type by itself here: it has no atom
-        (`builtin_type_atom` answers `None`), and only an application at a
-        closed width names a carrier.
+        A bare head names the unbounded computational integer of its sign.
+        Applying the head to a width selects a fixed-width carrier.
     */
     pub fn install_integer_families(&mut self) {
         let missing = [IntegerSign::Unsigned, IntegerSign::Signed]

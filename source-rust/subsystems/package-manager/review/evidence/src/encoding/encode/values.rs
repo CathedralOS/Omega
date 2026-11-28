@@ -375,6 +375,13 @@ pub(crate) fn encode_primitive_type(
             encoder.boolean_field("signed", carrier.is_signed())?;
             encoder.u64_field("width", carrier.width())?;
         }
+        PackageReviewPrimitiveType::UnboundedInteger(sign) => {
+            encoder.tag("unbounded_integer", 13);
+            encoder.boolean_field(
+                "signed",
+                sign == numerics::integer_carrier::IntegerSign::Signed,
+            )?;
+        }
         PackageReviewPrimitiveType::Addr => encoder.tag("addr", 11),
         PackageReviewPrimitiveType::Selector => encoder.tag("selector", 12),
     }

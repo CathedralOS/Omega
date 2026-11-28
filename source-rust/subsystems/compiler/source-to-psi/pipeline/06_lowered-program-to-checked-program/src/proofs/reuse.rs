@@ -1002,7 +1002,8 @@ impl Instantiation {
             let Some(integer) = theirs.scalar_type.as_integer() else {
                 continue;
             };
-            let semantic_vocabulary::IntegerWidth::Parameter(parameter) = integer.width() else {
+            let Some(semantic_vocabulary::IntegerWidth::Parameter(parameter)) = integer.width()
+            else {
                 continue;
             };
             if parameter.owner != generic.id {
@@ -1351,7 +1352,7 @@ impl Instantiation {
         let ScalarType::Integer(integer) = scalar else {
             return Some(scalar);
         };
-        let semantic_vocabulary::IntegerWidth::Parameter(parameter) = integer.width() else {
+        let Some(semantic_vocabulary::IntegerWidth::Parameter(parameter)) = integer.width() else {
             return Some(scalar);
         };
         if parameter.owner != self.owner {

@@ -13,6 +13,7 @@ pub enum IntegerWidthClosureError {
     Parameter(WidthParameter),
     InvalidWidth(u16),
     SignedAddress,
+    Unbounded(IntegerSign),
 }
 
 impl std::fmt::Display for IntegerWidthClosureError {
@@ -27,6 +28,10 @@ impl std::fmt::Display for IntegerWidthClosureError {
             Self::InvalidWidth(bits) => write!(
                 out,
                 "integer width {bits} is outside the current host integer representation"
+            ),
+            Self::Unbounded(sign) => write!(
+                out,
+                "{sign:?} unbounded integer requires an admitted runtime realization"
             ),
             Self::SignedAddress => out.write_str("an address carrier must be unsigned"),
         }
@@ -50,8 +55,9 @@ impl TryFrom<IntegerType> for ClosedIntegerType {
 
     fn try_from(integer: IntegerType) -> Result<Self, Self::Error> {
         let bits = match integer.width() {
-            IntegerWidth::Bits(bits) => bits,
-            IntegerWidth::Parameter(parameter) => {
+            Some(IntegerWidth::Bits(bits)) => bits,
+            None => return Err(IntegerWidthClosureError::Unbounded(integer.sign())),
+            Some(IntegerWidth::Parameter(parameter)) => {
                 return Err(IntegerWidthClosureError::Parameter(parameter));
             }
         };
@@ -109,6 +115,9 @@ impl ClosedIntegerType {
         match self.carrier {
             IntegerCarrier::Fixed => {
                 IntegerType::from_fixed(self.fixed).expect("closed host-backed fixed integer")
+            }
+            IntegerCarrier::Unbounded => {
+                unreachable!("a closed host-backed integer has a finite width")
             }
             IntegerCarrier::Address => {
                 IntegerType::address(self.bits()).expect("closed address width")
@@ -207,6 +216,42 @@ mod tests {
     }
 
     #[test]
+    fn unbounded_integer_types_preserve_existing_compiler_records() {
+        #[derive(record_storage::Record)]
+        struct StoredInteger {
+            carrier: IntegerCarrier,
+            sign: IntegerSign,
+            width: IntegerWidth,
+        }
+        for integer in [
+            IntegerType::new(IntegerSign::Signed, 31).unwrap(),
+            IntegerType::address(64).unwrap(),
+            IntegerType::parameterized(
+                IntegerSign::Unsigned,
+                WidthParameter {
+                    owner: MachineId::new(1).unwrap(),
+                    value: ValueId::new(1).unwrap(),
+                },
+            ),
+        ] {
+            let previous = StoredInteger {
+                carrier: integer.carrier(),
+                sign: integer.sign(),
+                width: integer.width().unwrap(),
+            };
+            let bytes = record_storage::encode(&previous, Default::default()).unwrap();
+            assert_eq!(
+                record_storage::encode(&integer, Default::default()).unwrap(),
+                bytes
+            );
+            assert_eq!(
+                record_storage::decode::<IntegerType>(&bytes, Default::default()).unwrap(),
+                integer
+            );
+        }
+    }
+
+    #[test]
     fn closed_callable_descriptors_preserve_exact_contract_ids_without_integer_authority() {
         let first = CallableContractId::new(1).unwrap();
         let second = CallableContractId::new(2).unwrap();
@@ -243,8 +288,7 @@ mod tests {
                 closed.hash(&mut projected);
                 assert_eq!(projected.0, expected.0);
                 let mut identity = Vec::new();
-                raw.width()
-                    .write_identity(|part| identity.extend_from_slice(part));
+                raw.write_width_identity(|part| identity.extend_from_slice(part));
                 assert_eq!(identity, bits.to_le_bytes());
             }
         }
