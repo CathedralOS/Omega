@@ -1,2 +1,2 @@
 cannot prove ensures contract for exit from overwrite
-cell in Cell::Before
+cell in Before

@@ -170,7 +170,10 @@ fn denote_bounded_certificate_with_machine_parameters(
     let term = elab.node(proof)?;
     if proof.conclusion != *goal {
         return Err(BoundedDenotationError::Certificate(
-            ProofError::CertificateConclusionMismatch,
+            ProofError::CertificateConclusionMismatch(crate::StatementMismatch::between(
+                goal,
+                &proof.conclusion,
+            )),
         ));
     }
     Ok(elab.finish(term))
@@ -7666,7 +7669,8 @@ impl<'a> Elaboration<'a> {
                 };
                 if !propositions_match(ax, &proof.conclusion) {
                     return Err(cert_err!(ProofError::SemanticAxiomConclusionMismatch(
-                        *index
+                        *index,
+                        crate::StatementMismatch::between(&proof.conclusion, ax)
                     )));
                 }
                 Self::same_denotation(&mut self.denotation, ax, &proof.conclusion)?;
@@ -8332,7 +8336,10 @@ impl<'a> Elaboration<'a> {
             return Err(cert_err!(ProofError::UnknownAssumption(idx)));
         };
         if !propositions_match(a, concl) {
-            return Err(cert_err!(ProofError::AssumptionConclusionMismatch(idx)));
+            return Err(cert_err!(ProofError::AssumptionConclusionMismatch(
+                idx,
+                crate::StatementMismatch::between(concl, a)
+            )));
         }
         Self::same_denotation(&mut self.denotation, a, concl)?;
         self.rules.insert(AcceptedProofRule::Assumption);

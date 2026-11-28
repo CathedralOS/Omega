@@ -11,20 +11,20 @@ data BoxedSlot {
 }
 
 machine initialize_slot(destination: @write BoxedSlot) {
-    destination.value = 100u64;
+    destination.value = 100u64 as +SlotDomain;
 }
 
 machine read_slot(slot: @BoxedSlot) -> u64
 ensures
     result >= 100u64 && result <= 100u64
 {
-    slot.value
+    slot.value as -SlotDomain
 }
 
 machine probe() -> u64
 ensures
     result == 0u64 {
-    let mutable slot: BoxedSlot = BoxedSlot { value: 100u64 };
+    let mutable slot: BoxedSlot = BoxedSlot { value: 100u64 as +SlotDomain };
     initialize_slot(@write slot);
     let extracted: u64 = read_slot(@slot);
     extracted - 100u64

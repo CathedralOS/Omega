@@ -1118,6 +1118,12 @@ provider-established view, or else the storage owner. Its access must be the
 callee formal's declared access. A row the lowered form does not owe, or owes
 differently, is `ForeignIdentity`.
 
+A write-only loan permits replacing its referent or lending it with the same
+access. The checker validates the access used by each storage observation,
+including field selections that cross another reference. It can use the
+caller's entry contracts and the incoming record invariant to prove a later
+write restores the record. Those proof facts grant no executable read.
+
 A loan used only during a call ends when it returns, so it is live on no
 edge and no edge disposes of it. A returned view can instead keep the input
 loans alive until that view's last use. Those dependencies restrict access to

@@ -378,12 +378,16 @@ impl ReferenceAccess {
     /// Shared child, "Freeze mutation until the complete shared cohort
     /// ends", and "Attenuation never changes the parent's original access".
     /// So `@mutable place` written for a `@T` formal is an exclusive formation
-    /// that lends shared access; every other formation lends what it forms.
+    /// that lends shared access. A write-only formal receives only the
+    /// parent's write permission.
     pub const fn forms(self, lent: Self) -> bool {
         matches!(
             (self, lent),
             (Self::Shared, Self::Shared)
-                | (Self::Mutable, Self::Mutable | Self::Shared)
+                | (
+                    Self::Mutable,
+                    Self::Mutable | Self::Shared | Self::WriteOnly
+                )
                 | (Self::WriteOnly, Self::WriteOnly)
         )
     }

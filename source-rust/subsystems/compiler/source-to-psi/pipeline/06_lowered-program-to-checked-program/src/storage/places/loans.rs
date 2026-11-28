@@ -1070,9 +1070,6 @@ impl<'a> Storage<'a> {
             let Some(access) = reference_access(argument.access) else {
                 continue;
             };
-            if access == ReferenceAccess::WriteOnly {
-                return Err(self.unsupported(concerns, "a write-only loan"));
-            }
             // Terminal validation passes a borrowed argument only to a
             // formal declared with the same access.
             if parameter.access != argument.access {

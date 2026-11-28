@@ -124,7 +124,7 @@ impl PlannedTest {
                     root.inputs.private_filesystem && linux,
                 ));
             let program = Program::CheckedSource {
-                publication: suite.compile(&root, target.target_name())?,
+                publication: suite.compile(&root)?,
                 suppliers: stage.product,
                 runtime_consent: stage.runtime_consent(target)?,
                 target: native_target,

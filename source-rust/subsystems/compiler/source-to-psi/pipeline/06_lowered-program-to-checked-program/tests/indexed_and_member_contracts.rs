@@ -154,7 +154,7 @@ fn a_case_clause_reads_the_payload_of_its_own_sum_and_case() {
 fn a_member_call_owes_the_requirement_of_the_trait_member() {
     let clock = |requires: &str| {
         format!(
-            "trait Clock {{ machine tick(v: u8) -> bool requires v != 0; }} \
+            "trait Clock {{ machine tick(v: u8) -> bool reaches none crashes none requires v != 0; }} \
              machine loose(v: u8) -> bool {{ true }} \
              Local satisfies Clock {{ Clock::tick = loose; }} \
              machine use_clock<const E: Clock>(n: u8) -> bool {requires} {{ E::tick(n) }} \
@@ -540,4 +540,25 @@ fn a_suspended_result_may_be_bound_or_tested_directly() {
              machine choose(x: i32) -> u8 suspends {{ {subject} {{ true -> 17u8, _ -> 23u8, }} }}"
         ));
     }
+}
+
+#[test]
+fn a_payload_read_keeps_its_conjunct_and_all_disjunctive_alternatives() {
+    let sample = |join: &str| {
+        format!(
+        "data Pair [copy] requires (self in Pair::Empty) || ((self in Pair::Full) && ((self.x <= 60) {join} (self.y <= 60))) {{
+            case Empty;
+            case Full(x: u8, y: u8);
+        }}
+        machine observe(pair: Pair) -> u8 {{
+            transition pair {{
+                Pair::Full {{ x, .. }} -> (x + 40u8),
+                Pair::Empty -> 0u8
+            }}
+        }}"
+    )
+    };
+    accepted(&sample("&&"));
+    let twin = rejected(&sample("||"));
+    assert!(unproved(&twin), "{twin}");
 }

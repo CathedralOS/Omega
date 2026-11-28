@@ -48,13 +48,13 @@ X86Probe satisfies SelectedProbe {
     {
         SelectedBodyCheck::require_tag(17u64);
         let mutable scratch: u64 = 3;
-        let zero: u64 in Wrapping = 0;
+        let zero: u64 in Wrapping = 0u64 as +Wrapping;
         let mutable referent: @mutable u64 = @mutable scratch;
-        $referent = choose(chosen, other, false);
+        referent = choose(chosen, other, false);
         let loaded: @mutable u64 = referent;
         let marker: u64 in Wrapping = add(overwrite(loaded), zero);
         let index: u64 = $other;
-        transition (marker as u64) == 1 && items[index] == 7 {
+        transition (marker as -Wrapping) == 1 && items[index] == 7 {
             true -> (items[index]),
             _ -> 0
         }
@@ -67,13 +67,13 @@ ArmProbe satisfies SelectedProbe {
     {
         SelectedBodyCheck::require_tag(29u64);
         let mutable scratch: u64 = 3;
-        let zero: u64 in Wrapping = 0;
+        let zero: u64 in Wrapping = 0u64 as +Wrapping;
         let mutable referent: @mutable u64 = @mutable scratch;
-        $referent = choose(chosen, other, false);
+        referent = choose(chosen, other, false);
         let loaded: @mutable u64 = referent;
         let marker: u64 in Wrapping = add(overwrite(loaded), zero);
         let index: u64 = $other;
-        transition (marker as u64) == 1 && items[index] == 7 {
+        transition (marker as -Wrapping) == 1 && items[index] == 7 {
             true -> (items[index]),
             _ -> 0
         }

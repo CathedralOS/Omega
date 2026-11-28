@@ -135,7 +135,7 @@ impl FoldedEntryReach {
         &self,
         artifact: terminal_codec::TerminalArtifactView<'_>,
         target: &str,
-        plans: &[ProviderPlan],
+        realization: &crate::SelectedProviderRealization,
     ) -> Result<terminal_psi::FoldedConstantClosure, String> {
         if self.program != artifact.identity() || self.target != target {
             return Err("folded scalar entry belongs to another program or deployment".into());
@@ -144,13 +144,44 @@ impl FoldedEntryReach {
         if module.scalars.scalar_applications.declarations().is_empty() {
             return Ok(Default::default());
         }
-        let rows = selected_checked_invocation_rows(plans, module)?;
-        if selected_bodies(&rows) != self.selected {
+        // An independent implementation belongs to the separately verified
+        // supplier. Layout observations do not evaluate machine bodies. Layout
+        // extents using evaluation carry an Evaluate declaration of their own.
+        let layout_only = self.reached.is_empty()
+            && module
+                .scalars
+                .scalar_applications
+                .declarations()
+                .iter()
+                .all(|application| {
+                    matches!(
+                        application,
+                        terminal_psi::ScalarApplication::LayoutObservation { .. }
+                    )
+                });
+        let mut local = Vec::new();
+        let mut independent = Vec::new();
+        for (plan, mode) in realization
+            .provider_declarations()
+            .iter()
+            .zip(realization.composition_modes())
+        {
+            let rows = selected_checked_invocation_rows(std::slice::from_ref(plan), module)?;
+            if layout_only
+                && mode == semantic_vocabulary::source_selections::CompositionMode::Independent
+            {
+                independent.extend(rows);
+            } else {
+                local.extend(rows);
+            }
+        }
+        if selected_bodies(&local) != self.selected {
             return Err(
                 "folded scalar entry differs from the published logical provider bodies".into(),
             );
         }
-        let closure = folded_dependencies_for_rows(module, target, rows, &self.reached)?;
+        local.extend(independent);
+        let closure = folded_dependencies_for_rows(module, target, local, &self.reached)?;
         if self.has_applications && !closure.dependencies.is_empty() {
             return Err("folded constant custody requires an unbound portable product".into());
         }

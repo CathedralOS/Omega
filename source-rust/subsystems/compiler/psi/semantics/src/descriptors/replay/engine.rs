@@ -438,10 +438,24 @@ impl<'a> SliceRowsById<'a> {
     }
 }
 
+/// Known scalar arguments belong only to this invocation. Nested calls share
+/// the same work allowance so a chain of helpers making two calls each
+/// cannot expand exponentially. Exhausting it retains all possible lenders.
+struct CallInputs<'a> {
+    machine: MachineId,
+    values: Vec<(
+        semantic_vocabulary::ValueId,
+        semantic_vocabulary::ScalarTerm,
+    )>,
+    remaining: &'a std::sync::atomic::AtomicUsize,
+}
+
 pub(crate) struct Replay<'a> {
     pub(crate) types: &'a [StructuralTypeDeclaration],
     pub(crate) type_index: ReplayTypeIndex<'a>,
     pub(crate) slot_kind: DescriptorSlotKind,
+    /// Exact Boolean inputs for a call whose possible returned loans depend on them.
+    call_inputs: Option<CallInputs<'a>>,
     pub(crate) machines: crate::module_analyses::DescriptorRowView<'a>,
     /// Present when `machines` is a caller's slice.
     slice_rows: Option<SliceRowsById<'a>>,
@@ -575,6 +589,7 @@ impl<'a> Replay<'a> {
             types,
             type_index,
             slot_kind,
+            call_inputs: None,
             slice_rows: machines.as_slice().map(SliceRowsById::new),
             machines,
             summaries: BTreeMap::new(),
@@ -3146,6 +3161,7 @@ impl<'a> Replay<'a> {
         let summary = self
             .invocation_summary(call, depth + 1)
             .ok_or("the callee's borrowed-storage summary is unavailable")?;
+        let summary = self.result_for_arguments(machine.id, call, summary, depth + 1);
         after.contents_invalidated |= summary.invalidates_contents;
         if summary.invalidates_contents {
             after.cases = Arc::default();
@@ -3893,6 +3909,23 @@ impl<'a> Replay<'a> {
                     Some(position),
                     "descriptor case selection cannot be reconstructed",
                 );
+                if self
+                    .call_inputs
+                    .as_ref()
+                    .is_some_and(|inputs| inputs.machine == machine.id)
+                    && let Some(Some(semantic_vocabulary::Proposition::Equal(left, right))) =
+                        machine
+                            .payload_edge_predicates
+                            .get(&position)
+                            .and_then(|edges| edges.get(ordinal))
+                    && let (Some(left), Some(right)) = (
+                        self.call_boolean(machine.id, left),
+                        self.call_boolean(machine.id, right),
+                    )
+                    && left != right
+                {
+                    continue;
+                }
                 let mut selected = after.clone();
                 if let Some((predicate, truth)) = machine
                     .case_successors
@@ -4022,6 +4055,132 @@ impl<'a> Replay<'a> {
             DescriptorInvocationTarget::Provider { .. } => None,
         }
     }
+    fn call_boolean(
+        &self,
+        machine: MachineId,
+        term: &semantic_vocabulary::ScalarTerm,
+    ) -> Option<bool> {
+        if term.scalar_type() != semantic_vocabulary::ScalarType::Boolean {
+            return None;
+        }
+        let Some(inputs) = &self.call_inputs else {
+            return term.boolean_value();
+        };
+        if inputs.machine != machine {
+            return term.boolean_value();
+        }
+        crate::substitution::substitute_scalar_term_values_with(term, &|formal| {
+            inputs
+                .values
+                .binary_search_by_key(&formal, |entry| entry.0)
+                .ok()
+                .map(|i| &inputs.values[i].1)
+        })
+        .boolean_value()
+    }
+
+    /// The ordinary result records every possible returned loan. If the
+    /// caller fixes a Boolean that selects between them, replay the callee
+    /// with that input and retain the resulting origin set for this call.
+    /// Its general summary remains available to callers with unknown inputs.
+    pub(super) fn result_for_arguments(
+        &self,
+        caller: MachineId,
+        call: &DescriptorInvocation,
+        general: Arc<Summary>,
+        depth: usize,
+    ) -> Arc<Summary> {
+        let DescriptorInvocationTarget::Machine(callee) = call.target else {
+            return general;
+        };
+        if call.scalar_arguments.is_empty()
+            || !general
+                .result
+                .slots()
+                .is_some_and(|slots| slots.iter().any(|slot| slot.origins.len() > 1))
+        {
+            return general;
+        }
+        let inputs: Vec<_> = call
+            .scalar_arguments
+            .iter()
+            .filter_map(|(formal, actual)| {
+                Some((
+                    *formal,
+                    semantic_vocabulary::ScalarTerm::Boolean(self.call_boolean(caller, actual)?),
+                ))
+            })
+            .collect();
+        if inputs.is_empty() {
+            return general;
+        }
+        let Some(body) = self.machine(callee) else {
+            return general;
+        };
+        if body
+            .flow
+            .values()
+            .any(|step| step.successors.iter().any(|edge| edge.target == body.entry))
+        {
+            return general;
+        }
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let allowance = AtomicUsize::new(STATE_REPLAY_DEPTH_BOUND);
+        let remaining = self
+            .call_inputs
+            .as_ref()
+            .map_or(&allowance, |inputs| inputs.remaining);
+        if remaining
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                count.checked_sub(1)
+            })
+            .is_err()
+        {
+            return general;
+        }
+        let mut specialized =
+            Replay::with_type_index(self.types, &self.type_index, self.machines, self.slot_kind);
+        specialized.call_inputs = Some(CallInputs {
+            machine: callee,
+            values: inputs,
+            remaining,
+        });
+        let Some(checked) = specialized.summary(callee, depth) else {
+            return general;
+        };
+        // A known argument may remove potential lenders. It cannot add
+        // another result slot, establish an unknown loan, or release any
+        // independent contents, effects or case obligations of the call.
+        let (Some(all), Some(certain)) = (general.result.slots(), checked.result.slots()) else {
+            return general;
+        };
+        if !checked.result.unknown().is_empty()
+            || all.len() != certain.len()
+            || !all.iter().zip(certain).all(|(declared, selected)| {
+                declared.path == selected.path
+                    && !selected.origins.is_empty()
+                    && selected
+                        .origins
+                        .iter()
+                        .all(|origin| declared.origins.contains(origin))
+            })
+        {
+            return general;
+        }
+        if all
+            .iter()
+            .zip(certain)
+            .all(|(left, right)| left.origins.len() == right.origins.len())
+        {
+            return general;
+        }
+        let mut applied = (*general).clone();
+        if let ResultObservations::Observed { slots, .. } = &mut applied.result {
+            *slots = Some(certain.clone());
+        }
+        Arc::new(applied)
+    }
+
     pub(crate) fn invocation_summary(
         &mut self,
         call: &DescriptorInvocation,

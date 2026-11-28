@@ -221,6 +221,25 @@ impl ExpressionTable {
         self.expressions.get(handle)
     }
 
+    /// Recover an authored name with its argument lists and selected members.
+    pub fn applied_name(&self, handle: ExpressionHandle) -> Option<StaticMachineArgument> {
+        if !self.contains_expression(handle) {
+            return None;
+        }
+        let ExpressionNode::Name {
+            members,
+            application: Some(application),
+        } = self.expression(handle)
+        else {
+            return None;
+        };
+        Some(StaticMachineArgument {
+            path: self.identifier_path_members(*members).into(),
+            application: Some(application.clone()),
+            ..Default::default()
+        })
+    }
+
     pub fn expression_handles(&self, span: HandleSpan<ExpressionHandle>) -> &[ExpressionHandle] {
         self.expression_handles.span_or_empty(span)
     }
@@ -521,22 +540,30 @@ pub struct StaticMachineArgument {
 }
 
 impl StaticMachineArgument {
+    /// Walk the written path in order, including members after an argument list.
+    pub fn selected_members<'a>(
+        &'a self,
+        syntax: &'a crate::SyntaxTrees,
+    ) -> impl Iterator<Item = &'a Identifier> {
+        std::iter::successors(Some(self), |part| {
+            part.application
+                .as_ref()
+                .and_then(|app| syntax.expressions.static_member(app.member))
+        })
+        .flat_map(|part| part.path.iter())
+    }
+
     /// The identifiers of a scoped selection, including members after each application.
     pub fn selected_name(&self, syntax: &crate::SyntaxTrees) -> Option<Identifier> {
-        use crate::identifier::JoinedSyntaxPath;
-        let mut segment = self;
-        let mut span = segment.path.first()?.source_span();
-        let mut name = segment.path.joined_path_in(syntax);
-        while let Some(member) = segment
-            .application
-            .as_ref()
-            .and_then(|application| syntax.expressions.static_member(application.member))
-        {
+        let mut members = self.selected_members(syntax);
+        let first = members.next()?;
+        let mut span = first.source_span();
+        let mut name = first.as_str(syntax).to_owned();
+        for member in members {
             name.push_str("::");
-            name.push_str(&member.path.joined_path_in(syntax));
-            segment = member;
+            name.push_str(member.as_str(syntax));
+            span.span.end = member.source_span().span.end;
         }
-        span.span.end = segment.path.last()?.source_span().span.end;
         Some(Identifier::new(name, span))
     }
 }

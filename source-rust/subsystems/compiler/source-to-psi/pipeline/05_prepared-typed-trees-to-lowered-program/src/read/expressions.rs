@@ -1411,33 +1411,10 @@ impl<'t> Program<'t> {
                     // A payload-free case value tests exactly that case.
                     // The shared pattern reader verifies its nominal owner
                     // and refuses a case whose payload would be omitted.
-                    let application_type = match self.typed.expression_table.expression(*head) {
-                        ExpressionNode::StructLiteral(literal)
-                            if literal.application_type.is_valid() =>
-                        {
-                            let plain = matches!(self.typed.type_reference_table.type_reference(literal.application_type),
-                                crate::source_state::types::TypeReferenceNode::Named { symbol, .. } if *symbol == literal.type_symbol)
-                                && self
-                                    .typed
-                                    .unique_data_definition_by_symbol(literal.type_symbol)
-                                    .is_some_and(|data| {
-                                        data.type_parameters.is_empty()
-                                            && data.lifetime_parameters.is_empty()
-                                            && data.generic_instance.is_none()
-                                    });
-                            if plain {
-                                Default::default()
-                            } else {
-                                literal.application_type
-                            }
-                        }
-                        _ => Default::default(),
-                    };
                     Some(Selector::Case(CaseSelector::tag(self.case_pattern(
                         id,
                         record,
                         &crate::source_state::expression::TableDestructurePattern {
-                            application_type,
                             head: *head,
                             ..Default::default()
                         },
@@ -2332,7 +2309,8 @@ pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
                 },
             ) => a == b && a_policy == b_policy && both(a_left, b_left) && both(a_right, b_right),
             (ExpressionKind::Not(a), ExpressionKind::Not(b))
-            | (ExpressionKind::BitwiseNot(a), ExpressionKind::BitwiseNot(b)) => both(a, b),
+            | (ExpressionKind::BitwiseNot(a), ExpressionKind::BitwiseNot(b))
+            | (ExpressionKind::Requalify(a), ExpressionKind::Requalify(b)) => both(a, b),
             // The same operand converted to the same carrier.
             (ExpressionKind::Cast(a), ExpressionKind::Cast(b)) => both(a, b),
             (
@@ -2513,7 +2491,7 @@ pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
                 | ExpressionKind::Not(_)
                 | ExpressionKind::BitwiseNot(_)
                 | ExpressionKind::Cast(_)
-            | ExpressionKind::Requalify(_)
+                | ExpressionKind::Requalify(_)
                 | ExpressionKind::Establish { .. }
                 | ExpressionKind::ShortCircuit { .. }
                 | ExpressionKind::Call { .. }
