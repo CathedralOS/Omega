@@ -3,7 +3,7 @@
 domain<const Bound: u64> u64::BelowIndex<Bound> requires self < Bound;
 // Place: local. The scoped initializer itself establishes the instance.
 machine verify(observed: u64 in BelowIndex<4>, flag: bool) crashes Trap {
-    transition (flag && (observed as u64) == 3) || (!flag && (observed as u64) == 3) {
+    transition (flag && (observed as -BelowIndex<4>) == 3) || (!flag && (observed as -BelowIndex<4>) == 3) {
         true -> done(),
         _ -> bad()
     }
@@ -11,7 +11,7 @@ machine verify(observed: u64 in BelowIndex<4>, flag: bool) crashes Trap {
     machine bad() { crash Trap; }
 }
 machine exercise(flag: bool) crashes Trap {
-    let scoped: u64 in BelowIndex<4> = 3;
+    let scoped: u64 in BelowIndex<4> = 3u64 as +BelowIndex<4>;
     verify(scoped, flag);
 }
 machine main() crashes Trap { exercise(true); exercise(false); }

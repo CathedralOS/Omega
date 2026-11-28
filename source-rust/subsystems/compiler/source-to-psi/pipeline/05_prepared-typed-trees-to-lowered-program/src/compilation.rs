@@ -651,6 +651,13 @@ fn prepare_witnesses<'source>(
                             && wave_end - next < 2,
                     },
                 )?;
+                // A witness can use the same generic declaration as the selected
+                // closure. Its universal form receives a separate verdict in this
+                // compilation. Leave any unprepared declaration outstanding.
+                prepared
+                    .program
+                    .generic_templates
+                    .retain(|template| !forms.iter().any(|form| form.template == *template));
                 crate::declare::close_specializations(
                     forms,
                     std::mem::take(&mut prepared.prepared_applications),

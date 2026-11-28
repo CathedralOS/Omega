@@ -1564,15 +1564,6 @@ impl Program<'_> {
             return unserved("constrained by a domain that selects a cleanup machine");
         }
         let parent = crate::source_state::domain::refinement_parent(typed, definition);
-        if crate::source_state::domain::subject_membership_facts(typed, definition).any(
-            |membership| {
-                Some(membership) != parent
-                    && (membership.domain_symbol != domain.declaration
-                        || membership.semantic_domain != domain.identity)
-            },
-        ) {
-            return unserved("domain with an additional subject membership requirement");
-        }
         let Some(plain) = carrier.qualified(crate::body::Qualification::NONE) else {
             return unserved("domain on a type parameter");
         };
