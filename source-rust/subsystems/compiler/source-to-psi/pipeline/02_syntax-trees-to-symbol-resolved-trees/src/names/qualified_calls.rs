@@ -153,7 +153,7 @@ fn competing_call_owners(
         SymbolKind::Domain => "a domain",
         _ => unreachable!("lookup is restricted to static call owners"),
     };
-    let (first, second) = match symbols.lookup_top_level_by_name_and_kinds_from_source_matching(
+    let (first, second) = match symbols.lookup_signature_free_top_level_from_source_matching(
         prefix.as_str(),
         &[
             SymbolKind::Trait,
