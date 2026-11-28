@@ -44,6 +44,18 @@ fn encode_contract_expression_body(
     expression: &PackageReviewContractExpression,
 ) -> Result<(), PackageReviewEncodingError> {
     match expression {
+        PackageReviewContractExpression::Constant {
+            declared_type,
+            meaning,
+        } => {
+            encoder.tag("constant", 28);
+            encoder.field_by("declared_type", declared_type, encode_type_identity)?;
+            encoder.field_by(
+                "meaning",
+                &**meaning,
+                super::declarations::encode_const_meaning,
+            )?;
+        }
         PackageReviewContractExpression::LayoutQuery { kind, operand } => {
             encoder.tag("layout_query", 27);
             encoder.field("kind", |encoder| {

@@ -47,7 +47,14 @@ pub(crate) fn encode_const_shape(
 ) -> Result<(), PackageReviewEncodingError> {
     encoder.field_by("identity", &shape.identity, encode_nominal)?;
     encoder.field_by("declared_type", &shape.declared_type, encode_type_identity)?;
-    encoder.field("meaning", |encoder| match &shape.meaning {
+    encoder.field_by("meaning", &shape.meaning, encode_const_meaning)
+}
+
+pub(super) fn encode_const_meaning(
+    encoder: &mut Encoder,
+    meaning: &PackageReviewConstMeaning,
+) -> Result<(), PackageReviewEncodingError> {
+    match meaning {
         PackageReviewConstMeaning::Evaluated(value) => {
             encoder.tag("evaluated", 0);
             encoder.string_field("canonical_value_encoding", value)
@@ -60,7 +67,7 @@ pub(crate) fn encode_const_shape(
                 super::expressions::encode_contract_expression,
             )
         }
-    })
+    }
 }
 
 pub(crate) fn encode_operator_coordinate(
