@@ -27,7 +27,8 @@ host and target type instances interchangeable. See
 ## Selecting a bundled package
 
 The standard Omega distribution ships the core and Build libraries and the
-ordinary source packages `system` and `allocation`. A project can build
+ordinary source packages `system`, `allocation` and `allocation_bump`. The last
+supplies the bump strategy independently of the vector. A project can build
 offline against an ordinary package shipped with the selected toolchain.
 Its Build selects the package by its declared name.
 
