@@ -1,3 +1,4 @@
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
@@ -24,10 +25,10 @@ use {system}/console.omg;
 
 domain [u8]::Utf8
 requires
-    valid_utf8(self);
+    |bytes|::valid_utf8(@self[..]);
 domain [u8; 10]::Utf8
 requires
-    valid_utf8(self);
+    |bytes|::valid_utf8(@self[..]);
 
 data Main {
     message: [u8; 10] in Utf8;
@@ -37,9 +38,10 @@ data Main {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("text_padding: computes right-padding to a 16-column width from carrier length");
-    main.message = "ALERT temp";
+    main.message = "ALERT temp" as +Utf8;
     main.padding = 16 - (|numeric_conversion|::narrow_u64_to_i32_saturating(main.message.length) as i32 +Saturating);
-    |console|::Console::write_line(main.message);
+    let displayed: [u8; 10] = main.message as -Utf8;
+    |console|::Console::write_line(@displayed[..]);
 
     transition { _ -> block done(main) }
 
@@ -47,12 +49,12 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("result: the padding count, 6 for this 10-char message (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = block |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(main.padding as i32);
+        |process_exit|::ProcessExit::exit_process(main.padding as -Saturating);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
+    let mutable entry_storage: Main = Main { message: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8] as +Utf8, .. };
     block main(@mutable entry_storage);
 }
