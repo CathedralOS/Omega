@@ -1754,6 +1754,62 @@ fn public_domain_review_keeps_fixed_integer_operators() {
 }
 
 #[test]
+fn public_domain_review_keeps_complements_in_a_predicate() {
+    use review_evidence::record::{
+        PackageReviewContractBinaryOperator::{Equal, NotEqual},
+        PackageReviewContractExpression as Expression, PackageReviewContractFact,
+        PackageReviewContractOperatorMeaning::Builtin,
+        PackageReviewContractUnaryOperator::{BitwiseNot, LogicalNot},
+    };
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-domain-complement",
+        false,
+    )
+    .unwrap();
+    let build = directory.path().join("build.omg");
+    std::fs::write(
+        &build,
+        r#"machine build(builder: @mutable BuildPlan) {
+        builder.product = BuildProduct::Package { name: "flags" };
+    }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("main.omg"),
+        "public domain u8::Ones requires !(~self != 0) == true;",
+    )
+    .unwrap();
+
+    let policy = reviewed_policy(&build, TargetProfile::LinuxX64).policy;
+    let [domain] = policy.public_api.domains.as_slice() else {
+        panic!("expected Ones");
+    };
+    let complemented = Expression::Unary {
+        operator: BitwiseNot,
+        operand: Box::new(Expression::DomainSubject),
+    };
+    let nonzero = Expression::Binary {
+        operator: NotEqual,
+        meaning: Builtin,
+        left: Box::new(complemented),
+        right: Box::new(Expression::Integer("0".into())),
+    };
+    let is_zero = Expression::Unary {
+        operator: LogicalNot,
+        operand: Box::new(nonzero),
+    };
+    assert_eq!(
+        domain.predicate_facts,
+        [PackageReviewContractFact::Expression(Expression::Binary {
+            operator: Equal,
+            meaning: Builtin,
+            left: Box::new(is_zero),
+            right: Box::new(Expression::Boolean(true)),
+        })]
+    );
+}
+
+#[test]
 fn public_domain_review_distinguishes_same_file_declarations_by_array_extent() {
     let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "review-domain-extents",

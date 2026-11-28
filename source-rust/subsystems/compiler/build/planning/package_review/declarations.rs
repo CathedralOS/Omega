@@ -24,7 +24,7 @@ use source_compiler::representations::source_state::evidence::byte_predicates::{
 };
 use source_compiler::representations::source_state::expression::{
     BinaryOperator, CollectionMeasure, ExpressionHandle, ExpressionNode, MemberSelection,
-    TableIndexedExpression,
+    TableIndexedExpression, TableUnaryExpression, UnaryOperator,
 };
 use source_compiler::representations::source_state::type_identity::builtin_type_identity;
 use source_compiler::representations::source_state::types::{
@@ -747,7 +747,15 @@ impl<'a> PolicySource<'a> {
                 };
                 (builtin_type_atom(landing.landed_type), landing.domain)
             }
-            ExpressionNode::Boolean(_) => (
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::BitwiseNot => {
+                // Complement preserves the operand's integer carrier and arithmetic policy.
+                return self.operand_type(unary.operand, scope, depth + 1);
+            }
+            ExpressionNode::Boolean(_)
+            | ExpressionNode::Unary(TableUnaryExpression {
+                operator: UnaryOperator::LogicalNot,
+                ..
+            }) => (
                 symbols::BuiltinTypeAtom::Bool,
                 numerics::arithmetic::ArithmeticDomain::Exact,
             ),
@@ -994,6 +1002,20 @@ impl<'a> PolicySource<'a> {
                         depth + 1,
                     )?),
                     index: Box::new(self.scoped_expression(indexed.index, scope, depth + 1)?),
+                }
+            }
+            ExpressionNode::Unary(unary) => {
+                use review_evidence::record::PackageReviewContractUnaryOperator as Operator;
+                let operator = match unary.operator {
+                    UnaryOperator::LogicalNot => Operator::LogicalNot,
+                    UnaryOperator::BitwiseNot => Operator::BitwiseNot,
+                    UnaryOperator::Dereference => {
+                        return Err(unavailable("a dereference in a contract expression"));
+                    }
+                };
+                Expression::Unary {
+                    operator,
+                    operand: Box::new(self.scoped_expression(unary.operand, scope, depth + 1)?),
                 }
             }
             ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::CaseMembership => {
