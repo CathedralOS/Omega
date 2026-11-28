@@ -481,7 +481,7 @@ pub(crate) fn measure(
     write_capture(output, "subject", &captured)?;
     match &plan.measurement {
         Measurement::Process { expected, .. } => {
-            check_output(expected, &captured)?;
+            check_output(expected, &captured, &directory)?;
             sample.primary_value = Some(process_wall_ns as f64);
         }
         Measurement::ReportedWork {
@@ -510,7 +510,8 @@ pub(crate) fn measure(
         Measurement::Compiler { expected, .. } => {
             if !captured.status.success() {
                 return Err(format!(
-                    "compile failed: {:?}; see subject.stderr",
+                    "compile failed in {}: {:?}; see subject.stderr",
+                    directory.display(),
                     captured.status.code()
                 ));
             }
@@ -545,20 +546,25 @@ pub(crate) fn measure(
             )?;
             sample.observations.push(runtime);
             write_capture(output, "native", &result)?;
-            check_output(expected, &result)?;
+            check_output(expected, &result, &directory)?;
             sample.primary_value = Some(process_wall_ns as f64);
         }
     }
     Ok(())
 }
 
-fn check_output(expected: &ExpectedOutput, captured: &BoundedProcessOutput) -> Result<(), String> {
+fn check_output(
+    expected: &ExpectedOutput,
+    captured: &BoundedProcessOutput,
+    directory: &Path,
+) -> Result<(), String> {
     if captured.status.code() != Some(expected.exit_code)
         || captured.stdout != expected.stdout.as_bytes()
         || captured.stderr != expected.stderr.as_bytes()
     {
         return Err(format!(
-            "output oracle failed: exit {:?} (expected {}), stdout match {}, stderr match {}; inspect captured streams",
+            "output oracle failed in {}: exit {:?} (expected {}), stdout match {}, stderr match {}; inspect captured streams",
+            directory.display(),
             captured.status.code(),
             expected.exit_code,
             captured.stdout == expected.stdout.as_bytes(),

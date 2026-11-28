@@ -192,6 +192,7 @@ pub fn validate(directory: &Path) -> Result<VerifiedRun, String> {
                     }
                     captures.push((stdout, stderr));
                 }
+                let mut expected_directory = plan.working_directory.clone();
                 let primary = match &plan.measurement {
                     Measurement::Process { expected, .. } => {
                         oracle(expected, subject.exit_code, &captures[0])?;
@@ -264,7 +265,9 @@ pub fn validate(directory: &Path) -> Result<VerifiedRun, String> {
                             .parent()
                             .ok_or("missing recorded sample directory")?;
                         let source = if let Some(root) = cold_client_root {
-                            crate::cold_client::Client::new(root, recorded_sample).path(source)?
+                            let client = crate::cold_client::Client::new(root, recorded_sample);
+                            expected_directory = client.path(&plan.working_directory)?;
+                            client.path(source)?
                         } else {
                             source.to_owned()
                         };
@@ -328,6 +331,14 @@ pub fn validate(directory: &Path) -> Result<VerifiedRun, String> {
                         subject.process_wall_ns as f64
                     }
                 };
+                if sample.observations.iter().any(|observation| {
+                    observation
+                        .working_directory
+                        .as_ref()
+                        .is_some_and(|actual| actual != &expected_directory)
+                }) {
+                    return Err("process working directory disagrees with the sample plan".into());
+                }
                 if sample.primary_value != Some(primary) {
                     return Err("primary metric disagrees with observations".into());
                 }
