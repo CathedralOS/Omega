@@ -3,13 +3,12 @@
 pub(super) mod process_exit;
 
 use super::file_outputs;
-use super::{SampleProject, host_target, optional_text, parse_header_oracle, with_source_inputs};
-use crate::execution;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Stdio},
+use super::{
+    SampleCompiler, SampleProject, host_target, optional_text, parse_header_oracle,
+    with_source_inputs,
 };
+use crate::execution;
+use std::{fs, path::Path, process::Stdio};
 
 #[derive(Clone, Copy)]
 enum ExpectedTermination {
@@ -293,7 +292,7 @@ fn report_value<'a>(report: &'a str, prefix: &str) -> Result<&'a str, String> {
 }
 
 fn run_artifact(
-    cli: &Path,
+    cli: SampleCompiler<'_>,
     project: &SampleProject,
     entry: &Path,
     scratch: &Path,
@@ -303,7 +302,7 @@ fn run_artifact(
 ) -> Result<(), String> {
     let build = evidence.join("native-build");
     let report = evidence.join("native-build.txt");
-    let mut compiler = Command::new(cli);
+    let mut compiler = cli.command();
     compiler
         .arg("--build-dir")
         .arg(&build)
@@ -370,7 +369,7 @@ fn run_artifact(
 }
 
 pub(super) fn compare(
-    cli: &Path,
+    cli: SampleCompiler<'_>,
     project: &SampleProject,
     entry: &Path,
     target: &str,
@@ -402,7 +401,7 @@ pub(super) fn compare(
         if source == "native" {
             run_artifact(cli, project, entry, &scratch, &directory, evidence, stdin)?;
         } else {
-            let mut cmd = Command::new(cli);
+            let mut cmd = cli.command();
             cmd.args(["run", "--outputs"]).arg(&directory);
             if let Some(budget) = project.psi_work_budget {
                 cmd.arg("--psi-work-budget").arg(budget.to_string());
