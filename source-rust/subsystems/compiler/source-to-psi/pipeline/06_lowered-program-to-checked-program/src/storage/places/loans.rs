@@ -606,8 +606,12 @@ impl<'a> Storage<'a> {
                         concerns,
                     )?
                 }
-                DescriptorSourceOrigin::IncomingSlot(_)
+                DescriptorSourceOrigin::OwnerBacking(_)
+                | DescriptorSourceOrigin::IncomingSlot(_)
                 | DescriptorSourceOrigin::IncomingContents { .. } => {
+                    if matches!(origin, DescriptorSourceOrigin::OwnerBacking(_)) {
+                        exact = false;
+                    }
                     if let DescriptorSourceOrigin::IncomingContents { projection, .. } = &origin {
                         exact &= projection.captured_storage_path().is_some();
                     }

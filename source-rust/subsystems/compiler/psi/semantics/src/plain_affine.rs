@@ -823,6 +823,7 @@ fn reference_backing_uses(
                                 source,
                                 ..
                             }) => roots.push(source),
+                            DescriptorSourceOrigin::OwnerBacking(held) => origins.push(*held.owner),
                             DescriptorSourceOrigin::IncomingSlot(source) => roots.push(source.root),
                             DescriptorSourceOrigin::IncomingContents { query, .. } => {
                                 roots.push(query.root)

@@ -1290,7 +1290,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 carrier_type: *carrier_type,
                 projection: projection.clone(),
             },
-            DescriptorSourceOrigin::Provider(_) => self
+            DescriptorSourceOrigin::OwnerBacking(_) | DescriptorSourceOrigin::Provider(_) => self
                 .replay
                 .exported(callee, &Replay::source_origin(origin)?)?,
             DescriptorSourceOrigin::Backing(DescriptorCallOrigin::AccessFormation {

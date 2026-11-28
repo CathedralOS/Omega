@@ -180,10 +180,8 @@ impl Program<'_> {
     }
 
     /// Whether the declaration of `data` takes a static machine parameter,
-    /// as `Sequence<S, const At: Sampler<S>>` does. Finite-layout data
-    /// rejects such a binder (generics.md: "Recursive proof-only data may
-    /// use machine binders as family indices; finite-layout data rejects
-    /// those binders"), so every application of it is proof-only.
+    /// as the proof family `Sequence<S, const At: Sampler<S>>` and the
+    /// opaque execution owner `ReadyActivation` both do.
     fn has_machine_binder(&self, data: &DataDefinition) -> bool {
         self.typed
             .unique_data_definition_by_symbol(data.symbol)
@@ -207,7 +205,12 @@ impl Program<'_> {
     }
 
     fn mathematical_within(&self, data: &DataDefinition, visiting: &mut Vec<SymbolHandle>) -> bool {
-        if self.contains_itself(data) || self.has_machine_binder(data) {
+        // An opaque provider can index its executable owner by the selected machine.
+        // Only a checked shape uses a machine binder as evidence of proof-only data.
+        if self.contains_itself(data)
+            || (data.supply_mode == language_core::DataSupplyMode::CheckedShape
+                && self.has_machine_binder(data))
+        {
             return true;
         }
         // A quotient has the layout of what it is a quotient of: none, when
