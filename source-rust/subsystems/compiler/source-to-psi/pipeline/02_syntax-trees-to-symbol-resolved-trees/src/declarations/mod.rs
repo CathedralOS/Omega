@@ -25,9 +25,10 @@ pub(super) mod dispatches;
 pub(crate) mod generic_data;
 pub(crate) mod integer_widths;
 pub(crate) mod machine_equations;
+mod nested_data_types;
+mod static_type_arguments;
 pub(crate) mod target_families;
 pub(crate) mod trait_defaults;
-mod static_type_arguments;
 pub(crate) mod type_equations;
 
 use crate::source_inputs::SourceMap;

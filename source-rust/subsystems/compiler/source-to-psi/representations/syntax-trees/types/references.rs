@@ -295,6 +295,45 @@ pub enum TypeReferenceNode {
 }
 
 impl TypeReferenceNode {
+    /// The path to a nominal type, retaining each argument at its declaration.
+    pub fn nominal_selection(
+        &self,
+        types: &TypeReferenceTable,
+    ) -> Option<crate::expression::StaticMachineArgument> {
+        use crate::expression::{StaticMachineArgument, StaticSymbolApplication};
+        let (name, application) = match self {
+            Self::StaticSelection(path) | Self::ConstructorCarrier(path) => {
+                return Some(path.clone());
+            }
+            Self::Named(name) => (name, None),
+            Self::Generic {
+                base_name,
+                lifetime_arguments,
+                arguments,
+            } => (
+                base_name,
+                Some(Box::new(StaticSymbolApplication {
+                    member: Default::default(),
+                    lifetime_arguments: lifetime_arguments.as_slice().into(),
+                    arguments: types
+                        .type_reference_handles(*arguments)
+                        .iter()
+                        .map(|&reference| StaticMachineArgument {
+                            type_reference: reference,
+                            ..Default::default()
+                        })
+                        .collect(),
+                })),
+            ),
+            _ => return None,
+        };
+        Some(StaticMachineArgument {
+            path: vec![name.clone()].into_boxed_slice(),
+            application,
+            ..Default::default()
+        })
+    }
+
     pub fn as_named(&self) -> Option<&Identifier> {
         let TypeReferenceNode::Named(named) = self else {
             return None;
