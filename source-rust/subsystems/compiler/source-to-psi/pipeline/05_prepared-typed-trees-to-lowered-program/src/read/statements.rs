@@ -205,7 +205,7 @@ impl Program<'_> {
                         id,
                         slots,
                         &destination,
-                        language_core::ReferenceAccess::Mutable,
+                        language_core::ReferenceAccess::WriteOnly,
                     )?;
                     self.authorized(id, referent, Access::Replace)?;
                     let value = self.expression(id, slots, assignment.value, Some(referent))?;
@@ -348,7 +348,7 @@ impl Program<'_> {
                     id,
                     slots,
                     storage,
-                    language_core::ReferenceAccess::Mutable,
+                    language_core::ReferenceAccess::WriteOnly,
                 )?;
                 if !crossed && !byte_store && !slots[slot].assignable {
                     return Err(write_refusal(
