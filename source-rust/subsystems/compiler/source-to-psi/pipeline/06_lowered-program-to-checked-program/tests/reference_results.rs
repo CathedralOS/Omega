@@ -607,3 +607,31 @@ fn forwarding_an_applied_sum_preserves_its_occurrence_lifetime() {
         .expect("different occurrence lifetime");
     assert!(refusal.message.contains("another lifetime"), "{refusal:?}");
 }
+
+#[test]
+fn a_returned_mutable_reference_keeps_the_input_selected_by_the_callee() {
+    let source = "machine choose<'storage>(left: @'storage mutable u64, right: @'storage mutable u64, pick: bool) -> @'storage mutable u64 {
+        transition pick { true -> left, false -> right }
+    }
+    machine overwrite(slot: @mutable u64) { $slot = 9; }
+    machine read(flag: bool) -> u8 {
+        let mutable left: u64 = 0;
+        let mutable right: u64 = 1;
+        let bytes: [u8; 4] = [4, 7, 8, 9];
+        overwrite(choose(@mutable left, @mutable right, true));
+        bytes[right]
+    }";
+    Program::of(source).judged(|_| {}).accepted();
+
+    for other in [
+        source.replace("@mutable right, true)", "@mutable right, false)"),
+        source.replace("@mutable right, true)", "@mutable right, flag)"),
+        source.replace(
+            "true -> left, false -> right",
+            "true -> right, false -> left",
+        ),
+    ] {
+        let rejection = Program::of(&other).judged(|_| {}).rejected();
+        assert!(!rejection.unproved.is_empty(), "{rejection:?}");
+    }
+}

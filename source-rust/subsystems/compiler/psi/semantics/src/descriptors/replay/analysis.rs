@@ -1484,6 +1484,7 @@ impl<'a> DescriptorAnalysis<'a> {
         let row = self.replay.machine(caller)?;
         let call = row.direct_call(at)?;
         let summary = self.replay.summary(call.callee()?, 0)?;
+        let summary = self.replay.result_for_arguments(caller, call, summary, 0);
         let slots = summary.result.slots()?;
         let origins = DescriptorResultSlot::matching(slots, field)?.origins_at(field)?;
         let state = self.replay.invocation_state(caller, at, call.owner)?;
@@ -1531,6 +1532,23 @@ impl<'a> DescriptorAnalysis<'a> {
             unresolved_slots: unknown.clone(),
             case_facts: summary.result_cases.clone(),
         })
+    }
+
+    /// Read possible lenders at this invocation after substituting its known
+    /// Boolean arguments. The machine header still describes every caller.
+    pub(crate) fn result_slots_at_call(
+        &mut self,
+        caller: MachineId,
+        at: DescriptorPosition,
+        operation: semantic_vocabulary::OperationId,
+    ) -> Option<Vec<DescriptorResultSlot>> {
+        let machine = self.replay.machine(caller)?;
+        let call = crate::exactly_one::exactly_one(machine.calls_at(at).iter(), |call| {
+            call.owner == DescriptorInvocationOwner::Operation(operation)
+        })?;
+        let general = self.replay.invocation_summary(call, 0)?;
+        let applied = self.replay.result_for_arguments(caller, call, general, 0);
+        applied.result.slots().cloned()
     }
 
     pub(crate) fn call_result_contents(
