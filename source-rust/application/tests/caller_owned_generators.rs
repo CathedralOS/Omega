@@ -1,9 +1,14 @@
 //! Run the same caller-owned activations from source, saved Psi and the native executable.
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "support/declared_exit.rs"]
 mod declared_exit;
-
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use declared_exit::project;
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[path = "support/project.rs"]
+mod project;
+
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::path::{Path, PathBuf};
 
