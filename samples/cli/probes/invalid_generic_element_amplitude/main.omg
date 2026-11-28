@@ -11,6 +11,6 @@ data Main {
     elements: Elements<2>;
 }
 
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     poke(@mutable main.elements);
 }
