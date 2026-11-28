@@ -32,8 +32,8 @@ machine or_transfer(enabled: bool) -> bool {
 
 data Main { hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
+machine exercise(main: @mutable Main) {
+    main.hits = (0i32) as +Wrapping;
     let a: bool = and_transfer(true);
     let b: bool = and_transfer(false);
     let c: bool = or_transfer(true);
@@ -42,12 +42,12 @@ machine Main::main(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

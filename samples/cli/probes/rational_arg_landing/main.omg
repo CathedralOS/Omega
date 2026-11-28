@@ -22,8 +22,8 @@ ensures result == value
 
 data Main { hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
+machine exercise(main: @mutable Main) {
+    main.hits = (0i32) as +Wrapping;
     let anonymous: i32 = identity((7 / 2 * 2) as i32);
     let typed: i32 = identity(7i32 / 2 * 2);
     let wrapped: i32 = identity((18446744073709551615 + 1) - 18446744073709551609);
@@ -31,12 +31,12 @@ machine Main::main(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }
