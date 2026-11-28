@@ -97,23 +97,6 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         serde_json::json!({})
     };
 
-    let entry_name: Option<String> = if let Some(s) = meta.get("entry").and_then(|v| v.as_str()) {
-        Some(s.to_owned())
-    } else if directory.join("main.omg").is_file() {
-        Some("main.omg".to_owned())
-    } else {
-        let mut omg_files: Vec<String> = directory_entries(directory)?
-            .into_iter()
-            .filter_map(|e| {
-                let name = e.file_name().to_string_lossy().into_owned();
-                (name.ends_with(".omg") && name != "build.omg").then_some(name)
-            })
-            .collect();
-        omg_files.sort();
-        (omg_files.len() == 1).then(|| omg_files.remove(0))
-    };
-    let entry = entry_name.map(|n| directory.join(n));
-
     let build_file = directory.join("build.omg");
     let build_raw = optional_text(&build_file)?;
     let build = strip_comments(build_raw.as_deref().unwrap_or_default());
@@ -198,6 +181,26 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         .map(|value| serde_json::from_value(value.clone()))
         .transpose()
         .map_err(|e| format!("{}: psi_work_budget: {e}", meta_path.display()))?;
+    let entry_name: Option<String> = if let Some(s) = meta.get("entry").and_then(|v| v.as_str()) {
+        Some(s.to_owned())
+    } else if role == "intended-invalid" && build_raw.is_some() {
+        // The control's Build supplies its dependencies and target bindings.
+        Some("build.omg".to_owned())
+    } else if directory.join("main.omg").is_file() {
+        Some("main.omg".to_owned())
+    } else {
+        let mut omg_files: Vec<String> = directory_entries(directory)?
+            .into_iter()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                (name.ends_with(".omg") && name != "build.omg").then_some(name)
+            })
+            .collect();
+        omg_files.sort();
+        (omg_files.len() == 1).then(|| omg_files.remove(0))
+    };
+    let entry = entry_name.map(|n| directory.join(n));
+
     // A checked package may expose multiple modules without a main file.
     // The update checks the complete source inventory before we check its Build.
     let entry = entry.or_else(|| {
@@ -1146,6 +1149,27 @@ mod tests {
         );
         fs::write(&metadata, r#"{"psi_work_budget":0}"#).unwrap();
         assert!(project().unwrap_err().contains("psi_work_budget"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn negative_projects_check_their_build_unless_the_sample_selects_a_source() {
+        let directory = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let metadata = directory.join("sample.json");
+        let module = directory.join("invalid.omg");
+        let build = directory.join("build.omg");
+        fs::write(&metadata, r#"{"role":"intended-invalid"}"#).unwrap();
+        fs::write(&module, "machine rejected() {}").unwrap();
+        let entry = || project_at(&directory, &directory).unwrap().entry;
+        assert_eq!(entry().as_ref(), Some(&module));
+        fs::write(&build, "use invalid.omg;").unwrap();
+        assert_eq!(entry().as_ref(), Some(&build));
+        fs::write(
+            &metadata,
+            r#"{"role":"intended-invalid","entry":"invalid.omg"}"#,
+        )
+        .unwrap();
+        assert_eq!(entry().as_ref(), Some(&module));
         fs::remove_dir_all(directory).unwrap();
     }
 
