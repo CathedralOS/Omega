@@ -564,7 +564,12 @@ pub fn parse_header_oracle(entry: &Path) -> Result<(Option<i32>, Option<String>)
         if let Some(rest) = trimmed.strip_prefix("//") {
             let comment = rest.trim();
             if let Some(exit_str) = comment.strip_prefix("Expected exit:") {
-                let annotation = exit_str.trim();
+                // Some samples explain the score as "154 = distance sum + hops".
+                // The integer on the left is the required process exit.
+                let annotation = exit_str
+                    .split_once(" = ")
+                    .map_or(exit_str, |(code, _)| code)
+                    .trim();
                 // A period ends the numeric annotation; explanatory prose
                 // belongs to the next sentence. A decimal such as 0.5 does not.
                 let digits = match annotation.split_once('.') {
@@ -1401,6 +1406,15 @@ mod tests {
             ("0.", Some(0)),
             ("0. The entry checks the selected success result.", Some(0)),
             ("-7. A nonzero result is expected.", Some(-7)),
+            (
+                "154 = shortest-distance sum (150) + path hops (4).",
+                Some(154),
+            ),
+            (
+                "58 = found positions (3 + 1 + 4 + 1) + grown counts",
+                Some(58),
+            ),
+            ("0.5 = one half", None),
             ("0.5", None),
             ("0 or 1", None),
             ("2147483648. Too large for an exit code.", None),
