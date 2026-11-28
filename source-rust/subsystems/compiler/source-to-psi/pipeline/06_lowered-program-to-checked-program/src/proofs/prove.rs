@@ -71,7 +71,7 @@ mod ieee_float_order;
 mod linear;
 #[path = "prove/mathematical_bounds.rs"]
 mod mathematical_bounds;
-#[path = "prove/premise_order.rs"]
+#[path = "prove/premise_order/mod.rs"]
 mod premise_order;
 #[path = "prove/ranges.rs"]
 mod ranges;
@@ -677,7 +677,7 @@ impl ExactFactWork {
 /// ordinal so both passes retain their first proof when endpoints tie. Other
 /// searches, including contradiction, still read the complete fact context.
 struct BoundFacts {
-    has_mathematical_relation: bool,
+    has_mixed_or_shifted_order: bool,
     by_value: ValueRows<Vec<usize>>,
     fallback: Vec<usize>,
 }
@@ -691,7 +691,7 @@ struct BoundFactCursor {
 impl BoundFacts {
     fn new(facts: &[Fact], declarations: &ValueRows<Option<usize>>) -> Self {
         let mut result = Self {
-            has_mathematical_relation: false,
+            has_mixed_or_shifted_order: false,
             by_value: declarations.like(Vec::new()),
             fallback: Vec::new(),
         };
@@ -709,12 +709,22 @@ impl BoundFacts {
             ) {
                 continue;
             }
-            result.has_mathematical_relation |= matches!(
-                fact.proposition(),
+            result.has_mixed_or_shifted_order |= match fact.proposition() {
                 Proposition::IntegerMathEqual(..)
-                    | Proposition::IntegerMathLessThan(..)
-                    | Proposition::IntegerMathLessOrEqual(..)
-            );
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..) => true,
+                Proposition::Equal(l, r)
+                | Proposition::LessThan(l, r)
+                | Proposition::LessOrEqual(l, r) => {
+                    [l, r].into_iter().all(|t| {
+                        t.scalar_type().as_integer().is_some()
+                            && !matches!(t, ScalarTerm::Integer { .. })
+                    }) && [l, r]
+                        .into_iter()
+                        .any(|t| !matches!(t, ScalarTerm::Value { .. }))
+                }
+                _ => false,
+            };
             let complete = fact.proposition().visit_value_ids(|value| {
                 if let Some(indices) = result.by_value.get_mut(value)
                     && indices.last() != Some(&index)

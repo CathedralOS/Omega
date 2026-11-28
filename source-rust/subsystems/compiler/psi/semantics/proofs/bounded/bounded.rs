@@ -431,6 +431,7 @@ pub use integer_rules::integer_shift::{
     IntegerShiftChainWitnessError, IntegerShiftDirection, IntegerShiftStepWitness,
     check_integer_shift_chain_witness,
 };
+pub use integer_rules::open_terms::integer_subject_offset;
 pub use kernel::{KernelError, PrimitiveJudgment, decide_primitive};
 pub use mathematical_kernel::{
     Budget, Context, CoreError, DEFAULT_CONVERSION_STEPS, Declaration, DeclarationKind,
