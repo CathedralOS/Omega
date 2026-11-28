@@ -1,0 +1,11 @@
+data Operation [copy] { case Stop; case Continue; }
+data Command [copy]
+    requires self.op in Operation::Stop
+    requires (self.op in Operation::Stop) || (self.op in Operation::Continue)
+{
+    op: Operation;
+    data Operation [copy] { case Stop; case Continue; }
+}
+machine main() {
+    let command: Command = Command { op: Command::Operation::Stop };
+}
