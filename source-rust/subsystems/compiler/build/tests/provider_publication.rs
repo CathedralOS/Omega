@@ -1734,6 +1734,34 @@ fn public_domain_review_keeps_bitwise_operators() {
 }
 
 #[test]
+fn public_domain_review_distinguishes_same_file_declarations_by_array_extent() {
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-domain-extents",
+        false,
+    )
+    .unwrap();
+    let build = directory.path().join("build.omg");
+    std::fs::write(
+        &build,
+        r#"machine build(builder: @mutable BuildPlan) {
+            builder.product = BuildProduct::Package { name: "extents" };
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("main.omg"),
+        "public domain [u8; 8]::Ascii; public domain [u8; 16]::Ascii;",
+    )
+    .unwrap();
+    let policy = reviewed_policy(&build, TargetProfile::LinuxX64).policy;
+    let [first, second] = policy.public_api.domains.as_slice() else {
+        panic!("expected both Ascii declarations");
+    };
+    assert_ne!(first.identity, second.identity);
+    assert_ne!(first.target_type, second.target_type);
+}
+
+#[test]
 fn public_domain_review_keeps_the_element_and_placement_binders_in_order() {
     let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
         "review-domain-placement",
@@ -1868,9 +1896,12 @@ public machine run<'view>(path: @'view [u8] in Path) -> i32 reaches Reading {
         let entry = clauses
             .find(|clause| clause.kind == PackageReviewContractKind::Requires)
             .unwrap();
+        let [path_domain] = policy.public_api.domains.as_slice() else {
+            panic!("expected the Path declaration");
+        };
         assert!(
             matches!(&entry.fact, PackageReviewContractFact::Membership { domain, .. }
-            if domain.path().ends_with("::Path"))
+            if domain == &path_domain.identity)
         );
         let authored = method.name == "one";
         assert_eq!(declaration.contracts.len(), 1 + usize::from(authored));
@@ -1991,7 +2022,16 @@ Provider satisfies Reading {{
     else {
         panic!("expected membership on the second parameter");
     };
-    assert!(domain.path().ends_with("::Marked"));
+    use review_evidence::record::{
+        PackageReviewContractBinaryOperator, PackageReviewContractExpression as Expression,
+        PackageReviewContractFact, PackageReviewContractOperatorMeaning,
+    };
+    let marked = policy
+        .public_api
+        .domains
+        .iter()
+        .find(|row| &row.identity == domain)
+        .unwrap();
     if structural {
         assert_eq!(
             declaration.structural_parameter_positions.as_deref(),
@@ -2003,21 +2043,14 @@ Provider satisfies Reading {{
         assert_eq!(qualification.structural_index(), 0);
         assert_eq!(qualification.domain(), domain);
 
-        use review_evidence::record::{
-            PackageReviewContractBinaryOperator, PackageReviewContractExpression as Expression,
-            PackageReviewContractFact, PackageReviewContractOperatorMeaning,
-        };
-        let marked = policy
-            .public_api
-            .domains
-            .iter()
-            .find(|row| &row.identity == domain)
-            .unwrap();
-        let [PackageReviewContractFact::Expression(Expression::Binary {
-            operator: PackageReviewContractBinaryOperator::Equal,
-            left,
-            ..
-        })] = marked.predicate_facts.as_slice() else {
+        let [
+            PackageReviewContractFact::Expression(Expression::Binary {
+                operator: PackageReviewContractBinaryOperator::Equal,
+                left,
+                ..
+            }),
+        ] = marked.predicate_facts.as_slice()
+        else {
             panic!("expected the Marked domain's equality predicate");
         };
         let Expression::Indexed { meaning, collection, index } = left.as_ref() else {
@@ -2028,6 +2061,13 @@ Provider satisfies Reading {{
         assert_eq!(index.as_ref(), &Expression::Integer("0".to_owned()));
     } else {
         assert!(declaration.parameter_qualification_preconditions.is_empty());
+        assert!(matches!(
+            marked.predicate_facts.as_slice(),
+            [PackageReviewContractFact::Expression(Expression::Binary {
+                operator: PackageReviewContractBinaryOperator::GreaterOrEqual,
+                ..
+            })]
+        ));
     }
 }
 
