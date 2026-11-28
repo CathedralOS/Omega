@@ -4299,7 +4299,7 @@ fn verify_certificate(
             id,
             obligation,
             UnprovedCause::KernelRefused,
-            format!("kernel {error:?}"),
+            format!("kernel {error}"),
         )
     })
 }

@@ -157,7 +157,10 @@ fn conjuncts_share_only_their_own_whole_premise() {
     let proof = node(goal.clone(), ProofRule::ConjunctionIntroduction(branches));
     assert!(matches!(
         proof_admission::accept_certificate(&context, &goal, &[], &[], &proof),
-        Err(proof_admission::ProofError::AssumptionConclusionMismatch(0))
+        Err(proof_admission::ProofError::AssumptionConclusionMismatch(
+            0,
+            _
+        ))
     ));
 }
 
