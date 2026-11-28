@@ -1,0 +1,15 @@
+data Envelope<T> {
+    body: data Body { case Value(value: T); case Empty; };
+}
+machine get(body: @Envelope<u32>::Body) -> u32 {
+    match body {
+        Envelope::<u32>::Body::Value { value } -> value,
+        Envelope::<u32>::Body::Empty -> 0u32,
+    }
+}
+machine main() crashes Trap {
+    let body: Envelope<u32>::Body = Envelope::<u32>::Body::Value { value: 7u32 };
+    transition get(@body) == 7u32 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

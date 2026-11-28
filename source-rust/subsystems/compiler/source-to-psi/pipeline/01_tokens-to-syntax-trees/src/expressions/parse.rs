@@ -1207,7 +1207,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
 
         if input.at_path_head() {
             let start = input;
-            if let Some((path, rest)) = try_uninvoked_application(syntax_trees, start) {
+            if let Some((path, rest)) = try_uninvoked_application(syntax_trees, start, None) {
                 if context.allows_struct_literal()
                     && rest.at_punctuation(PunctuationKind::LeftBrace)
                 {
@@ -1569,13 +1569,27 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         else {
             unreachable!("destructure fields return to a pattern head");
         };
+        let application_type = if let Some(path) = syntax_trees.expressions.applied_name(head) {
+            let (members, carrier) =
+                crate::patterns::bindings::retain_applied_head(syntax_trees, path);
+            syntax_trees.expressions.replace_expression(
+                head,
+                ExpressionNode::Name {
+                    members,
+                    application: None,
+                },
+            );
+            carrier
+        } else {
+            Default::default()
+        };
         let fields_span = syntax_trees.expressions.insert_match_fields(fields.fields);
         let proof_selectors = syntax_trees
             .statements
             .insert_outcome_proof_selectors(fields.proof_selectors);
         let pattern = TableDestructurePattern {
             subject_binding: Default::default(),
-            application_type: Default::default(),
+            application_type,
             head,
             fields: fields_span,
             has_rest: fields.has_rest,

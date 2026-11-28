@@ -1,0 +1,20 @@
+data Flag<T> [copy] { case Set(value: bool); case Clear; }
+data Bits<X> = Flag<X>;
+machine set(f: @Flag<u32>) -> bool {
+    transition f { Bits::<u32>::Set { value } -> set(value), Bits::<u32>::Clear -> clear() }
+    machine set(value: bool) -> bool { value }
+    machine clear() -> bool { false }
+}
+machine matched(f: @Flag<u32>) -> bool {
+    match f {
+        Bits::<u32>::Set { value } -> value,
+        Bits::<u32>::Clear -> false,
+    }
+}
+machine main() crashes Trap {
+    let f: Flag<u32> = Flag::<u32>::Set { value: true };
+    let clear: Flag<u32> = Bits::<u32>::Clear;
+    transition set(@f) && !set(@clear) && matched(@f) && !matched(@clear) { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
