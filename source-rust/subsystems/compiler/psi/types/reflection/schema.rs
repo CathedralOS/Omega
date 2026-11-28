@@ -25,6 +25,7 @@ pub struct SemanticSchemaGraph {
     root: SchemaNodeHandle,
     authority: SchemaQueryAuthority,
     revision: u64,
+    source_revision: Vec<u8>,
 }
 
 // Compiler snapshots use the same complete image as ordinary schema values.
@@ -53,6 +54,7 @@ impl SemanticSchemaGraph {
         nodes: Vec<SchemaNode>,
         root: SchemaNodeHandle,
         authority: SchemaQueryAuthority,
+        source_revision: Vec<u8>,
     ) -> Result<Self, String> {
         if !root.is_valid() || !matches!(nodes.get(root.index()), Some(SchemaNode::Declaration(_)))
         {
@@ -96,12 +98,13 @@ impl SemanticSchemaGraph {
                 );
             }
         }
-        let revision = revision::graph_revision(&authority, &nodes);
+        let revision = revision::graph_revision(&authority, &nodes, &source_revision);
         Ok(Self {
             nodes,
             root,
             authority,
             revision,
+            source_revision,
         })
     }
 
@@ -115,6 +118,10 @@ impl SemanticSchemaGraph {
 
     pub fn authority(&self) -> &SchemaQueryAuthority {
         &self.authority
+    }
+
+    pub fn source_revision(&self) -> &[u8] {
+        &self.source_revision
     }
 
     pub fn revision(&self) -> u64 {

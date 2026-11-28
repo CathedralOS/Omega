@@ -198,16 +198,17 @@ pub(crate) mod source_occurrences {
                         self.begin_declaration_output();
                         previous_owner = Some(owner);
                     }
-                    if crate::source_state::reflection::construction::declaration_query_argument_role(
-                        self,
-                        crate::source_state::references::StaticArgumentCall::Statement(&call),
-                    ) == crate::source_state::references::StaticArgumentRole::DeclarationDescription
+                    if let Some((_, query)) =
+                        crate::source_state::reflection::construction::selected_declaration_query(
+                            self,
+                            call.target_symbol,
+                        )
                     {
                         let arguments = self
                             .statement_table
                             .expression_handles(call.arguments)
                             .to_vec();
-                        self.retain_description_operand_sources(&arguments, owner)?;
+                        self.retain_description_operand_sources(&arguments, owner, query)?;
                     }
                     let original_arguments = call.machine_arguments.clone();
                     self.retain_static_operand_sources(&mut call.machine_arguments, owner)?;
@@ -276,18 +277,17 @@ pub(crate) mod source_occurrences {
                 let Some(mut call) = self.expression_table.call_node(expression).cloned() else {
                     return Ok(());
                 };
-                if crate::source_state::reflection::construction::declaration_query_argument_role(
-                    self,
-                    crate::source_state::references::StaticArgumentCall::Expression(
-                        expression, &call,
-                    ),
-                ) == crate::source_state::references::StaticArgumentRole::DeclarationDescription
+                if let Some((_, query)) =
+                    crate::source_state::reflection::construction::selected_declaration_query(
+                        self,
+                        call.target_symbol,
+                    )
                 {
                     let arguments = self
                         .expression_table
                         .expression_handles(call.arguments)
                         .to_vec();
-                    self.retain_description_operand_sources(&arguments, owner)?;
+                    self.retain_description_operand_sources(&arguments, owner, query)?;
                 }
                 let original_arguments = call.machine_arguments.clone();
                 self.retain_static_operand_sources(&mut call.machine_arguments, owner)?;
@@ -391,8 +391,40 @@ pub(crate) mod source_occurrences {
                 &mut self,
                 arguments: &[crate::source_state::expression::ExpressionHandle],
                 owner: SymbolHandle,
+                query: language_core::core_vocabulary::ReflectionDeclaration,
             ) -> Result<(), &'static str> {
                 for expression in arguments {
+                    // Preserve a type used as a declaration operand in the same
+                    // type-reference arena as a written type application. Generic
+                    // substitution can then close the operand before lowering.
+                    if query == language_core::core_vocabulary::ReflectionDeclaration::Fields
+                        && let Ok(mut selected) =
+                            self.declaration_operand_from_expression(*expression)
+                        && self.symbols.symbols().nodes().is_valid(selected.symbol)
+                        && (self.symbols.builtin_type_atom(selected.symbol).is_some()
+                            || matches!(
+                                self.symbols.get(selected.symbol).kind,
+                                symbols::SymbolKind::Data
+                                    | symbols::SymbolKind::TypeAlias
+                                    | symbols::SymbolKind::TypeParameter
+                            ))
+                        && selected
+                            .application
+                            .as_ref()
+                            .is_none_or(|application| !application.member.is_valid())
+                    {
+                        if selected.path.is_empty() {
+                            selected.path =
+                                Box::from([crate::source_state::name::Identifier::generated(
+                                    self.symbols.name(selected.symbol),
+                                )]);
+                        }
+                        let reference =
+                            self.static_operand_type_reference_in_scope(&selected, owner)?;
+                        *self.expression_table.expression_mut(*expression) =
+                            ExpressionNode::TypeExpression(reference);
+                        continue;
+                    }
                     if let Ok(mut selected) = self.declaration_operand_from_expression(*expression)
                         && self.symbols.symbols().nodes().is_valid(selected.symbol)
                         && matches!(
@@ -4191,6 +4223,24 @@ fn visit_name_path(
     path: &TableNamePath,
 ) {
     let absent = SymbolHandle::invalid();
+    // An applied declaration path stores its head and member coordinates in
+    // the static application. Its plain name slots can all be absent.
+    if path.reserved_result_of == absent
+        && path.head_symbol == absent
+        && path.symbol == absent
+        && program
+            .expression_table
+            .name_path_member_symbols(path.member_symbols)
+            .iter()
+            .all(|member| *member == absent)
+        && let Some(argument) = program
+            .expression_table
+            .static_member(path.static_application)
+        && program.symbols.symbols().nodes().is_valid(argument.symbol)
+    {
+        visit_described_argument(program, retained, argument);
+        return;
+    }
     if path.reserved_result_of != absent {
         // A reserved result is identified by its contract owner. Its ordinary
         // name slots are absent; every coordinate actually present still counts.
