@@ -673,7 +673,7 @@ impl ExactFactWork {
 /// ordinal so both passes retain their first proof when endpoints tie. Other
 /// searches, including contradiction, still read the complete fact context.
 struct BoundFacts {
-    has_mathematical_order: bool,
+    has_mathematical_relation: bool,
     by_value: ValueRows<Vec<usize>>,
     fallback: Vec<usize>,
 }
@@ -687,7 +687,7 @@ struct BoundFactCursor {
 impl BoundFacts {
     fn new(facts: &[Fact], declarations: &ValueRows<Option<usize>>) -> Self {
         let mut result = Self {
-            has_mathematical_order: false,
+            has_mathematical_relation: false,
             by_value: declarations.like(Vec::new()),
             fallback: Vec::new(),
         };
@@ -705,9 +705,11 @@ impl BoundFacts {
             ) {
                 continue;
             }
-            result.has_mathematical_order |= matches!(
+            result.has_mathematical_relation |= matches!(
                 fact.proposition(),
-                Proposition::IntegerMathLessThan(..) | Proposition::IntegerMathLessOrEqual(..)
+                Proposition::IntegerMathEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
             );
             let complete = fact.proposition().visit_value_ids(|value| {
                 if let Some(indices) = result.by_value.get_mut(value)
