@@ -1,1 +1,1 @@
-cannot prove index `main.k + 1` is within length 5
+cannot prove operation safety in machine `X86ReadTarget::read_target` state `read_target` return value: cannot prove index is within length 5
