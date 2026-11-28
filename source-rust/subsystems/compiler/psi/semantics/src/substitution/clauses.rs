@@ -789,7 +789,7 @@ fn bound_term<Error: From<&'static str>>(
                     term
                 }
                 ScalarTerm::Application { .. }
-                | ScalarTerm::Integer { .. }
+                | semantic_vocabulary::scalar_integer_literal!()
                 | ScalarTerm::Boolean(_)
                 | ScalarTerm::IeeeFloatLiteral(_) => term,
                 mut term => {

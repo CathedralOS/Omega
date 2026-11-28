@@ -269,9 +269,14 @@ pub(crate) fn spelled_integers(syntax: &syntax_trees::SyntaxTrees) -> SpelledInt
     let mut family_heads = false;
     for (_, node) in syntax.type_references.iter_type_references() {
         match node {
-            TypeReferenceNode::Named(name) => spelled(
-                numerics::integer_carrier::FixedInteger::from_decimal_spelling(name.as_str(syntax)),
-            ),
+            TypeReferenceNode::Named(name) => {
+                family_heads |= matches!(name.as_str(syntax), "u" | "i");
+                spelled(
+                    numerics::integer_carrier::FixedInteger::from_decimal_spelling(
+                        name.as_str(syntax),
+                    ),
+                );
+            }
             TypeReferenceNode::Generic { base_name, .. } => {
                 family_heads |= matches!(base_name.as_str(syntax), "u" | "i");
             }
@@ -286,6 +291,10 @@ pub(crate) fn spelled_integers(syntax: &syntax_trees::SyntaxTrees) -> SpelledInt
                         .landing()
                         .and_then(|landing| match landing.landed_type {
                             numeric_literals::LandedIntegerType::Fixed(carrier) => Some(carrier),
+                            numeric_literals::LandedIntegerType::Unbounded(_) => {
+                                family_heads = true;
+                                None
+                            }
                             numeric_literals::LandedIntegerType::Addr => None,
                         }),
                 );

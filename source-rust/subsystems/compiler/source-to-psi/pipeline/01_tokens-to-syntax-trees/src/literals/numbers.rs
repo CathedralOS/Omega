@@ -1,6 +1,5 @@
 use numeric_literals::{IntegerLanding, IntegerLiteral, IntegerRadix, LandedIntegerType};
 use numerics::arithmetic::ArithmeticDomain;
-use numerics::integer_carrier::FixedInteger;
 use tokens::{FloatLiteralKind, IntegerLiteralKind, NumericBase};
 
 pub(crate) fn parse_integer_literal(
@@ -66,12 +65,12 @@ pub(crate) fn validate_float_literal(
 fn strip_integer_suffix(text: &str) -> Result<(&str, LandedIntegerType), &'static str> {
     /*
         A carrier suffix is the carrier's own spelling: its sign
-        letter, which no digit of any radix can be, then its width.
+        letter, which no digit of any radix can be, and the width if finite.
     */
     if let Some(start) = text.rfind(['i', 'u'])
-        && let Some(carrier) = FixedInteger::from_decimal_spelling(&text[start..])
+        && let Some(carrier) = LandedIntegerType::from_name(&text[start..])
     {
-        return Ok((&text[..start], LandedIntegerType::Fixed(carrier)));
+        return Ok((&text[..start], carrier));
     }
 
     Err("unknown integer literal suffix")

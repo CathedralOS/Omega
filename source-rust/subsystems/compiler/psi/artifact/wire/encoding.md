@@ -622,6 +622,11 @@ carrier fit and resource budgets before allocating or decoding wide payloads.
 This decision assigns no numeric wire tag; exact encoding work belongs to the
 same implementation outcome as wide arithmetic.
 
+A proof over a plain computational integer retains its original `i` or `u`
+type. A literal in its compact range uses the existing integer-value field.
+Larger literals carry every magnitude limb in scalar term 45. Both encodings
+denote exact values and require no runtime layout to verify the proof.
+
 Row fields are read in the order given. `u8`, `u16`, `u32`, `u64`, `u128`, and
 `i128` are fixed-width little-endian; `bool` is a `u8` restricted to 0 or 1.
 `id` is a nonzero `u64` stable identity; `count` and `index` are `u32`.
@@ -633,7 +638,7 @@ byte limit. Any tag value absent from a closed-sum table rejects.
 | --- | --- |
 | optional identity | `u8`: 0 absent; 1 + `id` |
 | scalar type | `u8`: 1 Boolean; 2 + integer type; 3 + IEEE float format; 4 + callable contract id |
-| integer type | `u8` kind (1 signed, 2 unsigned, 3 address-unsigned) + `u16` bit width |
+| integer type | `u8` kind (1 signed, 2 unsigned, 3 address-unsigned) + `u16` bit width; 4 unbounded signed or 5 unbounded unsigned carry no width |
 | integer value | `u8`: 1 + `i128`; 2 + `u128` |
 | IEEE float value | `u8`: 1 + `u32` bits; 2 + `u64` bits |
 | IEEE float format | `u8`: 1 binary32; 2 binary64 |
@@ -693,6 +698,8 @@ The closed `u8` spaces behind the scalar field forms:
 | 1 | Signed | `u16` bit width |
 | 2 | Unsigned | `u16` bit width |
 | 3 | Address | `u16` bit width |
+| 4 | Unbounded signed | None |
+| 5 | Unbounded unsigned | None |
 
 <!-- integer-value-tags -->
 | Tag | Integer value | Fields after the tag |
@@ -816,6 +823,7 @@ A scalar term is a [term table](#term-tables) of scalar rows. Each row is a
 | 42 | EntryBooleanField | root place id + counted canonical path segments |
 | 43 | EntryIntegerField | root place id + counted canonical path segments + integer type |
 | 44 | EntryIeeeFloatField | root place id + counted canonical path segments + IEEE format |
+| 45 | WideInteger | unbounded integer type + negative flag + counted little-endian `u64` magnitude limbs. Reject redundant high zeros, negative unsigned values and values with a compact encoding |
 
 An entry field observation names an invocation input and requests that
 input's entry contents. It cannot name a local or a result. The ordinary

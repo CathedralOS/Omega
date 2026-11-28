@@ -89,6 +89,9 @@ pub(super) fn atom_type(atom: BuiltinTypeAtom, machine: MachineId) -> Checked<Sc
     match primitive {
         symbols::PrimitiveType::Bool => Ok(ScalarType::Boolean),
         symbols::PrimitiveType::Integer(carrier) => integer(carrier, machine),
+        symbols::PrimitiveType::UnboundedInteger(sign) => {
+            Ok(ScalarType::Integer(IntegerType::unbounded(sign)))
+        }
         // Address data has a scalar representation, but grants no storage or
         // access authority. Its operations retain their separate admission.
         symbols::PrimitiveType::Addr => Ok(ScalarType::Integer(
@@ -117,6 +120,9 @@ pub(super) fn scalar_atom(scalar: ScalarType, machine: MachineId) -> Checked<Bui
         }
         ScalarType::Boolean => BuiltinTypeAtom::Bool,
         ScalarType::Integer(integer) if integer.is_address() => BuiltinTypeAtom::Address,
+        ScalarType::Integer(integer) if integer.width().is_none() => {
+            BuiltinTypeAtom::UnboundedInteger(integer.sign())
+        }
         ScalarType::Integer(integer) => {
             let bits = integer.bits().ok_or_else(|| {
                 refuse_at(
@@ -150,6 +156,7 @@ pub(super) fn landed_type(
     use numeric_literals::LandedIntegerType as Landed;
     match landed {
         Landed::Fixed(carrier) => integer(carrier, machine),
+        Landed::Unbounded(sign) => Ok(ScalarType::Integer(IntegerType::unbounded(sign))),
         Landed::Addr => atom_type(BuiltinTypeAtom::Address, machine),
     }
 }
@@ -2069,30 +2076,12 @@ impl Program<'_> {
 
     /// An integer literal's value and type: the type stage 04 landed it in,
     /// or else the type its context expects. Both, when present, must agree.
-    pub(super) fn literal(
+    pub(super) fn literal_carrier(
         &self,
         id: MachineId,
         literal: &numeric_literals::IntegerLiteral,
         expected: Option<ScalarType>,
-    ) -> Checked<(IntegerValue, IntegerType)> {
-        if literal
-            .landing()
-            .is_some_and(|landing| Policy::of_domain(landing.domain).is_some())
-        {
-            return Err(refuse_at(
-                id,
-                Unserved::Expression("integer literal in a non-exact domain"),
-            ));
-        }
-        self.integer_literal_value(id, literal, expected)
-    }
-
-    pub(super) fn integer_literal_value(
-        &self,
-        id: MachineId,
-        literal: &numeric_literals::IntegerLiteral,
-        expected: Option<ScalarType>,
-    ) -> Checked<(IntegerValue, IntegerType)> {
+    ) -> Checked<IntegerType> {
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
         let landed = literal
             .landing()
@@ -2111,19 +2100,55 @@ impl Program<'_> {
                 Unserved::Typing("integer literal in a non-integer place"),
             ));
         };
-        let value = match (integer.sign(), literal.is_negative()) {
-            (IntegerSign::Signed, _) => literal
-                .value_i64()
-                .map(|value| IntegerValue::Signed(i128::from(value))),
-            (IntegerSign::Unsigned, false) => literal
-                .value_u64()
-                .map(|value| IntegerValue::Unsigned(u128::from(value))),
-            (IntegerSign::Unsigned, true) => None,
-        };
-        match value {
-            Some(value) if integer.admits(value) => Ok((value, integer)),
-            Some(_) | None => unserved("integer literal outside its type"),
+        Ok(integer)
+    }
+
+    pub(super) fn require_exact_integer_literal(
+        id: MachineId,
+        literal: &numeric_literals::IntegerLiteral,
+    ) -> Checked<()> {
+        if literal
+            .landing()
+            .is_some_and(|landing| Policy::of_domain(landing.domain).is_some())
+        {
+            return Err(refuse_at(
+                id,
+                Unserved::Expression("integer literal in a non-exact domain"),
+            ));
         }
+        Ok(())
+    }
+
+    pub(super) fn literal(
+        &self,
+        id: MachineId,
+        literal: &numeric_literals::IntegerLiteral,
+        expected: Option<ScalarType>,
+    ) -> Checked<(IntegerValue, IntegerType)> {
+        Self::require_exact_integer_literal(id, literal)?;
+        self.integer_literal_value(id, literal, expected)
+    }
+
+    pub(super) fn integer_literal_value(
+        &self,
+        id: MachineId,
+        literal: &numeric_literals::IntegerLiteral,
+        expected: Option<ScalarType>,
+    ) -> Checked<(IntegerValue, IntegerType)> {
+        let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
+        let integer = self.literal_carrier(id, literal, expected)?;
+        let exact = literal
+            .value_bignum()
+            .ok_or_else(|| refuse_at(id, Unserved::Expression("invalid integer literal")))?;
+        if let Some(value) = integer.compact_literal(&exact) {
+            return Ok((value, integer));
+        }
+        if integer.width().is_none() {
+            return unserved(
+                "integer literal requires an admitted unbounded runtime representation",
+            );
+        }
+        unserved("integer literal outside its type")
     }
 }
 

@@ -306,7 +306,7 @@ impl<'t> Program<'t> {
                             }
                             ScalarTerm::Value { .. }
                             | ScalarTerm::Boolean(_)
-                            | ScalarTerm::Integer { .. }
+                            | semantic_vocabulary::scalar_integer_literal!()
                             | ScalarTerm::IeeeFloatLiteral(_) => {}
                             _ => {
                                 return unserved(
@@ -488,7 +488,12 @@ impl<'t> Program<'t> {
             ExpressionNode::Integer(literal)
                 if expected_scalar
                     .and_then(|scalar| scalar.as_integer())
-                    .is_some_and(|integer| integer.bits().is_none()) =>
+                    .is_some_and(|integer| {
+                        matches!(
+                            integer.width(),
+                            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+                        )
+                    }) =>
             {
                 let Some(ScalarType::Integer(integer)) = expected_scalar else {
                     unreachable!("matched a parameter-width integer");
@@ -1891,12 +1896,14 @@ fn arithmetic_operand_hint(
         PrimitiveType::Integer(carrier) => {
             super::types::atom_type(BuiltinTypeAtom::Integer(carrier), id).map(Some)
         }
-        PrimitiveType::Bool | PrimitiveType::F32 | PrimitiveType::F64 | PrimitiveType::Selector => {
-            Err(refuse_at(
-                id,
-                Unserved::Typing("address arithmetic operand carrier"),
-            ))
-        }
+        PrimitiveType::Bool
+        | PrimitiveType::F32
+        | PrimitiveType::F64
+        | PrimitiveType::Selector
+        | PrimitiveType::UnboundedInteger(_) => Err(refuse_at(
+            id,
+            Unserved::Typing("address arithmetic operand carrier"),
+        )),
     }
 }
 
@@ -1929,7 +1936,11 @@ fn address_arithmetic_result(
         PrimitiveType::Integer(carrier) => {
             super::types::atom_type(BuiltinTypeAtom::Integer(carrier), id)?
         }
-        PrimitiveType::Bool | PrimitiveType::F32 | PrimitiveType::F64 | PrimitiveType::Selector => {
+        PrimitiveType::Bool
+        | PrimitiveType::F32
+        | PrimitiveType::F64
+        | PrimitiveType::Selector
+        | PrimitiveType::UnboundedInteger(_) => {
             return Err(unserved());
         }
     };

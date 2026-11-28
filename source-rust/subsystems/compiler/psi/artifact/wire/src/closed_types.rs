@@ -79,6 +79,28 @@ mod tests {
     }
 
     #[test]
+    fn unbounded_integer_types_retain_their_sign_without_a_storage_width() {
+        use crate::semantic_module::scalar_wire::decode_integer_type;
+        use crate::wire_fields::wire::Reader;
+        for (sign, tag) in [(IntegerSign::Signed, 4), (IntegerSign::Unsigned, 5)] {
+            let integer = IntegerType::unbounded(sign);
+            let mut writer = Writer::default();
+            encode_integer_type(&mut writer, integer).unwrap();
+            let (bytes, catalog) = writer.finish_with_integer_types();
+            assert_eq!(bytes, [tag]);
+            assert_eq!(
+                decode_integer_type(&mut Reader::new(&bytes)).unwrap(),
+                integer
+            );
+            assert!(
+                matches!(catalog.integer(integer), Err(CodecError::IntegerWidthClosure(
+                semantic_vocabulary::IntegerWidthClosureError::Unbounded(actual)
+            )) if actual == sign)
+            );
+        }
+    }
+
+    #[test]
     fn closed_integer_encoding_keeps_the_existing_fixed_and_address_bytes() {
         for (integer, expected) in [
             (
@@ -158,9 +180,7 @@ mod tests {
         encode_integer_type(&mut nested, parameterized()).unwrap();
         let bytes = nested.finish();
         let mut expected = vec![2];
-        parameterized()
-            .width()
-            .write_identity(|part| expected.extend_from_slice(part));
+        parameterized().write_width_identity(|part| expected.extend_from_slice(part));
         assert_eq!(bytes, expected);
         checking.bytes(&bytes);
         assert_eq!(checking.finish(), expected);

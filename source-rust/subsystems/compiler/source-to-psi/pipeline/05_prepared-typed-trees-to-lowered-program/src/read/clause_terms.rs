@@ -904,14 +904,14 @@ impl Program<'_> {
                         )
                     }
                     ExpressionNode::Integer(literal) => {
-                        let (value, integer) = self.literal(id, literal, expected)?;
-                        (
-                            ScalarTerm::Integer {
-                                scalar_type: integer,
-                                value,
-                            },
-                            ValueType::plain(ScalarType::Integer(integer)),
-                        )
+                        Self::require_exact_integer_literal(id, literal)?;
+                        let integer = self.literal_carrier(id, literal, expected)?;
+                        let value = literal
+                            .value_bignum()
+                            .ok_or_else(|| unavailable("invalid integer literal"))?;
+                        let term = ScalarTerm::integer_literal(integer, value)
+                            .map_err(|_| unavailable("integer literal outside its type"))?;
+                        (term, ValueType::plain(ScalarType::Integer(integer)))
                     }
                     ExpressionNode::Binary(_)
                         if self.wholly_anonymous(read)

@@ -64,6 +64,7 @@ pub(super) fn retain_scalar_carrier(
     let integer_type = match atom {
         BuiltinTypeAtom::Integer(carrier) => Some(LandedIntegerType::Fixed(carrier)),
         BuiltinTypeAtom::Address => Some(LandedIntegerType::Addr),
+        BuiltinTypeAtom::UnboundedInteger(sign) => Some(LandedIntegerType::Unbounded(sign)),
         _ => None,
     };
     let float_format = match atom {

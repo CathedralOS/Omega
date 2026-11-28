@@ -249,7 +249,7 @@ pub mod const_integer {
     }
 
     fn admits(carrier: IntegerLanding, value: &BigInt) -> bool {
-        carrier.landed_type.value_carrier().admits(value)
+        carrier.landed_type.admits(value)
     }
 
     /// A literal or an anonymous peer outside its carrier: no carrier
@@ -5942,14 +5942,18 @@ pub mod subtrees {
             use language_core::atomic::AtomicOrderingPlan;
             let (success, failure) = match atomic.ordering {
                 AtomicOrderingPlan::CompareExchange { success, failure }
-                | AtomicOrderingPlan::CompareExchangeOnce { success, failure } => (success, failure),
+                | AtomicOrderingPlan::CompareExchangeOnce { success, failure } => {
+                    (success, failure)
+                }
                 _ => return None,
             };
             if atomic.result.is_valid()
                 || !atomic.result_custody.has_structural_result()
                 || !atomic.result_custody.is_valid_for(atomic.ordering)
                 || !failure.valid_compare_exchange_failure(success)
-                || !atomic.inputs().all(|input| self.expression_table.expression_is_valid(input))
+                || !atomic
+                    .inputs()
+                    .all(|input| self.expression_table.expression_is_valid(input))
             {
                 return None;
             }

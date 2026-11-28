@@ -20,6 +20,11 @@ pub(in crate::encoding::recovery) fn primitive_type(
             Primitive::Integer(carrier)
         },
         11 => Primitive::Addr,
+        13 => Primitive::UnboundedInteger(if reader.boolean()? {
+            IntegerSign::Signed
+        } else {
+            IntegerSign::Unsigned
+        }),
     }))
 }
 
@@ -64,7 +69,9 @@ pub(in crate::encoding::recovery) fn integer_binary(
 
 #[cfg(test)]
 mod tests {
-    use super::{Error, FixedInteger, PackageReviewPrimitiveType, Reader, primitive_type};
+    use super::{
+        Error, FixedInteger, IntegerSign, PackageReviewPrimitiveType, Reader, primitive_type,
+    };
     use crate::encoding::{
         PackagePolicyRecoveryLimits,
         encode::{
@@ -101,6 +108,12 @@ mod tests {
                 assert_eq!(&bytes[2..], &width.to_le_bytes());
                 assert_eq!(recover(&bytes), Ok(primitive));
             }
+        }
+        for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
+            let primitive = PackageReviewPrimitiveType::UnboundedInteger(sign);
+            let bytes = encode(primitive);
+            assert_eq!(bytes, [13, u8::from(sign == IntegerSign::Signed)]);
+            assert_eq!(recover(&bytes), Ok(primitive));
         }
         for primitive in [
             PackageReviewPrimitiveType::Bool,

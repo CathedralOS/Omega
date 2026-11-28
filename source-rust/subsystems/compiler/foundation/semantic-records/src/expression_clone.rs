@@ -132,6 +132,7 @@ impl ScalarTerm {
             IeeeFloatField { version, root, path, format; },
             ViewExtent { root, path, scalar_type; },
             Integer { scalar_type, value; },
+            WideInteger { scalar_type, value; },
             ByteSequencePredicate { predicate, root, path; },
             BooleanNot { ; operand },
             BooleanEqual { ; left, right },

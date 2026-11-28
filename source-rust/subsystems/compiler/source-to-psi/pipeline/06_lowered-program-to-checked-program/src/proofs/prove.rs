@@ -483,7 +483,7 @@ fn exact_fact_hash_eligible(proposition: &Proposition) -> bool {
         matches!(
             term,
             ScalarTerm::Value { .. }
-                | ScalarTerm::Integer { .. }
+                | semantic_vocabulary::scalar_integer_literal!()
                 | ScalarTerm::Boolean(_)
                 | ScalarTerm::IeeeFloatLiteral(_)
         )
@@ -994,7 +994,9 @@ fn collect_term_values(term: &ScalarTerm, out: &mut Vec<ValueId>) {
 /// as is a field read; literals name none.
 fn collect_term_subjects(term: &ScalarTerm, out: &mut Vec<ScalarTerm>) {
     match term {
-        ScalarTerm::Integer { .. } | ScalarTerm::Boolean(_) | ScalarTerm::IeeeFloatLiteral(_) => {
+        semantic_vocabulary::scalar_integer_literal!()
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::IeeeFloatLiteral(_) => {
             return;
         }
         ScalarTerm::Value { .. }
@@ -1197,7 +1199,10 @@ fn sorted_math_equal(first: IntegerMathTerm, second: IntegerMathTerm) -> Proposi
 }
 
 fn is_bare_scalar(term: &ScalarTerm) -> bool {
-    matches!(term, ScalarTerm::Value { .. } | ScalarTerm::Integer { .. })
+    matches!(
+        term,
+        ScalarTerm::Value { .. } | semantic_vocabulary::scalar_integer_literal!()
+    )
 }
 
 /// The two sides of a `<=` or `<`, and whether it is strict.
@@ -1731,7 +1736,7 @@ impl<'a> Prover<'a> {
             equations.iter().any(|&index| {
                 let equation = facts[index].proposition();
                 matches!(equation,
-                    Proposition::Equal(ScalarTerm::Value { id, .. }, ScalarTerm::Integer { .. })
+                    Proposition::Equal(ScalarTerm::Value { id, .. }, semantic_vocabulary::scalar_integer_literal!())
                     if *id == value)
             })
         };
@@ -2557,7 +2562,7 @@ impl<'a> Prover<'a> {
             ScalarTerm::integer(integer, value).ok()
         };
         let mut relation = relation;
-        if !matches!(left, ScalarTerm::Integer { .. }) {
+        if !matches!(left, semantic_vocabulary::scalar_integer_literal!()) {
             let value = plain(&left)?;
             relation = chain(
                 self.closed(Proposition::LessOrEqual(value, left))?,
@@ -2565,7 +2570,7 @@ impl<'a> Prover<'a> {
             )
             .ok()?;
         }
-        if !matches!(right, ScalarTerm::Integer { .. }) {
+        if !matches!(right, semantic_vocabulary::scalar_integer_literal!()) {
             let value = plain(&right)?;
             relation = chain(
                 relation,
@@ -3362,11 +3367,11 @@ impl<'a> Prover<'a> {
         }
         let literal = |value| ScalarTerm::integer(integer, value).map_err(|_| "bound literal");
         let middle_left = match left {
-            ScalarTerm::Integer { .. } => left.clone(),
+            semantic_vocabulary::scalar_integer_literal!() => left.clone(),
             _ => literal(left_side.literal)?,
         };
         let middle_right = match right {
-            ScalarTerm::Integer { .. } => right.clone(),
+            semantic_vocabulary::scalar_integer_literal!() => right.clone(),
             _ => literal(right_side.literal)?,
         };
         let middle = if strict {
@@ -3415,7 +3420,7 @@ impl<'a> Prover<'a> {
         // intact before trying the full denotation (needed for aliases).
         let immediate: Vec<_> = selected.iter().copied().filter(|&index| {
             matches!(self.facts[index].proposition(), Proposition::Equal(result, operand)
-                if result == left || matches!(operand, ScalarTerm::Integer { .. } | ScalarTerm::Value { .. }))
+                if result == left || matches!(operand, semantic_vocabulary::scalar_integer_literal!() | ScalarTerm::Value { .. }))
         }).collect();
         if immediate.len() != selected.len()
             && let Some(proof) = self.successor_via(&goal, &immediate)
@@ -4348,7 +4353,7 @@ impl<'a> Prover<'a> {
     /// operand, the value's bound otherwise.
     fn evidence(&mut self, term: &ScalarTerm, direction: Direction) -> Result<ProofNode, Unproven> {
         match term {
-            ScalarTerm::Integer { .. } => {
+            semantic_vocabulary::scalar_integer_literal!() => {
                 Ok(primitive(Proposition::Truth, PrimitiveJudgment::Truth))
             }
             ScalarTerm::Value { id, .. } => self
@@ -4508,7 +4513,7 @@ impl<'a> Prover<'a> {
         direction: Direction,
     ) -> Option<(IntegerValue, ProofNode)> {
         let (integer, value) = literal.integer_value()?;
-        if matches!(literal, ScalarTerm::Integer { .. }) {
+        if matches!(literal, semantic_vocabulary::scalar_integer_literal!()) {
             return Some((value, proof));
         }
         let plain = ScalarTerm::integer(integer, value).ok()?;
@@ -6185,7 +6190,9 @@ impl<'a> Prover<'a> {
                     _ => continue,
                 };
                 for (root_endpoint, root) in [left, right].into_iter().enumerate() {
-                    if !target_values.is_empty() && matches!(root, ScalarTerm::Integer { .. }) {
+                    if !target_values.is_empty()
+                        && matches!(root, semantic_vocabulary::scalar_integer_literal!())
+                    {
                         continue;
                     }
                     let cached = checked_roots
@@ -6252,10 +6259,14 @@ impl<'a> Prover<'a> {
                                 )
                             };
                             if other != operand.as_ref()
-                                && ((matches!(other, ScalarTerm::Integer { .. })
-                                    && is_undefined_value(operand))
-                                    || (matches!(operand.as_ref(), ScalarTerm::Integer { .. })
-                                        && is_undefined_value(other))
+                                && ((matches!(
+                                    other,
+                                    semantic_vocabulary::scalar_integer_literal!()
+                                ) && is_undefined_value(operand))
+                                    || (matches!(
+                                        operand.as_ref(),
+                                        semantic_vocabulary::scalar_integer_literal!()
+                                    ) && is_undefined_value(other))
                                     || (is_undefined_value(other) && is_undefined_value(operand)))
                             {
                                 continue;

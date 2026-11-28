@@ -227,9 +227,9 @@ fn mentions_value(term: &ScalarTerm) -> bool {
         ScalarTerm::DeclarationApplication { arguments, .. } => {
             arguments.iter().any(mentions_value)
         }
-        ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. } | ScalarTerm::IeeeFloatLiteral(_) => {
-            false
-        }
+        ScalarTerm::Boolean(_)
+        | semantic_vocabulary::scalar_integer_literal!()
+        | ScalarTerm::IeeeFloatLiteral(_) => false,
         _ => true,
     }
 }

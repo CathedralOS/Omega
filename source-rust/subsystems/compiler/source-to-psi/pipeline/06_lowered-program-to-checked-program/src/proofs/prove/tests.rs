@@ -463,14 +463,14 @@ mod bound_fact_index {
         };
         let add = |a, b| IntegerMathTerm::Add(Box::new(a), Box::new(b));
         let bound = add(
-            IntegerMathTerm::carrier_maximum(address),
+            IntegerMathTerm::carrier_maximum(address).unwrap(),
             IntegerMathTerm::literal(IntegerValue::Unsigned(1)),
         );
         let whole = add(math(0), math(1));
         let requested = add(math(0), math(2));
         let goal = Proposition::IntegerMathLessOrEqual(
             requested.clone(),
-            IntegerMathTerm::carrier_maximum(address),
+            IntegerMathTerm::carrier_maximum(address).unwrap(),
         );
         let mut observed_cases = Vec::new();
         for (strict_extent, strict_count, accepted) in [
@@ -524,7 +524,7 @@ mod bound_fact_index {
         );
         let alias_goal = Proposition::IntegerMathLessOrEqual(
             alias_sum,
-            IntegerMathTerm::carrier_maximum(address),
+            IntegerMathTerm::carrier_maximum(address).unwrap(),
         );
         let mut activity = ProofSearchActivity::default();
         assert!(

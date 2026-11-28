@@ -2969,7 +2969,10 @@ pub mod numeric_intrinsics {
             PrimitiveType::Integer(carrier) => NumericType::Integer(carrier),
             PrimitiveType::F32 => NumericType::F32,
             PrimitiveType::F64 => NumericType::F64,
-            PrimitiveType::Bool | PrimitiveType::Addr | PrimitiveType::Selector => return None,
+            PrimitiveType::Bool
+            | PrimitiveType::Addr
+            | PrimitiveType::Selector
+            | PrimitiveType::UnboundedInteger(_) => return None,
         })
     }
 

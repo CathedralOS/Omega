@@ -2962,6 +2962,9 @@ impl<'p> Converter<'p, '_> {
         scope: &Integers<'_>,
     ) -> Checked<TermHandle> {
         match term {
+            ScalarTerm::WideInteger { value, .. } => {
+                self.integer_literal(id, value.as_ref().clone())
+            }
             ScalarTerm::Value { id: value, .. } => scope
                 .indices
                 .get(value.get() as usize - 1)
@@ -8412,7 +8415,7 @@ impl<'p> Converter<'p, '_> {
                         .get(*position as usize)
                         .ok_or_else(|| unserved(id, "callable argument outside its formals"))?
                 }
-                // A fixed-width formal is the integer it holds.
+                // An integer formal denotes the exact value it holds.
                 ClauseOperand::Scalar(ScalarTerm::Value { id: named, .. })
                     if matches!(value.carrier, ClauseCarrier::Scalar(ScalarType::Integer(_))) =>
                 {
@@ -8426,6 +8429,9 @@ impl<'p> Converter<'p, '_> {
                         .and_then(|position| formals.get(position))
                         .copied()
                         .ok_or_else(|| unserved(id, "law names an integer other than a formal"))?
+                }
+                ClauseOperand::Scalar(ScalarTerm::WideInteger { value, .. }) => {
+                    self.integer_literal(id, value.as_ref().clone())?
                 }
                 ClauseOperand::Scalar(ScalarTerm::Integer { value: literal, .. }) => self
                     .integer_literal(

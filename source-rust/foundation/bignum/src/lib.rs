@@ -19,7 +19,7 @@ pub enum IeeeRounding {
     TowardNegative,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, record_storage::Record)]
 pub struct BigInt {
     negative: bool,
     magnitude: Vec<u64>, // Little-endian limbs, no trailing zeros; empty is zero.

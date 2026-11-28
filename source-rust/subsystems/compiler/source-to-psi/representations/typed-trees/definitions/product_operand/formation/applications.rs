@@ -561,7 +561,7 @@ fn bound(
         (TypeParameterKind::Const { type_reference }, Closed::Integer(literal)) => {
             let landed_type = program
                 .primitive_type_reference(*type_reference)
-                .and_then(PrimitiveType::landed_landing_fixed)
+                .and_then(PrimitiveType::computational_integer)
                 .ok_or(unserved(
                     "a value parameter that is not a fixed-width integer or a Boolean",
                 ))?;
@@ -956,12 +956,8 @@ fn prepare_boundary_requirements(
                 &[],
             )
             .map_err(|stop| match stop {
-                crate::static_operand_binding::Stop::Unserved(reason) => {
-                    Stop::Unserved(reason)
-                }
-                crate::static_operand_binding::Stop::Rejected(reason) => {
-                    Stop::Rejected(reason)
-                }
+                crate::static_operand_binding::Stop::Unserved(reason) => Stop::Unserved(reason),
+                crate::static_operand_binding::Stop::Rejected(reason) => Stop::Rejected(reason),
                 crate::static_operand_binding::Stop::Defect(reason) => {
                     Stop::Rejected(reason.into())
                 }

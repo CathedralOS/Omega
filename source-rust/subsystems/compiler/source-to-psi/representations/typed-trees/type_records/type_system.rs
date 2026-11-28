@@ -461,6 +461,10 @@ pub mod closed_numeric {
                 PrimitiveType::Integer(carrier),
                 symbols::BuiltinTypeAtom::Integer(carrier),
             )),
+            LandedIntegerType::Unbounded(sign) => Some((
+                PrimitiveType::UnboundedInteger(sign),
+                symbols::BuiltinTypeAtom::UnboundedInteger(sign),
+            )),
             LandedIntegerType::Addr => None,
         }
     }
@@ -3374,6 +3378,9 @@ pub mod types {
                 symbols::BuiltinTypeAtom::Integer(carrier)
             }
             numeric_literals::LandedIntegerType::Addr => symbols::BuiltinTypeAtom::Address,
+            numeric_literals::LandedIntegerType::Unbounded(sign) => {
+                symbols::BuiltinTypeAtom::UnboundedInteger(sign)
+            }
         }
     }
 
@@ -3572,7 +3579,7 @@ pub mod types {
                 PrimitiveType::U64.integer_bounds()
             );
             assert_eq!(address.landed_landing(), Some(LandedIntegerType::Addr));
-            assert_eq!(address.landed_landing_fixed(), None);
+            assert_eq!(address.computational_integer(), None);
 
             /* Every width is a name; `u1` is an integer, never `bool`. */
             for (name, carrier) in [

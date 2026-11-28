@@ -7,19 +7,26 @@ use std::collections::BTreeMap;
 pub struct EncodedIntegerTypes(BTreeMap<IntegerType, ClosedIntegerType>);
 
 impl EncodedIntegerTypes {
-    pub(crate) fn record(&mut self, integer: IntegerType) -> Result<ClosedIntegerType, CodecError> {
-        if let Some(closed) = self.0.get(&integer) {
-            return Ok(*closed);
+    pub(crate) fn record(&mut self, integer: IntegerType) -> Result<(), CodecError> {
+        // The fixed-width catalog supplies storage descriptors. Unbounded
+        // computational types carry their complete identity in the sign.
+        if integer.width().is_none() || self.0.contains_key(&integer) {
+            return Ok(());
         }
         let closed =
             ClosedIntegerType::try_from(integer).map_err(CodecError::IntegerWidthClosure)?;
         self.0.insert(integer, closed);
-        Ok(closed)
+        Ok(())
     }
 
     /// A raw input must name a descriptor this module actually retains.
     /// Independently constructed native constants use the core closed types.
     pub fn integer(&self, integer: IntegerType) -> Result<ClosedIntegerType, CodecError> {
+        if integer.width().is_none() {
+            return Err(CodecError::IntegerWidthClosure(
+                semantic_vocabulary::IntegerWidthClosureError::Unbounded(integer.sign()),
+            ));
+        }
         self.0
             .get(&integer)
             .copied()

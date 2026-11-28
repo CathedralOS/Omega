@@ -4706,7 +4706,10 @@ impl<'t> Program<'t> {
             ValueType::Scalar(scalar, _) => Some(
                 Some(self.typed.normalized_type_identity_text(match scalar {
                     semantic_vocabulary::ScalarType::Integer(integer)
-                        if integer.bits().is_none() =>
+                        if matches!(
+                            integer.width(),
+                            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+                        ) =>
                     {
                         carrier
                     }

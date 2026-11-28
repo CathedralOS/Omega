@@ -479,12 +479,13 @@ fn hash_scalar_type(hash: &mut crate::digest_encoder::DomainDigestEncoder, scala
             hash.byte(match integer.carrier() {
                 IntegerCarrier::Fixed => 1,
                 IntegerCarrier::Address => 2,
+                IntegerCarrier::Unbounded => 3,
             });
             hash.byte(match integer.sign() {
                 IntegerSign::Signed => 1,
                 IntegerSign::Unsigned => 2,
             });
-            integer.width().write_identity(|bytes| hash.raw(bytes));
+            integer.write_width_identity(|bytes| hash.raw(bytes));
         }
         ScalarType::IeeeFloat(format) => {
             hash.byte(3);

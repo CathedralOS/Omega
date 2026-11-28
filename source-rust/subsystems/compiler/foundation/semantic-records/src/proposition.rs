@@ -230,13 +230,20 @@ mod integer_types {
     pub enum IntegerCarrier {
         Fixed,
         Address,
+        Unbounded,
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, record_storage::Record)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct IntegerType {
-        carrier: IntegerCarrier,
+        kind: IntegerKind,
         sign: IntegerSign,
-        width: IntegerWidth,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum IntegerKind {
+        Fixed(IntegerWidth),
+        Address(u16),
+        Unbounded,
     }
 
     // A value identity is local to its machine. Imported signatures must
@@ -248,18 +255,79 @@ mod integer_types {
         pub value: ValueId,
     }
 
+    impl PartialOrd for IntegerType {
+        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+
+    impl Ord for IntegerType {
+        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            // Contract tables retain their ordering across carrier additions.
+            (self.carrier(), self.sign(), self.width()).cmp(&(
+                other.carrier(),
+                other.sign(),
+                other.width(),
+            ))
+        }
+    }
+
+    // Existing compiler records store carrier, sign, then width. A bare
+    // computational type adds a carrier tag and has no width field.
+    impl record_storage::Record for IntegerType {
+        fn write(
+            &self,
+            output: &mut record_storage::RecordWriter,
+        ) -> Result<(), record_storage::RecordError> {
+            output.record(|output| {
+                self.carrier().write(output)?;
+                self.sign().write(output)?;
+                if let Some(width) = self.width() {
+                    width.write(output)?;
+                }
+                Ok(())
+            })
+        }
+
+        fn read<Context>(
+            input: &mut record_storage::RecordReader<'_, Context>,
+        ) -> Result<Self, record_storage::RecordError> {
+            input.record(|input| {
+                let carrier = IntegerCarrier::read(input)?;
+                let sign = IntegerSign::read(input)?;
+                Ok(match carrier {
+                    IntegerCarrier::Unbounded => Self::unbounded(sign),
+                    IntegerCarrier::Fixed => match IntegerWidth::read(input)? {
+                        IntegerWidth::Bits(bits) => Self::new(sign, bits)
+                            .map_err(|_| input.error("invalid fixed integer width"))?,
+                        IntegerWidth::Parameter(parameter) => Self::parameterized(sign, parameter),
+                    },
+                    IntegerCarrier::Address => {
+                        let IntegerWidth::Bits(bits) = IntegerWidth::read(input)? else {
+                            return Err(input.error("address width must be concrete"));
+                        };
+                        if sign != IntegerSign::Unsigned {
+                            return Err(input.error("address must be unsigned"));
+                        }
+                        Self::address(bits).map_err(|_| input.error("invalid address width"))?
+                    }
+                })
+            })
+        }
+    }
+
     impl std::hash::Hash for IntegerType {
         fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-            self.carrier.hash(state);
+            self.carrier().hash(state);
             self.sign.hash(state);
-            match self.width {
-                // These three fields are the old closed type's Hash stream.
-                // Adding an enum discriminant would change contract digests.
-                IntegerWidth::Bits(bits) => bits.hash(state),
-                IntegerWidth::Parameter(parameter) => {
+            match self.width() {
+                // Preserve the hash stream of existing fixed and address types.
+                Some(IntegerWidth::Bits(bits)) => bits.hash(state),
+                Some(IntegerWidth::Parameter(parameter)) => {
                     u16::MAX.hash(state);
                     parameter.hash(state);
                 }
+                None => {}
             }
         }
     }
@@ -340,9 +408,8 @@ mod integer_types {
     impl IntegerType {
         pub fn admits_exact_add_operands(self, left: Self, right: Self) -> bool {
             let count = Self {
-                carrier: IntegerCarrier::Fixed,
+                kind: IntegerKind::Fixed(IntegerWidth::Bits(64)),
                 sign: IntegerSign::Unsigned,
-                width: IntegerWidth::Bits(64),
             };
             if self.is_address() {
                 (left == self && right == count) || (left == count && right == self)
@@ -411,7 +478,7 @@ mod integer_types {
         }
 
         pub fn can_exact_cast_to(self, target: Self) -> bool {
-            self.carrier == IntegerCarrier::Fixed || target.carrier == IntegerCarrier::Fixed
+            self.carrier() == IntegerCarrier::Fixed || target.carrier() == IntegerCarrier::Fixed
         }
 
         pub fn exact_cast_value_to(
@@ -453,6 +520,9 @@ mod integer_types {
 
         /// The least value of a closed width; `None` at a parameter width.
         pub fn minimum_value(self) -> Option<IntegerValue> {
+            if self.kind == IntegerKind::Unbounded && self.sign == IntegerSign::Unsigned {
+                return Some(self.zero());
+            }
             let bits = self.bits()?;
             Some(match self.sign {
                 IntegerSign::Signed if bits == 128 => IntegerValue::Signed(i128::MIN),
@@ -478,8 +548,8 @@ mod integer_types {
             let (Some(bits), Some(target_bits)) = (self.bits(), target.bits()) else {
                 return false;
             };
-            self.carrier == IntegerCarrier::Fixed
-                && target.carrier == IntegerCarrier::Fixed
+            self.carrier() == IntegerCarrier::Fixed
+                && target.carrier() == IntegerCarrier::Fixed
                 && bits < target_bits
                 && (self.sign == target.sign
                     || matches!(
@@ -511,9 +581,8 @@ mod integer_types {
                 return Err(PropositionError::InvalidIntegerWidth(bits));
             }
             Ok(Self {
-                carrier: IntegerCarrier::Fixed,
+                kind: IntegerKind::Fixed(IntegerWidth::Bits(bits)),
                 sign,
-                width: IntegerWidth::Bits(bits),
             })
         }
 
@@ -522,9 +591,8 @@ mod integer_types {
         /// obligation; this check form supplies no host bounds or admission.
         pub const fn parameterized(sign: IntegerSign, parameter: WidthParameter) -> Self {
             Self {
-                carrier: IntegerCarrier::Fixed,
+                kind: IntegerKind::Fixed(IntegerWidth::Parameter(parameter)),
                 sign,
-                width: IntegerWidth::Parameter(parameter),
             }
         }
 
@@ -532,9 +600,8 @@ mod integer_types {
         /// (`wiki/spec/language/generics.md`, "Integer carrier constraints").
         pub const fn width_binder() -> Self {
             Self {
-                carrier: IntegerCarrier::Fixed,
+                kind: IntegerKind::Fixed(IntegerWidth::Bits(64)),
                 sign: IntegerSign::Unsigned,
-                width: IntegerWidth::Bits(64),
             }
         }
 
@@ -552,48 +619,86 @@ mod integer_types {
                 return Err(PropositionError::InvalidIntegerWidth(bits));
             }
             Ok(Self {
-                carrier: IntegerCarrier::Address,
+                kind: IntegerKind::Address(bits),
                 sign: IntegerSign::Unsigned,
-                width: IntegerWidth::Bits(bits),
             })
         }
 
         pub const fn supported_address_representation() -> Self {
             Self {
-                carrier: IntegerCarrier::Address,
+                kind: IntegerKind::Address(64),
                 sign: IntegerSign::Unsigned,
-                width: IntegerWidth::Bits(64),
+            }
+        }
+
+        /// The computational integer named by a bare `i` or `u`.
+        pub const fn unbounded(sign: IntegerSign) -> Self {
+            Self {
+                kind: IntegerKind::Unbounded,
+                sign,
             }
         }
 
         pub const fn carrier(self) -> IntegerCarrier {
-            self.carrier
+            match self.kind {
+                IntegerKind::Fixed(_) => IntegerCarrier::Fixed,
+                IntegerKind::Address(_) => IntegerCarrier::Address,
+                IntegerKind::Unbounded => IntegerCarrier::Unbounded,
+            }
         }
 
         pub const fn is_address(self) -> bool {
-            matches!(self.carrier, IntegerCarrier::Address)
+            matches!(self.kind, IntegerKind::Address(_))
         }
 
         pub const fn sign(self) -> IntegerSign {
             self.sign
         }
 
-        pub const fn width(self) -> IntegerWidth {
-            self.width
+        /// An unbounded integer has no width, including before specialization.
+        pub const fn width(self) -> Option<IntegerWidth> {
+            match self.kind {
+                IntegerKind::Fixed(width) => Some(width),
+                IntegerKind::Address(bits) => Some(IntegerWidth::Bits(bits)),
+                IntegerKind::Unbounded => None,
+            }
+        }
+
+        pub fn write_width_identity(self, write: impl FnMut(&[u8])) {
+            if let Some(width) = self.width() {
+                width.write_identity(write);
+            }
         }
 
         /// The number of bits of a closed width; `None` at a parameter width.
         pub const fn bits(self) -> Option<u16> {
-            match self.width {
-                IntegerWidth::Bits(bits) => Some(bits),
-                IntegerWidth::Parameter(_) => None,
+            match self.width() {
+                Some(IntegerWidth::Bits(bits)) => Some(bits),
+                Some(IntegerWidth::Parameter(_)) | None => None,
             }
         }
 
         /// Whether `value` is one of this type's values. A parameter width
         /// has no host-side answer, so nothing is admitted there: a value in
         /// such a carrier is an obligation for the checker, not a fact here.
+        /// The compact literal field is exact only when both its host word
+        /// and the original integer type can represent the value.
+        pub fn compact_literal(self, value: &bignum::BigInt) -> Option<IntegerValue> {
+            let compact = match self.sign() {
+                IntegerSign::Signed => IntegerValue::Signed(i128::try_from(value).ok()?),
+                IntegerSign::Unsigned => IntegerValue::Unsigned(u128::try_from(value).ok()?),
+            };
+            self.admits(compact).then_some(compact)
+        }
+
         pub fn admits(self, value: IntegerValue) -> bool {
+            if self.kind == IntegerKind::Unbounded {
+                return matches!(
+                    (self.sign, value),
+                    (IntegerSign::Signed, IntegerValue::Signed(_))
+                        | (IntegerSign::Unsigned, IntegerValue::Unsigned(_))
+                );
+            }
             let Some(bits) = self.bits() else {
                 return false;
             };
@@ -1245,39 +1350,39 @@ mod integer_types {
         /// (`wiki/spec/language/numeric_values.md`, "Width-indexed
         /// integers": "The unsigned range is `0 <= value < 2^N`; the signed
         /// range is `-2^(N-1) <= value < 2^(N-1)`").
-        pub fn carrier_minimum(integer: IntegerType) -> Self {
+        pub fn carrier_minimum(integer: IntegerType) -> Option<Self> {
             if let Some(minimum) = integer.minimum_value() {
-                return Self::literal(minimum);
+                return Some(Self::literal(minimum));
             }
-            match integer.sign() {
+            Some(match integer.sign() {
                 IntegerSign::Unsigned => Self::literal(IntegerValue::Unsigned(0)),
                 IntegerSign::Signed => Self::Subtract(
                     Box::new(Self::literal(IntegerValue::Signed(0))),
-                    Box::new(Self::width_power(integer, true)),
+                    Box::new(Self::width_power(integer, true)?),
                 ),
-            }
+            })
         }
 
         /// The greatest value of `integer`, as a term: a closed width's
         /// literal, `2^N - 1` unsigned and `2^(N-1) - 1` signed at a
         /// parameter width.
-        pub fn carrier_maximum(integer: IntegerType) -> Self {
+        pub fn carrier_maximum(integer: IntegerType) -> Option<Self> {
             if let Some(maximum) = integer.maximum_value() {
-                return Self::literal(maximum);
+                return Some(Self::literal(maximum));
             }
-            Self::Subtract(
+            Some(Self::Subtract(
                 Box::new(Self::width_power(
                     integer,
                     integer.sign() == IntegerSign::Signed,
-                )),
+                )?),
                 Box::new(Self::literal(IntegerValue::Unsigned(1))),
-            )
+            ))
         }
 
         /// `2^N`, or `2^(N-1)` when `reduced`, for a parameter width `N`.
-        fn width_power(integer: IntegerType, reduced: bool) -> Self {
-            let IntegerWidth::Parameter(parameter) = integer.width() else {
-                unreachable!("a closed width has literal endpoints");
+        fn width_power(integer: IntegerType, reduced: bool) -> Option<Self> {
+            let Some(IntegerWidth::Parameter(parameter)) = integer.width() else {
+                return None;
             };
             let width = Self::MathValue {
                 source_type: IntegerType::width_binder(),
@@ -1291,10 +1396,10 @@ mod integer_types {
             } else {
                 width
             };
-            Self::ShiftLeft {
+            Some(Self::ShiftLeft {
                 value: Box::new(Self::literal(IntegerValue::Unsigned(1))),
                 count: Box::new(count),
-            }
+            })
         }
 
         pub fn embed(term: ScalarTerm) -> Option<Self> {
@@ -2548,7 +2653,7 @@ mod propositions {
                         }
                     }
                     ScalarTerm::Boolean(_)
-                    | ScalarTerm::Integer { .. }
+                    | crate::scalar_integer_literal!()
                     | ScalarTerm::IeeeFloatLiteral(_) => {}
                     _ => term.push_operands_reversed(&mut pending),
                 }
@@ -2634,6 +2739,8 @@ mod propositions {
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum PropositionError {
+        WordOperationRequiresWidth,
+        InvalidWideIntegerLiteral,
         OpaqueCallableInProof,
         InvalidFloatMeaningClause(&'static str),
         InvalidFloatIntegerConversion(Box<crate::FloatIntegerConversionError>),
@@ -3047,7 +3154,7 @@ mod value_ids {
                         }
                         crate::scalar_term_predicate_quint_pattern!(..) => complete = false,
                         ScalarTerm::Boolean(_)
-                        | ScalarTerm::Integer { .. }
+                        | crate::scalar_integer_literal!()
                         | ScalarTerm::IeeeFloatLiteral(_) => {}
                         _ => {
                             term.append_operands(&mut scalar_operands);
