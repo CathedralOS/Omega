@@ -46,6 +46,13 @@ field by value, storage analysis traces its copy to the original input and
 field path. The field's cited theorem can then supply that field's identity
 to the enclosing record proof.
 
+A sum with only payload-free cases keeps its own inductive type in the
+kernel. Each case test eliminates a value of that type to a Boolean.
+Induction proves that choosing a constructor from those answers recovers the
+original value. The checker uses this proof to establish field identity
+from matching cases. In the opposite direction, applying each case test to
+identical values gives identical Boolean answers.
+
 For a concrete record determined by its fields, the
 [automatic discharge rule](../../../../../../wiki/spec/proofs/contracts.md#record-identity-from-field-identities)
 requires a kernel proof built from their identities. A raw float field's
