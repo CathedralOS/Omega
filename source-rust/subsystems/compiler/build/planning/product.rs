@@ -204,18 +204,17 @@ impl ProductStage<'_> {
                 timings,
             );
         }
-        // "An explicit `--target` selection narrows realization only and
-        // never narrows checking" (build/configuration.md, "Multi-target
-        // compilation"). So every other target the Build binds an entry for
-        // is checked too: its entry contract, its selected providers and its
-        // demanded constants. A target with no address model (the Alpha
-        // bootstrap) is checked only when requested, as its entry row is
-        // (`TASKS.md`, **BUILD-OWNED-TARGET-SELECTION**).
+        // Source checks the semantic arrival of every bound entry. Prepare the
+        // other rows' physical contracts only where the target installs one.
+        // Requesting a target itself still requires its backend.
         let mut checked = vec![profile];
         checked.extend(TargetProfile::ALL.into_iter().filter(|&other| {
             other != profile
                 && self.binds_entry(other)
-                && target::TargetSemantics::close_address_model(other).is_some()
+                && other
+                    .program_entry_slot()
+                    .physical_contract_package
+                    .is_some()
         }));
         if checked.len() == 1 {
             return self
