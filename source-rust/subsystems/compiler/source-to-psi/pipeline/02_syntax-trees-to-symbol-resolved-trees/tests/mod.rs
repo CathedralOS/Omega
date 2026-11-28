@@ -24,6 +24,33 @@ pub(super) fn source_request(text: &str) -> super::ResolutionRequest {
 }
 
 #[test]
+fn a_named_proof_condition_demands_the_helper_it_calls() {
+    let source = "machine observed(x: u8) -> bool { x == 0u8 }
+let zero(x: u8): bool = observed(x);
+proposition required(x: u8) = zero(x);
+machine caller(x: u8) requires required(x) {}
+machine unused(x: u8) -> bool { x == 1u8 }";
+    let frontier = super::resolve_deferred(source_request(source)).unwrap();
+    let trees = frontier.trees();
+    let symbol = |name| {
+        trees
+            .machines
+            .iter()
+            .find(|m| trees.symbols.name(m.symbol) == name)
+            .unwrap()
+            .symbol
+    };
+    let (caller, observed, unused) = (symbol("caller"), symbol("observed"), symbol("unused"));
+    let frontier = frontier
+        .complete_machine_bodies(&[caller])
+        .unwrap()
+        .into_resolved_frontier();
+    let demand = frontier.body_demand(&[caller], &[], None).unwrap();
+    assert!(demand.deferred_machines.contains(&observed));
+    assert!(!demand.deferred_machines.contains(&unused));
+}
+
+#[test]
 fn computed_measures_require_one_subject_and_a_result_type() {
     let owner = "data Counter { value: i32; }";
     for declaration in [
