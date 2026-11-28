@@ -115,6 +115,37 @@ fn public_domain_review_expands_aliases_to_applied_domains_with_independent_issu
 }
 
 #[test]
+fn public_domain_review_and_source_agree_on_nested_alias_carrier_qualifications() {
+    const DEFINITIONS: &str = r#"
+        public data Ticket [copy] { number: u64; }
+        public domain Ticket::Issued established by issue;
+        public data IssuedTicket = Ticket in Ticket::Issued;
+        public domain Ticket::Marked;
+        public domain IssuedTicket::MarkedIssued = Ticket::Marked;
+        public domain Ticket::Outer = IssuedTicket::MarkedIssued;
+        machine issue() -> Ticket in Ticket::Issued { (Ticket { number: 17 }) as +Ticket::Issued }
+    "#;
+    let review = |machine: &str| review_domains(&format!("{DEFINITIONS}\n{machine}"));
+    review(
+        "public machine retain(value: Ticket in Ticket::Issued & Ticket::Marked) -> Ticket in Ticket::Outer { value }
+         public machine unpack(value: Ticket in Ticket::Outer) -> Ticket in Ticket::Issued & Ticket::Marked { value }",
+    )
+    .unwrap();
+    let failure = review(
+        "public machine transfer(value: Ticket in Ticket::Marked) -> Ticket in Ticket::Outer { value }",
+    )
+    .unwrap_err();
+    let messages = failure.into_diagnostics();
+    assert!(
+        messages
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("Ticket::Issued")
+                && diagnostic.message.contains("Ticket::Marked")),
+        "{messages:?}"
+    );
+}
+
+#[test]
 fn public_domain_review_retains_boundary_issuance_through_a_progress_profile_alias() {
     let domains = review_domains(r#"
         public data Token [copy] { identity: u64; }
