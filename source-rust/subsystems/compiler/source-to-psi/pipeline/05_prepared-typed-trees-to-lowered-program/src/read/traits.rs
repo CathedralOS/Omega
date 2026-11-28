@@ -1135,6 +1135,7 @@ impl<'program> Program<'program> {
                     requirement: applied_requirement.symbol,
                     application: application_identity.clone(),
                     implementation,
+                    captured_scalars: Vec::new(),
                     signature,
                     envelope: self.static_envelope(
                         context,
