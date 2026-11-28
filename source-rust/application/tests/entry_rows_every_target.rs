@@ -76,6 +76,28 @@ fn every_row_with_a_provable_entry_checks() {
     assert!(success, "{text}");
 }
 
+/// An inactive entry has a source contract even when its backend is unavailable.
+#[test]
+fn an_alpha_entry_owes_its_precondition_during_linux_checking() {
+    let build = "use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: \"alpha_entry\" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, alpha_bootstrap::ProgramEntry, |app|::launch);
+}";
+    for established in [true, false] {
+        let main = format!("machine main() {{}} machine launch() requires {established} {{}}");
+        let (success, text) = check("linux_x86_64", build, &main);
+        assert_eq!(success, established, "{text}");
+        if !established {
+            assert!(
+                text.contains("cannot prove requires contract for call launch"),
+                "{text}"
+            );
+        }
+    }
+}
+
 const CYCLE_BUILD: &str = r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "row_provider_cycle" };
