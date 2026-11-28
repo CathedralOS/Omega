@@ -40,6 +40,39 @@ fn shared_analysis<'a>(
 }
 
 fn graph_unavailable(module: &TerminalModule, error: DescriptorGraphError) -> Refusal {
+    use terminal_semantics::plain_affine::{self, Site, UnavailableReason};
+
+    // A second move can leave replay with no loan to substitute for a call.
+    // Report a transfer only when the ownership walk proves that exact use.
+    if let Some(operation) = error.operation(module)
+        && let Some(machine) = module.machine(error.machine())
+        && let Some(at) = machine.operations().find(|row| row.id == operation)
+        && at
+            .kind
+            .structural_arguments()
+            .iter()
+            .any(|arg| arg.access == terminal_psi::StructuralAccess::Owned)
+        && let Ok(plan) = plain_affine::plan_in(module, machine.id)
+        && let Some(moved) = plan.unavailable.iter().find(|missing| {
+            missing.site == Site::Operation(operation)
+                && missing.reason == UnavailableReason::Use
+                && at.kind.structural_arguments().iter().any(|arg| {
+                    arg.access == terminal_psi::StructuralAccess::Owned
+                        && arg.place == missing.place
+                })
+        })
+    {
+        return Refusal {
+            reason: terminal_check_tables::RefusalReason::Violation,
+            site: terminal_check_tables::RefusalSite::Machine(
+                machine.id,
+                Construct::Operation(operation),
+            ),
+            source_span: None,
+            detail: moved.message().to_owned(),
+            obligation: None,
+        };
+    }
     let mut refusal = refuse(
         error.machine(),
         error

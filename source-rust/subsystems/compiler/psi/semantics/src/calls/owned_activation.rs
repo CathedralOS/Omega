@@ -143,18 +143,53 @@ fn declares_worker(
     first_argument_region: u32,
     reply: Option<&str>,
 ) -> Result<bool, &'static str> {
-    let operands = declared_operands(module, ty, family)?;
-    let (arguments, result, entry, storage) = match (operands.as_slice(), reply) {
-        ([backing, arguments, out, entry, plan], None) if *backing == schema_region(0) => {
-            (*arguments, *out, *entry, *plan)
+    let outer = declared_operands(module, ty, family)?;
+    let owner_args = |identity, family| {
+        application_identity::type_identity::declared_application_operands(
+            identity,
+            &toolchain_name(family),
+        )
+        .map_err(|_| "activation result has malformed owner operands")?
+        .ok_or("activation result names a different owner family")
+    };
+    // A result sum carries the owner as a type argument. Check both the
+    // owner's selection and the lifetime and value exposed alongside it.
+    let owner = match (family, outer.as_slice()) {
+        ("ActivationPreparation", [storage, args, ready]) => {
+            let owner = owner_args(ready, "ReadyActivation")?;
+            if !matches!(owner.as_slice(), [backing, arguments, _, _, _] if (backing, arguments) == (storage, args))
+            {
+                return Ok(false);
+            }
+            owner
         }
-        ([backing, permit, arguments, out, value, entry, plan], Some(reply))
-            if *backing == schema_region(0) && *permit == schema_region(1) && *value == reply =>
-        {
-            (*arguments, *out, *entry, *plan)
+        ("ActivationStep", [storage, value, parked]) => {
+            let owner = owner_args(parked, "SuspendedActivation")?;
+            if !matches!(owner.as_slice(), [backing, _, out, _, _] if (backing, out) == (storage, value))
+            {
+                return Ok(false);
+            }
+            owner
         }
+        ("ResumeAttempt", [scope, value, ready, parked]) => {
+            if *scope != schema_region(1) || Some(*value) != reply {
+                return Ok(false);
+            }
+            let owner = owner_args(ready, "ReadyActivation")?;
+            if owner != owner_args(parked, "SuspendedActivation")? {
+                return Ok(false);
+            }
+            owner
+        }
+        ("ReadyActivation" | "SuspendedActivation", _) => outer,
         _ => return Ok(false),
     };
+    let [backing, arguments, result, entry, storage] = owner.as_slice() else {
+        return Ok(false);
+    };
+    if *backing != schema_region(0) {
+        return Ok(false);
+    }
     let worker = module
         .machine(selected.entry_machine)
         .and_then(|body| body.declaration.as_ref())
@@ -185,8 +220,45 @@ fn declares_worker(
         .checked_add(count)
         .ok_or("activation has too many declared regions")?;
     Ok(checked(result, *r, Some(first_result_region)).is_some()
-        && declared_worker_operand(module, worker).as_deref() == Some(entry)
+        && declared_worker_operand(module, worker).as_deref() == Some(*entry)
         && selected.storage.matches_type_operand(storage))
+}
+
+/// The result stores one of the owner's closed type arguments together with
+/// the owner itself. Carrier identities can erase the named backing lifetime.
+fn result_carries_owner(
+    module: &TerminalModule,
+    result: &terminal_psi::StructuralTypeDeclaration,
+    family: &str,
+    owner: &terminal_psi::StructuralTypeDeclaration,
+    owner_family: &str,
+    value_position: usize,
+) -> Result<bool, &'static str> {
+    let text = |id| {
+        module
+            .identities
+            .text(id)
+            .ok_or("activation carrier has no identity")
+    };
+    let operands = |identity, name| {
+        application_identity::type_identity::named_application_operands(
+            identity,
+            &toolchain_name(name),
+        )
+        .map_err(|_| "activation carrier has malformed type operands")?
+        .ok_or("activation carrier names a different family")
+    };
+    let owner_id = text(owner.identity)?;
+    let outer = operands(text(result.identity)?, family)?;
+    let inner = operands(owner_id, owner_family)?;
+    let (value, stored, owner_args) = match (outer.as_slice(), inner.as_slice()) {
+        ([value, stored], [_, _, _, _]) => (value, stored, inner.as_slice()),
+        ([scope, value, stored], [backing, rest @ ..]) if scope == backing && rest.len() == 4 => {
+            (value, stored, rest)
+        }
+        _ => return Ok(false),
+    };
+    Ok(*stored == owner_id && owner_args.get(value_position) == Some(value))
 }
 
 fn declared_worker_operand(

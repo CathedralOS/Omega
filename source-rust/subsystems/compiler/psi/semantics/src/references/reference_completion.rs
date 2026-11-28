@@ -275,6 +275,18 @@ pub fn incoming_view_occurrence(
                 )
                 .ok_or("the view's original borrowed field cannot be identified")?
             }
+            DescriptorSourceOrigin::OwnerBacking(held)
+                if held.worker_result.is_none()
+                    && !held.projection.indirect
+                    && held
+                        .projection
+                        .original_descriptor_path()
+                        .is_some_and(|path| path.is_empty()) =>
+            {
+                held.owner_query()
+                    .and_then(|query| query.exact_location())
+                    .ok_or("the returning step has no exact incoming owner")?
+            }
             DescriptorSourceOrigin::IncomingSlot(location) => location.clone(),
             DescriptorSourceOrigin::IncomingContents { query, projection }
                 if !projection.indirect
@@ -303,9 +315,25 @@ pub fn incoming_view_occurrence(
             module.types.structural_types.iter(),
             parameter.structural_type,
             &path,
-        ) || borrowed_descriptor_shape(module, parameter.structural_type, &location.path)
-            .is_none()
-        {
+        ) {
+            return Err("the view's original borrowed field cannot be identified");
+        }
+        // Only a checked step can release the slice held inside this owner.
+        // A general opaque value does not imply an incoming view.
+        let valid = match origin {
+            DescriptorSourceOrigin::OwnerBacking(_) => crate::runtime_structural_path_tip(
+                module.types.structural_types.iter(),
+                parameter.structural_type,
+                &path,
+            )
+            .is_some_and(|ty| {
+                ty.owns_linear_claim
+                    && matches!(ty.shape, StructuralTypeShape::BorrowingOpaque { .. })
+            }),
+            _ => borrowed_descriptor_shape(module, parameter.structural_type, &location.path)
+                .is_some(),
+        };
+        if !valid {
             return Err("the view's original borrowed field cannot be identified");
         }
         if original

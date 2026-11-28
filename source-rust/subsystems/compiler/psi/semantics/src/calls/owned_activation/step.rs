@@ -253,7 +253,14 @@ pub fn step_shape(
     };
     let ready_arguments = arguments(ready.identity, "ReadyActivation")?;
     if ready_arguments != arguments(token.identity, "SuspendedActivation")?
-        || ready_arguments != arguments(result.identity, "ActivationStep")?
+        || !super::result_carries_owner(
+            module,
+            result,
+            "ActivationStep",
+            token,
+            "SuspendedActivation",
+            1,
+        )?
     {
         return Err("step changed the owner's storage, worker or type arguments");
     }

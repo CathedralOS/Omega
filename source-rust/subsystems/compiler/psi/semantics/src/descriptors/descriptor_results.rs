@@ -166,6 +166,7 @@ pub fn native_code_layout_regions(
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DescriptorSourceOrigin {
+    OwnerBacking(replay::OwnerBacking<DescriptorSourceOrigin>),
     Provider(DescriptorProviderOrigin<DescriptorSourceOrigin>),
     Backing(DescriptorCallOrigin),
     IncomingSlot(DescriptorLocation),
@@ -173,6 +174,27 @@ pub enum DescriptorSourceOrigin {
         query: DescriptorContentsQuery,
         projection: Projection,
     },
+}
+
+impl replay::OwnerBacking<DescriptorSourceOrigin> {
+    /// The incoming owner retains the borrow. Its own address is never the
+    /// address of the slice released by a returning step.
+    pub(crate) fn owner_query(&self) -> Option<DescriptorContentsQuery> {
+        let mut query = match self.owner.as_ref() {
+            DescriptorSourceOrigin::IncomingSlot(slot) => {
+                DescriptorContentsQuery::from_location(slot)
+            }
+            DescriptorSourceOrigin::IncomingContents { query, projection }
+                if *projection == Projection::new(&[]) =>
+            {
+                query.clone()
+            }
+            _ => return None,
+        };
+        (query.steps.pop()?
+            == DescriptorContentsStep::Address(DescriptorPathSegment::UnknownContents))
+        .then_some(query)
+    }
 }
 
 impl DescriptorSourceOrigin {

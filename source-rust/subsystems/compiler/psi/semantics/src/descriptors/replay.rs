@@ -82,6 +82,20 @@ pub struct OwnerBacking<Source> {
     pub(crate) projection: Projection,
 }
 
+impl<Source> OwnerBacking<Source> {
+    pub(crate) fn map_owner<Mapped>(
+        &self,
+        map: impl FnOnce(&Source) -> Option<Mapped>,
+    ) -> Option<OwnerBacking<Mapped>> {
+        Some(OwnerBacking {
+            preparation: self.preparation,
+            owner: Box::new(map(&self.owner)?),
+            worker_result: self.worker_result.clone(),
+            projection: self.projection.clone(),
+        })
+    }
+}
+
 /// The owned contents supplied by a completed call whose result type is
 /// still generic. The producing call and field identify the value without
 /// giving the caller a reference to its hidden backing.

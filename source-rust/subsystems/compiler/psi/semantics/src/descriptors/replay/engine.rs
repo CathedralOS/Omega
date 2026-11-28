@@ -4619,14 +4619,9 @@ impl<'a> Replay<'a> {
         origin: &Origin,
     ) -> Option<DescriptorStoredOrigin> {
         match origin {
-            Origin::OwnerBacking(query) => {
-                Some(DescriptorStoredOrigin::OwnerBacking(OwnerBacking {
-                    preparation: query.preparation,
-                    owner: Box::new(self.exported(machine, &query.owner)?),
-                    worker_result: query.worker_result.clone(),
-                    projection: query.projection.clone().without_runtime_coordinates(),
-                }))
-            }
+            Origin::OwnerBacking(query) => Some(DescriptorStoredOrigin::OwnerBacking(
+                query.map_owner(|owner| self.exported(machine, owner))?,
+            )),
             Origin::ProducedContents(produced) => {
                 let dependencies = produced
                     .lifetime_dependencies
@@ -5279,28 +5274,12 @@ impl<'a> Replay<'a> {
                     Some(DescriptorSourceOrigin::IncomingContents { query, projection })
                 }
                 Origin::OwnerBacking(held) => {
-                    let mut query = match *held.owner {
-                        Origin::Incoming(slot) => DescriptorContentsQuery::from_location(&slot),
-                        Origin::IncomingContents(query, projection)
-                            if projection == Projection::new(&[]) =>
-                        {
-                            query
-                        }
-                        _ => return None,
-                    };
-                    // External lifetime observations can name the owner that
-                    // holds the loan. Its hidden contents have no addressable field.
-                    if query.steps.pop()
-                        != Some(DescriptorContentsStep::Address(
-                            DescriptorPathSegment::UnknownContents,
-                        ))
-                    {
-                        return None;
-                    }
-                    Some(DescriptorSourceOrigin::IncomingContents {
-                        query,
-                        projection: held.projection,
-                    })
+                    let symbolic = held.map_owner(|owner| {
+                        let mut origins =
+                            self.symbolic(machine, BTreeSet::from([owner.clone()]))?;
+                        (origins.len() == 1).then(|| origins.remove(0))
+                    })?;
+                    Some(DescriptorSourceOrigin::OwnerBacking(symbolic))
                 }
                 Origin::ProducedContents(_) => None,
             })
@@ -5313,6 +5292,16 @@ impl<'a> Replay<'a> {
     ) -> Option<DescriptorCallOrigin> {
         match origin {
             DescriptorSourceOrigin::Provider(_) => None,
+            DescriptorSourceOrigin::OwnerBacking(held) => {
+                let query = held.owner_query()?;
+                let root_type = *machine.place_types.get(&query.root)?;
+                Some(DescriptorCallOrigin::Argument {
+                    source: query.root,
+                    projection: query
+                        .conservative_projection(self.types, root_type)?
+                        .then(&held.projection),
+                })
+            }
             DescriptorSourceOrigin::Backing(origin) => Some(origin),
             DescriptorSourceOrigin::IncomingSlot(location) => {
                 let DescriptorCallOrigin::Argument {

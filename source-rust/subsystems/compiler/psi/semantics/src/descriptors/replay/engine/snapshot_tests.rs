@@ -3811,6 +3811,12 @@ fn stepping_an_owner_returns_its_original_stack_and_keeps_other_loans_private() 
         .substitute_actuals(machine, &state, actuals, &query(preparation, None))
         .expect("a helper can retain the backing query for its incoming owner");
     assert_eq!(formal.len(), 1);
+    let symbolic = replay.symbolic(machine, formal.clone()).unwrap();
+    assert!(
+        matches!(symbolic.as_slice(), [DescriptorSourceOrigin::OwnerBacking(held)]
+        if held.preparation == preparation && held.worker_result.is_none()
+        && held.owner_query().and_then(|query| query.exact_location()).as_ref() == Some(&owner))
+    );
     let observed = replay.resolved(machine, formal.clone()).unwrap();
     assert!(
         matches!(observed.as_slice(), [DescriptorCallOrigin::Argument { source, projection }]
