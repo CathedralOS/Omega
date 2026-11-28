@@ -140,7 +140,7 @@ pub(crate) mod statement {
             Ok(())
         }
 
-        fn get(
+        pub(crate) fn get(
             &self,
             symbol: symbols::SymbolHandle,
         ) -> Option<crate::source_state::types::TypeReferenceHandle> {
@@ -161,7 +161,7 @@ pub(crate) mod statement {
             lowerer: &mut Lowerer,
             expression: resolved::expression::ExpressionHandle,
         ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
-            lower_executable_expression_handle(lowerer, expression)
+            lower_executable_expression_handle(lowerer, expression, None)
         }
 
         pub(crate) fn lower_statement_argument_span(
@@ -1614,7 +1614,13 @@ pub(crate) mod statement {
                 None => local_data
                     .initial_value
                     .is_valid()
-                    .then(|| lower_statement_expression(lowerer, local_data.initial_value))
+                    .then(|| {
+                        crate::expressions::expression::lower_executable_expression_handle(
+                            lowerer,
+                            local_data.initial_value,
+                            Some(types),
+                        )
+                    })
                     .transpose()?
                     .unwrap_or_else(typed::expression::ExpressionHandle::invalid),
             },

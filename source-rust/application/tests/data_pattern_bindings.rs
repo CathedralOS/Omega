@@ -34,12 +34,15 @@ mod support;
 /// - `field_subject`: `let (_, high) = outer.inner;` and
 ///   `let { low, high as _ } = outer.inner;`, whose subject is a field that
 ///   holds a record. The twin decomposes the scalar field `outer.tag`.
-const FORMS: [&str; 5] = [
+/// - `computed_subject`: a call changes its input while returning a record.
+///   Both fields come from the same invocation. Its twin requests a third field.
+const FORMS: [&str; 6] = [
     "positional_binding",
     "positional_rest",
     "positional_arm",
     "headed_binding",
     "field_subject",
+    "computed_subject",
 ];
 
 fn invoke(arguments: &[&str], tier: &str, form: &str) -> (bool, String) {

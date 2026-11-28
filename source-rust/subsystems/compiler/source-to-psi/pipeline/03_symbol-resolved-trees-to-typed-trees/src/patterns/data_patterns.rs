@@ -127,8 +127,13 @@ pub(crate) fn positional_field<'program>(
     receiver: ExpressionHandle,
     position: u32,
     at: SourceSpan,
+    inferred: Option<&'program DataDefinition>,
 ) -> Result<&'program DataField, Diagnostic> {
-    let record = subject_record(program, expressions, receiver)
+    let record = inferred
+        .map_or_else(
+            || subject_record(program, expressions, receiver),
+            |definition| defined_record(program, definition),
+        )
         .map_err(|reason| no_positional_decomposition(expressions, receiver, reason, at))?;
     record
         .fields
