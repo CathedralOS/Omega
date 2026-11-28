@@ -271,14 +271,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine symbol(main: @mutable Main, value: i32) {
         transition value == 45 && main.expect_value {
-            true -> store_unary(main),
-            _ -> store_binary(main, value)
+            true -> block store_unary(main),
+            _ -> block store_binary(main, value)
         }
     }
 
     machine store_unary(main: @mutable Main) {
         transition main.token_count < 16 {
-            true -> stored_unary(main),
+            true -> block stored_unary(main),
             _ -> malformed()
         }
     }
@@ -292,34 +292,35 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine store_binary(main: @mutable Main, value: i32) {
         transition value == 40 {
-            true -> open_paren(main),
-            _ -> binary_operator(main, value)
+            true -> block open_paren(main),
+            _ -> block binary_operator(main, value)
         }
     }
 
     machine open_paren(main: @mutable Main) {
         transition main.expect_value && main.token_count < 16 {
-            true -> store_symbol(main, 40),
+            true -> block store_symbol(main, 40),
             _ -> malformed()
         }
     }
 
     machine binary_operator(main: @mutable Main, value: i32) {
-        transition !main.expect_value && main.token_count < 16
+        transition !main.expect_value && main.token_count < 16 && value >= 0 && value <= 255
             && (value == 41 || value == 42 || value == 43 || value == 45
                 || value == 37 || value == 47 || value == 94) {
-            true -> store_symbol(main, value),
+            true -> block store_symbol(main, value),
             _ -> malformed()
         }
     }
 
-    machine store_symbol(main: @mutable Main, value: i32) {
+    machine store_symbol(main: @mutable Main, value: i32)
+    requires value >= 0 && value <= 255 && main.token_count < 16 {
         let symbol: u8 = value as u8;
         main.tokens[main.token_count] = Token::Operator { symbol: symbol };
         main.token_count = main.token_count + 1;
         transition symbol == 41 {
-            true -> after_operand(main),
-            _ -> after_operator(main)
+            true -> block after_operand(main),
+            _ -> block after_operator(main)
         }
     }
 

@@ -1,9 +1,3 @@
-# qualified_byte_coexist
+# Plain and UTF-8 byte arrays
 
-Plain `[u8; 4]` and `[u8; 4] in Utf8` of the same
-extent coexist in one owner — independent structural
-plans: `head(@plain)` lends bounded, `text == "gate"`
-compares a qualified array to a byte literal whole.
-
-Compile-checked only: no standard-library dependency and
-no `Main::exit` — run a check target, not native.
+The sample stores `"GATE"` in a plain four-byte array and `"gate"` in a UTF-8 array of the same size. It reads the first and last bytes of the plain array, then passes the text bytes to a slice comparison. The entry returns normally only if the reads produce `G` and `E` and the comparison matches `"gate"`. A mismatch traps.
