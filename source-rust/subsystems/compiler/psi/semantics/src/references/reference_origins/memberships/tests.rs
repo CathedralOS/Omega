@@ -70,7 +70,9 @@ fn a_returned_borrowing_opaque_preserves_its_hidden_contents() {
     };
 
     let (mut types, _, result) = declarations(StructuralAccess::SharedBorrow);
-    types[1].shape = StructuralTypeShape::BorrowingOpaque { lifetime_count: 1 };
+    types[1].shape = StructuralTypeShape::BorrowingOpaque {
+        lifetime_count: std::num::NonZeroU32::MIN,
+    };
     let input = terminal_psi::StructuralParameterDeclaration {
         place: PlaceId::new(1).unwrap(),
         position: 0,
@@ -91,6 +93,7 @@ fn a_returned_borrowing_opaque_preserves_its_hidden_contents() {
             }],
         }],
         unresolved_slots: Vec::new(),
+        package_referents: Default::default(),
         case_facts: Default::default(),
     };
     let inputs = std::slice::from_ref(&input);
