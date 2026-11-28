@@ -122,19 +122,14 @@ pub(crate) fn defined_record<'program>(
 /// The field at `position` of the record `receiver` holds, for the read a
 /// positional pattern generates. `at` is where the pattern wrote that place.
 pub(crate) fn positional_field<'program>(
-    program: &'program resolved::SymbolResolvedTrees,
     expressions: &ExpressionTable,
     receiver: ExpressionHandle,
     position: u32,
     at: SourceSpan,
-    inferred: Option<&'program DataDefinition>,
+    record: Result<Record<'program>, NoRecord<'program>>,
 ) -> Result<&'program DataField, Diagnostic> {
-    let record = inferred
-        .map_or_else(
-            || subject_record(program, expressions, receiver),
-            |definition| defined_record(program, definition),
-        )
-        .map_err(|reason| no_positional_decomposition(expressions, receiver, reason, at))?;
+    let record =
+        record.map_err(|reason| no_positional_decomposition(expressions, receiver, reason, at))?;
     record
         .fields
         .get(position as usize)
@@ -162,18 +157,16 @@ pub(crate) struct FieldRows<'program> {
 /// record identity. An explicit `let` head can supply its declared record;
 /// lowering still checks that the actual subject holds that record.
 pub(crate) fn field_rows<'program>(
-    program: &'program resolved::SymbolResolvedTrees,
     expressions: &ExpressionTable,
     subject: ExpressionHandle,
     rows: &[TableMatchField],
-    head: Option<Record<'program>>,
+    record: Result<Record<'program>, NoRecord<'program>>,
 ) -> Result<Option<FieldRows<'program>>, Diagnostic> {
     let names_only = rows.iter().all(|row| row.selector == PatternSelector::Name);
     let whole = written_span(rows, expressions.source_span(subject));
     let positional = rows
         .iter()
         .any(|row| matches!(row.selector, PatternSelector::Position(_)));
-    let record = head.map_or_else(|| subject_record(program, expressions, subject), Ok);
     let record = match record {
         Ok(record) => record,
         Err(_) if names_only => return Ok(None),

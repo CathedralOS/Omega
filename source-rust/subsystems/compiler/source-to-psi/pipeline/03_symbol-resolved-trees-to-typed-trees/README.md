@@ -48,8 +48,11 @@ remaining field of a `let` pattern. The read of a positional binding becomes
 an ordinary member with that field's symbol and name. A `let` pattern that
 names a record, `let Pair { .. } = pair;`, is checked against the subject's
 own record. Preparation and lowering then receive the same named roster and
-field reads that `let { first as _, second } = pair;` gives them. A pattern
-whose subject has no record declared at that point is refused at the pattern.
+field reads that `let { first as _, second } = pair;` gives them. Local
+bindings and dispatch patterns use [expression result types](src/expressions/result_types.rs)
+to select the record of a computed subject. A call contributes its return type
+with the supplied or inferred static arguments. A scalar or sum still has no
+record fields to place.
 [tests/positional_patterns.rs](tests/positional_patterns.rs) asserts the
 selected fields and the refusals.
 

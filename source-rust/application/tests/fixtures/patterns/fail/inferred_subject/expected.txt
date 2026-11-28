@@ -1,0 +1,2 @@
+this pattern has 3 components, but `Pair` has only 2 fields
+main.omg:11:16

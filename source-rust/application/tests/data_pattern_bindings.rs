@@ -44,7 +44,9 @@ mod support;
 ///   results in both dispatch forms. Removing the fallback leaves a coverage gap.
 /// - `guarded_case`: a guard can fall through to another arm for the same
 ///   case. Dropping that arm leaves some payload values uncovered.
-const FORMS: [&str; 11] = [
+/// - `inferred_subject`: positional fields come from the instantiated result
+///   of a call, including a transition with inferred type arguments.
+const FORMS: [&str; 12] = [
     "positional_binding",
     "positional_rest",
     "positional_arm",
@@ -56,6 +58,7 @@ const FORMS: [&str; 11] = [
     "lifetime_head",
     "record_decisions",
     "guarded_case",
+    "inferred_subject",
 ];
 
 fn invoke(arguments: &[&str], tier: &str, form: &str) -> (bool, String) {
