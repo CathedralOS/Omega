@@ -33,8 +33,8 @@ pub(crate) mod member_namespaces;
 pub(crate) mod public_interfaces;
 mod repeated_locals;
 
-mod private_nested_calls;
 mod propositions;
+mod qualified_calls;
 pub(crate) mod recursive_tail_calls;
 pub(crate) mod requirement_namespaces;
 mod scopes;
@@ -585,7 +585,7 @@ pub(crate) fn assign_body_symbols(
         &lowerer.pending_outcome_specific_contracts,
     )
     .map_err(|diagnostic| vec![diagnostic])?;
-    private_nested_calls::reject_private_nested_calls(&lowerer.symbol_resolved_trees)?;
+    qualified_calls::validate(&lowerer.symbol_resolved_trees)?;
     lowerer.symbol_resolved_trees.generic_binding_overlaps =
         repeated_locals::check_bindings(&lowerer.symbol_resolved_trees)?;
     Ok(())

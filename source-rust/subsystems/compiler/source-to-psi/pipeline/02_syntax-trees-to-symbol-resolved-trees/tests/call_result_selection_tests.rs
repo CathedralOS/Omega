@@ -401,3 +401,56 @@ fn a_selected_root_binding_cannot_run_in_a_block_value() {
     let span = error.source_span.unwrap().span;
     assert_eq!(&source[span.start..span.end], "Build");
 }
+
+#[test]
+fn a_static_call_selects_its_owner_before_looking_for_a_member() {
+    for member in ["play", "missing"] {
+        for body in [
+            format!("let value: u32 = Choice::{member}(); value"),
+            format!("Choice::{member}(); 3u32"),
+            format!("transition {{ _ -> Choice::{member}() }}"),
+        ] {
+            let text = format!(
+                "trait Choice {{ machine unrelated() -> u32; }}
+                trait Player {{ machine play() -> u32; }}
+                machine preview<const Choice: Player>() -> u32 {{ {body} }}"
+            );
+            let errors = resolve(super::source_request(&text)).expect_err("ambiguous owner");
+            let error = errors
+                .iter()
+                .find(|e| e.message.contains("ambiguous static call owner `Choice`"))
+                .unwrap_or_else(|| panic!("{errors:?}"));
+            let at = error.source_span.expect("the written qualifier").span;
+            assert_eq!(&text[at.start..at.end], "Choice");
+        }
+    }
+    let named = "trait Choice { machine unrelated() -> u32; }
+        trait Player { machine play() -> u32; }
+        Choice satisfies Player { machine play() -> u32 { 7u32 } }
+        machine preview() -> u32 { Choice::play() }";
+    let errors = resolve(super::source_request(named)).expect_err("ambiguous declaration");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("ambiguous static call owner `Choice`")),
+        "{errors:?}"
+    );
+
+    let text = "domain u32::Small requires self < 20u32;
+        trait Player { machine play() -> u32; }
+        machine preview<const u32: Player>(v: u32 in u32::Small) -> u32 { let selected: u32 = u32::play(); selected }";
+    let (resolved, _) = compare(text);
+    let selected = body_expressions(&resolved)
+        .iter_expressions()
+        .find_map(|(_, node)| {
+            let ExpressionNode::Call(call) = node else {
+                return None;
+            };
+            (call.target.as_str() == "play").then_some(call.target_symbol)
+        })
+        .expect("the operation supplied by the record");
+    assert_eq!(
+        resolved.symbols.name(resolved.symbols.get(selected).parent),
+        "Player"
+    );
+}
