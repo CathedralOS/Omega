@@ -939,6 +939,114 @@ fn a_synthesized_law_through_an_implementation_parameter_owes_its_comparison() {
     ));
 }
 
+#[test]
+fn comparing_sum_fields_preserves_their_selected_cases() {
+    let compare = |case| {
+        format!(
+            "data Side {{ case Heads; case Tails; }}
+data Coin {{ side: Side; }}
+machine compare(a: Coin, b: Coin)
+requires a.side == b.side, a.side in Side::Heads
+ensures b.side in Side::{case} {{}}"
+        )
+    };
+    accepted(&compare("Heads"));
+    assert!(!unproved(&compare("Tails")).is_empty());
+}
+
+#[test]
+fn a_synthesized_record_comparison_preserves_its_sum_fields_case() {
+    let program = |result| {
+        format!(
+            "data Side {{ case Heads; case Tails; }}
+data Coin {{ side: Side; }}
+CoinEq satisfies Equatable<Coin> {{ }}
+machine same_side(a: Coin, b: Coin)
+requires a == b, a.side in Side::Heads
+ensures b.side in Side::{result} {{}}"
+        )
+    };
+    accepted(&program("Heads"));
+    assert!(!unproved(&program("Tails")).is_empty());
+}
+
+#[test]
+fn the_selected_field_law_proves_the_enclosing_structural_law() {
+    for kind in ["EqualImpliesIdentity", "IdentityImpliesEqual"] {
+        let inner =
+            field_law("value: i32;", "left.value == right.value", kind).replace("Coin", "Inner");
+        let outer = synthesized("inner: Inner;", kind, "")
+            .replace("use {omega}/language/core/foundation.omg as proof;", "");
+        accepted(&format!("{inner}\n{outer}"));
+    }
+    let inner = field_law(
+        "value: i32; ignored: i32;",
+        "left.value == right.value",
+        "IdentityImpliesEqual",
+    )
+    .replace("Coin", "Inner");
+    let outer = synthesized("inner: Inner;", "EqualImpliesIdentity", "")
+        .replace("use {omega}/language/core/foundation.omg as proof;", "");
+    assert!(!unproved(&format!("{inner}\n{outer}")).is_empty());
+}
+
+#[test]
+fn a_component_theorem_tracks_the_compared_field_after_a_write() {
+    let inner = field_law(
+        "value: i32;",
+        "left.value == right.value",
+        "EqualImpliesIdentity",
+    )
+    .replace("Coin", "Inner")
+    .replace("data Inner {", "data Inner [copy] {");
+    let check = |written| {
+        format!(
+            "{inner}
+data Pair {{ compared: Inner; other: Inner; }}
+machine need(a: Inner, b: Inner) requires |proof|::Identity::<Inner>(a, b) {{}}
+machine use_it(mutable a: Pair, b: Pair)
+requires InnerByValue::equals(@a.compared, @b.compared) {{
+    InnerByValue::identity_of_equal(a.compared, b.compared);
+    a.{written}.value = 9i32;
+    need(a.compared, b.compared);
+}}"
+        )
+    };
+    accepted(&check("other"));
+    call_requirement_unproved(&check("compared"));
+}
+
+fn template(body: &str) -> String {
+    format!("use {{omega}}/language/core/foundation.omg as proof;\nmachine entry() {{}}\n{body}")
+}
+
+#[test]
+fn an_uninstantiated_template_distinguishes_evidence_for_the_same_type() {
+    let comparison = |target| {
+        format!(
+            "machine forward<T [copy], E satisfies EqualImpliesIdentity<T>, F satisfies EqualImpliesIdentity<T>>(a: T, b: T) requires E::equals(@a, @b) ensures {target}::equals(@a, @b) {{}}"
+        )
+    };
+    accepted(&template(&comparison("E")));
+    assert!(!unproved(&template(&comparison("F"))).is_empty());
+}
+
+#[test]
+fn an_uninstantiated_template_owes_its_own_equality_law() {
+    accepted(&template(THROUGH_E));
+    let copy = THROUGH_E.replace("same<T,", "same<T [copy],");
+    accepted(&template(&copy));
+    let missing = copy.replace("    E::identity_of_equal(a, b);", "");
+    assert!(!unproved(&template(&missing)).is_empty());
+    let other = THROUGH_E
+        .replace(
+            "E satisfies EqualImpliesIdentity<T>>",
+            "E satisfies EqualImpliesIdentity<T>, F satisfies EqualImpliesIdentity<T>>",
+        )
+        .replace("    E::identity_of_equal", "    F::identity_of_equal");
+    call_requirement_unproved(&template(&other));
+}
+
 /// A field compared by a user comparison without evidence of its own
 /// justifies no law: its comparison of one field says nothing of the other.
 #[test]

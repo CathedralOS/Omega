@@ -84,6 +84,16 @@ pub trait ClauseBindings {
     fn whole_input(&mut self, _root: PlaceId) -> Result<PlaceId, Self::Error> {
         Err(Self::Error::from("no whole-value input correspondence"))
     }
+    /// The caller's input and exact field path that supplied an identity operand.
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+        Ok(semantic_vocabulary::StructuralCaseSubject::new(
+            self.whole_input(subject.root())?,
+            subject.path().to_vec(),
+        ))
+    }
     /// The term a value of the clause's owner stands for.
     fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Self::Error>;
     /// Goal-only alternatives for an owner-local logical name. A join may
@@ -521,10 +531,7 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
                     // The input that supplied the whole value supplied each
                     // of its fields, at the same path.
                     semantic_vocabulary::ClauseOperand::Input(subject) => {
-                        *subject = semantic_vocabulary::StructuralCaseSubject::new(
-                            bindings.whole_input(subject.root())?,
-                            subject.path().to_vec(),
-                        );
+                        *subject = bindings.identity_input(subject)?;
                     }
                     semantic_vocabulary::ClauseOperand::Scalar(term) => {
                         *term = bound_term(term, bindings, computation_names)?
