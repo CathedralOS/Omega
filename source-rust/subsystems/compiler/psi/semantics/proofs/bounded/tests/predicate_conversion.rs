@@ -143,6 +143,20 @@ fn same_integer_comparison_and_identity_replay_in_both_directions() {
             replay(&same, &numeric, from_ref(&numeric))
                 .expect("numeric equality proves comparison");
             replay(&numeric, &same, from_ref(&same)).expect("comparison proves numeric equality");
+            let one = ScalarTerm::integer(
+                integer,
+                match integer.sign() {
+                    IntegerSign::Unsigned => semantic_vocabulary::IntegerValue::Unsigned(1),
+                    IntegerSign::Signed => semantic_vocabulary::IntegerValue::Signed(1),
+                },
+            )
+            .unwrap();
+            let with_literal = comparison(one.clone(), true);
+            let numeric_literal = Proposition::Equal(x.clone(), one);
+            replay(&numeric_literal, &with_literal, from_ref(&with_literal))
+                .expect("comparison preserves the exact literal value");
+            replay(&with_literal, &numeric_literal, from_ref(&numeric_literal))
+                .expect("canonical numeric equality proves the original comparison");
             let mixed = comparison(ScalarTerm::value(other_id, other_carrier), true);
             assert!(replay(&identity, &mixed, from_ref(&mixed)).is_err());
             assert!(replay(&mixed, &identity, from_ref(&identity)).is_err());
