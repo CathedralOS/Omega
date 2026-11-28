@@ -496,6 +496,35 @@ fn project_callable_values<'m>(
                 _ => {}
             }
         }
+        body.retain_unexposed_call_inputs(flow, &module.execution.callables, |(id, index)| {
+            let block = machine.block(&id)?;
+            if let Some(operation) = block.operations.get(index as usize) {
+                Some(
+                    operation
+                        .kind
+                        .storage_uses()
+                        .into_iter()
+                        .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
+                        .collect(),
+                )
+            } else if index as usize == block.operations.len() {
+                let mut roots: Vec<_> = block
+                    .terminator
+                    .storage_uses()
+                    .into_iter()
+                    .map(|use_| use_.root)
+                    .collect();
+                roots.extend(
+                    block
+                        .terminator
+                        .cleanup_rosters()
+                        .flat_map(|(_, actions)| actions.iter().map(|action| action.place())),
+                );
+                Some(roots)
+            } else {
+                None
+            }
+        });
         let Err(position) = bodies.binary_search_by_key(&machine.id, |(id, _)| *id) else {
             return Err("callable provenance has duplicate Terminal machine identities".into());
         };

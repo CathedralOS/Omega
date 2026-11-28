@@ -155,6 +155,49 @@ fn readers() -> TerminalModule {
 }
 
 #[test]
+fn a_closed_callback_preserves_an_unpassed_exclusive_input() {
+    let mut module = readers();
+    let machine = &mut module.machines[0];
+    for parameter in &machine.contract.structural_parameters {
+        machine.structural_places.push(StructuralPlaceDeclaration {
+            id: parameter.place,
+            kind: StructuralPlaceKind::Parameter {
+                position: parameter.position,
+            },
+        });
+    }
+    let after_call = (machine.entry, 2);
+    let caller = machine.id;
+    let field_path = vec![DescriptorPathSegment::Field(field(2))];
+    let program = terminal_callable_values(&module).unwrap();
+    let right = resolve_callable_value(
+        &program,
+        CallableValueQuery::Storage {
+            machine: caller,
+            position: after_call,
+            location: DescriptorLocation {
+                root: place(2),
+                path: field_path.clone(),
+            },
+            contract: callable(1),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        right.inputs,
+        vec![CallableFormalInput {
+            machine: caller,
+            parameter: CallableParameter::Structural {
+                position: 1,
+                path: field_path
+            },
+            contract: callable(1)
+        }]
+    );
+    assert!(right.unresolved_ceilings.is_empty());
+}
+
+#[test]
 fn package_value_queries_keep_the_origin_of_each_callback() {
     let mut program = readers();
     add_two_constructions(&mut program);

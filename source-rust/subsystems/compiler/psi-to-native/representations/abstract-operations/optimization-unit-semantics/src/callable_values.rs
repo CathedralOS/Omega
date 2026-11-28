@@ -6,8 +6,9 @@ use abstract_operations::{AbstractCallTarget, AbstractOperation as O};
 use optimization_unit::{PsiOptimizationFunction, PsiOptimizationUnit};
 use terminal_semantics::callable_values::{
     CallableDefinition, CallableInvocationSite, CallableInvocationTarget, CallableValueBody,
-    CallableValueProgram, CallableValueResult, opened_stored_callable_definition,
-    project_callable_invocation, project_owned_cleanup_invocation, stored_callable_definition,
+    CallableValueProgram, CallableValueResult, PackageReferenceInitializer,
+    opened_stored_callable_definition, project_callable_invocation,
+    project_owned_cleanup_invocation, stored_callable_definition,
 };
 
 pub fn optimized_callable_values(
@@ -41,7 +42,9 @@ fn project<'a>(
     let mut bodies: Vec<(semantic_vocabulary::MachineId, CallableValueBody)> =
         Vec::with_capacity(functions.len());
     let mut cleanups = Vec::new();
+    let mut package_initializers = Vec::new();
     for function in functions {
+        let mut reference_fields = Vec::new();
         let flow = graph
             .iter()
             .find(|row| row.id == function.machine)
@@ -87,9 +90,35 @@ fn project<'a>(
                     O::EstablishRecord {
                         result,
                         instantiated,
+                        fields,
                         ..
                     } => {
                         for (field, actual) in instantiated.fields() {
+                            if let Some(reference) = actual.as_structural()
+                                && terminal_psi::find_structural_type(structural_types, reference)
+                                    .is_some_and(|ty| {
+                                        matches!(
+                                            ty.shape,
+                                            terminal_psi::StructuralTypeShape::Reference {
+                                                access:
+                                                    terminal_psi::StructuralAccess::MutableBorrow,
+                                                ..
+                                            }
+                                        )
+                                    })
+                                && let Some(input) = fields
+                                    .iter()
+                                    .find(|init| init.field == *field)
+                                    .and_then(|init| init.value.as_structural())
+                            {
+                                reference_fields.push(PackageReferenceInitializer {
+                                    at: position,
+                                    record: result.structural_type,
+                                    field: *field,
+                                    reference,
+                                    input,
+                                });
+                            }
                             body.package_sites.record_field(
                                 structural_types,
                                 position,
@@ -220,10 +249,27 @@ fn project<'a>(
                 }
             }
         }
+        body.retain_unexposed_call_inputs(flow, catalog, |(id, index)| {
+            let node = function.block(id)?.nodes.get(index as usize)?;
+            let mut operands =
+                crate::unit_validation::function_structure::operation_place_inputs(&node.operation);
+            for edge in &node.successors {
+                operands.extend(
+                    edge.structural_bindings
+                        .iter()
+                        .map(|binding| binding.argument.place),
+                );
+                operands.extend(edge.cleanup_actions.iter().map(|action| action.place()));
+            }
+            Some(operands)
+        });
         let Err(position) = bodies.binary_search_by_key(&function.machine, |(id, _)| *id) else {
             return Err("callable provenance has duplicate Abstract machine identities");
         };
         bodies.insert(position, (function.machine, body));
+        if !reference_fields.is_empty() {
+            package_initializers.push((function.machine, reference_fields));
+        }
     }
     for (caller, position, edge, successor, ordinal, cleanup) in cleanups {
         let flow = graph
@@ -256,12 +302,15 @@ fn project<'a>(
             }
         }
     }
-    Ok(CallableValueProgram {
+    let mut program = CallableValueProgram {
         catalog,
         structural_types,
         graph,
         bodies,
-    })
+    };
+    package_initializers.sort_unstable_by_key(|row| row.0);
+    program.refine_local_package_arguments(&package_initializers);
+    Ok(program)
 }
 
 fn invocation(
