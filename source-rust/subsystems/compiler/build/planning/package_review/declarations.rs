@@ -575,11 +575,10 @@ impl<'a> PolicySource<'a> {
         if matches!(binary.operator, BinaryOperator::And | BinaryOperator::Or) {
             return Ok(());
         }
-        let spelling =
-            source_compiler::representations::source_state::operator::binary_operator_spelling(
-                binary.operator,
-            )
-            .ok_or_else(|| unavailable("an unserved contract operator family"))?;
+        use source_compiler::representations::source_state::closed_numeric::has_anonymous_numeric_results;
+        use source_compiler::representations::source_state::operator::{
+            binary_operator_spelling, core_integer_result, has_builtin_spelled_expression_meaning,
+        };
         let operands = if reviewed_operands.into_iter().any(mathematical_integer) {
             // Both operands of a checked mathematical operation live in Int.
             // An anonymous literal takes that meaning from its other operand.
@@ -594,13 +593,34 @@ impl<'a> PolicySource<'a> {
                 self.operand_type(binary.right, scope, depth + 1)?,
             ]
         };
-        if source_compiler::representations::source_state::operator::has_builtin_spelled_expression_meaning(
-            typed,
-            scope.owner,
-            expression,
-            spelling,
-            &operands,
+        let builtin = if let Some(spelling) = binary_operator_spelling(binary.operator) {
+            has_builtin_spelled_expression_meaning(
+                typed,
+                scope.owner,
+                expression,
+                spelling,
+                &operands,
+            )
+        } else if matches!(
+            binary.operator,
+            BinaryOperator::BitwiseAnd | BinaryOperator::BitwiseOr | BinaryOperator::BitwiseXor
         ) {
+            // Bitwise operations have fixed integer signatures.
+            // A literal takes its carrier from the other operand, or both
+            // operands must form a checked anonymous numeric expression.
+            core_integer_result(
+                typed,
+                binary.operator,
+                binary.policy,
+                operands[0],
+                operands[1],
+            )
+            .is_some()
+                || has_anonymous_numeric_results(typed, expression)
+        } else {
+            return Err(unavailable("an unserved contract operator family"));
+        };
+        if builtin {
             Ok(())
         } else {
             Err(unavailable(

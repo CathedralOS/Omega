@@ -1674,6 +1674,66 @@ fn public_backing_invariant_keeps_mathematical_addition_and_both_fields() {
 }
 
 #[test]
+fn public_domain_review_keeps_bitwise_operators() {
+    use review_evidence::record::{
+        PackageReviewContractBinaryOperator::{BitwiseAnd, BitwiseOr, BitwiseXor, LessOrEqual},
+        PackageReviewContractExpression as Expression, PackageReviewContractFact,
+        PackageReviewContractOperatorMeaning::Builtin,
+    };
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-bitwise-domain",
+        false,
+    )
+    .unwrap();
+    let build = directory.path().join("build.omg");
+    std::fs::write(
+        &build,
+        r#"machine build(builder: @mutable BuildPlan) {
+        builder.product = BuildProduct::Package { name: "bits" };
+    }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("main.omg"),
+        "public domain u32::Bits requires (self & 1) <= 1; (self | 1) <= 1; (self ^ 1) <= 1;",
+    )
+    .unwrap();
+    let policy = reviewed_policy(&build, TargetProfile::LinuxX64).policy;
+    let [bits] = policy.public_api.domains.as_slice() else {
+        panic!("expected Bits");
+    };
+    let mut operators = Vec::new();
+    for fact in &bits.predicate_facts {
+        let PackageReviewContractFact::Expression(Expression::Binary {
+            meaning: Builtin,
+            operator: LessOrEqual,
+            left,
+            right,
+        }) = fact
+        else {
+            panic!("expected an upper bound");
+        };
+        assert_eq!(**right, Expression::Integer("1".into()));
+        let Expression::Binary {
+            meaning: Builtin,
+            operator,
+            left,
+            right,
+        } = left.as_ref()
+        else {
+            panic!("expected a fixed integer operation");
+        };
+        assert_eq!(**left, Expression::DomainSubject);
+        assert_eq!(**right, Expression::Integer("1".into()));
+        operators.push(*operator);
+    }
+    operators.sort();
+    let mut expected = [BitwiseAnd, BitwiseOr, BitwiseXor];
+    expected.sort();
+    assert_eq!(operators, expected);
+}
+
+#[test]
 fn public_domain_review_keeps_the_element_and_placement_binders_in_order() {
     let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
         "review-domain-placement",
