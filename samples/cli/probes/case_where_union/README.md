@@ -1,6 +1,6 @@
 # Case Where Union
 
-Depend-free compile-scope probe: per-case `where` clauses on generic enum
+Per-case `where` clauses on generic enum
 data — the first sample declaring `case ... where` bounds.
 
 - `Value<T>` gates each case on the type parameter: `Integer` admits only
@@ -15,11 +15,9 @@ data — the first sample declaring `case ... where` bounds.
 
 The machine stores Integer(7) and Boolean(true) at their own
 instantiations, destructures each, and accepts on 7 && true.
-Compile-checked only (no system dependency):
+
+The program exits 0 when its checks pass and traps on a wrong result.
 
 ```sh
-mbx run -p omega -- --check samples/cli/probes/case_where_union/main.omg
-mbx run -p omega -- packages update --project samples/cli/probes/case_where_union
+mbx xtask sample-gate --filter samples/cli/probes/case_where_union
 ```
-
-Both green on Linux x86-64; `omega.lock` publishes locally, ignored.

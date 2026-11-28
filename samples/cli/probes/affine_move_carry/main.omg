@@ -1,3 +1,4 @@
+// Expected exit: 0
 // affine_move_carry: affine values — the first sample where plain data
 // (no [copy] marker) moves through calls and cycles exactly once.
 //
@@ -10,8 +11,6 @@
 //   * `direct` reads a moved-into-call result (70) and `diverted` reads
 //     the untouched arm's fresh construction (71).
 //
-// Compile-checked only: no standard-library dependency, no ProcessExit
-// provider.
 data Ticket { value: i32; }
 
 machine route(ticket: Ticket, selected: bool) -> i32 {
@@ -36,14 +35,15 @@ machine loop_until(ticket: Ticket, n: u8) -> i32 {
     machine finish(ticket: Ticket) -> i32 { ticket.value }
 }
 
-machine affine_move_carry() {
+machine affine_move_carry() crashes Trap {
     let direct: i32 = route(Ticket { value: 70 }, true);
     let diverted: i32 = route(Ticket { value: 12 }, false);
     let carried: i32 = loop_until(Ticket { value: 70 }, 0);
     transition direct == 70 && diverted == 71 && carried == 70 {
-        true -> done(70),
-        _ -> done(71)
+        true -> passed(),
+        _ -> failed()
     }
 
-    machine done(code: i32) {}
+    machine passed() {}
+    machine failed() { crash Trap; }
 }
