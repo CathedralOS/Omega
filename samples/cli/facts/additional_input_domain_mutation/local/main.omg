@@ -1,8 +1,8 @@
 // Expected exit: 0
-// An additional Before input qualification permits writing 73 without promising Before on return.
+// The caller proves Before at entry. Writing 73 consumes that fact.
 data Cell { value: u32; }
 domain Cell::Before requires self.value == 0;
-machine overwrite(cell: @write Cell in Before) {
+machine overwrite(cell: @write Cell) requires cell in Before {
     cell.value = 73;
 }
 machine observed_exit() -> u32 {

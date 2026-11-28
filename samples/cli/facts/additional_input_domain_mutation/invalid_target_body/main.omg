@@ -1,8 +1,8 @@
-// Expected exit: 0
-// An additional Before input qualification permits writing 73 without promising Before on return.
+// Expected rejection: overwrite cannot restore its promised Before domain.
+// The caller proves Before at entry. Writing 73 consumes that fact.
 data Cell { value: u32; }
 domain Cell::Before requires self.value == 0;
-machine overwrite(cell: @write Cell in Before)
+machine overwrite(cell: @write Cell) requires cell in Before
 ensures cell in Before {
     cell.value = 73;
 }
@@ -27,26 +27,26 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 }
 
 boundary trait SelectedProbe {
-    machine exercise(cell: @mutable Cell in Before) -> u32
+    machine exercise(cell: @mutable Cell) -> u32 requires cell in Before
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
 }
 
 X86Probe satisfies SelectedProbe {
-    machine exercise(cell: @mutable Cell in Before) -> u32
+    machine exercise(cell: @mutable Cell) -> u32 requires cell in Before
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
     {
         SelectedBodyCheck::require_tag(17u64);
-        overwrite(@write cell);
+        overwrite(@write $cell);
         transition cell.value == 73 { true -> 0, _ -> 1 }
     }
 }
 
 ArmProbe satisfies SelectedProbe {
-    machine exercise(cell: @mutable Cell in Before) -> u32
+    machine exercise(cell: @mutable Cell) -> u32 requires cell in Before
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
     {
         SelectedBodyCheck::require_tag(29u64);
-        overwrite(@write cell);
+        overwrite(@write $cell);
         transition cell.value == 73 { true -> 0, _ -> 1 }
     }
 }

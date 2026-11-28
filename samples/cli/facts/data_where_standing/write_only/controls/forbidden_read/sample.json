@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "reads field `peer` from write-only parameter `counter`"
+    "cannot read stored contents through write-only access"
   ]
 }

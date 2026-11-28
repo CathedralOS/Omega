@@ -124,18 +124,6 @@ impl Program<'_> {
             &place,
             language_core::ReferenceAccess::Shared,
         )?;
-        let root = super::storage_path::root_slot(machine, &place, &self.captures)?;
-        if let Some(root) = root
-            && slots.get(root).is_some_and(|slot| {
-                slot.borrowed == Some(language_core::ReferenceAccess::WriteOnly)
-            })
-        {
-            return Err(reject(
-                machine,
-                place.source,
-                "an atomic event requires shared atomic access, not a write-only borrow",
-            ));
-        }
         let value_type = place.result.expect("atomic place has a type");
         if read {
             self.authorized(machine, value_type, Access::Read)?;
