@@ -1961,10 +1961,14 @@ impl<'a> Prover<'a> {
             || !self.case_split
             || !matches!(
                 goal,
+                // A split may establish an integer relation even when direct
+                // arithmetic cannot decide it over the two open operands.
                 Proposition::LessOrEqual(..)
                     | Proposition::LessThan(..)
                     | Proposition::Equal(..)
                     | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathEqual(..)
                     // `n == 1 or n == 2` proves `n == 1 or n == 2 or
                     // n == 3`, although no one alternative holds alone.
                     | Proposition::Disjunction(_)
