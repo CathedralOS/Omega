@@ -293,15 +293,27 @@ fn written_span(rows: &[TableMatchField], otherwise: SourceSpan) -> SourceSpan {
     )
 }
 
-/// The subject as its author wrote it. A dispatch reads its subject through
-/// a local the compiler made, and that local keeps the authored expression.
+/// Use the authored spelling when available. An inferred temporary that
+/// holds a computed subject has no source name to show the reader.
 fn shown(expressions: &ExpressionTable, subject: ExpressionHandle) -> String {
     let authored = expressions.materialization_source(subject);
-    expressions.display_name(if authored.is_valid() {
+    let subject = if authored.is_valid() {
         authored
     } else {
         subject
-    })
+    };
+    if let resolved::expression::ExpressionNode::Name(path) = expressions.expression(subject)
+        && expressions
+            .name_path_members(path.members)
+            .iter()
+            .all(|name| {
+                let at = name.source_span().span;
+                at.start == at.end
+            })
+    {
+        return "the subject expression".to_owned();
+    }
+    format!("`{}`", expressions.display_name(subject))
 }
 
 fn counted(count: usize, noun: &str) -> String {
@@ -331,17 +343,17 @@ fn no_positional_decomposition(
     let subject = shown(expressions, subject);
     Diagnostic::error(match reason {
         NoRecord::Sum(sum) => format!(
-            "a positional pattern decomposes a record into its fields, and `{subject}` is the \
+            "a positional pattern decomposes a record into its fields, and {subject} is the \
              sum `{}`: match its cases instead",
             sum.name.as_str()
         ),
         NoRecord::NotData => format!(
-            "a positional pattern decomposes a record into its fields, and `{subject}` is not a \
+            "a positional pattern decomposes a record into its fields, and {subject} is not a \
              record"
         ),
         NoRecord::UnknownType => format!(
             "a positional pattern selects fields by their place in the subject's record, and \
-             the record of `{subject}` is not declared here: give `{subject}` a declared record \
+             the record of {subject} is not declared here: give {subject} a declared record \
              type"
         ),
     })
@@ -357,16 +369,16 @@ fn no_rest(
     let subject = shown(expressions, subject);
     Diagnostic::error(match reason {
         NoRecord::Sum(sum) => format!(
-            "`..` waives the remaining fields of a record, and `{subject}` is the sum `{}`: \
+            "`..` waives the remaining fields of a record, and {subject} is the sum `{}`: \
              match its cases instead",
             sum.name.as_str()
         ),
         NoRecord::NotData => {
-            format!("`..` waives the remaining fields of a record, and `{subject}` is not a record")
+            format!("`..` waives the remaining fields of a record, and {subject} is not a record")
         }
         NoRecord::UnknownType => format!(
-            "`..` waives the fields this pattern does not name, and the record of `{subject}` \
-             is not declared here: give `{subject}` a declared record type"
+            "`..` waives the fields this pattern does not name, and the record of {subject} \
+             is not declared here: give {subject} a declared record type"
         ),
     })
     .with_source_span(at)
@@ -435,16 +447,16 @@ pub(crate) fn check_head<'program>(
     match subject_record(program, expressions, subject) {
         Ok(actual) if actual.definition.symbol == named.definition.symbol => Ok(named),
         Ok(actual) => refused(format!(
-            "this pattern names `{name}`, but `{shown}` is a `{}`",
+            "this pattern names `{name}`, but {shown} is a `{}`",
             actual.definition.name.as_str()
         )),
         Err(NoRecord::Sum(sum)) => refused(format!(
-            "this pattern names the record `{name}`, but `{shown}` is the sum `{}`: match its \
+            "this pattern names the record `{name}`, but {shown} is the sum `{}`: match its \
              cases instead",
             sum.name.as_str()
         )),
         Err(NoRecord::NotData) => refused(format!(
-            "this pattern names the record `{name}`, but `{shown}` is not a record"
+            "this pattern names the record `{name}`, but {shown} is not a record"
         )),
         Err(NoRecord::UnknownType) => Ok(named),
     }
