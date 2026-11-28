@@ -1487,7 +1487,6 @@ impl Program<'_> {
         scope: &ClauseScope<'_>,
         expression: ExpressionHandle,
         call: &TableCallExpression,
-        preserve_type: bool,
     ) -> Checked<Proposition> {
         let (subject_type, [left, right], origin) =
             self.identity_inputs(id, scope, expression, call)?;
@@ -1539,20 +1538,8 @@ impl Program<'_> {
             .map_err(|refusal| refusal.with_source_span(origin.span()))?;
             return Ok(Proposition::DeclarationIdentity(classes));
         }
-        // Keep the arithmetic prover's integer relation when both operands
-        // already have scalar denotations. An abstract operation stays applied.
-        if !preserve_type
-            && matches!(carrier.scalar(), Some(ScalarType::Integer(_)))
-            && let (
-                semantic_vocabulary::ClauseOperand::Scalar(a),
-                semantic_vocabulary::ClauseOperand::Scalar(b),
-            ) = (
-                &values[left as usize].operand,
-                &values[right as usize].operand,
-            )
-        {
-            return canonical::equal(a.clone(), b.clone(), id);
-        }
+        // The receiver needs the original carrier and operands when it checks
+        // the proof that connects this identity to a builtin comparison.
         Ok(Proposition::DeclarationIdentity(
             semantic_vocabulary::ClauseIdentity {
                 values,
