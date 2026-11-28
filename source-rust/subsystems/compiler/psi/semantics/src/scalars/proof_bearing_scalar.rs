@@ -360,13 +360,15 @@ fn require_integer_type(
     }
 }
 
+/// Return the exact term and the checked operand carrier used in its failure rule.
+/// Arithmetic observes the right operand, shifts the count and conversions the source.
 fn build_denotation(
     tag: OperationSemanticTag,
     schema: ProofBearingScalarLeafSchema,
     inputs: ProofBearingInputs,
     result_type: IntegerType,
     value_types: &dyn ValueTypes,
-) -> Result<ScalarTerm, OperationSemanticError> {
+) -> Result<(ScalarTerm, IntegerType), OperationSemanticError> {
     let invalid = || OperationSemanticError::DenotationShapeMismatch(tag);
     let built = match (schema.operands, schema.denotation, inputs) {
         (
@@ -376,8 +378,9 @@ fn build_denotation(
         ) => {
             let operand = value_term(operand, value_types)?;
             let source_type = integer_type(&operand).ok_or_else(invalid)?;
-            ScalarTerm::integer_exact_cast(source_type, result_type, operand)
-                .map_err(OperationSemanticError::InvalidProposition)?
+            let term = ScalarTerm::integer_exact_cast(source_type, result_type, operand)
+                .map_err(OperationSemanticError::InvalidProposition)?;
+            (term, source_type)
         }
         (
             ScalarLeafOperandShape::IntegerShift,
@@ -395,7 +398,7 @@ fn build_denotation(
                 return Err(OperationSemanticError::OperandShapeMismatch(tag));
             }
             let count_type = integer_type(&count).ok_or_else(invalid)?;
-            match schema.denotation {
+            let term = match schema.denotation {
                 ScalarLeafDenotation::ExactIntegerShiftLeft => {
                     ScalarTerm::exact_integer_shift_left(result_type, count_type, value, count)
                 }
@@ -404,7 +407,8 @@ fn build_denotation(
                 }
                 _ => unreachable!("matched exact-shift denotation"),
             }
-            .map_err(OperationSemanticError::InvalidProposition)?
+            .map_err(OperationSemanticError::InvalidProposition)?;
+            (term, count_type)
         }
         (
             ScalarLeafOperandShape::BinaryInteger,
@@ -413,34 +417,28 @@ fn build_denotation(
         ) => {
             let left = value_term(left, value_types)?;
             let right = value_term(right, value_types)?;
-            let operands_match = if denotation == ScalarLeafDenotation::ExactIntegerAdd {
-                matches!((integer_type(&left), integer_type(&right)), (Some(left), Some(right))
-                    if result_type.admits_exact_add_operands(left, right))
-            } else if denotation == ScalarLeafDenotation::ExactIntegerSubtract {
-                matches!((integer_type(&left), integer_type(&right)), (Some(left), Some(right))
-                    if result_type.admits_exact_subtract_operands(left, right))
-            } else {
-                integer_type(&left) == Some(result_type)
-                    && integer_type(&right) == Some(result_type)
+            let operand_shape = || OperationSemanticError::OperandShapeMismatch(tag);
+            let left_type = integer_type(&left).ok_or_else(operand_shape)?;
+            let right_type = integer_type(&right).ok_or_else(operand_shape)?;
+            let operands_match = match denotation {
+                ScalarLeafDenotation::ExactIntegerAdd => {
+                    result_type.admits_exact_add_operands(left_type, right_type)
+                }
+                ScalarLeafDenotation::ExactIntegerSubtract => {
+                    result_type.admits_exact_subtract_operands(left_type, right_type)
+                }
+                _ => left_type == result_type && right_type == result_type,
             };
             if !operands_match {
                 return Err(OperationSemanticError::OperandShapeMismatch(tag));
             }
             let constructor = match denotation {
                 ScalarLeafDenotation::ExactIntegerAdd => ScalarTerm::exact_integer_add,
-                ScalarLeafDenotation::ExactIntegerSubtract => {
-                    ScalarTerm::exact_integer_subtract
-                }
-                ScalarLeafDenotation::ExactIntegerMultiply => {
-                    ScalarTerm::exact_integer_multiply
-                }
+                ScalarLeafDenotation::ExactIntegerSubtract => ScalarTerm::exact_integer_subtract,
+                ScalarLeafDenotation::ExactIntegerMultiply => ScalarTerm::exact_integer_multiply,
                 ScalarLeafDenotation::ExactIntegerDivide => ScalarTerm::exact_integer_divide,
-                ScalarLeafDenotation::ExactIntegerRemainder => {
-                    ScalarTerm::exact_integer_remainder
-                }
-                ScalarLeafDenotation::WrappingIntegerDivide => {
-                    ScalarTerm::wrapping_integer_divide
-                }
+                ScalarLeafDenotation::ExactIntegerRemainder => ScalarTerm::exact_integer_remainder,
+                ScalarLeafDenotation::WrappingIntegerDivide => ScalarTerm::wrapping_integer_divide,
                 ScalarLeafDenotation::WrappingIntegerRemainder => {
                     ScalarTerm::wrapping_integer_remainder
                 }
@@ -452,8 +450,9 @@ fn build_denotation(
                 }
                 _ => return Err(invalid()),
             };
-            constructor(result_type, left, right)
-                .map_err(OperationSemanticError::InvalidProposition)?
+            let term = constructor(result_type, left, right)
+                .map_err(OperationSemanticError::InvalidProposition)?;
+            (term, right_type)
         }
         _ => return Err(OperationSemanticError::OperandShapeMismatch(tag)),
     };
@@ -474,7 +473,7 @@ pub fn proof_bearing_scalar_leaf_semantics(
     let result_type = require_integer_type(row.tag, result.scalar_type)?;
     let (inputs, obligation) = proof_bearing_inputs(&operation.kind)
         .ok_or(OperationSemanticError::OperandShapeMismatch(row.tag))?;
-    let denotation = build_denotation(row.tag, row.schema, inputs, result_type, value_types)?;
+    let (denotation, _) = build_denotation(row.tag, row.schema, inputs, result_type, value_types)?;
     let canonical_goal = CanonicalScalarGoal::for_term(&denotation)?.ok_or(
         OperationSemanticError::ProofBearingScalarSchemaMismatch(row.tag),
     )?;
@@ -514,11 +513,19 @@ pub fn proof_bearing_scalar_leaf_semantics(
 /// primitive's, both built by the one Exact row for that primitive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrappingIntegerSemantics {
+    result_type: IntegerType,
+    operand_type: IntegerType,
     completes: CanonicalScalarGoal,
     result_equation: Proposition,
 }
 
 impl TrappingIntegerSemantics {
+    /// The result carrier and the right operand, shift count or conversion source
+    /// whose checked type specifies this primitive's failure rule.
+    pub const fn failure_carriers(&self) -> (IntegerType, IntegerType) {
+        (self.result_type, self.operand_type)
+    }
+
     /// The condition under which the operation does not trap.
     pub const fn completes(&self) -> &CanonicalScalarGoal {
         &self.completes
@@ -585,7 +592,8 @@ pub fn trapping_integer_semantics(
         .scalar_ref()
         .ok_or(OperationSemanticError::MissingScalarResult(tag))?;
     let result_type = require_integer_type(tag, result.scalar_type)?;
-    let denotation = build_denotation(exact, schema, inputs, result_type, value_types)?;
+    let (denotation, operand_type) =
+        build_denotation(exact, schema, inputs, result_type, value_types)?;
     let completes = CanonicalScalarGoal::for_term(&denotation)?.ok_or(
         OperationSemanticError::ProofBearingScalarSchemaMismatch(exact),
     )?;
@@ -595,6 +603,8 @@ pub fn trapping_integer_semantics(
         ));
     }
     Ok(Some(TrappingIntegerSemantics {
+        result_type,
+        operand_type,
         completes,
         result_equation: Proposition::Equal(
             ScalarTerm::value(result.id, result.scalar_type),
