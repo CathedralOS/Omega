@@ -1,11 +1,11 @@
 // Tail calls to machines: a transition arm's destination can be a
-// MACHINE name (`-> Main::with_argument(main, 7)`) — a cross-machine
+// MACHINE name (`-> with_argument(main, 7)`) — a cross-machine
 // tail call that replaces the current frame instead of pushing a
 // call. Ordinary calls inside the destination still compose.
 //
-//   * `transition { _ -> Main::with_argument(main, 7) }` —
+//   * `transition { _ -> with_argument(main, 7) }` —
 //     unconditional machine tail call.
-//   * `true -> Main::finish(main)` — guarded arm tail call.
+//   * `true -> finish(main)` — guarded arm tail call.
 //   * `hits` records the reached arm.
 //
 // Compile-checked only: no standard-library dependency, no ProcessExit
@@ -17,36 +17,36 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
-    main.marks = 0;
+machine exercise(main: @mutable Main) {
+    main.marks = 0u32 as +Wrapping;
     main.stored = 5;
-    transition { _ -> Main::with_argument(main, 7) }
+    transition { _ -> with_argument(main, 7) }
 }
 
-machine Main::with_argument(main: @mutable Main, value: i32)
+machine with_argument(main: @mutable Main, value: i32)
 requires 0 <= value && value <= 100
 {
     transition value == 7 && main.stored == 5 {
         true -> again(main),
-        _ -> Main::finish(main)
+        _ -> finish(main)
     }
     machine again(main: @mutable Main) {
         main.marks = main.marks + 1;
-        transition { _ -> Main::finish(main) }
+        transition { _ -> finish(main) }
     }
 }
 
-machine Main::finish(main: @mutable Main) {
+machine finish(main: @mutable Main) {
     transition main.marks == 1 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

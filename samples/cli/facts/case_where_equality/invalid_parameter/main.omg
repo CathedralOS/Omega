@@ -8,7 +8,7 @@ data Interval [copy]
 }
 data Main { interval: Interval; left_guard: u64; width: u64; right_guard: u64; flag: bool; }
 
-machine Main::main(main: @mutable Main, interval: Interval) {
+machine exercise(main: @mutable Main, interval: Interval) {
     transition interval {
         Interval::Point { lo, hi } -> take(lo, hi, main),
         Interval::Empty -> done()
@@ -23,7 +23,7 @@ machine entry(main: @mutable Main) crashes Trap {
     main.width = 99;
     main.interval = Interval::Point { lo: 17, hi: 17 };
     let interval: Interval = main.interval;
-    Main::main(main, interval);
+    exercise(main, interval);
     transition main.width == 0 {
         true -> pass(),
         _ -> fail()
