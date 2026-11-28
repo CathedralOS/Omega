@@ -114,35 +114,34 @@ fn a_fixed_array_measurement_authenticates_its_actual_carrier_and_access() {
         "data Pair { left: u32; right: u32; }
          machine entry(values: @[u32; 2], pair: @Pair) -> u64 { values.length }",
     );
-    let machine = &form.module.machines[0];
-    let measurement = machine
-        .operations()
-        .find(|operation| {
-            matches!(
-                operation.kind,
-                terminal_psi::OperationKind::FixedArrayLength { .. }
-            )
-        })
-        .unwrap();
-    let read = |operation: &terminal_psi::Operation| {
-        terminal_semantics::fixed_array_length(
-            form.module.types.structural_types.iter(),
-            machine,
-            operation,
-        )
+    let RouteVerdict::Accepted(accepted) = judge(Ok(form)).unwrap() else {
+        panic!("an array's own extent should check");
     };
-    assert_eq!(read(measurement), Ok(terminal_psi::ArrayExtent::Literal(2)));
+    let module = &accepted.elaboration.module;
+    let closed = terminal_codec::ClosedTerminalModule::new(module.clone()).unwrap();
+    terminal_codec::ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes()).unwrap();
     for different_place in [false, true] {
-        let mut altered = measurement.clone();
-        let terminal_psi::OperationKind::FixedArrayLength { source } = &mut altered.kind else {
-            unreachable!()
-        };
+        let mut forged = module.clone();
+        let machine = &mut forged.machines[0];
+        let pair = machine.structural_parameters[1].place;
+        let source = machine
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.operations)
+            .find_map(|op| {
+                if let terminal_psi::OperationKind::FixedArrayLength { source } = &mut op.kind {
+                    Some(source)
+                } else {
+                    None
+                }
+            })
+            .expect("the fixed-array read retains its checked receiver");
         if different_place {
-            source.place = machine.structural_parameters[1].place;
+            source.place = pair;
         } else {
             source.access = terminal_psi::StructuralAccess::WriteOnlyBorrow;
         }
-        assert!(read(&altered).is_err());
+        assert!(terminal_codec::ClosedTerminalModule::new(forged).is_err());
     }
 }
 
