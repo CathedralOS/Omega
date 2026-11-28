@@ -4,6 +4,7 @@ mod application;
 #[cfg(target_os = "macos")]
 mod darwin_exit;
 mod file_outputs;
+mod summary;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -693,6 +694,16 @@ pub fn verify_sample(
     target: &str,
     evidence: &Path,
 ) -> Result<String, String> {
+    verify_sample_in_mode(cli, project, target, evidence, false)
+}
+
+fn verify_sample_in_mode(
+    cli: &Path,
+    project: &SampleProject,
+    target: &str,
+    evidence: &Path,
+    check_only: bool,
+) -> Result<String, String> {
     let Some(entry) = &project.entry else {
         return Err("missing unambiguous entry".to_owned());
     };
@@ -733,6 +744,11 @@ pub fn verify_sample(
             evidence,
             &project.source_inputs,
         )?;
+        // Review already checked the candidate for the requested target. A separate
+        // whole-Product check may require policies for every target in the Build.
+        if check_only {
+            return Ok("reviewed".to_owned());
+        }
     }
 
     // The CLI selects Build from the file it is asked to run or compile.
@@ -740,7 +756,7 @@ pub fn verify_sample(
     let build = project.directory.join("build.omg");
     let product_entry = if build.is_file() { &build } else { entry };
 
-    if let Some(fragments) = &project.native_rejection {
+    if !check_only && let Some(fragments) = &project.native_rejection {
         return verify_native_rejection(
             cli,
             entry,
@@ -752,12 +768,18 @@ pub fn verify_sample(
         );
     }
 
-    if matches!(project.role.as_str(), "check-only" | "library") {
+    let source_only_role = matches!(project.role.as_str(), "check-only" | "library");
+    if check_only || source_only_role {
+        let check_entry = if source_only_role || project.native_rejection.is_some() {
+            entry
+        } else {
+            product_entry
+        };
         let out = execution::output(
             with_source_inputs(
                 Command::new(cli)
-                    .arg("--check")
-                    .arg(entry)
+                    .args(["--check", "--target", target])
+                    .arg(check_entry)
                     .stdin(Stdio::null()),
                 &project.source_inputs,
             ),
@@ -827,6 +849,7 @@ fn write_results(
     target: &str,
     projects: &[SampleProject],
     results: &[Result<String, String>],
+    check_only: bool,
 ) -> Result<(), String> {
     let commit = Command::new("git")
         .args(["rev-parse", "--short=10", "HEAD"])
@@ -860,6 +883,7 @@ fn write_results(
         "commit": commit,
         "target": target,
         "samples": rows,
+        "check_only": check_only,
     }))
     .map_err(|error| error.to_string())?;
     if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
@@ -885,11 +909,24 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             1
         });
     }
+    if let [option, path] = args
+        && option == "--summarize"
+    {
+        return summary::summarize(Path::new(path)).map_err(|e| {
+            eprintln!("sample-gate: {e}");
+            2u8
+        });
+    }
     let repo = repo_root()?;
     let mut filters: Vec<String> = Vec::new();
     let mut facts_only = false;
     let mut programs_only = false;
-    let mut jobs = 1usize;
+    let available = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut jobs = std::env::var("MBX_HOST_CEILING_CPUS")
+        .ok()
+        .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
+        .map_or(available, |limit| available.min(limit.get()));
+    let mut check_only = false;
     let mut out: Option<PathBuf> = None;
     let mut cli_override: Option<PathBuf> = None;
     let mut target = host_target().to_owned();
@@ -899,10 +936,11 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         match args[i].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "usage: cargo xtask sample-gate [--filter <fragments>] [--facts] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--out <file.json>]"
+                    "usage: cargo xtask sample-gate [--filter <fragments>] [--facts] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
                 );
                 return Ok(());
             }
+            "--check-only" => check_only = true,
             "--facts" => facts_only = true,
             "--programs-only" => programs_only = true,
             "--jobs" => {
@@ -1014,7 +1052,13 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                     let Some(proj) = projects.get(index) else {
                         break;
                     };
-                    let outcome = verify_sample(cli, proj, &target, &evidence.join(&proj.rel_path));
+                    let outcome = verify_sample_in_mode(
+                        cli,
+                        proj,
+                        &target,
+                        &evidence.join(&proj.rel_path),
+                        check_only,
+                    );
                     match &outcome {
                         Ok(state) => println!("{state}\t{}", proj.rel_path),
                         Err(reason) => eprintln!(
@@ -1037,7 +1081,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .collect();
     let failed = results.iter().filter(|result| result.is_err()).count();
     if let Some(out) = &out {
-        write_results(out, &repo, &target, &projects, &results).map_err(|e| {
+        write_results(out, &repo, &target, &projects, &results, check_only).map_err(|e| {
             eprintln!("sample-gate: {e}");
             4u8
         })?;
@@ -1060,8 +1104,13 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         Err(1)
     } else {
         println!(
-            "sample-gate: all {} sample(s) passed on {target}",
-            projects.len()
+            "sample-gate: {} sample(s) completed on {target} ({})",
+            projects.len(),
+            if check_only {
+                "check-only"
+            } else {
+                "full gate"
+            }
         );
         Ok(())
     }
@@ -1737,7 +1786,7 @@ mod result_file_tests {
             Ok("no-oracle".to_owned()),
         ];
         let out = directory.join("results.json");
-        write_results(&out, &repo, "windows_x86_64", &projects, &results).unwrap();
+        write_results(&out, &repo, "windows_x86_64", &projects, &results, false).unwrap();
         let written: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
         let rows = written["samples"].as_array().unwrap();
