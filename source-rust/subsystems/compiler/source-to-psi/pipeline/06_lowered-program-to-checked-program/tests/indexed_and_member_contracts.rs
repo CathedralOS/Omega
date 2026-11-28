@@ -507,9 +507,8 @@ fn a_crash_guard_over_a_runtime_selected_actual_reads_that_element() {
 /// call cannot rely on its entry guard, which described the element as it
 /// arrived. The call is refused. The same forwarder without the write is
 /// refused too today, because the checker cannot yet read the element's
-/// value at the call through a `@mutable` formal (`TASKS.md`,
-/// PROOF-KERNEL-CORE); so this test pins only the case that must stay
-/// refused.
+/// value at the call through a `@mutable` formal. This test covers the
+/// refusal after the write.
 #[test]
 fn a_mutable_forwarder_that_writes_the_guarded_element_is_refused() {
     let program = "machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \

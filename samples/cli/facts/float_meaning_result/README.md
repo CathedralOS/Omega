@@ -2,7 +2,7 @@
 
 The minimum call's checked IEEE meaning survives transport and discharges `require_min` for its exact captured result.
 
-This source migration supports the explicit identity requirement in **PROOF-KERNEL-CORE** in `TASKS.md`. `forward` returns `F32::minimum(left, right)` and states that the result's `FloatMeaning` is identical to the specified minimum's meaning. The caller transports the result and uses that identity in `require_min`. Its runtime check still uses ordinary IEEE comparison.
+`forward` returns `F32::minimum(left, right)` and states that the result's `FloatMeaning` is identical to the specified minimum's meaning. The caller transports the result and uses that identity in `require_min`. Its runtime check still uses ordinary IEEE comparison.
 
 Every invalid twin changes only `F32::minimum` to `F32::maximum`, retaining the minimum guarantee and consumer. It must reject because `forward` cannot prove that guarantee. Identity of a `FloatMeaning` does not assert identity of the underlying float representation or change IEEE comparison behavior.
 

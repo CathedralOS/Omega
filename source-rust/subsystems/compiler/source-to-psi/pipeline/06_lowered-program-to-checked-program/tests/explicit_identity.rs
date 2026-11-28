@@ -455,30 +455,30 @@ fn premise_owed(caller: &str) {
 
 #[test]
 fn a_cited_law_owes_its_comparison_at_the_use() {
-    premise_owed(&format!(
+    premise_owed(
         "machine same(a: Coin, b: Coin)
-ensures |proof|::Identity::<Coin>(a, b) {{
+ensures |proof|::Identity::<Coin>(a, b) {
     CoinByBoth::identity_of_equal(a, b);
-}}
-"
-    ));
+}
+",
+    );
 }
 
 #[test]
 fn a_law_about_both_fields_says_nothing_of_a_comparison_of_one() {
-    premise_owed(&format!(
-        "CoinByValue satisfies Equatable<Coin> {{
-    machine equals(left: @Coin, right: @Coin) -> bool reaches none crashes none terminates {{
+    premise_owed(
+        "CoinByValue satisfies Equatable<Coin> {
+    machine equals(left: @Coin, right: @Coin) -> bool reaches none crashes none terminates {
         left.value == right.value
-    }}
-}}
+    }
+}
 machine same(a: Coin, b: Coin)
 requires CoinByValue::equals(@a, @b)
-ensures |proof|::Identity::<Coin>(a, b) {{
+ensures |proof|::Identity::<Coin>(a, b) {
     CoinByBoth::identity_of_equal(a, b);
-}}
-"
-    ));
+}
+",
+    );
 }
 
 #[test]

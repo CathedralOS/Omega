@@ -6,9 +6,8 @@ encoding, its canonical rows, their recovery envelope and the obligation ledger
 were removed; package review reads only the policy baseline and its components.
 Each "review" version below is from that retired encoding and fixes no current
 bytes. Proof-interface sections follow the
-[contract/bundle direction](../../../../../wiki/spec/proofs/contracts.md); source
-and encoding changes and refusing old exact versions belong to
-`PROOF-CONTRACT-MIGRATION`.
+[source proof contracts](../../../../../wiki/spec/proofs/contracts.md). Readers
+must refuse an unsupported encoding version.
 
 This is the current encoding and its limits, not a requirement to certify
 installation. The ratified lock records pins, the graph, compact
@@ -241,8 +240,7 @@ Missing, duplicate, redirected or stale selection custody is refused. These
 forms keep already-checked public facts; they do not widen what calls the
 checker accepts. Executable evidence projections and nested executable machine
 applications are not admitted by adding a review row. Contract/bundle migration
-must preserve exact occurrence, substitution, law/member, and witness joins;
-replacement encodings remain `PROOF-CONTRACT-MIGRATION` work.
+must preserve exact occurrence, substitution, law/member, and witness joins.
 
 Nominal membership capture uses Psi's exact carrier validator with the real
 machine/state owner, declaration-owned subject, or exact parameter roster. Nested

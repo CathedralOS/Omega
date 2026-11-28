@@ -49,9 +49,7 @@ conversion whose strict collapse depends on the shared type's sort, never on
 term shape. It also owns the first primitive of the selected
 [native inductive profile](../../../../../../../wiki/spec/proofs/inductive_profile.md):
 the `Two` type with `zero`/`one` and dependent `caseTwo` elimination computing
-on each constructor, restricted to motives in relevant `Type`. It is the
-`PROOF-KERNEL-CORE` model; the bounded `Proposition` kernel above is an
-interface for producers, not a second representation of truth.
+on each constructor, restricted to motives in relevant `Type`. Proof producers express bounded claims through the `Proposition` interface above.
 `accept_certificate` connects the two: it also translates every bounded
 certificate it accepts into the core (`bounded_denotation.rs`), and the
 kernel judges it when the translation covers its rule families. So a supplied
