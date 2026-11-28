@@ -38,7 +38,7 @@ data Main {
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0;
+    main.hits = (0i32) as +Wrapping;
     main.items = [10, 50, 80];
     main.filter.threshold = 40;
     drain(@mutable main.items[..], @main.filter, 1);
@@ -46,8 +46,8 @@ machine exercise(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

@@ -45,7 +45,7 @@ data Main {
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 1;
+    main.hits = 1i32 as +Wrapping;
 }
 
 // The entry owns ordinary local state; selection supplies no context.

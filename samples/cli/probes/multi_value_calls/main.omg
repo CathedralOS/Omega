@@ -54,7 +54,7 @@ machine clamp_low(n: i32 in Saturating, min_val: i32 in Saturating) -> i32 in Sa
 machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("multi_value_calls: three value-returning calls combined into one total");
     // Set up a field to test that it doesn't interfere with call results.
-    main.offset = 38;
+    main.offset = (38i32) as +Saturating;
 
     // Three sequential value-returning calls with different arities.
     let r1: i32 in Saturating = double_val(15);    // r1 = 30

@@ -23,15 +23,15 @@ data Main {
 
 machine exercise(main: @mutable Main) {
     main.value = 0.0f64 / 0.0f64;
-    main.hits = 0;
+    main.hits = (0i32) as +Wrapping;
     let converted: i32 in Trapping = |float_operations|::I32::from_f64(main.value);
     let small: u8 in Trapping = |float_operations|::U8::from_f64(200.9);
     transition (converted as i32) == 0 && small == 200u8 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

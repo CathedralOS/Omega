@@ -11,7 +11,7 @@ data Main {
 }
 
 machine exercise(main: @mutable Main) crashes Trap {
-    main.hits = 0;
+    main.hits = (0i32) as +Wrapping;
     main.entries = [10, 20, 30, 40];
     let items: @mutable [i32] = @mutable main.entries[..];
     let a: @mutable [i32] = @mutable items[0..2];
@@ -23,7 +23,7 @@ machine exercise(main: @mutable Main) crashes Trap {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
     machine fail(main: @mutable Main) { crash Trap; }
 }
 
