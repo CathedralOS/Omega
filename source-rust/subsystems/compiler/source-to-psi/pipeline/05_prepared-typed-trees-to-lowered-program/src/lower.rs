@@ -1173,7 +1173,8 @@ impl<'a> Lowering<'a> {
                 | Statement::Evaluate {
                     expression: value, ..
                 } => Some(value.source),
-                Statement::AssemblyAdjacent { source, .. }
+                Statement::PortWrite { source, .. }
+                | Statement::AssemblyAdjacent { source, .. }
                 | Statement::Declare { source, .. }
                 | Statement::Store { source, .. }
                 | Statement::Dispatch { source, .. }
