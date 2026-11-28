@@ -11,3 +11,4 @@ mod generic_record_fields;
 mod indexed_casts;
 mod inherited_static_siblings;
 mod mixed_static_arguments;
+mod nested_data_arguments;

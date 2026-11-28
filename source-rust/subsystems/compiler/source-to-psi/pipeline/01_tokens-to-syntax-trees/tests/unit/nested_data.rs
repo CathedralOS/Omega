@@ -254,16 +254,6 @@ fn nested_declarations_reject_their_own_visibility_parameters_inline_and_order()
             "data Command { op: data Operation = u8; }",
             "takes no parameters",
         ),
-        // `Envelope<u32>::Body` and `Envelope<bool>::Body` are distinct
-        // types; the hoisted `Envelope::Body` cannot tell them apart yet.
-        (
-            "data Envelope<T> { body: data Body { case Value(value: T); case Empty; }; }",
-            "nested in an owner with static parameters",
-        ),
-        (
-            "data Packet<'a> { data Payload<U> { value: @'a U; } }",
-            "nested in an owner with static parameters",
-        ),
     ] {
         let error = crate::tests::parse_error(source);
         assert!(
@@ -351,4 +341,82 @@ fn nested_types_receive_only_the_parameters_their_identity_owns() {
         matches!(parsed.type_references.type_reference(*argument), TypeReferenceNode::Named(name) if name.as_str(&parsed) == "S")
     );
     assert!(data(&parsed, "Frame::Marker").type_parameters.is_empty());
+}
+
+#[test]
+fn a_nested_declaration_retains_enclosing_static_parameters_even_when_unused() {
+    let syntax = crate::tests::parse_source(
+        "data Envelope<T> {
+        body: data Body { tag: bool; };
+        data Reader<U> { a: T; b: U; }
+    }
+    data Packet<'a, some S> { data Payload<U> { value: @'a U; } }",
+    );
+    let parameters = |name| {
+        syntax
+            .items
+            .type_parameters(data(&syntax, name).type_parameters)
+            .iter()
+            .map(|p| p.name.as_str(&syntax))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(parameters("Envelope::Body"), ["T"]);
+    assert_eq!(parameters("Envelope::Reader"), ["T", "U"]);
+    assert_eq!(parameters("Packet::Payload"), ["U"]);
+    assert_eq!(
+        data(&syntax, "Packet::Payload").lifetime_parameters[0].as_str(&syntax),
+        "a"
+    );
+    let DataMember::Field(field) = &syntax.items.data_members(data(&syntax, "Envelope").members)[0]
+    else {
+        panic!("expected a field")
+    };
+    let TypeReferenceNode::StaticSelection(selected) =
+        syntax.type_references.type_reference(field.type_reference)
+    else {
+        panic!("inline field selects its applied owner")
+    };
+    assert_eq!(
+        selected.selected_name(&syntax).unwrap().as_str(&syntax),
+        "Envelope::Body"
+    );
+    let owner = selected.application.as_ref().unwrap();
+    assert_eq!(owner.arguments[0].path[0].as_str(&syntax), "T");
+}
+
+#[test]
+fn shadowing_preserves_the_enclosing_argument_on_implicit_sibling_types() {
+    let source = "data Scope<T> {
+        data Sibling { value: T; }
+        data Pair<T> { first: Sibling; second: T; }
+    }";
+    let syntax = crate::tests::parse_source(source);
+    let pair = data(&syntax, "Scope::Pair");
+    let [enclosing, own] = syntax.items.type_parameters(pair.type_parameters) else {
+        panic!("both declarations contribute a parameter")
+    };
+    assert_ne!(enclosing.name.as_str(&syntax), own.name.as_str(&syntax));
+    assert_eq!(own.name.as_str(&syntax), "T");
+    let span = enclosing.name.source_span().span;
+    assert_eq!(span.start, source.find("<T>").unwrap() + 1);
+
+    let [DataMember::Field(first), DataMember::Field(second)] =
+        syntax.items.data_members(pair.members)
+    else {
+        panic!("expected both fields")
+    };
+    let TypeReferenceNode::StaticSelection(sibling) =
+        syntax.type_references.type_reference(first.type_reference)
+    else {
+        panic!("the sibling selects the enclosing application")
+    };
+    let actual = &sibling.application.as_ref().unwrap().arguments[0].path[0];
+    assert_eq!(actual.as_str(&syntax), enclosing.name.as_str(&syntax));
+    assert_eq!(actual.source_span(), enclosing.name.source_span());
+    let local = syntax
+        .type_references
+        .type_reference(second.type_reference)
+        .as_named()
+        .unwrap();
+    assert_eq!(local.as_str(&syntax), own.name.as_str(&syntax));
 }

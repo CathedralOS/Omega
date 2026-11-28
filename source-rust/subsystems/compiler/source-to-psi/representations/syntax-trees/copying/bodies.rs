@@ -138,19 +138,36 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         argument: &mut StaticMachineArgument,
     ) {
-        if !self.scoped_arguments.is_empty()
-            && !argument.type_reference.is_valid()
+        if !argument.type_reference.is_valid()
             && argument.application.is_none()
             && argument.const_literal.is_none()
             && argument.evidence_projection.is_none()
             && let [name] = argument.path.as_ref()
-            && let Some(actual) = self
+        {
+            // An alias formal is selected at this authored operand. A copied
+            // header may also supply a lexical argument by its original name.
+            let exact =
+                self.static_name_substitutions
+                    .iter()
+                    .find_map(|(site, spelling, actual)| {
+                        (*site == name.source_span() && spelling == name.as_str(other))
+                            .then_some(*actual)
+                    });
+            if let Some(actual) = exact {
+                *argument = StaticMachineArgument {
+                    type_reference: actual,
+                    ..Default::default()
+                };
+                return;
+            }
+            if let Some(actual) = self
                 .scoped_arguments
                 .iter()
                 .find(|arg| arg.binder == name.as_str(other))
-        {
-            *argument = self.static_argument_for_actual(actual.ty);
-            return;
+            {
+                *argument = self.static_argument_for_actual(actual.ty);
+                return;
+            }
         }
         argument.type_reference = self.copy_type_reference_handle(other, argument.type_reference);
         if let Some(application) = &mut argument.application {
@@ -618,7 +635,7 @@ impl SyntaxCopy<'_> {
                         )
                     }
                     crate::types::FixedArrayLength::ConstParameter(name) => self
-                        .array_length_substitutions
+                        .static_name_substitutions
                         .iter()
                         .find_map(|(span, spelling, actual)| {
                             (*span == name.source_span() && spelling == name.as_str(other))
@@ -741,6 +758,12 @@ impl SyntaxCopy<'_> {
             let application = self.copy_type_reference_handle(other, origin);
             self.type_references
                 .retain_generic_application_origin(copied, application);
+        }
+        let nested = other.type_references.nested_data_application_origin(handle);
+        if nested.is_valid() {
+            let application = self.copy_type_reference_handle(other, nested);
+            self.type_references
+                .retain_nested_data_application_origin(copied, application);
         }
         for origin in other.type_references.type_alias_applications(handle) {
             let application = self.copy_type_reference_handle(other, origin.application);

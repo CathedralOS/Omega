@@ -130,8 +130,26 @@ pub struct ConstArgumentNormalization {
     record_storage::Record,
 )]
 struct GenericApplicationOrigin {
+    kind: ApplicationOriginKind,
     instance: TypeReferenceHandle,
     application: TypeReferenceHandle,
+}
+
+#[derive(
+    Clone,
+    Copy,
+    Default,
+    Debug,
+    PartialEq,
+    Eq,
+    syntax_trees_derive::PlainSyntaxEquivalent,
+    syntax_trees_derive::SyntaxRelocate,
+    record_storage::Record,
+)]
+enum ApplicationOriginKind {
+    #[default]
+    ClosedInstance,
+    NestedData,
 }
 
 impl TypeReferenceTable {
@@ -410,10 +428,28 @@ impl TypeReferenceTable {
     }
 
     pub fn generic_application_origin(&self, instance: TypeReferenceHandle) -> TypeReferenceHandle {
+        self.application_origin(instance, ApplicationOriginKind::ClosedInstance)
+    }
+
+    /// The authored selector keeps each enclosing data argument on its own declaration.
+    pub fn nested_data_application_origin(
+        &self,
+        instance: TypeReferenceHandle,
+    ) -> TypeReferenceHandle {
+        self.application_origin(instance, ApplicationOriginKind::NestedData)
+    }
+
+    fn application_origin(
+        &self,
+        instance: TypeReferenceHandle,
+        kind: ApplicationOriginKind,
+    ) -> TypeReferenceHandle {
         self.preparation
             .generic_application_origins
             .iter()
-            .find_map(|(_, origin)| (origin.instance == instance).then_some(origin.application))
+            .find_map(|(_, origin)| {
+                (origin.instance == instance && origin.kind == kind).then_some(origin.application)
+            })
             .unwrap_or_default()
     }
 
@@ -422,11 +458,33 @@ impl TypeReferenceTable {
         instance: TypeReferenceHandle,
         application: TypeReferenceHandle,
     ) {
+        self.retain_application_origin(
+            instance,
+            application,
+            ApplicationOriginKind::ClosedInstance,
+        );
+    }
+
+    pub fn retain_nested_data_application_origin(
+        &mut self,
+        instance: TypeReferenceHandle,
+        application: TypeReferenceHandle,
+    ) {
+        self.retain_application_origin(instance, application, ApplicationOriginKind::NestedData);
+    }
+
+    fn retain_application_origin(
+        &mut self,
+        instance: TypeReferenceHandle,
+        application: TypeReferenceHandle,
+        kind: ApplicationOriginKind,
+    ) {
         assert!(instance.is_valid() && application.is_valid() && instance != application);
-        assert!(!self.generic_application_origin(instance).is_valid());
+        assert!(!self.application_origin(instance, kind).is_valid());
         self.preparation
             .generic_application_origins
             .insert(GenericApplicationOrigin {
+                kind,
                 instance,
                 application,
             });
