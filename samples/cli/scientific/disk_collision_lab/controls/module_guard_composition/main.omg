@@ -18,8 +18,14 @@ machine main(probe:@mutable |model|::Probe) {
  machine failed(probe:@mutable |model|::Probe) {probe.observed=-1;}
 }
 
-// The entry owns ordinary local state; selection supplies no context.
-machine entry_start() {
+// Expected exit: 0
+machine entry_start() crashes Trap {
     let mutable entry_storage: |model|::Probe;
     main(@mutable entry_storage);
+    transition entry_storage.observed == 1 {
+        true -> done(),
+        _ -> failed()
+    }
+    machine done() {}
+    machine failed() { crash Trap; }
 }
