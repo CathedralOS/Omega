@@ -82,9 +82,13 @@ fn a_bodyful_machine_keeps_its_qualified_formal_requirement_with_its_state() {
 fn a_nested_alias_parameter_includes_each_qualified_carrier() {
     let program = super::qualified_operator_home_tests::checked(&[(
         "header.omg",
-        "domain u64::Outer = IssuedWord::MarkedIssued;
+        "domain u64::Outer = TaggedWord::Audited;
+         domain TaggedWord::Audited = u64::Audit;
+         data TaggedWord = u64 in u64::Mix;
+         domain u64::Mix = IssuedWord::MarkedIssued;
          domain IssuedWord::MarkedIssued = u64::Marked;
          data IssuedWord = u64 in u64::Issued;
+         domain u64::Audit;
          domain u64::Marked;
          domain u64::Issued;
          boundary machine transfer(value: u64 in u64::Outer) -> u64 in u64::Outer;",
@@ -112,5 +116,5 @@ fn a_nested_alias_parameter_includes_each_qualified_carrier() {
         })
         .collect::<Vec<_>>();
     names.sort_unstable();
-    assert_eq!(names, ["u64::Issued", "u64::Marked"]);
+    assert_eq!(names, ["u64::Audit", "u64::Issued", "u64::Marked"]);
 }

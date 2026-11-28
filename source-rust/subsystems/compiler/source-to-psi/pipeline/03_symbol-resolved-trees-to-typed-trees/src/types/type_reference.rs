@@ -22,6 +22,12 @@ pub(crate) mod domain_constraints {
     use crate::types::type_reference::domain_aliases::expand_domain_reference;
     use diagnostics::Diagnostic;
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) enum AliasForm {
+        Selected,
+        Expanded,
+    }
+
     pub(crate) fn normalize_domain_constraints(
         source: &SymbolResolvedTrees,
         program: &mut TypedTrees,
@@ -40,7 +46,14 @@ pub(crate) mod domain_constraints {
             .collect::<Vec<_>>();
 
         for (site, carrier, constraints) in sites {
-            normalize_constraint_span(source, program, site, carrier, constraints)?;
+            normalize_constraint_span(
+                source,
+                program,
+                site,
+                carrier,
+                constraints,
+                AliasForm::Expanded,
+            )?;
         }
         Ok(())
     }
@@ -50,13 +63,22 @@ pub(crate) mod domain_constraints {
         program: &mut TypedTrees,
         type_reference: crate::source_state::types::TypeReferenceHandle,
     ) -> Result<(), Diagnostic> {
+        normalize_written_domains(source, program, type_reference, AliasForm::Expanded)
+    }
+
+    pub(super) fn normalize_written_domains(
+        source: &SymbolResolvedTrees,
+        program: &mut TypedTrees,
+        type_reference: crate::source_state::types::TypeReferenceHandle,
+        aliases: AliasForm,
+    ) -> Result<(), Diagnostic> {
         match program
             .type_reference_table
             .type_reference(type_reference)
             .clone()
         {
             crate::source_state::types::TypeReferenceNode::Reference { referee, .. } => {
-                normalize_domain_constraints_for_type(source, program, referee)?;
+                normalize_written_domains(source, program, referee, aliases)?;
             }
             crate::source_state::types::TypeReferenceNode::Constrained {
                 base_type,
@@ -64,8 +86,15 @@ pub(crate) mod domain_constraints {
             } => {
                 // A transparent alias can supply an inner qualification needed
                 // to select the written outer domain.
-                normalize_domain_constraints_for_type(source, program, base_type)?;
-                normalize_constraint_span(source, program, type_reference, base_type, constraints)?
+                normalize_written_domains(source, program, base_type, aliases)?;
+                normalize_constraint_span(
+                    source,
+                    program,
+                    type_reference,
+                    base_type,
+                    constraints,
+                    aliases,
+                )?
             }
             _ => {}
         }
@@ -78,6 +107,7 @@ pub(crate) mod domain_constraints {
         site: crate::source_state::types::TypeReferenceHandle,
         carrier: crate::source_state::types::TypeReferenceHandle,
         constraints: arena::HandleSpan<TypeConstraintNode>,
+        aliases: AliasForm,
     ) -> Result<(), Diagnostic> {
         let authored = program
             .type_reference_table
@@ -173,7 +203,7 @@ pub(crate) mod domain_constraints {
             )?;
             let semantic_id =
                 program.retain_domain_application(domain.symbol, carrier, &indices)?;
-            if domain.alias.is_none() {
+            if domain.alias.is_none() || aliases == AliasForm::Selected {
                 normalized.push(TypeConstraintNode::Domain(DomainConstraint {
                     product_input: domain_constraint.product_input,
                     ..domain.applied_constraint(

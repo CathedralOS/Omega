@@ -21,14 +21,17 @@ pub(crate) fn prepare_domain_applications(
     program: &mut crate::source_state::TypedTrees,
     first: usize,
 ) -> Result<(), Diagnostic> {
+    use super::domain_constraints::{AliasForm, normalize_written_domains};
     use crate::source_state::domain::{index_argument_is_closed, index_parameters};
-    // Signature parameters are normalized as soon as they are read. Resolve each
-    // domain’s own carrier first so nested aliases already include its qualifications.
-    for position in first..program.domain_definitions().len() {
+    // Bind every carrier constraint to its declaration before expanding any
+    // alias. A carrier may name an alias over a different qualified carrier
+    // that appears later in the source.
+    let cohort = first..program.domain_definitions().len();
+    for position in cohort.clone() {
         let carrier = program.domain_definitions().at(position).target_type;
-        super::domain_constraints::normalize_domain_constraints_for_type(source, program, carrier)?;
+        normalize_written_domains(source, program, carrier, AliasForm::Selected)?;
     }
-    for position in first..program.domain_definitions().len() {
+    for position in cohort.clone() {
         let definition = program.domain_definitions().at(position);
         let Some(alias) = &definition.alias else {
             continue;
@@ -61,6 +64,10 @@ pub(crate) fn prepare_domain_applications(
                 .constituents[ordinal]
                 .semantic_domain = identity;
         }
+    }
+    for position in cohort {
+        let carrier = program.domain_definitions().at(position).target_type;
+        normalize_written_domains(source, program, carrier, AliasForm::Expanded)?;
     }
     Ok(())
 }

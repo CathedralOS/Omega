@@ -29,6 +29,9 @@ fn review_domains(
 #[test]
 fn public_domain_review_expands_aliases_to_applied_domains_with_independent_issuers() {
     let domains = review_domains(r#"
+        use {omega}/language/core/access/access.omg as access;
+        use {omega}/language/core/layout.omg as layout;
+        use {omega}/language/core/reflect/reflect.omg as reflect;
         public data Ticket [copy] { number: u64; }
         public domain<T> T::Marked;
         public domain u8::MarkedByte = u8::Marked;
@@ -39,7 +42,13 @@ fn public_domain_review_expands_aliases_to_applied_domains_with_independent_issu
         public domain Ticket::Reexported = IssuedTicket::MarkedIssued;
         public domain Ticket::Issued::Copy;
         public domain Ticket::Issued::Active requires self.number > 0;
-        public domain Ticket::Stamped established by stamp;
+        public domain Ticket::Stamped access StampAccess;
+        StampAccess satisfies |layout|::AccessPolicy {
+            machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+            reaches none crashes none terminates {
+                |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(stamp)] })
+            }
+        }
         public domain Ticket::ID = Ticket::Issued::Active & Ticket::Marked;
         public domain Ticket::Paid = Ticket::Stamped & Ticket::Marked;
         public domain Ticket::Ready = Ticket::Paid & Ticket::ID & Ticket::Marked;
