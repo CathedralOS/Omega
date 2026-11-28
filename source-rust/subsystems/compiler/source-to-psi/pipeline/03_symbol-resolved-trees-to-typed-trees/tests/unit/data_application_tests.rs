@@ -104,7 +104,7 @@ machine other(live: Cells<Word in Other,Word>) {}";
         {
             continue;
         }
-        let TypeReferenceNode::Constrained {
+        let typed_trees::types::TypeReferenceNode::Constrained {
             base_type,
             constraints,
         } = program
