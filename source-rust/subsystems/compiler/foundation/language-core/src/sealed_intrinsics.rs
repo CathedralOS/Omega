@@ -825,7 +825,7 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "run.omg",
-        "Run::retire_empty",
+        "retire_empty",
         BundledFile::CoreRun,
         SealedIntrinsic::EmptyRunRelease,
     ),

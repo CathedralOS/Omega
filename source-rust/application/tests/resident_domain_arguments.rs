@@ -195,7 +195,7 @@ data Vacant = |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::
 machine carry(input: Cells) -> Vacant
 requires input.count == 0, input.storage.length == 0
 ensures result.base == input.storage.base, result.length == input.storage.length {
-    |run|::Run::release_empty::<WordPlacement, Word>(input)
+    |run|::release_empty::<WordPlacement, Word>(input)
 }"#;
     let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
         "saved-empty-run-release",

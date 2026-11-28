@@ -172,13 +172,13 @@ mod tests {
     fn rows_match_only_their_exact_file_declaration_and_source() {
         let run = crate::bytes(BundledFile::CoreRun);
         assert_eq!(
-            SealedIntrinsicCatalog::classify(site("run.omg", "Run::retire_empty", run)),
+            SealedIntrinsicCatalog::classify(site("run.omg", "retire_empty", run)),
             Some(SealedIntrinsic::EmptyRunRelease)
         );
         for lookalike in [
-            site("run.omg", "Run::release_empty", run),
-            site("other.omg", "Run::retire_empty", run),
-            site("run.omg", "Run::retire_empty", b"edited"),
+            site("run.omg", "release_empty", run),
+            site("other.omg", "retire_empty", run),
+            site("run.omg", "retire_empty", b"edited"),
         ] {
             assert_eq!(SealedIntrinsicCatalog::classify(lookalike), None);
         }
