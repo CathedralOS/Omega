@@ -396,6 +396,9 @@ no-oracle/freestanding reporting and positive package-review behavior are unchan
 The unfiltered gate still checks every discovered project.
 By default the gate runs one sample per CPU available to its process, up to the
 CPU budget inherited from mbx. Use `--jobs <n>` to choose a worker count.
+The gate divides the CPU budget among concurrent samples and sets each Omega
+compiler's Rayon pool to its share. A smaller caller-supplied
+`RAYON_NUM_THREADS` still applies. The gate prints both worker counts.
 Each sample has its own directory and evidence folder. `--out <file.json>`
 records the revision, target, mode and each sample's result and failure reason.
 

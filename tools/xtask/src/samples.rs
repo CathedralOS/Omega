@@ -419,8 +419,24 @@ fn with_source_inputs<'command>(
     command
 }
 
+#[derive(Clone, Copy)]
+struct SampleCompiler<'a> {
+    path: &'a Path,
+    workers: Option<usize>,
+}
+
+impl SampleCompiler<'_> {
+    fn command(self) -> Command {
+        let mut command = Command::new(self.path);
+        if let Some(workers) = self.workers {
+            command.env("RAYON_NUM_THREADS", workers.to_string());
+        }
+        command
+    }
+}
+
 fn settle_review(
-    cli: &Path,
+    cli: SampleCompiler<'_>,
     sample_dir: &Path,
     target: &str,
     evidence: &Path,
@@ -428,7 +444,7 @@ fn settle_review(
 ) -> Result<(), String> {
     let out = execution::output(
         with_source_inputs(
-            Command::new(cli)
+            cli.command()
                 .args(["packages", "update", "--project"])
                 .arg(sample_dir)
                 .args(["--target", target])
@@ -455,7 +471,7 @@ fn settle_review(
                 .duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos()}),
         )?;
         let resume = execution::output(
-            Command::new(cli)
+            cli.command()
                 .args(["packages", "update", "--project"])
                 .arg(sample_dir)
                 .arg("--resume")
@@ -496,7 +512,7 @@ fn fragment_lines(text: &str) -> Vec<String> {
 /// fragment. An empty pin, a check failure, a native build that succeeds or a
 /// missing fragment each fail the sample.
 fn verify_native_rejection(
-    cli: &Path,
+    cli: SampleCompiler<'_>,
     source_entry: &Path,
     product_entry: &Path,
     target: &str,
@@ -509,7 +525,7 @@ fn verify_native_rejection(
     }
     let check = execution::output(
         with_source_inputs(
-            Command::new(cli)
+            cli.command()
                 .arg("--check")
                 .arg(source_entry)
                 .stdin(Stdio::null()),
@@ -527,7 +543,7 @@ fn verify_native_rejection(
     }
     let build = execution::output(
         with_source_inputs(
-            Command::new(cli)
+            cli.command()
                 .args(["--target", target])
                 .arg(product_entry)
                 .stdin(Stdio::null()),
@@ -694,11 +710,20 @@ pub fn verify_sample(
     target: &str,
     evidence: &Path,
 ) -> Result<String, String> {
-    verify_sample_in_mode(cli, project, target, evidence, false)
+    verify_sample_in_mode(
+        SampleCompiler {
+            path: cli,
+            workers: None,
+        },
+        project,
+        target,
+        evidence,
+        false,
+    )
 }
 
 fn verify_sample_in_mode(
-    cli: &Path,
+    cli: SampleCompiler<'_>,
     project: &SampleProject,
     target: &str,
     evidence: &Path,
@@ -711,7 +736,7 @@ fn verify_sample_in_mode(
         expectations_usable(project)?;
         let out = execution::output(
             with_source_inputs(
-                Command::new(cli)
+                cli.command()
                     .args(["--check", "--target", target])
                     .arg(entry)
                     .stdin(Stdio::null()),
@@ -777,7 +802,7 @@ fn verify_sample_in_mode(
         };
         let out = execution::output(
             with_source_inputs(
-                Command::new(cli)
+                cli.command()
                     .args(["--check", "--target", target])
                     .arg(check_entry)
                     .stdin(Stdio::null()),
@@ -807,7 +832,7 @@ fn verify_sample_in_mode(
         }
         let out = execution::output(
             with_source_inputs(
-                Command::new(cli)
+                cli.command()
                     .args(["--target", target])
                     .arg(product_entry)
                     .stdin(Stdio::null()),
@@ -922,10 +947,11 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     let mut facts_only = false;
     let mut programs_only = false;
     let available = std::thread::available_parallelism().map_or(1, usize::from);
-    let mut jobs = std::env::var("MBX_HOST_CEILING_CPUS")
+    let available = std::env::var("MBX_HOST_CEILING_CPUS")
         .ok()
         .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
         .map_or(available, |limit| available.min(limit.get()));
+    let mut jobs = available;
     let mut check_only = false;
     let mut out: Option<PathBuf> = None;
     let mut cli_override: Option<PathBuf> = None;
@@ -1034,7 +1060,19 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         eprintln!("sample-gate: {e}");
         4u8
     })?;
-    let cli = producer.cli.as_path();
+    let jobs = jobs.min(projects.len());
+    // Each Omega process creates its own compiler pool. Divide the CPUs once
+    // so concurrent samples don't each start a full host-sized pool.
+    let share = (available / jobs).max(1);
+    let workers = std::env::var("RAYON_NUM_THREADS")
+        .ok()
+        .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
+        .map_or(share, |limit| share.min(limit.get()));
+    let cli = SampleCompiler {
+        path: &producer.cli,
+        workers: Some(workers),
+    };
+    println!("sample-gate: {jobs} concurrent sample(s), {workers} compiler worker(s) per sample");
 
     // Each sample is verified on its own: its own directory, its own evidence
     // folder, the shared read-only compiler. `--jobs` runs that many at once;
@@ -1045,7 +1083,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for _ in 0..jobs.min(projects.len()) {
+        for _ in 0..jobs {
             scope.spawn(|| {
                 loop {
                     let index = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1154,7 +1192,17 @@ mod tests {
             fs::write(&cli, script).unwrap();
             fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
             let evidence = directory.join(format!("{name}-evidence"));
-            let reason = settle_review(&cli, &project, host_target(), &evidence, &[]).unwrap_err();
+            let reason = settle_review(
+                SampleCompiler {
+                    path: &cli,
+                    workers: None,
+                },
+                &project,
+                host_target(),
+                &evidence,
+                &[],
+            )
+            .unwrap_err();
             let report = failure_report(name, &reason, &evidence);
             assert!(
                 report.contains(&format!("exit status: {expected_status}")),
