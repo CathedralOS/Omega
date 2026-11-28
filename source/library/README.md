@@ -44,9 +44,10 @@ The specified import for the numeric laws is
 library migration is tracked under `PROOF-KERNEL-CORE` in [TASKS.md](../../TASKS.md).
 [Mathematical declarations](../../wiki/spec/proofs/mathematical_bindings.md#importing-the-mathematical-foundation)
 
-Core's constructive `Real` needs a public bound on the state types a regular
-rational sequence may carry. The owner question records how that bound affects
-which projections share a quotient. [State universes for core Real](../../OWNER_QUESTIONS.md#1-which-state-universe-does-core-real-admit)
+The specification gives core one `Real` type. A regular rational sequence may
+store a state whose type belongs to `Type<0>`. A proof that samples data from
+a higher universe can store its function from natural numbers to rationals.
+[Cauchy sequences and the Real quotient](../../wiki/spec/proofs/quotients.md#cauchy-sequences-and-the-real-quotient)
 
 ## Core integer and float APIs
 
