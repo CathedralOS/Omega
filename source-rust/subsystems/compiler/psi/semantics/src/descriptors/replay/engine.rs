@@ -1796,7 +1796,26 @@ impl<'a> Replay<'a> {
                     root: current.root,
                     path: current.path[..position].to_vec(),
                 };
-                let Some(Some(origins)) = state.slots.get(&prefix) else {
+                // A descriptor inside an incoming referent lives in the caller's
+                // storage. Its current contents account for writes since entry.
+                let incoming_contents;
+                let origins = match state.slots.get(&prefix) {
+                    Some(slot) => slot.as_ref(),
+                    None if captured_entry.is_some()
+                        && self.slot_kind.tracks_references()
+                        && prefix.path.contains(&DescriptorPathSegment::Referent) =>
+                    {
+                        incoming_contents = self.read_contents_with_depth(
+                            machine,
+                            state,
+                            &DescriptorContentsQuery::from_location(&prefix),
+                            depth,
+                        );
+                        incoming_contents.as_ref()
+                    }
+                    None => None,
+                };
+                let Some(origins) = origins else {
                     unavailable
                         .get_or_insert("reference descriptor has no current origin account");
                     continue;
@@ -2072,6 +2091,12 @@ impl<'a> Replay<'a> {
                 let Some((target, entry)) = targets.pop() else {
                     return Some(StorageResolution::Alternatives(Vec::new()));
                 };
+                // Following a captured entry pointer can confirm this exact
+                // crossing while leaving the storage coordinate unchanged.
+                if target == current && entry.is_some() {
+                    captured_entry = entry;
+                    continue;
+                }
                 next = Some(target);
                 if let Some(entry) = entry {
                     captured_entry = Some(entry);
