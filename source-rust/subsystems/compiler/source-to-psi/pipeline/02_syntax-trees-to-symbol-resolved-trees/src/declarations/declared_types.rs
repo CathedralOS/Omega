@@ -317,6 +317,20 @@ mod static_operands {
                 for reference in references {
                     self.reference(syntax, reference, bound)?;
                 }
+                if let ExpressionNode::StructLiteral(literal) =
+                    syntax.expressions.expression(expression)
+                    && let Some(name) = super::super::constructor_aliases::expanded_literal_name(
+                        syntax,
+                        self.selection,
+                        literal,
+                    )
+                {
+                    let mut literal = literal.clone();
+                    literal.constructor_name = name;
+                    syntax
+                        .expressions
+                        .replace_expression(expression, ExpressionNode::StructLiteral(literal));
+                }
             }
             Ok(())
         }
@@ -703,6 +717,19 @@ impl Expansion<'_, '_> {
             return Ok(());
         }
         let node = syntax.type_references.type_reference(reference).clone();
+        if let TypeReferenceNode::ConstructorCarrier(path) = node {
+            let carrier = super::static_type_arguments::constructor_carrier(
+                syntax,
+                self.selection,
+                &self.headers,
+                path,
+            )?;
+            let node = syntax.type_references.type_reference(carrier).clone();
+            syntax
+                .type_references
+                .replace_type_reference(reference, node);
+            return self.reference(syntax, reference, bound);
+        }
         let (head, lifetimes, mut arguments) = match &node {
             TypeReferenceNode::Named(name) => (Some(name.clone()), Vec::new(), Vec::new()),
             TypeReferenceNode::Generic {
@@ -1263,6 +1290,10 @@ pub(super) fn normalize(
 
 fn needs_normalization(syntax: &SyntaxTrees, selection: &ConstantSelection<'_>) -> bool {
     selection.has_aliases()
+        || syntax
+            .type_references
+            .iter_type_references()
+            .any(|(_, node)| matches!(node, TypeReferenceNode::ConstructorCarrier(_)))
         || syntax.items.type_parameter_entries().any(|parameter| {
             if matches!(parameter.kind, TypeParameterKind::SomeType) {
                 return true;

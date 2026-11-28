@@ -665,6 +665,11 @@ impl SyntaxCopy<'_> {
                 self.type_references
                     .insert(TypeReferenceNode::StaticSelection(selection))
             }
+            TypeReferenceNode::ConstructorCarrier(selection) => {
+                let selection = self.copy_static_machine_argument(other, selection);
+                self.type_references
+                    .insert(TypeReferenceNode::ConstructorCarrier(selection))
+            }
             TypeReferenceNode::Callable { signature } => {
                 let signature =
                     self.copy_state_signature(other, other.items.state_signature(*signature));

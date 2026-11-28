@@ -444,9 +444,11 @@ fn lower_type_reference_node(
                 },
             }))
         }
-        TypeReferenceNode::StaticSelection(_) => Err(Diagnostic::error(
-            "a scoped type selection must resolve to an admitted declared type before typed lowering",
-        )),
+        TypeReferenceNode::ConstructorCarrier(_) | TypeReferenceNode::StaticSelection(_) => {
+            Err(Diagnostic::error(
+                "a scoped type selection must resolve to an admitted declared type before typed lowering",
+            ))
+        }
         TypeReferenceNode::ConstExpression(expression) => {
             let expression = lower_expression_into_table(lowerer, syntax_trees, *expression)?;
             Ok(TypeReference::ConstExpression(

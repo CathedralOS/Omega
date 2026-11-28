@@ -40,3 +40,49 @@ fn constructor_paths_keep_authored_field_evaluation_order_and_full_span() {
         }
     }
 }
+
+#[test]
+fn an_applied_constructor_keeps_the_arguments_on_each_named_owner() {
+    use syntax_trees::types::TypeReferenceNode;
+
+    let source = "const V: T = Envelope::<u32>::Body::<bool>::Value { value: true };";
+    let parsed = crate::tests::parse_source(source);
+    let literal = parsed
+        .expressions
+        .iter_expressions()
+        .find_map(|(_, node)| {
+            if let ExpressionNode::StructLiteral(literal) = node {
+                Some(literal)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert_eq!(
+        literal.constructor_name.as_str(&parsed),
+        "Envelope::Body::Value"
+    );
+    let span = literal.constructor_name.source_span().span;
+    assert_eq!(
+        &source[span.start..span.end],
+        "Envelope::<u32>::Body::<bool>::Value"
+    );
+    let TypeReferenceNode::ConstructorCarrier(path) = parsed
+        .type_references
+        .type_reference(literal.application_type)
+    else {
+        panic!("an applied literal retains its entire scoped selection");
+    };
+    let mut segment = path;
+    for (name, argument) in [("Envelope", "u32"), ("Body", "bool")] {
+        assert_eq!(segment.path[0].as_str(&parsed), name);
+        let application = segment.application.as_ref().unwrap();
+        assert_eq!(application.arguments[0].path[0].as_str(&parsed), argument);
+        segment = parsed
+            .expressions
+            .static_member(application.member)
+            .unwrap();
+    }
+    assert_eq!(segment.path[0].as_str(&parsed), "Value");
+    assert!(segment.application.is_none());
+}

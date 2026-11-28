@@ -1305,7 +1305,7 @@ fn validate_selected_const_type(
        | TypeReferenceNode::Callable { .. }
 
        | TypeReferenceNode::ConstExpression(_)
-       | TypeReferenceNode::StaticSelection(_)
+       | TypeReferenceNode::ConstructorCarrier(_) | TypeReferenceNode::StaticSelection(_)
 => Err(
            "const index types require finite structural values with decidable equality and one canonical form"
                .to_owned(),

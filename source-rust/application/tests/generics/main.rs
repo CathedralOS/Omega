@@ -3,6 +3,7 @@ mod program;
 #[path = "../support/mod.rs"]
 mod support;
 
+mod applied_constructors;
 mod declaration_copy_layout;
 mod generic_case_payloads;
 mod generic_parameter_ownership;

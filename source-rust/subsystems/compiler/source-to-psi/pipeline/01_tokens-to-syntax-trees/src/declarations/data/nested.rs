@@ -75,6 +75,13 @@ impl NestedData {
                 | TypeReferenceNode::Generic {
                     base_name: name, ..
                 } => name,
+                TypeReferenceNode::ConstructorCarrier(selection)
+                | TypeReferenceNode::StaticSelection(selection) => {
+                    let Some(head) = selection.path.first_mut() else {
+                        continue;
+                    };
+                    head
+                }
                 _ => continue,
             };
             if let Some(qualified) = joined(name) {
