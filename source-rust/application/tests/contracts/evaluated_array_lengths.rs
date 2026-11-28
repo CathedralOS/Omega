@@ -62,3 +62,24 @@ machine main() crashes Trap {
 "#,
     );
 }
+
+#[test]
+fn measuring_a_field_finishes_its_temporary_owner() {
+    program::assert_silent_return(
+        r#"data Counter { value: u64; }
+data Envelope<'view> dropped by finish { counter: @'view mutable Counter; rows: [u8; 2]; }
+machine finish(envelope: Envelope) {
+    let { counter, rows as _ } = move envelope;
+    counter.value = 19u64;
+}
+machine make<'view>(counter: @'view mutable Counter) -> Envelope<'view> {
+    Envelope { counter: counter, rows: [13u8,21u8] }
+}
+machine main() crashes Trap {
+    let mutable counter: Counter = Counter { value: 0u64 };
+    let count: u64 = make(@mutable counter).rows.length;
+    match count == 2u64 && counter.value == 19u64 { true -> {}, false -> { crash Trap; }, }
+}
+"#,
+    );
+}

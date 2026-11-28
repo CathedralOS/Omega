@@ -5309,6 +5309,9 @@ impl<'a> Lowering<'a> {
         let at = continuing!(self.located(base));
         self.measure_indexed_views(at.root, &at.path, source)?;
         let (_, _, length) = self.collection_length_at(&at, source)?;
+        if at.fresh {
+            self.retire_homes(&[at.root], source)?;
+        }
         Ok(Reached::Value(Value::Scalar(length)))
     }
 
