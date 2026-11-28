@@ -267,8 +267,10 @@ impl TargetProfile {
             | Self::MacosX64
             | Self::WindowsX64
             | Self::WindowsArm64
-            | Self::UefiX64 => semantic_vocabulary::IntegerType::address(64).ok(),
-            Self::CrossPlatformCli | Self::LocalUnchecked | Self::AlphaBootstrap => None,
+            | Self::UefiX64
+            // Alpha address operands are eight-byte offsets into its byte memory.
+            | Self::AlphaBootstrap => semantic_vocabulary::IntegerType::address(64).ok(),
+            Self::CrossPlatformCli | Self::LocalUnchecked => None,
         }
     }
 

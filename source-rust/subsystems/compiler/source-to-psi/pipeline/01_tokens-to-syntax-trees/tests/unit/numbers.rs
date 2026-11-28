@@ -8,8 +8,9 @@ use crate::literals::numbers::{FloatLiteralKind, validate_float_literal};
 #[test]
 fn an_integer_suffix_lands_the_literal_in_the_carrier_it_spells() {
     use crate::literals::numbers::{
-        FixedInteger, IntegerLiteralKind, LandedIntegerType, NumericBase, parse_integer_literal,
+        IntegerLiteralKind, LandedIntegerType, NumericBase, parse_integer_literal,
     };
+    use numerics::integer_carrier::{FixedInteger, IntegerSign};
     let suffixed = |text: &str, base| {
         parse_integer_literal(
             text,
@@ -53,13 +54,20 @@ fn an_integer_suffix_lands_the_literal_in_the_carrier_it_spells() {
             "{text}"
         );
     }
+    for (text, sign) in [("7u", IntegerSign::Unsigned), ("7i", IntegerSign::Signed)] {
+        let literal = suffixed(text, NumericBase::Decimal).unwrap();
+        assert_eq!(
+            literal.landing().unwrap().landed_type,
+            LandedIntegerType::Unbounded(sign)
+        );
+    }
     /*
         `usize`, `isize` and the proof sorts are not carrier
         spellings, so their suffixes are refused rather than
         read as an unsuffixed literal.
     */
     for text in [
-        "7u0", "7i0", "7u", "7i", "7q8", "7u08", "7usize", "7isize", "7nat", "7Nat",
+        "7u0", "7i0", "7q8", "7u08", "7usize", "7isize", "7nat", "7Nat",
     ] {
         assert_eq!(
             suffixed(text, NumericBase::Decimal).unwrap_err(),

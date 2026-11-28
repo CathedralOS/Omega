@@ -1,15 +1,17 @@
 use main.omg as backing;
+use {allocation_bump}/bump/bump.omg as allocator;
 use {omega}/language/core/extent.omg as range;
 
 
 // Only the tail is allocatable. Original geometry is a reset obligation,
 // not authority: every byte belongs to the tail or an issued linear extent.
+// The capacity endpoint uses the proof-integer definition of extent::no_wrap.
 // Empty tails retain a representable base rather than a one-past address.
 public data Bump
 requires
     self.remaining == self.tail.length,
     self.remaining <= self.capacity,
-    |range|::no_wrap(self.base, self.capacity),
+    embed(self.base) + embed(self.capacity) <= address::Bound,
     self.tail.length == 0 || embed(self.tail.base) + embed(self.tail.length) == embed(self.base) + embed(self.capacity)
 {
     tail: |backing|::VacantStorage;
@@ -18,15 +20,28 @@ requires
     capacity: u64;
 }
 
+// Keep these public records owned by allocation while delegation transfers the whole linear tail.
+machine restore(value: |allocator|::Bump) -> Bump
+ensures result.base == value.base, result.capacity == value.capacity,
+    result.remaining == value.remaining, result.tail.length == value.tail.length
+{
+    Bump { tail: value.tail, remaining: value.remaining, base: value.base, capacity: value.capacity }
+}
+
+machine transfer(value: Bump) -> |allocator|::Bump
+ensures result.base == value.base, result.capacity == value.capacity,
+    result.remaining == value.remaining, result.tail.length == value.tail.length
+{
+    |allocator|::Bump { tail: value.tail, remaining: value.remaining, base: value.base, capacity: value.capacity }
+}
+
 public machine open(whole: |backing|::VacantStorage) -> Bump
 ensures
     result.base == whole.base,
     result.capacity == whole.length,
     result.remaining == whole.length
 {
-    let base: address = whole.base;
-    let capacity: u64 = whole.length;
-    Bump { tail: whole, remaining: capacity, base: base, capacity: capacity }
+    restore(|allocator|::open(whole))
 }
 public data Attempt {
     case Allocated(allocation: |backing|::VacantStorage);
@@ -55,11 +70,13 @@ ensures
     result.length == length,
     available == 0 || embed(result.base) + embed(available) == embed(strategy.base) + embed(strategy.capacity)
 {
-    let tail: |backing|::VacantStorage = strategy.tail;
-    let parts: |range|::VacantExtentParts = |range|::split_vacant_extent(tail, length);
-    strategy.tail = parts.rest;
-    strategy.remaining = available - length;
-    parts.taken
+    let mutable state: |allocator|::Bump = |allocator|::Bump {
+        tail: strategy.tail, remaining: strategy.remaining, base: strategy.base, capacity: strategy.capacity
+    };
+    let issued: |backing|::VacantStorage = |allocator|::allocate(@mutable state, length, available);
+    strategy.tail = state.tail;
+    strategy.remaining = state.remaining;
+    issued
 }
 
 public machine check_remaining(remaining: u64, previous: u64, length: u64)
@@ -103,8 +120,5 @@ ensures
     result.capacity == strategy.capacity,
     result.base == strategy.base
 {
-    let base: address = strategy.base;
-    let capacity: u64 = strategy.capacity;
-    let whole: |backing|::VacantStorage = |range|::merge_vacant_extents(retired, strategy.tail);
-    Bump { tail: whole, remaining: capacity, base: base, capacity: capacity }
+    restore(|allocator|::reset(transfer(strategy), retired))
 }

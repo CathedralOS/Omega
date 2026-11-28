@@ -2,9 +2,9 @@
 // Expected exit: 0
 domain<const Bound: u64> u64::BelowIndex<Bound> requires self < Bound;
 // Place: const name. A named constant carries the scoped instance.
-const SCALAR: u64 in BelowIndex<4> = 3;
+const SCALAR: u64 in BelowIndex<4> = 3u64 as +BelowIndex<4>;
 machine verify(observed: u64 in BelowIndex<4>, flag: bool) crashes Trap {
-    transition (flag && (observed as u64) == 3) || (!flag && (observed as u64) == 3) {
+    transition (flag && (observed as -BelowIndex<4>) == 3) || (!flag && (observed as -BelowIndex<4>) == 3) {
         true -> done(),
         _ -> bad()
     }

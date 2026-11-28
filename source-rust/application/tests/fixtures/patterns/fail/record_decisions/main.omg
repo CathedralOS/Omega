@@ -1,0 +1,61 @@
+data Header [copy] { ok: u8; version: u8; }
+
+machine pick(header: @Header) -> u8 {
+    match header {
+        Header { ok: 0u8, version } -> version,
+        Header { ok as _, version } if version == 3u8 -> 19u8,
+    }
+}
+machine route(header: @Header) -> u8 {
+    transition header {
+        Header { ok: 0u8, version } -> hit(version),
+        Header { ok as _, version } if version == 3u8 -> hit(19u8),
+        _ -> hit(11u8),
+    }
+    machine hit(value: u8) -> u8 { value }
+}
+machine both(header: @Header, expected: u8) -> bool {
+    pick(header) == expected && route(header) == expected
+}
+
+machine take(flag: @mutable bool) -> Header {
+    let first: bool = $flag;
+    $flag = false;
+    let version: u8 = match first { true -> 5u8, false -> 11u8 };
+    Header { ok: 0u8, version: version }
+}
+
+machine clear(flag: @mutable bool) -> bool {
+    let before: bool = $flag;
+    $flag = false;
+    before
+}
+
+machine guarded(header: @Header, flag: @mutable bool) -> u8 {
+    match header {
+        Header { ok: 0u8, version } if clear(flag) -> version,
+        _ -> 2u8,
+    }
+}
+
+machine main() crashes Trap {
+    let one: Header = Header { ok: 0u8, version: 7u8 };
+    let two: Header = Header { ok: 2u8, version: 3u8 };
+    let three: Header = Header { ok: 2u8, version: 4u8 };
+    let mutable flag: bool = true;
+    let saved: u8 = match take(@mutable flag) {
+        Header { ok: 1u8, .. } -> 13u8,
+        Header { ok: 0u8, version } -> version,
+        _ -> 17u8,
+    };
+    let mutable guard_flag: bool = true;
+    let skipped: u8 = guarded(@two, @mutable guard_flag);
+    let untouched: bool = guard_flag;
+    let accepted: u8 = guarded(@one, @mutable guard_flag);
+    let ordered: bool = skipped == 2u8 && untouched && accepted == 7u8 && !guard_flag;
+    transition ordered && both(@one, 7u8) && both(@two, 19u8) && both(@three, 11u8) && saved == 5u8 && !flag {
+        true -> done(), false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

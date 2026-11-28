@@ -109,13 +109,13 @@ pub(crate) mod carrier_encoding {
             (IntegerCarrier::Fixed, IntegerSign::Signed) => 2,
             (IntegerCarrier::Address, IntegerSign::Unsigned) => 3,
             (IntegerCarrier::Address, IntegerSign::Signed) => 4,
+            (IntegerCarrier::Unbounded, IntegerSign::Signed) => 5,
+            (IntegerCarrier::Unbounded, IntegerSign::Unsigned) => 6,
         });
         // This fingerprints raw refinement/receiving metadata; it does not
         // establish executable closure. Keep scoped widths distinct while the
         // published native owner remains responsible for concrete carriers.
-        integer_type
-            .width()
-            .write_identity(|part| bytes.bytes(part));
+        integer_type.write_width_identity(|part| bytes.bytes(part));
     }
 
     pub(super) fn encode_integer_value(bytes: &mut CanonicalBytes, value: IntegerValue) {
@@ -575,6 +575,12 @@ pub(crate) mod proposition_encoding {
             S::Boolean(value) => {
                 bytes.u8(2);
                 bytes.boolean(*value);
+            }
+            S::WideInteger { scalar_type, value } => {
+                bytes.u8(46);
+                encode_integer_type(bytes, *scalar_type);
+                bytes.boolean(value.is_negative());
+                bytes.slice(value.magnitude_words(), |bytes, word| bytes.u64(*word));
             }
             S::Integer { scalar_type, value } => {
                 bytes.u8(3);

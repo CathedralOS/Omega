@@ -1160,7 +1160,8 @@ mod type_structure {
             TypeReferenceNode::ConstExpression(expression) => {
                 collect_expression_binder_mentions(syntax, *expression, parameters, mentions);
             }
-            TypeReferenceNode::StaticSelection(selection) => {
+            TypeReferenceNode::ConstructorCarrier(selection)
+            | TypeReferenceNode::StaticSelection(selection) => {
                 super::collect_static_argument_binder_mentions(
                     syntax, selection, parameters, mentions,
                 );
@@ -2327,7 +2328,7 @@ pub(super) fn normalize_applied_operands(syntax: &mut SyntaxTrees) -> Result<(),
         }
     }
     for (operand, path) in operands {
-        let reference = super::callable_types::argument_type(syntax, &path)?;
+        let reference = super::static_type_arguments::argument_type(syntax, &path)?;
         syntax
             .expressions
             .replace_expression(operand, ExpressionNode::TypeExpression(reference));

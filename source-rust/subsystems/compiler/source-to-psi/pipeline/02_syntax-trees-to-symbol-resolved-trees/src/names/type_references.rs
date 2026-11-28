@@ -237,6 +237,7 @@ mod assignment {
     pub(in crate::resolution::names) fn assign_type_reference_symbols(
         program: &mut SymbolResolvedTrees,
         symbols: &SymbolTable,
+        openings: &mut crate::resolution::names::runtime_callable_types::CallableOpenings,
     ) {
         let cleanup_entries = program
             .machines
@@ -280,7 +281,7 @@ mod assignment {
             .roots
             .data_definitions
             .for_each_mut(|data_definition| {
-                let type_parameters = data_type_parameters
+                let mut type_parameters = data_type_parameters
                     .span_or_empty(data_definition.type_parameters)
                     .to_vec();
                 macro_rules! assign {
@@ -412,10 +413,31 @@ mod assignment {
                         }
                     }
                 }
+                let parameters_before_fields = type_parameters.len();
                 for member in data_members.span_mut_or_empty(data_definition.members) {
                     match member {
                         DataMember::Field(field) => {
                             assign!(&mut field.type_reference);
+                            openings.include_field_types(
+                                child_type_references,
+                                &field.type_reference,
+                                &type_parameters[parameters_before_fields..],
+                                &program.tables.declarations.runtime_callable_contracts,
+                            );
+                            // A field that holds a mathematical type binds that type
+                            // for the fields that follow it in the dependent pair.
+                            if let TypeReference::Generic(application) = &field.type_reference
+                                && symbols
+                                    .fixed_core_declaration_for_symbol(application.base_symbol)
+                                    == Some(symbols::FixedCoreDeclaration::Type)
+                            {
+                                type_parameters.push(TypeParameter {
+                                    name: field.name.clone(),
+                                    symbol: field.symbol,
+                                    kind: TypeParameterKind::Type,
+                                    bounds: Default::default(),
+                                });
+                            }
                         }
                         DataMember::Variant(variant) => {
                             for field in data_payload_fields.span_mut_or_empty(variant.payload) {

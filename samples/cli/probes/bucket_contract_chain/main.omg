@@ -23,7 +23,7 @@ data Bucket {
 
 // Empty the bucket and ESTABLISH the has-room fact for the next push. The
 // strict `<` is justified by this concrete capacity (3 > 0).
-machine Bucket::clear(bucket: @mutable Bucket)
+machine clear(bucket: @mutable Bucket)
 ensures
     bucket.length < bucket.items.length
 {
@@ -32,7 +32,7 @@ ensures
 
 // Append: requires provable spare room, guarantees non-emptiness plus the
 // popped slot's bound for the call after it.
-machine Bucket::push(bucket: @mutable Bucket, value: u8 in Wrapping)
+machine push(bucket: @mutable Bucket, value: u8 in Wrapping)
 requires
     bucket.length < bucket.items.length
 ensures
@@ -46,7 +46,7 @@ ensures
 }
 
 // Read within the live length through the slice view.
-machine Bucket::get(bucket: @Bucket, index: u64 in Wrapping) -> u8
+machine get(bucket: @Bucket, index: u64 in Wrapping) -> u8
 requires
     bucket.length > index,
     index < bucket.items.length
@@ -57,7 +57,7 @@ requires
 
 // Pop the top: capture the value BEFORE the length write (the trailing
 // local return spelling).
-machine Bucket::pop(bucket: @mutable Bucket) -> u8
+machine pop(bucket: @mutable Bucket) -> u8
 requires
     bucket.length > 0,
     bucket.length - 1 < bucket.items.length
@@ -71,10 +71,10 @@ requires
 
 machine bucket_contract_chain() {
     let mutable bucket: Bucket = Bucket { items: [0, 0, 0], length: 0 };
-    Bucket::clear(@mutable bucket);
-    Bucket::push(@mutable bucket, 7);
-    let first: u8 = Bucket::get(@bucket, 0);
-    let popped: u8 = Bucket::pop(@mutable bucket);
+    clear(@mutable bucket);
+    push(@mutable bucket, 7);
+    let first: u8 = get(@bucket, 0);
+    let popped: u8 = pop(@mutable bucket);
     transition first == 7 {
         true -> judge(popped),
         _ -> done(71)

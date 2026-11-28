@@ -24,9 +24,11 @@ data Main {
 }
 machine number(main: @mutable Main, value: f64) reaches |process_authority|::StandardOutput {
     let converted: i32 in Saturating = |float_operations|::I32::from_f64(value);
-    let integer: i32 = converted as i32;
+    let integer: i32 = converted as -Saturating;
     transition { _ -> digits(main, integer, 1000000000) }
-    machine digits(main: @mutable Main, integer: i32, divisor: i32) {
+    machine digits(main: @mutable Main, integer: i32, divisor: i32)
+    requires divisor >= 1
+    {
         |console|::Console::write_byte(48 + (integer / divisor) % 10);
         transition divisor >= 10 { true -> digits(main, integer, divisor / 10), false -> done() }
     }
@@ -38,41 +40,41 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     transition first {
         |console|::ByteRead::Error -> invalid_input(main),
         |console|::ByteRead::Eof -> suite(main),
-        |console|::ByteRead::Byte { value } -> select(main, value)
+        |console|::ByteRead::Byte { value } -> block select(main, value)
     }
     machine select(main: @mutable Main, value: i32) {
         transition value {
-            10 -> blank_suite(main),
-            97 -> selected_suite(main),
-            _ -> select_digit(main, value)
+            10 -> block blank_suite(main),
+            97 -> block selected_suite(main),
+            _ -> block select_digit(main, value)
         }
     }
     machine select_digit(main: @mutable Main, value: i32) {
-        transition value >= 48 && value <= 54 { true -> selected(main, value - 48), false -> invalid_input(main) }
+        transition value >= 48 && value <= 54 { true -> block selected(main, value - 48), false -> invalid_input(main) }
     }
     machine selected(main: @mutable Main, selection: i32) {
         main.selection = selection;
         main.all = false;
-        transition { _ -> tail(main) }
+        transition { _ -> block tail(main) }
     }
     machine selected_suite(main: @mutable Main) {
         main.selection = 0; main.all = true;
-        transition { _ -> tail(main) }
+        transition { _ -> block tail(main) }
     }
     machine tail(main: @mutable Main) {
         let tail: |console|::ByteRead = block |console|::Console::read_byte();
         transition tail {
             |console|::ByteRead::Error -> invalid_input(main),
             |console|::ByteRead::Eof -> load(main),
-            |console|::ByteRead::Byte { value } -> tail_check(main, value)
+            |console|::ByteRead::Byte { value } -> block tail_check(main, value)
         }
     }
     machine tail_check(main: @mutable Main, value: i32) {
-        transition value == 10 { true -> after_line(main), false -> invalid_input(main) }
+        transition value == 10 { true -> block after_line(main), false -> invalid_input(main) }
     }
     machine blank_suite(main: @mutable Main) {
         main.selection = 0; main.all = true;
-        transition { _ -> after_line(main) }
+        transition { _ -> block after_line(main) }
     }
     machine after_line(main: @mutable Main) {
         let remaining: |console|::ByteRead = block |console|::Console::read_byte();
@@ -152,7 +154,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition index >= 0 && index < 4 { true -> symmetry_pair(main, index), false -> diagnostic(main) }
     }
     machine symmetry_pair(main: @mutable Main, index: i32) {
-        let difference: f64 = |math|::abs_f64(main.powers[index] - main.powers[8 - index]);
+        let mirror: i32 = 8 - index;
+        let difference: f64 = |math|::abs_f64(main.powers[index] - main.powers[mirror]);
         main.symmetry = |math|::max_f64(main.symmetry, difference);
         transition { _ -> symmetry_guard(main, index + 1) }
     }

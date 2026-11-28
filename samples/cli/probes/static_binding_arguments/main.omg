@@ -37,7 +37,7 @@ machine ordinary_argument(phase: @mutable i32) -> i32 {
     $phase = 2;
     transition previous == 1 { true -> 65, _ -> 0 }
 }
-machine Main::main(context: @mutable Main) reaches Character crashes Trap {
+machine exercise(context: @mutable Main) reaches Character crashes Trap {
     write(@mutable context.value);
     let established: @mutable i32 = authority(@mutable context.phase);
     let value: i32 = Character::echo(ordinary_argument(@mutable context.phase));
@@ -51,5 +51,5 @@ machine Main::main(context: @mutable Main) reaches Character crashes Trap {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches Character crashes Trap {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

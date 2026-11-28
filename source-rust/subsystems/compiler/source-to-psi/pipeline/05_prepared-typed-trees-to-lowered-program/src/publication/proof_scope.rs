@@ -49,6 +49,18 @@ fn non_callable_source(
         }
         return Ok(Some("a logical requirement has no executable source body"));
     }
+    // An open template has a checking contract, while compiler evaluation
+    // requires an executable source declaration with a closed call graph.
+    if machine.declaration.is_none()
+        && elaboration
+            .generic_callable_declarations
+            .binary_search_by_key(&machine.id, |declaration| declaration.machine)
+            .is_ok()
+    {
+        return Ok(Some(
+            "an open generic template has no executable declaration",
+        ));
+    }
     if machine.declaration.is_none()
         && typed.machine_by_symbol(symbol).is_none()
         && (typed.trait_machine_signature(symbol).is_some()

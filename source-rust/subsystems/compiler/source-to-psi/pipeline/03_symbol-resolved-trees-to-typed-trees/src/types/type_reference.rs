@@ -1699,9 +1699,7 @@ pub(crate) mod const_arguments {
                     };
                     let primitive = match carrier {
                         Carrier::Integer(landed) => {
-                            crate::source_state::types::PrimitiveType::Integer(
-                                landed.value_carrier(),
-                            )
+                            crate::source_state::types::PrimitiveType::from_landed_integer(landed)
                         }
                         Carrier::Boolean => crate::source_state::types::PrimitiveType::Bool,
                     };
@@ -1887,7 +1885,7 @@ pub(crate) mod const_arguments {
                         ..Default::default()
                     };
                     match program.prepare_callable_scalar_argument(
-                        crate::source_state::types::PrimitiveType::Integer(landed.value_carrier()),
+                        crate::source_state::types::PrimitiveType::from_landed_integer(*landed),
                         &argument,
                     ) {
                         Ok(ExpressionNode::Integer(value)) => Ok(Some(
@@ -4336,37 +4334,48 @@ pub(crate) fn lower_type_reference_into_table(
     lowerer: &mut Lowerer,
     type_reference: &resolved::types::TypeReference,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
-    let first = lowerer
-        .typed_trees
-        .type_reference_table
-        .type_reference_count();
-    let reference = lower_type_reference_into_trees_with_exposure(
+    lower_declared_type(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
-        type_reference,
+        lowerer.source_owner,
         lowerer.type_reference_exposure,
-    )?;
-    retain_new_type_owners(lowerer, first)?;
+        type_reference,
+    )
+}
+
+pub(crate) fn lower_declared_type(
+    source: &resolved::SymbolResolvedTrees,
+    target: &mut typed::TypedTrees,
+    owner: symbols::SymbolHandle,
+    exposure: Option<AuthoredDeclarationSelectionExposure>,
+    reference: &resolved::types::TypeReference,
+) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
+    let first = target.type_reference_table.type_reference_count();
+    let reference =
+        lower_type_reference_into_trees_with_exposure(source, target, reference, exposure)?;
+    retain_new_type_owners(target, owner, first)?;
     Ok(reference)
 }
 
 /// A declared type keeps its lexical owner when another reader later uses it.
 /// Supplied arguments already retain their own owners and must keep them.
-fn retain_new_type_owners(lowerer: &mut Lowerer, first: usize) -> Result<(), Diagnostic> {
-    if !lowerer.source_owner.is_valid() {
+fn retain_new_type_owners(
+    target: &mut typed::TypedTrees,
+    owner: symbols::SymbolHandle,
+    first: usize,
+) -> Result<(), Diagnostic> {
+    if !owner.is_valid() {
         return Ok(());
     }
-    let references = lowerer
-        .typed_trees
+    let references = target
         .type_reference_table
         .type_reference_rows_from(first)
         .map(|(reference, _)| reference)
         .collect::<Vec<_>>();
     for reference in references {
-        lowerer
-            .typed_trees
+        target
             .type_reference_table
-            .retain_operand_lifetime_owner(reference, lowerer.source_owner)
+            .retain_operand_lifetime_owner(reference, owner)
             .map_err(Diagnostic::error)?;
     }
     Ok(())
@@ -4410,7 +4419,7 @@ pub(crate) fn lower_type_reference_handle_from_table(
         type_reference,
         Some(AuthoredDeclarationSelectionExposure::PrivateImplementation),
     )?;
-    retain_new_type_owners(lowerer, first)?;
+    retain_new_type_owners(&mut lowerer.typed_trees, lowerer.source_owner, first)?;
     Ok(reference)
 }
 

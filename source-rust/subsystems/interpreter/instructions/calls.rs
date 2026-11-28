@@ -4176,7 +4176,38 @@ impl<'artifact> TerminalExecution<'artifact> {
         operation: &terminal_psi::Operation,
         handler: &mut impl TerminalEffectHandler,
     ) -> Result<OperationFlow, TerminalInterpretError> {
-        dispatched_operation!(operation => PortWrite { service, port, value });
+        let (service, port, value) = match operation.kind {
+            OperationKind::PortWrite {
+                service,
+                port,
+                value,
+            } => (service, port, value),
+            OperationKind::RegisterAccess {
+                service: Some(service),
+                event: terminal_psi::RegisterAccessEvent::PortWrite { port, value },
+            } => {
+                let operand = |id, width| {
+                    let (ty, semantic_vocabulary::IntegerValue::Unsigned(value)) =
+                        self.integer_operand(id)?
+                    else {
+                        return Err(malformed());
+                    };
+                    let expected = semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        width,
+                    )
+                    .map_err(|_| malformed())?;
+                    if ty != expected {
+                        return Err(malformed());
+                    }
+                    Ok(value)
+                };
+                let port = u16::try_from(operand(port, 16)?).map_err(|_| malformed())?;
+                let byte = u8::try_from(operand(value, 8)?).map_err(|_| malformed())?;
+                (service, port, byte)
+            }
+            _ => return Err(malformed()),
+        };
         if !matches!(operation.result, terminal_psi::OperationResult::Unit) {
             return Err(malformed());
         }
@@ -4415,5 +4446,124 @@ mod finite_family_tests {
                 assert_eq!(execution.current_machine, MachineId::new(1).unwrap());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod port_output_tests {
+    use super::*;
+    use crate::TerminalScalarValue;
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, OperationId, ServiceId, ValueId,
+    };
+    use terminal_psi::{Operation, OperationResult, RegisterAccessEvent};
+
+    #[test]
+    fn literal_and_runtime_operands_reach_the_supplied_port_handler() {
+        #[derive(Default)]
+        struct Ports(Vec<(ServiceId, u16, u8)>);
+        impl TerminalEffectHandler for Ports {
+            fn handle_effect(
+                &mut self,
+                effect: &TerminalEffect,
+            ) -> Result<(), TerminalEffectRejection> {
+                let TerminalEffect::PortWrite {
+                    service,
+                    port,
+                    value,
+                    ..
+                } = *effect
+                else {
+                    return Err(TerminalEffectRejection::new(
+                        "unexpected effect in port test",
+                    ));
+                };
+                if !matches!(port, 0x20 | 0xa0) {
+                    return Err(TerminalEffectRejection::new("port outside modeled PIC"));
+                }
+                self.0.push((service, port, value));
+                Ok(())
+            }
+        }
+
+        let mut execution = TerminalExecution::start_with_program(
+            frames::tests::empty_program(),
+            &[],
+            Default::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let port = ValueId::new(1).unwrap();
+        let byte = ValueId::new(2).unwrap();
+        for (id, width, value) in [(port, 16, 0xa0), (byte, 8, 0x31)] {
+            execution
+                .values
+                .insert(
+                    id,
+                    TerminalScalarValue::Integer {
+                        scalar_type: IntegerType::new(IntegerSign::Unsigned, width).unwrap(),
+                        value: IntegerValue::Unsigned(value),
+                    },
+                )
+                .unwrap();
+        }
+        let service = ServiceId::new(1).unwrap();
+        let mut ports = Ports::default();
+        let immediate = Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::PortWrite {
+                service,
+                port: 0x20,
+                value: 0x20,
+            },
+        );
+        let dynamic = Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Unit,
+            OperationKind::RegisterAccess {
+                service: Some(service),
+                event: RegisterAccessEvent::PortWrite { port, value: byte },
+            },
+        );
+        execution
+            .execute_port_write(&immediate, &mut ports)
+            .unwrap();
+        execution.execute_port_write(&dynamic, &mut ports).unwrap();
+        assert_eq!(ports.0, [(service, 0x20, 0x20), (service, 0xa0, 0x31)]);
+
+        execution
+            .values
+            .insert(
+                port,
+                TerminalScalarValue::Integer {
+                    scalar_type: IntegerType::new(IntegerSign::Unsigned, 16).unwrap(),
+                    value: IntegerValue::Unsigned(0x40),
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            execution.execute_port_write(&dynamic, &mut ports),
+            Err(TerminalInterpretError::EffectRejected { .. })
+        ));
+        assert_eq!(ports.0.len(), 2);
+        assert_eq!(execution.effects.len(), 2);
+
+        execution
+            .values
+            .insert(
+                byte,
+                TerminalScalarValue::Integer {
+                    scalar_type: IntegerType::new(IntegerSign::Unsigned, 16).unwrap(),
+                    value: IntegerValue::Unsigned(0x31),
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            execution.execute_port_write(&dynamic, &mut ports),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert_eq!(ports.0.len(), 2);
     }
 }

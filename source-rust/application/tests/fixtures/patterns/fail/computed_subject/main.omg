@@ -1,0 +1,18 @@
+data Reading [copy] { first: bool; second: bool; }
+
+machine read_then_clear(flag: @mutable bool) -> Reading {
+    let before: bool = $flag;
+    $flag = false;
+    Reading { first: before, second: before }
+}
+
+machine main() crashes Trap {
+    let mutable flag: bool = true;
+    let (first, second, extra) = read_then_clear(@mutable flag);
+    let mutable discarded: bool = true;
+    let { .. } = read_then_clear(@mutable discarded);
+    let (left, right) = Reading { first: true, second: false };
+    transition first && second && !flag && !discarded && left && !right { true -> done(), _ -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

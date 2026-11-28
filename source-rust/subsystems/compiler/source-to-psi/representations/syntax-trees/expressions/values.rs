@@ -236,6 +236,13 @@ impl ExpressionTable {
         self.identifier_path_members.span_or_empty(span)
     }
 
+    pub fn identifier_path_members_mut(
+        &mut self,
+        span: HandleSpan<Identifier>,
+    ) -> &mut [Identifier] {
+        self.identifier_path_members.span_mut_or_empty(span)
+    }
+
     pub fn iter_expressions(&self) -> impl Iterator<Item = (ExpressionHandle, &ExpressionNode)> {
         self.expressions.iter()
     }
@@ -511,6 +518,27 @@ pub struct StaticMachineArgument {
     pub application: Option<Box<StaticSymbolApplication>>,
     pub const_literal: Option<numeric_literals::IntegerLiteral>,
     pub evidence_projection: Option<EvidenceProjection>,
+}
+
+impl StaticMachineArgument {
+    /// The identifiers of a scoped selection, including members after each application.
+    pub fn selected_name(&self, syntax: &crate::SyntaxTrees) -> Option<Identifier> {
+        use crate::identifier::JoinedSyntaxPath;
+        let mut segment = self;
+        let mut span = segment.path.first()?.source_span();
+        let mut name = segment.path.joined_path_in(syntax);
+        while let Some(member) = segment
+            .application
+            .as_ref()
+            .and_then(|application| syntax.expressions.static_member(application.member))
+        {
+            name.push_str("::");
+            name.push_str(&member.path.joined_path_in(syntax));
+            segment = member;
+        }
+        span.span.end = segment.path.last()?.source_span().span.end;
+        Some(Identifier::new(name, span))
+    }
 }
 
 #[derive(

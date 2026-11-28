@@ -51,10 +51,17 @@ zero normalization, duplicate handling and symmetry diagnostics.
 From the repository root, with a compiler built from the same base:
 
 On `linux_x86_64`, all 15 authored input fixtures now agree in native and
-Terminal execution: eight valid selections exit 0, five malformed-input cases
+Psi execution: eight valid selections exit 0, five malformed-input cases
 exit 64, and two invalid geometries exit 65. Both execution streams are checked
 against the frozen 45-row oracle, including symmetry, duplicates, null flags,
 row order and completion markers.
+
+On `omega-mac`, all 15 native runs matched the macOS-target Psi output byte
+for byte. The eight valid inputs matched the frozen numerical oracle and
+returned status zero. Darwin's zero status cannot distinguish an explicit
+exit from a normal return. The five malformed inputs exited 64, and the two
+invalid geometries exited 65. The compiler also rejected the control that
+writes index 4 of a four-element array.
 
 Each selector and phase-reduction dispatch now covers its own subject, following
 [dispatch coverage](../../../../wiki/spec/language/patterns.md#coverage-and-domain-tests).
@@ -66,7 +73,7 @@ absolute tolerances rather than requiring bit-identical floating-point values.
 ```sh
 export OMEGA_LIBRARY_ROOT="$PWD/source/library"
 OMEGA=/absolute/path/to/omega
-SAMPLE=samples/cli/independent/antenna_array_pattern
+SAMPLE=samples/cli/scientific/antenna_array_pattern
 "$OMEGA" update --project "$SAMPLE" --target linux_x86_64
 # Inspect build/package-manager/review-linux_x86_64.txt and accept only reviewed decisions.
 "$OMEGA" update --project "$SAMPLE" --resume
@@ -81,4 +88,4 @@ acceptance.
 metadata and entry binding. It writes index 4 of `[i32;4]`, violating the
 ordinary bounds obligation. Its rejection must specifically identify
 `cannot prove index \`4\` is within length 4`; unrelated package, type or provider
-rejection is insufficient. Check it separately from the valid application with `omega --check --target linux_x86_64 controls/intended_invalid/invalid.omg` (use its full sample-relative path from the repository root). The alternate source filename keeps it out of runnable-main discovery; the role-aware sample gate discovers and validates this intended-invalid control separately.
+rejection is insufficient. Check it separately from the valid application with `omega --check --target linux_x86_64 controls/intended_invalid/build.omg` (use its full sample-relative path from the repository root). The alternate source filename keeps it out of runnable-main discovery; the role-aware sample gate discovers and validates this intended-invalid control separately.

@@ -10,11 +10,13 @@ name = "terminal_codec"
 path = "src/lib.rs"
 
 [dependencies]
+psi-declaration-encoding = { path = "../declaration-encoding" }
 psi-publication-records = { path = "../publication" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
 record-storage = { path = "../../../../../foundation/record-storage" }
 wire = { path = "../../../../../foundation/wire" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
+terminal-semantics = { path = "../../semantics" }
 terminal-psi = { path = "../.." }
 terminal-wire = { path = "../wire" }
 

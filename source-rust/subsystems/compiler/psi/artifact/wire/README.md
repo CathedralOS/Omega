@@ -73,13 +73,18 @@ match, and source verdicts are reused only when the host trusts the producer.
 
 ## Observation profile
 
-No code builds or checks the
-[TerminalTraceV1 observation profile](../../../../../../wiki/spec/terminal-psi/observations.md):
-no stage derives the profile from a validated module, the encoder writes no
-profile section and acceptance compares none. The earlier unused profile types
-in `observation.rs` were deleted. **OBSERVATION-PROFILE** in
-[TASKS.md](../../../../../../TASKS.md#observation-profile) tracks the deriver,
-codec and acceptance comparison.
+A consumer can reconstruct the static observer from the closed module in a saved
+Psi artifact. The profile starts with its schema version, vocabulary and module
+fingerprint. It records the entry signature and ordered site groups for crashes,
+boundary routes, trapping primitives, ordinary events and external termination.
+Verification reconstructs the canonical bytes and compares the supplied profile
+in full, including row coordinates. Profile agreement identifies the observer.
+A proof of equivalent execution requires additional evidence.
+
+The codec refuses operations and schemas whose observations it cannot describe.
+The inspection CLI writes and checks profiles on request.
+[Observation contract](../../../../../../wiki/spec/terminal-psi/observations.md) ·
+[Codec](../codec/src/observation/mod.rs) · [CLI](../../../../../application/README.md#command-surface)
 
 ## Current-only decoding
 

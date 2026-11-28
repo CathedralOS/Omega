@@ -877,6 +877,7 @@ pub(crate) mod seeded_continuation {
                 AuthoredDeclarationSelectionExposure::PrivateImplementation,
             ),
             admits_contract_policy_operators: false,
+            local_types: Default::default(),
             pending_blocks: Vec::new(),
             block_captures: Vec::new(),
         };
@@ -956,6 +957,7 @@ pub(crate) mod seeded_continuation {
                 AuthoredDeclarationSelectionExposure::PrivateImplementation,
             ),
             admits_contract_policy_operators: false,
+            local_types: Default::default(),
             pending_blocks: Vec::new(),
             block_captures: Vec::new(),
         };
@@ -1597,6 +1599,7 @@ pub fn lower_symbol_resolved_trees(
         type_reference_exposure:
             Some(crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation),
         admits_contract_policy_operators: false,
+        local_types: Default::default(),
         pending_blocks: Vec::new(),
         block_captures: Vec::new(),
     };
@@ -2424,6 +2427,8 @@ pub(crate) struct Lowerer<'source> {
     /// the machine's parameters; no other proof fact has that owner, so every
     /// other fact still rejects the suffix.
     pub(crate) admits_contract_policy_operators: bool,
+    /// The enclosing state’s published parameter and local types.
+    pub(crate) local_types: crate::expressions::statement::LocalTypes,
     /// Blocks an expression lowering produced whose statements the enclosing
     /// statement's lowering still owes (`statement::complete_blocks`).
     pub(crate) pending_blocks: Vec<PendingBlock>,

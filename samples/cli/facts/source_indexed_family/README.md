@@ -25,8 +25,6 @@ That historical evidence establishes closed construction in the direct all-Value
 
 ## Open constructor frontier
 
-Owning requirement: **PROOF-KERNEL-CORE**, source-produced open indexed
-constructor applications; **PROOF-CONTRACT-MIGRATION** retains source delivery.
 The [open constructor witness](open_constructor/main.omg) supplies an immutable
 erased `Vector<Length, Total>` parameter as the child of a constructor with
 symbolic `NextLength` and `NextTotal`. Its own entry contract establishes exact

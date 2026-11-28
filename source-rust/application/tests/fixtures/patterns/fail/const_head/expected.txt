@@ -1,0 +1,2 @@
+the record pattern requires `Flag` with `Tag = 4` but this value supplies 3
+main.omg:3:30

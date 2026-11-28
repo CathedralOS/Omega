@@ -141,6 +141,107 @@ ensures |proof|::Identity::<N>(repeat(s.state, n), N::Z)
 const SAMPLER_RULE: &str = "a static machine argument must have its parameter's formals and result";
 
 #[test]
+fn a_mathematical_pair_can_store_a_small_type_and_its_value() {
+    let source = sequences(
+        REPEAT,
+        "data State { T: |proof|::Type<0>; value: T; }
+machine sample(state: State, n: N) -> N { n }
+machine sample_from_pair(state: State, n: N)
+ensures |proof|::Identity::<N>(sample(state, n), n) {}",
+    );
+    use mathematical_kernel::{Level, Sort, Term};
+
+    let verdicts = judged(&source);
+    assert!(
+        judged_laws(&verdicts)
+            .iter()
+            .any(|law| law == "sample_from_pair")
+    );
+    let law = verdicts
+        .iter()
+        .find_map(|verdict| match verdict {
+            RouteVerdict::Laws(signature) => signature
+                .laws
+                .iter()
+                .find(|law| law.machine == "sample_from_pair"),
+            _ => None,
+        })
+        .unwrap();
+    let mut received = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
+    proof_admission::verify_mathematical_certificate(
+        &mut received.arena,
+        &received.certificate,
+        &mut Default::default(),
+    )
+    .unwrap();
+    let Term::Pi { domain, .. } = received.arena.get(received.certificate.expected) else {
+        panic!("the law quantifies over its state");
+    };
+    let Term::Constant { declaration, .. } = received.arena.get(domain) else {
+        panic!("the state names its declared type");
+    };
+    let state = &received.certificate.signature[declaration as usize];
+    assert_eq!(
+        received.arena.get(state.ty),
+        Term::Sort(Sort::Type(Level::Constant(1)))
+    );
+    let Term::Sigma { domain, codomain } = received.arena.get(state.body.unwrap()) else {
+        panic!("the state retains its type witness and its value");
+    };
+    assert_eq!(
+        received.arena.get(domain),
+        Term::Sort(Sort::Type(Level::Constant(0)))
+    );
+    assert_eq!(received.arena.get(codomain), Term::Variable(0));
+}
+
+#[test]
+fn constructing_a_dependent_pair_checks_its_type_witness() {
+    let source = "data Pair { A: |proof|::Type<0>; value: A; }
+machine form(n: N, m: M, high: Pair) -> Pair { Pair { A: N, value: n } }
+machine formed(n: N, m: M, high: Pair)
+ensures |proof|::Identity::<Pair>(form(n,m,high), form(n,m,high)) {}";
+    assert!(
+        judged_laws(&judged(&sequences(REPEAT, source)))
+            .iter()
+            .any(|law| law == "formed")
+    );
+    for wrong in ["A: N, value: m", "A: Pair, value: high"] {
+        let negative = source.replace("A: N, value: n", wrong);
+        assert!(
+            judged(&sequences(REPEAT, &negative))
+                .iter()
+                .any(|verdict| matches!(
+                    verdict,
+                    RouteVerdict::Rejected { .. } | RouteVerdict::UnprovedLaws(_)
+                ))
+        );
+    }
+}
+
+#[test]
+fn a_packed_sequence_applies_its_sampler_to_its_own_state() {
+    let source = sequences(
+        REPEAT,
+        "data Samples {
+    State: |proof|::Type<0>;
+    at: Sampler<State>;
+    state: State;
+}
+machine sample(input: Samples, n: N) -> N {
+    (input.at)(input.state, n)
+}
+machine sample_from_pack(input: Samples, n: N)
+ensures |proof|::Identity::<N>(sample(input, n), sample(input, n)) {}",
+    );
+    assert!(
+        judged_laws(&judged(&source))
+            .iter()
+            .any(|law| law == "sample_from_pack")
+    );
+}
+
+#[test]
 fn a_sampler_must_take_the_state_and_an_index() {
     // `Sampler<N>` takes a state and an index; a machine of the state
     // alone selects no sampler, whatever it computes.

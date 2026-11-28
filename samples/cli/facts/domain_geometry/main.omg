@@ -17,7 +17,7 @@ requires requested < whole.length
 machine region(base: address, length: u64, endpoint: address) -> Region in Bounded
 requires embed(base) + embed(length) <= embed(endpoint)
 ensures result.base == base && result.length == length
-{ Region { base: base, length: length } }
+{ Region { base: base, length: length } as +Bounded }
 
 machine main() crashes Trap {
     let whole: Region in Bounded = region(10, 80, 100);

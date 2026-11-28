@@ -83,3 +83,77 @@ fn a_nested_declaration_named_like_a_case_of_its_owner_is_refused() {
         "{messages:?}"
     );
 }
+
+#[test]
+fn data_requirements_select_the_nested_case_at_its_authored_name() {
+    let source = include_str!("fixtures/nested_data/run/lexical_case/main.omg");
+    let trees = resolve(super::source_request(source)).unwrap();
+    let expressions = &trees.tables.bodies.expressions;
+    let mut checked = Vec::new();
+    for (_, expression) in expressions.iter_expressions() {
+        let ExpressionNode::Membership(test) = expression else {
+            continue;
+        };
+        if !test.case_symbol.is_valid() {
+            continue;
+        }
+        let names = expressions.name_path_members(test.domain);
+        let case = names.last().unwrap();
+        let at = case.source_span().span;
+        let name = &source[at.start..at.end];
+        assert_eq!(
+            trees.symbols.display_path(test.case_type_symbol, "::"),
+            "Command::Operation"
+        );
+        assert_eq!(
+            trees.symbols.display_path(test.case_symbol, "::"),
+            format!("Command::Operation::{name}")
+        );
+        checked.push(at.start);
+    }
+    checked.sort_unstable();
+    checked.dedup();
+    let expected: Vec<_> = source
+        .match_indices(" in Operation::")
+        .map(|(offset, prefix)| offset + prefix.len())
+        .collect();
+    assert_eq!(checked, expected);
+}
+
+#[test]
+fn nested_data_applies_each_owners_arguments_at_its_own_path_member() {
+    let data = "data Outer<A> { data Inner<B> { data Pair<C> { left: A; middle: B; right: C; } } }";
+    let good = format!("{data} machine take(x: @Outer<u32>::Inner<bool>::Pair<u64>) {{}}");
+    resolve(super::source_request(&good)).unwrap_or_else(|errors| panic!("{errors:?}"));
+
+    for (bad, owner) in [
+        ("Outer::Inner<u32, bool>::Pair<u64>", "Outer"),
+        ("Outer<u32>::Inner::Pair<bool, u64>", "Outer::Inner"),
+        (
+            "Outer<u32>::Inner<bool>::Pair<u64, u64>",
+            "Outer::Inner::Pair",
+        ),
+    ] {
+        let source = format!("{data} machine take(x: @{bad}) {{}}");
+        let Err(errors) = resolve(super::source_request(&source)) else {
+            panic!("accepted {bad}");
+        };
+        assert!(
+            errors.iter().any(|error| error
+                .message
+                .contains(&format!("requires 1 argument on `{owner}`"))),
+            "{bad}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn an_alias_substitutes_operands_on_both_sides_of_a_nested_selection() {
+    let source = "data Frame<T> {
+        data Pair<U> { left: T; right: U; }
+        data Alias<U> = Pair<U>;
+    }
+    data Forward<X> = Frame<X>::Alias<bool>;
+    machine read(pair: @Forward<u32>) -> bool { pair.right }";
+    resolve(super::source_request(source)).unwrap_or_else(|errors| panic!("{errors:?}"));
+}

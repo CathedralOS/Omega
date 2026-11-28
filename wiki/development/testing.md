@@ -394,10 +394,34 @@ no-oracle/freestanding reporting and positive package-review behavior are unchan
 `mbx xtask sample-gate --facts` limits the run to `samples/cli/facts`.
 `--filter` selects path fragments.
 The unfiltered gate still checks every discovered project.
-`--jobs <n>` verifies that many samples at once (each in its own directory and
-evidence folder; the default is one), and `--out <file.json>` writes one row per
-sample with the gate's verdict (`pass`, `checked`, `rejected`, `no-oracle`,
-`not-host-runnable` or `fail`) and, for a failure, its reason.
+By default the gate runs one sample per CPU available to its process, up to the
+CPU budget inherited from mbx. Use `--jobs <n>` to choose a worker count.
+The gate divides the CPU budget among concurrent samples and sets each Omega
+compiler's Rayon pool to its share. A smaller caller-supplied
+`RAYON_NUM_THREADS` still applies. The gate prints both worker counts.
+Each sample has its own directory and evidence folder. `--out <file.json>`
+records the revision, target, mode and each sample's result and failure reason.
+
+For a fast first pass, run `mbx xtask sample-gate --source-only --out build/source.json`.
+This checks each selected program with `omega --check` and judges intended
+rejections against their diagnostic expectations. A `checked` result covers
+source checking. Package review, native compilation and execution have their
+own results in the full gate.
+
+To include package review in triage, run `mbx xtask sample-gate --check-only --out build/check.json`.
+Locked projects report `reviewed` after package candidate checking for the
+selected target. Staged projects report `checked` after the source check.
+Intended-invalid projects must still produce their expected diagnostics. Use the
+full gate on a repaired sample to verify its native and Psi behavior.
+
+Run `mbx xtask sample-gate --summarize build/check.json` to rank the failures in
+any saved report, including older full runs. Each failed sample contributes its
+first compiler diagnostic or, when there is none, its gate failure. The summary
+groups quoted names and gives one sample path per group. Check the original
+row for the exact diagnostic. Start with the largest group and reproduce it
+at the revision being repaired before claiming the common cause. Share that
+claim across hosts and group the samples repaired by that cause in one PR.
+Use each host for the native verification its target requires.
 
 The sample gate feeds each program its `input.txt`, or an empty stream when
 that file is absent. For every program it checks `expected_stdout.txt` and

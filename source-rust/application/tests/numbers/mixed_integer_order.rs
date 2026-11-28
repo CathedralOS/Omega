@@ -21,3 +21,21 @@ fn two_nonstrict_links_do_not_prove_a_strict_goal() {
     );
     assert!(report.contains("main.omg:6:5"), "{report}");
 }
+
+#[test]
+fn a_mixed_equality_transports_order_in_either_direction() {
+    let source = "machine require_order(low: i8, high: i32) requires low < high {}
+machine chain(low: i8, copy: u16, middle: i16, high: i32)
+requires copy == low && copy < middle && high == middle
+{ require_order(low, high); }
+machine main() { chain(2i8, 2u16, 3i16, 3i32); }";
+    program::assert_silent_return(source);
+
+    let weaker = source.replace("copy < middle", "copy <= middle");
+    let (output, report) = program::invoke(&weaker, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove requires contract for call require_order from chain"),
+        "{report}"
+    );
+}

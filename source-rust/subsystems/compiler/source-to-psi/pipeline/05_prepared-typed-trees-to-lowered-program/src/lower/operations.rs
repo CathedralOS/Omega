@@ -823,7 +823,7 @@ impl Lowering<'_> {
             return Err(refuse(
                 self.id,
                 self.current.map_or(Construct::Machine, Construct::Block),
-                Unserved::Expression("policy arithmetic at a parameter width"),
+                Unserved::Expression("policy arithmetic requires a closed fixed-width integer"),
             ));
         }
         if policy == Policy::Saturating && crate::policy::shifts(strict) {

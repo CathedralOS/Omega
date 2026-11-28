@@ -47,12 +47,12 @@ impl Writer {
         if self.is_checking_identity()
             && matches!(
                 integer.width(),
-                semantic_vocabulary::IntegerWidth::Parameter(_)
+                Some(semantic_vocabulary::IntegerWidth::Parameter(_))
             )
         {
             return Ok(());
         }
-        self.closed_types.borrow_mut().record(integer).map(|_| ())
+        self.closed_types.borrow_mut().record(integer)
     }
 
     /// Returns the bytes and the fixed integer types recorded while writing them.
@@ -162,7 +162,7 @@ impl<'bytes> Reader<'bytes> {
         &mut self,
         integer: semantic_vocabulary::IntegerType,
     ) -> Result<(), CodecError> {
-        self.closed_types.record(integer).map(|_| ())
+        self.closed_types.record(integer)
     }
 
     pub fn finish_integer_types(self) -> crate::EncodedIntegerTypes {

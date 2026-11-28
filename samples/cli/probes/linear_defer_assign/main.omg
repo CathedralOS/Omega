@@ -6,7 +6,7 @@
 //
 //   * `boundary trait` requirement `m(t: T)` — bodyless consuming
 //     contract.
-//   * `machine Main::main() -> i32` — non-carrier entry spelling
+//   * `machine exercise() -> i32` — non-carrier entry spelling
 //     on Main data.
 //
 // Compile-checked only: declaration surface (requirement has no
@@ -27,6 +27,6 @@ machine work() -> i32 {
     0
 }
 
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     main.hits = work() as i32 +Wrapping;
 }

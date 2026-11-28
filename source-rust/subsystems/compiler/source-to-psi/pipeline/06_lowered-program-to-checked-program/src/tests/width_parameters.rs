@@ -73,7 +73,7 @@ fn source_identity_uses_its_own_const_input_and_an_ordinary_kernel_proof() {
     );
     let parameter = match form.module.machines[0].parameters[0].scalar_type {
         ScalarType::Integer(integer) => match integer.width() {
-            semantic_vocabulary::IntegerWidth::Parameter(parameter) => parameter,
+            Some(semantic_vocabulary::IntegerWidth::Parameter(parameter)) => parameter,
             other => panic!("the generic width stays rigid: {other:?}"),
         },
         other => panic!("the carrier is an integer: {other:?}"),

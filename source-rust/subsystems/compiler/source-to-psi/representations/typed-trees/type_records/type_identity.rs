@@ -9766,7 +9766,14 @@ impl TypedTrees {
         if !self.symbols.symbols().nodes().is_valid(symbol) {
             return Err("an authored path contains a stale declaration".to_owned());
         }
-        self.file_declaration_path(symbol, self.symbols.display_path(symbol, "::"))
+        let path = self.file_declaration_path(symbol, self.symbols.display_path(symbol, "::"))?;
+        // Domains with the same name in one file may apply to different carriers.
+        // Review and compilation must identify the same declaration in that case.
+        if self.symbols.get(symbol).kind == symbols::SymbolKind::Domain {
+            self.domain_declaration_path(symbol, path)
+        } else {
+            Ok(path)
+        }
     }
 
     pub fn normalized_hermetic_symbol_identity(
@@ -9821,9 +9828,6 @@ impl TypedTrees {
             }
             None if self.symbols.get(symbol).kind == symbols::SymbolKind::CallableContract => {
                 self.callable_contract_source_path(symbol, path)?
-            }
-            None if self.symbols.get(symbol).kind == symbols::SymbolKind::Domain => {
-                self.domain_declaration_path(symbol, path)?
             }
             None => path,
         };

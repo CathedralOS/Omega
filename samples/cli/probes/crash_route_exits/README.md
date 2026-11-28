@@ -12,11 +12,8 @@ declaring `crashes Trap` on ordinary machines.
   dormant path — every route exists in the checked program while none
   fires in this run.
 
-Compile-checked only (no system dependency, no ProcessExit provider):
+The program exits 0 when the nonnegative input returns true.
 
 ```sh
-mbx run -p omega -- --check samples/cli/probes/crash_route_exits/main.omg
-mbx run -p omega -- packages update --project samples/cli/probes/crash_route_exits
+mbx xtask sample-gate --filter samples/cli/probes/crash_route_exits
 ```
-
-Both green on Linux x86-64; `omega.lock` publishes locally, ignored.

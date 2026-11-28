@@ -70,6 +70,33 @@ impl ClauseIdentity {
         })
     }
 
+    /// The original integer type and subjects of a portable computational
+    /// identity. An address and its same-width unsigned integer have separate
+    /// meanings, so address comparison supplies no integer identity law.
+    pub fn integer_subjects(&self) -> Option<(crate::IntegerType, &ScalarTerm, &ScalarTerm)> {
+        let scalar = |index: u32| match self.values.get(index as usize)? {
+            ClauseValue {
+                carrier: ClauseCarrier::Scalar(ScalarType::Integer(ty)),
+                operand: ClauseOperand::Scalar(term),
+            } if term.scalar_type() == ScalarType::Integer(*ty) => Some((*ty, term)),
+            _ => None,
+        };
+        let (ty, left) = scalar(self.left)?;
+        let (right_ty, right) = scalar(self.right)?;
+        (ty == right_ty && !ty.is_address() && self.is_portable()).then_some((ty, left, right))
+    }
+
+    /// The true builtin comparison that a checked same-type identity can
+    /// supply, or that a certificate must prove to establish this identity.
+    pub fn true_integer_comparison(&self) -> Option<crate::Proposition> {
+        let (ty, left, right) = self.integer_subjects()?;
+        let compared = ScalarTerm::integer_equal(ty, left.clone(), right.clone()).ok()?;
+        Some(crate::Proposition::Equal(
+            compared,
+            ScalarTerm::Boolean(true),
+        ))
+    }
+
     /// Whether the two sides are identical, for an Identity whose sides are
     /// both float literals at one raw IEEE carrier. Raw float identity is
     /// equality of the exact same-format representation: one NaN encoding is

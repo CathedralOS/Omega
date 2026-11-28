@@ -2,12 +2,12 @@
 // `trait IntSink<S>: Sink<S, i32>` inherits `put`
 // already specialized to `i32`, so satisfying the
 // child fills the parent's member with an inline `put` that
-// calls `Counter::put` inside `satisfies IntSink<Counter>`.
+// calls `counter_put` inside `satisfies IntSink<Counter>`.
 //
 //   * The implementing machine still carries
 //     `satisfies Sink<Counter, i32>::put` — the
 //     parent application, not the child.
-//   * `Counter::put(@mutable main.counter, 7)` calls the
+//   * `counter_put(@mutable main.counter, 7)` calls the
 //     satisfied member directly.
 //
 // Compile-checked only: no standard-library dependency, no
@@ -25,28 +25,28 @@ data Counter {
 }
 
 CounterIntSink satisfies IntSink<Counter> {
-    machine put(sink: @mutable Counter, value: i32) { Counter::put(sink, value) }
+    machine put(sink: @mutable Counter, value: i32) { counter_put(sink, value) }
 }
 
-machine Counter::put(counter: @mutable Counter, value: i32) satisfies Sink<Counter, i32>::put {
+machine counter_put(counter: @mutable Counter, value: i32) satisfies Sink<Counter, i32>::put {
     counter.value = value;
 }
 
 data Main { counter: Counter; hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
-    Counter::put(@mutable main.counter, 7);
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
+    counter_put(@mutable main.counter, 7);
     transition main.counter.value == 7 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

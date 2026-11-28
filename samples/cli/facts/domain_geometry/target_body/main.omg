@@ -10,7 +10,7 @@ requires no_wrap(self.base, self.length);
 machine region(base: address, length: u64, endpoint: address) -> Region in Bounded
 requires embed(base) + embed(length) <= embed(endpoint)
 ensures result.base == base && result.length == length
-{ Region { base: base, length: length } }
+{ Region { base: base, length: length } as +Bounded }
 boundary trait SelectedBodyCheck {
     machine require_tag(tag: u64) reaches none crashes Trap;
 }

@@ -53,6 +53,32 @@ impl CallableOpenings {
         Ok(captured)
     }
 
+    /// A callable in a record field sees only type witnesses bound before the field.
+    pub(super) fn include_field_types(
+        &mut self,
+        types: &TypeReferenceArena,
+        reference: &TypeReference,
+        earlier: &[TypeParameter],
+        declarations: &arena::Arena<
+            crate::source_resolved::callable_values::RuntimeCallableContract,
+        >,
+    ) {
+        if earlier.is_empty() {
+            return;
+        }
+        visit_callables(types, reference, &mut |contract| {
+            if !declarations.is_valid(contract) {
+                return;
+            }
+            let index = contract.arena_index() as usize;
+            if self.0.len() <= index {
+                self.0.resize_with(index + 1, || None);
+            }
+            let (_, parameters) = self.0[index].get_or_insert_with(|| (contract, Vec::new()));
+            parameters.extend_from_slice(earlier);
+        });
+    }
+
     fn parameters(&self, contract: RuntimeCallableContractHandle) -> Option<&[TypeParameter]> {
         let (stored, parameters) = self.0.get(contract.arena_index() as usize)?.as_ref()?;
         (*stored == contract).then_some(parameters.as_slice())

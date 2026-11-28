@@ -152,7 +152,8 @@ pub(crate) fn normalize(
                         pending.push((site, ordinal, leaf.to_owned(), domain.name.source_span()));
                     }
                 }
-                TypeReferenceNode::StaticSelection(selection) => {
+                TypeReferenceNode::ConstructorCarrier(selection)
+                | TypeReferenceNode::StaticSelection(selection) => {
                     super::uses::visit_static_argument_type_inputs(
                         syntax,
                         std::slice::from_ref(selection),

@@ -5,7 +5,7 @@
 // `hold -> step(pending)` is a weak edge (rank unchanged), and the
 // strict `step -> count(n - 1)` edge completes every cycle's descent.
 //
-//   * `Main::count` and `Main::step` both carry `terminates by ...
+//   * `count` and `step` both carry `terminates by ...
 //     in 0..=9` rank ranges + `requires` bounds.
 //   * `state hold(...) requires pending <= 9` — a state's own
 //     requires roster participates in the cycle.
@@ -14,7 +14,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
-machine Main::count(main: @mutable Main, remaining: u32) -> u32
+machine count(main: @mutable Main, remaining: u32) -> u32
 terminates by remaining in 0..=9
 requires remaining <= 9
 {
@@ -26,36 +26,36 @@ requires remaining <= 9
     requires pending <= 9
     {
         transition pending > 0 {
-            true -> Main::step(main, pending),
+            true -> step(main, pending),
             false -> pending
         }
     }
 }
 
-machine Main::step(main: @mutable Main, n: u32) -> u32
+machine step(main: @mutable Main, n: u32) -> u32
 terminates by n in 0..=9
 requires n <= 9
 {
     transition n > 0 {
-        true -> Main::count(main, n - 1),
+        true -> count(main, n - 1),
         false -> n
     }
 }
 
 data Main { hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
-    transition Main::count(main, 5) == 0 {
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
+    transition count(main, 5) == 0 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

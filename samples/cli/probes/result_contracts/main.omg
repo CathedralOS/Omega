@@ -8,7 +8,7 @@
 //   * `bounded(...) requires input <= 255u16 ensures result ==
 //     input || result < input` — guarded parameter + disjunctive
 //     result contract; call passes `input % 256u16`.
-//   * `Main::accept(5)` — literal discharges `requires value > 0`.
+//   * `accept(5)` — literal discharges `requires value > 0`.
 //   * `hits` records the reached arm.
 //
 // Compile-checked only: no standard-library dependency, no ProcessExit
@@ -28,26 +28,26 @@ ensures result == input || result < input
 
 data Main { hits: i32 in Wrapping; }
 
-machine Main::accept(value: i32)
+machine accept(value: i32)
 requires
     value > 0
 {
 }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
-    Main::accept(5);
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
+    accept(5);
     transition exact_sum() == 7 && bounded(true, 200u16) == 200
         && bounded(false, 200u16 % 256u16) <= 200 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

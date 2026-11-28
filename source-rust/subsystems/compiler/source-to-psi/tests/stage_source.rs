@@ -2455,31 +2455,63 @@ fn the_order_files_are_met_in_does_not_change_the_published_psi() {
     );
 }
 
+fn proof_product(source: &str) -> StageSource<'static> {
+    let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
+    let (mut files, root) = captured(package, source);
+    let core = Path::new("toolchain/core");
+    let foundation = files
+        .add_with_metadata(
+            core.join("foundation.omg"),
+            include_str!("../../../../../source/library/core/foundation.omg").into(),
+            core.to_owned(),
+            None,
+            SourceOrigin::Toolchain,
+        )
+        .source_id;
+    let mut stage = product(files, root, package, &[]).unwrap();
+    stage.parsed.roots.push(foundation);
+    stage
+        .parsed
+        .imports
+        .push(SourceScopedTopLevelBinding::file_import(
+            root, foundation, "proof",
+        ));
+    stage
+}
+
+#[test]
+fn unbounded_integer_identity_publishes_and_reopens_with_its_original_values() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, Proposition, ScalarTerm};
+
+    for (carrier, sign) in [("i", IntegerSign::Signed), ("u", IntegerSign::Unsigned)] {
+        let source = format!("use {{omega}}/language/core/foundation.omg as proof;
+            let same(x: {carrier}, y: {carrier}): |proof|::Type<0> = |proof|::Identity::<{carrier}>(x, y);
+            public machine forward(x: {carrier}, y: {carrier}) requires x == y ensures same(x, y) {{}}
+            public machine backward(x: {carrier}, y: {carrier}) requires same(x, y) ensures x == y {{}}
+            machine main() ensures same(340282366920938463463374607431768211456{carrier},
+                                         340282366920938463463374607431768211456{carrier}) {{}}");
+        let bytes = compile(proof_product(&source), None).unwrap().to_bytes();
+        let received = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+        let integer = IntegerType::unbounded(sign);
+        let literal =
+            ScalarTerm::integer_literal(integer, bignum::BigInt::from_i128(1).shl_bits(128))
+                .unwrap();
+        assert!(received.semantic_module().machines.iter().any(|machine| {
+            machine.ensures.iter().any(|clause| {
+                let Proposition::DeclarationIdentity(identity) = &clause.proposition else {
+                    return false;
+                };
+                identity.integer_subjects() == Some((integer, &literal, &literal))
+            })
+        }));
+        assert_eq!(received.to_bytes(), bytes);
+    }
+}
+
 #[test]
 fn identity_checks_the_complete_applied_data_type_of_both_subjects() {
-    let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
-    let check = |source: &str| {
-        let (mut files, root) = captured(package, source);
-        let core = Path::new("toolchain/core");
-        let foundation = files
-            .add_with_metadata(
-                core.join("foundation.omg"),
-                include_str!("../../../../../source/library/core/foundation.omg").into(),
-                core.to_owned(),
-                None,
-                SourceOrigin::Toolchain,
-            )
-            .source_id;
-        let mut stage = product(files, root, package, &[]).unwrap();
-        stage.parsed.roots.push(foundation);
-        stage
-            .parsed
-            .imports
-            .push(SourceScopedTopLevelBinding::file_import(
-                root, foundation, "proof",
-            ));
-        source_compiler::check(stage, &mut Default::default())
-    };
+    let check =
+        |source: &str| source_compiler::check(proof_product(source), &mut Default::default());
     let source = r#"use {omega}/language/core/foundation.omg as proof;
 data Holder<T> { field: T; }
 machine carry(left: Holder<Holder<u32>>, right: Holder<Holder<u32>>)

@@ -42,7 +42,7 @@ pub(crate) struct SyntaxCopy<'destination> {
     )>,
     pub(crate) scoped_arguments: Vec<SuppliedSyntaxArgument>,
     pub(crate) scoped_lifetimes: Vec<(String, crate::identifier::Identifier)>,
-    pub(crate) array_length_substitutions: Vec<(
+    pub(crate) static_name_substitutions: Vec<(
         source_text::SourceSpan,
         String,
         crate::types::TypeReferenceHandle,
@@ -66,7 +66,7 @@ impl<'destination> SyntaxCopy<'destination> {
             lifetime_substitutions: Vec::new(),
             scoped_arguments: Vec::new(),
             scoped_lifetimes: Vec::new(),
-            array_length_substitutions: Vec::new(),
+            static_name_substitutions: Vec::new(),
             match_subject_copies: Vec::new(),
         }
     }
@@ -153,6 +153,45 @@ impl SyntaxTrees {
             .collect()
     }
 
+    /// Copy a captured telescope in the spelling of the destination's binders.
+    /// Copies keep the enclosing declaration's parameter contracts independent.
+    pub fn copy_nested_data_header(
+        &mut self,
+        parameters: HandleSpan<TypeParameter>,
+        bounds: &[GenericConformanceBound],
+        binders: &[(String, Identifier)],
+        lifetimes: &[(String, Identifier)],
+    ) -> (Vec<TypeParameter>, Vec<GenericConformanceBound>) {
+        let original = self.clone();
+        let mut copy = SyntaxCopy::new(self, &original);
+        copy.scoped_arguments = binders
+            .iter()
+            .map(|(spelling, name)| SuppliedSyntaxArgument {
+                binder: spelling.clone(),
+                ty: copy.type_references.insert_named(name.clone()),
+            })
+            .collect();
+        copy.scoped_lifetimes = lifetimes.to_vec();
+        let parameters = copy.copy_type_parameter_span(&original, parameters);
+        let bounds = bounds
+            .iter()
+            .map(|bound| GenericConformanceBound {
+                binder: binders
+                    .iter()
+                    .find(|(name, _)| name == bound.binder.as_str(&original))
+                    .map_or_else(|| bound.binder.clone(), |(_, selected)| selected.clone()),
+                trait_name: bound.trait_name.clone(),
+                lifetime_arguments: bound
+                    .lifetime_arguments
+                    .iter()
+                    .map(|name| copy.copied_lifetime(&original, name))
+                    .collect(),
+                arguments: copy.copy_type_reference_handle_span(&original, bound.arguments),
+            })
+            .collect();
+        (copy.items.type_parameters(parameters).to_vec(), bounds)
+    }
+
     pub fn copy_state_signature_with_arguments(
         &mut self,
         other: &SyntaxTrees,
@@ -196,7 +235,7 @@ impl SyntaxTrees {
             String,
             crate::identifier::Identifier,
         )],
-        array_lengths: &[(
+        static_names: &[(
             source_text::SourceSpan,
             String,
             crate::types::TypeReferenceHandle,
@@ -210,8 +249,8 @@ impl SyntaxTrees {
         copy.type_substitutions.extend_from_slice(types);
         copy.expression_substitutions.extend_from_slice(expressions);
         copy.lifetime_substitutions.extend_from_slice(lifetimes);
-        copy.array_length_substitutions
-            .extend_from_slice(array_lengths);
+        copy.static_name_substitutions
+            .extend_from_slice(static_names);
         let reference = copy.copy_type_reference_handle(other, reference);
         (reference, copy.supplied_type_copies)
     }

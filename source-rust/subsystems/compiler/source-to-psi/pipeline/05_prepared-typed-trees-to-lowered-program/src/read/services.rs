@@ -1356,6 +1356,16 @@ impl<'a> CallCollector<'a> {
 
 fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>) {
     match statement {
+        Statement::PortWrite {
+            port,
+            byte,
+            source_service,
+            ..
+        } => {
+            union_services(&mut calls.services, &[*source_service]);
+            collect_expression(port, calls);
+            collect_expression(byte, calls);
+        }
         Statement::Observe { value, .. }
         | Statement::Bind { value, .. }
         | Statement::Evaluate {

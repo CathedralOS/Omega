@@ -2,7 +2,7 @@
 // receivers — the subject is borrowed, the arms still read payload
 // fields and fold them into the result.
 //
-//   * `Duo::code(@Duo)` / `Duo::code_mutable(@mutable Duo)` borrowed
+//   * `code(@Duo)` / `code_mutable(@mutable Duo)` borrowed
 //     dispatch, payload reads `a` / `b + c`.
 //   * `hits` records the reached arm.
 //
@@ -14,7 +14,7 @@ data Duo {
     case Right(b: u64 in Wrapping, c: u64 in Wrapping);
 }
 
-machine Duo::code(duo: @Duo) -> u64 in Wrapping {
+machine code(duo: @Duo) -> u64 in Wrapping {
     transition duo {
         Duo::Left { a } -> value(a),
         Duo::Right { b, c } -> value(b + c)
@@ -25,7 +25,7 @@ machine Duo::code(duo: @Duo) -> u64 in Wrapping {
     }
 }
 
-machine Duo::code_mutable(duo: @mutable Duo) -> u64 in Wrapping {
+machine code_mutable(duo: @mutable Duo) -> u64 in Wrapping {
     transition duo {
         Duo::Left { a } -> value(a),
         Duo::Right { b, c } -> value(b + c)
@@ -40,22 +40,22 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
     let left: Duo = Duo::Left { a: 30 };
     let mutable right: Duo = Duo::Right { b: 10, c: 4 };
-    let a: u64 in Wrapping = Duo::code(@left);
-    let bc: u64 in Wrapping = Duo::code_mutable(@mutable right);
+    let a: u64 in Wrapping = code(@left);
+    let bc: u64 in Wrapping = code_mutable(@mutable right);
     transition (a + bc) as u64 == 44 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

@@ -748,8 +748,7 @@ fn a_prepared_execution_owner_cannot_escape_its_backing() {
             judgment.expect("the caller's backing can accompany the returned owner");
         } else {
             let error = judgment
-                .err()
-                .expect("a local array cannot accompany the returned owner");
+                .expect_err("a local array cannot accompany the returned owner");
             let detail = format!("{error:?}").to_lowercase();
             assert!(
                 detail.contains("lifetime")
@@ -793,8 +792,7 @@ fn stepping_keeps_the_original_backing_live_in_both_outcomes() {
             terminal_codec::decode_module(&encoded).unwrap();
         } else {
             let error = judgment
-                .err()
-                .expect("the completed or parked owner cannot export stack backing");
+                .expect_err("the completed or parked owner cannot export stack backing");
             let detail = format!("{error:?}").to_lowercase();
             assert!(
                 detail.contains("lifetime")
@@ -841,8 +839,7 @@ fn a_stepped_worker_returns_its_input_reference_with_the_original_lifetime() {
             terminal_codec::decode_module(&encoded).unwrap();
         } else {
             let error = judgment
-                .err()
-                .expect("a wrapper cannot export its local through the worker");
+                .expect_err("a wrapper cannot export its local through the worker");
             let detail = format!("{error:?}").to_lowercase();
             assert!(
                 detail.contains("lifetime")
@@ -885,8 +882,7 @@ fn two_ready_owners_need_independent_live_backing() {
             verdict.expect("separate mutable inputs may fund two owners");
         } else {
             let error = verdict
-                .err()
-                .expect("two live ready owners cannot hold the same backing");
+                .expect_err("two live ready owners cannot hold the same backing");
             let detail = format!("{error:?}").to_lowercase();
             assert!(
                 detail.contains("borrow")
@@ -909,6 +905,7 @@ fn only_the_checked_issuer_can_make_a_pair_of_funded_reply_handles() {
             "negative/forge_pair",
             Some("not one of the domain's establishment routes"),
         ),
+        ("negative/reissue_live_slot", Some("conflicting loans")),
         (
             "negative/take_from_protected_record",
             Some("this function is not allowed to write this value"),

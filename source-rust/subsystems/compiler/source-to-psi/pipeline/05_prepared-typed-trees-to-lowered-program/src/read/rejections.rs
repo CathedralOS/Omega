@@ -65,6 +65,7 @@ pub(super) enum Destination {
     Result,
     /// The common scalar type chosen by a match's destination or earlier arm.
     MatchArm,
+    RecordPattern,
     Field,
     Local,
     /// The place an assignment stores into.
@@ -81,6 +82,7 @@ impl Destination {
             Self::Parameter => "the parameter it is passed for",
             Self::AtomicOperand => "the atomic cell",
             Self::Result => "the machine's result",
+            Self::RecordPattern => "the record pattern",
             Self::MatchArm => "the match's common result type",
             Self::Field => "the field it initializes",
             Self::Local => "the local it initializes",
@@ -433,7 +435,7 @@ impl Program<'_> {
                 matches!(
                     (self.resolved(*declared), self.named_ceiling(*supplied)),
                     (Region::Parameter(parameter), Region::Storage { machine, .. })
-                        if parameter.declaration == *symbol && machine == id
+                        if machine == id && self.machine_lifetimes(*symbol).contains(&parameter)
                 )
             })
     }
@@ -680,10 +682,11 @@ pub(super) fn scalar_named(scalar: ScalarType) -> String {
                 IntegerSign::Unsigned => 'u',
             };
             match integer.width() {
-                IntegerWidth::Bits(bits) => format!("{prefix}{bits}"),
+                None => prefix.to_string(),
+                Some(IntegerWidth::Bits(bits)) => format!("{prefix}{bits}"),
                 // Proof input IDs depend on allocation order and are not
                 // the source name of this width parameter.
-                IntegerWidth::Parameter(_) => format!("{prefix}<width parameter>"),
+                Some(IntegerWidth::Parameter(_)) => format!("{prefix}<width parameter>"),
             }
         }
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => "f32".to_owned(),

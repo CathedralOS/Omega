@@ -306,7 +306,7 @@ impl<'t> Program<'t> {
                             }
                             ScalarTerm::Value { .. }
                             | ScalarTerm::Boolean(_)
-                            | ScalarTerm::Integer { .. }
+                            | semantic_vocabulary::scalar_integer_literal!()
                             | ScalarTerm::IeeeFloatLiteral(_) => {}
                             _ => {
                                 return unserved(
@@ -468,6 +468,47 @@ impl<'t> Program<'t> {
         };
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
         let expected_scalar = expected.and_then(ValueType::scalar);
+        if self.mathematical
+            && let Some(ValueType::Record(universe, ..)) = expected
+            && self.mathematical_fields.iter().any(|(domain, record)| {
+                *record == universe
+                    && matches!(domain, super::mathematics::FieldDomain::Universe(_))
+            })
+        {
+            let ty = match node {
+                ExpressionNode::TypeExpression(reference) => Some(self.value_type(id, *reference)?),
+                ExpressionNode::Name(path) if let Some(symbol) = path.resolved_symbol() => {
+                    if let Some((_, ty)) = self
+                        .scope
+                        .iter()
+                        .find(|(parameter, _)| *parameter == symbol)
+                    {
+                        Some(*ty)
+                    } else if self
+                        .typed
+                        .unique_data_definition_by_symbol(symbol)
+                        .is_some()
+                    {
+                        Some(self.record(id, symbol)?)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some(ty) = ty {
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Applied {
+                        head: crate::body::AppliedHead::Type(ty),
+                        machines: Vec::new(),
+                        arguments: Vec::new(),
+                    },
+                    result: expected,
+                    source,
+                });
+            }
+        }
         let type_truth = if matches!(node, ExpressionNode::Binary(_) | ExpressionNode::Member(_)) {
             let owner = self.machine_symbol(id)?;
             self.read_static_truth(id, owner, handle, super::types::Reading::Value)?
@@ -488,7 +529,12 @@ impl<'t> Program<'t> {
             ExpressionNode::Integer(literal)
                 if expected_scalar
                     .and_then(|scalar| scalar.as_integer())
-                    .is_some_and(|integer| integer.bits().is_none()) =>
+                    .is_some_and(|integer| {
+                        matches!(
+                            integer.width(),
+                            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+                        )
+                    }) =>
             {
                 let Some(ScalarType::Integer(integer)) = expected_scalar else {
                     unreachable!("matched a parameter-width integer");
@@ -529,7 +575,7 @@ impl<'t> Program<'t> {
                 if literal.landing().is_some()
                     && let Some(expected @ ScalarType::Integer(_)) = expected_scalar
                 {
-                    let (_, landed) = self.literal(id, literal, None)?;
+                    let (_, landed) = self.integer_literal_value(id, literal, None)?;
                     if ScalarType::Integer(landed) != expected {
                         return Err(reject(
                             id,
@@ -543,8 +589,29 @@ impl<'t> Program<'t> {
                         ));
                     }
                 }
-                let (value, integer) = self.literal(id, literal, expected_scalar)?;
-                (ExpressionKind::Integer(value), ScalarType::Integer(integer))
+                let (value, integer) = self.integer_literal_value(id, literal, expected_scalar)?;
+                let scalar = ScalarType::Integer(integer);
+                if let Some(policy) = literal
+                    .landing()
+                    .and_then(|landing| Policy::of_domain(landing.domain))
+                {
+                    // Constant materialization retains the selected policy on its
+                    // integer landing. Lower the carrier and the policy addition
+                    // separately so the checker can see where qualification changed.
+                    let operand = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Integer(value),
+                        result: Some(ValueType::plain(scalar)),
+                        source,
+                    };
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Requalify(Box::new(operand)),
+                        result: Some(ValueType::Scalar(scalar, Qualification::of_policy(policy))),
+                        source,
+                    });
+                }
+                (ExpressionKind::Integer(value), scalar)
             }
             ExpressionNode::Boolean(value) => {
                 (ExpressionKind::Boolean(*value), ScalarType::Boolean)
@@ -805,7 +872,7 @@ impl<'t> Program<'t> {
                     )
                     && ((self.is_plain_readable_bytes(id, left.result)?
                         && self.is_plain_readable_bytes(id, right.result)?)
-                        || self.intrinsic_enum_equality(id, &left, &right, source)?)
+                        || self.intrinsic_enum_equality(id, left.result, right.result, source)?)
                 {
                     let boolean = Some(ValueType::plain(ScalarType::Boolean));
                     let equal = Expression {
@@ -1059,20 +1126,20 @@ impl<'t> Program<'t> {
     /// The implicit route reads only two identical, unqualified enum types.
     /// Payloads require the selected Equatable call; domains.md, "Operands"
     /// requires a declared operator or explicit cast for qualified values.
-    fn intrinsic_enum_equality(
+    pub(super) fn intrinsic_enum_equality(
         &self,
         id: MachineId,
-        left: &Expression,
-        right: &Expression,
+        left: Option<ValueType>,
+        right: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<bool> {
-        let Some(left_record) = self.opened(id, left.result, Access::Read)? else {
+        let Some(left_record) = self.opened(id, left, Access::Read)? else {
             return Ok(false);
         };
-        let Some(right_record) = self.opened(id, right.result, Access::Read)? else {
+        let Some(right_record) = self.opened(id, right, Access::Read)? else {
             return Ok(false);
         };
-        if [left.result, right.result]
+        if [left, right]
             .into_iter()
             .flatten()
             .any(|value| !value.qualification().is_none())
@@ -1083,7 +1150,7 @@ impl<'t> Program<'t> {
                 "builtin equality requires unqualified operands",
             ));
         }
-        if left.result != right.result {
+        if left != right {
             return Err(reject(id, source, "equality operand types differ"));
         }
         self.require_intrinsic_tag_equality(id, left_record)?;
@@ -1302,10 +1369,7 @@ impl<'t> Program<'t> {
             kind: ExpressionKind::Match {
                 capture: Some(matched.capture),
                 subject: Box::new(subject),
-                arms: arms
-                    .into_iter()
-                    .map(|(case, value)| (Selector::Case(case), value))
-                    .collect(),
+                arms,
                 default,
             },
             result,
@@ -1323,19 +1387,19 @@ impl<'t> Program<'t> {
         subject: &Expression,
         expected: Option<ValueType>,
     ) -> Checked<(
-        Vec<(CaseSelector, Expression)>,
+        Vec<(Selector, Expression)>,
         Option<Box<Expression>>,
         Option<ValueType>,
     )> {
         use crate::source_state::expression::MatchPattern;
         let unserved = |what| refuse_at(id, Unserved::Expression(what));
-        let mut arms: Vec<(CaseSelector, Expression)> = Vec::new();
+        let mut arms: Vec<(Selector, Expression)> = Vec::new();
         let mut default = None;
         let mut result = ArmsDeliver::expected(expected);
         let mut wildcard = None;
         let mut full_cases = vec![None; self.data_type(id, record.record())?.cases().len()];
         for arm in self.typed.expression_table.match_arms(matched.arms) {
-            let case = match &arm.pattern {
+            let selector = match &arm.pattern {
                 MatchPattern::Wildcard => None,
                 MatchPattern::Guard(_) => {
                     return Err(unserved("a condition arm in a match with a subject"));
@@ -1369,7 +1433,7 @@ impl<'t> Program<'t> {
                         }
                         _ => Default::default(),
                     };
-                    Some(CaseSelector::tag(self.case_pattern(
+                    Some(Selector::Case(CaseSelector::tag(self.case_pattern(
                         id,
                         record,
                         &crate::source_state::expression::TableDestructurePattern {
@@ -1378,41 +1442,49 @@ impl<'t> Program<'t> {
                             ..Default::default()
                         },
                         SourceOrigin::of(arm.source_span),
-                    )?))
+                    )?)))
                 }
-                // A record has no case to select. A pattern that decomposes
-                // it cannot fail, so its arm takes every value as `_` does.
-                MatchPattern::Destructure(pattern) if full_cases.is_empty() => {
-                    self.record_arm(id, record, pattern, SourceOrigin::of(arm.source_span))?;
-                    None
-                }
-                MatchPattern::Destructure(pattern) => Some(self.case_selector(
+                MatchPattern::Destructure(pattern) if full_cases.is_empty() => self
+                    .record_arm(
+                        id,
+                        slots,
+                        record,
+                        pattern,
+                        SourceOrigin::of(arm.source_span),
+                    )?
+                    .map(Selector::Guard),
+                MatchPattern::Destructure(pattern) => Some(Selector::Case(self.case_selector(
                     id,
                     slots,
                     record,
                     pattern,
                     subject,
                     SourceOrigin::of(arm.source_span),
-                )?),
+                )?)),
             };
             let value = self.arm_value(id, slots, arm.value, &mut result)?;
             self.label_arm(id, &value, &arm.pattern);
             // Read and type every authored arm before omitting a branch
             // whose earlier unconditional pattern already selects its values.
-            if let Some(earlier) =
-                wildcard.or_else(|| case.as_ref().and_then(|case| full_cases[case.case]))
-            {
+            if let Some(earlier) = wildcard.or_else(|| {
+                selector
+                    .as_ref()
+                    .and_then(Selector::case)
+                    .and_then(|case| full_cases[case])
+            }) {
                 if let Some(names) = self.machine_names_mut(id) {
                     names.shadowed_patterns.push((arm.source_span, earlier));
                 }
                 continue;
             }
-            match case {
-                Some(case) => {
-                    if case.condition.is_none() {
+            match selector {
+                Some(selector) => {
+                    if let Selector::Case(case) = &selector
+                        && case.condition.is_none()
+                    {
                         full_cases[case.case] = Some(arm.source_span);
                     }
-                    arms.push((case, value));
+                    arms.push((selector, value));
                 }
                 None => {
                     wildcard = Some(arm.source_span);
@@ -1865,12 +1937,14 @@ fn arithmetic_operand_hint(
         PrimitiveType::Integer(carrier) => {
             super::types::atom_type(BuiltinTypeAtom::Integer(carrier), id).map(Some)
         }
-        PrimitiveType::Bool | PrimitiveType::F32 | PrimitiveType::F64 | PrimitiveType::Selector => {
-            Err(refuse_at(
-                id,
-                Unserved::Typing("address arithmetic operand carrier"),
-            ))
-        }
+        PrimitiveType::Bool
+        | PrimitiveType::F32
+        | PrimitiveType::F64
+        | PrimitiveType::Selector
+        | PrimitiveType::UnboundedInteger(_) => Err(refuse_at(
+            id,
+            Unserved::Typing("address arithmetic operand carrier"),
+        )),
     }
 }
 
@@ -1903,7 +1977,11 @@ fn address_arithmetic_result(
         PrimitiveType::Integer(carrier) => {
             super::types::atom_type(BuiltinTypeAtom::Integer(carrier), id)?
         }
-        PrimitiveType::Bool | PrimitiveType::F32 | PrimitiveType::F64 | PrimitiveType::Selector => {
+        PrimitiveType::Bool
+        | PrimitiveType::F32
+        | PrimitiveType::F64
+        | PrimitiveType::Selector
+        | PrimitiveType::UnboundedInteger(_) => {
             return Err(unserved());
         }
     };

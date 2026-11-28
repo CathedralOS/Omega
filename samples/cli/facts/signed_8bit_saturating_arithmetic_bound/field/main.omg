@@ -20,9 +20,9 @@ data SumCarrier {
 }
 
 machine main() crashes Trap {
-    let lhs: i8 in Saturating = 60;
-    let rhs: i8 in Saturating = 15;
-    let carrier: SumCarrier = SumCarrier { sum: (compute_sat(lhs, rhs)) as i8 };
+    let lhs: i8 in Saturating = 60i8 as +Saturating;
+    let rhs: i8 in Saturating = 15i8 as +Saturating;
+    let carrier: SumCarrier = SumCarrier { sum: compute_sat(lhs, rhs) as -Saturating };
     let check: i32 = verify_sum(carrier.sum);
     transition check == 0 {
         true -> done(),

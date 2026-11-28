@@ -463,14 +463,14 @@ mod bound_fact_index {
         };
         let add = |a, b| IntegerMathTerm::Add(Box::new(a), Box::new(b));
         let bound = add(
-            IntegerMathTerm::carrier_maximum(address),
+            IntegerMathTerm::carrier_maximum(address).unwrap(),
             IntegerMathTerm::literal(IntegerValue::Unsigned(1)),
         );
         let whole = add(math(0), math(1));
         let requested = add(math(0), math(2));
         let goal = Proposition::IntegerMathLessOrEqual(
             requested.clone(),
-            IntegerMathTerm::carrier_maximum(address),
+            IntegerMathTerm::carrier_maximum(address).unwrap(),
         );
         let mut observed_cases = Vec::new();
         for (strict_extent, strict_count, accepted) in [
@@ -524,7 +524,7 @@ mod bound_fact_index {
         );
         let alias_goal = Proposition::IntegerMathLessOrEqual(
             alias_sum,
-            IntegerMathTerm::carrier_maximum(address),
+            IntegerMathTerm::carrier_maximum(address).unwrap(),
         );
         let mut activity = ProofSearchActivity::default();
         assert!(
@@ -1365,6 +1365,49 @@ fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
             assert!(proof.is_err(), "254 + 2 may produce zero");
         }
     }
+}
+
+#[test]
+fn input_counterexamples_need_a_defined_result_and_all_the_input_bounds() {
+    let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let mut add_value = |origin| {
+        values.push(ValueRow {
+            scalar_type,
+            origin,
+            rigid: None,
+        })
+    };
+    let input = add_value(ValueOrigin::MachineParameter { position: 0 });
+    let result = add_value(ValueOrigin::Operation(OperationId::new(1).unwrap()));
+    let term = |id| ScalarTerm::value(id, scalar_type);
+    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
+    let assumptions = [
+        Proposition::LessOrEqual(literal(8), term(input)),
+        Proposition::LessOrEqual(term(input), literal(64)),
+    ];
+    let axioms = [Proposition::Equal(
+        term(result),
+        ScalarTerm::IntegerBitwiseOr {
+            scalar_type: integer,
+            left: Box::new(term(input)),
+            right: Box::new(literal(32)),
+        },
+    )];
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let mut activity = ProofSearchActivity::default();
+    let too_small = Proposition::LessOrEqual(term(result), literal(63));
+    let prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
+    assert!(prover.has_input_counterexample(&too_small, &[]));
+    assert!(!prover.has_input_counterexample(&too_small, &[input]));
+    assert!(
+        !prover.has_input_counterexample(&Proposition::LessOrEqual(term(result), literal(96)), &[])
+    );
+    let prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    assert!(!prover.has_input_counterexample(&too_small, &[]));
 }
 
 #[test]
@@ -3332,5 +3375,67 @@ fn an_endpoint_counterexample_must_satisfy_all_correlated_choices() {
         });
         assert_eq!(found, expected, "{assumptions:?}");
         assert!(proved, "{required:?}");
+    }
+}
+
+#[test]
+fn equal_strides_prove_the_cross_product_only_with_both_footprints() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let values = IdTable::from_rows((0..6).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type: ScalarType::Integer(ty),
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let scalar = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(ty));
+    let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
+    let mul = |left, right| IntegerMathTerm::Multiply(Box::new(left), Box::new(right));
+    let footprint = |bytes, count, stride| {
+        Proposition::IntegerMathEqual(term(bytes), mul(term(count), term(stride)))
+    };
+    let goal = Proposition::IntegerMathEqual(mul(term(1), term(4)), mul(term(3), term(2)));
+    // Bytes/count of the first and second run, followed by two independent strides.
+    let left = footprint(1, 2, 5);
+    let singleton = Proposition::Equal(
+        scalar(4),
+        ScalarTerm::integer(ty, IntegerValue::Unsigned(1)).unwrap(),
+    );
+    let cases = [
+        (vec![left.clone(), footprint(3, 4, 5)], true),
+        (
+            vec![
+                left.clone(),
+                singleton.clone(),
+                Proposition::Equal(scalar(3), scalar(5)),
+            ],
+            true,
+        ),
+        (vec![left.clone(), footprint(3, 4, 6)], false),
+        (vec![left, singleton], false),
+    ];
+    for (facts, valid) in cases {
+        let mut activity = ProofSearchActivity::default();
+        let mut prover = Prover::new(&context, &facts, &[], &values, &mut activity);
+        let result = prover.prove(&goal);
+        assert_eq!(result.is_ok(), valid, "{facts:?}: {result:?}");
+        if let Ok(proof) = result {
+            proof_admission::verify_bounded_certificate(
+                &context,
+                &goal,
+                &facts,
+                &[],
+                &proof,
+                &mut mathematical_kernel::Budget::default(),
+            )
+            .unwrap();
+        }
     }
 }

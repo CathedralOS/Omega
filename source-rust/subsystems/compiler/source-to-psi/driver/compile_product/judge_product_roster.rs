@@ -67,7 +67,6 @@ pub(super) fn prepare_roster(
         &typed,
         direct,
         build.targets,
-        build.calling_targets,
     )?;
     // The normalized provider application below carries the selected trait arguments.
     let mut selected = Vec::new();
@@ -181,7 +180,6 @@ pub(super) fn prepare_roster(
             program,
             bindings,
             build.targets,
-            build.calling_targets,
         )?;
         bindings
     } else {

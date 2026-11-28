@@ -2360,6 +2360,7 @@ dependencies = [
  "access-vocabulary",
  "application-identity",
  "arena",
+ "bignum",
  "layout-plans",
  "numerics",
  "schema-reflection",
@@ -3563,10 +3564,12 @@ version = "0.1.0"
 dependencies = [
  "diagnostics",
  "optimization",
+ "psi-declaration-encoding",
  "psi-publication-records",
  "record-storage",
  "semantic-vocabulary",
  "terminal-psi",
+ "terminal-semantics",
  "terminal-wire",
  "wire",
 ]

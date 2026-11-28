@@ -1144,9 +1144,30 @@ pub(crate) fn check<'a>(
                 machine.ranking_bindings,
             )
             .and_then(|goal| {
+                let mut certify = |goal| {
+                    crate::decide(
+                        machine.context,
+                        machine.graph,
+                        tables,
+                        machine.id,
+                        obligation,
+                        point,
+                        goal,
+                        machine.unreached,
+                        activity,
+                    )
+                    .map(Discharged::Certificate)
+                };
                 if let Proposition::DeclarationIdentity(clause) = &goal
                     && !clause.is_float_meaning()
                 {
+                    if clause.integer_subjects().is_some() {
+                        match certify(goal.clone()) {
+                            Err(refusal)
+                                if matches!(refusal.reason, RefusalReason::Unproved(_)) => {}
+                            verdict => return verdict,
+                        }
+                    }
                     return crate::equality::discharge(
                         machine.module,
                         machine.lowered,
@@ -1162,18 +1183,7 @@ pub(crate) fn check<'a>(
                     )
                     .map(Discharged::Identity);
                 }
-                crate::decide(
-                    machine.context,
-                    machine.graph,
-                    tables,
-                    machine.id,
-                    obligation,
-                    point,
-                    goal,
-                    machine.unreached,
-                    activity,
-                )
-                .map(Discharged::Certificate)
+                certify(goal)
             });
             let refuse = |detail: &str| {
                 refusal(

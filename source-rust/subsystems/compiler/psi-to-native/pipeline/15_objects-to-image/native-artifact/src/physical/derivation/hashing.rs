@@ -353,10 +353,11 @@ fn hash_scalar_type(
                 IntegerSign::Signed => 1,
                 IntegerSign::Unsigned => 2,
             });
-            integer.width().write_identity(|part| digest.raw(part));
+            integer.write_width_identity(|part| digest.raw(part));
             digest.byte(match integer.carrier() {
                 semantic_vocabulary::IntegerCarrier::Fixed => 1,
                 semantic_vocabulary::IntegerCarrier::Address => 2,
+                semantic_vocabulary::IntegerCarrier::Unbounded => 3,
             });
         }
         ScalarType::IeeeFloat(format) => {

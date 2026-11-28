@@ -3,7 +3,7 @@
     fixed core declarations, each installed at an exact root-child ordinal.
 */
 
-use numerics::integer_carrier::FixedInteger;
+use numerics::integer_carrier::{FixedInteger, IntegerSign};
 use std::borrow::Cow;
 
 // Core uninhabited data has an ordinary source declaration and predicate.
@@ -44,6 +44,7 @@ pub enum BuiltinTypeAtom {
     AtomicBool,
     AtomicU32,
     AtomicU64,
+    UnboundedInteger(IntegerSign),
 }
 
 impl BuiltinTypeAtom {
@@ -137,6 +138,8 @@ impl BuiltinTypeAtom {
             Self::AtomicBool => 11,
             Self::AtomicU32 => 12,
             Self::AtomicU64 => 13,
+            Self::UnboundedInteger(IntegerSign::Signed) => 14,
+            Self::UnboundedInteger(IntegerSign::Unsigned) => 15,
         }
     }
 
@@ -167,7 +170,8 @@ impl BuiltinTypeAtom {
         `Int`/`UInt`, floats, and composite atoms are not carriers.
     */
     pub const fn is_canonical_const_scalar(self) -> bool {
-        matches!(self, Self::Bool | Self::Address) || self.is_fixed_integer()
+        matches!(self, Self::Bool | Self::Address | Self::UnboundedInteger(_))
+            || self.is_fixed_integer()
     }
 
     /*
@@ -226,6 +230,8 @@ impl BuiltinTypeAtom {
     ) -> Cow<'static, str> {
         match (self.roster_ordinal(), self) {
             (Some(ordinal), _) => Cow::Borrowed(column(&Self::SPELLINGS[ordinal])),
+            (None, Self::UnboundedInteger(IntegerSign::Signed)) => Cow::Borrowed("i"),
+            (None, Self::UnboundedInteger(IntegerSign::Unsigned)) => Cow::Borrowed("u"),
             (None, Self::Integer(carrier)) => Cow::Owned(carrier.to_string()),
             (None, _) => unreachable!("every atom but an integer carrier is a roster member"),
         }

@@ -7,7 +7,7 @@
 //   * `data Receipt [linear]` — must be consumed exactly once.
 //   * `ReceiptAck::ack(receipt: Receipt)` — the
 //     sink; no provider body needed.
-//   * `Main::run -> i32` — value-returning machine; the entry
+//   * `run -> i32` — value-returning machine; the entry
 //     (`ProgramEntry` can't return) reads the result into `hits`.
 //   * Both arms `ack` the receipt; one returns 70, the other 71.
 //
@@ -21,7 +21,7 @@ boundary trait ReceiptAck {
 
 data Main { choose_first: bool; hits: i32 in Wrapping; }
 
-machine Main::run(main: @mutable Main) -> i32 {
+machine run(main: @mutable Main) -> i32 {
     let receipt: Receipt = Receipt { code: 7 };
     transition main.choose_first {
         true -> consume_first(receipt),
@@ -39,7 +39,7 @@ machine Main::run(main: @mutable Main) -> i32 {
     }
 }
 
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     main.choose_first = true;
-    main.hits = (Main::run(main) == 70) as i32 +Wrapping;
+    main.hits = (run(main) == 70) as i32 +Wrapping;
 }

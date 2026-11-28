@@ -165,6 +165,7 @@ omega [--check] [--offline] [--timings]
 omega build [--compare-tests] <root.omg>
 omega run [--psi-work-budget <positive-u64>] [--keep] [--entry-ram <position>=<hex-bytes>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] <root.omg|program.psi>
 omega psi inspect --machine <qualified> [--target <name>] <root.omg>
+omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]
 omega source parse [--] <file>
 omega source rewrite <ExactRule>... [--check] <root.omg>
 omega packages audit --kind <local|git> <locator> [--rev <rev>]
@@ -256,5 +257,8 @@ If it exceeds the quota, an existing destination keeps its previous contents.
 Omitting either option leaves the encoded byte count uncapped for that operation.
 
 Inspecting from source also accepts `--output <file>` to save the canonical
-artifact for later inspection. The caller chooses that host path; artifact
-inspection cannot write an output file.
+artifact for later inspection. For a saved artifact, use
+`--emit-observation-profile <new-file>` to write its canonical TerminalTraceV1
+profile. A receiver uses `--verify-observation-profile <file>` to reconstruct
+the profile from the decoded program and compare every byte. A mismatch exits
+with status 1. When supplied, `--max-psi-input-bytes` applies to each input file.

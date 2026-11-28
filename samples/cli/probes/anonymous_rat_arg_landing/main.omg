@@ -21,9 +21,9 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     main.expected = 1.00000011920928955078125;
-    main.hits = 0;
+    main.hits = (0i32) as +Wrapping;
     transition { _ -> check(main, 1.0 + 0.0000000596046483281043038005) }
     machine check(main: @mutable Main, got: f32) {
         let cast: f32 = (1.0 + 0.00000011920928955078125) as f32;
@@ -32,12 +32,12 @@ machine Main::main(main: @mutable Main) {
             _ -> fail(main)
         }
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

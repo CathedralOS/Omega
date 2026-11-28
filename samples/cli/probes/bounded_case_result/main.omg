@@ -1,13 +1,9 @@
-// A bounded text local lends to a machine whose result is a case
-// value: `leading` forwards the `@[u8; 2] in Utf8` loan through
-// states, reads the fixed length, and returns the first byte as a
-// case payload `(Leading::Byte { value })` vs `(Leading::Empty)`.
-domain [u8]::Utf8
-requires
-    valid_utf8(self);
+// Expected exit: 0
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+
 domain [u8; 2]::Utf8
 requires
-    valid_utf8(self);
+    |bytes|::valid_utf8(@self[..]);
 data Leading {
     case Empty;
     case Byte(value: u64);
@@ -17,32 +13,33 @@ machine leading(text: @[u8; 2] in Utf8) -> Leading {
         _ -> inspect(text)
     }
     machine inspect(text: @[u8; 2] in Utf8) -> Leading {
-        transition 0 < text.length {
+        let view: @[u8] = @(text as -Utf8)[..];
+        transition 0 < view.length {
             true -> read(text),
             _ -> (Leading::Empty)
         }
     }
     machine read(text: @[u8; 2] in Utf8) -> Leading {
-        let byte: u8 = text[0];
+        let byte: u8 = (text as -Utf8)[0];
         transition {
             _ -> (Leading::Byte { value: byte as u64 })
         }
     }
 }
 data Main {}
-machine Main::main(main: @mutable Main) {
-    let text: [u8; 2] in Utf8 = "OK";
+machine exercise(main: @mutable Main) crashes Trap {
+    let text: [u8; 2] in Utf8 = "OK" as +Utf8;
     let first: Leading = leading(@text);
     transition first {
         Leading::Byte { value } -> seen(value),
         _ -> miss()
     }
-    machine seen(value: u64) { }
-    machine miss() { }
+    machine seen(value: u64) { transition value == 79 { true -> {}, _ -> miss() } }
+    machine miss() { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() {
+machine entry_start() crashes Trap {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

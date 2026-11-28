@@ -1493,30 +1493,40 @@ pub(crate) mod construction_destinations {
                 ExpressionNode::Call(call) => {
                     result_calls.push(handle);
                     let arguments = program.expression_table.expression_handles(call.arguments);
-                    if program
+                    if let Some(definition) = program
                         .mathematical_definitions()
                         .iter()
-                        .any(|definition| definition.symbol == call.target_symbol)
+                        .find(|definition| definition.symbol == call.target_symbol)
                     {
-                        // Identity and transparent mathematical calls already declare
-                        // their result. Stage 05 checks that result against the
-                        // mathematical formal. Constructors still need a destination.
-                        if let Some(argument) = arguments.iter().find(|&&argument| {
-                            needs_destination(program, argument)
-                                && !matches!(program.expression_table.expression(argument),
-                                    ExpressionNode::Call(actual)
-                                    if program.symbols.fixed_core_declaration_for_symbol(actual.target_symbol)
-                                        == Some(symbols::FixedCoreDeclaration::Identity)
-                                        || (program.symbols.symbols().nodes().is_valid(actual.target_symbol)
-                                            && matches!(
-                                                program.symbols.get(actual.target_symbol).kind,
-                                                symbols::SymbolKind::MathematicalDefinition
-                                                    | symbols::SymbolKind::Proposition
-                                            )))
-                        })
-                        {
-                            deferred
-                                .push((*argument, DeferredRequest::MathematicalCallDestination));
+                        let formals = program.mathematical_parameters(definition.parameters);
+                        for (at, &argument) in arguments.iter().enumerate() {
+                            if !needs_destination(program, argument) {
+                                continue;
+                            }
+                            if definition.binders.is_empty()
+                                && let Some(formal) = formals.get(at)
+                                && program.mathematical_types.is_valid(formal.ty)
+                                && let crate::source_state::mathematical::MathematicalType::Ordinary(
+                                    ty,
+                                ) = program.mathematical_type(formal.ty)
+                                && program.contains_type_reference(*ty)
+                            {
+                                destinations.push((argument, *ty, definition.symbol));
+                                continue;
+                            }
+                            // A mathematical call with a known result can be
+                            // checked at the dependent formal by stage 05.
+                            if !matches!(program.expression_table.expression(argument),
+                                ExpressionNode::Call(actual)
+                                if program.symbols.fixed_core_declaration_for_symbol(actual.target_symbol)
+                                    == Some(symbols::FixedCoreDeclaration::Identity)
+                                    || (program.symbols.symbols().nodes().is_valid(actual.target_symbol)
+                                        && matches!(program.symbols.get(actual.target_symbol).kind,
+                                            symbols::SymbolKind::MathematicalDefinition | symbols::SymbolKind::Proposition)))
+                            {
+                                deferred
+                                    .push((argument, DeferredRequest::MathematicalCallDestination));
+                            }
                         }
                         continue;
                     }

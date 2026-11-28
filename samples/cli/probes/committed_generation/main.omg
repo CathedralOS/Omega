@@ -59,12 +59,12 @@ data Main {
     g: Grid;
 }
 
-machine Main::seed(context: @mutable Main) {
+machine seed(context: @mutable Main) {
     context.g.board[1] = 1;
     context.g.board[2] = 1;
 }
 
-machine Main::step(context: @mutable Main) {
+machine step(context: @mutable Main) {
     cell_is_bit(@context.g.board, 1);
     cell_is_bit(@context.g.board, 2);
     let neighbours: i32 in Wrapping = (context.g.board[1] + context.g.board[2]) as i32 +Wrapping;
@@ -88,7 +88,7 @@ machine Main::step(context: @mutable Main) {
     }
 }
 
-machine Main::commit(context: @mutable Main) {
+machine commit(context: @mutable Main) {
     cell_is_bit(@context.g.next, 0);
     context.g.board[0] = context.g.next[0];
     cell_is_bit(@context.g.next, 1);
@@ -99,7 +99,7 @@ machine Main::commit(context: @mutable Main) {
     context.g.board[3] = context.g.next[3];
 }
 
-machine Main::checksum(context: @mutable Main) -> i32 {
+machine checksum(context: @mutable Main) -> i32 {
     cell_is_bit(@context.g.next, 0);
     cell_is_bit(@context.g.next, 1);
     cell_is_bit(@context.g.next, 2);
@@ -109,13 +109,13 @@ machine Main::checksum(context: @mutable Main) -> i32 {
     }
 }
 
-machine Main::main(context: @mutable Main) reaches |process_exit|::ProcessExit {
-    Main::seed(context);
-    Main::step(context);
-    let first: i32 = Main::checksum(context);
-    Main::commit(context);
-    Main::step(context);
-    let second: i32 = Main::checksum(context);
+machine exercise(context: @mutable Main) reaches |process_exit|::ProcessExit {
+    seed(context);
+    step(context);
+    let first: i32 = checksum(context);
+    commit(context);
+    step(context);
+    let second: i32 = checksum(context);
     transition first == 1 {
         true -> check_second(context, second),
         _ -> bad(context)
@@ -136,5 +136,5 @@ machine Main::main(context: @mutable Main) reaches |process_exit|::ProcessExit {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

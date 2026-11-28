@@ -1,1 +1,2 @@
-cannot prove initializer of `held` in main is in domain `u64::Nested::Inherited`
+cannot prove the value of this cast is in the domain it adds
+domain `u64::Small` requires `self < 5`

@@ -41,7 +41,19 @@ Start at [`judge_compilation`](src/verdict.rs) to follow the checks in order. [P
 
 An abstract algebra can cite a law of its supplied record to prove identity of
 two operation results. The checker instantiates the law's signature and records
-the kernel-checked proof of the requested identity. For a concrete record determined by its fields, the
+the kernel-checked proof of the requested identity. When a caller passes a
+field by value, storage analysis traces its copy to the original input and
+field path. The field's cited theorem can then supply that field's identity
+to the enclosing record proof.
+
+A sum with only payload-free cases keeps its own inductive type in the
+kernel. Each case test eliminates a value of that type to a Boolean.
+Induction proves that choosing a constructor from those answers recovers the
+original value. The checker uses this proof to establish field identity
+from matching cases. In the opposite direction, applying each case test to
+identical values gives identical Boolean answers.
+
+For a concrete record determined by its fields, the
 [automatic discharge rule](../../../../../../wiki/spec/proofs/contracts.md#record-identity-from-field-identities)
 requires a kernel proof built from their identities. A raw float field's
 identity is one of them: an entry `Identity<f64>(a.x, b.x)` is known over the
@@ -67,6 +79,12 @@ as the truth an identity proves when the arithmetic prover leaves it open
 and an Identity is known (`Discharged::Identities`). An equality of two
 pairs gives the equality of each component (`paired`), so a record's
 identity gives each field's.
+
+When arithmetic needs a typed integer identity, the certificate cites that
+identity to prove the builtin comparison true. Conversely, a proof that the
+comparison is true can establish the typed identity. Both steps retain the
+original operands, so a receiver can replay an operation's safety proof from
+the same entry contract after publication.
 
 A law over data that contains itself is judged apart from every machine.
 Stage 05 hands this crate one
@@ -120,10 +138,11 @@ one unit less as what a self-citation names; with no fuel left there is no
 such hypothesis and the goal must follow without it.
 
 Two classes of a quotient are equal when their representatives are related.
-When the search proves no equality of two classes, `Proving::sound` in
-`laws.rs` reads the representative out of each side, proves the relation's
-formula at the two with the same search and evidence, and applies the
-kernel's soundness assumption for quotients to that proof. The kernel's
+When the search reaches an equality of classes, `Proving::sound` unfolds
+named projections to recover their representatives. It checks supplied
+evidence at the selected relation on those representatives or proves that
+relation from the available hypotheses. The resulting term applies the
+kernel's quotient soundness assumption to that proof. The kernel's
 receipt then counts the assumptions the law rests on: the quotient type, the
 class of a value and soundness.
 

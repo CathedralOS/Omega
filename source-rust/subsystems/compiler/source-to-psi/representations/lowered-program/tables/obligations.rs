@@ -570,7 +570,7 @@ fn scalar_width(
     let semantic_vocabulary::ScalarType::Integer(integer) = scalar else {
         return None;
     };
-    let semantic_vocabulary::IntegerWidth::Parameter(parameter) = integer.width() else {
+    let Some(semantic_vocabulary::IntegerWidth::Parameter(parameter)) = integer.width() else {
         return None;
     };
     Some(parameter)

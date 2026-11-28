@@ -137,6 +137,10 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
                 }
                 target(machine, arm)?;
             }
+            Statement::PortWrite { port, byte, .. } => {
+                expression(machine, port)?;
+                expression(machine, byte)?;
+            }
             Statement::AssemblyRegister { .. }
             | Statement::AssemblyAdjacent { .. }
             | Statement::Declare { .. }

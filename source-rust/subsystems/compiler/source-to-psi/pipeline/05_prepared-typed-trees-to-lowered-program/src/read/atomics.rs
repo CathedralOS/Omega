@@ -3,9 +3,7 @@
 //! from the operands and binding the prior only to the event's actual result.
 use crate::read::refuse_at;
 
-use crate::source_state::expression::{
-    BinaryOperator, ExpressionHandle, ExpressionNode, TableAtomicExpression,
-};
+use crate::source_state::expression::{ExpressionHandle, ExpressionNode, TableAtomicExpression};
 use crate::source_state::statement::{StatementNode, TableLocalData};
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use language_core::atomic::{
@@ -548,36 +546,45 @@ impl Program<'_> {
         {
             return Err(invalid());
         }
-        let (event, operand) = match atomic.ordering {
+        let event = match atomic.ordering {
             AtomicOrderingPlan::ReadModifyWrite(ordering) => {
-                let ExpressionNode::Binary(binary) = self.node(machine, atomic.value)? else {
-                    return Err(invalid());
+                use crate::declaration_selection::{
+                    AuthoredDeclarationSelectionIntrinsic as Intrinsic,
+                    AuthoredDeclarationSelectionTarget as Target,
                 };
-                if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact
-                    || !same_result(binary.left)
+                use language_core::atomic::AtomicCellMember;
+                let mut selected = None;
+                for id in self
+                    .typed
+                    .expression_table
+                    .authored_selection_occurrences(assignment.value)
                 {
-                    return Err(invalid());
+                    let row = self
+                        .typed
+                        .authored_declaration_selections()
+                        .get(id)
+                        .ok_or_else(invalid)?;
+                    if let Target::Intrinsic(Intrinsic::AtomicCellOperation(member)) = row.target()
+                        && selected.replace(member).is_some()
+                    {
+                        return Err(invalid());
+                    }
                 }
-                let operation = match binary.operator {
-                    BinaryOperator::Add => AtomicReadModifyWrite::FetchAdd,
-                    BinaryOperator::Subtract => AtomicReadModifyWrite::FetchSub,
-                    BinaryOperator::BitwiseAnd => AtomicReadModifyWrite::FetchAnd,
-                    BinaryOperator::BitwiseOr => AtomicReadModifyWrite::FetchOr,
-                    BinaryOperator::BitwiseXor => AtomicReadModifyWrite::FetchXor,
+                let operation = match selected {
+                    Some(AtomicCellMember::FetchAdd) => AtomicReadModifyWrite::FetchAdd,
+                    Some(AtomicCellMember::FetchSub) => AtomicReadModifyWrite::FetchSub,
+                    Some(AtomicCellMember::FetchAnd) => AtomicReadModifyWrite::FetchAnd,
+                    Some(AtomicCellMember::FetchOr) => AtomicReadModifyWrite::FetchOr,
+                    Some(AtomicCellMember::FetchXor) => AtomicReadModifyWrite::FetchXor,
                     _ => return Err(invalid()),
                 };
-                (
-                    AtomicAccessEvent::ReadModifyWrite {
-                        operation,
-                        operand: 0,
-                        ordering,
-                    },
-                    binary.right,
-                )
+                AtomicAccessEvent::ReadModifyWrite {
+                    operation,
+                    operand: 0,
+                    ordering,
+                }
             }
-            AtomicOrderingPlan::Swap(ordering) => {
-                (AtomicAccessEvent::Swap { value: 0, ordering }, atomic.value)
-            }
+            AtomicOrderingPlan::Swap(ordering) => AtomicAccessEvent::Swap { value: 0, ordering },
             _ => {
                 return Err(refuse_at(
                     machine,
@@ -601,7 +608,7 @@ impl Program<'_> {
                 "atomic observed result must have the cell's exact resident type",
             ));
         }
-        let operand = self.atomic_operand(machine, slots, operand, scalar)?;
+        let operand = self.atomic_operand(machine, slots, atomic.value, scalar)?;
         let value = Expression {
             call_context: None,
             kind: ExpressionKind::Atomic(crate::body::AtomicOperation::Access(

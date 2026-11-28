@@ -124,7 +124,7 @@ fn comparison(proposition: &Proposition) -> Option<(Operands<'_>, u8)> {
         matches!(
             term,
             ScalarTerm::Value { .. }
-                | ScalarTerm::Integer { .. }
+                | semantic_vocabulary::scalar_integer_literal!()
                 | ScalarTerm::IntegerField { .. }
                 | ScalarTerm::Application { .. }
         )
