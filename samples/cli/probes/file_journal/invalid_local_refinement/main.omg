@@ -2,7 +2,7 @@
 // Expected exit: 0
 
 domain u64::Nonzero requires self > 0 established by issue;
-machine issue() -> u64 in Nonzero { 0 }
+machine issue() -> u64 in Nonzero { 0u64 as +Nonzero }
 machine walk(remaining: u64) -> u64 {
     transition { _ -> next(remaining, 0) }
     machine next(remaining: u64, previous: u64) -> u64 {
@@ -10,7 +10,7 @@ machine walk(remaining: u64) -> u64 {
     }
     machine again(remaining: u64) -> u64 {
         let value: u64 in Nonzero = issue();
-        let consumed: u64 = value - 1;
+        let consumed: u64 = (value as -Nonzero) - 1;
         transition { _ -> next(remaining, consumed) }
     }
 }
