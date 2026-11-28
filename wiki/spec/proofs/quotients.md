@@ -245,15 +245,29 @@ above expresses these two roles with the field type `S` and the named
 sampler parameter `At`.
 [Mathematical function types](mathematical_bindings.md#universes-and-mathematical-function-types)
 
-To project a sequence into `Real`, establish regularity for those exact
-samples. For positive indices `m` and `n`, the distance between the samples must be at most
-`1/m + 1/n`. Thus the quotient carrier consists of regular sequences over
-the admissible state types and sampler selections. The relation compares
-the two sequences' samples for convergence together. Its left and right
-state types and machines may differ. Both representatives project into one
-`Real` type, and quotient soundness takes a proof of convergence together
-to an identity between their projections. The ordinary universe, carrier
-and equivalence-law checks apply.
+Core publishes one `Real` type with no universe parameter. To project a
+`Sequence<S, At>` into it, the type `S` of the stored state must belong to
+`Type<0>`. Both `Rat` and the mathematical function type from `Nat` to `Rat`
+meet this condition.
+
+A proof may still compute samples from a value `x` whose type belongs to a
+higher universe. Fix `x` and define the mathematical function
+`f(n) = At(x, n)`. The sequence stores `f` and selects `apply` as its sampler.
+For example, if `x` pairs a type `T : Type<0>` with a value of type `T`,
+the pair's type belongs to `Type<1>` and cannot serve directly as the stored
+state for projection. The function from `Nat` to `Rat` can.
+
+Each projection requires regularity for the exact sequence being projected.
+For positive indices `m` and `n`, the distance between its samples must be at
+most `1/m + 1/n`. Two regular sequences may have different state types and
+samplers. A proof that their samples converge together establishes identity
+between their projections by quotient soundness.
+
+The [total carrier](#families-relations-and-evidence) retains each chosen
+state type `S : Type<0>` and therefore lives at least in `Type<1>`. The
+[set-quotient rules](#set-quotient-foundation) determine the universe of
+`Real` from the levels of this carrier and the convergence relation and
+require the selected equivalence laws.
 
 ## Formation and representation
 
