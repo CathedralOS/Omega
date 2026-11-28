@@ -34,12 +34,31 @@ mod support;
 /// - `field_subject`: `let (_, high) = outer.inner;` and
 ///   `let { low, high as _ } = outer.inner;`, whose subject is a field that
 ///   holds a record. The twin decomposes the scalar field `outer.tag`.
-const FORMS: [&str; 5] = [
+/// - `computed_subject`: a call changes its input while returning a record.
+///   Both fields come from the same invocation. Its twin requests a third field.
+/// - `applied_head`: a pattern names the same applied record as its subject.
+///   Its twin names the same record with a different field type.
+/// - `const_head`: the const argument distinguishes records with identical fields.
+/// - `lifetime_head`: the pattern must name the lifetime of its own subject.
+/// - `record_decisions`: a field test, a guard, and a fallback select distinct
+///   results in both dispatch forms. Removing the fallback leaves a coverage gap.
+/// - `guarded_case`: a guard can fall through to another arm for the same
+///   case. Dropping that arm leaves some payload values uncovered.
+/// - `inferred_subject`: positional fields come from the instantiated result
+///   of a call, including a transition with inferred type arguments.
+const FORMS: [&str; 12] = [
     "positional_binding",
     "positional_rest",
     "positional_arm",
     "headed_binding",
     "field_subject",
+    "computed_subject",
+    "applied_head",
+    "const_head",
+    "lifetime_head",
+    "record_decisions",
+    "guarded_case",
+    "inferred_subject",
 ];
 
 fn invoke(arguments: &[&str], tier: &str, form: &str) -> (bool, String) {

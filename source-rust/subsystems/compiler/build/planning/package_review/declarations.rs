@@ -6,7 +6,6 @@
 use super::input::PolicySource;
 use super::telescope::SignatureScope;
 use diagnostics::Diagnostic;
-use review_evidence::record::PackageReviewDomainEstablishmentRoute as ReviewedIssuer;
 use review_evidence::record::{
     PackagePolicyDataShape, PackagePolicyDomainShape, PackageReviewArithmeticDomain,
     PackageReviewByteSequencePredicate, PackageReviewCastForm, PackageReviewContractBinaryOperator,
@@ -14,6 +13,9 @@ use review_evidence::record::{
     PackageReviewContractOperatorMeaning, PackageReviewDataField, PackageReviewDataKind,
     PackageReviewDataMember, PackageReviewDataProperties, PackageReviewNominalIdentity,
     PackageReviewSemanticDependencyExposure, PackageReviewTypeIdentity,
+};
+use review_evidence::record::{
+    PackageReviewConstMeaning, PackageReviewDomainEstablishmentRoute as ReviewedIssuer,
 };
 use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_state::TypedTrees;
@@ -198,7 +200,12 @@ impl<'a> PolicySource<'a> {
             if !symbols.symbols().nodes().is_valid(symbol) {
                 return Err(unavailable("a stale declaration in a public type"));
             }
-            if matches!(symbols.get(symbol).kind, symbols::SymbolKind::BuiltinType | symbols::SymbolKind::TypeParameter | symbols::SymbolKind::ConformanceParameter) {
+            if matches!(
+                symbols.get(symbol).kind,
+                symbols::SymbolKind::BuiltinType
+                    | symbols::SymbolKind::TypeParameter
+                    | symbols::SymbolKind::ConformanceParameter
+            ) {
                 continue;
             }
             let dependency_owner = symbols.symbol_package_identity(symbol);
@@ -366,7 +373,7 @@ impl<'a> PolicySource<'a> {
         &self,
         package: PackageKeyIdentity,
     ) -> Result<Vec<review_evidence::record::PackageReviewConstShape>, Vec<Diagnostic>> {
-        use review_evidence::record::{PackageReviewConstMeaning, PackageReviewConstShape};
+        use review_evidence::record::PackageReviewConstShape;
         let mut rows = Vec::new();
         for declaration in self
             .typed()
@@ -383,38 +390,45 @@ impl<'a> PolicySource<'a> {
             {
                 continue;
             }
-            let meaning = if declaration.pending_target_observation {
-                PackageReviewConstMeaning::TargetDependent(self.scoped_expression(
-                    declaration.authored_initializer,
-                    ContractScope {
-                        owner: declaration.symbol,
-                        subject: None,
-                        statics: Default::default(),
-                        parameters: Default::default(),
-                        result: None,
-                    },
-                    0,
-                )?)
-            } else {
-                let value = declaration
-                    .evaluated_value
-                    .as_ref()
-                    .ok_or_else(|| unavailable("a public constant without an evaluated value"))?;
-                PackageReviewConstMeaning::Evaluated(match value {
-                    numeric_literals::EvaluatedConstant::Encoded(value) => value.clone(),
-                    numeric_literals::EvaluatedConstant::UndeterminedNaN(format) => {
-                        format!("semantic-nan:{}", format.name())
-                    }
-                })
-            };
             rows.push(PackageReviewConstShape {
                 identity: self.nominal(declaration.symbol)?,
                 declared_type: self.type_identity(declaration.symbol, declaration.declared_type)?,
-                meaning,
+                meaning: self.const_meaning(declaration, 0)?,
             });
         }
         rows.sort_by(|left, right| left.identity.cmp(&right.identity));
         Ok(rows)
+    }
+
+    fn const_meaning(
+        &self,
+        declaration: &source_compiler::representations::source_state::constant::ConstDeclaration,
+        depth: usize,
+    ) -> Result<PackageReviewConstMeaning, Vec<Diagnostic>> {
+        Ok(if declaration.pending_target_observation {
+            PackageReviewConstMeaning::TargetDependent(self.scoped_expression(
+                declaration.authored_initializer,
+                ContractScope {
+                    owner: declaration.symbol,
+                    subject: None,
+                    statics: Default::default(),
+                    parameters: Default::default(),
+                    result: None,
+                },
+                depth,
+            )?)
+        } else {
+            let value = declaration
+                .evaluated_value
+                .as_ref()
+                .ok_or_else(|| unavailable("a constant without an evaluated value"))?;
+            PackageReviewConstMeaning::Evaluated(match value {
+                numeric_literals::EvaluatedConstant::Encoded(value) => value.clone(),
+                numeric_literals::EvaluatedConstant::UndeterminedNaN(format) => {
+                    format!("semantic-nan:{}", format.name())
+                }
+            })
+        })
     }
 
     fn domain_issuance(
@@ -690,7 +704,6 @@ impl<'a> PolicySource<'a> {
                 }
                 if name.symbol.is_valid()
                     && let Some(declaration) = typed.const_declaration_by_symbol(name.symbol)
-                    && declaration.is_public
                 {
                     return Ok(Some(declaration.declared_type));
                 }
@@ -980,12 +993,19 @@ impl<'a> PolicySource<'a> {
                 {
                     Expression::BuiltinTypeMember(member)
                 } else if name.symbol.is_valid()
-                    && self
-                        .typed()
-                        .const_declaration_by_symbol(name.symbol)
-                        .is_some_and(|constant| constant.is_public)
+                    && let Some(declaration) = self.typed().const_declaration_by_symbol(name.symbol)
                 {
-                    Expression::Nominal(self.nominal(name.symbol)?)
+                    if declaration.is_public {
+                        Expression::Nominal(self.nominal(name.symbol)?)
+                    } else {
+                        // Private declarations have no row in the public API. The
+                        // contract still depends on their type and checked value.
+                        Expression::Constant {
+                            declared_type: self
+                                .type_identity(declaration.symbol, declaration.declared_type)?,
+                            meaning: Box::new(self.const_meaning(declaration, depth + 1)?),
+                        }
+                    }
                 } else {
                     return Err(unavailable(
                         "a contract name outside its declaration's scope",
@@ -1039,8 +1059,11 @@ impl<'a> PolicySource<'a> {
                 use language_core::data_layout_queries::DataLayoutQueryKind;
                 use review_evidence::record::PackageReviewLayoutQueryKind;
                 use source_compiler::representations::source_state::expression::DataLayoutQueryRequest;
-                let Some(DataLayoutQueryRequest::Type { kind, operand }) = &call.layout_query else {
-                    return Err(unavailable("the fixed type operand of a public layout observation"));
+                let Some(DataLayoutQueryRequest::Type { kind, operand }) = &call.layout_query
+                else {
+                    return Err(unavailable(
+                        "the fixed type operand of a public layout observation",
+                    ));
                 };
                 if !operand.type_reference.is_valid()
                     || operand.const_literal.is_some()

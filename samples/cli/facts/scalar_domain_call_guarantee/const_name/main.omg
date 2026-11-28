@@ -12,12 +12,12 @@ Actual satisfies Query {
 const INPUT: i64 = 17;
 machine issue(input: i64) -> i64 in Nonnegative {
     let value: i64 = Query::read(INPUT);
-    value
+    value as +Nonnegative
 }
 
 machine main() crashes Trap {
     let value: i64 in Nonnegative = issue(17);
-    transition value == 17 { true -> done(), _ -> wrong() }
+    transition (value as -Nonnegative) == 17 { true -> done(), _ -> wrong() }
     machine done() {}
     machine wrong() { crash Trap; }
 }

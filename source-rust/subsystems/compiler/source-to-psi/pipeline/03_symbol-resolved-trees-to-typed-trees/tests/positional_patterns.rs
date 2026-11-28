@@ -108,6 +108,7 @@ fn a_pattern_its_subject_cannot_place_is_refused_at_the_pattern() {
     const DECLARATIONS: &str = "data Pair [copy] { zeta: u8; alpha: u8; }
 data Other [copy] { zeta: u8; alpha: u8; }
 data Shape [copy] { case Round(radius: u8); case Flat; }
+machine scalar() -> u8 { 3u8 }
 ";
     for (body, says, at) in [
         (
@@ -144,6 +145,11 @@ data Shape [copy] { case Round(radius: u8); case Flat; }
             "match shape { (a, ..) -> a, }",
             "`shape` is the sum `Shape`",
             "a, ..",
+        ),
+        (
+            "let (a, b) = scalar(); b",
+            "the subject expression is not a record",
+            "a, b",
         ),
         ("let (a, b) = count; b", "`count` is not a record", "a, b"),
         (

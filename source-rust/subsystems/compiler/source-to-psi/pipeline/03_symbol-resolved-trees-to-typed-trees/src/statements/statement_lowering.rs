@@ -6,7 +6,9 @@ root bindings, inline assembly windows, and initializer types.
 pub(crate) mod statement {
     /// Types already produced in this state, without any permission to read or
     /// move their values. Later initializers reuse the exact type handles.
+    #[derive(Default)]
     pub(crate) struct LocalTypes {
+        pub(crate) owner: symbols::SymbolHandle,
         rows: Vec<(
             symbols::SymbolHandle,
             Option<crate::source_state::types::TypeReferenceHandle>,
@@ -61,7 +63,10 @@ pub(crate) mod statement {
             }
             rows.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
             rows.dedup_by_key(|(symbol, _)| *symbol);
-            let mut types = Self { rows };
+            let mut types = Self {
+                owner: state.symbol,
+                rows,
+            };
             for parameter in program.state_parameters(state) {
                 types.insert(parameter.symbol, parameter.type_reference)?;
             }
@@ -140,7 +145,7 @@ pub(crate) mod statement {
             Ok(())
         }
 
-        fn get(
+        pub(crate) fn get(
             &self,
             symbol: symbols::SymbolHandle,
         ) -> Option<crate::source_state::types::TypeReferenceHandle> {
@@ -459,596 +464,6 @@ pub(crate) mod statement {
             })
         }
     }
-    pub(crate) mod initializer_type {
-        use super::LocalTypes;
-        use crate::expressions::call_results::declared_call_return;
-        use crate::lowerer::Lowerer;
-        use crate::source_resolved as resolved;
-        use crate::source_resolved::types::TypeReference;
-        use crate::source_state as typed;
-        use crate::tables::resolved_expressions;
-        use crate::types::type_reference::lower_type_reference_into_table;
-        use diagnostics::Diagnostic;
-
-        use resolved::expression::{ExpressionHandle, ExpressionNode};
-
-        pub(crate) fn infer_initializer_type(
-            lowerer: &mut Lowerer,
-            state: &resolved::state::State,
-            types: &LocalTypes,
-            initial_value: ExpressionHandle,
-        ) -> Result<Option<typed::types::TypeReferenceHandle>, Diagnostic> {
-            let expressions = &lowerer.source_trees.tables.bodies.expressions;
-
-            if let ExpressionNode::Borrow(borrow) = expressions.expression(initial_value) {
-                let (target, access) = (borrow.target, borrow.access);
-                let Some(referee) = infer_initializer_type(lowerer, state, types, target)? else {
-                    return Ok(None);
-                };
-                return Ok(Some(lowerer.typed_trees.type_reference_table.insert(
-                    typed::types::TypeReferenceNode::Reference {
-                        referee,
-                        access,
-                        lifetime: None,
-                    },
-                )));
-            }
-
-            if let ExpressionNode::Member(member) = expressions.expression(initial_value)
-                && member.position.is_none()
-            {
-                let (selection, _) =
-                    crate::expressions::expression::table::member_binding::selected_member(
-                        Some(lowerer.source_trees),
-                        expressions,
-                        member,
-                    )?;
-                if selection
-                    == typed::expression::MemberSelection::CollectionMeasure(
-                        typed::expression::CollectionMeasure::Length,
-                    )
-                {
-                    return builtin_primitive_type(lowerer, symbols::BuiltinTypeAtom::U64, "u64");
-                }
-            }
-
-            match expressions.expression(initial_value) {
-                ExpressionNode::StructLiteral(literal) => {
-                    let reference = if literal.application_type.is_valid() {
-                        let declared = lowerer
-                            .source_trees
-                            .child_type_reference(literal.application_type);
-                        lower_type_reference_into_table(lowerer, declared)?
-                    } else if literal.type_symbol.is_valid() {
-                        lower_type_reference_into_table(
-                            lowerer,
-                            &TypeReference::Named {
-                                symbol: literal.type_symbol,
-                                name: literal.type_name.clone(),
-                                supplied_operand_owner: Default::default(),
-                            },
-                        )?
-                    } else {
-                        return Ok(None);
-                    };
-                    return Ok(Some(reference));
-                }
-                ExpressionNode::Call(call)
-                    if language_core::data_layout_queries::is_data_layout_query_spelling(
-                        call.target.as_str(),
-                        call.target_symbol.is_valid(),
-                        call.receiver.is_valid(),
-                    ) =>
-                {
-                    return builtin_primitive_type(lowerer, symbols::BuiltinTypeAtom::U64, "u64");
-                }
-                ExpressionNode::Call(call) => {
-                    let target_symbol = if call.target_symbol.is_valid() {
-                        call.target_symbol
-                    } else {
-                        crate::expressions::expression::declared_receiver_method_target(
-                            lowerer.source_trees,
-                            expressions,
-                            call.receiver,
-                            &call.target,
-                        )
-                    };
-                    let mut machine_substitutions = Vec::new();
-                    let declared_return = declared_call_return(lowerer.source_trees, target_symbol);
-                    let declared_return = declared_return
-                    .map(|returned| (target_symbol, returned.clone()))
-                    .or_else(|| {
-                        static_conformance_requirement_return(lowerer, state, call)
-                    })
-                    .or_else(|| {
-                        lowerer
-                            .source_trees
-                            .roots
-                            .machines
-                            .iter()
-                            .find_map(|machine| {
-                                lowerer
-                                    .source_trees
-                                    .machine_type_parameters(machine)
-                                    .iter()
-                                    .find_map(|parameter| match &parameter.kind {
-                                        resolved::data::TypeParameterKind::Machine { contract }
-                                            if parameter.symbol == target_symbol =>
-                                        {
-                                            let contract = lowerer
-                                                .source_trees
-                                                .machine_parameter_contract_view(contract)?
-                                                .signature();
-                                            machine_substitutions.extend(
-                                                lowerer
-                                                    .source_trees
-                                                    .data_type_parameters(contract.type_parameters)
-                                                    .iter()
-                                                    .filter(|parameter| {
-                                                        matches!(
-                                                            parameter.kind,
-                                                            resolved::data::TypeParameterKind::Machine { .. }
-                                                        )
-                                                    })
-                                                    .zip(call.machine_arguments.iter())
-                                                    .filter_map(|(parameter, argument)| {
-                                                        argument.path.last().map(|name| {
-                                                            (
-                                                                parameter.symbol,
-                                                                argument.symbol,
-                                                                crate::lowerer::name::lower_name(name),
-                                                            )
-                                                        })
-                                                    }),
-                                            );
-                                            contract.return_type.clone().map(|returned| {
-                                                (contract.symbol, returned)
-                                            })
-                                        }
-                                        _ => None,
-                                    })
-                            })
-                    });
-                    let Some((declaration, declared_return)) = declared_return else {
-                        return Ok(None);
-                    };
-                    // The call supplies its operands here. Its declared return type can
-                    // name lifetimes bound only in the callee's signature.
-                    let declared_return = lowerer.with_source_owner(declaration, |lowerer| {
-                        lower_type_reference_into_table(lowerer, &declared_return)
-                    })?;
-                    let machine_substitutions = machine_substitutions
-                        .into_iter()
-                        .map(|(parameter, symbol, name)| {
-                            let reference = lowerer
-                                .typed_trees
-                                .type_reference_table
-                                .insert(typed::types::TypeReferenceNode::Named { symbol, name });
-                            (parameter, reference)
-                        })
-                        .collect::<Vec<_>>();
-                    substitute_call_type_arguments(
-                        &mut lowerer.typed_trees,
-                        declared_return,
-                        &machine_substitutions,
-                        declaration,
-                        state.symbol,
-                    )?;
-                    instantiate_declared_call_result(
-                        lowerer,
-                        state,
-                        types,
-                        call,
-                        declaration,
-                        declared_return,
-                    )?;
-                    return Ok(Some(declared_return));
-                }
-                _ => {}
-            }
-
-            if matches!(
-                expressions.expression(initial_value),
-                ExpressionNode::Name(_) | ExpressionNode::Member(_) | ExpressionNode::Indexed(_)
-            ) {
-                return declared_projection_type(lowerer, state, types, initial_value);
-            }
-
-            // A captured Boolean result has the same type as an authored
-            // local. Membership and negation need no operand-type guess;
-            // lowering still checks the selected case/domain and operands.
-            let boolean_result = match expressions.expression(initial_value) {
-                ExpressionNode::Boolean(_) | ExpressionNode::Membership(_) => true,
-                ExpressionNode::Unary(unary) => {
-                    unary.operator == resolved::expression::UnaryOperator::LogicalNot
-                }
-                ExpressionNode::Binary(binary) => binary.operator.result_is_boolean(),
-                _ => false,
-            };
-            if boolean_result {
-                return builtin_primitive_type(lowerer, symbols::BuiltinTypeAtom::Bool, "bool");
-            }
-
-            Ok(None)
-        }
-
-        fn declared_projection_type(
-            lowerer: &mut Lowerer,
-            state: &resolved::state::State,
-            types: &LocalTypes,
-            place: ExpressionHandle,
-        ) -> Result<Option<typed::types::TypeReferenceHandle>, Diagnostic> {
-            enum ProjectionStep<'source> {
-                Element,
-                Field(&'source resolved::expression::TableMemberExpression),
-            }
-            let expressions = &lowerer.source_trees.tables.bodies.expressions;
-            let mut steps = Vec::new();
-            let mut root = place;
-            loop {
-                match expressions.expression(root) {
-                    ExpressionNode::Indexed(indexed) => {
-                        if matches!(
-                            expressions.expression(indexed.index),
-                            ExpressionNode::Range(_)
-                        ) {
-                            return Ok(None);
-                        }
-                        steps.push(ProjectionStep::Element);
-                        root = indexed.collection;
-                    }
-                    ExpressionNode::Member(member) => {
-                        steps.push(ProjectionStep::Field(member));
-                        root = member.receiver;
-                    }
-                    ExpressionNode::Borrow(borrow) => root = borrow.target,
-                    _ => break,
-                }
-            }
-            let ExpressionNode::Name(path) = expressions.expression(root) else {
-                return Ok(None);
-            };
-            if expressions.name_path_members(path.members).len() != 1 {
-                return Ok(None);
-            }
-            let binders = [path.symbol, path.head_symbol];
-            let root_type =
-                if let Some(reference) = binders.into_iter().find_map(|symbol| types.get(symbol)) {
-                    reference
-                } else {
-                    // A parameter supplies its declared type before statement lowering
-                    // publishes any locals. An unavailable local cannot borrow a
-                    // same-spelled parameter's type.
-                    let parameters = lowerer.source_trees.state_parameters(state.parameters);
-                    let Some(parameter) = binders
-                        .into_iter()
-                        .filter(|symbol| symbol.is_valid())
-                        .find_map(|symbol| {
-                            parameters
-                                .iter()
-                                .find(|parameter| parameter.symbol == symbol)
-                        })
-                    else {
-                        return Ok(None);
-                    };
-                    lower_type_reference_into_table(lowerer, &parameter.type_reference)?
-                };
-            typed_trees::data_applications::prepare(&mut lowerer.typed_trees, root_type)
-                .map_err(Diagnostic::error)?;
-            let mut current = root_type;
-            for step in steps.into_iter().rev() {
-                let projected = match step {
-                    ProjectionStep::Element => {
-                        crate::types::typing_queries::collection_element_type(
-                            &lowerer.typed_trees,
-                            current,
-                        )
-                        .ok()
-                    }
-                    ProjectionStep::Field(member) => {
-                        crate::types::typing_queries::declared_projection_field(
-                            &lowerer.typed_trees,
-                            current,
-                            member.member.as_str(),
-                            member.member_symbol,
-                        )
-                        .ok()
-                        .filter(|_| member.case_variant.is_none())
-                        .and_then(|field| {
-                            let symbol = field.symbol;
-                            crate::types::typing_queries::collection_field_type(
-                                &lowerer.typed_trees,
-                                current,
-                                symbol,
-                            )
-                            .ok()
-                        })
-                    }
-                };
-                let Some(projected) = projected else {
-                    // Applied field views are prepared after declaration
-                    // lowering. Keep this initializer for ordinary capture
-                    // inference and judgment once its declaration is read.
-                    return Ok(None);
-                };
-                current = projected;
-            }
-            Ok(Some(current))
-        }
-
-        fn static_conformance_requirement_return(
-            lowerer: &Lowerer,
-            state: &resolved::state::State,
-            call: &resolved::expression::TableCallExpression,
-        ) -> Option<(symbols::SymbolHandle, TypeReference)> {
-            let ExpressionNode::Name(receiver) =
-                resolved_expressions(lowerer.source_trees).expression(call.receiver)
-            else {
-                return None;
-            };
-            let owner = lowerer.source_trees.roots.machines.iter().find(|machine| {
-                lowerer
-                    .source_trees
-                    .machine_state_handles(machine.states)
-                    .iter()
-                    .any(|handle| {
-                        lowerer.source_trees.machine_state(*handle).symbol == state.symbol
-                    })
-            })?;
-            let mut bounds = owner
-                .conformance_bounds
-                .iter()
-                .filter(|bound| bound.binder == receiver.symbol);
-            let bound = bounds.next()?;
-            if bounds.next().is_some() {
-                return None;
-            }
-            let trait_definition = lowerer
-                .source_trees
-                .roots
-                .trait_definition(bound.trait_symbol)?;
-            let mut requirements = Vec::new();
-            let mut pending = vec![trait_definition];
-            let mut visited = Vec::new();
-            while let Some(definition) = pending.pop() {
-                if visited.contains(&definition.symbol) {
-                    continue;
-                }
-                visited.push(definition.symbol);
-                requirements.extend(
-                    lowerer
-                        .source_trees
-                        .trait_machine_signatures(definition.machines)
-                        .iter()
-                        .filter(|requirement| requirement.name.as_str() == call.target.as_str()),
-                );
-                pending.extend(
-                    lowerer
-                        .source_trees
-                        .trait_requirements(definition.requires)
-                        .iter()
-                        .filter_map(|required| {
-                            lowerer.source_trees.roots.trait_definition(required.symbol)
-                        }),
-                );
-            }
-            let [requirement] = requirements.as_slice() else {
-                return None;
-            };
-            requirement
-                .return_type
-                .clone()
-                .map(|returned| (requirement.symbol, returned))
-        }
-
-        fn instantiate_declared_call_result(
-            lowerer: &mut Lowerer,
-            state: &resolved::state::State,
-            types: &LocalTypes,
-            call: &resolved::expression::TableCallExpression,
-            target: symbols::SymbolHandle,
-            result: typed::types::TypeReferenceHandle,
-        ) -> Result<(), Diagnostic> {
-            use crate::expressions::call_results::{
-                declared_call_parameters, declared_call_type_parameters,
-            };
-            let parameters = declared_call_type_parameters(lowerer.source_trees, target).to_vec();
-            if parameters.is_empty() {
-                return Ok(());
-            }
-            let type_parameters: Vec<_> = parameters
-                .iter()
-                .filter(|parameter| {
-                    matches!(parameter.kind, resolved::data::TypeParameterKind::Type)
-                })
-                .map(|parameter| parameter.symbol)
-                .collect();
-            let mut substitutions = Vec::new();
-            for (parameter, argument) in parameters.iter().zip(call.machine_arguments.iter()) {
-                if !matches!(parameter.kind, resolved::data::TypeParameterKind::Type) {
-                    continue;
-                }
-                let selected = crate::expressions::expression::lower_static_machine_argument(
-                    Some(lowerer.source_trees),
-                    &mut lowerer.typed_trees,
-                    lowerer.type_reference_exposure,
-                    argument,
-                )?;
-                let concrete = lowerer
-                    .typed_trees
-                    .static_operand_type_reference(&selected)
-                    .map_err(Diagnostic::error)?;
-                substitutions.push((parameter.symbol, concrete));
-            }
-            let formal_parameters = declared_call_parameters(lowerer.source_trees, target).to_vec();
-            let arguments = resolved_expressions(lowerer.source_trees)
-                .expression_handles(call.arguments)
-                .to_vec();
-            for (formal, argument) in formal_parameters.iter().zip(arguments) {
-                let Some(concrete) = infer_initializer_type(lowerer, state, types, argument)?
-                else {
-                    continue;
-                };
-                let formal = lowerer.with_source_owner(target, |lowerer| {
-                    lower_type_reference_into_table(lowerer, &formal.type_reference)
-                })?;
-                infer_declared_type_arguments(
-                    &lowerer.typed_trees.type_reference_table,
-                    formal,
-                    concrete,
-                    &type_parameters,
-                    &mut substitutions,
-                );
-            }
-            substitute_call_type_arguments(
-                &mut lowerer.typed_trees,
-                result,
-                &substitutions,
-                target,
-                state.symbol,
-            )
-        }
-
-        fn infer_declared_type_arguments(
-            table: &typed::types::TypeReferenceTable,
-            formal: typed::types::TypeReferenceHandle,
-            concrete: typed::types::TypeReferenceHandle,
-            parameters: &[symbols::SymbolHandle],
-            substitutions: &mut Vec<(symbols::SymbolHandle, typed::types::TypeReferenceHandle)>,
-        ) {
-            use typed::types::TypeReferenceNode as Node;
-            match (table.type_reference(formal), table.type_reference(concrete)) {
-                (Node::Named { symbol, .. }, _) if parameters.contains(symbol) => {
-                    if !substitutions
-                        .iter()
-                        .any(|(parameter, _)| parameter == symbol)
-                    {
-                        substitutions.push((*symbol, concrete));
-                    }
-                }
-                (Node::Constrained { base_type, .. }, _) => infer_declared_type_arguments(
-                    table,
-                    *base_type,
-                    concrete,
-                    parameters,
-                    substitutions,
-                ),
-                (_, Node::Constrained { base_type, .. }) => infer_declared_type_arguments(
-                    table,
-                    formal,
-                    *base_type,
-                    parameters,
-                    substitutions,
-                ),
-                (
-                    Node::Reference {
-                        referee: formal, ..
-                    },
-                    Node::Reference {
-                        referee: concrete, ..
-                    },
-                )
-                | (
-                    Node::Slice {
-                        element_type: formal,
-                    },
-                    Node::Slice {
-                        element_type: concrete,
-                    },
-                )
-                | (
-                    Node::FixedArray {
-                        element_type: formal,
-                        ..
-                    },
-                    Node::FixedArray {
-                        element_type: concrete,
-                        ..
-                    },
-                ) => infer_declared_type_arguments(
-                    table,
-                    *formal,
-                    *concrete,
-                    parameters,
-                    substitutions,
-                ),
-                (
-                    Node::Generic {
-                        base_symbol: formal_symbol,
-                        arguments: formal,
-                        ..
-                    },
-                    Node::Generic {
-                        base_symbol: concrete_symbol,
-                        arguments: concrete,
-                        ..
-                    },
-                ) if formal_symbol == concrete_symbol => {
-                    for (formal, concrete) in table
-                        .type_reference_handles(*formal)
-                        .iter()
-                        .zip(table.type_reference_handles(*concrete))
-                    {
-                        infer_declared_type_arguments(
-                            table,
-                            *formal,
-                            *concrete,
-                            parameters,
-                            substitutions,
-                        );
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        fn substitute_call_type_arguments(
-            program: &mut typed::TypedTrees,
-            reference: typed::types::TypeReferenceHandle,
-            substitutions: &[(symbols::SymbolHandle, typed::types::TypeReferenceHandle)],
-            declaration: symbols::SymbolHandle,
-            supplier: symbols::SymbolHandle,
-        ) -> Result<(), Diagnostic> {
-            // Apply the whole declared type once, including callable contracts
-            // and alias obligations, without mutating shared child rows.
-            let applied = program
-                .apply_callable_type_in_scope(
-                    reference,
-                    substitutions,
-                    &[],
-                    declaration,
-                    supplier,
-                    &[],
-                )
-                .map_err(Diagnostic::error)?;
-            program
-                .type_reference_table
-                .substitute_applied_from(reference, applied)
-                .map_err(Diagnostic::error)
-        }
-
-        fn builtin_primitive_type(
-            lowerer: &mut Lowerer,
-            atom: symbols::BuiltinTypeAtom,
-            spelling: &'static str,
-        ) -> Result<Option<typed::types::TypeReferenceHandle>, Diagnostic> {
-            let symbols = &lowerer.source_trees.symbols;
-            let Some(symbol) = symbols
-                .child_handles(symbols.root())
-                .and_then(|mut children| {
-                    children.find(|symbol| symbols.builtin_type_atom(*symbol) == Some(atom))
-                })
-            else {
-                return Ok(None);
-            };
-            Ok(Some(lowerer.typed_trees.type_reference_table.insert(
-                typed::types::TypeReferenceNode::Named {
-                    symbol,
-                    name: typed::name::Identifier::generated_static(spelling),
-                },
-            )))
-        }
-    }
     pub(crate) mod root_bindings {
         use super::arguments::lower_statement_expression;
         use crate::declaration_selection::BuildSelectionRequest;
@@ -1124,12 +539,7 @@ pub(crate) mod statement {
                 // the saved dispatch value. Its optional guard is on the edge.
                 .filter(|pattern| !pattern.pattern.subject_binding.is_valid())
                 .map(|pattern| {
-                    crate::expressions::expression::table::lower_transition_pattern(
-                        lowerer.source_trees,
-                        crate::tables::resolved_expressions(lowerer.source_trees),
-                        &mut lowerer.typed_trees,
-                        *pattern,
-                    )
+                    crate::expressions::expression::table::lowerer::ExpressionTableLowerer::for_body(lowerer).lower_transition_pattern(*pattern)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let patterns =
@@ -1266,10 +676,10 @@ pub(crate) mod statement {
 
     use self::arguments::lower_statement_expression;
     use self::calls::lower_call_statement;
-    use self::initializer_type::infer_initializer_type;
     use self::transitions::lower_transition_statement;
+    use crate::expressions::result_types::ExpressionTypes;
     pub(crate) mod assembly {
-        use super::{LocalTypes, lower_statement_node};
+        use super::lower_statement_node;
         use crate::contracts::proof_facts::lower_statement_fact;
         use crate::lowerer::Lowerer;
         use crate::source_resolved as resolved;
@@ -1283,8 +693,6 @@ pub(crate) mod statement {
 
         pub(crate) fn lower(
             lowerer: &mut Lowerer,
-            state: &resolved::state::State,
-            types: &mut LocalTypes,
             handle: Handle<resolved::statement::AssemblyControlFlow>,
         ) -> Result<Vec<StatementNode>, Diagnostic> {
             let declarations = &lowerer.source_trees.tables.declarations;
@@ -1318,9 +726,8 @@ pub(crate) mod statement {
                 for instruction in
                     resolved_statements(lowerer.source_trees).statements(block.statement_nodes)
                 {
-                    let instruction =
-                        lower_statement_node(lowerer, state, types, instruction, true)?;
-                    types.record(&instruction)?;
+                    let instruction = lower_statement_node(lowerer, instruction, true)?;
+                    lowerer.local_types.record(&instruction)?;
                     instructions.push(instruction);
                 }
                 let transfer = if matches!(
@@ -1424,8 +831,6 @@ pub(crate) mod statement {
 
     pub(crate) fn lower_statement(
         lowerer: &mut Lowerer,
-        state: &resolved::state::State,
-        types: &mut LocalTypes,
         statement: &resolved::statement::StatementNode,
         closes_run: bool,
     ) -> Result<Vec<typed::statement::StatementNode>, Diagnostic> {
@@ -1441,19 +846,19 @@ pub(crate) mod statement {
                         numeric_literals::IntegerLiteral::zero(),
                     ),
                 );
-            let binding = lower_local(lowerer, state, types, local, Some(zero))?;
+            let binding = lower_local(lowerer, local, Some(zero))?;
             let assignment = operation.assignment(lowerer, &binding, local.initial_value)?;
             let binding = typed::statement::StatementNode::LocalData(binding);
-            types.record(&binding)?;
+            lowerer.local_types.record(&binding)?;
             return Ok(vec![binding, assignment]);
         }
         if let resolved::statement::StatementNode::Assembly(handle) = statement {
-            assembly::lower(lowerer, state, types, *handle)
+            assembly::lower(lowerer, *handle)
         } else {
             let pending = lowerer.pending_blocks.len();
-            let statement = lower_statement_node(lowerer, state, types, statement, closes_run)?;
-            types.record(&statement)?;
-            complete_blocks(lowerer, state, types, pending)?;
+            let statement = lower_statement_node(lowerer, statement, closes_run)?;
+            lowerer.local_types.record(&statement)?;
+            complete_blocks(lowerer, pending)?;
             Ok(vec![statement])
         }
     }
@@ -1461,22 +866,17 @@ pub(crate) mod statement {
     /// Type the statements of each block the last statement's expressions
     /// produced, beyond `first`, in order. A block's locals join the body's
     /// local types; resolution already confined their names to the block.
-    fn complete_blocks(
-        lowerer: &mut Lowerer,
-        state: &resolved::state::State,
-        types: &mut LocalTypes,
-        first: usize,
-    ) -> Result<(), Diagnostic> {
+    fn complete_blocks(lowerer: &mut Lowerer, first: usize) -> Result<(), Diagnostic> {
         while lowerer.pending_blocks.len() > first {
             let block = lowerer.pending_blocks.remove(first);
             let statements = crate::tables::resolved_statements(lowerer.source_trees)
                 .statements(block.statements);
-            types.declare_block_locals(statements)?;
+            lowerer.local_types.declare_block_locals(statements)?;
             let outer = std::mem::replace(&mut lowerer.block_captures, block.captures);
             let mut lowered = Vec::with_capacity(statements.len());
             let completed = (|| {
                 for statement in statements {
-                    lowered.extend(lower_statement(lowerer, state, types, statement, true)?);
+                    lowered.extend(lower_statement(lowerer, statement, true)?);
                 }
                 Ok::<_, Diagnostic>(())
             })();
@@ -1498,8 +898,6 @@ pub(crate) mod statement {
 
     fn lower_local(
         lowerer: &mut Lowerer,
-        state: &resolved::state::State,
-        types: &LocalTypes,
         local_data: &resolved::statement::TableLocalData,
         observed_result_slot: Option<typed::expression::ExpressionHandle>,
     ) -> Result<TableLocalData, Diagnostic> {
@@ -1517,51 +915,30 @@ pub(crate) mod statement {
             && local_data.type_is_inferred
             && role.has_ordinary_initializer()
         {
-            infer_initializer_type(lowerer, state, types, local_data.initial_value)?
+            ExpressionTypes::in_state(lowerer)
+                .infer(local_data.initial_value)?
                 .unwrap_or_else(typed::types::TypeReferenceHandle::invalid)
         } else {
             lower_type_reference_handle_from_table(lowerer, local_data.type_reference)?
         };
-        // A previous local may hold the instantiated result of a generic call or
-        // field projection. Its inferred type names the record this pattern opens.
-        let inferred_record = if role == language_core::LocalBindingRole::RecordPattern
-            && local_data.type_is_inferred
-        {
-            let subject = infer_initializer_type(lowerer, state, types, local_data.initial_value)?;
-            let table = &lowerer.typed_trees.type_reference_table;
-            subject
-                .and_then(|ty| table.type_head_symbol(table.peeled_type_reference(ty)))
-                .and_then(|symbol| lowerer.source_trees.data_definition_by_symbol(symbol))
-                .and_then(|record| {
-                    crate::patterns::data_patterns::defined_record(lowerer.source_trees, record)
-                        .ok()
-                })
-        } else {
-            None
-        };
         let expressions = crate::tables::resolved_expressions(lowerer.source_trees);
         let written = expressions.match_fields(local_data.pattern_fields);
-        let head = if role == language_core::LocalBindingRole::RecordPattern
-            && !local_data.type_is_inferred
-        {
-            Some(crate::patterns::data_patterns::check_head(
-                lowerer.source_trees,
-                expressions,
-                local_data.initial_value,
-                type_references(lowerer.source_trees).type_reference(local_data.type_reference),
-            )?)
-        } else {
-            inferred_record
-        };
-        // Keep the record and fields selected here together. Preparation
-        // must not replace them by resolving their display names again.
         let placed = if role == language_core::LocalBindingRole::RecordPattern {
+            let record = if local_data.type_is_inferred {
+                ExpressionTypes::in_state(lowerer).record(local_data.initial_value)?
+            } else {
+                Ok(crate::patterns::data_patterns::check_head(
+                    lowerer.source_trees,
+                    expressions,
+                    local_data.initial_value,
+                    type_references(lowerer.source_trees).type_reference(local_data.type_reference),
+                )?)
+            };
             crate::patterns::data_patterns::field_rows(
-                lowerer.source_trees,
                 expressions,
                 local_data.initial_value,
                 written,
-                head,
+                record,
             )?
         } else {
             None
@@ -1628,8 +1005,6 @@ pub(crate) mod statement {
 
     fn lower_statement_node(
         lowerer: &mut Lowerer,
-        state: &resolved::state::State,
-        types: &LocalTypes,
         statement: &resolved::statement::StatementNode,
         closes_run: bool,
     ) -> Result<typed::statement::StatementNode, Diagnostic> {
@@ -1741,8 +1116,7 @@ pub(crate) mod statement {
                 ))
             }
             resolved::statement::StatementNode::LocalData(local) => {
-                lower_local(lowerer, state, types, local, None)
-                    .map(typed::statement::StatementNode::LocalData)
+                lower_local(lowerer, local, None).map(typed::statement::StatementNode::LocalData)
             }
             resolved::statement::StatementNode::Transition(transition) => {
                 Ok(typed::statement::StatementNode::Transition(
