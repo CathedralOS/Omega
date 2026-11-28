@@ -442,8 +442,19 @@ impl StorageShape {
         }
     }
 
-    /// Select the checked metadata read from the descriptor's storage type.
+    /// Select the observation whose source is the receiver's actual storage.
     pub(crate) fn length_operation(
+        &self,
+    ) -> Option<fn(terminal_psi::StructuralArgument) -> terminal_psi::OperationKind> {
+        match self {
+            Self::FixedArray { .. } => {
+                Some(|source| terminal_psi::OperationKind::FixedArrayLength { source })
+            }
+            _ => self.descriptor_length_operation(),
+        }
+    }
+
+    pub(crate) fn descriptor_length_operation(
         &self,
     ) -> Option<fn(terminal_psi::StructuralArgument) -> terminal_psi::OperationKind> {
         use terminal_psi::{ByteSequenceCarrier, OperationKind, StructuralAccess};

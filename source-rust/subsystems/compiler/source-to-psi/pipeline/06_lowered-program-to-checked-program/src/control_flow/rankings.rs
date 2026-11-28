@@ -719,6 +719,7 @@ pub(crate) fn goal(
 enum RankValue {
     Scalar(ValueId),
     Integer(IntegerValue),
+    Application(semantic_vocabulary::ScalarApplicationId),
     Difference {
         left: Box<RankValue>,
         right: Box<RankValue>,
@@ -878,6 +879,25 @@ impl Normalize<'_, '_> {
                     .ok_or_else(|| foreign(self.machine.id, "rank producer is absent"))?;
                 match &operation.kind {
                     OperationKind::IntegerConstant { value } => Ok(RankValue::Integer(*value)),
+                    OperationKind::FixedArrayLength { .. } => {
+                        match self.storage.fixed_array_length(operation)? {
+                            terminal_psi::ArrayExtent::Literal(length) => {
+                                Ok(RankValue::Integer(IntegerValue::Unsigned(length.into())))
+                            }
+                            terminal_psi::ArrayExtent::Application(application) => {
+                                Ok(RankValue::Application(application))
+                            }
+                            terminal_psi::ArrayExtent::Parameter { owner, value }
+                                if owner == machine.id =>
+                            {
+                                self.value(value, substitution, used, budget)
+                            }
+                            terminal_psi::ArrayExtent::Parameter { .. } => Err(foreign(
+                                machine.id,
+                                "fixed-array rank has another machine's extent",
+                            )),
+                        }
+                    }
                     OperationKind::ExactIntegerSubtract { left, right, .. }
                     | OperationKind::SaturatingIntegerSubtract { left, right } => {
                         Ok(RankValue::Difference {

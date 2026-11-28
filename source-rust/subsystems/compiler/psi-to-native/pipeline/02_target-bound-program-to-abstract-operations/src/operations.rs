@@ -39,6 +39,10 @@ mod error {
         InvalidPrimitiveLocalEstablishment(semantic_vocabulary::OperationId),
         InvalidPrimitiveScalarRead(semantic_vocabulary::OperationId),
         InvalidStructuralCaseMembership(semantic_vocabulary::OperationId),
+        InvalidFixedArrayLength {
+            operation: semantic_vocabulary::OperationId,
+            reason: &'static str,
+        },
         DuplicatePackageField(semantic_vocabulary::OperationId),
         SemanticIdentity(CodecError),
         UnsupportedPayloadlessCase(semantic_vocabulary::OperationId),
@@ -679,6 +683,28 @@ mod machine {
                 lowered_unit_affine_locals: &mut Vec<LoweredAffineLocal>,
             ) -> Result<AbstractOperation, LoweringError> {
                 match &operation.kind {
+                    OperationKind::FixedArrayLength { .. } => {
+                        let invalid = |reason| LoweringError::InvalidFixedArrayLength {
+                            operation: operation.id,
+                            reason,
+                        };
+                        let extent = terminal_semantics::fixed_array_length(
+                            structural_types.iter(),
+                            machine,
+                            operation,
+                        )
+                        .map_err(invalid)?;
+                        let length = extent.literal().ok_or_else(|| {
+                            invalid("the selected target has not closed the array extent")
+                        })?;
+                        let result = operation.result.expect_scalar();
+                        Ok(AbstractOperation::IntegerConstant {
+                            psi_operation: operation.id,
+                            result: result.id,
+                            scalar_type: result.scalar_type,
+                            value: semantic_vocabulary::IntegerValue::Unsigned(length.into()),
+                        })
+                    }
                     OperationKind::ReadScalarApplication { application } => {
                         super::scalar_applications::lower(
                             operation,

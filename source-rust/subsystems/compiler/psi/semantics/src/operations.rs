@@ -157,6 +157,7 @@ operation_semantic_rows! {
     BorrowAt => ("schema:operation:borrow-at", LeafDenotation, None),
     UpgradeMutability => ("schema:operation:upgrade-mutability", LeafDenotation, None),
     StorageAlignment => ("schema:operation:storage-alignment", LeafDenotation, None),
+    FixedArrayLength => ("schema:operation:fixed-array-length", LeafDenotation, None),
     EstablishAccessReference => ("schema:operation:establish-placed-reference", LeafDenotation, None),
     EstablishReference => ("schema:operation:establish-reference", LeafDenotation, None),
     ReleaseReference => ("schema:operation:release-reference", LeafDenotation, None),

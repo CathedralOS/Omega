@@ -2445,6 +2445,16 @@ impl<'a> Storage<'a> {
             .ok_or_else(|| self.foreign(concerns, "a root place is not declared at its position"))
     }
 
+    /// The declared extent at this exact storage projection, also used when
+    /// comparing a fixed-array rank across a recursive edge.
+    pub(crate) fn fixed_array_length(
+        &self,
+        operation: &Operation,
+    ) -> Checked<terminal_psi::ArrayExtent> {
+        terminal_semantics::fixed_array_length(self.type_index, self.lowered, operation)
+            .map_err(|reason| self.foreign(Construct::Operation(operation.id), reason))
+    }
+
     fn root_type(&self, root: PlaceId, concerns: Construct) -> Checked<StructuralTypeId> {
         match self.root_kind(root, concerns)? {
             StructuralPlaceKind::OperationResult {
@@ -5544,6 +5554,7 @@ impl<'a> Storage<'a> {
                 Ok(vec![self.stored_at(*source, path, concerns)?])
             }
             OperationKind::DecomposeStructuralValue { subject: source }
+            | OperationKind::FixedArrayLength { source }
             | OperationKind::UpgradeMutability { source }
             | OperationKind::EstablishReference { source, .. } => {
                 Ok(vec![self.argument(source, concerns)?])

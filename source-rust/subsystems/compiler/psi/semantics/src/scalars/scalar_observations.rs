@@ -40,6 +40,82 @@ pub fn scalar_application_read_equation(
     )))
 }
 
+/// The source path identifies the array whose declared element count a read returns.
+/// A nested selector is still part of the operation and carries its own bounds proof.
+pub fn fixed_array_length<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    machine: &terminal_psi::TerminalMachine,
+    operation: &Operation,
+) -> Result<terminal_psi::ArrayExtent, &'static str> {
+    let OperationKind::FixedArrayLength { source } = &operation.kind else {
+        return Err("fixed-array length requires a fixed-array observation");
+    };
+    let count = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+    if operation
+        .result
+        .scalar_ref()
+        .map(|result| result.scalar_type)
+        != Some(ScalarType::Integer(count))
+        || source.access != StructuralAccess::SharedBorrow
+    {
+        return Err("fixed-array length requires readable storage and a u64 result");
+    }
+    let root = machine
+        .structural_place_type(source.place)
+        .ok_or("fixed-array length has no declared root")?;
+    let selected = crate::runtime_structural_path_tip(types, root, &source.path)
+        .ok_or("fixed-array length has no declared projection")?;
+    match selected.shape {
+        StructuralTypeShape::FixedArray { length, .. } => Ok(length),
+        _ => Err("fixed-array length selected another storage shape"),
+    }
+}
+
+/// The mathematical count of a fixed array, including the exact const input or
+/// scalar application used by the declaration. The observation always returns u64.
+pub fn array_extent_term(
+    extent: terminal_psi::ArrayExtent,
+    machine: semantic_vocabulary::MachineId,
+    input: impl FnOnce(semantic_vocabulary::ValueId) -> Option<ScalarType>,
+    applications: &ScalarApplications,
+) -> Result<ScalarTerm, &'static str> {
+    let count = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+    let term = match extent {
+        terminal_psi::ArrayExtent::Literal(length) => {
+            return ScalarTerm::integer(
+                count,
+                semantic_vocabulary::IntegerValue::Unsigned(length.into()),
+            )
+            .map_err(|_| "fixed-array length does not fit u64");
+        }
+        terminal_psi::ArrayExtent::Parameter { owner, value } => {
+            if owner != machine {
+                return Err("array extent belongs to another machine");
+            }
+            ScalarTerm::value(
+                value,
+                input(value).ok_or("array extent has no constant input")?,
+            )
+        }
+        terminal_psi::ArrayExtent::Application(application) => ScalarTerm::Application {
+            application,
+            scalar_type: applications
+                .declaration(application)
+                .and_then(|row| row.scalar_type())
+                .ok_or("array extent has no scalar application")?,
+        },
+    };
+    let ty = term
+        .scalar_type()
+        .as_integer()
+        .ok_or("array extent requires an integer")?;
+    if ty == count {
+        return Ok(term);
+    }
+    ScalarTerm::integer_widen(ty, count, term)
+        .map_err(|_| "array extent cannot widen exactly to u64")
+}
+
 /// Every observation returns a positive guarantee. A fresh inline allocation
 /// additionally proves the alignment shared by its base, offset and selected
 /// carrier when those measurements are already target independent. An

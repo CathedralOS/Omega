@@ -12896,6 +12896,10 @@ fn validate_operation_foundation(
                 analyses, machine, operation,
             )?
         }
+        OperationKind::FixedArrayLength { .. } => {
+            terminal_semantics::fixed_array_length(analyses.types(), machine, operation)
+                .map_err(CodecError::MalformedStructuralFoundation)?;
+        }
         OperationKind::ElementViewLength { .. } => {
             storage_foundations::validate_element_view_length(module, machine, operation)?
         }

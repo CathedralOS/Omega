@@ -30,3 +30,35 @@ fn a_known_length_does_not_waive_the_producers_precondition() {
         "{report}"
     );
 }
+
+#[test]
+fn measuring_an_indexed_row_evaluates_its_selector_once() {
+    program::assert_silent_return(
+        r#"data Counter { value: u64; }
+machine first(counter: @mutable Counter) -> u64 ensures result == 0u64 {
+    counter.value = counter.value +% 1u64; 0u64
+}
+machine main() crashes Trap {
+    let rows: [[u8; 2]; 2] = [[13u8, 21u8], [34u8, 55u8]];
+    let mutable counter: Counter = Counter { value: 0u64 };
+    let count: u64 = rows[first(@mutable counter)].length;
+    match count == 2u64 && counter.value == 1u64 { true -> {}, false -> { crash Trap; }, }
+}
+"#,
+    );
+}
+
+#[test]
+fn the_selected_case_supplies_its_fixed_array() {
+    program::assert_silent_return(
+        r#"data Choice { case Empty; case Filled(slots: [u8; 4]); }
+machine width(choice: @Choice) -> u64 { match choice {
+    Choice::Filled { .. } -> choice.slots.length, Choice::Empty -> 0u64,
+} }
+machine main() crashes Trap {
+    let held: Choice = Choice::Filled { slots: [1u8,2u8,3u8,4u8] };
+    match width(@held) == 4u64 { true -> {}, false -> { crash Trap; }, }
+}
+"#,
+    );
+}

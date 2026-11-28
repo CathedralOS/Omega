@@ -86,6 +86,66 @@ fn observing_a_fixed_extent_keeps_a_runtime_subscript_obligation() {
     );
 }
 
+#[test]
+fn measuring_an_indexed_array_borrows_no_owned_elements() {
+    let form = concrete_array_form(
+        "data Ticket [linear] { number: u32; }
+         machine entry(rows: @[[Ticket; 1]; 2], i: u64) -> u64
+         requires i < 2u64 ensures result == 1u64 { rows[i].length }",
+    );
+    let checked = judge(Ok(form)).unwrap();
+    assert!(matches!(checked, RouteVerdict::Accepted(_)), "{checked:?}");
+}
+
+#[test]
+fn measuring_a_case_payload_requires_its_case_at_the_read() {
+    let source = "data Choice { case Filled(slots: [u8; 4]); case Empty; }
+        machine entry(choice: @Choice) -> u64 { choice.slots.length }";
+    let refused = judge(Ok(concrete_array_form(source))).unwrap();
+    assert!(
+        matches!(refused, RouteVerdict::Rejected { .. }),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_fixed_array_measurement_authenticates_its_actual_carrier_and_access() {
+    let form = concrete_array_form(
+        "data Pair { left: u32; right: u32; }
+         machine entry(values: @[u32; 2], pair: @Pair) -> u64 { values.length }",
+    );
+    let machine = &form.module.machines[0];
+    let measurement = machine
+        .operations()
+        .find(|operation| {
+            matches!(
+                operation.kind,
+                terminal_psi::OperationKind::FixedArrayLength { .. }
+            )
+        })
+        .unwrap();
+    let read = |operation: &terminal_psi::Operation| {
+        terminal_semantics::fixed_array_length(
+            form.module.types.structural_types.iter(),
+            machine,
+            operation,
+        )
+    };
+    assert_eq!(read(measurement), Ok(terminal_psi::ArrayExtent::Literal(2)));
+    for different_place in [false, true] {
+        let mut altered = measurement.clone();
+        let terminal_psi::OperationKind::FixedArrayLength { source } = &mut altered.kind else {
+            unreachable!()
+        };
+        if different_place {
+            source.place = machine.structural_parameters[1].place;
+        } else {
+            source.access = terminal_psi::StructuralAccess::WriteOnlyBorrow;
+        }
+        assert!(read(&altered).is_err());
+    }
+}
+
 fn rigid_array_form(text: &str) -> crate::lowering::Elaboration {
     let typed =
         crate::preparation::prepare_typed_trees(super::boundary_calls::typed(text), &[], &[]).unwrap();

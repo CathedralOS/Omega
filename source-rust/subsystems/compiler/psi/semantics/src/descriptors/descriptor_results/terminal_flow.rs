@@ -804,6 +804,7 @@ fn adapt_flow(
                 | OperationKind::AtomicFence { .. }
                 | OperationKind::StorageAddress { .. }
                 | OperationKind::StorageAlignment { .. }
+                | OperationKind::FixedArrayLength { .. }
                 | OperationKind::StructuralLeafCopy { .. }
                 | OperationKind::StructuralCaseLeafCopy { .. }
                 | OperationKind::EstablishStructuralLocal { .. }
