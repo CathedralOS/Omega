@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "data `Text` literal violates the default domain"
+    "constant `FIRST` evaluation: cannot prove requires clause 1 of a data type"
   ]
 }
