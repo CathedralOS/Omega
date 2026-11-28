@@ -8,7 +8,8 @@
 */
 
 use crate::declaration_selection::{
-    AuthoredDeclarationSelectionTarget, ResolvedAuthoredCallBinding,
+    AuthoredDeclarationSelectionKind, AuthoredDeclarationSelectionTarget,
+    ResolvedAuthoredCallBinding,
 };
 use crate::resolution::selections::call_identity::{
     call_declaration_source, selected_declaration_source,
@@ -520,10 +521,10 @@ pub(crate) fn collect_machine_body_demand(
     program: &SymbolResolvedTrees,
     machine_roots: &[SymbolHandle],
     expression_roots: &[ExpressionHandle],
-    overloads: Option<&crate::source_resolved::AuthoredDeclarationSelections>,
+    selections: Option<&crate::source_resolved::AuthoredDeclarationSelections>,
 ) -> Result<ResolvedMachineBodyDemand, String> {
     let mut collector = Collector {
-        overloads,
+        selections,
         machines: machine_roots.iter().rev().copied().collect(),
         expressions: expression_roots
             .iter()
@@ -566,7 +567,7 @@ pub(crate) fn collect_machine_body_demand(
             continue;
         }
         let mut availability = Collector {
-            overloads,
+            selections,
             machines: vec![machine],
             deferred_machines: Some(Vec::new()),
             purpose: DependencyPurpose::DeclarationReadiness,
@@ -868,7 +869,7 @@ struct Collector<'program, 'selection> {
         Final normalization compares the complete reconstructed source roster.
     */
     selected_calls: Option<&'selection [(SourceSpan, SourceSpan)]>,
-    overloads: Option<&'selection crate::source_resolved::AuthoredDeclarationSelections>,
+    selections: Option<&'selection crate::source_resolved::AuthoredDeclarationSelections>,
 }
 
 impl<'program, 'selection> Collector<'program, 'selection> {
@@ -897,7 +898,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             follow_dependencies: true,
             purpose: DependencyPurpose::Authored,
             selected_calls: None,
-            overloads: None,
+            selections: None,
         }
     }
 
@@ -1108,12 +1109,11 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             return self.realized_call_dependency(binding, target_span);
         }
         if !target_symbol.is_valid() {
-            if let Some(selections) = self.overloads {
+            if let Some(selections) = self.selections {
                 // The same occurrence survives typing. Its selected declaration can be a
                 // machine or its entry state; call() follows the owning authored body.
                 for selection in occurrences.filter_map(|id| selections.get(id)) {
-                    if selection.kind()
-                        == crate::declaration_selection::AuthoredDeclarationSelectionKind::Call
+                    if selection.kind() == AuthoredDeclarationSelectionKind::Call
                         && let Some(chosen) = selection.target().as_resolved()
                     {
                         self.call(chosen.selected_symbol(), target_span)?;
@@ -1275,6 +1275,17 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                 .authored_declaration_selections()
                 .get(occurrence)
                 .ok_or("constant initializer lost its declaration selection")?;
+            // Typing binds the resolved token's occurrence to its ordinary machine.
+            if selection.kind() == AuthoredDeclarationSelectionKind::Operator {
+                let target = self
+                    .selections
+                    .and_then(|rows| rows.get(occurrence))
+                    .map(|row| row.target());
+                if let Some(AuthoredDeclarationSelectionTarget::Resolved(selected)) = target {
+                    self.call(selected.selected_symbol(), selection.source_span())?;
+                }
+                continue;
+            }
             let AuthoredDeclarationSelectionTarget::Resolved(selected) = selection.target() else {
                 continue;
             };
