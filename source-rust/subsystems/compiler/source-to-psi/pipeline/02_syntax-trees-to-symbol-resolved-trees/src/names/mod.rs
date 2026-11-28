@@ -198,18 +198,25 @@ fn assign_program_symbols(
         diagnostics.push(error);
         return diagnostics;
     }
-    let callable_openings = match runtime_callable_types::CallableOpenings::of(program, runtime_callable_contracts) {
-        Ok(openings) => openings,
-        Err(errors) => { diagnostics.extend(errors); return diagnostics; }
-    };
-    if let Err(errors) =
-        runtime_callable_types::assign_signatures(program, symbols, runtime_callable_contracts, &callable_openings)
-    {
+    let mut callable_openings =
+        match runtime_callable_types::CallableOpenings::of(program, runtime_callable_contracts) {
+            Ok(openings) => openings,
+            Err(errors) => {
+                diagnostics.extend(errors);
+                return diagnostics;
+            }
+        };
+    assign_generic_application_origin_symbols(program, symbols, generic_origin_frontier);
+    assign_type_reference_symbols(program, symbols, &mut callable_openings);
+    if let Err(errors) = runtime_callable_types::assign_signatures(
+        program,
+        symbols,
+        runtime_callable_contracts,
+        &callable_openings,
+    ) {
         diagnostics.extend(errors);
         return diagnostics;
     }
-    assign_generic_application_origin_symbols(program, symbols, generic_origin_frontier);
-    assign_type_reference_symbols(program, symbols);
     type_references::assign_declaration_type_value_expression_symbols(program, symbols);
     propositions::assign_proposition_expression_symbols(program, symbols);
     mathematical::assign_mathematical_expression_symbols(program, symbols);

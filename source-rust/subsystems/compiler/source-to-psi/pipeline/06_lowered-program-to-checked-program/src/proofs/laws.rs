@@ -471,6 +471,15 @@ pub(crate) fn projected_representatives(
         relation: *relation,
     };
     let mut representative = |side| {
+        // A named projection can construct its checked representative before
+        // taking the class. Unfold just to that projection's head.
+        let side = proof_admission::weak_head_normalize(
+            arena,
+            signature,
+            side,
+            &mut Budget::new(SEARCH_COMPUTING),
+        )
+        .ok()?;
         let Term::Apply { argument, .. } = arena.get(side) else {
             return None;
         };
@@ -812,19 +821,7 @@ struct Proving<'p> {
 }
 
 impl Proving<'_> {
-    /// The proof of the frame's goal by one script: its citations, then
-    /// either a search with them or the script's own cases. `reported` is
-    /// the case of the law's first split a failure is reported under.
-    fn case(
-        &mut self,
-        frame: Frame,
-        script: &LawCase,
-        reported: Option<usize>,
-    ) -> Result<TermHandle, Failure> {
-        let mut context = self.closed.clone();
-        for &ty in &frame.telescope {
-            context = context.extend(ty);
-        }
+    fn held(&mut self, frame: &Frame) -> Vec<TermHandle> {
         // Only the checked second projection of a record supplies its
         // stored conditions. Each component still has its exact subject.
         let mut held = frame.evidence.clone();
@@ -848,6 +845,23 @@ impl Proving<'_> {
                 }));
             }
         }
+        held
+    }
+
+    /// The proof of the frame's goal by one script: its citations, then
+    /// either a search with them or the script's own cases. `reported` is
+    /// the case of the law's first split a failure is reported under.
+    fn case(
+        &mut self,
+        frame: Frame,
+        script: &LawCase,
+        reported: Option<usize>,
+    ) -> Result<TermHandle, Failure> {
+        let mut context = self.closed.clone();
+        for &ty in &frame.telescope {
+            context = context.extend(ty);
+        }
+        let held = self.held(&frame);
         let hypotheses = &frame.hypotheses;
         let evidence = Cited {
             arena: self.arena,
@@ -1060,9 +1074,18 @@ impl Proving<'_> {
         else {
             return Ok(None);
         };
-        // The relation at the two representatives is the formula it is
-        // defined as, which the search proves like any equality.
         let related = self.arena.apply_arguments(family.relation, &[left, right]);
+        // Convergence may already be supplied for these representatives.
+        // Check the exact relation before searching inside its definition.
+        let mut budget = Budget::new(SEARCH_COMPUTING);
+        for &candidate in evidence {
+            match proof_admission::check_type(self.arena, context, candidate, related, &mut budget)
+            {
+                Ok(()) => return Ok(Some(family.sound(self.arena, left, right, candidate))),
+                Err(CoreError::StepCeiling) => return Err(CoreError::StepCeiling.into()),
+                Err(_) => {}
+            }
+        }
         let related = normal(
             self.arena,
             context,
@@ -2433,7 +2456,6 @@ fn pointwise(
         _ => return Err(SearchError::NoProof),
     }
     // Every binder is introduced: apply the row to a proof of each premise.
-    let universe = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
     let mut row = at.row;
     loop {
         let ty = proof_admission::infer_type(arena, context, row, &mut budget)?;
@@ -2441,6 +2463,7 @@ fn pointwise(
         let Term::Pi { domain, .. } = arena.get(ty) else {
             break;
         };
+        let universe = proof_admission::infer_type(arena, context, domain, &mut budget)?;
         let mut met = None;
         for &hypothesis in &at.hypotheses {
             let found = proof_admission::infer_type(arena, context, hypothesis, &mut budget)?;
@@ -2469,6 +2492,7 @@ fn pointwise(
     }
     // The row must prove the needed conclusion at these values.
     let proved = proof_admission::infer_type(arena, context, row, &mut budget)?;
+    let universe = proof_admission::infer_type(arena, context, goal, &mut budget)?;
     if !convertible(arena, context, proved, goal, universe, &mut budget).unwrap_or(false) {
         return Err(SearchError::NoProof);
     }
@@ -2497,7 +2521,24 @@ fn prove_law(
     let statement = declarations[law.statement as usize].ty;
     let count = law.formals.len();
     let held = law.premises.len() as u32;
-    let frame = law_frame(arena, law);
+    let mut frame = law_frame(arena, law);
+    // A later requirement can use an earlier witness. Read each domain
+    // under its preceding binders, as the checked declaration supplies it.
+    if matches!(law.proof, LawProof::UnderPremises { .. }) {
+        let mut tail = statement;
+        for domain in &mut frame.telescope {
+            let Term::Pi {
+                domain: required,
+                codomain,
+            } = arena.get(tail)
+            else {
+                return Err(failure(None, SearchError::NoProof));
+            };
+            *domain = required;
+            tail = codomain;
+        }
+    }
+    let proof_domains = frame.telescope.clone();
     let mut proving = Proving {
         arena,
         closed: &closed,
@@ -2546,6 +2587,7 @@ fn prove_law(
             }
             let row = constant(proving.arena, *row);
             let row = proving.arena.apply_arguments(row, &frame.names);
+            let hypotheses = proving.held(&frame);
             pointwise(
                 proving.arena,
                 &context,
@@ -2553,7 +2595,7 @@ fn prove_law(
                 licenses,
                 Pointwise {
                     goal: frame.goal,
-                    hypotheses: frame.evidence.clone(),
+                    hypotheses,
                     row,
                     binders: *binders,
                 },
@@ -2618,16 +2660,9 @@ fn prove_law(
         }
     };
     let mut proof = body;
-    for (position, &premise) in law.premises.iter().enumerate().rev() {
-        let domain = shift(arena, premise, 0, position as u32);
+    for &domain in proof_domains.iter().rev() {
         proof = arena.insert(Term::Lambda {
             domain,
-            body: proof,
-        });
-    }
-    for &formal in law.formals.iter().rev() {
-        proof = arena.insert(Term::Lambda {
-            domain: formal,
             body: proof,
         });
     }
@@ -2649,19 +2684,23 @@ fn prove_law(
         for &formal in &law.formals {
             under = under.extend(formal);
         }
-        let universe = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
         let differs = |cause| Failure {
             case: None,
             cause,
             detail: declared.refusal.clone(),
             call: None,
         };
-        let mut same = |arena: &mut TermArena, proved, required| match convertible(
-            arena, &under, proved, required, universe, &mut check,
-        ) {
-            Ok(same) => Ok(same),
-            Err(CoreError::StepCeiling) => Err(differs(UnprovedCause::BudgetExhausted)),
-            Err(_) => Ok(false),
+        let mut same = |arena: &mut TermArena, proved, required| {
+            let comparison = proof_admission::infer_sort(arena, &under, required, &mut check)
+                .and_then(|sort| {
+                    let universe = arena.insert(Term::Sort(sort));
+                    convertible(arena, &under, proved, required, universe, &mut check)
+                });
+            match comparison {
+                Ok(same) => Ok(same),
+                Err(CoreError::StepCeiling) => Err(differs(UnprovedCause::BudgetExhausted)),
+                Err(_) => Ok(false),
+            }
         };
         let mut unmatched = law.premises.clone();
         let mut agrees =

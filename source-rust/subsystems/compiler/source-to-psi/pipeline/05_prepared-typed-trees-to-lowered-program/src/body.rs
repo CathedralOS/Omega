@@ -1622,6 +1622,10 @@ impl ProofSupply {
 /// What a mathematical application applies (`ExpressionKind::Applied`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppliedHead {
+    /// A type supplied as a term of a universe, with no machine or value arguments.
+    Type(ValueType),
+    /// The projection from a mathematical quotient's carrier to its class.
+    Project(StructuralTypeId),
     /// A machine parameter of the machine whose body this is.
     Parameter(symbols::SymbolHandle),
     /// A generic mathematical machine.

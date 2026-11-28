@@ -1243,6 +1243,73 @@ ensures |proof|::Identity::<Q>(a as Q, b as Q)
 ";
 
 #[test]
+fn a_quotient_preserves_its_total_carriers_universe() {
+    let source = r"use {omega}/language/core/relation.omg;
+use {omega}/language/core/foundation.omg as proof;
+data N { case Z; case S(p: N); }
+data Carrier { A: |proof|::Type<0>; state: A; tag: N; }
+machine tag(a: Carrier) -> N { a.tag }
+let tag_at(a: Carrier, b: Carrier): |proof|::Type<0> =
+    (i: N) -> |proof|::Identity::<N>(tag(a), tag(b));
+proposition equal_tag(a: Carrier, b: Carrier) = |proof|::Box::<|proof|::Squash::<tag_at(a,b)>>;
+Tag satisfies |relation|::MereEquivalence<Carrier, equal_tag> {
+    machine reflexive(a: Carrier, i:N) ensures |proof|::Identity::<N>(tag(a), tag(a)) {}
+    machine symmetric(a: Carrier, b: Carrier, i:N)
+    requires tag_at(a,b) ensures |proof|::Identity::<N>(tag(b),tag(a)) {}
+    machine transitive(a: Carrier, b: Carrier, c: Carrier, i:N)
+    requires tag_at(a,b), tag_at(b,c) ensures |proof|::Identity::<N>(tag(a),tag(c)) {}
+    machine proofs_agree(a: Carrier, b: Carrier) ensures |relation|::IsMere(equal_tag(a,b)) {}
+}
+data Q = Carrier % equal_tag requires equal_tag satisfies
+    |relation|::MereEquivalence<Carrier, equal_tag> as Tag;
+machine preserves(a: Carrier, b: Carrier) requires equal_tag(a,b)
+ensures |proof|::Identity::<Q>(a as Q, b as Q) {}";
+    let verdicts = judged(source);
+    let row = signature(&verdicts)
+        .laws
+        .iter()
+        .find(|row| row.machine == "preserves")
+        .unwrap();
+    verify_quotient_projection(row);
+}
+
+pub(super) fn verify_quotient_projection(row: &crate::laws::LawJudgment) {
+    use proof_admission::{QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_SOUND};
+    let granted = std::collections::BTreeSet::from([QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_SOUND]);
+    verify_with_grants(row, granted, QUOTIENT_SOUND);
+}
+
+pub(super) fn verify_with_grants(
+    row: &crate::laws::LawJudgment,
+    mut granted: std::collections::BTreeSet<u32>,
+    withhold: u32,
+) {
+    let trusted = terminal_codec::decode_mathematical_certificate(&row.certificate).unwrap();
+    let expected =
+        terminal_codec::mathematical_carrier_key(&trusted.arena, &trusted.certificate).unwrap();
+    let actual = semantic_vocabulary::ProofTerm::Mathematical {
+        type_identity: row.machine.clone(),
+        certificate: row.certificate.clone(),
+    };
+    let receive = |grants| {
+        terminal_codec::verify_mathematical_proof_actual(
+            &actual,
+            &row.machine,
+            &expected,
+            &grants,
+            &mut Default::default(),
+        )
+    };
+    receive(granted.clone()).unwrap();
+    assert!(granted.remove(&withhold));
+    assert!(matches!(
+        receive(granted),
+        Err(terminal_codec::MathematicalProofActualError::UngrantedAssumptions(missing))
+            if missing == std::collections::BTreeSet::from([withhold])
+    ));
+}
+
+#[test]
 fn equivalence_rows_may_prove_the_relation_at_every_index() {
     let verdicts = judged(POINTWISE);
     let judgment = signature(&verdicts);
