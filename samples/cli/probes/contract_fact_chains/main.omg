@@ -17,7 +17,7 @@
 
 data Countdown { remaining: u32 in Wrapping; }
 
-machine Countdown::arm(timer: @mutable Countdown, start: u32 in Wrapping)
+machine arm(timer: @mutable Countdown, start: u32 in Wrapping)
 requires start < 8
 ensures
     timer.remaining > 0,
@@ -26,7 +26,7 @@ ensures
     timer.remaining = start + 1;
 }
 
-machine Countdown::tick(countdown: @mutable Countdown) -> u32 in Wrapping
+machine tick(countdown: @mutable Countdown) -> u32 in Wrapping
 requires
     countdown.remaining > 0,
     countdown.remaining - 1 < 8
@@ -48,10 +48,10 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) crashes Trap {
+machine exercise(main: @mutable Main) crashes Trap {
     main.hits = 0;
-    Countdown::arm(@mutable main.timer, 4);
-    let remaining: u32 in Wrapping = Countdown::tick(@mutable main.timer);
+    arm(@mutable main.timer, 4);
+    let remaining: u32 in Wrapping = tick(@mutable main.timer);
     transition remaining == 4 && forward() == 70 {
         true -> done(main),
         _ -> bad(main)
@@ -63,5 +63,5 @@ machine Main::main(main: @mutable Main) crashes Trap {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() crashes Trap {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

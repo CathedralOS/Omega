@@ -30,22 +30,22 @@ data Sink {
     pending: i32;
 }
 
-machine Sink::write(sink: @mutable Sink) satisfies Logger<Sink>::write {
+machine sink_write(sink: @mutable Sink) satisfies Logger<Sink>::write {
     sink.pending = 0;
 }
 
-machine Sink::flush(sink: @mutable Sink) satisfies Logger<Sink>::flush {
+machine sink_flush(sink: @mutable Sink) satisfies Logger<Sink>::flush {
     sink.pending = 0;
 }
 
 data Main { sink: Sink; hits: i32 in Wrapping; }
 
 SinkLogger satisfies Logger<Sink> {
-    machine write(subject: @mutable Sink) suspends blocks { Sink::write(subject) }
-    machine flush(subject: @mutable Sink) { Sink::flush(subject) }
+    machine write(subject: @mutable Sink) suspends blocks { sink_write(subject) }
+    machine flush(subject: @mutable Sink) { sink_flush(subject) }
 }
 
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     main.hits = 0;
     main.sink.pending = 9;
     transition main.sink.pending == 9 {
@@ -59,5 +59,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

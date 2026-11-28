@@ -25,7 +25,7 @@ machine read_x() -> i32 in Trapping {
     made.x
 }
 
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     main.hits = 0;
     let mutable point: Point;
     point.x = 7;
@@ -42,5 +42,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

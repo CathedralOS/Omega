@@ -4,7 +4,7 @@
 // once and discharges the callee's `requires`, and edge
 // arguments evaluate in order before the transfer.
 //
-//   * `Main::skip_and`/`skip_or` — requires/ensures on a
+//   * `skip_and`/`skip_or` — requires/ensures on a
 //     machine whose whole body is one transition result;
 //     the unreachable side effect never runs.
 //   * `checked_transfer` — `done(false &&
@@ -20,7 +20,7 @@ data Main { flag: bool; }
 
 machine clear(flag: @mutable bool) -> bool { $flag = false; true }
 
-machine Main::skip_and(main: @mutable Main) -> bool
+machine skip_and(main: @mutable Main) -> bool
 requires main.flag
 ensures main.flag
 {
@@ -40,9 +40,9 @@ machine selected_operand(flag: bool) -> bool {
     transition { _ -> (flag && demand(flag)) }
 }
 
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     main.flag = true;
-    let kept: bool = Main::skip_and(main);
+    let kept: bool = skip_and(main);
     let picked: bool = selected_operand(true);
     checked_transfer();
     transition kept && picked && main.flag {
@@ -55,5 +55,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

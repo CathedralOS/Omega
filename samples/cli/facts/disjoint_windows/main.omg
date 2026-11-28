@@ -10,7 +10,7 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) crashes Trap {
+machine exercise(main: @mutable Main) crashes Trap {
     main.hits = 0;
     main.entries = [10, 20, 30, 40];
     let items: @mutable [i32] = @mutable main.entries[..];
@@ -31,5 +31,5 @@ machine Main::main(main: @mutable Main) crashes Trap {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() crashes Trap {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

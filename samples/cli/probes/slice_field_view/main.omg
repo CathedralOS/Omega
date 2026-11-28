@@ -8,7 +8,7 @@
 //     initialized from an exclusive subrange.
 //   * `inspect_values` transitions on `values.length`, the `read` state
 //     restates the bound as a requires clause.
-//   * `Counts::clone(@mutable merged)` — `@mutable` reborrow weakens to the
+//   * `clone(@mutable merged)` — `@mutable` reborrow weakens to the
 //     callee's shared loan.
 //   * `hits` records the reached arm.
 //
@@ -18,7 +18,7 @@
 data Sample<'view> { readings: @'view [i32]; }
 data Counts { tally: u64; }
 
-machine Counts::clone(source: @Counts) -> Counts {
+machine clone(source: @Counts) -> Counts {
     Counts { tally: source.tally }
 }
 
@@ -35,13 +35,13 @@ machine inspect_values(values: @[i32]) -> bool {
 }
 
 machine collect(merged: @mutable Counts) -> u64 {
-    let copy: Counts = Counts::clone(@mutable merged);
+    let copy: Counts = clone(@mutable merged);
     copy.tally
 }
 
 data Main { counts: Counts; hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     main.hits = 0;
     main.counts.tally = 9;
     let backing: [i32; 4] = [7, 11, 13, 17];
@@ -57,5 +57,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

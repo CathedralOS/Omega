@@ -52,7 +52,7 @@ data Main {
 }
 
 // Inner dispatcher: interpret op code on accumulator with value n.
-machine Main::apply_op(main: @mutable Main, op: i32 in Saturating, n: i32 in Saturating) {
+machine apply_op(main: @mutable Main, op: i32 in Saturating, n: i32 in Saturating) {
     transition op == 0 {
         true -> do_add(main, n),
         _ -> try_sub(main, op, n)
@@ -79,7 +79,7 @@ machine Main::apply_op(main: @mutable Main, op: i32 in Saturating, n: i32 in Sat
 }
 
 // Outer dispatcher: unwrap Command case, then invoke inner dispatch.
-machine Main::apply_command(main: @mutable Main, cmd: Command) {
+machine apply_command(main: @mutable Main, cmd: Command) {
     transition cmd {
         Command::Run { op, n } -> do_run(main, op, n),
         Command::Noop -> done(main),
@@ -88,22 +88,22 @@ machine Main::apply_command(main: @mutable Main, cmd: Command) {
 
     machine do_run(main: @mutable Main, op: i32 in Saturating, n: i32 in Saturating) {
         // Second-level dispatch: interpret the operation.
-        Main::apply_op(main, op, n);
+        apply_op(main, op, n);
     }
 
     machine done(main: @mutable Main) {}
 }
 
-machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("nested_case_payload: case-payload commands feeding a nested integer dispatch");
-    Main::apply_command(main, Command::Run { op: 0, n: 10 });
-    Main::apply_command(main, Command::Noop);
-    Main::apply_command(main, Command::Run { op: 2, n: 3 });
-    Main::apply_command(main, Command::Run { op: 0, n: 15 });
-    Main::apply_command(main, Command::Run { op: 1, n: 45 });
-    Main::apply_command(main, Command::Run { op: 0, n: 5 });
-    Main::apply_command(main, Command::Run { op: 2, n: 13 });
-    Main::apply_command(main, Command::Run { op: 0, n: 5 });
+    apply_command(main, Command::Run { op: 0, n: 10 });
+    apply_command(main, Command::Noop);
+    apply_command(main, Command::Run { op: 2, n: 3 });
+    apply_command(main, Command::Run { op: 0, n: 15 });
+    apply_command(main, Command::Run { op: 1, n: 45 });
+    apply_command(main, Command::Run { op: 0, n: 5 });
+    apply_command(main, Command::Run { op: 2, n: 13 });
+    apply_command(main, Command::Run { op: 0, n: 5 });
 
     transition main.st.acc == 70 {
         true -> good(main),
@@ -128,5 +128,5 @@ machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit + |p
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block Main::main(@mutable entry_storage);
+    block exercise(@mutable entry_storage);
 }

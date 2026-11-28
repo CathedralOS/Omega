@@ -32,7 +32,7 @@ machine spin(receipt: Receipt, left: i32) -> i32 {
 
 data Main { hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     main.hits = 0;
     let receipt: Receipt = Receipt { code: 7 };
     let total: i32 = spin(receipt, 3);
@@ -47,5 +47,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }
