@@ -2495,29 +2495,6 @@ fn result_equation(
             reason,
         )
     };
-    if matches!(
-        operation.kind,
-        terminal_psi::OperationKind::FixedArrayLength { .. }
-    ) {
-        let extent = terminal_semantics::fixed_array_length(
-            module.types.structural_types.iter(),
-            lowered,
-            operation,
-        )
-        .map_err(malformed)?;
-        let term = terminal_semantics::array_extent_term(
-            extent,
-            machine,
-            |id| types.get(id).copied(),
-            &module.scalars.scalar_applications,
-        )
-        .map_err(malformed)?;
-        let result = operation.result.expect_scalar();
-        return Ok(Some(Proposition::Equal(
-            ScalarTerm::value(result.id, result.scalar_type),
-            term,
-        )));
-    }
     if let Some(fact) = terminal_semantics::storage_alignment_fact(
         &module.types.structural_types,
         lowered,

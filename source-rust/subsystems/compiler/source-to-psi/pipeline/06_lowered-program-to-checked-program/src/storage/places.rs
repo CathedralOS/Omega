@@ -96,6 +96,7 @@ use crate::graph::Graph;
 use crate::{CaseAnswer, StorageUse, refusal};
 
 mod alignment;
+mod array_extents;
 mod arrivals;
 mod backing;
 use backing::Backing;
@@ -2443,16 +2444,6 @@ impl<'a> Storage<'a> {
             .filter(|declaration| declaration.id == root)
             .map(|declaration| declaration.kind)
             .ok_or_else(|| self.foreign(concerns, "a root place is not declared at its position"))
-    }
-
-    /// The declared extent at this exact storage projection, also used when
-    /// comparing a fixed-array rank across a recursive edge.
-    pub(crate) fn fixed_array_length(
-        &self,
-        operation: &Operation,
-    ) -> Checked<terminal_psi::ArrayExtent> {
-        terminal_semantics::fixed_array_length(self.type_index, self.lowered, operation)
-            .map_err(|reason| self.foreign(Construct::Operation(operation.id), reason))
     }
 
     fn root_type(&self, root: PlaceId, concerns: Construct) -> Checked<StructuralTypeId> {
@@ -4850,6 +4841,11 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         operation: &Operation,
     ) -> Checked<Option<Proposition>> {
+        if matches!(operation.kind, OperationKind::FixedArrayLength { .. }) {
+            return self
+                .fixed_array_length_equation(tables, operation)
+                .map(Some);
+        }
         if let OperationKind::StorageAlignment { source } = &operation.kind {
             let concerns = Construct::Operation(operation.id);
             let result = operation

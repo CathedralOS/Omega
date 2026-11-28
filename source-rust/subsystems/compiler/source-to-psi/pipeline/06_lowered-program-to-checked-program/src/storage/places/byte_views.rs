@@ -1408,21 +1408,6 @@ impl<'a> Storage<'a> {
             .ok_or_else(|| self.foreign(concerns, "a subslice has no canonical bounds goal"))
     }
 
-    fn declared_extent_term(
-        &self,
-        extent: ArrayExtent,
-        tables: &terminal_check_tables::MachineTables,
-        concerns: Construct,
-    ) -> Checked<ScalarTerm> {
-        terminal_semantics::array_extent_term(
-            extent,
-            self.machine,
-            |value| tables.values.get(value).map(|row| row.scalar_type),
-            &self.module.scalars.scalar_applications,
-        )
-        .map_err(|reason| self.foreign(concerns, reason))
-    }
-
     /// The reaching-storage walk has already followed copies at their capture
     /// points and required the same producer on every incoming path. Rebase
     /// this length observation onto that producer, not an equal-sized view.
