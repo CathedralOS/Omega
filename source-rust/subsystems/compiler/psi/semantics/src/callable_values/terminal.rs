@@ -508,19 +508,14 @@ fn project_callable_values<'m>(
                         .collect(),
                 )
             } else if index as usize == block.operations.len() {
-                let mut roots: Vec<_> = block
-                    .terminator
-                    .storage_uses()
-                    .into_iter()
-                    .map(|use_| use_.root)
-                    .collect();
-                roots.extend(
+                Some(
                     block
                         .terminator
-                        .cleanup_rosters()
-                        .flat_map(|(_, actions)| actions.iter().map(|action| action.place())),
-                );
-                Some(roots)
+                        .storage_uses()
+                        .into_iter()
+                        .map(|projection| projection.root)
+                        .collect(),
+                )
             } else {
                 None
             }

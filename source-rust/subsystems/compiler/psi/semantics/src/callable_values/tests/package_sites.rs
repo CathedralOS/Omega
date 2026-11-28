@@ -198,6 +198,114 @@ fn a_closed_callback_preserves_an_unpassed_exclusive_input() {
 }
 
 #[test]
+fn a_case_edge_exposes_only_the_reader_it_forwards_to_a_mutating_callback() {
+    for forwarded in [place(1), place(2)] {
+        let mut module = readers();
+        module.execution.packages = TerminalPackageCatalog::default();
+        let case = semantic_vocabulary::StructuralCaseId::new(1).unwrap();
+        let mut tag = byte_view_descriptor(8, None);
+        tag.shape = StructuralTypeShape::Sum {
+            cases: vec![terminal_psi::StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: case,
+                identity: TerminalIdentityIndex(8),
+                fields: Vec::new(),
+            }],
+        };
+        module.types.structural_types.push(tag);
+        // A closed callback may replace any inline field of its mutable Reader.
+        let mut mutator = module.execution.callables.contracts[0].clone();
+        mutator.id = callable(6);
+        mutator.identity = TerminalIdentityIndex(6);
+        mutator.proof.id = ContractId::new(6).unwrap();
+        mutator.structural_parameters = vec![param(1, ty(7))];
+        mutator.proof.structural_parameters = mutator.structural_parameters.clone();
+        module.execution.callables.contracts.push(mutator);
+        let machine = &mut module.machines[0];
+        let mut callback = value(1);
+        callback.scalar_type = ScalarType::Callable(callable(6));
+        machine.contract.parameters = vec![callback];
+        machine.contract.structural_parameters.push(param(3, ty(8)));
+        for formal in &machine.contract.structural_parameters {
+            machine.structural_places.push(StructuralPlaceDeclaration {
+                id: formal.place,
+                kind: StructuralPlaceKind::Parameter {
+                    position: formal.position,
+                },
+            });
+        }
+
+        let arm = BlockId::new(2).unwrap();
+        let alias = place(4);
+        let original_return = machine.blocks[0].terminator.clone();
+        machine.blocks[0].operations.clear();
+        machine.blocks[0].terminator = Terminator::StructuralCase {
+            source: place(3),
+            path: Vec::new(),
+            cases: vec![terminal_psi::StructuralCaseSuccessorEdge {
+                edge: EdgeId::new(2).unwrap(),
+                target: arm,
+                case,
+                payload_fields: Vec::new(),
+                structural_arguments: vec![StructuralArgument::whole(
+                    forwarded,
+                    StructuralAccess::MutableBorrow,
+                )],
+                cleanup_actions: Vec::new(),
+            }],
+        };
+        let mut call = indirect_call(1, callback.id);
+        let O::CallMachine {
+            contract,
+            structural_arguments,
+            ..
+        } = &mut call.kind
+        else {
+            unreachable!()
+        };
+        *contract = callable(6);
+        structural_arguments.push(StructuralArgument::whole(
+            alias,
+            StructuralAccess::MutableBorrow,
+        ));
+        let mut target = Block::plain(arm, Vec::new(), original_return);
+        target.operations.push(call);
+        let mut parameter = param(1, ty(7));
+        parameter.place = alias;
+        target.structural_parameters.push(parameter);
+        machine.structural_places.push(StructuralPlaceDeclaration {
+            id: alias,
+            kind: StructuralPlaceKind::BlockParameter {
+                block: arm,
+                position: 0,
+            },
+        });
+        machine.blocks.push(target);
+
+        let program = terminal_callable_values(&module).unwrap();
+        let right = resolve_callable_value(
+            &program,
+            CallableValueQuery::Storage {
+                machine: machine_id(1),
+                position: (arm, 1),
+                location: DescriptorLocation {
+                    root: place(2),
+                    path: vec![DescriptorPathSegment::Field(field(2))],
+                },
+                contract: callable(1),
+            },
+        )
+        .unwrap();
+        if forwarded == place(2) {
+            assert!(!right.unresolved_ceilings.is_empty(), "{right:?}");
+        } else {
+            assert!(right.unresolved_ceilings.is_empty(), "{right:?}");
+            assert_eq!(right.inputs.len(), 1);
+        }
+    }
+}
+
+#[test]
 fn package_value_queries_keep_the_origin_of_each_callback() {
     let mut program = readers();
     add_two_constructions(&mut program);
