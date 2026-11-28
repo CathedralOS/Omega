@@ -12,7 +12,7 @@ machine verify_sum(sum: u8) -> i32
 }
 
 machine produce_sum(lhs: u8 in Wrapping, rhs: u8 in Wrapping) -> u8
-    requires lhs as u8 >= 40 && lhs as u8 <= 85, rhs as u8 >= 10 && rhs <= 20
+    requires lhs as -Wrapping >= 40 && lhs as -Wrapping <= 85, rhs as -Wrapping >= 10 && rhs <= 20
     ensures result >= 50 && result <= 100
 {
     let wrapped: u8 in Wrapping = lhs + rhs;
@@ -20,8 +20,8 @@ machine produce_sum(lhs: u8 in Wrapping, rhs: u8 in Wrapping) -> u8
 }
 
 machine main() crashes Trap {
-    let lhs: u8 in Wrapping = 85;
-    let rhs: u8 in Wrapping = 20;
+    let lhs: u8 in Wrapping = 85u8 as +Wrapping;
+    let rhs: u8 in Wrapping = 20u8 as +Wrapping;
     let sum: u8 = produce_sum(lhs, rhs);
     let check: i32 = verify_sum(sum);
     transition check == 0 {

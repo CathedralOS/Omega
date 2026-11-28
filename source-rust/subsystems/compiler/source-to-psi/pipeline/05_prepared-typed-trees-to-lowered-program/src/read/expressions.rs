@@ -529,7 +529,7 @@ impl<'t> Program<'t> {
                 if literal.landing().is_some()
                     && let Some(expected @ ScalarType::Integer(_)) = expected_scalar
                 {
-                    let (_, landed) = self.literal(id, literal, None)?;
+                    let (_, landed) = self.integer_literal_value(id, literal, None)?;
                     if ScalarType::Integer(landed) != expected {
                         return Err(reject(
                             id,
@@ -543,8 +543,29 @@ impl<'t> Program<'t> {
                         ));
                     }
                 }
-                let (value, integer) = self.literal(id, literal, expected_scalar)?;
-                (ExpressionKind::Integer(value), ScalarType::Integer(integer))
+                let (value, integer) = self.integer_literal_value(id, literal, expected_scalar)?;
+                let scalar = ScalarType::Integer(integer);
+                if let Some(policy) = literal
+                    .landing()
+                    .and_then(|landing| Policy::of_domain(landing.domain))
+                {
+                    // Constant materialization retains the selected policy on its
+                    // integer landing. Lower the carrier and the policy addition
+                    // separately so the checker can see where qualification changed.
+                    let operand = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Integer(value),
+                        result: Some(ValueType::plain(scalar)),
+                        source,
+                    };
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Requalify(Box::new(operand)),
+                        result: Some(ValueType::Scalar(scalar, Qualification::of_policy(policy))),
+                        source,
+                    });
+                }
+                (ExpressionKind::Integer(value), scalar)
             }
             ExpressionNode::Boolean(value) => {
                 (ExpressionKind::Boolean(*value), ScalarType::Boolean)

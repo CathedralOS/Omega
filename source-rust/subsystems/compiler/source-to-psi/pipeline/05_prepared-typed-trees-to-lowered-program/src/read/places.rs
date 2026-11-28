@@ -965,9 +965,7 @@ impl Program<'_> {
                 case,
             };
             owed.push(in_case(*case));
-            let mut disjuncts = vec![semantic_vocabulary::Proposition::Conjunction(
-                canonical::clauses(owed, Repeated::Refuse, id)?,
-            )];
+            let mut disjuncts = vec![canonical::conjunction(owed, id)?];
             disjuncts.extend(
                 cases
                     .iter()

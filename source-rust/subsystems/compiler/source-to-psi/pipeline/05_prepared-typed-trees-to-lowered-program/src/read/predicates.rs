@@ -210,7 +210,7 @@ impl<'t> Program<'t> {
                     clauses,
                 )
             };
-        let mut clauses = clauses
+        let clauses = clauses
             .into_iter()
             .map(|(clause, _)| clause)
             .collect::<Vec<_>>();
@@ -270,15 +270,7 @@ impl<'t> Program<'t> {
         if clauses.is_empty() {
             return Ok((fact, None));
         }
-        let proposition = if clauses.len() == 1 {
-            clauses.pop().expect("one predicate clause")
-        } else {
-            Proposition::Conjunction(crate::canonical::clauses(
-                clauses,
-                crate::canonical::Repeated::Merge,
-                id,
-            )?)
-        };
+        let proposition = crate::canonical::conjunction(clauses, id)?;
         let mut text = self.clause_text(scope.slots, membership.value);
         text.push_text(" in ");
         let name = typed
