@@ -433,7 +433,7 @@ impl Program<'_> {
                 matches!(
                     (self.resolved(*declared), self.named_ceiling(*supplied)),
                     (Region::Parameter(parameter), Region::Storage { machine, .. })
-                        if parameter.declaration == *symbol && machine == id
+                        if machine == id && self.machine_lifetimes(*symbol).contains(&parameter)
                 )
             })
     }
