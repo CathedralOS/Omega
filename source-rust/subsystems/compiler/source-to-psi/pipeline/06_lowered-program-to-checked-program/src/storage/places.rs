@@ -5289,7 +5289,7 @@ impl<'a> Storage<'a> {
                     result: ScalarTerm::value(observed, scalar_type),
                     scalar_type,
                 };
-                match crate::substitute(clause, &mut bindings) {
+                match crate::substitute_observed_premise(clause, &mut bindings) {
                     Ok(Proposition::Truth | Proposition::Falsehood) => {}
                     Ok(premise) => premises.push(premise),
                     Err(crate::Unbound::Unproved(_)) => {}

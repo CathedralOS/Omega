@@ -2332,7 +2332,8 @@ pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
                 },
             ) => a == b && a_policy == b_policy && both(a_left, b_left) && both(a_right, b_right),
             (ExpressionKind::Not(a), ExpressionKind::Not(b))
-            | (ExpressionKind::BitwiseNot(a), ExpressionKind::BitwiseNot(b)) => both(a, b),
+            | (ExpressionKind::BitwiseNot(a), ExpressionKind::BitwiseNot(b))
+            | (ExpressionKind::Requalify(a), ExpressionKind::Requalify(b)) => both(a, b),
             // The same operand converted to the same carrier.
             (ExpressionKind::Cast(a), ExpressionKind::Cast(b)) => both(a, b),
             (
@@ -2513,7 +2514,7 @@ pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
                 | ExpressionKind::Not(_)
                 | ExpressionKind::BitwiseNot(_)
                 | ExpressionKind::Cast(_)
-            | ExpressionKind::Requalify(_)
+                | ExpressionKind::Requalify(_)
                 | ExpressionKind::Establish { .. }
                 | ExpressionKind::ShortCircuit { .. }
                 | ExpressionKind::Call { .. }
