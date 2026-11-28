@@ -251,7 +251,13 @@ fn parse_data_definition<'tokens, 'source>(
     // identity, `Envelope<u32>::Body` (data_and_literals.md, "Generic
     // context"). Hoisting it under the bare owner name would give
     // `Envelope<u32>::Body` and `Envelope<bool>::Body` one identity.
-    if !nested_names.is_empty() && (!type_parameters.is_empty() || !lifetime_parameters.is_empty())
+    if !nested_names.is_empty()
+        && (!lifetime_parameters.is_empty()
+            || syntax_trees
+                .items
+                .type_parameters(type_parameters)
+                .iter()
+                .any(|parameter| parameter.kind.is_inherited_by_nested_data()))
     {
         return Err(body.error_here(
             "not supported yet: a data declaration nested in an owner with static parameters; \
