@@ -318,7 +318,7 @@ impl Program<'_> {
                             .as_deref()
                             .is_some_and(|condition| same_computation(&guard, condition))
                     {
-                        return Err(unserved("case arm with a guard"));
+                        return Err(unserved("case arm guard and pattern condition differ"));
                     }
                     // Generated visitation candidates name callbacks for precisely
                     // the cases that can occur. Use the same record and contracts

@@ -1612,11 +1612,7 @@ impl Program<'_> {
             return Err(unserved("pattern that binds its case"));
         }
         record_roster_coverage(id, &source.record_members(), roster, pattern.has_rest)?;
-        if !pattern.guard.is_valid()
-            && !roster
-                .iter()
-                .any(|row| matches!(row.action, MatchFieldAction::Equal(_)))
-        {
+        if !self.has_pattern_predicate(pattern) {
             return Ok(None);
         }
         let condition = self.expression(
@@ -2288,6 +2284,18 @@ impl Program<'_> {
         })
     }
 
+    /// Field tests and the optional guard can reject an otherwise matching
+    /// shape. Resolution already assembled their ordered Boolean condition.
+    fn has_pattern_predicate(&self, pattern: &TableDestructurePattern) -> bool {
+        pattern.guard.is_valid()
+            || self
+                .typed
+                .expression_table
+                .match_fields(pattern.fields)
+                .iter()
+                .any(|field| matches!(field.action, MatchFieldAction::Equal(_)))
+    }
+
     /// Preserve the checked projected-equality condition as an ordinary
     /// expression. It will execute only after lowering selects this case.
     pub(super) fn case_selector(
@@ -2306,13 +2314,8 @@ impl Program<'_> {
             pattern.condition,
             Some(ValueType::plain(ScalarType::Boolean)),
         )?;
-        let tests_fields = self
-            .typed
-            .expression_table
-            .match_fields(pattern.fields)
-            .iter()
-            .any(|field| matches!(field.action, MatchFieldAction::Equal(_)));
-        if !tests_fields
+        let conditional = self.has_pattern_predicate(pattern);
+        if !conditional
             && !super::expressions::same_computation(
                 &condition,
                 &super::expressions::case_condition(subject, case),
@@ -2325,7 +2328,7 @@ impl Program<'_> {
         }
         Ok(CaseSelector {
             case,
-            condition: tests_fields.then(|| Box::new(condition)),
+            condition: conditional.then(|| Box::new(condition)),
         })
     }
 
@@ -2356,9 +2359,6 @@ impl Program<'_> {
         }
         if !pattern.proof_selectors.is_empty() {
             return Err(unserved("pattern with proof selectors"));
-        }
-        if pattern.guard.is_valid() {
-            return Err(unserved("case arm with a guard"));
         }
         let Some(symbol) = self.named_case(pattern.head) else {
             return Err(unserved("pattern head that is not a case"));

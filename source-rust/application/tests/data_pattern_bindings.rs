@@ -42,7 +42,9 @@ mod support;
 /// - `lifetime_head`: the pattern must name the lifetime of its own subject.
 /// - `record_decisions`: a field test, a guard, and a fallback select distinct
 ///   results in both dispatch forms. Removing the fallback leaves a coverage gap.
-const FORMS: [&str; 10] = [
+/// - `guarded_case`: a guard can fall through to another arm for the same
+///   case. Dropping that arm leaves some payload values uncovered.
+const FORMS: [&str; 11] = [
     "positional_binding",
     "positional_rest",
     "positional_arm",
@@ -53,6 +55,7 @@ const FORMS: [&str; 10] = [
     "const_head",
     "lifetime_head",
     "record_decisions",
+    "guarded_case",
 ];
 
 fn invoke(arguments: &[&str], tier: &str, form: &str) -> (bool, String) {
