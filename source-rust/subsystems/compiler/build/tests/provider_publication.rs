@@ -1674,9 +1674,12 @@ fn public_backing_invariant_keeps_mathematical_addition_and_both_fields() {
 }
 
 #[test]
-fn public_domain_review_keeps_bitwise_operators() {
+fn public_domain_review_keeps_fixed_integer_operators() {
     use review_evidence::record::{
-        PackageReviewContractBinaryOperator::{BitwiseAnd, BitwiseOr, BitwiseXor, LessOrEqual},
+        PackageReviewArithmeticDomain, PackageReviewCastForm,
+        PackageReviewContractBinaryOperator::{
+            BitwiseAnd, BitwiseOr, BitwiseXor, LessOrEqual, ShiftLeft, ShiftRight,
+        },
         PackageReviewContractExpression as Expression, PackageReviewContractFact,
         PackageReviewContractOperatorMeaning::Builtin,
     };
@@ -1695,7 +1698,9 @@ fn public_domain_review_keeps_bitwise_operators() {
     .unwrap();
     std::fs::write(
         directory.path().join("main.omg"),
-        "public domain u32::Bits requires (self & 1) <= 1; (self | 1) <= 1; (self ^ 1) <= 1;",
+        "public domain u32::Bits requires
+            (self & 1) <= 1; (self | 1) <= 1; (self ^ 1) <= 1;
+            (self << 0) <= 1; (self >> 0x1u32) <= 1;",
     )
     .unwrap();
     let policy = reviewed_policy(&build, TargetProfile::LinuxX64).policy;
@@ -1724,11 +1729,26 @@ fn public_domain_review_keeps_bitwise_operators() {
             panic!("expected a fixed integer operation");
         };
         assert_eq!(**left, Expression::DomainSubject);
-        assert_eq!(**right, Expression::Integer("1".into()));
-        operators.push(*operator);
+        operators.push((*operator, right.as_ref().clone()));
     }
     operators.sort();
-    let mut expected = [BitwiseAnd, BitwiseOr, BitwiseXor];
+    let mut expected = [
+        (BitwiseAnd, Expression::Integer("1".into())),
+        (BitwiseOr, Expression::Integer("1".into())),
+        (BitwiseXor, Expression::Integer("1".into())),
+        (ShiftLeft, Expression::Integer("0".into())),
+        (
+            ShiftRight,
+            Expression::Cast {
+                value: Box::new(Expression::Integer("1".into())),
+                target: bits.target_type.clone(),
+                arithmetic_domain: PackageReviewArithmeticDomain::Exact,
+                semantic_domain: None,
+                semantic_domain_arguments: Vec::new(),
+                form: PackageReviewCastForm::Value,
+            },
+        ),
+    ];
     expected.sort();
     assert_eq!(operators, expected);
 }
