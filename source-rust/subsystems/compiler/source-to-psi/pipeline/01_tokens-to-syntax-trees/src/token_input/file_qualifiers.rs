@@ -3,7 +3,7 @@
 use language_core::build_operations::BuildOperation;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
+use syntax_trees::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{GenericConformanceBound, Item, TypeParameter, TypeParameterKind};
 use syntax_trees::types::TypeReferenceNode;
@@ -183,7 +183,19 @@ impl<'source> FileQualifiers<'source> {
         }
         for (position, argument) in call.machine_arguments.iter().enumerate() {
             if operation.product_operand_role(position).is_some() {
-                self.mark(&argument.path, QualifierUse::Product);
+                self.mark_product_argument(trees, argument);
+            }
+        }
+    }
+
+    fn mark_product_argument(&self, trees: &SyntaxTrees, argument: &StaticMachineArgument) {
+        self.mark(&argument.path, QualifierUse::Product);
+        if let Some(application) = &argument.application {
+            for argument in &application.arguments {
+                self.mark_product_argument(trees, argument);
+            }
+            if let Some(member) = trees.expressions.static_member(application.member) {
+                self.mark_product_argument(trees, member);
             }
         }
     }
