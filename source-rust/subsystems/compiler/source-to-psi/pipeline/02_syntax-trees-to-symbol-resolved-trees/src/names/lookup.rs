@@ -333,6 +333,7 @@ pub(crate) enum DomainMembership {
     /// Typing uses the subject's applied carrier to select among these domains.
     Multiple {
         first: SymbolHandle,
+        second: SymbolHandle,
     },
 }
 
@@ -350,15 +351,14 @@ pub(crate) fn membership_domain_lookup(
         |_| true,
     ) {
         SymbolLookup::Unique(symbol) => vec![symbol],
-        SymbolLookup::Ambiguous { first, .. } => return DomainMembership::Multiple { first },
+        SymbolLookup::Ambiguous { first, second } => {
+            return DomainMembership::Multiple { first, second };
+        }
         SymbolLookup::NotFound => Vec::new(),
     };
-    if !name.starts_with('|')
-        && let Some(children) = symbols.child_handles(symbols.root())
-    {
-        for symbol in children {
-            if symbols.get(symbol).kind != SymbolKind::Domain
-                || candidates.contains(&symbol)
+    if !name.starts_with('|') {
+        for symbol in symbols.root_domain_children() {
+            if candidates.contains(&symbol)
                 || !symbols.source_reference_can_see_symbol(reference, symbol)
                 || !domain_name_reaches(symbols, symbol, symbols.name(symbol), name, reference)
             {
@@ -370,7 +370,10 @@ pub(crate) fn membership_domain_lookup(
     match candidates.as_slice() {
         [] => DomainMembership::NotFound,
         [symbol] => DomainMembership::Unique(*symbol),
-        [first, ..] => DomainMembership::Multiple { first: *first },
+        [first, second, ..] => DomainMembership::Multiple {
+            first: *first,
+            second: *second,
+        },
     }
 }
 

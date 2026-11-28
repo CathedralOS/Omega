@@ -572,3 +572,28 @@ fn a_constant_and_a_static_call_can_share_their_name() {
         );
     }
 }
+
+#[test]
+fn a_domain_operation_retains_its_qualified_callee() {
+    for extra in ["", ", Small: u16"] {
+        let source = format!(
+            "domain u16::Small requires self < 20u16;
+             machine > Small::greater(left: u16 in Small, right: u16) -> bool {{ (left as -Small) > right }}
+             machine preview(left: u16 in Small{extra}) -> bool {{ Small::greater(left, 2u16) }}"
+        );
+        compare(&source);
+    }
+    let errors = resolve(super::source_request(
+        "domain u16::Small requires self < 20u16;
+         trait Player { machine play() -> u32; }
+         Small satisfies Player { machine play() -> u32 { 7u32 } }
+         machine preview(Small: u16) -> u32 { Small::play() }",
+    ))
+    .expect_err("both the attached domain and implementation can own the call");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("ambiguous static call owner `Small`")),
+        "{errors:?}"
+    );
+}

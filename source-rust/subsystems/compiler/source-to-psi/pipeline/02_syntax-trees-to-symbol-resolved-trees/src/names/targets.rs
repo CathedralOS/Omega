@@ -1128,7 +1128,10 @@ mod static_namespaces {
         source authority and selected callable; it contributes no runtime argument.
     */
 
-    use crate::resolution::names::{lookup, qualified_calls::declared_owner_for_static_call};
+    use crate::resolution::names::{
+        lookup,
+        qualified_calls::{StaticCallPrefix, static_call_prefix},
+    };
     use crate::source_resolved::data::TypeParameter;
     use crate::source_resolved::expression::{ExpressionHandle, ExpressionNode, ExpressionTable};
     use crate::source_resolved::name::DiagnosticName;
@@ -1152,9 +1155,6 @@ mod static_namespaces {
         reference: source_text::SourceSpan,
         lexical_head: SymbolHandle,
     ) -> Option<SymbolHandle> {
-        if lexical_head.is_valid() && symbols.get(lexical_head).kind != SymbolKind::Module {
-            return None;
-        }
         // A leaf import selects the whole callable without exposing its
         // module as a bare name. Use that same source-owned selection for
         // every call form, without choosing among an ambiguous family.
@@ -1245,16 +1245,18 @@ mod static_namespaces {
         }
         let path = *path;
         let receiver = expressions.name_path_members(path.members);
-        if let Some(owner) =
-            declared_owner_for_static_call(symbols, binders, receiver, path.head_symbol)
-        {
-            expressions.set_name_path_member_symbol_at_offset(path.member_symbols, 0, owner);
-            if let ExpressionNode::Name(path) = expressions.expression_mut(receiver_handle) {
-                path.head_symbol = owner;
-                path.symbol = owner;
+        match static_call_prefix(symbols, binders, receiver, path.head_symbol) {
+            StaticCallPrefix::Namespace => {}
+            StaticCallPrefix::KeepReceiver => return None,
+            StaticCallPrefix::Owner(owner) => {
+                expressions.set_name_path_member_symbol_at_offset(path.member_symbols, 0, owner);
+                if let ExpressionNode::Name(path) = expressions.expression_mut(receiver_handle) {
+                    path.head_symbol = owner;
+                    path.symbol = owner;
+                }
+                expressions.set_unresolved_name(receiver_handle, Default::default());
+                return None;
             }
-            expressions.set_unresolved_name(receiver_handle, Default::default());
-            return None;
         }
         if receiver.is_empty() {
             return None;
@@ -1309,12 +1311,14 @@ mod static_namespaces {
             return None;
         }
         let receiver = members.span_or_empty(call.receiver);
-        if let Some(owner) =
-            declared_owner_for_static_call(symbols, binders, receiver, call.receiver_root_symbol)
-        {
-            call.receiver_root_symbol = owner;
-            call.receiver_symbol = owner;
-            return None;
+        match static_call_prefix(symbols, binders, receiver, call.receiver_root_symbol) {
+            StaticCallPrefix::Namespace => {}
+            StaticCallPrefix::KeepReceiver => return None,
+            StaticCallPrefix::Owner(owner) => {
+                call.receiver_root_symbol = owner;
+                call.receiver_symbol = owner;
+                return None;
+            }
         }
         let receiver_name = receiver.joined_path();
         let mut reference = lookup::diagnostic_path_source_span(receiver);
@@ -1356,12 +1360,14 @@ mod static_namespaces {
         else {
             return false;
         };
-        if let Some(owner) =
-            declared_owner_for_static_call(symbols, binders, receiver, named.head_symbol)
-        {
-            named.receiver_symbol = owner;
-            named.head_symbol = owner;
-            return false;
+        match static_call_prefix(symbols, binders, receiver, named.head_symbol) {
+            StaticCallPrefix::Namespace => {}
+            StaticCallPrefix::KeepReceiver => return false,
+            StaticCallPrefix::Owner(owner) => {
+                named.receiver_symbol = owner;
+                named.head_symbol = owner;
+                return false;
+            }
         }
         let receiver_name = receiver.joined_path();
         let reference = lookup::diagnostic_path_source_span(path);

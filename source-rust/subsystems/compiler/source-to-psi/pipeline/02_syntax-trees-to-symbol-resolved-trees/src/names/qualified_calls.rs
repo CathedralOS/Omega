@@ -143,45 +143,77 @@ fn supplies_record(symbols: &SymbolTable, parameter: &TypeParameter) -> bool {
 }
 
 fn declared_owners(symbols: &SymbolTable, prefix: &DiagnosticName) -> SymbolLookup {
-    symbols.lookup_signature_free_top_level_from_source_matching(
+    use super::lookup::{DomainMembership, membership_domain_lookup};
+    let records = symbols.lookup_signature_free_top_level_from_source_matching(
         prefix.as_str(),
-        &[
-            SymbolKind::Trait,
-            SymbolKind::Conformance,
-            SymbolKind::Domain,
-        ],
+        &[SymbolKind::Trait, SymbolKind::Conformance],
         prefix.source_span(),
         |_| true,
-    )
+    );
+    if matches!(records, SymbolLookup::Ambiguous { .. }) {
+        return records;
+    }
+    match membership_domain_lookup(symbols, prefix.as_str(), prefix.source_span()) {
+        DomainMembership::NotFound => records,
+        DomainMembership::Unique(domain) => match records.unique() {
+            Some(record) => SymbolLookup::Ambiguous {
+                first: record,
+                second: domain,
+            },
+            None => SymbolLookup::Unique(domain),
+        },
+        DomainMembership::Multiple { first, second } => SymbolLookup::Ambiguous { first, second },
+    }
 }
 
-/// A bare static qualifier can share its spelling with an ordinary value.
-/// The ordinary lookup can select the value or leave the prefix ambiguous.
-/// Only declarations that can own a named call compete in this position.
-pub(super) fn declared_owner_for_static_call(
+pub(super) enum StaticCallPrefix {
+    Owner(SymbolHandle),
+    Namespace,
+    KeepReceiver,
+}
+
+/// A bare qualifier can share its spelling with a value. Select an eligible
+/// owner first. A named implementation or supplied record retains its receiver;
+/// a domain operator uses its full source-qualified machine name. Ambiguity
+/// keeps the authored prefix available for the diagnostic before member lookup.
+pub(super) fn static_call_prefix(
     symbols: &SymbolTable,
     binders: &[TypeParameter],
     path: &[DiagnosticName],
     ordinary_head: SymbolHandle,
-) -> Option<SymbolHandle> {
-    let [prefix] = path else { return None };
-    match symbols.get(ordinary_head).kind {
-        SymbolKind::Unknown | SymbolKind::Const | SymbolKind::Parameter | SymbolKind::Local => {}
-        SymbolKind::TypeParameter => {
-            let parameter = binders
-                .iter()
-                .find(|parameter| parameter.symbol == ordinary_head)?;
-            if !matches!(
-                parameter.kind,
-                TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
-            ) || supplies_record(symbols, parameter)
-            {
-                return None;
-            }
-        }
-        _ => return None,
+) -> StaticCallPrefix {
+    let kind = symbols.get(ordinary_head).kind;
+    if kind == SymbolKind::Module {
+        return StaticCallPrefix::Namespace;
     }
-    declared_owners(symbols, prefix).unique()
+    let [prefix] = path else {
+        return if ordinary_head.is_valid() {
+            StaticCallPrefix::KeepReceiver
+        } else {
+            StaticCallPrefix::Namespace
+        };
+    };
+    match kind {
+        SymbolKind::Unknown | SymbolKind::Const | SymbolKind::Parameter | SymbolKind::Local => {}
+        SymbolKind::TypeParameter
+            if binders.iter().any(|parameter| {
+                parameter.symbol == ordinary_head
+                    && matches!(
+                        parameter.kind,
+                        TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+                    )
+                    && !supplies_record(symbols, parameter)
+            }) => {}
+        _ => return StaticCallPrefix::KeepReceiver,
+    }
+    match declared_owners(symbols, prefix) {
+        SymbolLookup::Unique(owner) if symbols.get(owner).kind == SymbolKind::Domain => {
+            StaticCallPrefix::Namespace
+        }
+        SymbolLookup::Unique(owner) => StaticCallPrefix::Owner(owner),
+        SymbolLookup::NotFound if !ordinary_head.is_valid() => StaticCallPrefix::Namespace,
+        _ => StaticCallPrefix::KeepReceiver,
+    }
 }
 
 fn competing_call_owners(
