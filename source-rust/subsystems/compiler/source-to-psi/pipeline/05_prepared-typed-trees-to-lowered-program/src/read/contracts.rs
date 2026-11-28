@@ -38,10 +38,19 @@ fn compare_conditions(
     comparison: BinaryOperator,
 ) -> Checked<Proposition> {
     if left == right {
+        // The operands can contain projections or partial arithmetic. Keep
+        // the predicate in the obligation so formation checks its terms.
+        let reflexive = Proposition::Implication {
+            premise: Box::new(left),
+            conclusion: Box::new(right),
+        };
         return Ok(if comparison == BinaryOperator::Equal {
-            Proposition::Truth
+            reflexive
         } else {
-            Proposition::Falsehood
+            Proposition::Implication {
+                premise: Box::new(reflexive),
+                conclusion: Box::new(Proposition::Falsehood),
+            }
         });
     }
     let not = |condition: &Proposition| Proposition::Implication {
@@ -582,16 +591,27 @@ impl Program<'_> {
         })
     }
 
-    /// Whether `expression` is a case test, `x in S::C` or `x == S::C`.
-    fn tests_a_case(&self, expression: ExpressionHandle) -> bool {
-        expression.is_valid()
-            && matches!(
-                self.typed.expression_table.expression(expression),
-                ExpressionNode::Binary(binary)
-                    if binary.operator == BinaryOperator::CaseMembership
-                        || (binary.operator == BinaryOperator::Equal
-                            && self.named_case(binary.right).is_some())
-            )
+    /// A short-circuit connective or case test denotes a proposition in a clause.
+    fn is_clause_predicate(&self, expression: ExpressionHandle) -> bool {
+        if !expression.is_valid() {
+            return false;
+        }
+        match self.typed.expression_table.expression(expression) {
+            ExpressionNode::Binary(binary) => match binary.operator {
+                BinaryOperator::And | BinaryOperator::Or | BinaryOperator::CaseMembership => true,
+                BinaryOperator::Equal | BinaryOperator::NotEqual => {
+                    (binary.operator == BinaryOperator::Equal
+                        && self.named_case(binary.right).is_some())
+                        || self.is_clause_predicate(binary.left)
+                        || self.is_clause_predicate(binary.right)
+                }
+                _ => false,
+            },
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
+                self.is_clause_predicate(unary.operand)
+            }
+            _ => false,
+        }
     }
 
     /*
@@ -866,15 +886,10 @@ impl Program<'_> {
                 case,
             });
         }
-        // `flag == (x in S::C)`: a case test has no carrier value, but as an
-        // operand of `==` or `!=` it is the proposition it states (domains.md:
-        // "`x in A | B` states union membership", a proposition like any
-        // other). `L == R` is that both sides hold or neither does, and
-        // `L != R` that exactly one does, so the published clause vocabulary
-        // is unchanged and a proof splits on the two alternatives as for any
-        // `||`.
+        // Reading each operand as a clause keeps the same short-circuit
+        // guards and case tests it has as a standalone predicate.
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
-            && (self.tests_a_case(binary.left) || self.tests_a_case(binary.right))
+            && (self.is_clause_predicate(binary.left) || self.is_clause_predicate(binary.right))
         {
             *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
             let left = self.clause(id, scope, binary.left)?;
