@@ -58,6 +58,11 @@ selected fields and the refusals.
 
 ## One typing route
 
+Typing resolves a written binary operator at its source token. Atomic fetch
+operations retain their selected cell member and its operand together on the
+typed event, so lowering can emit the exact fetch without reconstructing a
+binary expression over the observed result.
+
 Every appended declaration kind uses the ordinary
 `type_resolved_cohort` and `close_typed_cohort`: data, domains, machines,
 mathematical declarations, propositions, measures, operators, traits, named

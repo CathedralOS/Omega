@@ -85,18 +85,17 @@ fn modular_binary(
     source: ExpressionHandle,
     operator: BinaryOperator,
 ) -> ExpressionHandle {
-    let left = cast(trees, destination, ArithmeticDomain::Wrapping);
-    let right = cast(trees, source, ArithmeticDomain::Wrapping);
-    let result = trees
+    let left = cast(trees, destination, ArithmeticDomain::Exact);
+    let right = cast(trees, source, ArithmeticDomain::Exact);
+    trees
         .expressions
         .insert(ExpressionNode::Binary(TableBinaryExpression {
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            policy: ArithmeticDomain::Wrapping,
             negation: false,
             left,
             operator,
             right,
-        }));
-    cast(trees, result, ArithmeticDomain::Exact)
+        }))
 }
 
 pub(crate) fn zero_flag(trees: &mut SyntaxTrees, destination: ExpressionHandle) -> StatementHandle {

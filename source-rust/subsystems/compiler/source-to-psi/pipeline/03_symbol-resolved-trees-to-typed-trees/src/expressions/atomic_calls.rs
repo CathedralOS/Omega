@@ -6,9 +6,8 @@ use crate::expressions::statement::arguments::lower_statement_expression;
 use crate::lowerer::Lowerer;
 use crate::source_resolved as resolved;
 use crate::source_state::expression::{
-    BinaryOperator, ExpressionHandle as TypedHandle, ExpressionNode as TypedNode,
-    ExpressionTable as TypedExpressions, TableAtomicExpression, TableBinaryExpression,
-    TableNamePath,
+    ExpressionHandle as TypedHandle, ExpressionNode as TypedNode,
+    ExpressionTable as TypedExpressions, TableAtomicExpression, TableNamePath,
 };
 use crate::source_state::statement::{StatementNode, TableAssignment, TableLocalData};
 use crate::tables::{resolved_expressions, resolved_statements};
@@ -277,7 +276,7 @@ impl AtomicCall<'_> {
         let [operand] = self.operands else {
             unreachable!("a selected read-modify-write has one operand");
         };
-        let first = lower_statement_expression(lowerer, *operand)?;
+        let value = lower_statement_expression(lowerer, *operand)?;
         let table = &mut lowerer.typed_trees.expression_table;
         let mut names = arena::HandleSpan::empty();
         table.push_name_path_member(&mut names, local.name.clone());
@@ -289,24 +288,6 @@ impl AtomicCall<'_> {
             local.symbol,
             local.symbol,
         )));
-        let mut binary = |left, operator, right| {
-            table.insert(TypedNode::Binary(TableBinaryExpression {
-                left,
-                operator,
-                right,
-                policy: numerics::arithmetic::ArithmeticDomain::Exact,
-                negation: false,
-            }))
-        };
-        let value = match self.operation {
-            Operation::FetchAdd => binary(prior, BinaryOperator::Add, first),
-            Operation::FetchSub => binary(prior, BinaryOperator::Subtract, first),
-            Operation::FetchXor => binary(prior, BinaryOperator::BitwiseXor, first),
-            Operation::FetchOr => binary(prior, BinaryOperator::BitwiseOr, first),
-            Operation::FetchAnd => binary(prior, BinaryOperator::BitwiseAnd, first),
-            Operation::Swap => first,
-            _ => unreachable!("only observed updates have result bindings"),
-        };
         let value = table.insert(TypedNode::Atomic(TableAtomicExpression {
             value,
             exchange_operands: None,

@@ -2155,3 +2155,7 @@ worked around by adding to `terminal-check-tables`.
     final expression as an expression, and the reader makes it the
     unguarded arm that completes the machine, so `machine f(n: u32) -> u32
     { f(n) }` is a jump back like `transition { _ -> f(n) }`.
+
+Atomic fetch lowering reads the selected atomic member and its operand from
+the typed event. A fetch requires exactly one member that agrees with its
+read-modify-write ordering.
