@@ -3,7 +3,7 @@ data Resource { identity: u64; }
 domain Resource::Open requires self.identity != 0;
 
 machine main() crashes Trap {
-    let mutable resource: Resource in Open = Resource { identity: 73 };
+    let mutable resource: Resource in Open = Resource { identity: 73 } as +Open;
     transition { _ -> inspect(@mutable resource) }
 
     machine inspect(resource: @mutable Resource in Open) {
