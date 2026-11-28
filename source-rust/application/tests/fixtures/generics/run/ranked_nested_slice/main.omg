@@ -1,0 +1,27 @@
+use {omega}/language/core/nat.omg;
+data Binding<const Capacity: u64> [copy] { code: u64; }
+machine walk<const Capacity: u64>(items: @[Binding<Capacity>], count: u64) -> u64
+terminates by items.length -> |nat|::Nat::Descending
+{
+    transition items.length > 0u64 {
+        true -> head(items, count), false -> count
+    }
+    machine head(items: @[Binding<Capacity>], count: u64) -> u64
+    requires items.length > 0u64
+    {
+        walk::<Capacity>(@items[1u64..], count +% items[0u64].code)
+    }
+}
+machine main() crashes Trap {
+    let a: Binding<3u64> = Binding { code: 7u64 };
+    let b: Binding<3u64> = Binding { code: 11u64 };
+    let items: [Binding<3u64>; 2] = [a, b];
+    let c: Binding<5u64> = Binding { code: 21u64 };
+    let others: [Binding<5u64>; 1] = [c];
+    let first: u64 = walk::<3u64>(@items[..], 0u64);
+    let second: u64 = walk::<5u64>(@others[..], 1u64);
+    match first == 18u64 && second == 22u64 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}

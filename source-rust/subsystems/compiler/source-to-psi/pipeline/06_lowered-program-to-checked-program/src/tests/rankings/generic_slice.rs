@@ -1,21 +1,10 @@
 //! A nested tail call forwards the enclosing const argument of its slice element.
 use super::*;
 
-const WALK: &str = r#"use {omega}/language/core/nat.omg;
-data Binding<const Capacity: u64> [copy] { code: u64; }
-machine walk<const Capacity: u64>(items: @[Binding<Capacity>], count: u64) -> u64
-terminates by items.length -> |nat|::Nat::Descending
-{
-    transition items.length > 0u64 {
-        true -> head(items, count), false -> count
-    }
-    machine head(items: @[Binding<Capacity>], count: u64) -> u64
-    requires items.length > 0u64
-    {
-        walk::<Capacity>(@items[1u64..], count +% items[0u64].code)
-    }
-}
-"#;
+const WALK: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../../../../source-rust/application/tests/fixtures/generics/run/ranked_nested_slice/main.omg"
+));
 
 fn generic_form(source: &str) -> crate::lowering::Elaboration {
     let typed = typed_with_ranking_catalog(source);
