@@ -8,9 +8,9 @@ use super::telescope::SignatureScope;
 use diagnostics::Diagnostic;
 use review_evidence::record::PackageReviewDomainEstablishmentRoute as ReviewedIssuer;
 use review_evidence::record::{
-    PackagePolicyDataShape, PackagePolicyDomainShape, PackageReviewByteSequencePredicate,
-    PackageReviewContractBinaryOperator, PackageReviewContractCallTarget,
-    PackageReviewContractExpression, PackageReviewContractFact,
+    PackagePolicyDataShape, PackagePolicyDomainShape, PackageReviewArithmeticDomain,
+    PackageReviewByteSequencePredicate, PackageReviewCastForm, PackageReviewContractBinaryOperator,
+    PackageReviewContractCallTarget, PackageReviewContractExpression, PackageReviewContractFact,
     PackageReviewContractOperatorMeaning, PackageReviewDataField, PackageReviewDataKind,
     PackageReviewDataMember, PackageReviewDataProperties, PackageReviewNominalIdentity,
     PackageReviewSemanticDependencyExposure, PackageReviewTypeIdentity,
@@ -26,7 +26,10 @@ use source_compiler::representations::source_state::expression::{
     BinaryOperator, CollectionMeasure, ExpressionHandle, ExpressionNode, MemberSelection,
     TableIndexedExpression,
 };
-use source_compiler::representations::source_state::types::TypeReferenceHandle;
+use source_compiler::representations::source_state::type_identity::builtin_type_identity;
+use source_compiler::representations::source_state::types::{
+    TypeReferenceHandle, builtin_type_atom,
+};
 use symbols::SymbolHandle;
 
 /// Names in a reviewed clause come from its retained declaration, never from
@@ -601,13 +604,10 @@ impl<'a> PolicySource<'a> {
                 spelling,
                 &operands,
             )
-        } else if matches!(
-            binary.operator,
-            BinaryOperator::BitwiseAnd | BinaryOperator::BitwiseOr | BinaryOperator::BitwiseXor
-        ) {
-            // Bitwise operations have fixed integer signatures.
-            // A literal takes its carrier from the other operand, or both
-            // operands must form a checked anonymous numeric expression.
+        } else if binary.operator.is_arithmetic() {
+            // Shifts and bitwise operations have fixed integer signatures.
+            // Typing determines the result carrier, including when a shift
+            // count has a different carrier from the shifted value.
             core_integer_result(
                 typed,
                 binary.operator,
@@ -745,12 +745,7 @@ impl<'a> PolicySource<'a> {
                 let Some(landing) = literal.landing() else {
                     return Ok(None);
                 };
-                (
-                    source_compiler::representations::source_state::types::builtin_type_atom(
-                        landing.landed_type,
-                    ),
-                    landing.domain,
-                )
+                (builtin_type_atom(landing.landed_type), landing.domain)
             }
             ExpressionNode::Boolean(_) => (
                 symbols::BuiltinTypeAtom::Bool,
@@ -818,7 +813,29 @@ impl<'a> PolicySource<'a> {
         }
         Ok(match self.typed().expression_table.expression(expression) {
             ExpressionNode::Boolean(value) => Expression::Boolean(*value),
-            ExpressionNode::Integer(value) => Expression::Integer(value.to_string()),
+            ExpressionNode::Integer(literal) => {
+                let value = literal
+                    .value_bignum()
+                    .ok_or_else(|| unavailable("the value of an integer literal"))?;
+                let value = Expression::Integer(value.to_string());
+                if let Some(landing) = literal.landing() {
+                    // A landed literal denotes a value conversion at this leaf. Its
+                    // width can change the meaning of the enclosing operation.
+                    let atom = builtin_type_atom(landing.landed_type);
+                    Expression::Cast {
+                        value: Box::new(value),
+                        target: PackageReviewTypeIdentity {
+                            canonical: builtin_type_identity(atom),
+                        },
+                        arithmetic_domain: review_arithmetic_domain(landing.domain),
+                        semantic_domain: None,
+                        semantic_domain_arguments: Vec::new(),
+                        form: PackageReviewCastForm::Value,
+                    }
+                } else {
+                    value
+                }
+            }
             ExpressionNode::Float(literal) => {
                 use numeric_literals::FloatFormat;
                 use review_evidence::record::PackageReviewFloatLiteral;
@@ -861,10 +878,6 @@ impl<'a> PolicySource<'a> {
             },
             ExpressionNode::Cast(cast) => {
                 use language_core::cast_form::{CastEntryKind, CastForm};
-                use numerics::arithmetic::ArithmeticDomain;
-                use review_evidence::record::{
-                    PackageReviewArithmeticDomain as Policy, PackageReviewCastForm,
-                };
                 let (form, target) = match cast.form {
                     CastForm::Value => (PackageReviewCastForm::Value, cast.target_type),
                     CastForm::Recast(access) => (
@@ -909,12 +922,7 @@ impl<'a> PolicySource<'a> {
                 Expression::Cast {
                     value: Box::new(self.scoped_expression(cast.value, scope, depth + 1)?),
                     target: self.declared_type(scope.owner, target)?,
-                    arithmetic_domain: match cast.domain {
-                        ArithmeticDomain::Exact => Policy::Exact,
-                        ArithmeticDomain::Wrapping => Policy::Wrapping,
-                        ArithmeticDomain::Saturating => Policy::Saturating,
-                        ArithmeticDomain::Trapping => Policy::Trapping,
-                    },
+                    arithmetic_domain: review_arithmetic_domain(cast.domain),
                     semantic_domain,
                     semantic_domain_arguments: self
                         .typed()
@@ -1168,6 +1176,18 @@ impl<'a> PolicySource<'a> {
             }
             _ => return Err(unavailable("this contract expression form")),
         })
+    }
+}
+
+fn review_arithmetic_domain(
+    domain: numerics::arithmetic::ArithmeticDomain,
+) -> PackageReviewArithmeticDomain {
+    use numerics::arithmetic::ArithmeticDomain;
+    match domain {
+        ArithmeticDomain::Exact => PackageReviewArithmeticDomain::Exact,
+        ArithmeticDomain::Wrapping => PackageReviewArithmeticDomain::Wrapping,
+        ArithmeticDomain::Saturating => PackageReviewArithmeticDomain::Saturating,
+        ArithmeticDomain::Trapping => PackageReviewArithmeticDomain::Trapping,
     }
 }
 
