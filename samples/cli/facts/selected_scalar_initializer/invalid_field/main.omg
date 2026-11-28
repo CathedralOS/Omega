@@ -11,8 +11,8 @@ machine verify(observed: i32, first: i32, flag: bool) crashes Trap {
     machine bad() { crash Trap; }
 }
 machine exercise(flag: bool) crashes Trap {
-    let holder: Holder = Holder { items: [1, 2] };
+    let holder: Holder = Holder { items: [1i32 as +Selected, 2i32 as +Selected] };
     let observed: i32 in Selected = holder.items[1];
-    verify(observed, holder.items[0], flag);
+    verify(observed as -Selected, holder.items[0] as -Selected, flag);
 }
 machine main() crashes Trap { exercise(true); exercise(false); }
