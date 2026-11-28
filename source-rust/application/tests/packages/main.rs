@@ -3,6 +3,7 @@ mod project;
 #[path = "../support/mod.rs"]
 mod support;
 
+mod package_allocation_bump;
 mod package_contract_length;
 mod package_native_bindings;
 mod package_opaque_review;

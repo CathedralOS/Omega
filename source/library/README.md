@@ -111,7 +111,11 @@ padding. Zero-byte elements have a logical limit of 2⁶⁴ − 1. Given a borro
 `Vec<T>`, `length` reads its live element count and `capacity` counts whole cells
 across its live and spare backing.
 
-Import `{allocation}/bump/bump.omg` to call `|bump|::open(backing)`.
+For the bump strategy alone, select the bundled package `allocation_bump` and
+import `{allocation_bump}/bump/bump.omg` to call `|bump|::open(backing)`.
+The full `allocation` package keeps its public `{allocation}/bump/bump.omg`
+records and operations. Each package owns its `Bump` type. Both accept the same
+core extent type as backing.
 Import `{allocation}/vec/vec.omg` to call `|vec|::open(backing, capacity)`
 for the concrete `u32` vector. Both require an extent carrying the core
 `Granted` and `Vacant` domains. The vector takes four bytes per cell and
