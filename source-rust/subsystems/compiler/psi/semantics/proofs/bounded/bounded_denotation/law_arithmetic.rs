@@ -49,6 +49,7 @@ fn every_law() -> Vec<CoreLaw> {
     laws.push(CoreLaw::LtIrrefl);
     laws.push(CoreLaw::DivisorCaseSplit);
     for ty in division_carriers() {
+        laws.push(CoreLaw::IntegerValueRoundTrip(ty));
         for comparison_first in [false, true] {
             laws.push(CoreLaw::IntegerComparison {
                 ty,
@@ -125,7 +126,7 @@ fn family(law: CoreLaw) -> Family {
         L::DivisorCaseSplit => Family::CaseSplit,
         L::DivBound { ty, .. } | L::QuotBound { ty, .. } => Family::Division(ty),
         L::CastId(op) => Family::Cast(op),
-        L::IntegerComparison { ty, .. } => Family::Comparison(ty),
+        L::IntegerComparison { ty, .. } | L::IntegerValueRoundTrip(ty) => Family::Comparison(ty),
     }
 }
 
@@ -424,6 +425,7 @@ impl<'a> Model<'a> {
 
     fn operation(&self, op: IntegerOperation, vals: &[i128]) -> Option<i128> {
         match (op, vals, self.arithmetic) {
+            (IntegerOperation::MathematicalValue(_), &[x], _) => Some(x),
             (IntegerOperation::TypedValue(_), &[x], Arithmetic::Integers) => Some(x),
             (IntegerOperation::TypedValue(ty), &[x], Arithmetic::Carriers) => {
                 in_carrier(ty, x).map(to_i128)
@@ -582,7 +584,9 @@ fn comparison_laws_hold_at_every_pair_of_small_integers() {
                 },
             )
         });
+        let round_trip = declared(&mut denotation, CoreLaw::IntegerValueRoundTrip(ty));
         let model = Model::new(&denotation, Arithmetic::Carriers, carrier_values(ty));
+        assert_holds(&model, round_trip, "round trip of a representable integer");
         for statement in laws {
             assert_holds(&model, statement, "same-type integer identity");
         }
@@ -623,7 +627,15 @@ fn every_premise_of_every_integer_law_is_needed() {
     }
     let model = integers(&d);
     for (law, index, ty) in weakened {
-        assert_refuted(&model, ty, &format!("{law:?} without premise {index}"));
+        let question = format!("{law:?} without premise {index}");
+        if let CoreLaw::IntegerValueRoundTrip(carrier) = law {
+            let low = to_i128(carrier.minimum_value().unwrap());
+            let high = to_i128(carrier.maximum_value().unwrap());
+            let limits = Model::new(&d, Arithmetic::Carriers, vec![low - 1, low, high, high + 1]);
+            assert_refuted(&limits, ty, &question);
+        } else {
+            assert_refuted(&model, ty, &question);
+        }
     }
     premise_free.sort();
     premise_free.dedup();

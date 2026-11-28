@@ -364,11 +364,29 @@ pub(crate) mod equality_rules {
         identity: &'a Proposition,
         comparison_first: bool,
     ) -> Option<IntegerComparisonBridge<'a>> {
-        use semantic_vocabulary::ScalarTerm;
-
         let Proposition::DeclarationIdentity(identity) = identity else {
             return None;
         };
+        let (scalar_type, left, right, truth_on_left) = true_integer_comparison(comparison)?;
+        let (ty, x, y) = identity.integer_subjects()?;
+        (ty == scalar_type && x == left && y == right).then_some(IntegerComparisonBridge {
+            ty,
+            left: x,
+            right: y,
+            comparison_first,
+            truth_on_left,
+        })
+    }
+
+    pub(crate) fn true_integer_comparison(
+        comparison: &Proposition,
+    ) -> Option<(
+        semantic_vocabulary::IntegerType,
+        &semantic_vocabulary::ScalarTerm,
+        &semantic_vocabulary::ScalarTerm,
+        bool,
+    )> {
+        use semantic_vocabulary::ScalarTerm;
         let Proposition::Equal(lhs, rhs) = comparison else {
             return None;
         };
@@ -385,16 +403,7 @@ pub(crate) mod equality_rules {
         else {
             return None;
         };
-        let (ty, x, y) = identity.integer_subjects()?;
-        (ty == *scalar_type && x == left.as_ref() && y == right.as_ref()).then_some(
-            IntegerComparisonBridge {
-                ty,
-                left: x,
-                right: y,
-                comparison_first,
-                truth_on_left,
-            },
-        )
+        Some((*scalar_type, left, right, truth_on_left))
     }
 
     pub(crate) struct IntegerComparisonBridge<'a> {

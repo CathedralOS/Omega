@@ -530,6 +530,7 @@ such law is declared once per carrier.
 | Division | `DivisorCaseSplit` | every `d` satisfies one of `d ≤ −2`, `d = −1`, `d = 0`, `1 ≤ d` |
 | Casts | `CastIdentity` | `cast(x) = x`, declared once per widening or exact cast between two named fixed carriers |
 | Integer comparison | `IntegerComparison` | For `x, y : T`, evidence that builtin `equals_T(x,y)` returns true gives `Id T x y`, and conversely. Each direction names the same computational integer type and operation. |
+| Integer representation | `IntegerValueRoundTrip` | Converting a mathematical integer to a fixed integer type and reading its mathematical value returns the original integer when it lies between that type’s minimum and maximum. |
 
 Three of these were added for data indexed by values: `DistributeAdd` in
 pull request #5554, and `ZeroRight` and `ZeroLeft` in pull request #5587.
