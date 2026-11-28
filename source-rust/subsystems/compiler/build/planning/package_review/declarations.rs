@@ -13,7 +13,7 @@ use review_evidence::record::{
     PackageReviewContractCallTarget, PackageReviewContractExpression, PackageReviewContractFact,
     PackageReviewContractOperatorMeaning, PackageReviewDataField, PackageReviewDataKind,
     PackageReviewDataMember, PackageReviewDataProperties, PackageReviewNominalIdentity,
-    PackageReviewSemanticDependencyExposure, PackageReviewTypeIdentity,
+    PackageReviewNominalOwner, PackageReviewSemanticDependencyExposure, PackageReviewTypeIdentity,
 };
 use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_state::TypedTrees;
@@ -27,6 +27,7 @@ use source_compiler::representations::source_state::expression::{
     TableIndexedExpression,
 };
 use source_compiler::representations::source_state::type_identity::builtin_type_identity;
+use source_compiler::representations::source_state::mathematical::MathematicalBody;
 use source_compiler::representations::source_state::types::{
     TypeReferenceHandle, builtin_type_atom,
 };
@@ -1074,11 +1075,31 @@ impl<'a> PolicySource<'a> {
                         .ok_or_else(|| {
                             unavailable("the checked nominal target of a contract call")
                         })?;
-                    let machine = source
-                        .machine(binding.selected)
-                        .filter(|machine| machine.is_public && machine.type_parameters.is_empty())
-                        .ok_or_else(|| unavailable("a complete public contract-call signature"))?;
-                    PackageReviewContractCallTarget::Nominal(self.nominal(machine.symbol)?)
+                    let nominal = self.nominal(binding.selected)?;
+                    let retained = match source.symbols.get(binding.selected).kind {
+                        symbols::SymbolKind::MathematicalDefinition => {
+                            // The source commitment and declaration path identify the definition.
+                            // A package-owned definition would need its own review record.
+                            matches!(nominal.owner, PackageReviewNominalOwner::ToolchainSource(_))
+                                && source.mathematical_definitions().iter().any(|definition| {
+                                    definition.symbol == binding.selected
+                                        && definition.is_public
+                                        && definition.binders.is_empty()
+                                        && definition.parameters.len() == call.arguments.len()
+                                        && matches!(
+                                            definition.body,
+                                            MathematicalBody::Definition(_)
+                                        )
+                                })
+                        }
+                        _ => source.machine(binding.selected).is_some_and(|machine| {
+                            machine.is_public && machine.type_parameters.is_empty()
+                        }),
+                    };
+                    if !retained {
+                        return Err(unavailable("a complete public contract-call signature"));
+                    }
+                    PackageReviewContractCallTarget::Nominal(nominal)
                 };
                 let receiver = call
                     .receiver
