@@ -142,6 +142,12 @@ fn failures_remain_observations_and_never_produce_a_report() {
         let events = events(directory.path());
         assert_eq!(events.last().unwrap()["event"], "failed");
         let reason = events.last().unwrap()["reason"].as_str().unwrap();
+        if failure == "wrong-exit" {
+            assert!(
+                reason.contains(directory.path().to_str().unwrap()),
+                "{reason}"
+            );
+        }
         assert!(
             reason.contains(match failure {
                 "stall" => "TimedOut",
@@ -299,15 +305,23 @@ fn compiler_samples_check_native_output_and_retain_every_stage_table() {
         .into_iter()
         .filter(|event| event["event"] == "sample")
         .map(|event| {
-            PathBuf::from(
-                event["sample"]["observations"][0]["arguments"]
+            let observations = event["sample"]["observations"].as_array().unwrap();
+            let source = PathBuf::from(
+                observations[0]["arguments"]
                     .as_array()
                     .unwrap()
                     .last()
                     .unwrap()
                     .as_str()
                     .unwrap(),
-            )
+            );
+            for child in observations {
+                assert_eq!(
+                    Path::new(child["working_directory"].as_str().unwrap()),
+                    source.parent().unwrap()
+                );
+            }
+            source
         })
         .collect();
     let unique: std::collections::BTreeSet<_> =
@@ -743,25 +757,31 @@ fn validation_binds_native_execution_to_the_published_compiler_artifact() {
     plan["measurement"] = json!({"kind":"compiler","source":"input.txt","library_root":directory.path().join("library"),"target":if cfg!(windows){"windows_x86_64"}else if cfg!(target_os="macos"){if cfg!(target_arch="aarch64"){"macos_arm64"}else{"macos_x86_64"}}else if cfg!(target_arch="aarch64"){"linux_arm64"}else{"linux_x86_64"},"expected":{"exit_code":0,"stdout":"native ok\n","stderr":""},"require_identical_artifacts":true});
     std::fs::create_dir(directory.path().join("library")).unwrap();
     assert!(execute(directory.path(), &plan).status.success());
-    let mut journal = events(directory.path());
-    let sample = journal
-        .iter_mut()
-        .find(|event| event["event"] == "sample")
+    let recorded = events(directory.path());
+    for (field, expected) in [
+        ("program", "native execution"),
+        ("working_directory", "working directory"),
+    ] {
+        let mut journal = recorded.clone();
+        let sample = journal
+            .iter_mut()
+            .find(|event| event["event"] == "sample")
+            .unwrap();
+        sample["sample"]["observations"][1][field] = json!("unrelated");
+        std::fs::write(
+            directory.path().join("result/journal.jsonl"),
+            journal
+                .iter()
+                .map(|event| serde_json::to_string(event).unwrap() + "\n")
+                .collect::<String>(),
+        )
         .unwrap();
-    sample["sample"]["observations"][1]["program"] = json!("unrelated-program");
-    std::fs::write(
-        directory.path().join("result/journal.jsonl"),
-        journal
-            .iter()
-            .map(|event| serde_json::to_string(event).unwrap() + "\n")
-            .collect::<String>(),
-    )
-    .unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_omega-bench"))
-        .arg("validate")
-        .arg(directory.path().join("result"))
-        .output()
-        .unwrap();
-    assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("native execution"));
+        let result = Command::new(env!("CARGO_BIN_EXE_omega-bench"))
+            .arg("validate")
+            .arg(directory.path().join("result"))
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains(expected));
+    }
 }

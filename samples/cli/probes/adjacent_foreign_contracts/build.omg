@@ -9,4 +9,13 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind_native::<|app|::Magnitude::alternate>(builder, macos_arm64, |native|::ForeignBinding::DllImport {
         import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_abs" },
     });
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind_native::<|app|::Magnitude::absolute>(builder, linux_x86_64, |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "abs", version: "GLIBC_2.2.5" },
+    });
+    Build::bind_native::<|app|::Magnitude::alternate>(builder, linux_x86_64, |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "abs", version: "GLIBC_2.2.5" },
+    });
+    Build::select_provider::<|app|::Offset, |app|::CheckedOffset>(builder, macos_arm64);
+    Build::select_provider::<|app|::Offset, |app|::CheckedOffset>(builder, linux_x86_64);
 }

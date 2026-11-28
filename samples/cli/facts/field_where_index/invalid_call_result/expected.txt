@@ -1,1 +1,1 @@
-cannot prove index `current(main) + 1` is within length 5
+cannot prove operation safety in machine `read_index` state `entry` return value: cannot prove index is within length 5

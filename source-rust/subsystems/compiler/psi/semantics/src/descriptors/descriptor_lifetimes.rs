@@ -63,7 +63,7 @@ pub struct DescriptorFlowStep {
     pub scalar_value_stores: Vec<(DescriptorLocation, semantic_vocabulary::ValueId)>,
     pub authority_derivations: Vec<(DescriptorLocation, DescriptorLocation)>,
     /// A view formation taking a new loan of an existing view's payload.
-    pub reborrows_view: bool,
+    pub view_reborrow: Option<terminal_psi::StructuralAccess>,
     pub inputs: Vec<DescriptorFlowInput>,
     pub may_escape: bool,
     /// Actual outer borrows local to this invocation. All descriptor contents
@@ -890,7 +890,7 @@ fn descriptor_lifetime_with_predecessors(
 }
 
 /// A previous occurrence can hand its permission to the next only when
-/// the view being narrowed is its last demanded carrier at the formation.
+/// the view being narrowed is its only demanded carrier at the formation.
 /// Check its continuation separately, without seeding the new result.
 fn final_view_reborrow(
     steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
@@ -904,8 +904,8 @@ fn final_view_reborrow(
     let [(source, child)] = formation.derivations.as_slice() else {
         return None;
     };
-    if !formation.reborrows_view
-        || child != result
+    let access = formation.view_reborrow?;
+    if child != result
         || source.overlaps(result)
         || !formation.definitions.contains(result)
         || !demand
@@ -915,7 +915,7 @@ fn final_view_reborrow(
     {
         return None;
     }
-    if !location_live_positions(
+    let previous = location_live_positions(
         steps,
         birth,
         source,
@@ -923,9 +923,13 @@ fn final_view_reborrow(
         true,
         cutoff,
         needs_contents,
-    )
-    .live
-    .is_empty()
+    );
+    // A shared child lets a later argument read the old view before the
+    // call transfers the child. The old carrier must die before the next
+    // formation. An exclusive child suspends its parent immediately.
+    if previous.escaped
+        || previous.live.contains(&birth)
+        || (access != terminal_psi::StructuralAccess::SharedBorrow && !previous.live.is_empty())
     {
         return None;
     }

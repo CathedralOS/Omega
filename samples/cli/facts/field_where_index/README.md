@@ -1,9 +1,9 @@
 # Field `where` index
 
-A data `where` roster carries standing field facts. `0 <= k, k <= 3`
-holds for every `Main` value, so `arr[k + 1]` into an array of length 5
-compiles with no guard. The indexing machine does not see the literal
-store of `k`; the where fact is the proof.
+The record requires its index field to lie between 0 and 3. Adding one
+therefore selects an element of its five-element array for every valid record.
+Where a private reader would otherwise infer a narrower condition from its
+callers, it declares `requires true` so the checker must accept every valid record.
 
 All nine places verify at runtime (`Expected exit: 0` with `crashes Trap`) that
 `arr[k + 1]` reads array elements 40 (at `k = 2`) and 50 (at `k = 3`).
@@ -35,19 +35,9 @@ The exit code `0` is strictly discriminative. Corrupting array values or evaluat
 
 ## Reject Twins
 
-Each place has an `invalid/` reject twin with authored `sample.json` (`"role": "intended-invalid"` and `"rejection_contains": ["cannot prove index", "is within length 5"]`) and `expected.txt`. Raising the upper bound to `k <= 4` (or `LIMIT = 4`) allows `index + 1 == 5` out of bounds for `[i32 in Wrapping; 5]` and rejects during compile-time proof checking:
-
-| Place | Twin | Pinned Diagnostic Fragment |
-| --- | --- | --- |
-| local | [`invalid_local/main.omg`](invalid_local/main.omg) | `cannot prove index `index + 1` is within length 5` |
-| field | [`invalid_field/main.omg`](invalid_field/main.omg) | `cannot prove index `main.k + 1` is within length 5` |
-| parameter | [`invalid_parameter/main.omg`](invalid_parameter/main.omg) | `cannot prove index `index + 1` is within length 5` |
-| call result | [`invalid_call_result/main.omg`](invalid_call_result/main.omg) | `cannot prove index `current(main) + 1` is within length 5` |
-| match join | [`invalid_match_join/main.omg`](invalid_match_join/main.omg) | `cannot prove index `index + 1` is within length 5` |
-| const name | [`invalid_const_name/main.omg`](invalid_const_name/main.omg) | `cannot prove index `main.k + 1` is within length 5` |
-| a nested machine | [`invalid_other_state/main.omg`](invalid_other_state/main.omg) | `cannot prove index `index + 1` is within length 5` |
-| another machine | [`invalid_other_machine/main.omg`](invalid_other_machine/main.omg) | `cannot prove index `index + 1` is within length 5` |
-| another target body | [`invalid_target_body/main.omg`](invalid_target_body/main.omg) | `cannot prove index `main.k + 1` is within length 5` |
+Each invalid twin raises the upper bound to 4. The reader can then index element 5
+of a five-element array. Its `expected.txt` and `sample.json` identify the machine
+where the checker must reject that access with `cannot prove index is within length 5`.
 
 ## Requirements and Evidence
 
