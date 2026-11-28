@@ -106,8 +106,9 @@ mod contents;
 mod goal_observations;
 mod leaves;
 mod loans;
-mod view_writes;
 mod log;
+mod read_observations;
+mod view_writes;
 
 #[cfg(test)]
 pub(crate) use loans::reference_graph;
@@ -1478,40 +1479,7 @@ impl<'a> Storage<'a> {
             .collect();
         storage.record_view_writes(references, tables)?;
         storage.index_reaching_writes();
-        for block in &lowered.blocks {
-            for (before, operation) in block.operations.iter().enumerate() {
-                let Some(leaf) = storage.read_leaf(operation)? else {
-                    continue;
-                };
-                let concerns = Construct::Operation(operation.id);
-                // A read through a provider reference yields a fresh scalar.
-                // Its public permission identifies no address for a later read to observe.
-                if let Some(at) = storage.descriptor_position((block.id, before))
-                    && storage
-                        .provider_referent(references, &leaf, at, concerns)?
-                        .is_some()
-                {
-                    continue;
-                }
-                let leaf = storage.backing(references, &leaf, block.id, before, concerns)?;
-                let value = operation
-                    .result
-                    .scalar_ref()
-                    .ok_or_else(|| {
-                        storage.foreign(concerns, "a storage observation has no scalar result")
-                    })?
-                    .id;
-                storage.observations[index(block.id.get())]
-                    .reads
-                    .entry(leaf.place)
-                    .or_default()
-                    .push(ObservedRead {
-                        operation: operation.id,
-                        position: before + 1,
-                        value,
-                    });
-            }
-        }
+        storage.record_reads(references)?;
         storage.fixed_write_indices =
             storage.resolve_write_indices(references, tables, value_types)?;
         Ok(storage)

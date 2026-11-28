@@ -1044,18 +1044,80 @@ fn a_program_that_never_applies_a_template_requirement_leaves_its_clauses_to_its
 
 #[test]
 fn an_indexed_element_contract_needs_the_count_of_its_own_view() {
-    for (bound, admitted) in [("slot < first.length", true), ("slot < second.length", false)] {
+    for carrier in ["u32", "u8"] {
+        for (bound, admitted) in [
+            ("slot < first.length", true),
+            ("slot < second.length", false),
+        ] {
+            let source = format!(
+                "machine entry(first: @[{carrier}], second: @[{carrier}], slot: u64) -> {carrier}
+                requires {bound}
+                requires first[slot] == 7{carrier}
+                {{ 7{carrier} }}"
+            );
+            let verdict = judge(Ok(concrete_array_form(&source))).unwrap();
+            assert_eq!(
+                matches!(verdict, RouteVerdict::Accepted(_)),
+                admitted,
+                "{carrier} with {bound}: {verdict:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_guarded_view_element_supplies_only_its_own_call_observation() {
+    for carrier in ["u8", "u32"] {
         let source = format!(
-            "machine entry(first: @[u32], second: @[u32], slot: u64) -> u32
-            requires {bound}
-            requires first[slot] == 7u32
-            {{ 7u32 }}"
+            "machine take(view: @[{carrier}], i: u64) -> {carrier}
+             requires i < view.length
+             requires view[i] == 47{carrier}
+             {{ view[i] }}
+             machine entry(left: @[{carrier}], right: @[{carrier}], i: u64, j: u64) -> {carrier}
+             requires i < left.length && i < right.length && j < left.length
+             {{
+                 match left[i] == 47{carrier} {{
+                     true -> take(left, i),
+                     false -> 0{carrier},
+                 }}
+             }}"
         );
-        let verdict = judge(Ok(concrete_array_form(&source))).unwrap();
-        assert_eq!(
-            matches!(verdict, RouteVerdict::Accepted(_)),
-            admitted,
-            "{verdict:?}"
+        let accepted = judge(Ok(concrete_array_form(&source))).unwrap();
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "{carrier}: {accepted:?}"
         );
+        let mutable = source.replace("entry(left: @[", "entry(left: @mutable [");
+        let current = judge(Ok(concrete_array_form(&mutable))).unwrap();
+        assert!(
+            matches!(current, RouteVerdict::Accepted(_)),
+            "{carrier}: {current:?}"
+        );
+        for (case, changed) in [
+            (
+                "other view",
+                source.replace("take(left, i)", "take(right, i)"),
+            ),
+            (
+                "other index",
+                source.replace("take(left, i)", "take(left, j)"),
+            ),
+            (
+                "overwritten cell",
+                mutable.replace(
+                    "take(left, i)",
+                    &format!("{{ left[i] = 0{carrier}; take(left, i) }}"),
+                ),
+            ),
+        ] {
+            let refused = judge(Ok(concrete_array_form(&changed))).unwrap();
+            assert!(
+                matches!(&refused, RouteVerdict::Rejected { unproved, .. }
+                if unproved.iter().any(|failure| matches!(
+                    failure.kind, ObligationKind::CallRequirement { clause: 1, .. }
+                ))),
+                "{carrier} with {case}: {refused:?}"
+            );
+        }
     }
 }
