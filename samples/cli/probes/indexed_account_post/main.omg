@@ -41,7 +41,7 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::apply(main: @mutable Main, post: Post) -> i32 in Wrapping {
+machine apply(main: @mutable Main, post: Post) -> i32 in Wrapping {
     transition post {
         Post::Deposit { index, amount } -> deposit(main, index, amount),
         Post::Withdraw { index, amount } -> withdraw(main, index, amount),
@@ -86,35 +86,35 @@ machine Main::apply(main: @mutable Main, post: Post) -> i32 in Wrapping {
     }
 }
 
-machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit {
-    let first: i32 in Wrapping = Main::apply(main, Post::Deposit { index: 0, amount: 100 });
+machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit {
+    let first: i32 in Wrapping = apply(main, Post::Deposit { index: 0, amount: 100 });
     transition first == 100 && main.hits == 1 && main.accounts[0].balance == 100 {
         true -> second(main),
         _ -> bad(main, 71)
     }
     machine second(main: @mutable Main) {
-        let value: i32 in Wrapping = Main::apply(main, Post::Deposit { index: 1, amount: 40 });
+        let value: i32 in Wrapping = apply(main, Post::Deposit { index: 1, amount: 40 });
         transition value == 40 && main.hits == 2 && main.accounts[1].balance == 40 {
             true -> frozen(main),
             _ -> bad(main, 72)
         }
     }
     machine frozen(main: @mutable Main) {
-        let value: i32 in Wrapping = Main::apply(main, Post::Freeze { index: 0 });
+        let value: i32 in Wrapping = apply(main, Post::Freeze { index: 0 });
         transition value == 0 && main.hits == 12 && main.accounts[0].frozen == 1 {
             true -> skipped(main),
             _ -> bad(main, 73)
         }
     }
     machine skipped(main: @mutable Main) {
-        let value: i32 in Wrapping = Main::apply(main, Post::Deposit { index: 0, amount: 5 });
+        let value: i32 in Wrapping = apply(main, Post::Deposit { index: 0, amount: 5 });
         transition value == 100 && main.hits == 13 && main.accounts[0].balance == 100 {
             true -> withdrawn(main),
             _ -> bad(main, 74)
         }
     }
     machine withdrawn(main: @mutable Main) {
-        let value: i32 in Wrapping = Main::apply(main, Post::Withdraw { index: 1, amount: 10 });
+        let value: i32 in Wrapping = apply(main, Post::Withdraw { index: 1, amount: 10 });
         transition value == 30 && main.hits == 14 {
             true -> finals(main),
             _ -> bad(main, 75)
@@ -134,5 +134,5 @@ machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

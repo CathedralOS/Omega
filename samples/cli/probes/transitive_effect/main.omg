@@ -1,5 +1,5 @@
-// Transitive effect inference: `App::helper` declares
-// `reaches Console`; `App::greet` calls it and propagates the
+// Transitive effect inference: `helper` declares
+// `reaches Console`; `greet` calls it and propagates the
 // reach WITHOUT repeating the declaration. Effects flow
 // caller-inferred, callee-declared.
 //
@@ -22,11 +22,11 @@ data App {
     marker: u32;
 }
 
-machine App::greet(app: @mutable App) {
-    App::helper(app);
+machine greet(app: @mutable App) {
+    helper(app);
 }
 
-machine App::helper(app: @mutable App) reaches Console {
+machine helper(app: @mutable App) reaches Console {
     app.marker = 1;
 }
 
@@ -35,9 +35,9 @@ data Main {
     app: App;
 }
 
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     main.hits = 0;
-    App::greet(@mutable main.app);
+    greet(@mutable main.app);
     transition main.app.marker == 1 {
         true -> pass(main),
         _ -> fail(main)
@@ -49,5 +49,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

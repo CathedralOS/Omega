@@ -4,7 +4,7 @@
 // `Outer`. Works from the entry parameter and from a forwarded
 // state parameter.
 //
-//   * `Inner::inspect(@outer.inner)` and `@outer.inner.value`.
+//   * `inspect(@outer.inner)` and `@outer.inner.value`.
 //   * `hits` records the reached arm.
 //
 // Compile-checked only: no standard-library dependency, no ProcessExit
@@ -19,23 +19,23 @@ data Outer {
     extra: u64;
 }
 
-machine Inner::inspect(inner: @Inner) -> u64 in Wrapping {
+machine inspect(inner: @Inner) -> u64 in Wrapping {
     inner.value as u64 +Wrapping
 }
 
-machine Inner::read_value(inner: @Inner) -> @u64 {
+machine read_value(inner: @Inner) -> @u64 {
     @inner.value
 }
 
 machine probe(outer: @Outer) -> u64 {
-    let via_machine: u64 in Wrapping = Inner::inspect(@outer.inner);
-    let via_ref: @u64 = Inner::read_value(@outer.inner);
+    let via_machine: u64 in Wrapping = inspect(@outer.inner);
+    let via_ref: @u64 = read_value(@outer.inner);
     transition (via_machine + ($via_ref as u64 +Wrapping)) as u64 == 14 {
         true -> finish(outer),
         _ -> finish(outer)
     }
     machine finish(forwarded: @Outer) -> u64 {
-        (Inner::inspect(@forwarded.inner) + (forwarded.extra as u64 +Wrapping)) as u64
+        (inspect(@forwarded.inner) + (forwarded.extra as u64 +Wrapping)) as u64
     }
 }
 
@@ -43,7 +43,7 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     main.hits = 0;
     let outer: Outer = Outer { inner: Inner { value: 7 }, extra: 10 };
     let answer: u64 = probe(@outer);
@@ -58,5 +58,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

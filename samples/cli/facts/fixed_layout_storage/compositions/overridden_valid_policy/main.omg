@@ -22,7 +22,7 @@ DefaultRead satisfies ReadValue {
 }
 OverrideRead satisfies ReadValue { machine read() -> u64 { 7u64 } }
 data Defaults {}
-macos_arm64 machine Defaults::provider_defaults(defaults: @mutable Defaults) {
+macos_arm64 machine provider_defaults(defaults: @mutable Defaults) {
     Defaults::select_provider::<ReadValue, DefaultRead>(defaults);
 }
 machine main() reaches ReadValue crashes Trap {
