@@ -10,7 +10,7 @@ requires embed(self.base) <= address::Bound;
 machine region(base: address, length: u64, endpoint: address) -> Region in Bounded
 requires embed(base) + embed(length) <= embed(endpoint)
 ensures result.base == base && result.length == length
-{ Region { base: base, length: length } }
+{ Region { base: base, length: length } as +Bounded }
 machine cut(whole: Region in Bounded, requested: u64, flag: bool) -> address
 requires requested < whole.length
 {

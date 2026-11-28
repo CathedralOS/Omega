@@ -10,7 +10,7 @@ requires embed(self.base) <= address::Bound;
 machine region(base: address, length: u64, endpoint: address) -> Region in Bounded
 requires embed(base) + embed(length) <= embed(endpoint)
 ensures result.base == base && result.length == length
-{ Region { base: base, length: length } }
+{ Region { base: base, length: length } as +Bounded }
 machine keep(whole: Region in Bounded) -> Region in Bounded
 ensures result.base == whole.base && result.length == whole.length
 { whole }
