@@ -13,12 +13,12 @@ machine forwarded(value: i64) -> i64 requires value >= 0 ensures result >= 0 { v
 machine issue(input: i64) -> i64 in Nonnegative {
     let captured: i64 = Query::read(input);
     let value: i64 = forwarded(captured);
-    value
+    value as +Nonnegative
 }
 
 machine main() crashes Trap {
     let value: i64 in Nonnegative = issue(17);
-    transition value == 17 { true -> done(), _ -> wrong() }
+    transition (value as -Nonnegative) == 17 { true -> done(), _ -> wrong() }
     machine done() {}
     machine wrong() { crash Trap; }
 }

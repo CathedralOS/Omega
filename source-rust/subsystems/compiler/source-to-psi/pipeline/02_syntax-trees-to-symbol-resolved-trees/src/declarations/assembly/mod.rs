@@ -400,15 +400,14 @@ fn expand(
         && block.ensures.is_empty()
     {
         if uses_scratch {
-            let (_, mut statements) = generated_statements::bind(syntax_trees, scope, true);
+            let (_, mut statements) = generated_statements::bind(syntax_trees, scope);
             statements.extend_from_slice(&block.instructions);
             return Ok((statements, target_requirement));
         }
         return Ok((block.instructions.clone(), target_requirement));
     }
     flags.materialize(syntax_trees, &mut blocks, body_requires, &mut primitives);
-    let (scratch, bindings) =
-        generated_statements::bind(syntax_trees, scope, contract.is_machine_body);
+    let (scratch, bindings) = generated_statements::bind(syntax_trees, scope);
     let blocks: Vec<_> = blocks
         .into_iter()
         .map(|block| syntax_trees::statement::AssemblyBlock {

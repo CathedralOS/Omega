@@ -128,9 +128,8 @@ Extend existing codec, interpreter, embedding and performance suites:
   No premature buffer reuse, repeated host effect or discarded-guest resumption;
   an uncooperative provider leaves its outstanding storage retained and accounted.
 
-The existing **PROOF-KERNEL-CORE** work remains: finish explicit identity, and
-source mutual, nested and derivation families (multiple and value indices
-included). The kernel's K/UIP, identity eta, function extensionality and
+The [inductive profile](../../spec/proofs/inductive_profile.md) governs mutual,
+nested and indexed families. The kernel's K/UIP, identity eta, function extensionality and
 equality reflection rejection controls exist. Open-carrier transport needs no
 separate rule, since identity elimination already ranges over any carrier
 variable. No storage receipt is added for polymorphic identity, because the

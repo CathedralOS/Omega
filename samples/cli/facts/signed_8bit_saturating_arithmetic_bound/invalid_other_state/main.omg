@@ -16,10 +16,10 @@ machine verify_sum(sum: i8) -> i32
 }
 
 machine main() crashes Trap {
-    let lhs: i8 in Saturating = 85;
-    let rhs: i8 in Saturating = 20;
+    let lhs: i8 in Saturating = 85i8 as +Saturating;
+    let rhs: i8 in Saturating = 20i8 as +Saturating;
     let sum_sat: i8 in Saturating = compute_sat(lhs, rhs);
-    let sum: i8 = sum_sat as i8;
+    let sum: i8 = sum_sat as -Saturating;
     transition true {
         true -> step(sum),
         _ -> bad()

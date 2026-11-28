@@ -1,7 +1,5 @@
 # Adjacent interval content
 
-Owning task for the current source migration: **PROOF-KERNEL-CORE**.
-
 Adjacent intervals preserve separated content when forwarded. The callable
 requires `embed(left.base) + embed(left.length) == embed(right.base)` and
 returns both owned claims beneath a pair; its postcondition conserves their

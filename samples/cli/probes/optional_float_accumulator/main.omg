@@ -1,3 +1,4 @@
+// Expected exit: 0
 // optional_float_accumulator: Optional<f64> presence-case dispatch inside an
 // f64 accumulation loop — the first sample to exercise Optional as user data
 // (its only prior uses are internal Option carriers inside system packages) and
@@ -6,8 +7,7 @@
 //
 // The machine folds the series 1/1 + 1/2 + 1/3 + ... + 1/8 = 2.717857... while
 // reading each term through an Optional, then branches on the final sum.
-// Compile-checked only: with no standard-library dependency there is no
-// ProcessExit provider, so the artifact has no run behavior to pin.
+//
 //
 // Checks (proved or rejected by the compiler's own evaluation):
 //   terms 1..8 consumed via Optional::Some in order
@@ -29,7 +29,7 @@ machine term(n: i32) -> |option|::Optional<f64> {
     }
 }
 
-machine optional_float_accumulator() {
+machine optional_float_accumulator() crashes Trap {
     transition { _ -> fold(1, 0.0) }
 
     machine fold(n: i32, sum: f64) {
@@ -40,20 +40,21 @@ machine optional_float_accumulator() {
         }
     }
 
-    // n < 8 dominates the increment, so `n + 1` stays provably in range.
+    // n <= 8 dominates the increment, so `n + 1` stays provably in range.
     machine step(n: i32, sum: f64, value: f64) {
-        transition n < 8 {
+        transition n <= 8 {
             true -> fold(n + 1, sum + value),
-            _ -> done(72)
+            _ -> failed()
         }
     }
 
     machine judge(sum: f64) {
         transition sum > 2.71 && sum < 2.72 {
-            true -> done(70),
-            _ -> done(71)
+            true -> passed(),
+            _ -> failed()
         }
     }
 
-    machine done(code: i32) {}
+    machine passed() {}
+    machine failed() { crash Trap; }
 }

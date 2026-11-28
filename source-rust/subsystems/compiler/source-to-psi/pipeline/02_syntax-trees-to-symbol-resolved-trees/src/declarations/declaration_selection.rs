@@ -39,6 +39,12 @@ pub(crate) enum GenericParameterRole {
     Proof,
 }
 
+/// Parameter roles and lifetime count belong to the same selected declaration.
+pub(super) struct GenericHeader {
+    pub(super) roles: Vec<GenericParameterRole>,
+    pub(super) lifetimes: usize,
+}
+
 /// Match authored opening markers with their package slots. Public arguments never
 /// consume a witness slot, even when the declaration interleaves the two kinds.
 pub(crate) fn package_opening_positions<'syntax>(
@@ -986,7 +992,8 @@ impl<'base> ConstantSelection<'base> {
         name: &Identifier,
         kinds: &[SymbolKind],
     ) -> Option<Vec<GenericParameterRole>> {
-        self.generic_parameter_roles_among(syntax, None, name, kinds)
+        self.generic_header(syntax, None, name, kinds)
+            .map(|header| header.roles)
     }
 
     /*
@@ -1002,16 +1009,17 @@ impl<'base> ConstantSelection<'base> {
         name: &Identifier,
         kinds: &[SymbolKind],
     ) -> Option<Vec<GenericParameterRole>> {
-        self.generic_parameter_roles_among(syntax, Some(headers), name, kinds)
+        self.generic_header(syntax, Some(headers), name, kinds)
+            .map(|header| header.roles)
     }
 
-    fn generic_parameter_roles_among(
+    pub(super) fn generic_header(
         &self,
         syntax: &SyntaxTrees,
         headers: Option<&RootHeaders>,
         name: &Identifier,
         kinds: &[SymbolKind],
-    ) -> Option<Vec<GenericParameterRole>> {
+    ) -> Option<GenericHeader> {
         let selected = self.symbols.find_top_level_by_name_and_kinds_from_source(
             name.as_str(syntax),
             kinds,
@@ -1026,40 +1034,56 @@ impl<'base> ConstantSelection<'base> {
                 _ => Box::new(syntax.root_item_handles().iter().copied()),
             };
         let mut headers = candidates.filter_map(|handle| {
-            let (kind, declaration, parameters) = match syntax.root_item(handle) {
-                Item::Data(data) => (SymbolKind::Data, &data.name, data.type_parameters),
-                Item::Domain(domain) => (SymbolKind::Domain, &domain.name, domain.type_parameters),
-                Item::TypeAlias(alias) => {
-                    (SymbolKind::TypeAlias, &alias.name, alias.type_parameters)
+            let (kind, declaration, parameters, lifetimes) = match syntax.root_item(handle) {
+                Item::Data(data) => (
+                    SymbolKind::Data,
+                    &data.name,
+                    data.type_parameters,
+                    data.lifetime_parameters.len(),
+                ),
+                Item::Domain(domain) => {
+                    (SymbolKind::Domain, &domain.name, domain.type_parameters, 0)
                 }
-                Item::Machine(machine) => {
-                    (SymbolKind::Machine, &machine.name, machine.type_parameters)
-                }
+                Item::TypeAlias(alias) => (
+                    SymbolKind::TypeAlias,
+                    &alias.name,
+                    alias.type_parameters,
+                    alias.lifetime_parameters.len(),
+                ),
+                Item::Machine(machine) => (
+                    SymbolKind::Machine,
+                    &machine.name,
+                    machine.type_parameters,
+                    machine.lifetime_parameters.len(),
+                ),
                 Item::Trait(definition) => (
                     SymbolKind::Trait,
                     &definition.name,
                     definition.type_parameters,
+                    definition.lifetime_parameters.len(),
                 ),
                 Item::Conformance(definition) => (
                     SymbolKind::Conformance,
                     definition.alias.as_ref()?,
                     definition.type_parameters,
+                    definition.lifetime_parameters.len(),
                 ),
                 _ => return None,
             };
             (kind == selected_kind
                 && declaration.source_span() == reference
                 && declaration.as_str(syntax) == selected_name)
-                .then_some(parameters)
+                .then_some((parameters, lifetimes))
         });
-        if let Some(result) = headers.next() {
+        if let Some((parameters, lifetimes)) = headers.next() {
             if headers.next().is_some() {
                 return None;
             }
-            return Some(
-                syntax
+            return Some(GenericHeader {
+                lifetimes,
+                roles: syntax
                     .items
-                    .type_parameters(result)
+                    .type_parameters(parameters)
                     .iter()
                     .map(|parameter| match parameter.kind {
                         syntax_trees::item::TypeParameterKind::SomeType => {
@@ -1085,37 +1109,54 @@ impl<'base> ConstantSelection<'base> {
                             GenericParameterRole::Proof
                         }
                     })
-                    .collect::<Vec<_>>(),
-            );
+                    .collect(),
+            });
         }
         use crate::source_resolved::data::TypeParameterKind as Kind;
         let base = self.retained_base()?;
-        let parameters = match selected_kind {
-            SymbolKind::Data => base.data_definition_by_symbol(selected)?.type_parameters,
-            SymbolKind::Domain => base.domain_definition_by_symbol(selected)?.type_parameters,
-            SymbolKind::TypeAlias => {
-                base.type_aliases
-                    .iter()
-                    .find(|row| row.symbol == selected)?
-                    .type_parameters
+        let (parameters, lifetimes) = match selected_kind {
+            SymbolKind::Data => {
+                let data = base.data_definition_by_symbol(selected)?;
+                (data.type_parameters, data.lifetime_parameters.len())
             }
-            SymbolKind::Machine => base.machines.unique_by_symbol(selected)?.type_parameters,
-            SymbolKind::Trait => {
-                base.traits
+            SymbolKind::Domain => (
+                base.domain_definition_by_symbol(selected)?.type_parameters,
+                0,
+            ),
+            SymbolKind::TypeAlias => {
+                let alias = base
+                    .type_aliases
                     .iter()
-                    .find(|row| row.symbol == selected)?
-                    .type_parameters
+                    .find(|row| row.symbol == selected)?;
+                (alias.type_parameters, alias.lifetime_parameters.len())
+            }
+            SymbolKind::Machine => {
+                let machine = base.machines.unique_by_symbol(selected)?;
+                (machine.type_parameters, machine.lifetime_parameters.len())
+            }
+            SymbolKind::Trait => {
+                let definition = base.traits.iter().find(|row| row.symbol == selected)?;
+                (
+                    definition.type_parameters,
+                    definition.lifetime_parameters.len(),
+                )
             }
             SymbolKind::Conformance => {
-                base.conformances
+                let definition = base
+                    .conformances
                     .iter()
-                    .find(|row| row.symbol == selected)?
-                    .type_parameters
+                    .find(|row| row.symbol == selected)?;
+                (
+                    definition.type_parameters,
+                    definition.lifetime_parameters.len(),
+                )
             }
             _ => return None,
         };
-        Some(
-            base.data_type_parameters(parameters)
+        Some(GenericHeader {
+            lifetimes,
+            roles: base
+                .data_type_parameters(parameters)
                 .iter()
                 .map(|parameter| match parameter.kind {
                     Kind::Type => GenericParameterRole::Type,
@@ -1128,7 +1169,7 @@ impl<'base> ConstantSelection<'base> {
                     Kind::Proof { .. } => GenericParameterRole::Proof,
                 })
                 .collect(),
-        )
+        })
     }
 
     pub(crate) fn constructor<'syntax>(

@@ -1,1 +1,1 @@
-receives `row[0..3]` as mutable more than once
+receives `@mutable row[0..3]` as mutable more than once

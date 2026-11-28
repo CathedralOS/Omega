@@ -1,18 +1,3 @@
-# Array Domain Field
+# Fixed array with a text domain
 
-Compile-scope probe for a domain-qualified three-byte fixed-array field.
-Qualification preserves the ordinary array's layout and length.
-
-- `domain [u8; 3]::Utf8(bytes) requires valid_utf8(bytes)` states membership.
-- `main.label = "abc"` replaces exactly three bytes.
-- `main.label[0] = 66` preserves membership; a later state verifies length 3
-  and bytes `Bbc`. Success records `hits = 1`.
-
-Compile-checked only, with no ProcessExit provider:
-
-```sh
-mbx run -p omega -- --check samples/cli/probes/array_domain_field/main.omg
-mbx run -p omega -- packages update --project samples/cli/probes/array_domain_field
-```
-
-Project acceptance is local; `omega.lock` is ignored.
+The sample fills a three-byte field with `abc`, replaces the first byte with `B` and checks the length and all three bytes in a later state. The field carries the ASCII and UTF-8 domains across the write. The entry traps if the final bytes differ from `Bbc`.

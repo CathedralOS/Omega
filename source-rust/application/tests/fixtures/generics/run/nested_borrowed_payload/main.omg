@@ -1,0 +1,16 @@
+data Packet<'a, some S> {
+    payload: Payload<S>;
+    data Payload<U> { value: @'a U; }
+}
+data Item { flag: bool; }
+machine check<'a>(x: @Packet<'a>::Payload<Item>) -> bool { x.value.flag }
+machine exercise<'a>(item: @'a Item) -> bool {
+    let p: Packet<'a>::Payload<Item> = Packet::Payload { value: item };
+    check(@p)
+}
+machine main() crashes Trap {
+    let item: Item = Item { flag: true };
+    transition exercise(@item) { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

@@ -99,7 +99,7 @@ ensures buffer in |buffer|::Ascii
     requires start <= 16, index < 16, index < bytes.length, start + index < 16
     ensures buffer in |buffer|::Ascii
     {
-        (@mutable buffer as - |buffer|::Ascii)[start + index] = (bytes as - |buffer|::Ascii)[index];
+        (buffer as - |buffer|::Ascii)[start + index] = (bytes as - |buffer|::Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
     machine done() {}

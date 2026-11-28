@@ -9,5 +9,8 @@ returns 7; the domain-module operator returns 21; the unimported-module
 operator returns 33. Moving semantic association into the domain must not
 change which helper the body calls.
 
-The Product test makes a private visibility twin by removing only `public`
-from `Distance::add`; the external consumer must then reject its `+` use.
+The customer also adds two stamped tickets. The operator in `operations`
+reads a field, establishes `Stamped` on a fresh ticket, writes a field, and
+returns its value. The CLI test restricts each permission in turn and checks
+that the refusal names this operator. Removing `public` from `Distance::add`
+produces a separate refusal at the caller’s `+`. [CLI test](../../../../../../../application/tests/qualified_operator_home.rs)

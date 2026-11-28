@@ -690,6 +690,10 @@ pub(crate) mod capabilities {
                             None
                         }
                         OperationKind::RegisterAccess {
+                            service: Some(_),
+                            event: terminal_psi::RegisterAccessEvent::PortWrite { .. },
+                        } => None,
+                        OperationKind::RegisterAccess {
                             event:
                                 terminal_psi::RegisterAccessEvent::Read {
                                     register: terminal_psi::SystemRegister::Rflags,
@@ -4280,7 +4284,8 @@ pub(crate) mod execution {
                                         OperationKind::BoundaryCall { .. } => {
                                             self.execute_boundary_call(operation, handler, meter, components)?
                                         }
-                                        OperationKind::PortWrite { .. } => {
+                                        OperationKind::PortWrite { .. }
+                                        | OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::PortWrite { .. }, .. } => {
                                             self.execute_port_write(operation, handler)?
                                         }
                                         OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::MemoryFence { kind }, .. } => {

@@ -13,11 +13,11 @@ qualifications.
 */
 
 use calling_conventions::{BoundaryEntryPlan, CallSignature};
+use semantic_vocabulary::{ClosedScalarType, IeeeFloatFormat, IntegerCarrier, IntegerSign};
 use terminal_authority_receipts::{
     CheckedSyscallArgumentContractIdentity, SyscallTerminalMechanismIdentity,
     TerminalMechanismIdentity,
 };
-use semantic_vocabulary::{ClosedScalarType, IeeeFloatFormat, IntegerCarrier, IntegerSign};
 use terminal_psi::{StructuralAccess, StructuralMultiplicity};
 
 use crate::digest_encoder::DomainDigestEncoder;
@@ -231,6 +231,9 @@ fn encode_scalar(digest: &mut DomainDigestEncoder, scalar: ClosedScalarType) -> 
             digest.byte(match integer.carrier() {
                 IntegerCarrier::Fixed => 0,
                 IntegerCarrier::Address => 1,
+                IntegerCarrier::Unbounded => {
+                    return Err("an unbounded integer has no syscall representation".to_owned());
+                }
             });
             digest.byte(match integer.sign() {
                 IntegerSign::Signed => 0,

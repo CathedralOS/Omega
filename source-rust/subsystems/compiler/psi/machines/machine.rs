@@ -97,6 +97,15 @@ impl TerminalMachine {
         self.blocks.iter().flat_map(|block| &block.operations)
     }
 
+    /// The runtime scalar declarations in this machine, including block arguments
+    /// and operation results. Erased formals have no runtime value.
+    pub fn scalar_values(&self) -> impl Iterator<Item = &ValueDeclaration> {
+        self.parameters.iter().chain(self.block_parameters()).chain(
+            self.operations()
+                .filter_map(|operation| operation.result.scalar_ref()),
+        )
+    }
+
     pub fn block_parameters(&self) -> impl Iterator<Item = &ValueDeclaration> + '_ {
         self.blocks.iter().flat_map(|block| &block.parameters)
     }

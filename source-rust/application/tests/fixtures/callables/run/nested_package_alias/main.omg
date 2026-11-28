@@ -1,0 +1,14 @@
+data Flag { value: bool; }
+data Worker<some S> {
+    task: Task<S>;
+    data Task<T> = machine(x: @T) -> bool reaches none crashes none;
+}
+machine read(x: @Flag) -> bool reaches none crashes none { x.value }
+machine invoke(task: Worker::Task<Flag>, x: @Flag) -> bool { (task)(x) }
+machine main() crashes Trap {
+    let flag: Flag = Flag { value: true };
+    let worker: Worker = Worker { task: read };
+    transition invoke(read, @flag) { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

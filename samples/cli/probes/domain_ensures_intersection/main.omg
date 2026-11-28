@@ -45,7 +45,7 @@ machine touch_salt(password: @mutable Password) {
     password.salt = password.salt + 1;
 }
 
-machine Main::accept(password: Password)
+machine accept(password: Password)
 requires
     password in Password::Valid & Password::Secure
 {
@@ -56,34 +56,34 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     mark_valid(@mutable main.password);
     mark_secure(@mutable main.password);
     touch_salt(@mutable main.password);
-    main.hits = 0;
+    main.hits = 0i32 as +Wrapping;
     transition main.password.length > 0 {
         true -> one(main),
         _ -> other(main)
     }
     machine one(main: @mutable Main) {
-        main.hits = 1;
+        main.hits = 1i32 as +Wrapping;
         transition main.password.score >= 8 {
             true -> two(main),
             _ -> other(main)
         }
     }
     machine two(main: @mutable Main) {
-        main.hits = 2;
-        Main::accept(main.password);
-        main.hits = 3;
+        main.hits = 2i32 as +Wrapping;
+        accept(main.password);
+        main.hits = 3i32 as +Wrapping;
     }
     machine other(main: @mutable Main) {
-        main.hits = -1;
+        main.hits = (-1i32) as +Wrapping;
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

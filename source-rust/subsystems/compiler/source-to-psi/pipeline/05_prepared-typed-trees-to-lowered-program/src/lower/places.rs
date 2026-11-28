@@ -1086,6 +1086,10 @@ fn statement_homes<'b>(
             expression_homes(destination, slots, homes);
             expression_homes(value, slots, homes);
         }
+        Statement::PortWrite { port, byte, .. } => {
+            expression_homes(port, slots, homes);
+            expression_homes(byte, slots, homes);
+        }
         // A scalar local declared without an initializer is its own home.
         Statement::AssemblyAdjacent { .. } | Statement::AssemblyRegister { .. } => {}
         Statement::Declare { slot, home, .. } => {

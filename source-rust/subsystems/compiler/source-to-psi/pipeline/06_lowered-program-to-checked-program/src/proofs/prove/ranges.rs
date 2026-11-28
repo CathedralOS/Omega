@@ -145,7 +145,7 @@ impl Prover<'_> {
                 continue;
             }
             let landing = match sibling {
-                ScalarTerm::Integer { .. } => None,
+                semantic_vocabulary::scalar_integer_literal!() => None,
                 _ => match self.landing(sibling, axiom) {
                     Some(landing) => Some(landing),
                     None => continue,
@@ -759,7 +759,8 @@ impl Prover<'_> {
             let endpoint = match direction {
                 Direction::Lower => IntegerMathTerm::carrier_minimum(source_type),
                 Direction::Upper => IntegerMathTerm::carrier_maximum(source_type),
-            };
+            }
+            .ok_or("the declared integer type has no endpoint in this direction")?;
             let goal = match direction {
                 Direction::Lower => Proposition::IntegerMathLessOrEqual(endpoint, term.clone()),
                 Direction::Upper => Proposition::IntegerMathLessOrEqual(term.clone(), endpoint),
@@ -957,7 +958,10 @@ impl Prover<'_> {
             && let Some(index) = self.find_axiom_before(divisor, upper_axiom)
             && matches!(
                 self.axioms.get(index),
-                Some(Proposition::Equal(_, ScalarTerm::Integer { .. }))
+                Some(Proposition::Equal(
+                    _,
+                    semantic_vocabulary::scalar_integer_literal!()
+                ))
             )
             && !std::mem::replace(&mut seen[index], true)
         {
@@ -976,7 +980,7 @@ impl Prover<'_> {
                     let expandable = matches!(
                         rhs,
                         ScalarTerm::Value { .. }
-                            | ScalarTerm::Integer { .. }
+                            | semantic_vocabulary::scalar_integer_literal!()
                             | ScalarTerm::IntegerWiden { .. }
                             | ScalarTerm::IntegerExactCast { .. }
                             | ScalarTerm::ExactIntegerAdd { .. }

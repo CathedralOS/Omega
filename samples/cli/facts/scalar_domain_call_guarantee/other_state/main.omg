@@ -11,13 +11,13 @@ Actual satisfies Query {
 
 machine issue(input: i64) -> i64 in Nonnegative {
     let value: i64 = Query::read(input);
-    transition { _ -> finish(value) }
-    machine finish(value: i64) -> i64 in Nonnegative requires value >= 0 { value }
+    transition { _ -> (finish(value) as +Nonnegative) }
+    machine finish(value: i64) -> i64 requires value >= 0 ensures result >= 0 { value }
 }
 
 machine main() crashes Trap {
     let value: i64 in Nonnegative = issue(17);
-    transition value == 17 { true -> done(), _ -> wrong() }
+    transition (value as -Nonnegative) == 17 { true -> done(), _ -> wrong() }
     machine done() {}
     machine wrong() { crash Trap; }
 }

@@ -1,7 +1,6 @@
 A two-child Tree constructor preserves Total <= 10 * Nodes; Nodes <= 8 proves exact 80u64 - Total.
 
-This fact advances **PROOF-KERNEL-CORE** and **PROOF-CONTRACT-MIGRATION** in
-[TASKS.md](../../../../TASKS.md). It exercises the source constructor's dependent
+The example exercises the source constructor's dependent
 child-position function, beyond the zero/one-child vector fragment. The
 [native inductive profile](../../../../wiki/spec/proofs/inductive_profile.md) requires an
 independently checked child in the indexed fiber of **every** position, and an

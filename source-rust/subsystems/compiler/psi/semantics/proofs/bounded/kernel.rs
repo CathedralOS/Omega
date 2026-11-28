@@ -177,6 +177,11 @@ fn integer_carrier_bound(left: &ScalarTerm, right: &ScalarTerm) -> bool {
                 }
         }
         IntegerCarrier::Address => lower && literal_value == integer_type.zero(),
+        IntegerCarrier::Unbounded => {
+            lower
+                && integer_type.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                && literal_value == integer_type.zero()
+        }
     }
 }
 
@@ -186,16 +191,22 @@ fn mathematical_integer_carrier_bound(left: &IntegerMathTerm, right: &IntegerMat
     // type names the binder, so no hypothesis is needed.
     match (left, right) {
         (IntegerMathTerm::MathValue { source_type, .. }, endpoint)
-            if source_type.bits().is_none() =>
+            if matches!(
+                source_type.width(),
+                Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+            ) =>
         {
             return source_type.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-                && *endpoint == IntegerMathTerm::carrier_maximum(*source_type);
+                && Some(endpoint) == IntegerMathTerm::carrier_maximum(*source_type).as_ref();
         }
         (endpoint, IntegerMathTerm::MathValue { source_type, .. })
-            if source_type.bits().is_none() =>
+            if matches!(
+                source_type.width(),
+                Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+            ) =>
         {
             return source_type.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-                && *endpoint == IntegerMathTerm::carrier_minimum(*source_type);
+                && Some(endpoint) == IntegerMathTerm::carrier_minimum(*source_type).as_ref();
         }
         _ => {}
     }
@@ -246,12 +257,44 @@ fn mathematical_integer_carrier_bound_exclusive(
 }
 
 pub(crate) fn compare_integer_literals(left: &ScalarTerm, right: &ScalarTerm) -> Option<Ordering> {
-    let (left_type, left) = left.integer_value()?;
-    let (right_type, right) = right.integer_value()?;
-    if left_type != right_type {
+    if left.scalar_type() != right.scalar_type() {
         return None;
     }
-    left_type.compare(left, right)
+    // A validated wide literal lies outside the compact interval for this
+    // same sign, so its sign alone orders it against any compact value.
+    if matches!(left, ScalarTerm::WideInteger { .. }) {
+        left.validate_after_operands().ok()?;
+    }
+    if matches!(right, ScalarTerm::WideInteger { .. }) {
+        right.validate_after_operands().ok()?;
+    }
+    match (left, right) {
+        (
+            ScalarTerm::WideInteger { value: left, .. },
+            ScalarTerm::WideInteger { value: right, .. },
+        ) => Some(left.cmp(right)),
+        (ScalarTerm::WideInteger { value, .. }, compact) => {
+            compact.integer_value()?;
+            Some(if value.is_negative() {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            })
+        }
+        (compact, ScalarTerm::WideInteger { value, .. }) => {
+            compact.integer_value()?;
+            Some(if value.is_negative() {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            })
+        }
+        _ => {
+            let (carrier, left) = left.integer_value()?;
+            let (_, right) = right.integer_value()?;
+            carrier.compare(left, right)
+        }
+    }
 }
 
 fn compare_fixed_integer_relation(

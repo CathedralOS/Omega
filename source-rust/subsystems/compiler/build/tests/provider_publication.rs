@@ -1674,6 +1674,170 @@ fn public_backing_invariant_keeps_mathematical_addition_and_both_fields() {
 }
 
 #[test]
+fn public_domain_review_keeps_fixed_integer_operators() {
+    use review_evidence::record::{
+        PackageReviewArithmeticDomain, PackageReviewCastForm,
+        PackageReviewContractBinaryOperator::{
+            BitwiseAnd, BitwiseOr, BitwiseXor, LessOrEqual, ShiftLeft, ShiftRight,
+        },
+        PackageReviewContractExpression as Expression, PackageReviewContractFact,
+        PackageReviewContractOperatorMeaning::Builtin,
+    };
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-bitwise-domain",
+        false,
+    )
+    .unwrap();
+    let build = directory.path().join("build.omg");
+    std::fs::write(
+        &build,
+        r#"machine build(builder: @mutable BuildPlan) {
+        builder.product = BuildProduct::Package { name: "bits" };
+    }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("main.omg"),
+        "public domain u32::Bits requires
+            (self & 1) <= 1; (self | 1) <= 1; (self ^ 1) <= 1;
+            (self << 0) <= 1; (self >> 0x1u32) <= 1;",
+    )
+    .unwrap();
+    let policy = reviewed_policy(&build, TargetProfile::LinuxX64).policy;
+    let [bits] = policy.public_api.domains.as_slice() else {
+        panic!("expected Bits");
+    };
+    let mut operators = Vec::new();
+    for fact in &bits.predicate_facts {
+        let PackageReviewContractFact::Expression(Expression::Binary {
+            meaning: Builtin,
+            operator: LessOrEqual,
+            left,
+            right,
+        }) = fact
+        else {
+            panic!("expected an upper bound");
+        };
+        assert_eq!(**right, Expression::Integer("1".into()));
+        let Expression::Binary {
+            meaning: Builtin,
+            operator,
+            left,
+            right,
+        } = left.as_ref()
+        else {
+            panic!("expected a fixed integer operation");
+        };
+        assert_eq!(**left, Expression::DomainSubject);
+        operators.push((*operator, right.as_ref().clone()));
+    }
+    operators.sort();
+    let mut expected = [
+        (BitwiseAnd, Expression::Integer("1".into())),
+        (BitwiseOr, Expression::Integer("1".into())),
+        (BitwiseXor, Expression::Integer("1".into())),
+        (ShiftLeft, Expression::Integer("0".into())),
+        (
+            ShiftRight,
+            Expression::Cast {
+                value: Box::new(Expression::Integer("1".into())),
+                target: bits.target_type.clone(),
+                arithmetic_domain: PackageReviewArithmeticDomain::Exact,
+                semantic_domain: None,
+                semantic_domain_arguments: Vec::new(),
+                form: PackageReviewCastForm::Value,
+            },
+        ),
+    ];
+    expected.sort();
+    assert_eq!(operators, expected);
+}
+
+#[test]
+fn public_domain_review_keeps_complements_in_a_predicate() {
+    use review_evidence::record::{
+        PackageReviewContractBinaryOperator::{Equal, NotEqual},
+        PackageReviewContractExpression as Expression, PackageReviewContractFact,
+        PackageReviewContractOperatorMeaning::Builtin,
+        PackageReviewContractUnaryOperator::{BitwiseNot, LogicalNot},
+    };
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-domain-complement",
+        false,
+    )
+    .unwrap();
+    let build = directory.path().join("build.omg");
+    std::fs::write(
+        &build,
+        r#"machine build(builder: @mutable BuildPlan) {
+        builder.product = BuildProduct::Package { name: "flags" };
+    }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("main.omg"),
+        "public domain u8::Ones requires !(~self != 0) == true;",
+    )
+    .unwrap();
+
+    let policy = reviewed_policy(&build, TargetProfile::LinuxX64).policy;
+    let [domain] = policy.public_api.domains.as_slice() else {
+        panic!("expected Ones");
+    };
+    let complemented = Expression::Unary {
+        operator: BitwiseNot,
+        operand: Box::new(Expression::DomainSubject),
+    };
+    let nonzero = Expression::Binary {
+        operator: NotEqual,
+        meaning: Builtin,
+        left: Box::new(complemented),
+        right: Box::new(Expression::Integer("0".into())),
+    };
+    let is_zero = Expression::Unary {
+        operator: LogicalNot,
+        operand: Box::new(nonzero),
+    };
+    assert_eq!(
+        domain.predicate_facts,
+        [PackageReviewContractFact::Expression(Expression::Binary {
+            operator: Equal,
+            meaning: Builtin,
+            left: Box::new(is_zero),
+            right: Box::new(Expression::Boolean(true)),
+        })]
+    );
+}
+
+#[test]
+fn public_domain_review_distinguishes_same_file_declarations_by_array_extent() {
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-domain-extents",
+        false,
+    )
+    .unwrap();
+    let build = directory.path().join("build.omg");
+    std::fs::write(
+        &build,
+        r#"machine build(builder: @mutable BuildPlan) {
+            builder.product = BuildProduct::Package { name: "extents" };
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("main.omg"),
+        "public domain [u8; 8]::Ascii; public domain [u8; 16]::Ascii;",
+    )
+    .unwrap();
+    let policy = reviewed_policy(&build, TargetProfile::LinuxX64).policy;
+    let [first, second] = policy.public_api.domains.as_slice() else {
+        panic!("expected both Ascii declarations");
+    };
+    assert_ne!(first.identity, second.identity);
+    assert_ne!(first.target_type, second.target_type);
+}
+
+#[test]
 fn public_domain_review_keeps_the_element_and_placement_binders_in_order() {
     let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
         "review-domain-placement",
@@ -1808,9 +1972,12 @@ public machine run<'view>(path: @'view [u8] in Path) -> i32 reaches Reading {
         let entry = clauses
             .find(|clause| clause.kind == PackageReviewContractKind::Requires)
             .unwrap();
+        let [path_domain] = policy.public_api.domains.as_slice() else {
+            panic!("expected the Path declaration");
+        };
         assert!(
             matches!(&entry.fact, PackageReviewContractFact::Membership { domain, .. }
-            if domain.path().ends_with("::Path"))
+            if domain == &path_domain.identity)
         );
         let authored = method.name == "one";
         assert_eq!(declaration.contracts.len(), 1 + usize::from(authored));
@@ -1931,7 +2098,16 @@ Provider satisfies Reading {{
     else {
         panic!("expected membership on the second parameter");
     };
-    assert!(domain.path().ends_with("::Marked"));
+    use review_evidence::record::{
+        PackageReviewContractBinaryOperator, PackageReviewContractExpression as Expression,
+        PackageReviewContractFact, PackageReviewContractOperatorMeaning,
+    };
+    let marked = policy
+        .public_api
+        .domains
+        .iter()
+        .find(|row| &row.identity == domain)
+        .unwrap();
     if structural {
         assert_eq!(
             declaration.structural_parameter_positions.as_deref(),
@@ -1943,21 +2119,14 @@ Provider satisfies Reading {{
         assert_eq!(qualification.structural_index(), 0);
         assert_eq!(qualification.domain(), domain);
 
-        use review_evidence::record::{
-            PackageReviewContractBinaryOperator, PackageReviewContractExpression as Expression,
-            PackageReviewContractFact, PackageReviewContractOperatorMeaning,
-        };
-        let marked = policy
-            .public_api
-            .domains
-            .iter()
-            .find(|row| &row.identity == domain)
-            .unwrap();
-        let [PackageReviewContractFact::Expression(Expression::Binary {
-            operator: PackageReviewContractBinaryOperator::Equal,
-            left,
-            ..
-        })] = marked.predicate_facts.as_slice() else {
+        let [
+            PackageReviewContractFact::Expression(Expression::Binary {
+                operator: PackageReviewContractBinaryOperator::Equal,
+                left,
+                ..
+            }),
+        ] = marked.predicate_facts.as_slice()
+        else {
             panic!("expected the Marked domain's equality predicate");
         };
         let Expression::Indexed { meaning, collection, index } = left.as_ref() else {
@@ -1968,6 +2137,13 @@ Provider satisfies Reading {{
         assert_eq!(index.as_ref(), &Expression::Integer("0".to_owned()));
     } else {
         assert!(declaration.parameter_qualification_preconditions.is_empty());
+        assert!(matches!(
+            marked.predicate_facts.as_slice(),
+            [PackageReviewContractFact::Expression(Expression::Binary {
+                operator: PackageReviewContractBinaryOperator::GreaterOrEqual,
+                ..
+            })]
+        ));
     }
 }
 

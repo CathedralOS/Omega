@@ -1,7 +1,5 @@
 # Closed literal arguments through a quotient
 
-Owning task: **PROOF-KERNEL-CORE** (`TASKS.md`).
-
 This row checks that `Quotient::lift` passes the exact closed argument `3i32` to its selected representative operation across the nine transport places. The operation's precondition, theorem premises and authored result stay the same as its representative relation moves to explicit identity.
 
 One sentence: `Closed literal argument 3i32 in Quotient::lift satisfies representative precondition amount == 3i32 and produces 3i32.`

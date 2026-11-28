@@ -7,13 +7,13 @@ machine initialize(values: @mutable [u16; 4]) {
 }
 const TAIL: u16 = 1;
 machine consume(values: [u16; 4] in ZeroTail) -> u16 {
-    65535u16 + values[3]
+    65535u16 + (values as -ZeroTail)[3]
 }
 machine main() crashes Trap {
     let mutable values: [u16; 4];
     initialize(@mutable values);
     values[3] = TAIL;
-    let captured: [u16; 4] in ZeroTail = values;
+    let captured: [u16; 4] in ZeroTail = values as +ZeroTail;
     let answer: u16 = consume(captured);
     transition answer == 65535u16 { true -> done(), false -> bad() }
     machine done() {}

@@ -15,12 +15,12 @@ machine verify_sum(sum: u8) -> i32
     check
 }
 
-const LHS: u8 in Wrapping = 85;
-const RHS: u8 in Wrapping = 20;
+const LHS: u8 in Wrapping = 85u8 as +Wrapping;
+const RHS: u8 in Wrapping = 20u8 as +Wrapping;
 
 machine main() crashes Trap {
     let sum_wrapped: u8 in Wrapping = compute_wrap(LHS, RHS);
-    let sum: u8 = sum_wrapped as u8;
+    let sum: u8 = sum_wrapped as -Wrapping;
     let check: i32 = verify_sum(sum);
     transition check == 0 {
         true -> done(),

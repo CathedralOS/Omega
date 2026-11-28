@@ -73,7 +73,10 @@ Dependency packages inside an invalid project remain libraries, not additional
 negative controls. Squalr is discovered as an external project from `.gitmodules`;
 its Git submodule entry retains the pinned revision.
 
-For an ambiguous role or non-`main.omg` entry, add one local `sample.json`:
+For an intended-invalid project, the gate checks its `build.omg` when present
+so the compiler receives the declared dependencies and target bindings.
+A local `sample.json` can select an individual source file or resolve an
+ambiguous role.
 
 ```json
 {

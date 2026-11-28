@@ -41,9 +41,9 @@ X86Probe satisfies SelectedProbe {
         crashes Trap
     {
         SelectedBodyCheck::require_tag(17u64);
-        let items: [i32 in Selected; 2] = [1, 2];
+        let items: [i32 in Selected; 2] = [1i32 as +Selected, 2i32 as +Selected];
         let observed: i32 in Selected = items[1];
-        verify(observed, items[0], flag);
+        verify(observed as -Selected, items[0] as -Selected, flag);
     }
 }
 
@@ -53,9 +53,9 @@ X86Probe2 satisfies SelectedProbe {
         crashes Trap
     {
         SelectedBodyCheck::require_tag(17u64);
-        let items: [i32 in Selected; 2] = [1, 38];
+        let items: [i32 in Selected; 2] = [1i32 as +Selected, 38i32 as +Selected];
         let observed: i32 in Selected = items[1];
-        verify(observed, items[0], flag);
+        verify(observed as -Selected, items[0] as -Selected, flag);
     }
 }
 
@@ -65,9 +65,9 @@ ArmProbe satisfies SelectedProbe {
         crashes Trap
     {
         SelectedBodyCheck::require_tag(29u64);
-        let items: [i32 in Selected; 2] = [1, 38];
+        let items: [i32 in Selected; 2] = [1i32 as +Selected, 38i32 as +Selected];
         let observed: i32 in Selected = items[1];
-        verify(observed, items[0], flag);
+        verify(observed as -Selected, items[0] as -Selected, flag);
     }
 }
 

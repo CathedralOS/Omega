@@ -16,7 +16,7 @@ data WireVerdict {
     case Sound;
 }
 data Main { read: u64; verdict: WireVerdict; }
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     let buffer: [u8; 8] = [5, 0, 0, 0, 0, 0, 0, 0];
     let mutable decoded: CounterSample = CounterSample {
         counter: 0,
@@ -35,5 +35,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

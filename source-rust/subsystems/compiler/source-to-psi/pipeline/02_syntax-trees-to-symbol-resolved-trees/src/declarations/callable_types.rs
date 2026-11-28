@@ -7,12 +7,12 @@
 */
 
 use super::declaration_selection::ConstantSelection;
+use super::static_type_arguments::{argument_type, joined_name};
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
 use symbols::SymbolKind;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::expression::{ExpressionNode, StaticMachineArgument};
-use syntax_trees::identifier::{Identifier, JoinedSyntaxPath};
+use syntax_trees::identifier::Identifier;
 use syntax_trees::item::MachineParameterContract;
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 
@@ -137,68 +137,4 @@ fn split_member(syntax: &SyntaxTrees, name: &Identifier) -> Option<(Identifier, 
         Identifier::new(owner, owner_span),
         Identifier::new(member, name.trailing_span(member.len())),
     ))
-}
-
-fn joined_name(syntax: &SyntaxTrees, path: &[Identifier]) -> Result<Identifier, Diagnostic> {
-    let Some(first) = path.first() else {
-        return Err(Diagnostic::error(
-            "a static type selection has no declaration path",
-        ));
-    };
-    let mut span = first.source_span();
-    for member in &path[1..] {
-        if member.source_span().source_id != span.source_id {
-            return Err(
-                Diagnostic::error("a static type selection mixes supplying sources")
-                    .with_source_span(span),
-            );
-        }
-        span.span.end = member.source_span().span.end;
-    }
-    Ok(Identifier::new(path.joined_path_in(syntax), span))
-}
-
-pub(super) fn argument_type(
-    syntax: &mut SyntaxTrees,
-    argument: &StaticMachineArgument,
-) -> Result<TypeReferenceHandle, Diagnostic> {
-    if argument.type_reference.is_valid() {
-        return Ok(argument.type_reference);
-    }
-    if let Some(literal) = &argument.const_literal {
-        let expression = syntax
-            .expressions
-            .insert(ExpressionNode::Integer(literal.clone()));
-        return Ok(syntax
-            .type_references
-            .insert(TypeReferenceNode::ConstExpression(expression)));
-    }
-    if argument.evidence_projection.is_some()
-        || argument
-            .application
-            .as_ref()
-            .is_some_and(|application| application.member.is_valid())
-    {
-        return Ok(syntax
-            .type_references
-            .insert(TypeReferenceNode::StaticSelection(argument.clone())));
-    }
-    let name = joined_name(syntax, &argument.path)?;
-    let reference = if let Some(application) = &argument.application {
-        let arguments = application
-            .arguments
-            .iter()
-            .map(|argument| argument_type(syntax, argument))
-            .collect::<Result<Vec<_>, _>>()?;
-        TypeReferenceNode::Generic {
-            base_name: name,
-            lifetime_arguments: application.lifetime_arguments.to_vec(),
-            arguments: syntax
-                .type_references
-                .insert_type_reference_handles(arguments),
-        }
-    } else {
-        TypeReferenceNode::Named(name)
-    };
-    Ok(syntax.type_references.insert(reference))
 }

@@ -5420,7 +5420,7 @@ pub(crate) mod type_reference_queries {
                     // the binding retains its landed literal. Compare their values at
                     // the declared carrier before considering symbolic operands.
                     if let Some(primitive) = self.primitive_type_reference(*type_reference)
-                        && (primitive.landed_landing_fixed().is_some()
+                        && (primitive.computational_integer().is_some()
                             || primitive == types::PrimitiveType::Bool)
                     {
                         let Ok(bound_operand) = self.static_operand_from_type_reference(*actual)

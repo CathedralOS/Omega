@@ -39,6 +39,7 @@ pub fn encode_integer_type(canonical: &mut Vec<u8>, scalar_type: IntegerType) {
     canonical.push(match scalar_type.carrier() {
         IntegerCarrier::Fixed => 1,
         IntegerCarrier::Address => 2,
+        IntegerCarrier::Unbounded => 3,
     });
     canonical.push(match scalar_type.sign() {
         IntegerSign::Signed => 1,
@@ -46,7 +47,5 @@ pub fn encode_integer_type(canonical: &mut Vec<u8>, scalar_type: IntegerType) {
     });
     // Rewrite/range fingerprints describe raw metadata as well as closed facts.
     // Identity never grants a parameter the concrete interval needed for a fact.
-    scalar_type
-        .width()
-        .write_identity(|part| canonical.extend_from_slice(part));
+    scalar_type.write_width_identity(|part| canonical.extend_from_slice(part));
 }

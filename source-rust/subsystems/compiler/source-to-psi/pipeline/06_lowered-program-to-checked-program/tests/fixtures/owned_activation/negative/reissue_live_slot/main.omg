@@ -1,0 +1,18 @@
+use {omega}/language/core/reply.omg;
+use {omega}/language/core/activation.omg;
+
+data ReusedSlot<'slot> {
+    first: |reply|::ReplyPair<'slot, u8>;
+    second: |reply|::ReplyPair<'slot, u8>;
+}
+
+machine main<'slot, 'request>(
+    slot: @'slot mutable |reply|::ReplySlot,
+    waiting: |reply|::Publication<'request> in |reply|::Issued<|reply|::RequestRole, u8>
+) -> ReusedSlot<'slot>
+reaches none crashes none suspends {
+    let first: |reply|::ReplyPair<'slot, u8> = |reply|::new_reply_pair::<u8>(slot);
+    let answer: u8 = suspend |activation|::park::<u8>(waiting);
+    let second: |reply|::ReplyPair<'slot, u8> = |reply|::new_reply_pair::<u8>(slot);
+    ReusedSlot { first: move first, second: move second }
+}

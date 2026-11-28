@@ -22,19 +22,51 @@ fn subject(term: &ScalarTerm) -> Option<ValueId> {
     }
 }
 
-fn order(proposition: &Proposition) -> Option<(ValueId, ValueId, bool)> {
-    let (left, right, strict) = match proposition {
-        Proposition::IntegerMathLessThan(left, right) => {
-            (math_subject(left)?, math_subject(right)?, true)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Relation {
+    Equal,
+    LessOrEqual,
+    LessThan,
+}
+
+struct Edge {
+    left: ValueId,
+    right: ValueId,
+    relation: Relation,
+}
+
+impl Edge {
+    fn of(proposition: &Proposition) -> Option<Self> {
+        use Relation::{Equal, LessOrEqual, LessThan};
+        let (left, right, relation) = match proposition {
+            Proposition::IntegerMathEqual(l, r) => (math_subject(l)?, math_subject(r)?, Equal),
+            Proposition::IntegerMathLessThan(l, r) => {
+                (math_subject(l)?, math_subject(r)?, LessThan)
+            }
+            Proposition::IntegerMathLessOrEqual(l, r) => {
+                (math_subject(l)?, math_subject(r)?, LessOrEqual)
+            }
+            Proposition::Equal(l, r) => (subject(l)?, subject(r)?, Equal),
+            Proposition::LessThan(l, r) => (subject(l)?, subject(r)?, LessThan),
+            Proposition::LessOrEqual(l, r) => (subject(l)?, subject(r)?, LessOrEqual),
+            _ => return None,
+        };
+        Some(Self {
+            left,
+            right,
+            relation,
+        })
+    }
+
+    fn destination(&self, from: ValueId) -> Option<ValueId> {
+        if from == self.left {
+            Some(self.right)
+        } else if self.relation == Relation::Equal && from == self.right {
+            Some(self.left)
+        } else {
+            None
         }
-        Proposition::IntegerMathLessOrEqual(left, right) => {
-            (math_subject(left)?, math_subject(right)?, false)
-        }
-        Proposition::LessThan(left, right) => (subject(left)?, subject(right)?, true),
-        Proposition::LessOrEqual(left, right) => (subject(left)?, subject(right)?, false),
-        _ => return None,
-    };
-    Some((left, right, strict))
+    }
 }
 
 fn math_subject(term: &IntegerMathTerm) -> Option<ValueId> {
@@ -46,36 +78,41 @@ fn math_subject(term: &IntegerMathTerm) -> Option<ValueId> {
 
 struct Step {
     fact: usize,
+    from: ValueId,
     parent: Option<usize>,
 }
 
 impl Prover<'_> {
     pub(super) fn premise_order(&self, goal: &Proposition) -> Option<ProofNode> {
-        let (from, to, strict_goal) = order(goal)?;
+        let goal_edge = Edge::of(goal)?;
+        if goal_edge.relation == Relation::Equal {
+            return None;
+        }
+        let strict_goal = goal_edge.relation == Relation::LessThan;
         // One carrier already has its own order search. Try this graph for
         // mixed goals and for same-carrier goals with a mixed premise.
         if !matches!(
             goal,
             Proposition::IntegerMathLessThan(..) | Proposition::IntegerMathLessOrEqual(..)
-        ) && !self.bound_facts.has_mathematical_order
+        ) && !self.bound_facts.has_mathematical_relation
         {
             return None;
         }
         let mut seen = self.bounds.like([false; 2]);
         let mut steps = Vec::<Step>::new();
-        let mut queue = vec![(from, false, None)];
+        let mut queue = vec![(goal_edge.left, false, None)];
         let mut position = 0;
         while let Some(&(at, strict_path, parent)) = queue.get(position) {
             position += 1;
             let mut cursor = BoundFactCursor::default();
             while let Some(fact) = self.bound_facts.next(at, &mut cursor) {
-                let Some((left, right, strict)) = order(self.facts[fact].proposition()) else {
+                let Some(edge) = Edge::of(self.facts[fact].proposition()) else {
                     continue;
                 };
-                if left != at {
+                let Some(right) = edge.destination(at) else {
                     continue;
-                }
-                let strict_path = strict_path || strict;
+                };
+                let strict_path = strict_path || edge.relation == Relation::LessThan;
                 let Some(visited) = seen.get_mut(right) else {
                     continue;
                 };
@@ -83,8 +120,12 @@ impl Prover<'_> {
                     continue;
                 }
                 let edge = steps.len();
-                steps.push(Step { fact, parent });
-                if right == to && (strict_path || !strict_goal) {
+                steps.push(Step {
+                    fact,
+                    from: at,
+                    parent,
+                });
+                if right == goal_edge.right && (strict_path || !strict_goal) {
                     return self.order_path(goal, &steps, edge, strict_path && !strict_goal);
                 }
                 queue.push((right, strict_path, Some(edge)));
@@ -106,12 +147,13 @@ impl Prover<'_> {
             let fact = &self.facts[step.fact];
             let proof = fact.proof(&self.facts);
             let math = proof_admission::lift_fixed_integer_relation(fact.proposition());
-            selected.push(match math {
+            let proof = match math {
                 Some(math) => {
                     proof_admission::restate_integer_relation(math, proof, self.assumptions.len())
                 }
                 None => proof,
-            });
+            };
+            selected.push(self.orient_order_step(proof, step.from)?);
             match step.parent {
                 Some(parent) => edge = parent,
                 None => break,
@@ -136,6 +178,33 @@ impl Prover<'_> {
             );
         }
         Some(proof)
+    }
+
+    /// An equality step is a weak order in either direction. Substitute the
+    /// opposite subject in the reflexive order on the path's current subject.
+    fn orient_order_step(&self, proof: ProofNode, from: ValueId) -> Option<ProofNode> {
+        let Proposition::IntegerMathEqual(left, right) = &proof.conclusion else {
+            return Some(proof);
+        };
+        let (from, to) = if math_subject(left)? == from {
+            (left, right)
+        } else if math_subject(right)? == from {
+            (right, left)
+        } else {
+            return None;
+        };
+        let reflexive = self.closed(Proposition::IntegerMathLessOrEqual(
+            from.clone(),
+            from.clone(),
+        ))?;
+        Some(node(
+            Proposition::IntegerMathLessOrEqual(from.clone(), to.clone()),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(reflexive),
+                equality: Box::new(proof),
+                endpoint: 1,
+            },
+        ))
     }
 }
 

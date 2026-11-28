@@ -110,11 +110,15 @@ pub(in crate::encoding::recovery) fn const_shape(
     Ok(PackageReviewConstShape {
         identity: nominal(reader)?,
         declared_type: type_identity(reader)?,
-        meaning: super::tag!(reader => {
-            0 => PackageReviewConstMeaning::Evaluated(reader.string()?),
-            1 => PackageReviewConstMeaning::TargetDependent(super::expressions::expression(reader)?),
-        }),
+        meaning: const_meaning(reader)?,
     })
+}
+
+pub(super) fn const_meaning(reader: &mut Reader<'_>) -> Result<PackageReviewConstMeaning, Error> {
+    Ok(super::tag!(reader => {
+        0 => PackageReviewConstMeaning::Evaluated(reader.string()?),
+        1 => PackageReviewConstMeaning::TargetDependent(super::expressions::expression(reader)?),
+    }))
 }
 
 pub(in crate::encoding::recovery) fn operator_spelling(

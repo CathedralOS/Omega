@@ -12,8 +12,8 @@ use bignum::BigInt;
 use mathematical_kernel::{PlainData, PlainField};
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ClauseCarrier, ClauseIdentity, ClauseOperand, IeeeFloatFormat,
-    IeeeFloatValue, IntegerCarrier, PlaceId, ScalarReadProjection, StructuralCaseId,
-    StructuralFieldId, StructuralTypeId,
+    IeeeFloatValue, PlaceId, ScalarReadProjection, StructuralCaseId, StructuralFieldId,
+    StructuralTypeId,
 };
 
 /// One field of a case of a theorem's sum input.
@@ -141,9 +141,11 @@ impl Denotation {
             ScalarType::Boolean => Ok(self.two),
             ScalarType::IeeeFloat(_) => self.carrier(scalar),
             ScalarType::Integer(integer)
-                if integer.carrier() == IntegerCarrier::Fixed
-                    && !integer.is_address()
-                    && integer.bits().is_some() =>
+                if !integer.is_address()
+                    && !matches!(
+                        integer.width(),
+                        Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+                    ) =>
             {
                 self.integer_constant()
             }

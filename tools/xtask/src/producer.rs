@@ -12,6 +12,7 @@ use crate::execution;
 pub struct Producer {
     pub cli: PathBuf,
     pub executables: Vec<Value>,
+    pub source: Value,
 }
 
 pub fn host_target() -> &'static str {
@@ -419,22 +420,25 @@ pub fn prepare(root: &Path, directory: &Path) -> Result<Producer, String> {
                 })
         })
         .ok_or("build lacks compiler library profile")?;
-    let producer = Producer {
-        cli: PathBuf::from(
-            artifact["executable"]
-                .as_str()
-                .ok_or("missing executable")?,
-        ),
-        executables: vec![artifact_receipt(artifact)?, artifact_receipt(compiler)?],
-    };
+    let cli = PathBuf::from(
+        artifact["executable"]
+            .as_str()
+            .ok_or("missing executable")?,
+    );
+    let executables = vec![artifact_receipt(artifact)?, artifact_receipt(compiler)?];
     let after = source_identity(root)?;
     execution::write_json(&directory.join("source-after.json"), &after)?;
     if before != after {
         return Err("source changed during producer preparation".to_owned());
     }
+    let producer = Producer {
+        cli,
+        executables,
+        source: before,
+    };
     execution::write_json(
         &directory.join("producer.json"),
-        &json!({"source": before, "host": host_target(), "executables": producer.executables}),
+        &json!({"source": producer.source, "host": host_target(), "executables": producer.executables}),
     )?;
     producer.verify()?;
     Ok(producer)
@@ -585,6 +589,7 @@ mod tests {
         let producer = Producer {
             cli: executable.clone(),
             executables: vec![record],
+            source: Value::Null,
         };
         assert!(producer.verify().is_ok());
         fs::write(&executable, b"replacement image").unwrap();

@@ -1688,14 +1688,14 @@ fn finish_reading_into<'source>(
             ));
         }
     };
-    let pending_publication = (calling.is_some() || selected_providers.is_some()).then_some(
-        publication::PendingSourcePublication {
-            source: program.typed,
-            context: diagnostic,
-            calling,
-            providers: selected_providers,
-        },
-    );
+    // A proof about target-dependent arithmetic belongs to its source machine,
+    // including when a conformance witness needs no calling or provider rows.
+    let pending_publication = Some(publication::PendingSourcePublication {
+        source: program.typed,
+        context: diagnostic,
+        calling,
+        providers: selected_providers,
+    });
     elaboration.supplied = program.supplied;
     Ok(PreparedProgram {
         program: elaboration,

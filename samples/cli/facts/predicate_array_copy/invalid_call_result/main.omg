@@ -6,13 +6,13 @@ machine initialize(values: @mutable [u16; 4]) {
     values[3] = 9;
 }
 machine consume(values: [u16; 4] in ZeroTail) -> u16 {
-    65535u16 + values[3]
+    65535u16 + (values as -ZeroTail)[3]
 }
 machine produce() -> [u16; 4] in ZeroTail {
     let mutable values: [u16; 4];
     initialize(@mutable values);
     values[3] = 1;
-    values
+    values as +ZeroTail
 }
 machine main() crashes Trap {
     let answer: u16 = consume(produce());

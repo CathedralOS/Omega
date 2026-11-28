@@ -5,7 +5,7 @@
 //   * `CounterIncrementable satisfies
 //     Incrementable<Counter>` provides the candidate
 //     row.
-//   * `step<Counter, Counter::increment>` — or the
+//   * `step<Counter, counter_increment>` — or the
 //     implementation name bound to the requirement —
 //     specializes the call.
 //
@@ -20,11 +20,11 @@ data Counter {
     value: i32 in Wrapping;
 }
 
-machine Counter::increment(counter: @mutable Counter) satisfies Incrementable<Counter>::increment {
+machine counter_increment(counter: @mutable Counter) satisfies Incrementable<Counter>::increment {
     counter.value = counter.value + 1;
 }
 CounterIncrementable satisfies Incrementable<Counter> {
-    machine increment(counter: @mutable Counter) { Counter::increment(counter) }
+    machine increment(counter: @mutable Counter) { counter_increment(counter) }
 }
 
 machine step<T, const Increment: Incrementable<T>::increment>(subject: @mutable T)
@@ -34,20 +34,20 @@ machine step<T, const Increment: Incrementable<T>::increment>(subject: @mutable 
 
 data Main { counter: Counter; hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
     main.counter.value = 0;
-    step::<Counter, Counter::increment>(@mutable main.counter);
+    step::<Counter, counter_increment>(@mutable main.counter);
     transition main.counter.value == 1 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

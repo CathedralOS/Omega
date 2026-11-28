@@ -13,7 +13,7 @@ mod validation {
     use super::{
         ScalarTerm, ScalarType, Step, validate_exact_integer_operands,
         validate_integer_comparison_operands, validate_integer_operands,
-        validate_integer_shift_operands,
+        validate_integer_shift_operands, validate_word_operands,
     };
     use crate::proposition::{IntegerType, PropositionError};
 
@@ -145,6 +145,9 @@ mod validation {
                     operand,
                 } => {
                     let expected = ScalarType::Integer(*scalar_type);
+                    if scalar_type.width().is_none() {
+                        return Err(PropositionError::WordOperationRequiresWidth);
+                    }
                     if operand.scalar_type() != expected {
                         return Err(PropositionError::IntegerBitwiseNotTypeMismatch {
                             expected,
@@ -183,7 +186,7 @@ mod validation {
                     scalar_type,
                     left,
                     right,
-                } => validate_integer_operands(*scalar_type, left, right),
+                } => validate_word_operands(*scalar_type, left, right),
                 Self::WrappingIntegerShiftLeft {
                     value_type,
                     count_type,
@@ -208,6 +211,16 @@ mod validation {
                     value,
                     count,
                 } => validate_integer_shift_operands(*value_type, *count_type, value, count),
+                Self::WideInteger { scalar_type, value } => {
+                    if scalar_type.width().is_some()
+                        || (scalar_type.sign() == crate::IntegerSign::Unsigned
+                            && value.is_negative())
+                        || scalar_type.compact_literal(value).is_some()
+                    {
+                        return Err(PropositionError::InvalidWideIntegerLiteral);
+                    }
+                    Ok(())
+                }
                 Self::Integer { scalar_type, value } => {
                     if scalar_type.admits(*value) {
                         Ok(())
@@ -252,8 +265,8 @@ mod validation {
                     scalar_type,
                     left,
                     right,
-                }
-                | Self::WrappingIntegerDivide {
+                } => validate_integer_operands(*scalar_type, left, right),
+                Self::WrappingIntegerDivide {
                     scalar_type,
                     left,
                     right,
@@ -302,7 +315,7 @@ mod validation {
                     scalar_type,
                     left,
                     right,
-                } => validate_integer_operands(*scalar_type, left, right),
+                } => validate_word_operands(*scalar_type, left, right),
             }
         }
     }
@@ -366,6 +379,7 @@ mod value_queries {
                 | Self::IntegerLessThan { .. }
                 | Self::IntegerLessOrEqual { .. } => ScalarType::Boolean,
                 Self::Integer { scalar_type, .. }
+                | Self::WideInteger { scalar_type, .. }
                 | Self::IntegerBitwiseNot { scalar_type, .. }
                 | Self::IntegerBitwiseAnd { scalar_type, .. }
                 | Self::IntegerBitwiseOr { scalar_type, .. }
@@ -785,6 +799,27 @@ mod numeric_carrier_tests {
     use numerics::{integer_carrier::FixedInteger, intrinsics::NumericType};
 
     #[test]
+    fn unbounded_integers_have_only_their_numeric_endpoints_and_no_word_operations() {
+        use crate::{IntegerSign, IntegerType, PropositionError, ScalarTerm};
+        for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
+            let integer = IntegerType::unbounded(sign);
+            assert_eq!(
+                integer.minimum_value(),
+                (sign == IntegerSign::Unsigned).then(|| integer.zero())
+            );
+            assert_eq!(integer.maximum_value(), None);
+            let zero = ScalarTerm::integer(integer, integer.zero()).unwrap();
+            for word in [
+                ScalarTerm::integer_bitwise_not(integer, zero.clone()),
+                ScalarTerm::wrapping_integer_add(integer, zero.clone(), zero.clone()),
+                ScalarTerm::exact_integer_shift_left(integer, integer, zero.clone(), zero.clone()),
+            ] {
+                assert_eq!(word, Err(PropositionError::WordOperationRequiresWidth));
+            }
+        }
+    }
+
+    #[test]
     fn numeric_signatures_convert_only_representable_scalar_widths() {
         assert!(
             ScalarType::from_numeric_type(NumericType::Integer(FixedInteger::unsigned(13)))
@@ -1140,6 +1175,12 @@ pub enum ScalarTerm {
         root: PlaceId,
         path: Vec<CanonicalStructuralPathSegment>,
     },
+    /// An integer literal whose exact value is outside the compact literal
+    /// field. The carrier still records the original computational type.
+    WideInteger {
+        scalar_type: IntegerType,
+        value: Box<bignum::BigInt>,
+    },
 }
 
 #[macro_export]
@@ -1271,9 +1312,17 @@ macro_rules! scalar_term_binary_operands {
     };
 }
 
+/// Match either exact representation of a computational integer literal.
+#[macro_export]
+macro_rules! scalar_integer_literal {
+    () => {
+        $crate::ScalarTerm::Integer { .. } | $crate::ScalarTerm::WideInteger { .. }
+    };
+}
+
 macro_rules! integer_binary_term {
     ($name:ident => $variant:ident) => {
-        integer_binary_term!(@valid $name => $variant, validate_integer_operands);
+        integer_binary_term!(@valid $name => $variant, validate_word_operands);
     };
     (@valid $name:ident => $variant:ident, $validate:ident) => {
         pub fn $name(
@@ -1526,6 +1575,9 @@ impl ScalarTerm {
         operand: ScalarTerm,
     ) -> Result<Self, PropositionError> {
         let expected = ScalarType::Integer(scalar_type);
+        if scalar_type.width().is_none() {
+            return Err(PropositionError::WordOperationRequiresWidth);
+        }
         if operand.scalar_type() != expected {
             return Err(PropositionError::IntegerBitwiseNotTypeMismatch {
                 expected,
@@ -1628,11 +1680,11 @@ impl ScalarTerm {
         })
     }
 
-    integer_binary_term!(exact_integer_multiply => ExactIntegerMultiply);
+    integer_binary_term!(@valid exact_integer_multiply => ExactIntegerMultiply, validate_integer_operands);
 
-    integer_binary_term!(exact_integer_divide => ExactIntegerDivide);
+    integer_binary_term!(@valid exact_integer_divide => ExactIntegerDivide, validate_integer_operands);
 
-    integer_binary_term!(exact_integer_remainder => ExactIntegerRemainder);
+    integer_binary_term!(@valid exact_integer_remainder => ExactIntegerRemainder, validate_integer_operands);
 
     pub fn integer_remainder_operands(&self) -> Option<(IntegerType, &Self, &Self)> {
         match self {
@@ -1662,6 +1714,22 @@ impl ScalarTerm {
     integer_binary_term!(saturating_integer_divide => SaturatingIntegerDivide);
 
     integer_binary_term!(saturating_integer_remainder => SaturatingIntegerRemainder);
+
+    /// Preserve the operand's original computational type at every magnitude.
+    pub fn integer_literal(
+        scalar_type: IntegerType,
+        value: bignum::BigInt,
+    ) -> Result<Self, PropositionError> {
+        if let Some(value) = scalar_type.compact_literal(&value) {
+            return Ok(Self::Integer { scalar_type, value });
+        }
+        let term = Self::WideInteger {
+            scalar_type,
+            value: Box::new(value),
+        };
+        term.validate_after_operands()?;
+        Ok(term)
+    }
 
     pub fn integer(
         scalar_type: IntegerType,
@@ -1777,6 +1845,17 @@ fn validate_exact_integer_operands(
     Ok(())
 }
 
+fn validate_word_operands(
+    integer_type: IntegerType,
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+) -> Result<(), PropositionError> {
+    if integer_type.width().is_none() {
+        return Err(PropositionError::WordOperationRequiresWidth);
+    }
+    validate_integer_operands(integer_type, left, right)
+}
+
 fn validate_integer_operands(
     integer_type: IntegerType,
     left: &ScalarTerm,
@@ -1801,6 +1880,9 @@ fn validate_integer_shift_operands(
 ) -> Result<(), PropositionError> {
     let expected_value = ScalarType::Integer(value_type);
     let expected_count = ScalarType::Integer(count_type);
+    if value_type.width().is_none() || count_type.width().is_none() {
+        return Err(PropositionError::WordOperationRequiresWidth);
+    }
     if value.scalar_type() != expected_value || count.scalar_type() != expected_count {
         return Err(PropositionError::IntegerShiftOperandTypeMismatch {
             expected_value,

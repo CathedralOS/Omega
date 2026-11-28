@@ -60,15 +60,7 @@ impl crate::AcceptedTerminalSource {
 /// prepared supply holds are the ones the target's entries reach.
 pub use crate::DeclaredBoundaryRequirement as ReachedBoundaryRequirement;
 
-/// The machine the accepted module holds for one requirement of one chosen
-/// provider (`AcceptedTerminalSource::supplied_requirements`). `provider`
-/// and `requirement` are source declarations, compared by identity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct JudgedProvider {
-    pub provider: symbols::SymbolHandle,
-    pub requirement: symbols::SymbolHandle,
-    pub machine: MachineId,
-}
+pub use terminal_check_tables::program::SuppliedRequirement as JudgedProvider;
 
 /// An explicit checked selection outranks a target-keyed native binding;
 /// either outranks the target package's default.
@@ -551,10 +543,6 @@ fn selection_declarations(
 /// for the exact application and target before realization uses the plan.
 fn unplanned_demands(module: &TerminalModule) -> Vec<&'static str> {
     [
-        (
-            !module.interfaces.external_providers.is_empty(),
-            "an external provider realization",
-        ),
         (
             !module.interfaces.provider_instance_requirements.is_empty(),
             "a provider instance",

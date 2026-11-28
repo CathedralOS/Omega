@@ -1,7 +1,3 @@
-// module_file_chain build file: depend-free compile-scope probe — no
-// standard-library package, so no ProcessExit authority; compile-checked
-// only (same posture as cli/basics/standalone).
-
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "module_file_chain" };

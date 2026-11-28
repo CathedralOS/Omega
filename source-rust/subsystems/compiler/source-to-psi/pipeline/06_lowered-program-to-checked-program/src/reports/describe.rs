@@ -639,9 +639,10 @@ fn primitive(scalar_type: ScalarType) -> String {
             };
             match integer.carrier() {
                 IntegerCarrier::Address => format!("{sign}size"),
-                IntegerCarrier::Fixed => match integer.width() {
-                    semantic_vocabulary::IntegerWidth::Bits(bits) => format!("{sign}{bits}"),
-                    semantic_vocabulary::IntegerWidth::Parameter(_) => {
+                IntegerCarrier::Fixed | IntegerCarrier::Unbounded => match integer.width() {
+                    None => sign.to_string(),
+                    Some(semantic_vocabulary::IntegerWidth::Bits(bits)) => format!("{sign}{bits}"),
+                    Some(semantic_vocabulary::IntegerWidth::Parameter(_)) => {
                         format!("{sign}<width parameter>")
                     }
                 },

@@ -9,7 +9,7 @@ Actual satisfies Query {
     }
 }
 
-machine issue(value: i64) -> i64 in Nonnegative requires value >= 0 { value }
+machine issue(value: i64) -> i64 in Nonnegative requires value >= 0 { value as +Nonnegative }
 machine transport(input: i64) -> i64 in Nonnegative {
     let value: i64 = Query::read(input);
     let issued: i64 in Nonnegative = issue(value);
@@ -18,7 +18,7 @@ machine transport(input: i64) -> i64 in Nonnegative {
 
 machine main() crashes Trap {
     let value: i64 in Nonnegative = transport(17);
-    transition value == 17 { true -> done(), _ -> wrong() }
+    transition (value as -Nonnegative) == 17 { true -> done(), _ -> wrong() }
     machine done() {}
     machine wrong() { crash Trap; }
 }

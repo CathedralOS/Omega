@@ -1,3 +1,4 @@
+// Expected exit: 0
 // module_file_chain: directory-module file imports as sample code — the
 // first sample spanning multiple source files under one package.
 //
@@ -9,8 +10,7 @@
 //     file-scoped — nothing is re-exported implicitly.
 //
 // The machine builds Right { value: Left { value: 7 } } across the file
-// boundary, reads through both levels, and accepts on 7. Compile-checked
-// only: no standard-library dependency, no ProcessExit provider.
+// boundary, reads through both levels, and accepts on 7.
 use chain/left.omg;
 use chain/right.omg;
 
@@ -18,12 +18,13 @@ machine chain_depth(value: |right|::Right) -> i32 {
     value.value.value
 }
 
-machine module_file_chain() {
+machine module_file_chain() crashes Trap {
     let node: |right|::Right = |right|::Right { value: |left|::Left { value: 7 } };
     transition chain_depth(node) == 7 {
-        true -> done(70),
-        _ -> done(71)
+        true -> passed(),
+        _ -> failed()
     }
 
-    machine done(code: i32) {}
+    machine passed() {}
+    machine failed() { crash Trap; }
 }

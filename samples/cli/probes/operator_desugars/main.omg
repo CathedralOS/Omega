@@ -1,3 +1,4 @@
+// Expected exit: 0
 // operator_desugars: the ordinary operator surface as sample code — the
 // first sample exercising compound assignment, bitwise, shift, and unary
 // operators in one program.
@@ -11,9 +12,8 @@
 //
 // The machine walks v through the compound chain to 2, checks all three
 // bitwise results (8, 14, 6), the negation (-10), and the shift (512),
-// and accepts only when every read agrees. Compile-checked only: no
-// standard-library dependency, no ProcessExit provider.
-machine operator_desugars() {
+// and accepts only when every read agrees.
+machine operator_desugars() crashes Trap {
     let mutable v: i32 = 10;
     v += 5;  // 15
     v -= 3;  // 12
@@ -22,7 +22,7 @@ machine operator_desugars() {
     v %= 4;  // 2
     transition v == 2 {
         true -> check_bitwise(),
-        _ -> done(71)
+        _ -> failed()
     }
 
     machine check_bitwise() {
@@ -30,7 +30,7 @@ machine operator_desugars() {
         let b: i32 = 10;
         transition a & b == 8 && a | b == 14 && a ^ b == 6 {
             true -> check_unary(),
-            _ -> done(72)
+            _ -> failed()
         }
     }
 
@@ -38,10 +38,11 @@ machine operator_desugars() {
         let n: i32 = -10;
         let s: u64 = 2u64 << 8;
         transition n == -10 && s == 512 {
-            true -> done(70),
-            _ -> done(73)
+            true -> passed(),
+            _ -> failed()
         }
     }
 
-    machine done(code: i32) {}
+    machine passed() {}
+    machine failed() { crash Trap; }
 }

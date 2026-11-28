@@ -1,6 +1,5 @@
-// Product package: a bump allocator strategy over one qualified `Extent`
-// (wiki/spec/resources/allocation.md, TASKS.md BUMP-ALLOCATOR-CANARY).
-
+// The public allocation package also exposes the vector strategy.
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "allocation" };
+    _ = Build::dependency(builder, Source::Path { location: "../allocation_bump" });
 }

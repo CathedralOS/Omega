@@ -11,14 +11,14 @@ requires self.start >= 0 && self.start <= self.end,
     origin: u32;
 }
 public data Other {}
-machine Other::identity(value: u32) -> u32 ensures result == value { value }
+machine identity(value: u32) -> u32 ensures result == value { value }
 machine retain_view<'storage>(view: @'storage mutable u32) -> @'storage mutable u32 { view }
 machine restore(view: @mutable u32, replacement: u32)
 ensures $view == replacement,
 { $view = 0xFFFFFFFFu32; $view = replacement; }
 public machine inspect(pair: @mutable Pair)
 {
-    let replacement: u32 = Other::identity(0u32);
+    let replacement: u32 = identity(0u32);
     pair.marker = 11;
     let formed: @mutable u32 = @mutable pair.start as @mutable u32;
     let view: @mutable u32 = retain_view(formed);

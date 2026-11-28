@@ -87,31 +87,48 @@ fn prepare_subjects(
             return Err(BoundedTheoremError::UnboundSubject);
         };
         selected.push(declaration);
-        // Each endpoint the scalar carrier-bound judgment accepts is bound: both
-        // of a fixed integer's, and an address's lower endpoint zero. An
-        // address's upper endpoint is the selected target's, never assumed.
-        if let ScalarType::Integer(integer) = scalar_type
-            && integer.minimum_value().is_some()
-            && integer.maximum_value().is_some()
-        {
-            let endpoints: &[bool] = match integer.carrier() {
-                semantic_vocabulary::IntegerCarrier::Fixed => &[true, false],
-                semantic_vocabulary::IntegerCarrier::Address => &[true],
-            };
-            for &lower in endpoints {
-                let (_, evidence) = denotation.carrier_bound(&subject, lower, integer)?;
-                let Term::Constant { declaration, .. } = denotation.arena.get(evidence) else {
-                    return Err(BoundedTheoremError::UnboundSubject);
-                };
-                selected.push(declaration);
-                carrier_bounds.push(declaration);
-            }
+        if let ScalarType::Integer(integer) = scalar_type {
+            bind_carrier_bounds(
+                denotation,
+                &subject,
+                *integer,
+                &mut selected,
+                &mut carrier_bounds,
+            )?;
         }
     }
     Ok((selected, carrier_bounds))
 }
 
-/// Each sum input, then the carrier bounds of each of its fixed-width integer
+/// Bind only endpoints implied by the operand's original type. A plain
+/// unsigned integer and an address both supply a zero lower bound.
+fn bind_carrier_bounds(
+    denotation: &mut Denotation,
+    subject: &ScalarTerm,
+    integer: semantic_vocabulary::IntegerType,
+    selected: &mut Vec<u32>,
+    carrier_bounds: &mut Vec<u32>,
+) -> Result<(), BoundedTheoremError> {
+    for lower in [true, false] {
+        let endpoint = if lower {
+            integer.minimum_value()
+        } else {
+            integer.maximum_value()
+        };
+        if endpoint.is_none() || (!lower && integer.is_address()) {
+            continue;
+        }
+        let (_, evidence) = denotation.carrier_bound(subject, lower, &integer)?;
+        let Term::Constant { declaration, .. } = denotation.arena.get(evidence) else {
+            return Err(BoundedTheoremError::UnboundSubject);
+        };
+        selected.push(declaration);
+        carrier_bounds.push(declaration);
+    }
+    Ok(())
+}
+
+/// Each sum input, then the carrier bounds of each of its numeric integer
 /// payloads, in declared case and field order. A payload read denotes the
 /// carrier's zero outside its case, so each bound holds of every value.
 fn prepare_data_subjects(
@@ -119,9 +136,7 @@ fn prepare_data_subjects(
     data_subjects: &[DataSubject],
     data_inputs: &[u32],
 ) -> Result<(Vec<u32>, Vec<u32>), BoundedTheoremError> {
-    use semantic_vocabulary::{
-        CanonicalStructuralPathSegment, IntegerCarrier, ScalarReadProjection,
-    };
+    use semantic_vocabulary::{CanonicalStructuralPathSegment, ScalarReadProjection};
     let mut selected = Vec::with_capacity(data_inputs.len());
     let mut carrier_bounds = Vec::new();
     for (subject, &input) in data_subjects.iter().zip(data_inputs) {
@@ -131,7 +146,7 @@ fn prepare_data_subjects(
                 let super::DataFieldShape::Scalar(ScalarType::Integer(integer)) = shape else {
                     continue;
                 };
-                if integer.carrier() != IntegerCarrier::Fixed {
+                if integer.is_address() {
                     continue;
                 }
                 let read = ScalarTerm::StructuralRead {
@@ -142,14 +157,13 @@ fn prepare_data_subjects(
                     ],
                     scalar_type: ScalarType::Integer(integer),
                 };
-                for lower in [true, false] {
-                    let (_, evidence) = denotation.carrier_bound(&read, lower, &integer)?;
-                    let Term::Constant { declaration, .. } = denotation.arena.get(evidence) else {
-                        return Err(BoundedTheoremError::UnboundSubject);
-                    };
-                    selected.push(declaration);
-                    carrier_bounds.push(declaration);
-                }
+                bind_carrier_bounds(
+                    denotation,
+                    &read,
+                    integer,
+                    &mut selected,
+                    &mut carrier_bounds,
+                )?;
             }
         }
     }

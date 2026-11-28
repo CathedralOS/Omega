@@ -2,7 +2,7 @@
 // directory file; a free machine satisfies it with
 // `satisfies Drawable<Sprite, Canvas>::draw`.
 //
-//   * `Sprite::draw` attached machine satisfies the imported
+//   * The `draw` machine satisfies the imported
 //     trait requirement.
 //   * `hits` records the reached arm.
 //
@@ -19,7 +19,7 @@ data Sprite {
     id: i32;
 }
 
-machine Sprite::draw(sprite: @Sprite, canvas: @mutable Canvas) satisfies |drawable|::Drawable<Sprite, Canvas>::draw {
+machine draw(sprite: @Sprite, canvas: @mutable Canvas) satisfies |drawable|::Drawable<Sprite, Canvas>::draw {
     canvas.width = 80;
 }
 
@@ -27,21 +27,21 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
     let mutable canvas: Canvas;
     let sprite: Sprite;
-    Sprite::draw(@sprite, @mutable canvas);
+    draw(@sprite, @mutable canvas);
     transition canvas.width == 80 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

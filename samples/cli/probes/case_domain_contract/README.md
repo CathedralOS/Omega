@@ -16,11 +16,8 @@ Compile-scope probe. No standard-library dependency.
   proves them. Saved-result case guarantees don't reach carrier-entry
   callers.
 
-Compile-checked only (no ProcessExit provider):
+The program exits 0 when the three calls return 3, 4 and 8.
 
 ```sh
-mbx run -p omega -- --check samples/cli/probes/case_domain_contract/main.omg
-mbx run -p omega -- packages update --project samples/cli/probes/case_domain_contract
+mbx xtask sample-gate --filter samples/cli/probes/case_domain_contract
 ```
-
-Green on Linux x86-64 with the free-machine caller.

@@ -280,7 +280,8 @@ pub enum SignatureEntryKind {
     /// strict conditions; each condition is about that exact tuple.
     Record {
         declaration: SymbolHandle,
-        fields: Vec<u32>,
+        /// Each field's domain under the binders of its preceding fields.
+        fields: Vec<TermHandle>,
         /// Boxed strict conditions stored beside the field tuple.
         strict_conditions: usize,
         type_identity: String,

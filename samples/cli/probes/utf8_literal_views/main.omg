@@ -1,30 +1,22 @@
-// The compiler-recognized `valid_utf8` predicate: string literals grant
-// `@[u8] in Utf8` directly (contrast: user-defined requires over slices
-// have no grant path — filed gap), and `==` between a Utf8 view and a
-// literal is CONTENT equality, not descriptor-word compare.
-//
-//   * `domain [u8]::Utf8(bytes) requires valid_utf8(bytes)` — built-in
-//     predicate, so `classify("quit")` admits without an `as` cast.
-//   * `transition text == "quit"` — same TextEquals leaf String uses.
-//   * `hits` counts arms; 2 proves the literal matched on content.
-//
-// Compile-checked only: no standard-library dependency, no ProcessExit
-// provider.
+// Expected exit: 0
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+// Pass the literal "quit" to a machine that requires a UTF-8 view.
+// The entry checks that comparing the bytes selects the matching return value.
 
 domain [u8]::Utf8
 requires
-    valid_utf8(self);
+    |bytes|::valid_utf8(@self[..]);
 
-machine Main::classify(text: @[u8] in Utf8) -> u64 in Wrapping {
-    transition text == "quit" {
-        true -> Main::matched(text),
-        _ -> Main::other(text)
+machine classify(text: @[u8] in Utf8) -> u64 in Wrapping {
+    transition (text as -Utf8) == "quit" {
+        true -> matched(text),
+        _ -> other(text)
     }
     machine matched(text: @[u8] in Utf8) -> u64 in Wrapping {
-        70
+        70u64 as +Wrapping
     }
     machine other(text: @[u8] in Utf8) -> u64 in Wrapping {
-        71
+        71u64 as +Wrapping
     }
 }
 
@@ -32,18 +24,22 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
-    transition Main::classify("quit") == 70 {
-        true -> Main::pass(main),
-        _ -> Main::fail(main)
+machine exercise(main: @mutable Main) {
+    main.hits = (0i32) as +Wrapping;
+    let classification: u64 in Wrapping = classify("quit" as +Utf8);
+    transition (classification as -Wrapping) == 70 {
+        true -> pass(main),
+        _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() {
+machine entry_start() crashes Trap {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
+    transition (entry_storage.hits as -Wrapping) == 1 { true -> passed(), _ -> failed() }
+    machine passed() {}
+    machine failed() { crash Trap; }
 }

@@ -1,1 +1,2 @@
-cannot prove
+cannot prove requires contract for call qualify
+values[3] == 0

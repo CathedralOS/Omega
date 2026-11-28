@@ -1949,7 +1949,7 @@ fn copy_declarations_with_region_binders(
     }
     let state_symbol = copied_symbol(&renamed, parts[0].1.symbol)?;
     let symbols = renamed.rebinding();
-    let mut substitutions = Vec::new();
+    let mut substitutions = Vec::with_capacity(operands.len());
     let mut lifetimes = parts[0].0.lifetime_parameters.clone();
     for operand in operands {
         let reference = match &operand.value {
@@ -1965,29 +1965,27 @@ fn copy_declarations_with_region_binders(
                 None => *actual,
             },
             StaticMachineBindingValue::Const(actual) => *actual,
-            // A record in the copied signature can carry this machine as a
-            // static argument. Preserve the same selection that its calls use.
-            StaticMachineBindingValue::Machine(selected) => {
-                // Calls select the default entry state; the same source name
-                // in a record selects its owning machine. Only that exact
-                // entry may stand for the machine in a type.
-                if selected.application.is_none()
-                    && let Some(machine) = program.machine_holding_state(selected.symbol)
-                    && program
-                        .machine_states(machine)
-                        .first()
-                        .is_some_and(|state| state.symbol == selected.symbol)
-                {
-                    let entry = TypeReferenceNode::Named {
-                        symbol: machine.symbol,
-                        name: machine.name.clone(),
-                    };
-                    program.type_reference_table.insert(entry)
-                } else {
-                    program
-                        .static_operand_type_reference(selected)
-                        .map_err(unserved)?
-                }
+            StaticMachineBindingValue::Machine(selection)
+                if selection.application.is_some() || selection.evidence_projection.is_some() =>
+            {
+                program
+                    .static_operand_type_reference(selection)
+                    .map_err(Stop::Defect)?
+            }
+            StaticMachineBindingValue::Machine(selection) => {
+                // Calls enter a state, but the same machine in a data type
+                // names its declaration. Keep the caller's selected machine at
+                // both positions without changing the call's binder provenance.
+                let declaration = program
+                    .unique_machine_by_entry_state_symbol(selection.symbol)
+                    .map_or(selection.symbol, |(machine, _)| machine.symbol);
+                let name = Identifier::generated(program.symbols.name(declaration));
+                program
+                    .type_reference_table
+                    .insert(TypeReferenceNode::Named {
+                        symbol: declaration,
+                        name,
+                    })
             }
             _ => continue,
         };

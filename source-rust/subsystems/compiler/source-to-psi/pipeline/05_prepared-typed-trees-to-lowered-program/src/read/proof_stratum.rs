@@ -234,10 +234,11 @@ impl Program<'_> {
         // structural-type graph").
         let mathematical = |field: &DataField, visiting: &mut Vec<SymbolHandle>| {
             field.relevance != language_core::BindingRelevance::Erased
-                && self
-                    .names_data(field.type_reference)
-                    .and_then(|symbol| typed.unique_data_definition_by_symbol(symbol))
-                    .is_some_and(|field| self.mathematical_within(field, visiting))
+                && (super::mathematics::universe(typed, field.type_reference).is_some()
+                    || self
+                        .names_data(field.type_reference)
+                        .and_then(|symbol| typed.unique_data_definition_by_symbol(symbol))
+                        .is_some_and(|field| self.mathematical_within(field, visiting)))
         };
         let found = typed.data_members(data).iter().any(|member| match member {
             DataMember::Field(field) => mathematical(field, visiting),

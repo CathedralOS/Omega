@@ -977,15 +977,7 @@ fn check_successor_prerequisites(
 }
 
 pub fn values(machine: &TerminalMachine) -> impl Iterator<Item = &ValueDeclaration> {
-    machine
-        .parameters
-        .iter()
-        .chain(machine.block_parameters())
-        .chain(
-            machine
-                .operations()
-                .filter_map(|operation| operation.result.scalar_ref()),
-        )
+    machine.scalar_values()
 }
 
 pub fn validate(module: &TerminalModule) -> Result<(), ScalarQualificationError> {

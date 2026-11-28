@@ -10,7 +10,7 @@ preserve their exact decimal spelling so every format read rounds once through
 mod evaluated_constant;
 pub use evaluated_constant::EvaluatedConstant;
 
-use numerics::integer_carrier::FixedInteger;
+use numerics::integer_carrier::{FixedInteger, IntegerSign};
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -23,6 +23,7 @@ use std::sync::Arc;
 pub enum LandedIntegerType {
     Fixed(FixedInteger),
     Addr,
+    Unbounded(IntegerSign),
 }
 
 impl LandedIntegerType {
@@ -30,37 +31,50 @@ impl LandedIntegerType {
     pub const U64: Self = Self::Fixed(FixedInteger::U64);
 
     pub fn from_name(name: &str) -> Option<Self> {
-        if name == "address" {
-            return Some(Self::Addr);
+        match name {
+            "address" => Some(Self::Addr),
+            "i" => Some(Self::Unbounded(IntegerSign::Signed)),
+            "u" => Some(Self::Unbounded(IntegerSign::Unsigned)),
+            _ => FixedInteger::from_decimal_spelling(name).map(Self::Fixed),
         }
-        FixedInteger::from_decimal_spelling(name).map(Self::Fixed)
     }
 
     /* The integer whose range and word operations the landed value has. */
-    pub fn value_carrier(self) -> FixedInteger {
+    pub fn fixed_value_carrier(self) -> Option<FixedInteger> {
         match self {
-            Self::Fixed(carrier) => carrier,
-            Self::Addr => FixedInteger::U64,
+            Self::Fixed(carrier) => Some(carrier),
+            Self::Addr => Some(FixedInteger::U64),
+            Self::Unbounded(_) => None,
         }
     }
 
     /* `None` when an endpoint exceeds a host integer; see `FixedInteger::bounds_i128`. */
     pub fn bounds(self) -> Option<(i128, i128)> {
-        self.value_carrier().bounds_i128()
+        self.fixed_value_carrier()?.bounds_i128()
     }
 
     /* Membership of a host integer in the landed range, exact at every width. */
     pub fn admits_i128(self, value: i128) -> bool {
-        self.value_carrier()
-            .admits(&bignum::BigInt::from_i128(value))
+        self.admits(&bignum::BigInt::from_i128(value))
     }
 
-    pub fn bit_width(self) -> u64 {
-        self.value_carrier().width()
+    /// Whether the exact value belongs to this literal's original carrier.
+    pub fn admits(self, value: &bignum::BigInt) -> bool {
+        match self {
+            Self::Fixed(carrier) => carrier.admits(value),
+            Self::Addr => FixedInteger::U64.admits(value),
+            Self::Unbounded(IntegerSign::Unsigned) => !value.is_negative(),
+            Self::Unbounded(IntegerSign::Signed) => true,
+        }
+    }
+
+    pub fn bit_width(self) -> Option<u64> {
+        self.fixed_value_carrier().map(FixedInteger::width)
     }
 
     pub fn is_signed(self) -> bool {
         matches!(self, Self::Fixed(carrier) if carrier.is_signed())
+            || self == Self::Unbounded(IntegerSign::Signed)
     }
 
     pub fn name(self) -> String {
@@ -73,6 +87,8 @@ impl std::fmt::Display for LandedIntegerType {
         match self {
             Self::Fixed(carrier) => carrier.fmt(formatter),
             Self::Addr => formatter.write_str("address"),
+            Self::Unbounded(IntegerSign::Signed) => formatter.write_str("i"),
+            Self::Unbounded(IntegerSign::Unsigned) => formatter.write_str("u"),
         }
     }
 }
@@ -950,7 +966,7 @@ mod tests {
         assert_eq!(landed.negated().value_i64(), Some(-5));
         assert_eq!(anonymous.landing(), None);
         assert!(!LandedIntegerType::U64.is_signed());
-        assert_eq!(LandedIntegerType::U64.bit_width(), 64);
+        assert_eq!(LandedIntegerType::U64.bit_width(), Some(64));
         assert!(LandedIntegerType::Fixed(FixedInteger::signed(8)).is_signed());
     }
 
@@ -990,7 +1006,7 @@ mod tests {
             .chain([LandedIntegerType::Addr]);
         for carrier in carriers {
             assert_eq!(LandedIntegerType::from_name(&carrier.name()), Some(carrier));
-            let modulus = 1i128 << carrier.bit_width();
+            let modulus = 1i128 << carrier.bit_width().unwrap();
             let expected = if carrier.is_signed() {
                 (-(modulus >> 1), (modulus >> 1) - 1)
             } else {
@@ -1000,9 +1016,7 @@ mod tests {
         }
         assert_eq!(LandedIntegerType::Addr.name(), "address");
         assert!(!LandedIntegerType::Addr.is_signed());
-        for spelling in [
-            "bool", "f32", "f64", "addr", "usize", "U8", "u0", "i08", "u", "",
-        ] {
+        for spelling in ["bool", "f32", "f64", "addr", "usize", "U8", "u0", "i08", ""] {
             assert_eq!(LandedIntegerType::from_name(spelling), None);
         }
     }

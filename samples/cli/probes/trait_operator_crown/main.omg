@@ -8,7 +8,7 @@
 //   * `choose<Element, Order satisfies Ranked<Element>>` —
 //     `left < right` resolves via the binder.
 //   * `crowned_less` resolves via the concrete `machine <`
-//     `Card::less_by_rank`.
+//     `less_by_rank`.
 //   * `hits` records the reached arm.
 //
 // Compile-checked only: no standard-library dependency, no ProcessExit
@@ -33,7 +33,7 @@ machine choose<Element, Order satisfies Ranked<Element>>(
     left < right
 }
 
-machine < Card::less_by_rank(left: Card, right: Card) -> bool {
+machine < less_by_rank(left: Card, right: Card) -> bool {
     left.rank < right.rank
 }
 
@@ -43,8 +43,8 @@ machine crowned_less(left: Card, right: Card) -> bool {
 
 data Main { hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
+machine exercise(main: @mutable Main) {
+    main.hits = (0i32) as +Wrapping;
     let low: Card = Card { rank: 3 };
     let high: Card = Card { rank: 9 };
     transition choose::<Card, Ascending>(low, high)
@@ -54,12 +54,12 @@ machine Main::main(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

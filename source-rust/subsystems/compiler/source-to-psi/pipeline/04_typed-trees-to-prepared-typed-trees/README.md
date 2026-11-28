@@ -55,7 +55,10 @@ way, except that a requirement has no body to copy: the application selects
 the requirement's signature and contract at the arguments
 (`TypedTrees::instantiate_requirement_application`), one closed requirement
 per application, which the call then names and structural elaboration reads
-as any requirement (`read/calls.rs`, `boundary`). A machine argument, an applied type such as
+as any requirement (`read/calls.rs`, `boundary`). A selected machine can
+also be an argument inside a data type. When specializing `pack<S, At>`,
+the input type `Sequence<S, At>` uses the same machine declaration that
+the corresponding call enters. An applied type such as
 `Pair<u8>` or an applied implementation, a requirement with parameters of its
 own, and a generic machine that owns data or declares lifetimes are not served: the
 call stays as typing wrote it and the machine holding it carries a deferred

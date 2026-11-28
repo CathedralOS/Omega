@@ -1,13 +1,9 @@
 # Qualified foreign input
 
-On macOS ARM64, `omega run main.omg` calls libc `abs` through a boundary trait
-with a predicate-qualified scalar argument. Expected exit: **0**. The calls
-cover a literal, local, field, forwarded parameter and later state; the domain
-excludes the unrepresentable `abs(INT_MIN)` case.
-An additional literal-subject requirement checks that scalar propositions do not
-need a structural argument slot.
+The program calls libc `abs` with five even arguments. Its public domain requires each argument to exceed the minimum signed 32-bit integer and have a zero low bit. The five calls pass a literal, a local, a field, a forwarded parameter and a value carried to a later state. The program exits 0 only when it observes 128, 126, 124, 122 and 120.
 
-The interpreter does not supply a trusted handler for this libc import, so its
-decline is not an execution oracle. The checked-provider counterpart belongs
-to the provider corpus and runs in both engines. This sample does not claim
-Windows or Linux runtime coverage.
+The boundary also requires the constant 6 to satisfy the same domain. The Build binds libc on Linux x86-64 and macOS ARM64.
+
+```sh
+mbx xtask sample-gate --filter samples/cli/probes/qualified_foreign_input
+```

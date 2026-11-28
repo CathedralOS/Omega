@@ -58,6 +58,4 @@ candidate establishes mathematical completeness by itself, and removing either
 does not establish that the current compiler already
 has a complete replacement.
 
-This is not an execution-board feature request. Revisit only when a worked proof
-demonstrates the ergonomic gap; migration of the current implementation is tracked
-separately in `PROOF-CONTRACT-MIGRATION` in [TASKS.md](../../TASKS.md).
+Revisit this proposal when a worked proof demonstrates the ergonomic gap.

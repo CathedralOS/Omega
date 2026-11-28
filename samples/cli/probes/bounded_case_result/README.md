@@ -1,7 +1,3 @@
-# bounded_case_result
+# First byte as a case value
 
-A two-byte fixed-array local lends a `@[u8; 2] in Utf8` view through states
-to a `Leading` case-result machine. Its fixed length is 2; the first byte
-is returned as `Leading::Byte { value }`. Qualification changes no geometry.
-
-Compile-checked only; this probe binds no native program entry.
+The sample lends the two-byte UTF-8 array `OK` to a machine that returns either an empty case or a byte payload. The entry checks that the returned case carries 79, the byte for `O`. A missing or different byte traps.

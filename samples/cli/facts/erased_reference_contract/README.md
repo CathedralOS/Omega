@@ -9,7 +9,7 @@ place carries both references; only how they reach that operation changes.
 Both Boolean paths run and must return their distinct ordinary results, 41
 and 42. A wrong result traps; the authored exit oracle is 0.
 
-Owning task: **PROOF-KERNEL-CORE**. The governing rules are
+The governing rules are
 [explicit erased bindings](../../../../wiki/spec/proofs/contracts.md#explicit-erased-bindings)
 and the [mathematical foundation](../../../../wiki/spec/proofs/foundation.md).
 Erasure changes runtime relevance, not type identity, lifetime, authority or
@@ -87,4 +87,3 @@ permits copying.
 Array referents, sums, records with erased or address fields, a record with
 several scalar fields passed through a nested-machine transition, and a `mutable`
 formal or a temporary used as an erased record actual are refused.
-This row does not close the broader PROOF-KERNEL-CORE acceptance.
