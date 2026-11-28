@@ -1,21 +1,11 @@
-// A plain `[u8; 4]` and a `[u8; 4] in Utf8` of the same
-// extent coexist in one owner — each keeps its own
-// structural plan, so lending and reading one never
-// reaches the other's representation.
-//
-//   * `domain [u8; 4]::Utf8 requires valid_utf8` —
-//     fixed-extent qualified byte owner.
-//   * `bytes == "gate"` — whole-array equality against
-//     a byte literal.
-//   * `head(@[u8; 4])` lends the plain array as a
-//     bounded view.
-//
-// Compile-checked only: no standard-library dependency, no
-// ProcessExit provider.
+// Expected exit: 0
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+// Keep a plain byte array and a UTF-8 array of the same size in one machine.
+// Read the plain array by reference and compare the text's bytes to "gate".
 
 domain [u8; 4]::Utf8
 requires
-    valid_utf8(self);
+    |bytes|::valid_utf8(@self[..]);
 
 machine head(bytes: @[u8; 4]) -> u8 {
     transition { _ -> (bytes[0]) }
@@ -27,23 +17,27 @@ machine spells_gate(bytes: @[u8]) -> bool {
 
 data Main { hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
+machine exercise(main: @mutable Main) {
+    main.hits = (0i32) as +Wrapping;
     let mutable plain: [u8; 4] = "GATE";
-    let text: [u8; 4] in Utf8 = "gate";
+    let text: [u8; 4] in Utf8 = "gate" as +Utf8;
     let last: u8 = plain[3];
     let top: u8 = head(@plain);
-    let gate: bool = spells_gate(@text[..]);
+    let unqualified: [u8; 4] = text as -Utf8;
+    let gate: bool = spells_gate(@unqualified[..]);
     transition last == 69 && top == 71 && gate {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() {
+machine entry_start() crashes Trap {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
+    transition (entry_storage.hits as -Wrapping) == 1 { true -> passed(), _ -> failed() }
+    machine passed() {}
+    machine failed() { crash Trap; }
 }
