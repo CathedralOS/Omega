@@ -1,1 +1,2 @@
+// Expected exit: 0
 machine entry() {}
