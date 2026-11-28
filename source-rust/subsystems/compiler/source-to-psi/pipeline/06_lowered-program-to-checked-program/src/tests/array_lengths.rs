@@ -63,16 +63,26 @@ machine build_entry() { let holder: Holder; let seen: u64 = held(@holder); }",
 }
 
 #[test]
-fn the_length_of_an_array_that_must_be_evaluated_first_is_refused() {
-    // A call result is no place: the call would have to run for its length
-    // to be read, and nothing is lowered for a length.
+fn a_fixed_array_returned_by_a_call_supplies_its_declared_length() {
     assert_eq!(
         verdict(
-            "machine make() -> [u8; 4] { [0, 0, 0, 0] }
-machine build_entry() -> u64 { make().length }"
+            "machine make() -> [u8; 3] { [0, 0, 0] }\nmachine build_entry() -> u64 ensures result == 3 { make().length }"
         ),
-        "expression length of a fixed array that is not a field path while reading the body of \
-         `build_entry`"
+        "accepted"
+    );
+}
+
+#[test]
+fn observing_a_fixed_extent_keeps_a_runtime_subscript_obligation() {
+    let body = "machine measure(rows: @[[u8; 2]; 3], i: u64) -> u64 requires i < 3u64 { rows[i].length }
+        machine entry() { let rows: [[u8; 2]; 3] = [[1u8, 2u8], [3u8, 4u8], [5u8, 6u8]]; let n: u64 = measure(@rows, 1u64); }";
+    let checked = judge(Ok(concrete_array_form(body))).unwrap();
+    assert!(matches!(checked, RouteVerdict::Accepted(_)), "{checked:?}");
+    let unbounded = body.replace("requires i < 3u64", "");
+    let refused = judge(Ok(concrete_array_form(&unbounded))).unwrap();
+    assert!(
+        matches!(refused, RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. }))),
+        "{refused:?}"
     );
 }
 

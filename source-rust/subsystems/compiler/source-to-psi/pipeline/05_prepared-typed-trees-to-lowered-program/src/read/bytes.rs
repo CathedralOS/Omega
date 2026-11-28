@@ -557,8 +557,7 @@ impl Program<'_> {
                 .expect("u64 is valid");
         // A fixed array's length is its declared extent. A generic check
         // reads the exact constant input; a closed array supplies its literal.
-        // Keep the existing pure field-path restriction: erasing an effectful
-        // base or an unestablished case projection would lose its obligations.
+        // A computed receiver must still run before that extent is used.
         if measure == CollectionMeasure::Length
             && let Some(length) = self.data_type(machine, record)?.shape.fixed_array_extent()
         {
@@ -568,12 +567,7 @@ impl Program<'_> {
             {
                 place = base;
             }
-            if !matches!(place.kind, ExpressionKind::Slot(_)) {
-                return Err(refuse_at(
-                    machine,
-                    Unserved::Expression("length of a fixed array that is not a field path"),
-                ));
-            }
+            let pure_path = matches!(place.kind, ExpressionKind::Slot(_));
             let result = ValueType::plain(semantic_vocabulary::ScalarType::Integer(integer));
             let kind = match length {
                 terminal_psi::ArrayExtent::Literal(length) => ExpressionKind::Integer(
@@ -643,9 +637,24 @@ impl Program<'_> {
                     }
                 }
             };
-            return Ok(Expression {
+            let extent = Expression {
                 call_context: None,
                 kind,
+                result: Some(result),
+                source,
+            };
+            if pure_path {
+                return Ok(extent);
+            }
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Block {
+                    statements: vec![crate::body::Statement::Evaluate {
+                        expression: base,
+                        discards_result: true,
+                    }],
+                    value: Some(Box::new(extent)),
+                },
                 result: Some(result),
                 source,
             });
