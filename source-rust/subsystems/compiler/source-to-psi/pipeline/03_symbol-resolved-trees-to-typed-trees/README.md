@@ -13,7 +13,9 @@ The remaining source is grouped by the work it owns:
 - [`declarations/`](src/declarations/) lowers declaration families, their contracts,
   signatures, constructors and constant initializers.
 - [`expressions/`](src/expressions/) lowers expression meanings and selects calls,
-  operators, products and operand owners.
+  operators, products and operand owners. When structural equality compares
+  a field through an authored operation, a synthesized equality law can call
+  the matching theorem from that operation's selected implementation.
 - [`patterns/`](src/patterns/) resolves data patterns, case equality and exhaustiveness.
 - [`statements/`](src/statements/) lowers statements and their retained assignments.
 - [`types/`](src/types/) lowers type references and handles qualification, borrow

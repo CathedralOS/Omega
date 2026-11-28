@@ -826,7 +826,7 @@ impl<'t> Program<'t> {
                     )
                     && ((self.is_plain_readable_bytes(id, left.result)?
                         && self.is_plain_readable_bytes(id, right.result)?)
-                        || self.intrinsic_enum_equality(id, &left, &right, source)?)
+                        || self.intrinsic_enum_equality(id, left.result, right.result, source)?)
                 {
                     let boolean = Some(ValueType::plain(ScalarType::Boolean));
                     let equal = Expression {
@@ -1080,20 +1080,20 @@ impl<'t> Program<'t> {
     /// The implicit route reads only two identical, unqualified enum types.
     /// Payloads require the selected Equatable call; domains.md, "Operands"
     /// requires a declared operator or explicit cast for qualified values.
-    fn intrinsic_enum_equality(
+    pub(super) fn intrinsic_enum_equality(
         &self,
         id: MachineId,
-        left: &Expression,
-        right: &Expression,
+        left: Option<ValueType>,
+        right: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<bool> {
-        let Some(left_record) = self.opened(id, left.result, Access::Read)? else {
+        let Some(left_record) = self.opened(id, left, Access::Read)? else {
             return Ok(false);
         };
-        let Some(right_record) = self.opened(id, right.result, Access::Read)? else {
+        let Some(right_record) = self.opened(id, right, Access::Read)? else {
             return Ok(false);
         };
-        if [left.result, right.result]
+        if [left, right]
             .into_iter()
             .flatten()
             .any(|value| !value.qualification().is_none())
@@ -1104,7 +1104,7 @@ impl<'t> Program<'t> {
                 "builtin equality requires unqualified operands",
             ));
         }
-        if left.result != right.result {
+        if left != right {
             return Err(reject(id, source, "equality operand types differ"));
         }
         self.require_intrinsic_tag_equality(id, left_record)?;

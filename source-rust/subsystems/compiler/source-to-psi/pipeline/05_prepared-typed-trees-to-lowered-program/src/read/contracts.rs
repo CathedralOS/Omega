@@ -651,6 +651,7 @@ impl Program<'_> {
                 return match self.clause_term(id, scope, expression, ClauseUse::Proposition)? {
                     ClauseTerm::Proposition(proposition) => Ok(proposition),
                     ClauseTerm::Scalar(..)
+                    | ClauseTerm::Place(..)
                     | ClauseTerm::Integer(_)
                     | ClauseTerm::Operand(_)
                     | ClauseTerm::TypeParameter(_) => {
@@ -951,9 +952,58 @@ impl Program<'_> {
                 right,
             )
         } else {
-            let left = self
-                .clause_term(id, scope, binary.left, ClauseUse::Scalar(None))?
-                .scalar(id)?;
+            let left = self.clause_term(id, scope, binary.left, ClauseUse::Scalar(None))?;
+            if let ClauseTerm::Place(subject, left_type) = left {
+                let right = self.clause_term(id, scope, binary.right, ClauseUse::Scalar(None))?;
+                let ClauseTerm::Place(other, right_type) = right else {
+                    return unserved("sum comparison needs two operands of the same type");
+                };
+                if !matches!(comparison, BinaryOperator::Equal | BinaryOperator::NotEqual)
+                    || !self.intrinsic_enum_equality(
+                        id,
+                        Some(left_type),
+                        Some(right_type),
+                        SourceOrigin::of(typed.expression_table.source_span(expression)),
+                    )?
+                {
+                    return unserved("sum comparison needs intrinsic tag equality");
+                }
+                *operands = [
+                    self.operator_operand_reference(left_type),
+                    self.operator_operand_reference(right_type),
+                ];
+                let ValueType::Record(record, ..) = left_type else {
+                    return unserved("sum comparison lost its declared case roster");
+                };
+                let mut alternatives = Vec::new();
+                for case in self.data_type(id, record)?.cases() {
+                    let both = [subject.clone(), other.clone()].map(|subject| {
+                        Proposition::StructuralCaseMembership {
+                            subject,
+                            case: case.id,
+                        }
+                    });
+                    alternatives.push(canonical::conjunction(both.into(), id)?);
+                }
+                let same = if alternatives.len() == 1 {
+                    alternatives.pop().unwrap()
+                } else {
+                    Proposition::Disjunction(canonical::clauses(
+                        alternatives,
+                        Repeated::Refuse,
+                        id,
+                    )?)
+                };
+                return Ok(if comparison == BinaryOperator::Equal {
+                    same
+                } else {
+                    Proposition::Implication {
+                        premise: Box::new(same),
+                        conclusion: Box::new(Proposition::Falsehood),
+                    }
+                });
+            }
+            let left = left.scalar(id)?;
             let expected = if self.wholly_anonymous(binary.right) {
                 left.1.scalar()
             } else {

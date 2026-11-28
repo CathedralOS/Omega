@@ -41,7 +41,12 @@ Start at [`judge_compilation`](src/verdict.rs) to follow the checks in order. [P
 
 An abstract algebra can cite a law of its supplied record to prove identity of
 two operation results. The checker instantiates the law's signature and records
-the kernel-checked proof of the requested identity. For a concrete record determined by its fields, the
+the kernel-checked proof of the requested identity. When a caller passes a
+field by value, storage analysis traces its copy to the original input and
+field path. The field's cited theorem can then supply that field's identity
+to the enclosing record proof.
+
+For a concrete record determined by its fields, the
 [automatic discharge rule](../../../../../../wiki/spec/proofs/contracts.md#record-identity-from-field-identities)
 requires a kernel proof built from their identities. A raw float field's
 identity is one of them: an entry `Identity<f64>(a.x, b.x)` is known over the
