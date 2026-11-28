@@ -159,8 +159,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **ROLE-SEPARATED-BUILTIN-TYPE-NAMES.** Apply [builtin type roles](wiki/spec/language/modules.md#builtin-type-names) to same-named operation records. A domain annotation selects the builtin carrier and a named machine call can select the supplied record. Diagnose multiple owners eligible in the same role.
 
-- **QUALIFIED-OPERATOR-HOME.** Finish the [operator authority checks](wiki/spec/language/expressions.md#operator-families) on the [cross-package customer](source-rust/subsystems/compiler/tests/fixtures/operators/run/qualified_operator_home). A qualified operator defined in another module of its owning package must keep that module's lexical scope and visibility. Under a restricted domain access policy, selecting the operator must confer no extra establishment, read or write authority. Exercise the private-operator refusal at the caller's `+`.
-
 - **ARRAY-ELEMENT-VIEWS.** Implement [views of a fixed array](wiki/spec/language/expressions.md#views-of-a-fixed-array) and migrate the programs that assumed a conversion.
   - Diagnose an implicit fixed-array borrow used where a slice is required, and point to `@array[..]` or `@mutable array[..]`.
   - Full-range formation on a fixed array establishes `view.length == N` for the lowered-form checker.
