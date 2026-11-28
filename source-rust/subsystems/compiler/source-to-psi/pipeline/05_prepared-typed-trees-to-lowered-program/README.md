@@ -22,7 +22,14 @@ lowered, and [read/signature.rs](src/read/signature.rs) turns what was read
 into the compilation's
 [mathematical signature](../../representations/lowered-program/README.md#the-mathematical-signature).
 [read/proof_stratum.rs](src/read/proof_stratum.rs) decides which declarations
-those are. A law whose requirement states associativity or commutativity of
+those are. A recursive proof family can use a static machine parameter. An
+ordinary field or case declaration cannot use that parameter to select a
+finite layout. An opaque boundary declaration can use it to identify the
+worker whose execution the provider owns. A result that contains such an
+owner remains executable. See [machine parameters](../../../../../../wiki/spec/language/generics.md)
+and [boundary data](../../../../../../wiki/spec/resources/authority.md).
+
+A law whose requirement states associativity or commutativity of
 an operation is read first, and the signature records it as a license for
 the proofs of the laws after it. A machine that satisfies a requirement of a
 trait brings in every other machine over such data that satisfies a

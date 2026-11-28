@@ -162,21 +162,13 @@ pub fn resume_shape(
         return Err("resume changes the closed arguments of the execution owner");
     }
     let result_arguments = operands(module, result, "ResumeAttempt")?;
-    // The result adds the permit lifetime (if retained in these type
-    // identities) and the Reply type to the original owner's telescope.
-    let (arguments, result_reply, worker, plan) =
-        match (owner_arguments.as_slice(), result_arguments.as_slice()) {
-            ([a, r, _, _], [b, s, reply, worker, plan]) if (a, r) == (b, s) => {
-                (&owner_arguments[2..], *reply, *worker, *plan)
-            }
-            ([storage, a, r, _, _], [backing, _, b, s, reply, worker, plan])
-                if (storage, a, r) == (backing, b, s) =>
-            {
-                (&owner_arguments[3..], *reply, *worker, *plan)
-            }
-            _ => return Err("resume returned a different backing scope or worker signature"),
-        };
-    if arguments != [worker, plan] || (result_reply != reply && result_reply != stored_reply(reply))
+    let (result_reply, ready, parked) = match result_arguments.as_slice() {
+        [reply, ready, parked] | [_, reply, ready, parked] => (*reply, *ready, *parked),
+        _ => return Err("resume returned an incomplete set of outcome types"),
+    };
+    if module.identities.text(ready_type.identity) != Some(ready)
+        || module.identities.text(parked_type.identity) != Some(parked)
+        || (result_reply != reply && result_reply != stored_reply(reply))
     {
         return Err("resume returned different worker, storage or reply operands");
     }

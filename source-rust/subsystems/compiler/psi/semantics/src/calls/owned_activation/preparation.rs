@@ -71,18 +71,15 @@ pub(super) fn result_shape(
     {
         return Err("ready must hold the core linear execution owner");
     }
-    let application = |id, family| {
-        application_identity::type_identity::named_application_arguments(
-            name(id).ok_or("prepare result is missing its application identity")?,
-            &super::toolchain_name(family),
-        )
-        .map_err(|_| "prepare has a malformed result application")?
-        .ok_or("prepare has a foreign result application")
-    };
-    if application(result.identity, "ActivationPreparation")?
-        != application(token.identity, "ReadyActivation")?
-    {
-        return Err("prepare returned an owner with different worker or storage arguments");
+    if !super::result_carries_owner(
+        module,
+        result,
+        "ActivationPreparation",
+        token,
+        "ReadyActivation",
+        0,
+    )? {
+        return Err("prepare returned an owner with different argument or storage types");
     }
     if rejected.fields.len() != 2 {
         return Err("rejection must return both inputs");

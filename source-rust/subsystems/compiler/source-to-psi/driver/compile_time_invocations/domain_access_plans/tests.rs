@@ -207,12 +207,14 @@ fn preparing_two_workers_keeps_the_selected_machine_in_each_return_type() {
         machine read_left(value: u8) -> u8 reaches none crashes none { value }
         machine read_right(value: u8) -> u8 reaches none crashes none { value }
         machine make_left<'storage>(backing: @'storage mutable [u8])
-            -> |activation|::ActivationPreparation<'storage, u8, u8, read_left, |task|::ActivationStorage::Fixed>
+            -> |activation|::ActivationPreparation<'storage, u8,
+                |activation|::ReadyActivation<'storage, u8, u8, read_left, |task|::ActivationStorage::Fixed>>
             reaches none crashes none {
             |activation|::prepare::<u8, u8, read_left, |task|::ActivationStorage::Fixed>(0u8, backing)
         }
         machine make_right<'storage>(backing: @'storage mutable [u8])
-            -> |activation|::ActivationPreparation<'storage, u8, u8, read_right, |task|::ActivationStorage::Fixed>
+            -> |activation|::ActivationPreparation<'storage, u8,
+                |activation|::ReadyActivation<'storage, u8, u8, read_right, |task|::ActivationStorage::Fixed>>
             reaches none crashes none {
             |activation|::prepare::<u8, u8, read_right, |task|::ActivationStorage::Fixed>(0u8, backing)
         }
@@ -242,18 +244,22 @@ fn preparing_two_workers_keeps_the_selected_machine_in_each_return_type() {
             .or_else(|| typed.machine_holding_state(selection.symbol))
             .unwrap();
         let result = typed.machine_states(machine)[0].return_type;
-        let result = typed
-            .data_application_definition(result)
-            .and_then(|data| data.generic_instance)
-            .unwrap_or(result);
-        let crate::source_state::types::TypeReferenceNode::Generic { arguments, .. } =
-            typed.type_reference_table.type_reference(result)
-        else {
-            panic!("prepare returns an applied owner type")
+        let argument = |ty, position: usize| {
+            let application = typed
+                .data_application_definition(ty)
+                .and_then(|data| data.generic_instance)
+                .unwrap_or(ty);
+            let crate::source_state::types::TypeReferenceNode::Generic { arguments, .. } =
+                typed.type_reference_table.type_reference(application)
+            else {
+                panic!("prepare returns an applied result containing an applied owner")
+            };
+            typed
+                .type_reference_table
+                .type_reference_handles(*arguments)[position]
         };
-        let entry = typed
-            .type_reference_table
-            .type_reference_handles(*arguments)[2];
+        let ready = argument(result, 1);
+        let entry = argument(ready, 2);
         assert_eq!(
             typed
                 .static_operand_from_type_reference(entry)
@@ -275,7 +281,8 @@ fn preparing_a_child_names_its_worker_and_returns_the_rejected_backing() {
         use {omega}/language/core/task.omg;
         machine worker(input: u8) -> u8 reaches none crashes none { input }
         machine make<'storage>(input: u8, backing: @'storage mutable [u8])
-            -> |activation|::ActivationPreparation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>
+            -> |activation|::ActivationPreparation<'storage, u8,
+                |activation|::ReadyActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>>
             reaches none crashes none {
             |activation|::prepare::<u8, u8, worker, |task|::ActivationStorage::Fixed>(input, backing)
         }
@@ -419,6 +426,31 @@ fn judge_activation(
 }
 
 #[test]
+fn a_machine_index_selects_an_opaque_owner_without_giving_a_field_record_runtime_layout() {
+    let source = r"
+        data Worker = machine(x: u8) -> u8 reaches none crashes none;
+        machine identity(x: u8) -> u8 reaches none crashes none { x }
+        boundary data Owner<const F: Worker> [linear];
+        machine preserve(x: Owner<identity>) -> Owner<identity> { move x }
+    ";
+    judge_activation(source, &["preserve"]).unwrap_or_else(|errors| panic!("{errors:?}"));
+
+    let record = source.replace(
+        "boundary data Owner<const F: Worker> [linear];",
+        "data Owner<const F: Worker> { value: u8; }",
+    );
+    let refused = judge_activation(&record, &["preserve"])
+        .err()
+        .expect("a finite field record cannot declare a machine binder");
+    assert!(
+        refused
+            .iter()
+            .any(|error| error.message.contains("mathematical")),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn park_requires_the_source_revision_of_its_nominal_reply() {
     use language_core::sealed_intrinsics::ActivationOperation::Park;
     use terminal_psi::{CheckedBoundaryExecution, ClosedReachArgument};
@@ -520,19 +552,23 @@ fn fixed_step_and_resume_preserve_the_closed_owner_and_returned_inputs() {
         use {omega}/language/core/reply.omg;
         machine worker(value: u8) -> u8 reaches none crashes none { value }
         machine make<'storage>(backing: @'storage mutable [u8])
-            -> |activation|::ActivationPreparation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>
+            -> |activation|::ActivationPreparation<'storage, u8,
+                |activation|::ReadyActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>>
             reaches none crashes none {
             |activation|::prepare::<u8, u8, worker, |task|::ActivationStorage::Fixed>(7u8, backing)
         }
         machine advance<'storage>(owner: |activation|::ReadyActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>)
-            -> |activation|::ActivationStep<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>
+            -> |activation|::ActivationStep<'storage, u8,
+                |activation|::SuspendedActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>>
             blocks crashes Trap crashes Abort {
             block |activation|::step_fixed::<u8, u8, worker>(move owner)
         }
         machine answer<'storage, 'slot>(
             owner: |activation|::SuspendedActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>,
             permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, u8>, value: u8
-        ) -> |activation|::ResumeAttempt<'storage, 'slot, u8, u8, u8, worker, |task|::ActivationStorage::Fixed>
+        ) -> |activation|::ResumeAttempt<'slot, u8,
+            |activation|::ReadyActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>,
+            |activation|::SuspendedActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>>
             reaches none crashes none {
             |activation|::resume::<u8, u8, u8, worker, |task|::ActivationStorage::Fixed>(move owner, move permit, value)
         }
@@ -645,6 +681,27 @@ fn fixed_step_and_resume_preserve_the_closed_owner_and_returned_inputs() {
     assert_eq!(resume_shape(&missing_demand, answer, make.id), Ok(resume));
     let error = refused(&missing_demand);
     assert!(error.to_string().contains("storage demand"), "{error}");
+
+    let mut wrong_result_owner = reopened.clone();
+    let result = wrong_result_owner
+        .types
+        .structural_types
+        .iter_mut()
+        .find(|row| row.id == resume.result)
+        .unwrap();
+    let original = wrong_result_owner.identities.text(result.identity).unwrap();
+    // Keep the physical fields and the selected worker. Change only the
+    // mismatch owner's type argument from parked to ready.
+    let changed = original.replace("SuspendedActivation", "ReadyActivation");
+    assert_ne!(original, changed);
+    let mut identities = wrong_result_owner.identities.into_builder();
+    result.identity = identities.intern(&changed);
+    wrong_result_owner.identities = identities.build();
+    assert_eq!(
+        resume_shape(&wrong_result_owner, answer, make.id),
+        Err("resume returned different worker, storage or reply operands")
+    );
+    refused(&wrong_result_owner);
 
     let mut wrong_owner = reopened.clone();
     let boundary = wrong_owner
