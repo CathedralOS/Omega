@@ -1067,6 +1067,14 @@ fn adapt_flow(
                     // payload origin, never the descriptor's home.
                     let captures_storage = match &operation.kind {
                         element_view_establish_pair_pattern!(source, element, ..) => {
+                            let access = if matches!(
+                                operation.kind,
+                                OperationKind::EstablishElementView { .. }
+                            ) {
+                                StructuralAccess::SharedBorrow
+                            } else {
+                                StructuralAccess::MutableBorrow
+                            };
                             crate::runtime_structural_path_tip(
                                 module.types.structural_types.iter(),
                                 *graph.place_types.get(&source.place)?,
@@ -1079,11 +1087,13 @@ fn adapt_flow(
                                     *element,
                                 )
                             })
-                            .is_some_and(|backing| match backing.storage {
-                                crate::CollectionStorage::Inline => true,
-                                crate::CollectionStorage::Borrowed => {
-                                    step.reborrows_view = true;
-                                    false
+                            .is_some_and(|backing| {
+                                match backing.storage {
+                                    crate::CollectionStorage::Inline => true,
+                                    crate::CollectionStorage::Borrowed => {
+                                        step.view_reborrow = Some(access);
+                                        false
+                                    }
                                 }
                             })
                         }
@@ -1284,6 +1294,7 @@ fn adapt_flow(
                             },
                             result.structural_type,
                             true,
+                            selector,
                         )?,
                     );
                     if let Some(source) = location(&graph, *source, path, *field) {
@@ -1327,6 +1338,7 @@ fn adapt_flow(
                             },
                             value_type,
                             false,
+                            selector,
                         )?,
                     );
                     if let (Some(destination), Some(source)) = (
@@ -1360,6 +1372,7 @@ fn adapt_flow(
                             *graph.place_types.get(destination)?,
                             path,
                             *field,
+                            graph.contents_transfers.get(&position)?,
                         )?);
                         step.may_escape = true;
                     }
@@ -1525,6 +1538,7 @@ fn adapt_flow(
                                 },
                                 result.structural_type,
                                 false,
+                                selector,
                             )?,
                         );
                     } else if operation.result.scalar_ref().is_none() {

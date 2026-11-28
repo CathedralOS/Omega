@@ -2504,6 +2504,28 @@ fn exact_incoming_contents_keep_entry_identity_without_blessing_unknown_state() 
     );
     // The held pointer is an actual retained incoming-content value.
     // Replacing its original descriptor cannot retarget that value.
+    let mut current = entry_descriptor.clone();
+    current.path.push(DescriptorPathSegment::Referent);
+    let incoming = replay
+        .resolve_storage(machine, &state, &current, None)
+        .unwrap();
+    assert_eq!(
+        replay
+            .checked_storage_family(machine, &state, incoming)
+            .unwrap(),
+        expected,
+        "the nested shared reference still points into the incoming argument"
+    );
+    let mut changed = state.clone();
+    changed.slots_mut().insert(entry_descriptor, None);
+    let lost = replay
+        .resolve_storage(machine, &changed, &current, None)
+        .unwrap();
+    assert!(
+        replay
+            .checked_storage_family(machine, &changed, lost)
+            .is_err()
+    );
     state.slots_mut().insert(source.clone(), None);
     let captured_after_replacement = replay
         .resolve_storage(machine, &state, &asked, None)
@@ -2514,8 +2536,6 @@ fn exact_incoming_contents_keep_entry_identity_without_blessing_unknown_state() 
             .unwrap(),
         expected
     );
-    let mut current = entry_descriptor;
-    current.path.push(DescriptorPathSegment::Referent);
     let opaque = replay
         .resolve_storage(machine, &state, &current, None)
         .unwrap();

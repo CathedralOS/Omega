@@ -35,6 +35,8 @@ pub fn address_space_limit() -> u64 {
 pub struct Observation {
     pub program: String,
     pub arguments: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_directory: Option<std::path::PathBuf>,
     pub process_wall_ns: u64,
     pub exit_code: Option<i32>,
     pub stdout_sha256: String,
@@ -70,11 +72,13 @@ pub fn capture(
     stdin: &[u8],
     timeout_ms: u64,
 ) -> Result<(Observation, BoundedProcessOutput), String> {
+    let working_directory = std::path::absolute(directory)
+        .map_err(|error| format!("resolve working directory {}: {error}", directory.display()))?;
     let mut command = Command::new(program);
     command
         .args(arguments)
         .envs(environment)
-        .current_dir(directory);
+        .current_dir(&working_directory);
     let gibibyte = 1024 * 1024 * 1024;
     let mut prepared = BoundedProcessPrepared::new(
         command,
@@ -115,6 +119,7 @@ pub fn capture(
         Observation {
             program: program.display().to_string(),
             arguments: arguments.to_vec(),
+            working_directory: Some(working_directory),
             process_wall_ns,
             exit_code: output.status.code(),
             stdout_sha256: digest(&output.stdout),
