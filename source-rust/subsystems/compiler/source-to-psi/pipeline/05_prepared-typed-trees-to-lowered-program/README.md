@@ -373,7 +373,8 @@ refused by name. Stage 06 decides each test, or states it over the Boolean
 that names the sum's case at entry or after a call, which lowering names
 for every sum of an input or a call result (`ValueOrigin::StorageCase`).
 A comparison of two payload-free sums tests whether both operands hold the
-same declared case. When a clause compares fields, lowering records the case
+same declared case by comparing their Boolean membership in each case.
+When a clause compares fields, lowering records the case
 names at each field's exact path, including fields the body never reads.
 A comparison `a == b` or `a != b` over data whose selected comparison is a
 user row (`CoinByValue satisfies Equatable<Coin> { machine equals ... }`)

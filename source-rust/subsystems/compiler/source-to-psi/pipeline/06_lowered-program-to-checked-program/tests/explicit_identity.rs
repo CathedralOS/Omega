@@ -1016,6 +1016,17 @@ requires InnerByValue::equals(@a.compared, @b.compared) {{
     call_requirement_unproved(&check("compared"));
 }
 
+#[test]
+fn a_record_comparison_proves_both_identity_laws_for_a_payload_free_sum() {
+    for kind in ["EqualImpliesIdentity", "IdentityImpliesEqual"] {
+        let cases = "data Side { case Heads; case Tails; case Edge; }";
+        accepted(&format!(
+            "{cases}\n{}",
+            synthesized("side: Side;", kind, "")
+        ));
+    }
+}
+
 fn template(body: &str) -> String {
     format!("use {{omega}}/language/core/foundation.omg as proof;\nmachine entry() {{}}\n{body}")
 }

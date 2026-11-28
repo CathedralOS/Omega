@@ -896,6 +896,52 @@ fn bound_mathematical<Error: From<&'static str>>(
         .ok_or(Error::from("mathematical clause did not produce one term"))
 }
 
+/// When two Boolean predicates agree, either both are true or both are
+/// false. After the reader has bound each case test to its observation,
+/// that proposition is the equality of the two observed Booleans.
+fn equal_observations(alternatives: &[Proposition]) -> Option<Proposition> {
+    let [
+        Proposition::Conjunction(first),
+        Proposition::Conjunction(second),
+    ] = alternatives
+    else {
+        return None;
+    };
+    fn positive_term(proposition: &Proposition) -> Option<&ScalarTerm> {
+        let Proposition::Equal(left, right) = proposition else {
+            return None;
+        };
+        match (left, right) {
+            (value, ScalarTerm::Boolean(true)) | (ScalarTerm::Boolean(true), value)
+                if value.scalar_type() == ScalarType::Boolean =>
+            {
+                Some(value)
+            }
+            _ => None,
+        }
+    }
+    for (positive, negative) in [(first, second), (second, first)] {
+        let ([left, right], [negative_left, negative_right]) =
+            (positive.as_slice(), negative.as_slice())
+        else {
+            continue;
+        };
+        let negates = |negative: &Proposition, positive: &Proposition| {
+            matches!(negative, Proposition::Implication { premise, conclusion }
+                if premise.as_ref() == positive && conclusion.as_ref() == &Proposition::Falsehood)
+        };
+        if (negates(negative_left, left) && negates(negative_right, right))
+            || (negates(negative_left, right) && negates(negative_right, left))
+        {
+            return Some(Proposition::Equal(
+                positive_term(left)?.clone(),
+                positive_term(right)?.clone(),
+            ));
+        }
+    }
+    None
+}
+
 /// A conjunction (`conjunction`) or disjunction under substitution. The
 /// deciding constant is `Falsehood` for a conjunction and `Truth` for a
 /// disjunction: one part equal to it decides the whole, and then a part
@@ -938,6 +984,7 @@ fn connective<Error: From<&'static str>>(
         0 => unit,
         1 => kept.remove(0),
         _ if conjunction => Proposition::Conjunction(kept),
+        _ if let Some(equal) = equal_observations(&kept) => equal,
         _ => Proposition::Disjunction(kept),
     })
 }

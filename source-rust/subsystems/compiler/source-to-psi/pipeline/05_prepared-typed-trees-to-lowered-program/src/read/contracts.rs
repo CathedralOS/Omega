@@ -31,6 +31,39 @@ use crate::body::ValueType;
 use crate::canonical::{self, Repeated};
 use crate::{ClauseText, Piece, SourceOrigin, Unserved, reject};
 
+fn compare_conditions(
+    id: MachineId,
+    left: Proposition,
+    right: Proposition,
+    comparison: BinaryOperator,
+) -> Checked<Proposition> {
+    if left == right {
+        return Ok(if comparison == BinaryOperator::Equal {
+            Proposition::Truth
+        } else {
+            Proposition::Falsehood
+        });
+    }
+    let not = |condition: &Proposition| Proposition::Implication {
+        premise: Box::new(condition.clone()),
+        conclusion: Box::new(Proposition::Falsehood),
+    };
+    let branches = if comparison == BinaryOperator::Equal {
+        [[left.clone(), right.clone()], [not(&left), not(&right)]]
+    } else {
+        [[left.clone(), not(&right)], [not(&left), right]]
+    };
+    let alternatives = branches
+        .into_iter()
+        .map(|terms| canonical::conjunction(terms.into(), id))
+        .collect::<Checked<Vec<_>>>()?;
+    Ok(Proposition::Disjunction(canonical::clauses(
+        alternatives,
+        Repeated::Merge,
+        id,
+    )?))
+}
+
 /// Names a clause is being read through, each standing for an expression.
 /// For a named proposition: its declaration, which owns what its formula
 /// writes, and each parameter with the argument written for it where the
@@ -846,32 +879,7 @@ impl Program<'_> {
             *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
             let left = self.clause(id, scope, binary.left)?;
             let right = self.clause(id, scope, binary.right)?;
-            let not = |proposition: &Proposition| Proposition::Implication {
-                premise: Box::new(proposition.clone()),
-                conclusion: Box::new(Proposition::Falsehood),
-            };
-            let (first, second) = if operator == BinaryOperator::Equal {
-                ([left.clone(), right.clone()], [not(&left), not(&right)])
-            } else {
-                ([left.clone(), not(&right)], [not(&left), right.clone()])
-            };
-            let mut alternatives = Vec::with_capacity(2);
-            for parts in [first, second] {
-                let mut conjuncts = Vec::new();
-                for part in parts {
-                    match part {
-                        Proposition::Conjunction(inner) => conjuncts.extend(inner),
-                        other => conjuncts.push(other),
-                    }
-                }
-                alternatives.push(Proposition::Conjunction(canonical::clauses(
-                    conjuncts,
-                    Repeated::Refuse,
-                    id,
-                )?));
-            }
-            return canonical::clauses(alternatives, Repeated::Refuse, id)
-                .map(Proposition::Disjunction);
+            return compare_conditions(id, left, right, operator);
         }
         let comparison = match operator {
             BinaryOperator::And => {
@@ -975,25 +983,17 @@ impl Program<'_> {
                 let ValueType::Record(record, ..) = left_type else {
                     return unserved("sum comparison lost its declared case roster");
                 };
-                let mut alternatives = Vec::new();
+                let mut tests = Vec::new();
                 for case in self.data_type(id, record)?.cases() {
-                    let both = [subject.clone(), other.clone()].map(|subject| {
+                    let [left, right] = [subject.clone(), other.clone()].map(|subject| {
                         Proposition::StructuralCaseMembership {
                             subject,
                             case: case.id,
                         }
                     });
-                    alternatives.push(canonical::conjunction(both.into(), id)?);
+                    tests.push(compare_conditions(id, left, right, BinaryOperator::Equal)?);
                 }
-                let same = if alternatives.len() == 1 {
-                    alternatives.pop().unwrap()
-                } else {
-                    Proposition::Disjunction(canonical::clauses(
-                        alternatives,
-                        Repeated::Refuse,
-                        id,
-                    )?)
-                };
+                let same = canonical::conjunction(tests, id)?;
                 return Ok(if comparison == BinaryOperator::Equal {
                     same
                 } else {

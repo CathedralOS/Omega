@@ -37,6 +37,77 @@ fn judged(source: &str) -> RouteVerdict {
 }
 
 #[test]
+fn a_finite_sum_field_replays_identity_at_its_declared_inductive_type() {
+    let program = |premises: &str| {
+        format!(
+            "use {{omega}}/language/core/foundation.omg as proof;
+data Side {{ case Heads; case Tails; }}
+data Coin {{ side: Side; }}
+machine same(a: Coin, b: Coin) requires {premises}
+ensures |proof|::Identity::<Coin>(a, b) {{}}"
+        )
+    };
+    for premise in [
+        "a.side == b.side",
+        "a.side in Side::Heads, b.side in Side::Heads",
+        "a.side in Side::Tails, b.side in Side::Tails",
+    ] {
+        let verdict = judged(&program(premise));
+        let RouteVerdict::Accepted(closure) = verdict else {
+            panic!("{verdict:?}")
+        };
+        let guarantees = verdicts(closure.elaboration(), closure.discharge(), 1, guarantee);
+        let [(_, Ok(Discharged::Identity(judgment)))] = guarantees.as_slice() else {
+            panic!("{guarantees:?}")
+        };
+        let mut decoded =
+            terminal_codec::decode_mathematical_certificate(&judgment.certificate).unwrap();
+        assert!(decoded.certificate.signature.iter().any(|entry| matches!(
+            entry.kind,
+            proof_admission::DeclarationKind::Inductive {
+                num_constructors: 2,
+                ..
+            }
+        )));
+        proof_admission::verify_mathematical_certificate(
+            &mut decoded.arena,
+            &decoded.certificate,
+            &mut Default::default(),
+        )
+        .unwrap();
+        // Removing the supplied tag information must invalidate the transmitted proof.
+        let yes = decoded.arena.insert(proof_admission::Term::TwoZero);
+        let two = decoded.arena.insert(proof_admission::Term::Two);
+        let trivial = decoded.arena.insert(proof_admission::Term::Id {
+            ty: two,
+            left: yes,
+            right: yes,
+        });
+        decoded.certificate.context.fill(trivial);
+        assert!(
+            proof_admission::verify_mathematical_certificate(
+                &mut decoded.arena,
+                &decoded.certificate,
+                &mut Default::default()
+            )
+            .is_err()
+        );
+    }
+    let different = judged(&program("a.side in Side::Heads, b.side in Side::Tails"));
+    assert!(
+        matches!(different, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "{different:?}"
+    );
+    let payload = program("a.side in Side::Heads, b.side in Side::Heads")
+        .replace("case Heads;", "case Heads(value: u8);");
+    let verdict = judged(&payload);
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "{verdict:?}"
+    );
+}
+
+#[test]
 fn a_record_is_identical_when_every_field_is() {
     let verdict = judged(FROM_FIELDS);
     let RouteVerdict::Accepted(closure) = verdict else {
