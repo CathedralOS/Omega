@@ -38,7 +38,7 @@ fn interpreted_and_built_programs_replay_eof_for_the_darwin_console_descriptor()
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application { name: "console_descriptor_eof" };
+    builder.product = BuildProduct::Application {{ name: "console_descriptor_eof" }};
     let registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: "{}" }}));
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
 }}
