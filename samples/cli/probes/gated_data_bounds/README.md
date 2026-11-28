@@ -1,6 +1,6 @@
 # Gated Data Bounds
 
-Depend-free compile-scope probe: gated (dependent) data — the first sample
+Gated (dependent) data — the first sample
 with `data ... where` field bounds, where literal construction IS the
 gate.
 
@@ -14,12 +14,10 @@ gate.
   obligation discharges at the same time.
 
 The machine wounds a 50-health player to 20, reads it with a 3-level
-gauge, and accepts on 20 + 3 == 23. Compile-checked only (no system
-dependency, no ProcessExit provider):
+gauge, and accepts on 20 + 3 == 23.
+
+The program exits 0 when its checks pass and traps on a wrong result.
 
 ```sh
-mbx run -p omega -- --check samples/cli/probes/gated_data_bounds/main.omg
-mbx run -p omega -- packages update --project samples/cli/probes/gated_data_bounds
+mbx xtask sample-gate --filter samples/cli/probes/gated_data_bounds
 ```
-
-Both green on Linux x86-64; `omega.lock` publishes locally, ignored.

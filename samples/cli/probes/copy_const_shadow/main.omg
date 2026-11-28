@@ -1,3 +1,4 @@
+// Expected exit: 0
 // copy_const_shadow: `[copy]` data, top-level constants, and name
 // shadowing as sample code — the first sample declaring all three.
 //
@@ -12,7 +13,6 @@
 //
 // The machine reads the constant twice, shadows it twice, and accepts
 // when every read agrees on value 1 (constant) or 9 (parameter).
-// Compile-checked only: no standard-library dependency.
 data Key [copy] {
     value: u64;
 }
@@ -38,14 +38,15 @@ machine later_key(input: Key) -> Key {
     selected
 }
 
-machine copy_const_shadow() {
+machine copy_const_shadow() crashes Trap {
     let first: Key = root_key();
     let shadowed: Key = local_key(Key { value: 9 });
     let earlier: Key = later_key(Key { value: 9 });
     transition first.value == 1 && shadowed.value == 9 && earlier.value == 1 {
-        true -> done(70),
-        _ -> done(71)
+        true -> passed(),
+        _ -> failed()
     }
 
-    machine done(code: i32) {}
+    machine passed() {}
+    machine failed() { crash Trap; }
 }
