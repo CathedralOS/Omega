@@ -496,7 +496,7 @@ fn an_ordinary_value_does_not_mask_the_owner_of_a_static_call() {
             _ => {}
         }
     }
-    assert_eq!(expression_calls, 2);
+    assert_eq!(expression_calls, 3);
     for kind in [
         SymbolKind::TypeParameter,
         SymbolKind::Parameter,
@@ -523,15 +523,21 @@ fn an_ordinary_value_does_not_mask_the_owner_of_a_static_call() {
     let [StatementNode::Transition(transition)] = body("by_transition") else {
         panic!("terminal call")
     };
-    let TransitionTargetNode::Named { path, .. } = program
+    let TransitionTargetNode::Value(expression) = program
         .tables
         .bodies
         .statements
         .transition_target(transition.target)
     else {
-        panic!("named terminal target")
+        panic!("an invocation forwarding its result")
     };
-    assert_selection(path.receiver_symbol, path.symbol);
+    let ExpressionNode::Call(call) = expressions.expression(*expression) else {
+        panic!("terminal machine call")
+    };
+    assert_selection(
+        expressions.name_path_node(call.receiver).unwrap().symbol,
+        call.target_symbol,
+    );
 }
 
 #[test]
