@@ -41,8 +41,8 @@ data Main {
 
 machine exercise(main: @mutable Main) {
     main.count = 0;
-    main.total = 0;
-    main.hits = 0;
+    main.total = (0u64) as +Wrapping;
+    main.hits = (0i32) as +Wrapping;
     let combined: u64 in Wrapping = Score { value: 40 } + Score { value: 30 };
     transition combined == 70 && in_order(tick(@mutable main.count), Ordered {
         second: tick(@mutable main.count),
@@ -53,9 +53,9 @@ machine exercise(main: @mutable Main) {
     }
     machine pass(main: @mutable Main) {
         main.total = forward::<u64>(main.count) as u64 +Wrapping;
-        main.hits = 1;
+        main.hits = (1i32) as +Wrapping;
     }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

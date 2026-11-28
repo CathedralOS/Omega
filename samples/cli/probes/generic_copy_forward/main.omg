@@ -31,7 +31,7 @@ data Main {
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0;
+    main.hits = (0i32) as +Wrapping;
     main.l = Light { weight: 4 };
     main.n = 9;
     copy_it(@main.l);
@@ -42,8 +42,8 @@ machine exercise(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

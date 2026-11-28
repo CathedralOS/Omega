@@ -44,15 +44,15 @@ data Main {
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0;
+    main.hits = 0i32 as +Wrapping;
     let outer: Outer = Outer { inner: Inner { value: 7 }, extra: 10 };
     let answer: u64 = probe(@outer);
     transition answer == 17 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

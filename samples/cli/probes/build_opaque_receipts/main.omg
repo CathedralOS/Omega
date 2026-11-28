@@ -20,10 +20,10 @@ machine reseal(input: |seal|::Seal) -> |seal|::Seal {
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0;
+    main.hits = 0i32 as +Wrapping;
     let token_value: |token|::Token;
     main.held = relay(token_value);
     let seal_value: |seal|::Seal;
     main.sealed = reseal(seal_value);
-    main.hits = 1;
+    main.hits = 1i32 as +Wrapping;
 }

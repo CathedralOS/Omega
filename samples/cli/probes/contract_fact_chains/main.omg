@@ -49,14 +49,14 @@ data Main {
 }
 
 machine exercise(main: @mutable Main) crashes Trap {
-    main.hits = 0;
+    main.hits = 0i32 as +Wrapping;
     arm(@mutable main.timer, 4);
     let remaining: u32 in Wrapping = tick(@mutable main.timer);
     transition remaining == 4 && forward() == 70 {
         true -> done(main),
         _ -> bad(main)
     }
-    machine done(main: @mutable Main) { main.hits = 1; }
+    machine done(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
     machine bad(main: @mutable Main) { crash Trap; }
 }
 

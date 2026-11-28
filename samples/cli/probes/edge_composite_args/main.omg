@@ -38,8 +38,8 @@ data Main {
 
 machine exercise(main: @mutable Main) {
     main.pair = Pair { a: 10, b: 20 };
-    main.made = 0;
-    main.hits = 0;
+    main.made = (0i32) as +Wrapping;
+    main.hits = (0i32) as +Wrapping;
     transition main.pair.a == 10 {
         true -> take_field(main.pair, main),
         _ -> take_call(make(@mutable main.made, 5), 6, main)
@@ -70,10 +70,10 @@ machine exercise(main: @mutable Main) {
         }
     }
     machine take_call(pair: Pair, extra: i32 in Wrapping, main: @mutable Main) {
-        main.hits = -7;
+        main.hits = (-7i32) as +Wrapping;
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

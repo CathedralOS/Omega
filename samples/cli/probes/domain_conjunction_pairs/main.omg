@@ -44,11 +44,11 @@ requires
 }
 
 machine good(main: @mutable Main) {
-    main.hits = 3;
+    main.hits = 3i32 as +Wrapping;
 }
 
 machine bad(main: @mutable Main) {
-    main.hits = 0;
+    main.hits = 0i32 as +Wrapping;
 }
 
 data Main {

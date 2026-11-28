@@ -39,7 +39,7 @@ machine verify(correct: bool) crashes Trap {
 }
 
 machine exercise(main: @mutable Main) reaches Acknowledgement crashes Trap {
-    main.hits = 0;
+    main.hits = (0i32) as +Wrapping;
     main.choose_first = true;
     let receipt: Receipt = Receipt { code: 7 };
     transition main.choose_first {
@@ -49,13 +49,13 @@ machine exercise(main: @mutable Main) reaches Acknowledgement crashes Trap {
 
     machine consume_first(main: @mutable Main, receipt: Receipt) {
         let code: i32 = Acknowledgement::ack(receipt);
-        main.hits = 1;
+        main.hits = (1i32) as +Wrapping;
         verify(code == 7);
     }
 
     machine consume_second(main: @mutable Main, receipt: Receipt) {
         let code: i32 = Acknowledgement::ack(receipt);
-        main.hits = 2;
+        main.hits = (2i32) as +Wrapping;
         verify(false);
     }
 }

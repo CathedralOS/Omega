@@ -32,14 +32,14 @@ machine choose(select_left: bool, left: i64, right: i64) -> i64 {
 data Main { hits: i32 in Wrapping; }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0;
+    main.hits = (0i32) as +Wrapping;
     let seen: i64 = choose(true, 4, 9);
     transition seen == 4 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

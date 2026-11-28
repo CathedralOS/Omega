@@ -42,7 +42,7 @@ machine collect(merged: @mutable Counts) -> u64 {
 data Main { counts: Counts; hits: i32 in Wrapping; }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0;
+    main.hits = 0i32 as +Wrapping;
     main.counts.tally = 9;
     let backing: [i32; 4] = [7, 11, 13, 17];
     let sample: Sample = Sample { readings: backing[1..3] };
@@ -50,8 +50,8 @@ machine exercise(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

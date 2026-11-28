@@ -42,14 +42,14 @@ machine exercise(main: @mutable Main)
 requires
     main.password in Password::Valid
 {
-    main.hits = 0;
+    main.hits = 0i32 as +Wrapping;
     accept(main.password.length);
     transition (main.password in Password::Valid | Password::Secure) {
         (true) -> good(main),
         _ -> bad(main)
     }
-    machine good(main: @mutable Main) { main.hits = 1; }
-    machine bad(main: @mutable Main) { main.hits = -1; }
+    machine good(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine bad(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

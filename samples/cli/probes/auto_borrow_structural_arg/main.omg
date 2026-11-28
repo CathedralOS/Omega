@@ -45,15 +45,15 @@ machine selection_read(source: @Selection) -> u64 {
 data Main { hits: i32 in Wrapping; }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0;
+    main.hits = 0i32 as +Wrapping;
     let original: Selection = Selection::Found { payload: Payload { value: 41 } };
     let copied: Selection = selection_clone(@original);
     transition selection_read(@copied) == 42 && selection_read(@original) == 41 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
