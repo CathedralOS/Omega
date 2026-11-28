@@ -117,24 +117,40 @@ impl Program<'_> {
         use numerics::arithmetic::ArithmeticDomain;
         let named = Policy::of_domain(cast.domain);
         let target_type = self.value_type(id, cast.target_type)?;
+        let quotient = self
+            .quotient_of(target_type)
+            .filter(|_| self.mathematical)
+            .map(|row| (ValueType::record(row.carrier), Some(row.record)))
+            .or_else(|| {
+                self.executable_quotient_of(target_type)
+                    .map(|row| (row.carrier, None))
+            });
         if named.is_none()
-            && let Some(quotient) = self.executable_quotient_of(target_type).cloned()
+            && let Some((carrier, mathematical)) = quotient
         {
             if cast.result_type.is_valid() && self.value_type(id, cast.result_type)? != target_type
             {
                 return Err(refuse_at(id, Unserved::Typing("cast result type")));
             }
-            let operand = self.expression(id, slots, cast.value, Some(quotient.carrier))?;
-            if operand.result != Some(quotient.carrier) {
+            let operand = self.expression(id, slots, cast.value, Some(carrier))?;
+            if operand.result != Some(carrier) {
                 return unserved("quotient construction operand does not match its carrier");
             }
-            return Ok(Expression {
-                call_context: None,
-                kind: ExpressionKind::Record {
+            let kind = match mathematical {
+                Some(record) => ExpressionKind::Applied {
+                    head: crate::body::AppliedHead::Project(record),
+                    machines: Vec::new(),
+                    arguments: vec![operand],
+                },
+                None => ExpressionKind::Record {
                     package_witnesses: Vec::new(),
                     fields: vec![(0, operand)],
                     erased: Vec::new(),
                 },
+            };
+            return Ok(Expression {
+                call_context: None,
+                kind,
                 result: Some(target_type),
                 source,
             });

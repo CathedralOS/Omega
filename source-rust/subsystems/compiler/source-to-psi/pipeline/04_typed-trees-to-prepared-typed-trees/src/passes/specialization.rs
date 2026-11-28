@@ -1940,15 +1940,38 @@ fn copy_declarations(
     }
     let state_symbol = copied_symbol(&renamed, parts[0].1.symbol)?;
     let symbols = renamed.rebinding();
-    let substitutions = operands
-        .iter()
-        .filter_map(|operand| match operand.value {
+    let mut substitutions = Vec::with_capacity(operands.len());
+    for operand in operands {
+        let reference = match &operand.value {
             StaticMachineBindingValue::Type(actual) | StaticMachineBindingValue::Const(actual) => {
-                Some((operand.parameter, actual))
+                *actual
             }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+            StaticMachineBindingValue::Machine(selection)
+                if selection.application.is_some() || selection.evidence_projection.is_some() =>
+            {
+                program
+                    .static_operand_type_reference(selection)
+                    .map_err(Stop::Defect)?
+            }
+            StaticMachineBindingValue::Machine(selection) => {
+                // Calls enter a state, but the same machine in a data type
+                // names its declaration. Keep the caller's selected machine at
+                // both positions without changing the call's binder provenance.
+                let declaration = program
+                    .unique_machine_by_entry_state_symbol(selection.symbol)
+                    .map_or(selection.symbol, |(machine, _)| machine.symbol);
+                let name = Identifier::generated(program.symbols.name(declaration));
+                program
+                    .type_reference_table
+                    .insert(TypeReferenceNode::Named {
+                        symbol: declaration,
+                        name,
+                    })
+            }
+            _ => continue,
+        };
+        substitutions.push((operand.parameter, reference));
+    }
     let mut copied = Vec::with_capacity(parts.len());
     for ((source, source_state), staged) in parts.iter().zip(staged) {
         let first_expression = program.expression_table.expression_count() + 1;

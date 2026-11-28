@@ -71,15 +71,31 @@ fn selected_sampler(
     bindings: &[(SymbolHandle, TypeReferenceHandle)],
 ) -> Result<SymbolHandle, SelectedMachine> {
     use SelectedMachine::{Rejected, Unserved};
-    let TypeReferenceNode::Named { symbol, .. } =
-        typed.type_reference_table.type_reference(argument)
-    else {
-        return Err(Unserved("record machine argument that names no machine"));
+    let selected = typed
+        .static_operand_from_type_reference(argument)
+        .map_err(|_| Unserved("record machine argument that names no machine"))?;
+    let symbol = selected.symbol;
+    if !typed.symbols.symbols().nodes().is_valid(symbol)
+        || selected.application.is_some()
+        || selected.evidence_projection.is_some()
+        || selected.const_literal.is_some()
+    {
+        return Err(Unserved(
+            "record machine argument that names no closed machine",
+        ));
+    }
+    let owner = match typed.symbols.get(symbol).kind {
+        symbols::SymbolKind::Machine => symbol,
+        symbols::SymbolKind::State => typed.symbols.get(symbol).parent,
+        symbols::SymbolKind::MachineParameter | symbols::SymbolKind::TypeParameter => {
+            return Err(Unserved(
+                "record machine argument still names an unbound parameter",
+            ));
+        }
+        _ => return Err(Unserved("record machine argument that names no machine")),
     };
-    let machine = (symbol.is_valid()
-        && typed.symbols.get(*symbol).kind == symbols::SymbolKind::Machine)
-        .then(|| typed.machine_by_symbol(*symbol))
-        .flatten()
+    let machine = typed
+        .machine_by_symbol(owner)
         .ok_or(Unserved("record machine argument that names no machine"))?;
     if !typed.machine_type_parameters(machine).is_empty() {
         return Err(Unserved("record machine argument that is generic"));
@@ -88,6 +104,11 @@ fn selected_sampler(
         .machine_states(machine)
         .first()
         .ok_or(Unserved("record machine argument without its entry"))?;
+    if symbol != owner && symbol != entry.symbol {
+        return Err(Unserved(
+            "record machine argument selects a state other than the machine entry",
+        ));
+    }
     let same = |selected: TypeReferenceHandle, declared: TypeReferenceHandle| {
         let expected = typed.type_identity_with_simultaneous_substitutions(
             crate::source_state::type_identity::TypeIdentityRequest {

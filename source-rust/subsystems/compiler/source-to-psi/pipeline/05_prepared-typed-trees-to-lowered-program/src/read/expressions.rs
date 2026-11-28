@@ -468,6 +468,47 @@ impl<'t> Program<'t> {
         };
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
         let expected_scalar = expected.and_then(ValueType::scalar);
+        if self.mathematical
+            && let Some(ValueType::Record(universe, ..)) = expected
+            && self.mathematical_fields.iter().any(|(domain, record)| {
+                *record == universe
+                    && matches!(domain, super::mathematics::FieldDomain::Universe(_))
+            })
+        {
+            let ty = match node {
+                ExpressionNode::TypeExpression(reference) => Some(self.value_type(id, *reference)?),
+                ExpressionNode::Name(path) if let Some(symbol) = path.resolved_symbol() => {
+                    if let Some((_, ty)) = self
+                        .scope
+                        .iter()
+                        .find(|(parameter, _)| *parameter == symbol)
+                    {
+                        Some(*ty)
+                    } else if self
+                        .typed
+                        .unique_data_definition_by_symbol(symbol)
+                        .is_some()
+                    {
+                        Some(self.record(id, symbol)?)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some(ty) = ty {
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Applied {
+                        head: crate::body::AppliedHead::Type(ty),
+                        machines: Vec::new(),
+                        arguments: Vec::new(),
+                    },
+                    result: expected,
+                    source,
+                });
+            }
+        }
         let type_truth = if matches!(node, ExpressionNode::Binary(_) | ExpressionNode::Member(_)) {
             let owner = self.machine_symbol(id)?;
             self.read_static_truth(id, owner, handle, super::types::Reading::Value)?

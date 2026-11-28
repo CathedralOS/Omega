@@ -35,8 +35,12 @@ conformance. A `satisfies` clause may name its conformance
 different conformances of the same trait, and a law proved in one licenses
 nothing in another. A machine that returns a value and states an equality is read
 as a definition and as a law. Data with a field of mathematical data is
-mathematical too: a record of such fields is read as the product of their
-types, with field access and record literals as projections and tuples.
+mathematical too. Its fields form a dependent pair when a later field uses a
+type stored earlier in the record. For example, a sequence can store a type
+`S : Type<0>`, a sampler whose first parameter has type `S`, and a value of
+type `S`. Stage 05 retains those domains in field order and computes the
+universe of the record and its quotient from them. Field access and record
+literals elaborate to projections and tuples.
 Conformances are read in the order of the data they are about, so a record's
 laws come after the laws of its fields' type. A case of a law may call a nested machine that
 dispatches on another of its formals: its cases are read as a split inside

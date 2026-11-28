@@ -1008,6 +1008,43 @@ impl Program<'_> {
         id: MachineId,
         handle: TypeReferenceHandle,
     ) -> Checked<ValueType> {
+        if self.mathematical
+            && let Some((declaration, domain)) =
+                super::mathematics::field_domain(self.typed, handle)
+        {
+            if let Some((_, record)) = self
+                .mathematical_fields
+                .iter()
+                .find(|(known, _)| known == &domain)
+            {
+                return Ok(ValueType::record(*record));
+            }
+            // These domains participate only in the mathematical signature.
+            // Their source type must never supply a runtime layout.
+            let record = self.push_record_row(
+                crate::body::RecordType {
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    cleanup: None,
+                    identity: self.typed.package_qualified_type_identity_text(handle),
+                    shape: crate::StorageShape::Opaque,
+                    requires: Vec::new(),
+                    authored_layout: false,
+                    erased: Vec::new(),
+                },
+                super::places::RecordSource {
+                    constant_input_owner: None,
+                    declaration,
+                    application: None,
+                    cleanup: None,
+                    region_owner: symbols::SymbolHandle::invalid(),
+                    fields: Vec::new(),
+                    cases: Vec::new(),
+                    erased: Vec::new(),
+                },
+            );
+            self.mathematical_fields.push((domain, record));
+            return Ok(ValueType::record(record));
+        }
         if let Some(witness) = self.package_witness_type(id, handle)? {
             return Ok(witness);
         }

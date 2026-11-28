@@ -2003,8 +2003,10 @@ impl Program<'_> {
             } else {
                 storage_type
             };
-            let operand = self.expression(id, slots, field.value, Some(field_type))?;
-            if !self.agrees(operand.result, Some(field_type)) {
+            let dependent = self.mathematical && self.depends_on_type_field(field_type);
+            let operand =
+                self.expression(id, slots, field.value, (!dependent).then_some(field_type))?;
+            if !dependent && !self.agrees(operand.result, Some(field_type)) {
                 return Err(self.mistyped(
                     id,
                     operand.source,

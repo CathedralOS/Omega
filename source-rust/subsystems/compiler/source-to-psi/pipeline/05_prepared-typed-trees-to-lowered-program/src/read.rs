@@ -321,6 +321,8 @@ pub(crate) struct Program<'t> {
     pub(crate) template_bodies: Vec<(MachineId, templates::TemplateBody)>,
     /// Each quotient of mathematical data read so far (`quotients`).
     pub(crate) quotients: Vec<quotients::QuotientRecord>,
+    /// Proof-only field domains allocated while reading mathematical records.
+    mathematical_fields: Vec<(mathematics::FieldDomain, StructuralTypeId)>,
     /// Each executable quotient of custody-free copyable data read so far (`quotients`).
     pub(crate) executable_quotients: Vec<quotients::ExecutableQuotient>,
     /// Each Identity of two classes of an executable quotient a contract
@@ -669,6 +671,7 @@ impl<'t> Program<'t> {
             reading_template: None,
             template_bodies: Vec::new(),
             quotients: Vec::new(),
+            mathematical_fields: Vec::new(),
             executable_quotients: Vec::new(),
             quotient_soundness: Vec::new(),
             applied_operations: Vec::new(),

@@ -634,28 +634,35 @@ impl CallableApplication {
                         .find(|(binder, _)| *binder == path.head_symbol)
                     {
                         let argument = *argument;
-                        let carrier = program
+                        use crate::source_state::data::TypeParameterKind;
+                        let parameter = program
                             .data_type_parameter_by_symbol(path.head_symbol)
-                            .and_then(|parameter| match parameter.kind {
-                                crate::source_state::data::TypeParameterKind::Const {
-                                    type_reference,
-                                }
-                                | crate::source_state::data::TypeParameterKind::Value {
-                                    type_reference,
-                                } => Some(type_reference),
-                                _ => None,
-                            });
-                        let carrier = match carrier {
-                            Some(carrier) => self.type_reference(program, carrier)?,
-                            None => types::TypeReferenceHandle::invalid(),
-                        };
-                        let replacement = Self::selected_value_expression(
-                            program,
-                            argument,
-                            carrier,
-                            self.region_scope,
-                        )?;
-                        Some(program.expression_table.expression(replacement).clone())
+                            .map(|parameter| &parameter.kind);
+                        match parameter {
+                            // A universe witness retains the supplied type, including callable aliases.
+                            Some(TypeParameterKind::Type) => {
+                                Some(expression::ExpressionNode::TypeExpression(argument))
+                            }
+                            Some(TypeParameterKind::Machine { .. }) => Some(
+                                self.selected_machine_value(program, path.head_symbol, argument)?,
+                            ),
+                            _ => {
+                                let carrier = match parameter {
+                                    Some(
+                                        TypeParameterKind::Const { type_reference }
+                                        | TypeParameterKind::Value { type_reference },
+                                    ) => self.type_reference(program, *type_reference)?,
+                                    _ => types::TypeReferenceHandle::invalid(),
+                                };
+                                let replacement = Self::selected_value_expression(
+                                    program,
+                                    argument,
+                                    carrier,
+                                    self.region_scope,
+                                )?;
+                                Some(program.expression_table.expression(replacement).clone())
+                            }
+                        }
                     } else {
                         None
                     }
@@ -768,6 +775,65 @@ impl CallableApplication {
             }
         }
         Ok(())
+    }
+
+    /// In a value position a bound sampler carries the contract it was selected
+    /// against, instantiated at the same type arguments as the callable body.
+    fn selected_machine_value(
+        &mut self,
+        program: &mut TypedTrees,
+        binder: symbols::SymbolHandle,
+        argument: types::TypeReferenceHandle,
+    ) -> Result<expression::ExpressionNode, &'static str> {
+        use crate::source_state::callable_values::{MachineValue, RuntimeCallableContract};
+        let signature = program
+            .retained_static_machine_contract(binder)
+            .ok_or("stored machine parameter lost its declared contract")?
+            .signature()
+            .clone();
+        let lexical_owner = program.symbols.get(binder).parent;
+        let declared = program
+            .runtime_callable_contracts
+            .insert(RuntimeCallableContract {
+                signature,
+                lexical_owner,
+                resolved_source: None,
+            });
+        let contract = self.runtime_contract(program, declared)?;
+        let type_reference = program
+            .type_reference_table
+            .insert(types::TypeReferenceNode::Callable { contract });
+        let selected = program.static_operand_from_type_reference(argument)?;
+        let machine = program
+            .machine_by_symbol(selected.symbol)
+            .ok_or("stored machine parameter lost its selected declaration")?;
+        if machine.supply_mode.is_boundary_declaration()
+            || !program.machine_callable_parameters(machine).is_empty()
+        {
+            return Err("stored machine parameter requires a closed local machine");
+        }
+        let target = machine.symbol;
+        let name = machine.name.clone();
+        let (conformance, requirement) = program
+            .owned_conformance_realization(target)
+            .map(|(origin, row)| (origin.symbol, row.requirement))
+            .unwrap_or_default();
+        let application =
+            program
+                .expression_table
+                .retain_static_machine_application(target, name, &[]);
+        let row = program
+            .expression_table
+            .static_machine_application_mut(application);
+        row.lexical_owner = self.region_scope;
+        row.binding_declaration = target;
+        Ok(expression::ExpressionNode::MachineValue(MachineValue {
+            type_reference,
+            selected,
+            application,
+            conformance,
+            requirement,
+        }))
     }
 
     /// Copied statements, expressions and stored selections retain the same

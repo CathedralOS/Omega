@@ -1857,6 +1857,23 @@ pub(crate) fn prove_licensed(
     // The box of a strict statement is introduced from a proof of that
     // statement, and a squash is proved strictly (`squashed`).
     let head = weak_head_normalize(arena, context.signature(), goal, conversion)?;
+    if matches!(arena.get(head), Term::Id { .. }) {
+        // Check a supplied equality before enumerating instances of every
+        // universally quantified hypothesis. A named lemma can already prove
+        // the goal by evaluation of its arguments or transparent definitions.
+        let mut direct = Budget::new(
+            conversion
+                .remaining()
+                .min(proof_admission::DEFAULT_CONVERSION_STEPS),
+        );
+        for &citation in citations.iter().rev() {
+            match proof_admission::check_type(arena, context, citation, goal, &mut direct) {
+                Ok(()) => return Ok(citation),
+                Err(CoreError::StepCeiling) => break,
+                Err(_) => {}
+            }
+        }
+    }
     match arena.get(head) {
         Term::Pi { .. } => {
             // A hypothesis about every index of a particular sequence is

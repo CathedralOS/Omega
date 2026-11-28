@@ -901,9 +901,21 @@ impl<'p> Converter<'p, '_> {
 
     /// Put the proofs after the values, where their dependent types can
     /// name all the operands. The resulting body is under both telescopes.
-    fn under_premises(&mut self, term: TermHandle, values: usize, proofs: usize) -> TermHandle {
-        let mut actuals = self.variables(proofs);
-        actuals.extend(self.witness_variables(proofs, values));
+    fn under_premises(
+        &mut self,
+        term: TermHandle,
+        values: usize,
+        proofs: usize,
+        available: usize,
+    ) -> TermHandle {
+        if !self.uses_witness(term, values, proofs) {
+            return shift(&mut self.signature.arena, term, 0, available as u32);
+        }
+        let mut actuals = self.variables(available);
+        // Only earlier requires clauses have witnesses at this point.
+        // A reference to any later witness must fail kernel checking.
+        actuals.resize(proofs, self.signature.arena.insert(Term::Dummy));
+        actuals.extend(self.witness_variables(available, values));
         instantiate(&mut self.signature.arena, term, &actuals)
     }
 
@@ -1449,11 +1461,56 @@ impl<'p> Converter<'p, '_> {
             .ok_or_else(|| unserved(id, "application of generic data the kernel cannot state"))
     }
 
-    /// The kernel's quotient of the data at entry `carrier` by the relation
-    /// at entry `relation`, both at the lowest universe.
+    /// The universe in which a closed carrier was declared.
+    fn type_level(&self, entry: u32) -> Option<Level> {
+        let ty = self.signature.declarations.get(entry as usize)?.ty;
+        match self.signature.arena.get(ty) {
+            Term::Sort(Sort::Type(level)) => Some(level),
+            _ => None,
+        }
+    }
+
+    /// Form a dependent type in exactly the context of its free variables.
+    /// The inferred level also accounts for outer universes in stored evidence.
+    fn domain_level(
+        &mut self,
+        id: MachineId,
+        binders: &[TermHandle],
+        domain: TermHandle,
+    ) -> Checked<Level> {
+        let mut context = mathematical_kernel::Context::empty().with_signature(
+            mathematical_kernel::Signature::from_declarations(self.signature.declarations.clone()),
+        );
+        for &binder in binders {
+            context = context.extend(binder);
+        }
+        match mathematical_kernel::infer_sort(
+            &mut self.signature.arena,
+            &context,
+            domain,
+            &mut Default::default(),
+        ) {
+            Ok(Sort::Type(level)) => Ok(level),
+            _ => Err(unserved(id, "mathematical domain has no type universe")),
+        }
+    }
+
     fn family(&mut self, carrier: u32, relation: u32) -> mathematical_kernel::QuotientFamily {
+        let level = self
+            .type_level(carrier)
+            .expect("quotient formation checked its carrier");
+        let mut ty = self.signature.declarations[relation as usize].ty;
+        for _ in 0..2 {
+            let Term::Pi { codomain, .. } = self.signature.arena.get(ty) else {
+                unreachable!("the declared quotient relation takes two representatives");
+            };
+            ty = codomain;
+        }
+        let Term::Sort(Sort::Type(relation_level)) = self.signature.arena.get(ty) else {
+            unreachable!("the declared quotient relation returns a type");
+        };
         mathematical_kernel::QuotientFamily {
-            levels: [Level::Constant(0), Level::Constant(0)],
+            levels: [level, relation_level],
             carrier: self.constant(carrier),
             relation: self.constant(relation),
         }
@@ -1472,9 +1529,16 @@ impl<'p> Converter<'p, '_> {
         let ty = self.constant(carrier);
         let open = [self.variable(1), self.variable(0)];
         let formula = self.equality(id, &quotient.formula, &open, None)?;
+        let level = self
+            .type_level(carrier)
+            .ok_or_else(|| unserved(id, "quotient carrier has no type universe"))?;
+        let relation_level = self.domain_level(id, &[ty, ty], formula)?;
         let arena = &mut self.signature.arena;
-        let universe = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
-        let (mut related, mut relation_type) = (formula, universe);
+        let universe = arena.insert(Term::Sort(Sort::Type(
+            level.maximum(relation_level.clone()),
+        )));
+        let relation_universe = arena.insert(Term::Sort(Sort::Type(relation_level)));
+        let (mut related, mut relation_type) = (formula, relation_universe);
         for _ in 0..2 {
             related = arena.insert(Term::Lambda {
                 domain: ty,
@@ -1865,6 +1929,9 @@ impl<'p> Converter<'p, '_> {
             ));
         }
         let statement = pointwise.unwrap_or(stated.statement);
+        let result_level = self
+            .type_level(result_entry)
+            .ok_or_else(|| unserved(id, "quotient lift result has no type universe"))?;
         if let &[first, second] = taken.as_slice() {
             let term = self.lifted_pair(
                 id,
@@ -1872,7 +1939,7 @@ impl<'p> Converter<'p, '_> {
                 &formals,
                 &classes,
                 [first, second],
-                (result, sets, result_class),
+                (result, sets, result_class, result_level),
                 defined,
                 statement,
             )?;
@@ -1949,7 +2016,7 @@ impl<'p> Converter<'p, '_> {
         let lift = family.law(
             &mut self.signature.arena,
             mathematical_kernel::QUOTIENT_LIFT,
-            vec![Level::Constant(0)],
+            vec![result_level],
             &[result, sets, f, respect],
         );
         let class = self.variable(count - 1 - taken);
@@ -2013,7 +2080,12 @@ impl<'p> Converter<'p, '_> {
             (outer, (outer_carrier, outer_relation)),
             (inner, (inner_carrier, inner_relation)),
         ]: [(u32, (u32, u32)); 2],
-        (result, sets, result_class): (TermHandle, TermHandle, Option<(u32, u32)>),
+        (result, sets, result_class, result_level): (
+            TermHandle,
+            TermHandle,
+            Option<(u32, u32)>,
+            Level,
+        ),
         defined: u32,
         statement: u32,
     ) -> Checked<TermHandle> {
@@ -2040,7 +2112,7 @@ impl<'p> Converter<'p, '_> {
         );
         let outer_family = self.family(outer_carrier, outer_relation);
         let inner_family = self.family(inner_carrier, inner_relation);
-        let level = || vec![Level::Constant(0)];
+        let level = || vec![result_level.clone()];
 
         // The operation's arguments under the formals and `depth` binders
         // more, with representatives `a` and `b` of the two classes.
@@ -2207,20 +2279,20 @@ impl<'p> Converter<'p, '_> {
         let back = outer_family.identity_law(
             &mut self.signature.arena,
             mathematical_kernel::QUOTIENT_ID_SYM,
-            Level::Constant(0),
+            result_level.clone(),
             &[result, right_class, right_value, right_point],
         );
         let across = outer_family.identity_law(
             &mut self.signature.arena,
             mathematical_kernel::QUOTIENT_ID_TRANS,
-            Level::Constant(0),
+            result_level.clone(),
             &[result, left_value, right_value, right_class, step, back],
         );
         let left_point = inner_point(self, 4, a, b)?;
         let agrees = outer_family.identity_law(
             &mut self.signature.arena,
             mathematical_kernel::QUOTIENT_ID_TRANS,
-            Level::Constant(0),
+            result_level.clone(),
             &[
                 result,
                 left_class,
@@ -3805,27 +3877,23 @@ impl<'p> Converter<'p, '_> {
             ));
         }
         let mut fields = Vec::with_capacity(declared.fields().len());
+        let mut record_level = Level::Constant(0);
         for field in declared.fields() {
-            let entry = match field.value_type {
-                ValueType::Record(inner, ..) => self.data(id, inner)?,
-                ValueType::Scalar(ScalarType::Callable(contract), _) => {
-                    self.function_type(id, contract)?
-                }
-                _ => {
-                    return Err(unserved(
-                        id,
-                        "record of mathematical data with a field of another type",
-                    ));
-                }
-            };
-            fields.push(entry);
+            let (domain, level) =
+                self.record_field_domain(id, field.value_type, &source.fields, &fields, false)?;
+            fields.push(domain);
+            record_level = record_level.maximum(level);
         }
-        let components: Vec<_> = fields.iter().map(|&field| self.constant(field)).collect();
-        let mut ty = self
-            .signature
-            .arena
-            .product_type(&components)
-            .expect("checked not empty");
+        let (&last, before) = fields.split_last().expect("checked not empty");
+        let mut ty = last;
+        // Each domain was read under its preceding fields, so a variable
+        // already names its binder in this right-nested dependent pair.
+        for &domain in before.iter().rev() {
+            ty = self.signature.arena.insert(Term::Sigma {
+                domain,
+                codomain: ty,
+            });
+        }
         // A strict predicate contributes its checked proof to the record,
         // boxed into Type. Ordinary relevant fields retain their own identity.
         let mut constraints = Vec::new();
@@ -3861,6 +3929,7 @@ impl<'p> Converter<'p, '_> {
             read?;
         }
         if let Some(codomain) = self.signature.arena.product_type(&constraints) {
+            record_level = record_level.maximum(self.domain_level(id, &[ty], codomain)?);
             ty = self.signature.arena.insert(Term::Sigma {
                 domain: ty,
                 codomain,
@@ -3870,7 +3939,7 @@ impl<'p> Converter<'p, '_> {
         let universe = self
             .signature
             .arena
-            .insert(Term::Sort(Sort::Type(Level::Constant(0))));
+            .insert(Term::Sort(Sort::Type(record_level)));
         let name = self.name(source.declaration);
         let entry = self.push(
             Declaration::definition(0, universe, ty),
@@ -3886,6 +3955,133 @@ impl<'p> Converter<'p, '_> {
         Ok(entry)
     }
 
+    /// A field's type may refer to a type witness stored in an earlier field,
+    /// including when it occurs in a stored function's domain or result.
+    fn record_field_domain(
+        &mut self,
+        id: MachineId,
+        value: ValueType,
+        names: &[SymbolHandle],
+        previous: &[TermHandle],
+        callable_operand: bool,
+    ) -> Checked<(TermHandle, Level)> {
+        let program = self.program;
+        let arena = &mut self.signature.arena;
+        if let ValueType::Record(record, ..) = value {
+            if callable_operand && value != ValueType::record(record) {
+                return Err(unserved(
+                    id,
+                    "callable argument outside the plain mathematical carrier",
+                ));
+            }
+            if let Some((domain, _)) = program
+                .mathematical_fields
+                .iter()
+                .find(|(_, ty)| *ty == record)
+            {
+                use super::mathematics::FieldDomain;
+                return match *domain {
+                    FieldDomain::Universe(n) => {
+                        let level = Level::Constant(n);
+                        let sort = arena.insert(Term::Sort(Sort::Type(level.clone())));
+                        Ok((
+                            sort,
+                            level
+                                .successor()
+                                .ok_or_else(|| unserved(id, "record universe level overflow"))?,
+                        ))
+                    }
+                    FieldDomain::Witness(symbol) => {
+                        let (at, domain) = names
+                            .iter()
+                            .zip(previous)
+                            .enumerate()
+                            .find_map(|(at, (&field, &domain))| {
+                                (field == symbol).then_some((at, domain))
+                            })
+                            .ok_or_else(|| {
+                                unserved(id, "field type must be an earlier type in this record")
+                            })?;
+                        let Term::Sort(Sort::Type(level)) = arena.get(domain) else {
+                            return Err(unserved(
+                                id,
+                                "dependent field names a value outside a type universe",
+                            ));
+                        };
+                        Ok((self.variable(index(id, previous.len() - 1 - at)?), level))
+                    }
+                };
+            }
+            if callable_operand {
+                let source = program.record_source(id, record)?;
+                if !program
+                    .typed
+                    .unique_data_definition_by_symbol(source.declaration)
+                    .is_some_and(|data| {
+                        data.requires_facts.is_empty() && program.is_mathematical_data(data)
+                    })
+                {
+                    return Err(unserved(
+                        id,
+                        "callable argument outside the plain mathematical carrier",
+                    ));
+                }
+            }
+            let entry = self.data(id, record)?;
+            let declared_ty = self.signature.declarations[entry as usize].ty;
+            let Term::Sort(Sort::Type(level)) = self.signature.arena.get(declared_ty) else {
+                return Err(unserved(id, "record field declaration is not a type"));
+            };
+            return Ok((self.constant(entry), level));
+        }
+        let ValueType::Scalar(ScalarType::Callable(contract), _) = value else {
+            return Err(unserved(
+                id,
+                "record field or callable operand outside the mathematical stratum",
+            ));
+        };
+        let row = program
+            .callables
+            .contracts
+            .get(contract)
+            .ok_or_else(|| unserved(id, "mathematical argument lost its callable contract"))?;
+        let signature = &row.signature;
+        if !signature.requires.is_empty()
+            || !signature.erased.is_empty()
+            || !signature.borrowed.is_empty()
+            || signature.crashes != crate::body::CrashCeiling::DeclaredNone
+            || !row.envelope.service_reach.is_empty()
+            || !row.envelope.invocations.is_empty()
+            || row.envelope.blocks
+            || row.envelope.suspends
+            || !matches!(&row.envelope.termination,
+                terminal_psi::TerminalCallableTermination::Terminates { premises } if premises.is_empty())
+        {
+            return Err(unserved(
+                id,
+                "callable argument without an unconditional mathematical denotation",
+            ));
+        }
+        let result = signature
+            .result
+            .ok_or_else(|| unserved(id, "mathematical stored callable without a result"))?;
+        if signature.parameters.is_empty() {
+            return Err(unserved(
+                id,
+                "mathematical stored callable without a parameter",
+            ));
+        }
+        let (mut body, mut level) = self.record_field_domain(id, result, names, previous, true)?;
+        for &parameter in signature.parameters.iter().rev() {
+            let (domain, argument_level) =
+                self.record_field_domain(id, parameter, names, previous, true)?;
+            let codomain = shift(&mut self.signature.arena, body, 0, 1);
+            body = self.signature.arena.insert(Term::Pi { domain, codomain });
+            level = level.maximum(argument_level);
+        }
+        Ok((body, level))
+    }
+
     /// The field at this position of a value of the record at `entry`.
     fn component(
         &mut self,
@@ -3893,7 +4089,7 @@ impl<'p> Converter<'p, '_> {
         entry: u32,
         value: TermHandle,
         field: usize,
-    ) -> Checked<(TermHandle, u32)> {
+    ) -> Checked<TermHandle> {
         let SignatureEntryKind::Record {
             fields,
             strict_conditions,
@@ -3911,13 +4107,10 @@ impl<'p> Converter<'p, '_> {
             self.signature.arena.insert(Term::Fst { pair: value })
         };
         let count = fields.len();
-        let ty = *fields
-            .get(field)
-            .ok_or_else(|| unserved(id, "field position outside its record"))?;
-        Ok((
-            self.signature.arena.tuple_component(value, field, count),
-            ty,
-        ))
+        if field >= count {
+            return Err(unserved(id, "field position outside its record"));
+        }
+        Ok(self.signature.arena.tuple_component(value, field, count))
     }
 
     fn shape(&self, data: u32) -> PlainData {
@@ -3957,55 +4150,22 @@ impl<'p> Converter<'p, '_> {
         if let Some(&(_, entry)) = self.function_types.iter().find(|(key, _)| *key == contract) {
             return Ok(entry);
         }
-        let row = self
+        let (ty, level) = self.record_field_domain(
+            id,
+            ValueType::plain(ScalarType::Callable(contract)),
+            &[],
+            &[],
+            false,
+        )?;
+        let name = self
             .program
             .callables
             .contracts
             .get(contract)
-            .ok_or_else(|| unserved(id, "mathematical argument lost its callable contract"))?;
-        if !row.signature.requires.is_empty()
-            || row.signature.crashes != crate::body::CrashCeiling::DeclaredNone
-            || !row.envelope.service_reach.is_empty()
-            || !row.envelope.invocations.is_empty()
-            || row.envelope.blocks
-            || row.envelope.suspends
-            || !matches!(&row.envelope.termination,
-                terminal_psi::TerminalCallableTermination::Terminates { premises } if premises.is_empty())
-        {
-            return Err(unserved(
-                id,
-                "callable argument without an unconditional mathematical denotation",
-            ));
-        }
-        // A theorem can quantify over every such function. An executable
-        // descriptor, a qualified domain or borrowed authority does not
-        // supply a mathematical function on all values of the plain carrier.
-        for &value in row.signature.parameters.iter().chain(&row.signature.result) {
-            let ValueType::Record(record, ..) = value else {
-                return Err(unserved(id, "callable argument over a runtime carrier"));
-            };
-            let source = self.program.record_source(id, record)?;
-            if value != ValueType::record(record)
-                || !self
-                    .program
-                    .typed
-                    .unique_data_definition_by_symbol(source.declaration)
-                    .is_some_and(|data| {
-                        data.requires_facts.is_empty() && self.program.is_mathematical_data(data)
-                    })
-            {
-                return Err(unserved(
-                    id,
-                    "callable argument outside the plain mathematical carrier",
-                ));
-            }
-        }
-        let name = row.identity.clone();
-        let (ty, _) = self.value_ty(id, ValueType::plain(ScalarType::Callable(contract)))?;
-        let universe = self
-            .signature
-            .arena
-            .insert(Term::Sort(Sort::Type(Level::Constant(0))));
+            .ok_or_else(|| unserved(id, "mathematical argument lost its callable contract"))?
+            .identity
+            .clone();
+        let universe = self.signature.arena.insert(Term::Sort(Sort::Type(level)));
         index(id, self.signature.declarations.len() + 1)?;
         let entry = self.push(
             Declaration::definition(0, universe, ty),
@@ -4043,8 +4203,7 @@ impl<'p> Converter<'p, '_> {
             let carrier = self.declare_integers(id)?;
             return Ok((self.constant(carrier), carrier));
         }
-        // A stored callable of one plain parameter is the function from it:
-        // the kernel's `Π`, at the entry of its result.
+        // Each parameter binds one argument of the stored mathematical function.
         if let ValueType::Scalar(ScalarType::Callable(contract), _) = value_type {
             let signature = self
                 .program
@@ -4053,24 +4212,28 @@ impl<'p> Converter<'p, '_> {
                 .get(contract)
                 .map(|row| row.signature.clone())
                 .ok_or_else(|| unserved(id, "stored callable lost its contract"))?;
-            let (&[parameter], Some(result), true, true) = (
-                signature.parameters.as_slice(),
-                signature.result,
-                signature.erased.is_empty(),
-                signature.borrowed.is_empty(),
-            ) else {
+            let Some(result) = signature.result else {
                 return Err(unserved(
                     id,
-                    "mathematical stored callable of other than one plain parameter and a result",
+                    "mathematical stored callable without a result",
                 ));
             };
-            let (domain, _) = self.value_ty(id, parameter)?;
-            let (codomain, entry) = self.value_ty(id, result)?;
-            let codomain = shift(&mut self.signature.arena, codomain, 0, 1);
-            return Ok((
-                self.signature.arena.insert(Term::Pi { domain, codomain }),
-                entry,
-            ));
+            if signature.parameters.is_empty()
+                || !signature.erased.is_empty()
+                || !signature.borrowed.is_empty()
+            {
+                return Err(unserved(
+                    id,
+                    "mathematical stored callable without plain parameters",
+                ));
+            }
+            let (mut body, entry) = self.value_ty(id, result)?;
+            for &parameter in signature.parameters.iter().rev() {
+                let (domain, _) = self.value_ty(id, parameter)?;
+                let codomain = shift(&mut self.signature.arena, body, 0, 1);
+                body = self.signature.arena.insert(Term::Pi { domain, codomain });
+            }
+            return Ok((body, entry));
         }
         self.ty(id, value_type)
     }
@@ -4436,9 +4599,9 @@ impl<'p> Converter<'p, '_> {
         let mut ty = result;
         let ordinary = callables.len() + count;
         if self.uses_witness(term, ordinary, premises.len()) {
-            term = self.under_premises(term, ordinary, premises.len());
+            term = self.under_premises(term, ordinary, premises.len(), premises.len());
             for (at, &premise) in premises.iter().enumerate().rev() {
-                let domain = shift(&mut self.signature.arena, premise, 0, at as u32);
+                let domain = self.under_premises(premise, ordinary, premises.len(), at);
                 term = self
                     .signature
                     .arena
@@ -6486,7 +6649,13 @@ impl<'p> Converter<'p, '_> {
             SignatureEntryKind::Record { fields, .. } => {
                 let mut values = Vec::with_capacity(fields.len());
                 for field in fields.clone() {
-                    values.push(self.inhabitant(id, field)?);
+                    let Term::Constant { declaration, .. } = self.signature.arena.get(field) else {
+                        return Err(unserved(
+                            id,
+                            "fuel recursion needs a checked initial value of its dependent result",
+                        ));
+                    };
+                    values.push(self.inhabitant(id, declaration)?);
                 }
                 let (&last, before) = values
                     .split_last()
@@ -7260,7 +7429,7 @@ impl<'p> Converter<'p, '_> {
                 };
                 let entry = self.data(id, record)?;
                 let value = self.expression(id, base, scope)?.term;
-                Ok(plain(self.component(id, entry, value, *field)?.0))
+                Ok(plain(self.component(id, entry, value, *field)?))
             }
             ExpressionKind::Record { fields, .. } => {
                 let mut operands = vec![None; fields.len()];
@@ -7350,6 +7519,33 @@ impl<'p> Converter<'p, '_> {
             } => {
                 let outer = callable_shift(scope);
                 let head = match *head {
+                    AppliedHead::Project(record) => {
+                        let entry = self.data(id, record)?;
+                        let SignatureEntryKind::Quotient {
+                            carrier, relation, ..
+                        } = self.signature.entries[entry as usize].kind
+                        else {
+                            return Err(unserved(id, "projection has no mathematical quotient"));
+                        };
+                        let [argument] = arguments.as_slice() else {
+                            return Err(unserved(
+                                id,
+                                "quotient projection requires one representative",
+                            ));
+                        };
+                        let representative = self.expression(id, argument, scope)?.term;
+                        let family = self.family(carrier, relation);
+                        return Ok(plain(
+                            family.project(&mut self.signature.arena, representative),
+                        ));
+                    }
+                    AppliedHead::Type(value) => {
+                        if !arguments.is_empty() || !machines.is_empty() {
+                            return Err(unserved(id, "a stored type witness takes no arguments"));
+                        }
+                        let (term, _) = self.record_field_domain(id, value, &[], &[], false)?;
+                        return Ok(plain(term));
+                    }
                     AppliedHead::Parameter(symbol) => {
                         let mut operands = Vec::with_capacity(arguments.len());
                         for argument in arguments {
@@ -7866,7 +8062,10 @@ impl<'p> Converter<'p, '_> {
             index(id, self.signature.declarations.len() + 1)?;
             // For all formals, given a proof of each premise, the equality.
             let ordinary = callables.len() + count;
-            let dependent = self.uses_witness(goal, ordinary, premises.len());
+            let dependent = self.uses_witness(goal, ordinary, premises.len())
+                || premises
+                    .iter()
+                    .any(|&premise| self.uses_witness(premise, ordinary, premises.len()));
             let (mut statement, goal, clause_proof) = if dependent {
                 let LawProof::Direct(script) = clause_proof else {
                     return Err(unserved(id, "inductive law with proof-dependent operands"));
@@ -7877,10 +8076,10 @@ impl<'p> Converter<'p, '_> {
                         "selected requirement with proof-dependent operands",
                     ));
                 }
-                let body = self.under_premises(goal, ordinary, premises.len());
+                let body = self.under_premises(goal, ordinary, premises.len(), premises.len());
                 let mut statement = body;
                 for (at, &premise) in premises.iter().enumerate().rev() {
-                    let domain = shift(&mut self.signature.arena, premise, 0, at as u32);
+                    let domain = self.under_premises(premise, ordinary, premises.len(), at);
                     statement = self.signature.arena.insert(Term::Pi {
                         domain,
                         codomain: statement,
@@ -8379,7 +8578,7 @@ impl<'p> Converter<'p, '_> {
                         continue;
                     }
                     match (field, parameter) {
-                        (Some((entry, at)), _) => self.component(id, entry, operands[0], at)?.0,
+                        (Some((entry, at)), _) => self.component(id, entry, operands[0], at)?,
                         // A machine parameter applied to its arguments, or
                         // passed whole to a generic machine.
                         (None, Some(variable)) => {
@@ -9038,11 +9237,17 @@ impl<'p> Converter<'p, '_> {
                     }
                     // A machine parameter states no law: as an operand it is a
                     // term, and as a statement it would say nothing.
-                    AppliedHead::Parameter(_) if nested || returns => Ok(()),
-                    AppliedHead::Parameter(_) => Err(unserved(
-                        machine,
-                        "law body calls a machine parameter as a statement",
-                    )),
+                    AppliedHead::Project(_) | AppliedHead::Type(_) | AppliedHead::Parameter(_)
+                        if nested || returns =>
+                    {
+                        Ok(())
+                    }
+                    AppliedHead::Project(_) | AppliedHead::Type(_) | AppliedHead::Parameter(_) => {
+                        Err(unserved(
+                            machine,
+                            "law body calls a machine parameter as a statement",
+                        ))
+                    }
                 }
             }
             ExpressionKind::Case { fields, .. } if nested || returns => {

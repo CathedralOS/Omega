@@ -138,10 +138,11 @@ one unit less as what a self-citation names; with no fuel left there is no
 such hypothesis and the goal must follow without it.
 
 Two classes of a quotient are equal when their representatives are related.
-When the search proves no equality of two classes, `Proving::sound` in
-`laws.rs` reads the representative out of each side, proves the relation's
-formula at the two with the same search and evidence, and applies the
-kernel's soundness assumption for quotients to that proof. The kernel's
+When the search reaches an equality of classes, `Proving::sound` unfolds
+named projections to recover their representatives. It checks supplied
+evidence at the selected relation on those representatives or proves that
+relation from the available hypotheses. The resulting term applies the
+kernel's quotient soundness assumption to that proof. The kernel's
 receipt then counts the assumptions the law rests on: the quotient type, the
 class of a value and soundness.
 
