@@ -188,37 +188,6 @@ impl Program<'_> {
         match self.node(id, assignment.target)? {
             ExpressionNode::Name(path) => {
                 let slot = self.slot_of(id, slots, path)?;
-                if let Some((referent, _)) = self.reference_referent(id, slots[slot].value_type)? {
-                    let descriptor = crate::Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Slot(slot),
-                        result: Some(slots[slot].value_type),
-                        source,
-                    };
-                    let destination = crate::Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Referent(Box::new(descriptor)),
-                        result: Some(referent),
-                        source,
-                    };
-                    self.reference_place_access(
-                        id,
-                        slots,
-                        &destination,
-                        language_core::ReferenceAccess::WriteOnly,
-                    )?;
-                    self.authorized(id, referent, Access::Replace)?;
-                    let value = self.expression(id, slots, assignment.value, Some(referent))?;
-                    if !value.diverges() && !self.agrees(value.result, Some(referent)) {
-                        return Err(assigned(self, &value, referent));
-                    }
-                    return Ok(Statement::Store {
-                        slot_home: None,
-                        destination,
-                        value,
-                        source,
-                    });
-                }
                 if !slots[slot].assignable {
                     return Err(write_refusal(
                         &slots[slot],
