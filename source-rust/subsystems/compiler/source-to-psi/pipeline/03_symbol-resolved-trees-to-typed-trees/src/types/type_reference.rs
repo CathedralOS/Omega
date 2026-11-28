@@ -4,135 +4,10 @@ domain constraint normalization, closed const-argument applications, and
 generic origin validation.
 */
 
-pub(crate) mod domain_aliases {
-    use crate::source_resolved as resolved;
-    use diagnostics::Diagnostic;
-
-    #[derive(Debug, Clone)]
-    pub(crate) struct ExpandedDomainReference {
-        pub(crate) symbol: symbols::SymbolHandle,
-        pub(crate) path: Vec<resolved::name::DiagnosticName>,
-        pub(crate) applying_alias: Option<symbols::SymbolHandle>,
-    }
-
-    /// A fixed alias supplies the implicit carrier of each direct member even
-    /// when no type or cast mentions the alias. Explicit indices still need
-    /// their own authored arguments.
-    pub(crate) fn retain_member_applications(
-        program: &mut crate::source_state::TypedTrees,
-        first: usize,
-    ) -> Result<(), Diagnostic> {
-        use crate::source_state::domain::{index_argument_is_closed, index_parameters};
-        for position in first..program.domain_definitions().len() {
-            let definition = program.domain_definitions().at(position);
-            let Some(alias) = &definition.alias else {
-                continue;
-            };
-            let carrier = definition.target_type;
-            if !definition.type_parameters.is_empty() || !index_argument_is_closed(program, carrier)
-            {
-                continue;
-            }
-            let members = alias
-                .constituents
-                .iter()
-                .enumerate()
-                .filter_map(|(ordinal, edge)| {
-                    let member = program.domain_definition(edge.domain_symbol)?;
-                    index_parameters(program, member)
-                        .is_empty()
-                        .then_some((ordinal, member.symbol))
-                })
-                .collect::<Vec<_>>();
-            let row = program.roots.domain_definitions.handle_at(position as u32);
-            for (ordinal, member) in members {
-                let identity = program.retain_domain_application(member, carrier, &[])?;
-                program
-                    .tables
-                    .domain_definitions
-                    .get_mut(row)
-                    .alias
-                    .as_mut()
-                    .expect("the direct members came from this alias")
-                    .constituents[ordinal]
-                    .semantic_domain = identity;
-            }
-        }
-        Ok(())
-    }
-    pub(crate) fn expand_domain_reference(
-        program: &resolved::SymbolResolvedTrees,
-        symbol: symbols::SymbolHandle,
-        path: Vec<resolved::name::DiagnosticName>,
-    ) -> Result<Vec<ExpandedDomainReference>, Diagnostic> {
-        fn expand(
-            program: &resolved::SymbolResolvedTrees,
-            symbol: symbols::SymbolHandle,
-            path: Vec<resolved::name::DiagnosticName>,
-            stack: &mut Vec<symbols::SymbolHandle>,
-            seen: &mut Vec<symbols::SymbolHandle>,
-        ) -> Result<Vec<ExpandedDomainReference>, Diagnostic> {
-            if let Some(cycle_start) = stack.iter().position(|candidate| *candidate == symbol) {
-                let cycle = stack[cycle_start..]
-                    .iter()
-                    .copied()
-                    .chain(std::iter::once(symbol))
-                    .filter_map(|candidate| program.domain_definition_by_symbol(candidate))
-                    .map(|domain| domain.name.to_string())
-                    .collect::<Vec<_>>()
-                    .join(" -> ");
-                return Err(Diagnostic::error(format!("domain alias cycle: {cycle}")));
-            }
-            // Distinct paths through nested aliases may name the same
-            // declaration. Keep its first source path and expand it once.
-            if symbol.is_valid() {
-                if seen.contains(&symbol) {
-                    return Ok(Vec::new());
-                }
-                seen.push(symbol);
-            }
-            let Some(domain) = program.domain_definition_by_symbol(symbol) else {
-                return Ok(vec![ExpandedDomainReference {
-                    symbol,
-                    path,
-                    applying_alias: stack.last().copied(),
-                }]);
-            };
-            let Some(alias) = domain.alias.as_ref() else {
-                return Ok(vec![ExpandedDomainReference {
-                    symbol,
-                    path,
-                    applying_alias: stack.last().copied(),
-                }]);
-            };
-            if alias.constituents.is_empty() {
-                return Err(Diagnostic::error(format!(
-                    "domain alias `{}` must name at least one constituent",
-                    domain.name
-                )));
-            }
-
-            stack.push(symbol);
-            let mut expanded = Vec::new();
-            for constituent in &alias.constituents {
-                let constituent_path = program.domain_path_members(constituent.domain).to_vec();
-                expanded.extend(expand(
-                    program,
-                    constituent.domain_symbol,
-                    constituent_path,
-                    stack,
-                    seen,
-                )?);
-            }
-            stack.pop();
-            Ok(expanded)
-        }
-
-        expand(program, symbol, path, &mut Vec::new(), &mut Vec::new())
-    }
-}
 #[path = "type_reference/carrier_qualifications.rs"]
 pub(crate) mod carrier_qualifications;
+#[path = "type_reference/domain_aliases.rs"]
+pub(crate) mod domain_aliases;
 
 pub(crate) mod domain_constraints {
     use super::carrier_qualifications::CarrierQualifications;
@@ -314,9 +189,12 @@ pub(crate) mod domain_constraints {
             let source_domain = source
                 .domain_definition_by_symbol(domain.symbol)
                 .expect("typed alias declaration must have a resolved source");
-            for atom in
-                expand_domain_reference(source, domain.symbol, vec![source_domain.name.clone()])?
-            {
+            for atom in expand_domain_reference(
+                source,
+                program,
+                domain.symbol,
+                vec![source_domain.name.clone()],
+            )? {
                 let name = if atom.symbol.is_valid() {
                     atom.path
                         .last()
@@ -325,20 +203,24 @@ pub(crate) mod domain_constraints {
                 } else {
                     Identifier::generated(atom.path.joined_path())
                 };
-                let identity = if domain_by_symbol(program, atom.symbol).is_some_and(|member| {
+                let (identity, arguments) = if let Some(applied) = atom.application {
+                    applied
+                } else if domain_by_symbol(program, atom.symbol).is_some_and(|member| {
                     crate::source_state::domain::index_parameters(program, member).is_empty()
                 }) {
-                    let alias_carrier = atom
-                        .applying_alias
-                        .and_then(|alias| program.domain_definition(alias))
-                        .filter(|alias| alias.type_parameters.is_empty())
-                        .map_or(carrier, |alias| alias.target_type);
-                    program.retain_domain_application(atom.symbol, alias_carrier, &[])?
+                    (
+                        program.retain_domain_application(
+                            atom.symbol,
+                            atom.carrier.unwrap_or(carrier),
+                            &[],
+                        )?,
+                        Vec::new(),
+                    )
                 } else {
-                    Default::default()
+                    (Default::default(), Vec::new())
                 };
                 let constraint = if let Some(member) = domain_by_symbol(program, atom.symbol) {
-                    member.applied_constraint(name, Vec::new(), identity)
+                    member.applied_constraint(name, arguments, identity)
                 } else {
                     DomainConstraint {
                         name,

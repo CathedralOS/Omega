@@ -30,6 +30,8 @@ use crate::record::PackagePolicyOperatorShape;
 use crate::record::PackagePolicyTraitShape;
 use crate::record::PackageReviewDataKind;
 use crate::record::PackageReviewDomainClassification;
+use crate::record::PackageReviewDomainEstablishmentRoute;
+use crate::record::PackageReviewDomainRequirements;
 use crate::record::PackageReviewDomainSemanticRole;
 
 pub(in crate::encoding::encode) fn type_alias(
@@ -166,6 +168,7 @@ pub(in crate::encoding) fn conformance_shape(
 pub(in crate::encoding::encode) fn domain_shape(
     encoder: &mut Encoder,
     shape: &PackagePolicyDomainShape,
+    version: u16,
 ) -> Result<(), PackageReviewEncodingError> {
     encoder.field_by("identity", &shape.identity, encode_nominal)?;
     encoder.sequence_field("type_parameters", &shape.type_parameters, type_parameter)?;
@@ -183,11 +186,38 @@ pub(in crate::encoding::encode) fn domain_shape(
     encoder.field("predicate_facts", |encoder| {
         encoder.sequence(&shape.predicate_facts, encode_contract_fact)
     })?;
-    encoder.field("alias_expansion", |encoder| {
-        encoder.option(shape.alias_expansion.as_deref(), |encoder, atoms| {
-            encoder.sequence_field("atoms", atoms, encode_domain_alias_atom)
-        })
-    })?;
+    let requirements = shape
+        .requirements_for_version(version)
+        .map_err(PackageReviewEncodingError::new)?;
+    match requirements {
+        PackageReviewDomainRequirements::Legacy(declarations) => {
+            encoder.field("alias_expansion", |encoder| {
+                encoder.option(declarations.as_deref(), |encoder, atoms| {
+                    encoder.sequence_field("atoms", atoms, encode_domain_alias_atom)
+                })
+            })?;
+        }
+        PackageReviewDomainRequirements::Inherited(atoms)
+        | PackageReviewDomainRequirements::Alias(atoms) => {
+            encoder.field("domain_requirements", |encoder| {
+                if matches!(requirements, PackageReviewDomainRequirements::Alias(_)) {
+                    encoder.tag("alias", 3);
+                } else if atoms.is_empty() {
+                    encoder.tag("none", 0);
+                    return Ok(());
+                } else {
+                    encoder.tag("inherited", 2);
+                }
+                encoder.sequence_field("atoms", atoms, |encoder, atom| {
+                    encoder.field_by("declaration", &atom.declaration, encode_nominal)?;
+                    encoder.field("application", |encoder| {
+                        encoder.option(atom.application.as_ref(), encode_type_identity)
+                    })?;
+                    encode_domain_issuance(encoder, atom.issuance.as_deref())
+                })
+            })?;
+        }
+    }
     encoder.field("classification", |encoder| {
         match shape.classification {
             None => encoder.tag("none", 0),
@@ -213,8 +243,15 @@ pub(in crate::encoding::encode) fn domain_shape(
             Ok(())
         })
     })?;
+    encode_domain_issuance(encoder, shape.issuance.as_deref())
+}
+
+fn encode_domain_issuance(
+    encoder: &mut Encoder,
+    issuance: Option<&[PackageReviewDomainEstablishmentRoute]>,
+) -> Result<(), PackageReviewEncodingError> {
     encoder.field("issuance", |encoder| {
-        encoder.option(shape.issuance.as_deref(), |encoder, routes| {
+        encoder.option(issuance, |encoder, routes| {
             encoder.sequence(routes, encode_domain_establishment_route)
         })
     })

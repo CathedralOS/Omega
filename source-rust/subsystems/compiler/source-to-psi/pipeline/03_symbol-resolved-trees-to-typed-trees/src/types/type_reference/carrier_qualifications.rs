@@ -116,7 +116,7 @@ impl DomainUse<'_> {
         // Written qualifications can be visited before a fixed alias has retained
         // its implicit carrier. Its resolved source edges already identify leaves
         // with no explicit indices on this carrier.
-        super::domain_aliases::expand_domain_reference(source, domain.symbol, Vec::new())
+        super::domain_aliases::expand_domain_reference(source, program, domain.symbol, Vec::new())
             .ok()?
             .into_iter()
             .map(|leaf| {

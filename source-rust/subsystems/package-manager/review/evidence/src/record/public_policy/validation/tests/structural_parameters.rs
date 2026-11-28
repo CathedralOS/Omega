@@ -141,21 +141,25 @@ fn saved_structural_positions_are_unique_ordered_source_parameters() {
     }
 }
 
-#[test]
-fn a_saved_domain_distinguishes_unrestricted_denied_and_named_issuance() {
-    let mut base = policy(Some(vec![1, 3]));
-    base.public_api.domains.push(PackagePolicyDomainShape {
+fn domain_without_requirements() -> PackagePolicyDomainShape {
+    PackagePolicyDomainShape {
         identity: identity("Initialized"),
         type_parameters: vec![],
         target_type: type_identity(U64),
         index_arguments: vec![],
         predicate_presence: language_core::DomainPredicatePresence::Absent,
         predicate_facts: vec![],
-        alias_expansion: None,
+        requirements: crate::record::PackageReviewDomainRequirements::Inherited(Vec::new()),
         classification: None,
         semantic_roles: vec![],
         issuance: None,
-    });
+    }
+}
+
+#[test]
+fn a_saved_domain_distinguishes_unrestricted_denied_and_named_issuance() {
+    let mut base = policy(Some(vec![1, 3]));
+    base.public_api.domains.push(domain_without_requirements());
     let issuers = vec![PackageReviewDomainEstablishmentRoute::BoundaryRequirement {
         trait_identity: identity("TableSource"),
         requirement_identity: identity("TableSource::provide"),
@@ -166,6 +170,120 @@ fn a_saved_domain_distinguishes_unrestricted_denied_and_named_issuance() {
         assert_eq!(recover(&base), Ok(base.clone()));
         assert!(encoded.insert(base.canonical_bytes().unwrap()));
     }
+}
+
+#[test]
+fn a_saved_domain_distinguishes_inherited_requirements_aliases_and_legacy_declarations() {
+    use PackageReviewDomainRequirements::{Alias, Inherited, Legacy};
+    let mut baseline = policy(Some(vec![1, 3]));
+    baseline
+        .public_api
+        .domains
+        .push(domain_without_requirements());
+    let atom = PackageReviewDomainAtom {
+        declaration: identity("Issued"),
+        application: None,
+        issuance: Some(vec![PackageReviewDomainEstablishmentRoute::ExactMachine {
+            machine_identity: identity("issue"),
+        }]),
+    };
+    let mut encodings = std::collections::BTreeSet::new();
+    for requirements in [
+        Inherited(vec![]),
+        Inherited(vec![atom.clone()]),
+        Alias(vec![atom.clone()]),
+    ] {
+        baseline.public_api.domains[0].requirements = requirements;
+        assert_eq!(recover(&baseline), Ok(baseline.clone()));
+        assert!(encodings.insert(baseline.canonical_bytes().unwrap()));
+    }
+    baseline.public_api.domains[0].requirements = Alias(vec![atom.clone()]);
+    baseline.public_api.domains[0].issuance = Some(Vec::new());
+    assert_eq!(
+        recover(&baseline),
+        Err(PackagePolicyRecoveryError::InvalidValue)
+    );
+    baseline.public_api.domains[0].issuance = None;
+    baseline.public_api.domains[0].requirements = Alias(vec![atom.clone(), atom.clone()]);
+    assert_eq!(
+        recover(&baseline),
+        Err(PackagePolicyRecoveryError::InvalidValue)
+    );
+    baseline.public_api.domains[0].requirements = Alias(vec![]);
+    assert_eq!(
+        recover(&baseline),
+        Err(PackagePolicyRecoveryError::InvalidValue)
+    );
+    baseline.schema_version = crate::encoding::BASELINE_WITH_DATAGRAM_REPLIES;
+    for legacy in [None, Some(vec![atom.declaration])] {
+        baseline.public_api.domains[0].requirements = Legacy(legacy);
+        assert_eq!(recover(&baseline), Ok(baseline.clone()));
+        assert!(encodings.insert(baseline.canonical_bytes().unwrap()));
+    }
+    let domain_row = |policy: &PackagePolicyBaseline| {
+        policy
+            .canonical_rows_with_limits(Default::default())
+            .unwrap()
+            .0
+            .into_iter()
+            .find(|row| row.kind() == PackagePolicyRowKind::PublicDomain)
+            .unwrap()
+    };
+    let historical = domain_row(&baseline);
+    baseline.schema_version = PACKAGE_POLICY_BASELINE_VERSION;
+    assert!(baseline.canonical_bytes().is_err());
+    baseline.public_api.domains[0].requirements = Inherited(Vec::new());
+    let current = domain_row(&baseline);
+    assert_eq!(current.key_bytes(), historical.key_bytes());
+    assert_ne!(current.canonical_bytes(), historical.canonical_bytes());
+}
+
+#[test]
+fn an_applied_alias_checks_the_package_owners_of_its_type_arguments() {
+    use application_identity::type_identity::{
+        encoding::{atom, byte_atom, compound},
+        vocabulary::{Label, NameForm, OwnerForm, TypeForm},
+    };
+    let nominal = |owner, path| {
+        compound(
+            NameForm::Nominal,
+            [
+                byte_atom(OwnerForm::Package, &[owner; 32]),
+                atom(Label::Path, path),
+            ],
+        )
+    };
+    let family = atom(Label::Name, &nominal(0x56, "Marked"));
+    let foreign = compound(
+        TypeForm::Named,
+        [atom(Label::Name, &nominal(0x42, "Carrier"))],
+    );
+    let mut policy = policy(Some(vec![1, 3]));
+    policy.public_api.traits.clear();
+    let mut alias = domain_without_requirements();
+    alias.requirements = PackageReviewDomainRequirements::Alias(vec![PackageReviewDomainAtom {
+        declaration: identity("Marked"),
+        application: Some(PackageReviewTypeIdentity {
+            canonical: compound(TypeForm::Generic, [family, foreign]),
+        }),
+        issuance: None,
+    }]);
+    policy.public_api.domains.push(alias);
+    assert_eq!(recover(&policy), Ok(policy.clone()));
+    assert!(
+        policy
+            .validate_package_membership(|_| true, Default::default())
+            .is_ok()
+    );
+    let failure = policy
+        .validate_package_membership(|owner| owner == package(), Default::default())
+        .unwrap_err();
+    assert_eq!(
+        failure.error(),
+        crate::encoding::PackagePolicyMembershipError::UnknownPackage {
+            package: semantic_vocabulary::PackageKeyIdentity::from_digest([0x42; 32]).unwrap(),
+        }
+    );
 }
 
 #[test]

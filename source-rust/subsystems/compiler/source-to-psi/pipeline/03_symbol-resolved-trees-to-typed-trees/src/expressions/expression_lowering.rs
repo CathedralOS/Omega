@@ -222,6 +222,7 @@ pub(crate) mod expression {
             }
             let expanded = expand_domain_reference(
                 program,
+                target,
                 domain_symbol,
                 vec![domain_definition.name.clone()],
             )?;
@@ -232,11 +233,10 @@ pub(crate) mod expression {
                     target,
                     value,
                     atom.symbol,
-                    atom.applying_alias
-                        .and_then(|alias| target.domain_definition(alias))
-                        .map(|alias| alias.target_type)
-                        .or(carrier),
-                    arguments,
+                    atom.carrier.or(carrier),
+                    atom.application
+                        .as_ref()
+                        .map_or(arguments, |(_, indices)| indices.as_slice()),
                 )?);
             }
             let predicate = combine_conjunction(target, lowered)?;

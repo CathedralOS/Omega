@@ -1499,79 +1499,107 @@ pub mod domain {
                 .is_some_and(|laid| matches(laid.semantic_type))
     }
 
-    /// Expand the direct declaration edges of a transparent alias. A diamond
-    /// names a leaf once. A missing edge or cycle cannot produce a partial set.
+    /// The exact nominal domains a declaration inherits from its parent and carrier.
+    pub fn inherited_domain_applications(
+        program: &TypedTrees,
+        domain: &DomainDefinition,
+    ) -> Vec<(SymbolHandle, semantic_vocabulary::SemanticDomainId)> {
+        use crate::source_state::{
+            operator::declared_domain_constraints, types::DomainConstraintSubject,
+        };
+        let mut required = Vec::new();
+        if let Some(parent) = refinement_parent(program, domain) {
+            required.push((parent.domain_symbol, parent.semantic_domain));
+        }
+        if program.contains_type_reference(domain.target_type) {
+            required.extend(
+                declared_domain_constraints(program, domain.target_type)
+                    .into_iter()
+                    .filter(|constraint| constraint.subject == DomainConstraintSubject::Declared)
+                    .map(|constraint| (constraint.symbol, constraint.semantic_id)),
+            );
+        }
+        required
+    }
+
+    /// Flatten a transparent alias to its applied domains. Each alias also
+    /// requires the qualifications on its carrier, even when another alias
+    /// names it from a broader carrier. Shared applications contribute once.
     pub fn expanded_alias_members(
         program: &TypedTrees,
         symbol: SymbolHandle,
     ) -> Result<Vec<(&DomainDefinition, semantic_vocabulary::SemanticDomainId)>, &'static str> {
-        fn visit<'a>(
-            program: &'a TypedTrees,
-            symbol: SymbolHandle,
-            identity: semantic_vocabulary::SemanticDomainId,
-            active: &mut Vec<SymbolHandle>,
-            done: &mut Vec<SymbolHandle>,
-            leaves: &mut Vec<(&'a DomainDefinition, semantic_vocabulary::SemanticDomainId)>,
-        ) -> Result<(), &'static str> {
-            let definition = program
-                .domain_definition(symbol)
-                .ok_or("domain alias constituent without a resolved declaration")?;
-            if let Some(alias) = &definition.alias {
-                if done.contains(&symbol) {
-                    return Ok(());
+        use semantic_vocabulary::SemanticDomainId;
+        use std::collections::HashSet;
+        enum Edge {
+            Enter(SymbolHandle, SemanticDomainId),
+            Finish(usize),
+        }
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Visit {
+            Unseen,
+            Active,
+            Complete,
+        }
+        let root = program
+            .domain_definition(symbol)
+            .ok_or("domain alias without a declaration")?;
+        let mut edges = vec![Edge::Enter(root.symbol, root.semantic_id)];
+        let mut visited = vec![Visit::Unseen; program.domain_definitions().len()];
+        let mut applications = HashSet::new();
+        let mut leaves = Vec::new();
+        while let Some(edge) = edges.pop() {
+            let (symbol, identity) = match edge {
+                Edge::Enter(symbol, identity) => (symbol, identity),
+                Edge::Finish(position) => {
+                    visited[position] = Visit::Complete;
+                    continue;
                 }
-                if active.contains(&symbol) {
-                    return Err("domain alias cycle");
+            };
+            let position = program
+                .domain_position_by_symbol(symbol)
+                .ok_or("domain alias constituent without a resolved declaration")?;
+            let definition = program.domain_definitions().at(position);
+            if let Some(alias) = &definition.alias {
+                match visited[position] {
+                    Visit::Complete => continue,
+                    Visit::Active => return Err("domain alias cycle"),
+                    Visit::Unseen => visited[position] = Visit::Active,
                 }
                 if alias.constituents.is_empty() {
                     return Err("domain alias without a constituent");
                 }
-                active.push(symbol);
-                for member in &alias.constituents {
-                    visit(
-                        program,
-                        member.domain_symbol,
-                        member.semantic_domain,
-                        active,
-                        done,
-                        leaves,
-                    )?;
-                }
-                active.pop();
-                done.push(symbol);
-            } else {
-                let identity = if !identity.is_valid() && definition.type_parameters.is_empty() {
-                    definition.semantic_id
-                } else {
-                    identity
-                };
-                if program
-                    .domain_arguments_for_instance(symbol, identity)
-                    .is_none()
-                {
-                    return Err("domain alias constituent without its complete application");
-                }
-                if !leaves
-                    .iter()
-                    .any(|(member, applied)| member.symbol == symbol && *applied == identity)
-                {
-                    leaves.push((definition, identity));
-                }
+                edges.push(Edge::Finish(position));
+                edges.extend(
+                    inherited_domain_applications(program, definition)
+                        .into_iter()
+                        .rev()
+                        .map(|(symbol, identity)| Edge::Enter(symbol, identity)),
+                );
+                edges.extend(
+                    alias
+                        .constituents
+                        .iter()
+                        .rev()
+                        .map(|member| Edge::Enter(member.domain_symbol, member.semantic_domain)),
+                );
+                continue;
             }
-            Ok(())
+            let identity = if !identity.is_valid() && definition.type_parameters.is_empty() {
+                definition.semantic_id
+            } else {
+                identity
+            };
+            if program
+                .domain_arguments_for_instance(symbol, identity)
+                .is_none()
+            {
+                return Err("domain alias constituent without its complete application");
+            }
+            if applications.insert((symbol, identity)) {
+                leaves.push((definition, identity));
+            }
         }
-        let mut leaves = Vec::new();
-        visit(
-            program,
-            symbol,
-            program
-                .domain_definition(symbol)
-                .ok_or("domain alias without a declaration")?
-                .semantic_id,
-            &mut Vec::new(),
-            &mut Vec::new(),
-            &mut leaves,
-        )?;
         Ok(leaves)
     }
 
