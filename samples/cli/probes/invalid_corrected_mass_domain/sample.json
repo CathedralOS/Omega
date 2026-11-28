@@ -2,6 +2,7 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "cannot prove initializer of `corrected` in Main::main is in domain `f64::NonnegativeMass`"
+    "cannot prove the value of this cast is in the domain it adds in machine `exercise` state `entry` local `corrected`",
+    "domain `f64::NonnegativeMass` requires `Float::greater_or_equal(self, 0.0)`"
   ]
 }

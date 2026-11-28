@@ -2,6 +2,7 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "cannot prove index `index` is within length 6"
+    "cannot prove operation safety in machine `read` state `entry` return value",
+    "cannot prove index is within length 6"
   ]
 }

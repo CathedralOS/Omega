@@ -6,7 +6,7 @@ ensures result <= left && result <= right &&
     transition { left < right -> left, _ -> right }
 }
 data Bound { end: u64; }
-machine Bound::consume(bound: Bound, buffer: @mutable [u8]) -> u64
+machine consume(bound: Bound, buffer: @mutable [u8]) -> u64
 requires bound.end <= buffer.length
 {
     let prefix: @mutable [u8] = @mutable buffer[0..bound.end];
@@ -14,7 +14,7 @@ requires bound.end <= buffer.length
 }
 machine trial(buffer: @mutable [u8], other: @[u8], count: u64) -> u64 {
     let bound: Bound = Bound { end: minimum(minimum(count, other.length), 2147483647) };
-    Bound::consume(bound, buffer)
+    consume(bound, buffer)
 }
 machine main() crashes Trap {
     let mutable bytes: [u8; 8];
