@@ -37,7 +37,7 @@ use terminal_check_tables::Checked;
 
 use super::Program;
 use crate::Unserved;
-use crate::body::{Expression, StorageShape, ValueType};
+use crate::body::{Expression, Qualification, Regions, StorageShape, ValueType};
 use crate::qualifications::explain_policy_refusal;
 
 /// What a site does to the contents of a value.
@@ -58,7 +58,10 @@ pub(super) enum Access {
 /// carrier being constructed. Only this module makes one; the complete plan
 /// remains attached for the storage/caller judgment before execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Opened(StructuralTypeId);
+pub(super) struct Opened {
+    record: StructuralTypeId,
+    regions: Regions,
+}
 
 impl Opened {
     /// The record of a carrier being constructed, which no domain governs
@@ -66,11 +69,19 @@ impl Opened {
     /// qualification" (domains.md), and "it does not retroactively require
     /// a constructor to read or write an already-protected value".
     pub(super) fn constructing(record: StructuralTypeId) -> Self {
-        Self(record)
+        Self {
+            record,
+            regions: Regions::NONE,
+        }
     }
 
     pub(super) fn record(self) -> StructuralTypeId {
-        self.0
+        self.record
+    }
+
+    /// The underlying record type retains this value's actual lifetime arguments.
+    pub(super) fn carrier(self) -> ValueType {
+        ValueType::Record(self.record, Qualification::NONE, self.regions)
     }
 }
 
@@ -120,11 +131,11 @@ impl Program<'_> {
         value_type: Option<ValueType>,
         access: Access,
     ) -> Checked<Option<Opened>> {
-        let Some(value_type @ ValueType::Record(record, _, _)) = value_type else {
+        let Some(value_type @ ValueType::Record(record, _, regions)) = value_type else {
             return Ok(None);
         };
         self.authorized(id, value_type, access)?;
-        Ok(Some(Opened(record)))
+        Ok(Some(Opened { record, regions }))
     }
 
     /// Authorize the actual value a place expression projects through.

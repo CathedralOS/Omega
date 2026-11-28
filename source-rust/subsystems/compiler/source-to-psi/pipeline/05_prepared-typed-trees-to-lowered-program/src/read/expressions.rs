@@ -1370,33 +1370,10 @@ impl<'t> Program<'t> {
                     // A payload-free case value tests exactly that case.
                     // The shared pattern reader verifies its nominal owner
                     // and refuses a case whose payload would be omitted.
-                    let application_type = match self.typed.expression_table.expression(*head) {
-                        ExpressionNode::StructLiteral(literal)
-                            if literal.application_type.is_valid() =>
-                        {
-                            let plain = matches!(self.typed.type_reference_table.type_reference(literal.application_type),
-                                crate::source_state::types::TypeReferenceNode::Named { symbol, .. } if *symbol == literal.type_symbol)
-                                && self
-                                    .typed
-                                    .unique_data_definition_by_symbol(literal.type_symbol)
-                                    .is_some_and(|data| {
-                                        data.type_parameters.is_empty()
-                                            && data.lifetime_parameters.is_empty()
-                                            && data.generic_instance.is_none()
-                                    });
-                            if plain {
-                                Default::default()
-                            } else {
-                                literal.application_type
-                            }
-                        }
-                        _ => Default::default(),
-                    };
                     Some(Selector::Case(CaseSelector::tag(self.case_pattern(
                         id,
                         record,
                         &crate::source_state::expression::TableDestructurePattern {
-                            application_type,
                             head: *head,
                             ..Default::default()
                         },

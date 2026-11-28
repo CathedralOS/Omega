@@ -2747,7 +2747,7 @@ mod tests {
             head,
             ..Default::default()
         };
-        let detail = |pattern: TableDestructurePattern| {
+        let mut detail = |pattern: TableDestructurePattern| {
             let refusal = program
                 .case_pattern(
                     id,
