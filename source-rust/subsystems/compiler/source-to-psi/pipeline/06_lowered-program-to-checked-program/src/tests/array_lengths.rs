@@ -1088,11 +1088,20 @@ fn a_guarded_view_element_supplies_only_its_own_call_observation() {
             "{carrier}: {accepted:?}"
         );
         let mutable = source.replace("entry(left: @[", "entry(left: @mutable [");
-        let current = judge(Ok(concrete_array_form(&mutable))).unwrap();
-        assert!(
-            matches!(current, RouteVerdict::Accepted(_)),
-            "{carrier}: {current:?}"
+        let observing = format!(
+            "machine inspect(left: @mutable [{carrier}], i: u64) requires i < left.length {{}}"
         );
+        let mutating = format!(
+            "machine replace(left: @mutable [{carrier}], i: u64) requires i < left.length {{ left[i] = 0{carrier}; }}"
+        );
+        for (case, program) in [
+            ("mutable input", mutable.clone()),
+            ("read-only call", format!("{observing} {}", mutable.replace("take(left, i)", "{ inspect(left, i); take(left, i) }"))),
+            ("fresh guard", mutable.replace("take(left, i)", &format!("{{ left[i] = 0{carrier}; match left[i] == 47{carrier} {{ true -> take(left, i), false -> 0{carrier}, }} }}"))),
+        ] {
+            let checked = judge(Ok(concrete_array_form(&program))).unwrap();
+            assert!(matches!(checked, RouteVerdict::Accepted(_)), "{carrier} with {case}: {checked:?}");
+        }
         for (case, changed) in [
             (
                 "other view",
@@ -1101,6 +1110,13 @@ fn a_guarded_view_element_supplies_only_its_own_call_observation() {
             (
                 "other index",
                 source.replace("take(left, i)", "take(left, j)"),
+            ),
+            (
+                "a call that overwrites the cell",
+                format!(
+                    "{mutating} {}",
+                    mutable.replace("take(left, i)", "{ replace(left, i); take(left, i) }")
+                ),
             ),
             (
                 "overwritten cell",
@@ -1114,9 +1130,10 @@ fn a_guarded_view_element_supplies_only_its_own_call_observation() {
             assert!(
                 matches!(&refused, RouteVerdict::Rejected { unproved, .. }
                 if unproved.iter().any(|failure| matches!(
-                    failure.kind, ObligationKind::CallRequirement { clause: 1, .. }
-                ))),
-                "{carrier} with {case}: {refused:?}"
+                    failure.kind, ObligationKind::CallRequirement { .. }
+                ) && failure.statement.contains("call take from entry")
+                    && failure.statement.contains("view[i] == 47"))),
+                "{carrier} with {case} did not refuse the indexed requirement at take"
             );
         }
     }

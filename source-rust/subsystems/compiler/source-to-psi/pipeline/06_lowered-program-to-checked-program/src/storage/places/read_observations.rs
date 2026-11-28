@@ -54,7 +54,7 @@ impl<'a> Storage<'a> {
 
     /// A view operation stores the descriptor path, selector and element path
     /// separately. Reconstruct the same cell a contract selects at the call.
-    fn view_read_leaf(&self, operation: &Operation) -> Checked<Option<Lineage>> {
+    pub(super) fn view_read_leaf(&self, operation: &Operation) -> Checked<Option<Lineage>> {
         let concerns = Construct::Operation(operation.id);
         let (mut source, index, bound, element_path) = match &operation.kind {
             OperationKind::ByteSequenceRead {

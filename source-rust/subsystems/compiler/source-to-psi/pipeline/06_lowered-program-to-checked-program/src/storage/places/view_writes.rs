@@ -27,6 +27,20 @@ struct PendingPayloadWrite {
     contents: UnknownDescriptorContents,
 }
 
+#[derive(PartialEq, Eq)]
+enum PayloadBacking {
+    Inline(Lineage),
+    IncomingView(Lineage),
+}
+
+impl PayloadBacking {
+    fn place(&self) -> &Lineage {
+        match self {
+            Self::Inline(place) | Self::IncomingView(place) => place,
+        }
+    }
+}
+
 struct PayloadWrite {
     at: DescriptorPosition,
     operation: semantic_vocabulary::OperationId,
@@ -46,6 +60,10 @@ impl<'a> Storage<'a> {
                 let mut inventory = PayloadInventory::default();
                 if let OperationKind::ByteSequenceWrite { destination, .. } = operation.kind {
                     let destination = self.stored_at(destination, &[], concerns)?;
+                    inventory = self.payload_descriptors(&destination, false, concerns)?;
+                } else if let OperationKind::ElementViewWrite { destination, .. } = &operation.kind
+                {
+                    let destination = self.argument(destination, concerns)?;
                     inventory = self.payload_descriptors(&destination, false, concerns)?;
                 } else if crate::call_contracts::operation_inputs(operation).is_some() {
                     let (may_upgrade, _) = self.native_write_ceiling(operation, concerns)?;
@@ -123,7 +141,9 @@ impl<'a> Storage<'a> {
                             let backing =
                                 self.payload_backings(references, &descriptor, at, concerns)?;
                             if affected.iter().any(|region| {
-                                backing.iter().any(|source| super::overlap(region, source))
+                                backing
+                                    .iter()
+                                    .any(|source| super::overlap(region, source.place()))
                             }) {
                                 descriptors.push(descriptor);
                             }
@@ -210,19 +230,20 @@ impl<'a> Storage<'a> {
                 }
             }
             for descriptor in write.inventory.descriptors {
-                for backing in self.payload_backings(
-                    references,
-                    &descriptor,
-                    (block, position),
-                    concerns,
-                )? {
+                for backing in
+                    self.payload_backings(references, &descriptor, (block, position), concerns)?
+                {
+                    let (place, stored) = match backing {
+                        PayloadBacking::Inline(place) => (place, Stored::Established),
+                        PayloadBacking::IncomingView(place) => (place, Stored::ViewPayload),
+                    };
                     writes.push(Logged {
                         destination: descriptor.clone(),
-                        backing: Backing::direct(backing),
+                        backing: Backing::direct(place),
                         block,
                         position: before + 1,
                         operation: write.operation,
-                        stored: Stored::Established,
+                        stored,
                     });
                 }
             }
@@ -561,7 +582,7 @@ impl<'a> Storage<'a> {
         descriptor: &Lineage,
         at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
         concerns: Construct,
-    ) -> Checked<Vec<Lineage>> {
+    ) -> Checked<Vec<PayloadBacking>> {
         let location = descriptor.descriptor_location().ok_or_else(|| {
             self.unsupported(concerns, "view payload has no exact descriptor location")
         })?;
@@ -594,6 +615,10 @@ impl<'a> Storage<'a> {
                     if let Shape::Typed(row) = self.shape(&backing, concerns)? {
                         let shape = &self.declaration(row, concerns)?.shape;
                         if shape.is_view_descriptor() {
+                            let payload = PayloadBacking::IncomingView(backing);
+                            if !backings.contains(&payload) {
+                                backings.push(payload);
+                            }
                             continue;
                         }
                         if matches!(
@@ -606,6 +631,7 @@ impl<'a> Storage<'a> {
                                 "byte payload writes into owned byte storage need their resident payload and length distinction"));
                         }
                     }
+                    let backing = PayloadBacking::Inline(backing);
                     if !backings.contains(&backing) {
                         backings.push(backing);
                     }
@@ -628,6 +654,16 @@ impl<'a> Storage<'a> {
                             concerns,
                             "incoming payload is not an authenticated view descriptor",
                         ));
+                    }
+                    let root_type = self.root_type(slot.root, concerns)?;
+                    let path =
+                        descriptor_path(self.types, root_type, &slot.path).ok_or_else(|| {
+                            self.unsupported(concerns, "incoming view has no exact descriptor path")
+                        })?;
+                    let payload =
+                        PayloadBacking::IncomingView(self.stored_at(slot.root, &path, concerns)?);
+                    if !backings.contains(&payload) {
+                        backings.push(payload);
                     }
                 }
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty) => {}

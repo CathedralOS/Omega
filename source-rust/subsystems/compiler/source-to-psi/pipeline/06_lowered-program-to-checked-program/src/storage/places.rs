@@ -1054,6 +1054,16 @@ impl<'q> Asked<'q> {
     /// store; any other store beneath the place only changes the contents
     /// of a window that stays open.
     fn ended_by(self, watched: &Backing, row: &Logged, crossed: &[bool]) -> bool {
+        if matches!(row.stored, Stored::ViewPayload) {
+            let view = &row.backing.place;
+            return watched.possible_regions().any(|place| {
+                overlap(view, place)
+                    && matches!(
+                        place.segments.get(view.segments.len()),
+                        Some(Segment::FixedIndex(_) | Segment::RuntimeIndex { .. })
+                    )
+            });
+        }
         if let Stored::UnknownPayloadWrite {
             receiving,
             contents,
@@ -1830,24 +1840,17 @@ impl<'a> Storage<'a> {
         })
     }
 
-    /// A `@mutable` view lent where a shared one is expected reads the same
-    /// elements and length: the two descriptors differ only in access.
+    /// A readable reborrow observes the same cells through the descriptor's
+    /// canonical or access-qualified presentation. The invocation establishes
+    /// its permission separately from this comparison of read projections.
     fn reads_as_lent_view(&self, actual: StructuralTypeId, formal: StructuralTypeId) -> bool {
-        let shape = |id| {
-            terminal_psi::find_structural_type(self.types, id).map(|declaration| &declaration.shape)
-        };
-        matches!(
-            (shape(actual), shape(formal)),
-            (
-                Some(terminal_psi::StructuralTypeShape::ElementView {
-                    element: lent,
-                    access: Some(StructuralAccess::MutableBorrow) | None,
-                }),
-                Some(terminal_psi::StructuralTypeShape::ElementView {
-                    element: read,
-                    access: Some(StructuralAccess::SharedBorrow),
-                }),
-            ) if lent == read
+        terminal_semantics::descriptor_reborrow_matches(
+            self.types.iter(),
+            actual,
+            StructuralAccess::SharedBorrow,
+            Some(StructuralAccess::SharedBorrow),
+            formal,
+            StructuralAccess::SharedBorrow,
         )
     }
 
@@ -3310,7 +3313,10 @@ impl<'a> Storage<'a> {
                     return Ok(Supply::Direct(Reached::Unestablished));
                 }
             }
-            if matches!(row.stored, Stored::UnknownPayloadWrite { .. }) {
+            if matches!(
+                row.stored,
+                Stored::ViewPayload | Stored::UnknownPayloadWrite { .. }
+            ) {
                 return Ok(Supply::Direct(Reached::Unknown));
             }
             // A window asks only which store a path met last: the one that
@@ -3468,9 +3474,12 @@ impl<'a> Storage<'a> {
                     .without_identity());
             };
             let reached = match (&row.stored, asked) {
-                (Stored::MayChange { .. } | Stored::UnknownPayloadWrite { .. }, _) => {
-                    Reached::Unknown
-                }
+                (
+                    Stored::MayChange { .. }
+                    | Stored::ViewPayload
+                    | Stored::UnknownPayloadWrite { .. },
+                    _,
+                ) => Reached::Unknown,
                 (Stored::Vacated, Asked::Contents(_)) => Reached::Unestablished,
                 (Stored::Vacated, Asked::Case(..)) => Reached::Unknown,
                 (Stored::Vacated, Asked::Window { .. }) => {
