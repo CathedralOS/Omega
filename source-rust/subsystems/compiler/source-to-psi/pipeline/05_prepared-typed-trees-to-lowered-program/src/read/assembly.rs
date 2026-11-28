@@ -8,12 +8,84 @@ use crate::source_state::statement::{
     AssemblyControlFlow, AssemblyControlPoint, AssemblyExit, AssemblyFactKind, StatementNode,
 };
 use crate::{SourceOrigin, Unserved, reject};
-use language_core::inline_assembly::AsmRegisterView;
+use language_core::core_vocabulary::CoreVocabulary;
+use language_core::inline_assembly::{
+    AsmCatalogEntry, AsmRegisterOperation, AsmRegisterView, asm_catalog_entry, scratch_register,
+};
+use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 use semantic_vocabulary::{MachineId, ValueId};
 use symbols::SymbolHandle;
 use terminal_check_tables::Checked;
 
 impl Program<'_> {
+    fn assembly_port_write(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        call: &crate::source_state::statement::TableCall,
+    ) -> Checked<Statement> {
+        let typed = self.typed;
+        let unsupported = |what| refuse_at(id, Unserved::Statement(what));
+        let inputs = typed.statement_table.expression_handles(call.arguments);
+        let [port, byte] = inputs else {
+            return Err(unsupported("port write without its port and byte"));
+        };
+        let mut operand = |input, carrier: language_core::inline_assembly::AsmRegisterCarrier| {
+            let integer = IntegerType::new(IntegerSign::Unsigned, carrier.bits())
+                .expect("catalog port operand has a fixed width");
+            let scalar = ScalarType::Integer(integer);
+            let expression = self.expression(id, slots, input, Some(ValueType::plain(scalar)))?;
+            if expression.result.and_then(ValueType::scalar) != Some(scalar) {
+                return Err(reject(
+                    id,
+                    expression.source,
+                    "port write operand must have its exact catalog integer width",
+                ));
+            }
+            Ok(expression)
+        };
+        let [port_type, byte_type] = AsmRegisterOperation::PortWrite.input_carriers() else {
+            unreachable!("port-write catalog shape")
+        };
+        let port = operand(*port, *port_type)?;
+        let byte = operand(*byte, *byte_type)?;
+        let mut providers = typed
+            .traits()
+            .into_iter()
+            .filter(|t| typed.core_vocabulary(t.symbol) == Some(CoreVocabulary::PortIoService));
+        let owner = providers.next().ok_or_else(|| {
+            unsupported("port write requires the canonical PortIo service in scope")
+        })?;
+        if providers.next().is_some() {
+            return Err(unsupported(
+                "port write has ambiguous canonical PortIo service identities",
+            ));
+        }
+        let source_service = typed
+            .service_reaches
+            .id_for_symbol(owner.symbol)
+            .ok_or_else(|| unsupported("port write has no applied PortIo service"))?;
+        let source = SourceOrigin::of(call.source_span);
+        if let Some(ceiling) =
+            crate::publication::reach::written_ceiling(typed, id, self.machine_symbol(id)?)?
+            && !ceiling.contains(&source_service)
+        {
+            return Err(reject(
+                id,
+                source,
+                "port write reaches PortIo outside this machine's authored service ceiling",
+            ));
+        }
+        let service = self.declared_service(id, owner)?;
+        Ok(Statement::PortWrite {
+            port,
+            byte,
+            source_service,
+            service,
+            source,
+        })
+    }
+
     pub(super) fn assembly_machine(
         &mut self,
         id: MachineId,
@@ -22,7 +94,7 @@ impl Program<'_> {
         graph: &AssemblyControlFlow,
         statements: &[StatementNode],
         result: Option<ValueType>,
-    ) -> Checked<Vec<Statement>> {
+    ) -> Checked<(Vec<Statement>, bool)> {
         let typed = self.typed;
         let unsupported = |what| refuse_at(id, Unserved::Statement(what));
         let mut registers = Vec::new();
@@ -137,6 +209,26 @@ impl Program<'_> {
                 ));
             }
             for row in &local[facts..] {
+                if let StatementNode::Call(call) = row
+                    && AsmRegisterOperation::from_intrinsic_name(call.target.as_str())
+                        == Some(AsmRegisterOperation::PortWrite)
+                {
+                    body.push(self.assembly_port_write(id, slots, call)?);
+                    let Some(AsmCatalogEntry::Contract(instruction)) = asm_catalog_entry("out")
+                    else {
+                        return Err(unsupported("port write without an instruction contract"));
+                    };
+                    // A hidden source register must not retain a value the instruction overwrote.
+                    for &(slot, view) in &registers {
+                        let (_, _, parent) =
+                            scratch_register(view.name()).expect("modeled register view");
+                        if initialized.contains(&slot) && instruction.clobbers.contains(&parent) {
+                            initialized.retain(|live| *live != slot);
+                            body.push(Statement::AssemblyRegister { slot });
+                        }
+                    }
+                    continue;
+                }
                 let StatementNode::Assignment(assignment) = row else {
                     return Err(unsupported(
                         "assembly instruction or block guarantee without checked semantics",
@@ -183,6 +275,9 @@ impl Program<'_> {
             }
             match block.exit {
                 AssemblyExit::Adjacent if index + 1 < blocks.len() => {}
+                AssemblyExit::Fallthrough if index + 1 == blocks.len() => {
+                    return Ok((body, false));
+                }
                 AssemblyExit::Return if index + 1 == blocks.len() => {
                     let [slot] = initialized.as_slice() else {
                         return Err(reject(
@@ -215,6 +310,7 @@ impl Program<'_> {
                         target: Target::AssemblyReturn(view, value),
                         source: default_site,
                     });
+                    return Ok((body, true));
                 }
                 _ => {
                     return Err(unsupported(
@@ -223,6 +319,6 @@ impl Program<'_> {
                 }
             }
         }
-        Ok(body)
+        Err(unsupported("assembly instruction stream has no exit"))
     }
 }

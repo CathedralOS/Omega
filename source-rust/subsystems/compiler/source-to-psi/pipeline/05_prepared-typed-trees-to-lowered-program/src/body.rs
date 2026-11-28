@@ -1024,6 +1024,15 @@ pub struct Body {
 pub enum Statement {
     /// Reserve this region's private register slot. Its first write supplies its value.
     AssemblyRegister { slot: usize },
+    /// The catalog supplies the port service. Its source identity contributes to
+    /// the caller's reach and the same applied service owns the published write.
+    PortWrite {
+        port: Expression,
+        byte: Expression,
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+        source: SourceOrigin,
+    },
     /// Transfer to the next assembly block. Its predicates refer to the
     /// incoming slots in order; lowering binds them to the actual edge.
     AssemblyAdjacent {

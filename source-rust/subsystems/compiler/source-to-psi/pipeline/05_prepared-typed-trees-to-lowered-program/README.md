@@ -507,6 +507,12 @@ selected calling plan. The current body reader serves a straight-line chain
 with one initialized result register. Conditional branches, register entry
 bindings, and hardware flag restoration still require additional lowering.
 
+An inline x86 `out port, byte` contributes the core `PortIo` service to the
+enclosing machine and its callers. Literal operands preserve the exact port
+and byte in Psi for physical authority review. Other operands carry their
+evaluated `u16` port and `u8` byte. Execution resumes after the assembly region
+on normal fallthrough.
+
 The base subset is machines with one state and a complete body whose
 formals, locals and result are builtin integers (`i8` to `u64`) or `bool`.
 Such a body may use:

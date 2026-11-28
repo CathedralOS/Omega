@@ -120,7 +120,6 @@ pub(crate) fn zero_flag(trees: &mut SyntaxTrees, destination: ExpressionHandle) 
 pub(crate) fn bind(
     trees: &mut SyntaxTrees,
     scope: usize,
-    uninitialized_registers: bool,
 ) -> (
     [ExpressionHandle; ASM_SCRATCH_SLOT_COUNT],
     Vec<StatementHandle>,
@@ -161,27 +160,14 @@ pub(crate) fn bind(
             } else {
                 unsigned_type(trees)
             };
-            let initial_value = if uninitialized_registers {
-                ExpressionHandle::invalid()
-            } else {
-                trees.expressions.insert(if index == ASM_ZERO_FLAG_SLOT {
-                    ExpressionNode::Boolean(false)
-                } else {
-                    ExpressionNode::Integer(IntegerLiteral::zero())
-                })
-            };
             bindings.push(
                 trees
                     .statements
                     .insert(StatementNode::LocalData(TableLocalData {
-                        role: if uninitialized_registers {
-                            language_core::LocalBindingRole::AssemblyRegister
-                        } else {
-                            Default::default()
-                        },
+                        role: language_core::LocalBindingRole::AssemblyRegister,
                         name: Identifier::generated(&hidden),
                         type_reference,
-                        initial_value,
+                        initial_value: ExpressionHandle::invalid(),
                         is_mutable: true,
                         relevance: Default::default(),
                         pattern_fields: Default::default(),

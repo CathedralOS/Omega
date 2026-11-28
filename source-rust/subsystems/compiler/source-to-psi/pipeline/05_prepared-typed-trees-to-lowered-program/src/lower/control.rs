@@ -325,6 +325,37 @@ impl Lowering<'_> {
             );
         }
         match statement {
+            Statement::PortWrite {
+                port,
+                byte,
+                service,
+                source,
+                ..
+            } => {
+                let operation = match (&port.kind, &byte.kind) {
+                    (
+                        ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(port)),
+                        ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(byte)),
+                    ) => terminal_psi::OperationKind::PortWrite {
+                        service: *service,
+                        port: u16::try_from(*port)
+                            .map_err(|_| self.internal("port exceeds its checked width"))?,
+                        value: u8::try_from(*byte)
+                            .map_err(|_| self.internal("byte exceeds its checked width"))?,
+                    },
+                    _ => {
+                        let port = continuing!(self.scalar(port));
+                        let value = continuing!(self.scalar(byte));
+                        terminal_psi::OperationKind::RegisterAccess {
+                            service: Some(*service),
+                            event: terminal_psi::RegisterAccessEvent::PortWrite { port, value },
+                        }
+                    }
+                };
+                let id = self.operation_identity(*source);
+                self.emit(id, None, operation)?;
+                Ok(Reached::Value(()))
+            }
             Statement::AssemblyAdjacent {
                 slots,
                 requires,
