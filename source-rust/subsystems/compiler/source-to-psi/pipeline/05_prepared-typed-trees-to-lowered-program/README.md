@@ -513,6 +513,14 @@ and byte in Psi for physical authority review. Other operands carry their
 evaluated `u16` port and `u8` byte. Execution resumes after the assembly region
 on normal fallthrough.
 
+Package review currently refuses these instructions. The package policy needs
+a record of the target's physical mechanism, tied to its callable and
+instruction site, alongside the checked service reach. For immediate writes
+the target can classify the exact port. Computed ports require the receiving
+provider's scope. The existing terminal permission rows describe grants to
+service requirements. Direct instruction effects need their own review
+evidence. See [package review](../../../../../../wiki/spec/packages/review.md#distinct-evidence-roles).
+
 The base subset is machines with one state and a complete body whose
 formals, locals and result are builtin integers (`i8` to `u64`) or `bool`.
 Such a body may use:
