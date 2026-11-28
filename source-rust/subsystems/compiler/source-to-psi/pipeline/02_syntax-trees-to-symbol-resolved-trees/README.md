@@ -42,3 +42,7 @@ The [harness](benchmarks/resolver_timing.rs) times one resolver operation per wo
 
 See the paired results for the [resolver reorganization](../../../../../../../../wiki/drafts/measurements/psi_resolver_layout.md) and [assigning service reaches to machines](../../../../../../../../wiki/drafts/measurements/psi_service_reach.md).
 The [paired measurements](../../../../../wiki/drafts/measurements/psi_resolver_layout.md) record what the layout change cost on these inputs.
+
+Generated addition and subtraction on 32-bit assembly registers carry wrapping
+arithmetic on the operation. This records the instruction's fixed overflow
+behavior without introducing a source operator declaration.
