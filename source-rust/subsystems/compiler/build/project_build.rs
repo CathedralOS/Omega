@@ -9,7 +9,7 @@ pub mod observations;
 mod product;
 #[path = "planning/registered_tests/mod.rs"]
 mod registered_tests;
-pub use product::ProductStage;
+pub use product::{ProductStage, PublishedProduct};
 pub use registered_tests::{RegisteredTestPlan, TestExecution};
 #[path = "planning/package_review/mod.rs"]
 mod package_review;
