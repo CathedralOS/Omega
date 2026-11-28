@@ -55,7 +55,7 @@ fn a_layout_query_of_a_record_the_policy_cannot_lay_out_is_refused() {
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains("layout policy for `Nested`")
-            && report.contains("does not retain its complete 64-entry carrier"),
+            && report.contains("entry_count 65 is outside 0..=64"),
         "{report}"
     );
 }
