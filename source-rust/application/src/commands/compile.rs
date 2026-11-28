@@ -67,16 +67,12 @@ pub(crate) fn run(arguments: CompileArguments, output: DiagnosticOutput) {
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
     {
-        match build_saved(arguments) {
-            Ok(paths) => {
-                for path in paths {
-                    println!("executable {}", path.display());
-                }
-            }
-            Err(error) => {
-                eprintln!("{error}");
-                std::process::exit(i32::from(error.outcome().halt_value()));
-            }
+        let outcome = build_saved(arguments).unwrap_or_else(|error| {
+            eprintln!("{error}");
+            error.outcome()
+        });
+        if outcome != CompilerRequestOutcome::Complete {
+            std::process::exit(i32::from(outcome.halt_value()));
         }
         return;
     }
@@ -118,7 +114,6 @@ fn compile_project(
     let timeline = RefCell::new(Timeline::new(started, arguments.timings));
     let result = compile_targets(arguments, output, &mut report, started, &timeline);
     let verdict = match result {
-        Ok(refusals) if refusals.is_empty() => CompilerRequestOutcome::Complete,
         Ok(refusals) => batch_outcome(refusals),
         Err(diagnostics) => {
             let name = arguments
@@ -874,7 +869,7 @@ fn publish_outputs(
     Ok(())
 }
 
-fn build_saved(arguments: CompileArguments) -> Result<Vec<PathBuf>, SavedProgramError> {
+fn build_saved(arguments: CompileArguments) -> Result<CompilerRequestOutcome, SavedProgramError> {
     let authorization = crate::saved_program::input::open_trusted_program(
         &arguments.root_path,
         arguments.trusted_artifact.as_deref(),
@@ -882,13 +877,32 @@ fn build_saved(arguments: CompileArguments) -> Result<Vec<PathBuf>, SavedProgram
     )?;
     let targets = resolve_targets(&arguments.target_names)?;
     let profiles = targets.profiles()?;
-    crate::saved_program::publish(
+    let publications = crate::saved_program::publish(
         authorization,
         &arguments.root_path,
         arguments.build_dir.as_deref(),
         &profiles,
-        matches!(targets, RequestedTargets::Batch(_)),
-    )
+    )?;
+    let outcomes = publications
+        .into_iter()
+        .map(|publication| match publication.executable {
+            Ok(path) => {
+                println!("executable {}", path.display());
+                CompilerRequestOutcome::Complete
+            }
+            Err(error) => {
+                if profiles.len() > 1 {
+                    eprintln!(
+                        "target {} failed: {error}",
+                        publication.profile.target_name()
+                    );
+                } else {
+                    eprintln!("{error}");
+                }
+                error.outcome()
+            }
+        });
+    Ok(batch_outcome(outcomes))
 }
 
 enum RequestedTargets {
@@ -928,21 +942,15 @@ fn resolve_targets(target_names: &[String]) -> Result<RequestedTargets, Vec<Diag
 fn batch_outcome(
     outcomes: impl IntoIterator<Item = CompilerRequestOutcome>,
 ) -> CompilerRequestOutcome {
-    let mut combined: Option<CompilerRequestOutcome> = None;
-    for outcome in outcomes {
-        combined = Some(match (combined, outcome) {
-            (_, CompilerRequestOutcome::InternalFailure)
-            | (Some(CompilerRequestOutcome::InternalFailure), _) => {
-                CompilerRequestOutcome::InternalFailure
-            }
-            (
-                None | Some(CompilerRequestOutcome::Incomplete(_)),
-                CompilerRequestOutcome::Incomplete(_),
-            ) => combined.unwrap_or(outcome),
-            _ => CompilerRequestOutcome::Reject,
-        });
-    }
-    combined.unwrap_or(CompilerRequestOutcome::Reject)
+    use CompilerRequestOutcome::{Complete, Incomplete, InternalFailure, Reject};
+    outcomes
+        .into_iter()
+        .fold(Complete, |combined, outcome| match (combined, outcome) {
+            (InternalFailure, _) | (_, InternalFailure) => InternalFailure,
+            (Reject, _) | (_, Reject) => Reject,
+            (Incomplete(_), _) => combined,
+            (Complete, _) => outcome,
+        })
 }
 
 fn print_phases(scope: &str, timings: &CompileTimings) {
@@ -1000,7 +1008,7 @@ fn write_report_or_exit(path: &Path, contents: &str) {
 mod tests {
     use super::batch_outcome;
     use compiler::CompilerRequestOutcome;
-    use compiler::CompilerRequestOutcome::{Incomplete, InternalFailure, Reject};
+    use compiler::CompilerRequestOutcome::{Complete, Incomplete, InternalFailure, Reject};
     use diagnostics::{Diagnostic, ExceededProvision};
 
     const PROVISION: ExceededProvision = ExceededProvision {
@@ -1015,6 +1023,16 @@ mod tests {
         let rejected = CompilerRequestOutcome::of_refusal(&[Diagnostic::error("bad source")]);
         assert_eq!(batch_outcome([rejected]).halt_value(), 1);
         assert_eq!(batch_outcome([InternalFailure]).halt_value(), 3);
+    }
+
+    #[test]
+    fn successful_targets_preserve_the_other_targets_outcomes() {
+        assert_eq!(batch_outcome([]), Complete);
+        assert_eq!(batch_outcome([Complete, Complete]), Complete);
+        assert_eq!(
+            batch_outcome([Complete, Incomplete(PROVISION), Complete]),
+            Incomplete(PROVISION)
+        );
     }
 
     #[test]
