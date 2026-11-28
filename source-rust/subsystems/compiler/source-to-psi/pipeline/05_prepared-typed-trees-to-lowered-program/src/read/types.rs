@@ -143,14 +143,14 @@ pub(super) fn scalar_atom(scalar: ScalarType, machine: MachineId) -> Checked<Bui
 }
 
 /// The integer type a literal landed on, through the same width table.
-fn landed_type(
+pub(super) fn landed_type(
     landed: numeric_literals::LandedIntegerType,
     machine: MachineId,
 ) -> Checked<ScalarType> {
     use numeric_literals::LandedIntegerType as Landed;
     match landed {
         Landed::Fixed(carrier) => integer(carrier, machine),
-        Landed::Addr => Err(refuse_at(machine, Unserved::Type("address literal"))),
+        Landed::Addr => atom_type(BuiltinTypeAtom::Address, machine),
     }
 }
 

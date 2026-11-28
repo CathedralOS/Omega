@@ -373,13 +373,7 @@ impl Program<'_> {
                 else {
                     return Ok(false);
                 };
-                let Some(bits) = integer.bits() else {
-                    return Ok(false);
-                };
-                let expected =
-                    numerics::integer_carrier::FixedInteger::new(integer.sign(), u64::from(bits));
-                !integer.is_address()
-                    && matches!(integer_type, numeric_literals::LandedIntegerType::Fixed(carrier) if Some(*carrier) == expected)
+                super::types::landed_type(*integer_type, id)? == ScalarType::Integer(integer)
                     && match current {
                         IntegerValue::Signed(current) => *value == bignum::BigInt::from(*current),
                         IntegerValue::Unsigned(current) => *value == bignum::BigInt::from(*current),
