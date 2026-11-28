@@ -333,6 +333,15 @@ impl ItemTable {
             .span_or_empty(span)
     }
 
+    pub fn identifier_path_members_mut(
+        &mut self,
+        span: HandleSpan<Identifier>,
+    ) -> &mut [Identifier] {
+        self.declaration_storage
+            .identifier_path_members
+            .span_mut_or_empty(span)
+    }
+
     pub fn conformance_members(&self, span: HandleSpan<ConformanceMember>) -> &[ConformanceMember] {
         self.declaration_storage
             .conformance_members
@@ -388,6 +397,20 @@ impl ItemTable {
 
     pub fn proof_facts(&self, span: HandleSpan<ProofFact>) -> &[ProofFact] {
         self.declaration_storage.proof_facts.span_or_empty(span)
+    }
+
+    pub fn proof_fact_frontier(&self) -> arena::PagedArenaFrontier<ProofFact> {
+        self.declaration_storage.proof_facts.frontier()
+    }
+
+    pub fn proof_facts_from(
+        &self,
+        frontier: arena::PagedArenaFrontier<ProofFact>,
+    ) -> impl Iterator<Item = &ProofFact> {
+        self.declaration_storage
+            .proof_facts
+            .iter()
+            .filter_map(move |(handle, fact)| frontier.contains(handle).then_some(fact))
     }
 
     pub fn proof_fact(&self, handle: Handle<ProofFact>) -> &ProofFact {

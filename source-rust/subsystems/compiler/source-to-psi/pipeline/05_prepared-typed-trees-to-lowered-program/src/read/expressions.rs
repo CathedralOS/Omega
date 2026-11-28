@@ -1302,10 +1302,7 @@ impl<'t> Program<'t> {
             kind: ExpressionKind::Match {
                 capture: Some(matched.capture),
                 subject: Box::new(subject),
-                arms: arms
-                    .into_iter()
-                    .map(|(case, value)| (Selector::Case(case), value))
-                    .collect(),
+                arms,
                 default,
             },
             result,
@@ -1323,19 +1320,19 @@ impl<'t> Program<'t> {
         subject: &Expression,
         expected: Option<ValueType>,
     ) -> Checked<(
-        Vec<(CaseSelector, Expression)>,
+        Vec<(Selector, Expression)>,
         Option<Box<Expression>>,
         Option<ValueType>,
     )> {
         use crate::source_state::expression::MatchPattern;
         let unserved = |what| refuse_at(id, Unserved::Expression(what));
-        let mut arms: Vec<(CaseSelector, Expression)> = Vec::new();
+        let mut arms: Vec<(Selector, Expression)> = Vec::new();
         let mut default = None;
         let mut result = ArmsDeliver::expected(expected);
         let mut wildcard = None;
         let mut full_cases = vec![None; self.data_type(id, record.record())?.cases().len()];
         for arm in self.typed.expression_table.match_arms(matched.arms) {
-            let case = match &arm.pattern {
+            let selector = match &arm.pattern {
                 MatchPattern::Wildcard => None,
                 MatchPattern::Guard(_) => {
                     return Err(unserved("a condition arm in a match with a subject"));
@@ -1369,7 +1366,7 @@ impl<'t> Program<'t> {
                         }
                         _ => Default::default(),
                     };
-                    Some(CaseSelector::tag(self.case_pattern(
+                    Some(Selector::Case(CaseSelector::tag(self.case_pattern(
                         id,
                         record,
                         &crate::source_state::expression::TableDestructurePattern {
@@ -1378,41 +1375,49 @@ impl<'t> Program<'t> {
                             ..Default::default()
                         },
                         SourceOrigin::of(arm.source_span),
-                    )?))
+                    )?)))
                 }
-                // A record has no case to select. A pattern that decomposes
-                // it cannot fail, so its arm takes every value as `_` does.
-                MatchPattern::Destructure(pattern) if full_cases.is_empty() => {
-                    self.record_arm(id, record, pattern, SourceOrigin::of(arm.source_span))?;
-                    None
-                }
-                MatchPattern::Destructure(pattern) => Some(self.case_selector(
+                MatchPattern::Destructure(pattern) if full_cases.is_empty() => self
+                    .record_arm(
+                        id,
+                        slots,
+                        record,
+                        pattern,
+                        SourceOrigin::of(arm.source_span),
+                    )?
+                    .map(Selector::Guard),
+                MatchPattern::Destructure(pattern) => Some(Selector::Case(self.case_selector(
                     id,
                     slots,
                     record,
                     pattern,
                     subject,
                     SourceOrigin::of(arm.source_span),
-                )?),
+                )?)),
             };
             let value = self.arm_value(id, slots, arm.value, &mut result)?;
             self.label_arm(id, &value, &arm.pattern);
             // Read and type every authored arm before omitting a branch
             // whose earlier unconditional pattern already selects its values.
-            if let Some(earlier) =
-                wildcard.or_else(|| case.as_ref().and_then(|case| full_cases[case.case]))
-            {
+            if let Some(earlier) = wildcard.or_else(|| {
+                selector
+                    .as_ref()
+                    .and_then(Selector::case)
+                    .and_then(|case| full_cases[case])
+            }) {
                 if let Some(names) = self.machine_names_mut(id) {
                     names.shadowed_patterns.push((arm.source_span, earlier));
                 }
                 continue;
             }
-            match case {
-                Some(case) => {
-                    if case.condition.is_none() {
+            match selector {
+                Some(selector) => {
+                    if let Selector::Case(case) = &selector
+                        && case.condition.is_none()
+                    {
                         full_cases[case.case] = Some(arm.source_span);
                     }
-                    arms.push((case, value));
+                    arms.push((selector, value));
                 }
                 None => {
                     wildcard = Some(arm.source_span);

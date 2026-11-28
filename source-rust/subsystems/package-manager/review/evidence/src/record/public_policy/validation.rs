@@ -64,17 +64,24 @@ impl PackagePolicyPublicApi {
         }
         for value in &self.consts {
             value_type(&value.declared_type)?;
-            match &value.meaning {
-                PackageReviewConstMeaning::Evaluated(encoding) => text(encoding)?,
-                PackageReviewConstMeaning::TargetDependent(initializer) => {
-                    expressions::expression(initializer, &scope(&[], 0), 0)?;
-                }
-            }
+            validate_const_meaning(&value.meaning, 0)?;
         }
         for value in &self.data {
             data::validate(value)?;
         }
         Ok(())
+    }
+}
+
+pub(in crate::record) fn validate_const_meaning(
+    meaning: &PackageReviewConstMeaning,
+    nesting: usize,
+) -> Result {
+    match meaning {
+        PackageReviewConstMeaning::Evaluated(encoding) => text(encoding),
+        PackageReviewConstMeaning::TargetDependent(initializer) => {
+            expressions::expression(initializer, &scope(&[], 0), nesting)
+        }
     }
 }
 
@@ -174,6 +181,14 @@ mod constant_dependency_tests {
         .validate_canonical_structure(package)
         .unwrap();
         for expression in [
+            Expression::Constant {
+                declared_type: PackageReviewTypeIdentity {
+                    canonical: "named(name(u8))".to_string(),
+                },
+                meaning: Box::new(PackageReviewConstMeaning::TargetDependent(
+                    Expression::Result,
+                )),
+            },
             Expression::Result,
             Expression::Parameter(0),
             Expression::GenericBinder(0),

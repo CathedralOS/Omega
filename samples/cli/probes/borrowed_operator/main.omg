@@ -1,7 +1,7 @@
 // Declared operator on borrowed operands: `machine +` whose
 // signature takes `@Wrapped`/`@Wrapped` and returns `u64` — the
 // result type is independent of the operand type. The token is
-// also callable by name (`Wrapped::add`) and composes as a match
+// also callable by name (`add`) and composes as a match
 // arm result. Anonymous comptime arithmetic accepts values beyond
 // u64 (`2^64 / 2^64 == 1`).
 //
@@ -16,7 +16,7 @@
 
 data Wrapped { value: u8; }
 
-machine + Wrapped::add(left: @Wrapped, right: @Wrapped) -> u64 {
+machine + add(left: @Wrapped, right: @Wrapped) -> u64 {
     (left.value as u64) + (right.value as u64)
 }
 
@@ -29,22 +29,22 @@ machine choose(flag: bool, left: @Wrapped, right: @Wrapped) -> u64 {
 
 data Main { hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
+machine exercise(main: @mutable Main) {
+    main.hits = (0i32) as +Wrapping;
     let left: Wrapped = Wrapped { value: 250 };
     let right: Wrapped = Wrapped { value: 10 };
     transition choose(true, @left, @right) == 260
-        && Wrapped::add(@left, @right) == 260
+        && add(@left, @right) == 260
         && choose(false, @left, @right) == 1 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

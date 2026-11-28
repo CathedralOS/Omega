@@ -1,0 +1,16 @@
+data Pair [copy] { left: bool; right: bool; }
+data Wrapper [copy] { pair: Pair; }
+machine identity<T>(value: T) -> T { move value }
+machine main() crashes Trap {
+    let pair: Pair = Pair { left: false, right: true };
+    let literal: bool = match (Pair { left: true, right: false }) { (a, b) -> a && !b, };
+    let explicit: bool = match identity::<Pair>(pair) { (a, b) -> !a && b, };
+    let inferred: bool = match identity(pair) { (a, b) -> !a && b, };
+    let wrapped: bool = match identity(Wrapper { pair: pair }).pair { (a, b) -> !a && b, };
+    transition identity(pair) {
+        (a, b, _) -> check(!a && b && literal && explicit && inferred && wrapped),
+    }
+    machine check(good: bool) { transition good { true -> done(), false -> wrong() } }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

@@ -18,8 +18,8 @@ data ReusedSlot<'slot> {
 
 machine reissue<'slot>(slot: @'slot mutable |reply|::ReplySlot) -> ReusedSlot<'slot>
 reaches none crashes none suspends {
-    let pair: |reply|::ReplyPair<'slot, u8> = |reply|::new_reply_pair::<u8>(@mutable slot);
+    let pair: |reply|::ReplyPair<'slot, u8> = |reply|::new_reply_pair::<u8>(slot);
     let answer: u8 = suspend |activation|::park::<u8>(pair.request);
-    let again: |reply|::ReplyPair<'slot, u8> = |reply|::new_reply_pair::<u8>(@mutable slot);
+    let again: |reply|::ReplyPair<'slot, u8> = |reply|::new_reply_pair::<u8>(slot);
     ReusedSlot { original_permit: pair.permit, second_pair: again }
 }

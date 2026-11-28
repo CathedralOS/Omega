@@ -1680,9 +1680,8 @@ pub enum Selector {
     /// `Integer` or `Boolean` literal of the subject's carrier, so it has no
     /// operand, storage use or call for a walker to visit.
     Value(Expression),
-    /// An arm of a match without a subject: it runs when this Boolean
-    /// condition is true. Its subject is the constant `true` and is never
-    /// evaluated or compared.
+    /// A Boolean condition in authored arm order. A record arm can project
+    /// its saved subject here. A subjectless arm evaluates only the condition.
     Guard(Expression),
 }
 

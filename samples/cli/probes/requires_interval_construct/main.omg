@@ -5,7 +5,7 @@
 // proof at the construction.
 //
 //   * `data Player where health >= 1,` gated record.
-//   * `Main::recruit(strength) requires 1 <= strength,
+//   * `recruit(strength) requires 1 <= strength,
 //     strength <= 100`.
 //
 // Compile-checked only: no standard-library dependency, no
@@ -20,26 +20,26 @@ requires
 
 data Main { hits: i32 in Wrapping; }
 
-machine Main::recruit(strength: i32) -> i32
+machine recruit(strength: i32) -> i32
 requires 1 <= strength, strength <= 100
 {
     let champion: Player = Player { health: strength };
     champion.health
 }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
-    let power: i32 = Main::recruit(50);
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
+    let power: i32 = recruit(50);
     transition power == 50 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

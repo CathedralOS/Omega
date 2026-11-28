@@ -83,3 +83,39 @@ fn a_nested_declaration_named_like_a_case_of_its_owner_is_refused() {
         "{messages:?}"
     );
 }
+
+#[test]
+fn data_requirements_select_the_nested_case_at_its_authored_name() {
+    let source = include_str!("fixtures/nested_data/run/lexical_case/main.omg");
+    let trees = resolve(super::source_request(source)).unwrap();
+    let expressions = &trees.tables.bodies.expressions;
+    let mut checked = Vec::new();
+    for (_, expression) in expressions.iter_expressions() {
+        let ExpressionNode::Membership(test) = expression else {
+            continue;
+        };
+        if !test.case_symbol.is_valid() {
+            continue;
+        }
+        let names = expressions.name_path_members(test.domain);
+        let case = names.last().unwrap();
+        let at = case.source_span().span;
+        let name = &source[at.start..at.end];
+        assert_eq!(
+            trees.symbols.display_path(test.case_type_symbol, "::"),
+            "Command::Operation"
+        );
+        assert_eq!(
+            trees.symbols.display_path(test.case_symbol, "::"),
+            format!("Command::Operation::{name}")
+        );
+        checked.push(at.start);
+    }
+    checked.sort_unstable();
+    checked.dedup();
+    let expected: Vec<_> = source
+        .match_indices(" in Operation::")
+        .map(|(offset, prefix)| offset + prefix.len())
+        .collect();
+    assert_eq!(checked, expected);
+}

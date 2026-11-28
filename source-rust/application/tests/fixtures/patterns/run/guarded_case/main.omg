@@ -1,0 +1,27 @@
+data Reply [copy] { case Busy; case Ready(code: u8); }
+machine pick(reply: @Reply) -> u8 {
+    match reply {
+        Reply::Ready { code } if code == 7u8 -> 3u8,
+        Reply::Ready { code } -> code,
+        Reply::Busy -> 0u8,
+    }
+}
+machine route(reply: @Reply) -> u8 {
+    transition reply {
+        Reply::Ready { code } if code == 7u8 -> hit(3u8),
+        Reply::Ready { code } -> hit(code),
+        Reply::Busy -> hit(0u8),
+    }
+    machine hit(value: u8) -> u8 { value }
+}
+machine both(reply: @Reply, expected: u8) -> bool {
+    pick(reply) == expected && route(reply) == expected
+}
+machine main() crashes Trap {
+    let one: Reply = Reply::Ready { code: 7u8 };
+    let two: Reply = Reply::Ready { code: 9u8 };
+    let three: Reply = Reply::Busy;
+    transition both(@one, 3u8) && both(@two, 9u8) && both(@three, 0u8) { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

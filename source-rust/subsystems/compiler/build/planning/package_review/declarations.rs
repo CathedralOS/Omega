@@ -7,9 +7,10 @@ use super::contracts::ContractScope;
 use super::input::PolicySource;
 use diagnostics::Diagnostic;
 use review_evidence::record::{
-    PackagePolicyDataShape, PackageReviewDataField, PackageReviewDataKind, PackageReviewDataMember,
-    PackageReviewDataProperties, PackageReviewNominalIdentity,
-    PackageReviewSemanticDependencyExposure, PackageReviewTypeIdentity,
+    PackagePolicyDataShape, PackageReviewConstMeaning, PackageReviewDataField,
+    PackageReviewDataKind, PackageReviewDataMember, PackageReviewDataProperties,
+    PackageReviewNominalIdentity, PackageReviewSemanticDependencyExposure,
+    PackageReviewTypeIdentity,
 };
 use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_state::TypedTrees;
@@ -180,7 +181,12 @@ impl<'a> PolicySource<'a> {
             if !symbols.symbols().nodes().is_valid(symbol) {
                 return Err(unavailable("a stale declaration in a public type"));
             }
-            if matches!(symbols.get(symbol).kind, symbols::SymbolKind::BuiltinType | symbols::SymbolKind::TypeParameter | symbols::SymbolKind::ConformanceParameter) {
+            if matches!(
+                symbols.get(symbol).kind,
+                symbols::SymbolKind::BuiltinType
+                    | symbols::SymbolKind::TypeParameter
+                    | symbols::SymbolKind::ConformanceParameter
+            ) {
                 continue;
             }
             let dependency_owner = symbols.symbol_package_identity(symbol);
@@ -377,7 +383,7 @@ impl<'a> PolicySource<'a> {
         &self,
         package: PackageKeyIdentity,
     ) -> Result<Vec<review_evidence::record::PackageReviewConstShape>, Vec<Diagnostic>> {
-        use review_evidence::record::{PackageReviewConstMeaning, PackageReviewConstShape};
+        use review_evidence::record::PackageReviewConstShape;
         let mut rows = Vec::new();
         for declaration in self
             .typed()
@@ -394,37 +400,44 @@ impl<'a> PolicySource<'a> {
             {
                 continue;
             }
-            let meaning = if declaration.pending_target_observation {
-                PackageReviewConstMeaning::TargetDependent(self.scoped_expression(
-                    declaration.authored_initializer,
-                    ContractScope {
-                        owner: declaration.symbol,
-                        subject: None,
-                        statics: Default::default(),
-                        parameters: Default::default(),
-                        result: None,
-                    },
-                    0,
-                )?)
-            } else {
-                let value = declaration
-                    .evaluated_value
-                    .as_ref()
-                    .ok_or_else(|| unavailable("a public constant without an evaluated value"))?;
-                PackageReviewConstMeaning::Evaluated(match value {
-                    numeric_literals::EvaluatedConstant::Encoded(value) => value.clone(),
-                    numeric_literals::EvaluatedConstant::UndeterminedNaN(format) => {
-                        format!("semantic-nan:{}", format.name())
-                    }
-                })
-            };
             rows.push(PackageReviewConstShape {
                 identity: self.nominal(declaration.symbol)?,
                 declared_type: self.type_identity(declaration.symbol, declaration.declared_type)?,
-                meaning,
+                meaning: self.const_meaning(declaration, 0)?,
             });
         }
         rows.sort_by(|left, right| left.identity.cmp(&right.identity));
         Ok(rows)
+    }
+
+    pub(super) fn const_meaning(
+        &self,
+        declaration: &source_compiler::representations::source_state::constant::ConstDeclaration,
+        depth: usize,
+    ) -> Result<PackageReviewConstMeaning, Vec<Diagnostic>> {
+        Ok(if declaration.pending_target_observation {
+            PackageReviewConstMeaning::TargetDependent(self.scoped_expression(
+                declaration.authored_initializer,
+                ContractScope {
+                    owner: declaration.symbol,
+                    subject: None,
+                    statics: Default::default(),
+                    parameters: Default::default(),
+                    result: None,
+                },
+                depth,
+            )?)
+        } else {
+            let value = declaration
+                .evaluated_value
+                .as_ref()
+                .ok_or_else(|| unavailable("a constant without an evaluated value"))?;
+            PackageReviewConstMeaning::Evaluated(match value {
+                numeric_literals::EvaluatedConstant::Encoded(value) => value.clone(),
+                numeric_literals::EvaluatedConstant::UndeterminedNaN(format) => {
+                    format!("semantic-nan:{}", format.name())
+                }
+            })
+        })
     }
 }

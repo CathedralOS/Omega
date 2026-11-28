@@ -5,7 +5,7 @@
 //
 //   * `machine reseat(fresh: Fmt)` — the argument flows into a field
 //     of a locally-constructed record.
-//   * `machine Main::make -> Point` — record literal as an arm
+//   * `machine make -> Point` — record literal as an arm
 //     result after a side-effecting body.
 //   * `hits` records the reached arm.
 //
@@ -35,25 +35,25 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::make(main: @mutable Main, base: i32) -> Point {
+machine make(main: @mutable Main, base: i32) -> Point {
     main.calls = main.calls + 1;
     transition { _ -> Point { x: base, y: 20 } }
 }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
     reseat(Fmt::Octal);
-    let point: Point = Main::make(main, 10);
+    let point: Point = make(main, 10);
     transition point.x == 10 && point.y == 20 && main.calls == 1 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

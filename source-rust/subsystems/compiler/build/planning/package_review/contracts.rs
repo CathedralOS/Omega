@@ -202,7 +202,6 @@ impl PolicySource<'_> {
                 }
                 if name.symbol.is_valid()
                     && let Some(declaration) = typed.const_declaration_by_symbol(name.symbol)
-                    && declaration.is_public
                 {
                     return Ok(Some(declaration.declared_type));
                 }
@@ -476,12 +475,19 @@ impl PolicySource<'_> {
                 {
                     Expression::BuiltinTypeMember(member)
                 } else if name.symbol.is_valid()
-                    && self
-                        .typed()
-                        .const_declaration_by_symbol(name.symbol)
-                        .is_some_and(|constant| constant.is_public)
+                    && let Some(declaration) = self.typed().const_declaration_by_symbol(name.symbol)
                 {
-                    Expression::Nominal(self.nominal(name.symbol)?)
+                    if declaration.is_public {
+                        Expression::Nominal(self.nominal(name.symbol)?)
+                    } else {
+                        // Private declarations have no row in the public API. The
+                        // contract still depends on their type and checked value.
+                        Expression::Constant {
+                            declared_type: self
+                                .type_identity(declaration.symbol, declaration.declared_type)?,
+                            meaning: Box::new(self.const_meaning(declaration, depth + 1)?),
+                        }
+                    }
                 } else {
                     return Err(unavailable(
                         "a contract name outside its declaration's scope",

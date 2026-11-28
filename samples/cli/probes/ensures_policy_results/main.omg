@@ -1,9 +1,9 @@
 // `ensures result ==` on folded policy arithmetic: exact
-// `3u8 + 4u8`, `(255u8 as u8 +Wrapping) + 2`, the same
+// `3u8 + 4u8`, `(255u8 as +Wrapping) + 2`, the same
 // operands `in Saturating`, and a wrapped-shift mix —
 // each `ensures` pins the folded policy result.
 //
-//   * `machine Main::main()` parameterless entry.
+//   * `machine main()` parameterless entry.
 //
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
@@ -14,18 +14,15 @@ ensures result == 7
 
 machine wrapped_sum() -> u8
 ensures result == 1
-{ ((255u8 as u8 +Wrapping) + 2) as u8 }
+{ ((255u8 as +Wrapping) + (2u8 as +Wrapping)) as -Wrapping }
 
 machine saturated_sum() -> u8
 ensures result == 255
-{ ((255u8 as u8 +Saturating) + 2) as u8 }
+{ ((255u8 as +Saturating) + (2u8 as +Saturating)) as -Saturating }
 
 machine wrapped_operand() -> u8
 ensures result == 127
-{ (((0u8 as u8 +Wrapping) - 2) >> 1) as u8 }
+{ (((0u8 as +Wrapping) - (2u8 as +Wrapping)) >> 1) as -Wrapping }
 
-data Main {
-}
-
-machine Main::main() {
+machine main() {
 }
