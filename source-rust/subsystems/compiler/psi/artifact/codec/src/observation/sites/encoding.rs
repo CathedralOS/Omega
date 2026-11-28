@@ -1,6 +1,6 @@
 //! Each group orders its sites by program coordinates. Repeated coordinates within a
 //! group reject, including two routes of the same cause on one boundary call.
-use super::super::{count, schema};
+use super::super::schema;
 use super::{Event, Site, Sites, Trap};
 use psi_declaration_encoding::{crash_routes::Bucket, fields::Field, wire::Writer};
 use semantic_vocabulary::{CrashCause, IntegerSign, IntegerType, ScalarType};
@@ -83,6 +83,7 @@ impl Sites<'_> {
                         identity(module, out, boundary.id.get(), boundary.identity)?;
                         schema::arguments(
                             out,
+                            &boundary.parameter_order,
                             boundary.scalar_parameters.iter().copied(),
                             &boundary.structural_parameters,
                         )?;
@@ -108,16 +109,16 @@ impl Sites<'_> {
                     Event::PortWrite(service) => {
                         out.u8(2);
                         identity(module, out, service.id.get(), service.identity)?;
-                        count(out, 2)?;
-                        for width in [16, 8] {
-                            schema::scalar(
-                                out,
+                        schema::arguments(
+                            out,
+                            &[terminal_psi::BoundaryParameterKind::Scalar; 2],
+                            [16, 8].into_iter().map(|width| {
                                 ScalarType::Integer(
                                     IntegerType::new(IntegerSign::Unsigned, width).unwrap(),
-                                ),
-                            )?;
-                        }
-                        count(out, 0)?;
+                                )
+                            }),
+                            &[],
+                        )?;
                         out.u8(1);
                     }
                 }
@@ -134,6 +135,7 @@ impl Sites<'_> {
                 out.u8(1); // ProcessExit
                 schema::arguments(
                     out,
+                    &boundary.parameter_order,
                     boundary.scalar_parameters.iter().copied(),
                     &boundary.structural_parameters,
                 )

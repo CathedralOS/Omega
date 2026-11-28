@@ -3547,7 +3547,8 @@ machine, block, and operation or edge order.
 | External termination | 6 | Edge coordinates, public requirement ID and identity text, completion kind (1 process exit), argument schemas |
 
 Public identity text uses the declaration wire's length-prefixed UTF-8 encoding.
-Argument schemas carry separate counted lists of scalar and structural inputs.
+Argument schemas use one counted list in declaration parameter order. Each input
+has a one-byte kind tag (1 scalar, 2 structural) followed by its value schema.
 Each value schema starts with comparison tag 1. A scalar then carries its
 declaration type. A structural value carries its type ID, multiplicity, access,
 counted root qualification IDs and a zero projected-qualification count.

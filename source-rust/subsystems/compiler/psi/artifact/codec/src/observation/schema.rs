@@ -11,26 +11,42 @@ const EXACT: u8 = 1;
 
 pub(super) fn arguments(
     out: &mut Writer,
-    scalars: impl ExactSizeIterator<Item = ScalarType>,
+    order: &[terminal_psi::BoundaryParameterKind],
+    mut scalars: impl Iterator<Item = ScalarType>,
     structures: &[terminal_psi::StructuralParameterDeclaration],
 ) -> Result<(), String> {
-    super::count(out, scalars.len())?;
-    for ty in scalars {
-        scalar(out, ty)?;
-    }
-    super::count(out, structures.len())?;
-    for parameter in structures {
-        if !parameter.additional_input_qualifications.is_empty() {
-            return Err("observation of additional input qualifications is unsupported".into());
+    use terminal_psi::BoundaryParameterKind::{Scalar, Structural};
+
+    const MISMATCH: &str = "observation parameter order differs from its declared inputs";
+    let mut structures = structures.iter();
+    super::count(out, order.len())?;
+    for kind in order {
+        match kind {
+            Scalar => {
+                out.u8(1);
+                scalar(out, scalars.next().ok_or(MISMATCH)?)?;
+            }
+            Structural => {
+                out.u8(2);
+                let parameter = structures.next().ok_or(MISMATCH)?;
+                if !parameter.additional_input_qualifications.is_empty() {
+                    return Err(
+                        "observation of additional input qualifications is unsupported".into(),
+                    );
+                }
+                structural(
+                    out,
+                    parameter.structural_type,
+                    parameter.multiplicity,
+                    parameter.access,
+                    &parameter.qualifications,
+                    &parameter.projected_qualifications,
+                )?;
+            }
         }
-        structural(
-            out,
-            parameter.structural_type,
-            parameter.multiplicity,
-            parameter.access,
-            &parameter.qualifications,
-            &parameter.projected_qualifications,
-        )?;
+    }
+    if scalars.next().is_some() || structures.next().is_some() {
+        return Err(MISMATCH.into());
     }
     Ok(())
 }
@@ -111,6 +127,48 @@ mod tests {
         ] {
             assert!(scalar(&mut Writer::default(), unsupported).is_err());
         }
+    }
+
+    #[test]
+    fn argument_rows_follow_the_declared_interleaving_and_require_every_carrier() {
+        use terminal_psi::{
+            BoundaryParameterKind::{Scalar, Structural},
+            StructuralParameterDeclaration,
+        };
+        let parameter = StructuralParameterDeclaration {
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            position: 0,
+            structural_type: StructuralTypeId::new(9).unwrap(),
+            multiplicity: StructuralMultiplicity::Linear,
+            access: StructuralAccess::Owned,
+            qualifications: vec![],
+            projected_qualifications: vec![],
+            additional_input_qualifications: vec![],
+        };
+        let encode = |order: &[_]| {
+            let mut out = Writer::default();
+            arguments(
+                &mut out,
+                order,
+                [ScalarType::Boolean].into_iter(),
+                std::slice::from_ref(&parameter),
+            )?;
+            Ok::<_, String>(out.finish())
+        };
+        let scalar_first = encode(&[Scalar, Structural]).unwrap();
+        let structure_first = encode(&[Structural, Scalar]).unwrap();
+        assert_eq!(&scalar_first[..7], &[2, 0, 0, 0, 1, 1, 1]);
+        assert_eq!(&structure_first[..5], &[2, 0, 0, 0, 2]);
+        assert_eq!(
+            &scalar_first[7..],
+            &structure_first[4..structure_first.len() - 3]
+        );
+        assert_eq!(
+            &scalar_first[4..7],
+            &structure_first[structure_first.len() - 3..]
+        );
+        assert!(encode(&[Scalar]).is_err());
+        assert!(encode(&[Structural, Structural]).is_err());
     }
 
     #[test]

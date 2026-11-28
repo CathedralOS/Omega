@@ -237,15 +237,15 @@ fn boundary_routes_port_writes_and_terminal_transfers_have_distinct_rows() {
     coordinate(&mut expected, 3, 11);
     expected.push(1);
     identity(&mut expected, 2, "log");
-    expected.extend_from_slice(&[1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1]); // Boolean in, Unit out
+    expected.extend_from_slice(&[1, 0, 0, 0, 1, 1, 1, 1]); // Boolean in, Unit out
     coordinate(&mut expected, 3, 12);
     expected.push(2);
     identity(&mut expected, 4, "port");
-    expected.extend_from_slice(&[2, 0, 0, 0, 1, 2, 2, 16, 0, 1, 2, 2, 8, 0, 0, 0, 0, 0, 1]); // u16 and u8 in, Unit out
+    expected.extend_from_slice(&[2, 0, 0, 0, 1, 1, 2, 2, 16, 0, 1, 1, 2, 2, 8, 0, 1]); // u16 and u8 in, Unit out
     expected.extend_from_slice(&1u32.to_le_bytes());
     coordinate(&mut expected, 6, 19);
     identity(&mut expected, 3, "exit");
-    expected.extend_from_slice(&[1, 1, 0, 0, 0, 1, 2, 1, 32, 0, 0, 0, 0, 0]); // ProcessExit with signed 32-bit status
+    expected.extend_from_slice(&[1, 1, 0, 0, 0, 1, 1, 2, 1, 32, 0]); // ProcessExit with signed 32-bit status
     assert_eq!(rows(&module), expected);
 }
 

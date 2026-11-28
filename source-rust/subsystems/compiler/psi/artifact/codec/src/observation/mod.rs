@@ -89,6 +89,7 @@ fn encode_root(out: &mut Writer, entry: &TerminalMachine) -> Result<(), String> 
     out.id(entry.id);
     schema::arguments(
         out,
+        &entry.parameter_order,
         entry.parameters.iter().map(|p| p.scalar_type),
         &entry.structural_parameters,
     )?;
