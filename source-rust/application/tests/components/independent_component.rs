@@ -92,6 +92,30 @@ fn native_loads_the_separately_compiled_supplier() {
     require_native_suppliers(&consumer, &output, 1);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn an_independent_provider_can_observe_the_layout_of_its_state() {
+    let scratch = TemporaryDirectory::create("independent-provider-layout", false).unwrap();
+    let consumer = entryless_supplier_sources(scratch.path());
+    let supplier = scratch.path().join("supplier/main.omg");
+    let source = fs::read_to_string(&supplier).unwrap();
+    assert!(source.contains("{ input }"));
+    fs::write(
+        &supplier,
+        source.replace("{ input }", "{ size_of::<[u64; 8]>() }"),
+    )
+    .unwrap();
+    let caller = consumer.join("main.omg");
+    let source = fs::read_to_string(&caller).unwrap();
+    assert!(source.contains("number == 73u64"));
+    fs::write(
+        &caller,
+        source.replace("number == 73u64", "number == 64u64"),
+    )
+    .unwrap();
+    require_native_suppliers(&consumer, &scratch.path().join("out"), 1);
+}
+
 #[test]
 fn a_windows_arm64_consumer_imports_the_slot_exported_by_its_component() {
     let scratch = TemporaryDirectory::create("windows-arm64-component", false).unwrap();
