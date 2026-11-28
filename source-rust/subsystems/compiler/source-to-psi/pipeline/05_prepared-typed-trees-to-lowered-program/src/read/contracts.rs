@@ -148,7 +148,7 @@ pub(super) fn needs_call_argument_formation(term: &ScalarTerm) -> bool {
         term,
         ScalarTerm::Value { .. }
             | ScalarTerm::Boolean(_)
-            | ScalarTerm::Integer { .. }
+            | semantic_vocabulary::scalar_integer_literal!()
             | ScalarTerm::IeeeFloatLiteral(_)
     )
 }

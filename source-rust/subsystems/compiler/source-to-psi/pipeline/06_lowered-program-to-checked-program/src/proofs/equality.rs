@@ -3452,7 +3452,7 @@ impl<'a> Declarations<'a> {
                     _ => Err("a Boolean observation names more than one sum case test"),
                 }
             }
-            ScalarTerm::Integer { .. } | ScalarTerm::IeeeFloatLiteral(_) => {
+            semantic_vocabulary::scalar_integer_literal!() | ScalarTerm::IeeeFloatLiteral(_) => {
                 self.entry(Named::Scalar(term.clone()), ty)
             }
             _ if binders.is_empty() => self.entry(Named::Scalar(term.clone()), ty),

@@ -1,4 +1,4 @@
-use numerics::integer_carrier::FixedInteger;
+use numerics::integer_carrier::{FixedInteger, IntegerSign};
 
 /*
     Scalar meaning comes from the compiler-installed builtin identity, not
@@ -15,6 +15,7 @@ pub enum PrimitiveType {
     Integer(FixedInteger),
     Addr,
     Selector,
+    UnboundedInteger(IntegerSign),
 }
 
 impl PrimitiveType {
@@ -25,6 +26,7 @@ impl PrimitiveType {
         match atom {
             crate::BuiltinTypeAtom::Bool => Some(Self::Bool),
             crate::BuiltinTypeAtom::Integer(carrier) => Some(Self::Integer(carrier)),
+            crate::BuiltinTypeAtom::UnboundedInteger(sign) => Some(Self::UnboundedInteger(sign)),
             crate::BuiltinTypeAtom::Address => Some(Self::Addr),
             crate::BuiltinTypeAtom::F32 => Some(Self::F32),
             crate::BuiltinTypeAtom::F64 => Some(Self::F64),
@@ -44,18 +46,24 @@ impl PrimitiveType {
     pub fn fixed_integer(self) -> Option<FixedInteger> {
         match self {
             Self::Integer(carrier) => Some(carrier),
-            Self::Bool | Self::F32 | Self::F64 | Self::Addr | Self::Selector => None,
+            Self::Bool
+            | Self::F32
+            | Self::F64
+            | Self::Addr
+            | Self::Selector
+            | Self::UnboundedInteger(_) => None,
         }
     }
 
     #[inline]
     pub fn is_integer(&self) -> bool {
-        matches!(self, Self::Integer(_))
+        matches!(self, Self::Integer(_) | Self::UnboundedInteger(_))
     }
 
     #[inline]
     pub fn is_unsigned_integer(self) -> bool {
         matches!(self, Self::Integer(carrier) if !carrier.is_signed())
+            || self == Self::UnboundedInteger(IntegerSign::Unsigned)
     }
 
     pub fn name(self) -> String {
@@ -70,7 +78,7 @@ impl PrimitiveType {
         match self {
             Self::Integer(carrier) => carrier.bounds_i128(),
             Self::Addr => FixedInteger::U64.bounds_i128(),
-            Self::Bool | Self::F32 | Self::F64 | Self::Selector => None,
+            Self::Bool | Self::F32 | Self::F64 | Self::Selector | Self::UnboundedInteger(_) => None,
         }
     }
 
@@ -83,11 +91,12 @@ impl PrimitiveType {
     }
 
     pub fn is_fixed_integer(self) -> bool {
-        self.is_integer()
+        self.fixed_integer().is_some()
     }
 
     pub fn is_signed_integer(self) -> bool {
         matches!(self, Self::Integer(carrier) if carrier.is_signed())
+            || self == Self::UnboundedInteger(IntegerSign::Signed)
     }
 
     /*
@@ -97,6 +106,7 @@ impl PrimitiveType {
     pub fn scalar_byte_size(self) -> Option<usize> {
         match self {
             Self::Bool => Some(1),
+            Self::UnboundedInteger(_) => None,
             Self::Integer(carrier) => carrier.native_scalar_bytes(),
             Self::F32 => Some(4),
             Self::F64 | Self::Addr | Self::Selector => Some(8),
@@ -104,25 +114,42 @@ impl PrimitiveType {
     }
 
     pub fn accepts_range_constraint(self) -> bool {
-        matches!(self, Self::F32 | Self::F64 | Self::Integer(_) | Self::Addr)
+        matches!(
+            self,
+            Self::F32 | Self::F64 | Self::Integer(_) | Self::UnboundedInteger(_) | Self::Addr
+        )
     }
 
     pub fn accepts_finite_constraint(self) -> bool {
         matches!(self, Self::F32 | Self::F64)
     }
 
+    pub fn from_landed_integer(landing: numeric_literals::LandedIntegerType) -> Self {
+        match landing {
+            numeric_literals::LandedIntegerType::Fixed(carrier) => Self::Integer(carrier),
+            numeric_literals::LandedIntegerType::Unbounded(sign) => Self::UnboundedInteger(sign),
+            numeric_literals::LandedIntegerType::Addr => Self::Addr,
+        }
+    }
+
     pub fn landed_landing(self) -> Option<numeric_literals::LandedIntegerType> {
         use numeric_literals::LandedIntegerType;
         match self {
             Self::Integer(carrier) => Some(LandedIntegerType::Fixed(carrier)),
+            Self::UnboundedInteger(sign) => Some(LandedIntegerType::Unbounded(sign)),
             Self::Addr => Some(LandedIntegerType::Addr),
             Self::Selector | Self::Bool | Self::F32 | Self::F64 => None,
         }
     }
 
-    pub fn landed_landing_fixed(self) -> Option<numeric_literals::LandedIntegerType> {
-        self.fixed_integer()
-            .map(numeric_literals::LandedIntegerType::Fixed)
+    pub fn computational_integer(self) -> Option<numeric_literals::LandedIntegerType> {
+        match self {
+            Self::Integer(carrier) => Some(numeric_literals::LandedIntegerType::Fixed(carrier)),
+            Self::UnboundedInteger(sign) => {
+                Some(numeric_literals::LandedIntegerType::Unbounded(sign))
+            }
+            Self::Addr | Self::Bool | Self::F32 | Self::F64 | Self::Selector => None,
+        }
     }
 }
 
@@ -134,6 +161,9 @@ impl std::fmt::Display for PrimitiveType {
             Self::F64 => formatter.write_str("f64"),
             Self::Integer(carrier) => carrier.fmt(formatter),
             Self::Addr => formatter.write_str("address"),
+            Self::UnboundedInteger(sign) => {
+                numeric_literals::LandedIntegerType::Unbounded(*sign).fmt(formatter)
+            }
             Self::Selector => formatter.write_str("selector"),
         }
     }

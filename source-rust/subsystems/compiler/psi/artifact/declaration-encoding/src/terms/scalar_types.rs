@@ -44,6 +44,8 @@ pub fn encode_integer_type(
 ) -> Result<(), CodecError> {
     writer.require_integer_width(integer_type)?;
     writer.u8(match (integer_type.carrier(), integer_type.sign()) {
+        (IntegerCarrier::Unbounded, IntegerSign::Signed) => 4,
+        (IntegerCarrier::Unbounded, IntegerSign::Unsigned) => 5,
         (IntegerCarrier::Fixed, IntegerSign::Signed) => 1,
         (IntegerCarrier::Fixed, IntegerSign::Unsigned) => 2,
         (IntegerCarrier::Address, IntegerSign::Unsigned) => 3,
@@ -53,9 +55,7 @@ pub fn encode_integer_type(
             ));
         }
     });
-    integer_type
-        .width()
-        .write_identity(|bytes| writer.bytes(bytes));
+    integer_type.write_width_identity(|bytes| writer.bytes(bytes));
     Ok(())
 }
 
@@ -95,11 +95,12 @@ pub fn decode_ieee_float_value(reader: &mut Reader<'_>) -> Result<IeeeFloatValue
 
 pub fn decode_integer_type(reader: &mut Reader<'_>) -> Result<IntegerType, CodecError> {
     let tag = reader.u8()?;
-    let bits = reader.u16()?;
     let integer = match tag {
-        1 => IntegerType::new(IntegerSign::Signed, bits),
-        2 => IntegerType::new(IntegerSign::Unsigned, bits),
-        3 => IntegerType::address(bits),
+        1 => IntegerType::new(IntegerSign::Signed, reader.u16()?),
+        2 => IntegerType::new(IntegerSign::Unsigned, reader.u16()?),
+        3 => IntegerType::address(reader.u16()?),
+        4 => Ok(IntegerType::unbounded(IntegerSign::Signed)),
+        5 => Ok(IntegerType::unbounded(IntegerSign::Unsigned)),
         tag => return Err(CodecError::InvalidTag("IntegerSign", tag)),
     }
     .map_err(CodecError::MalformedProposition)?;

@@ -184,10 +184,8 @@ impl Program<'_> {
     /// qualified carrier is its carrier: classifying it keeps its domains.
     pub(super) fn value_carrier(&self, value_type: ValueType) -> CarrierFacts {
         match value_type {
-            ValueType::Scalar(ScalarType::Integer(integer), _)
-                if integer.carrier() == IntegerCarrier::Fixed =>
-            {
-                CarrierFacts::integer(integer.sign(), true)
+            ValueType::Scalar(ScalarType::Integer(integer), _) if !integer.is_address() => {
+                CarrierFacts::integer(integer.sign(), integer.carrier() == IntegerCarrier::Fixed)
             }
             ValueType::Scalar(..) | ValueType::Record(..) => CarrierFacts::NOT_INTEGER,
             ValueType::Rigid(rigid) => self
@@ -244,6 +242,9 @@ impl Program<'_> {
             return Some(match atom {
                 BuiltinTypeAtom::Integer(carrier) => {
                     CarrierFacts::integer(integer_sign(carrier.sign()), true)
+                }
+                BuiltinTypeAtom::UnboundedInteger(sign) => {
+                    CarrierFacts::integer(integer_sign(sign), false)
                 }
                 _ => CarrierFacts::NOT_INTEGER,
             });

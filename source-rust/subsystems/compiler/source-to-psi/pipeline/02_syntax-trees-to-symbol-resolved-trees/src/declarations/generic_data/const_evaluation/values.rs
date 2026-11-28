@@ -1899,7 +1899,7 @@ pub(in crate::resolution::declarations::generic_data) fn validate_syntax_integer
     integer_type: LandedIntegerType,
     value: &BigInt,
 ) -> Result<(), String> {
-    if !integer_type.value_carrier().admits(value) {
+    if !integer_type.admits(value) {
         Err(format!(
             "const value `{value}` does not fit `{integer_type}`"
         ))

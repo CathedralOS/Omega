@@ -36,7 +36,7 @@ impl crate::source_state::TypedTrees {
         });
         if let Some(literal) = literal {
             let landed_type = primitive
-                .landed_landing_fixed()
+                .computational_integer()
                 .ok_or("an integer argument requires an integer carrier")?;
             let landing = IntegerLanding {
                 landed_type,
@@ -45,7 +45,7 @@ impl crate::source_state::TypedTrees {
             if literal.landing().is_some_and(|stated| stated != landing)
                 || !literal
                     .value_bignum()
-                    .is_some_and(|value| landed_type.value_carrier().admits(&value))
+                    .is_some_and(|value| landed_type.admits(&value))
             {
                 return Err("a static integer is outside its declared carrier");
             }
@@ -101,7 +101,7 @@ impl crate::source_state::TypedTrees {
             DecodedCanonicalConstValue::Integer {
                 integer_type,
                 value,
-            } if primitive.landed_landing_fixed() == Some(integer_type) => {
+            } if primitive.computational_integer() == Some(integer_type) => {
                 let literal = IntegerLiteral::from_integer(value);
                 Ok(ExpressionNode::Integer(literal.with_landing(
                     IntegerLanding {
@@ -129,7 +129,7 @@ impl crate::source_state::TypedTrees {
         match self.prepare_callable_scalar_argument(primitive, argument)? {
             ExpressionNode::Integer(literal) => Ok(DecodedCanonicalConstValue::Integer {
                 integer_type: primitive
-                    .landed_landing_fixed()
+                    .computational_integer()
                     .ok_or("an application's integer binding has no admitted carrier")?,
                 value: literal
                     .value_bignum()

@@ -682,10 +682,11 @@ pub(super) fn scalar_named(scalar: ScalarType) -> String {
                 IntegerSign::Unsigned => 'u',
             };
             match integer.width() {
-                IntegerWidth::Bits(bits) => format!("{prefix}{bits}"),
+                None => prefix.to_string(),
+                Some(IntegerWidth::Bits(bits)) => format!("{prefix}{bits}"),
                 // Proof input IDs depend on allocation order and are not
                 // the source name of this width parameter.
-                IntegerWidth::Parameter(_) => format!("{prefix}<width parameter>"),
+                Some(IntegerWidth::Parameter(_)) => format!("{prefix}<width parameter>"),
             }
         }
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => "f32".to_owned(),

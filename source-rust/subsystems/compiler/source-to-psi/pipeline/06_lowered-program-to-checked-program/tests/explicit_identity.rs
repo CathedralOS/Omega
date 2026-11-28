@@ -286,6 +286,56 @@ fn proof(program: &str) -> String {
 }
 
 #[test]
+fn unbounded_integer_equality_proves_identity_and_follows_from_identity() {
+    for carrier in ["i", "u"] {
+        let named = |program: &str| {
+            proof(&format!(
+                "let same(x: {carrier}, y: {carrier}): |proof|::Type<0> = |proof|::Identity::<{carrier}>(x, y);\n{program}"
+            ))
+        };
+        accepted(&named(&format!(
+            "machine forward(x: {carrier}, y: {carrier}) requires x == y ensures same(x, y) {{}}
+             machine backward(x: {carrier}, y: {carrier}) requires same(x, y) ensures x == y {{}}"
+        )));
+        for (given, owed) in [("x == y", "same(x, z)"), ("same(x, y)", "x == z")] {
+            let wrong_subject = named(&format!(
+                "machine changed(x: {carrier}, y: {carrier}, z: {carrier}) requires {given} ensures {owed} {{}}"
+            ));
+            assert!(!unproved(&wrong_subject).is_empty());
+        }
+    }
+}
+
+#[test]
+fn unbounded_integer_identity_keeps_values_beyond_host_words() {
+    for (carrier, prefix) in [("i", ""), ("i", "-"), ("u", "")] {
+        let first = format!("{prefix}340282366920938463463374607431768211456{carrier}");
+        let second = format!("{prefix}680564733841876926926749214863536422912{carrier}");
+        let named = |program: &str| {
+            proof(&format!(
+                "let same(x: {carrier}, y: {carrier}): |proof|::Type<0> = |proof|::Identity::<{carrier}>(x, y);\n{program}"
+            ))
+        };
+        accepted(&named(&format!(
+            "machine forward(x: {carrier}) requires x == {first} ensures same(x, {first}) {{}}
+             machine backward(x: {carrier}) requires same(x, {first}) ensures x == {first} {{}}
+             machine reflexive() ensures same({first}, {first}) {{}}"
+        )));
+        for (given, owed) in [
+            (format!("x == {first}"), format!("same(x, {second})")),
+            (format!("same(x, {first})"), format!("x == {second}")),
+        ] {
+            assert!(
+                !unproved(&named(&format!(
+                    "machine different(x: {carrier}) requires {given} ensures {owed} {{}}"
+                )))
+                .is_empty()
+            );
+        }
+    }
+}
+
+#[test]
 fn raw_float_identity_is_reflexive_and_follows_exact_copies() {
     for program in [
         "machine same(x: f64) ensures |proof|::Identity::<f64>(x, x) {}",

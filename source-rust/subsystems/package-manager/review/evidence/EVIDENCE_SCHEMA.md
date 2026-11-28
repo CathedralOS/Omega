@@ -160,7 +160,9 @@ ASCII letters, digits and underscores. `sequence <count> { item { ... } ... }`
 retains count and order. `option none` and `option some { ... }` distinguish
 absence from a supplied value. `tag <variant> <byte>` names each closed variant
 without changing its binary tag. Numeric primitives use their explicit width
-and canonical decimal spelling; booleans use `true` or `false`.
+and canonical decimal spelling. A plain computational integer type uses primitive
+type tag 13 with a signedness boolean and carries no width. Booleans use
+`true` or `false`.
 
 Strings and byte fields use quoted ASCII with `\"`, `\\`, and lowercase
 `\xhh` escapes; non-ASCII UTF-8 bytes remain lossless. Fixed identity digests use

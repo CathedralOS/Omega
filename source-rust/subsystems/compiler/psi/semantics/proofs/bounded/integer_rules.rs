@@ -231,7 +231,10 @@ pub(crate) mod integer_cast {
     /// the mathematical form, which keeps the root's value.
     fn parameter_width_target(source: IntegerType, target: IntegerType) -> bool {
         fixed_native_interval(source).is_some()
-            && target.bits().is_none()
+            && matches!(
+                target.width(),
+                Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+            )
             && !target.is_address()
             && source.can_exact_cast_to(target)
     }

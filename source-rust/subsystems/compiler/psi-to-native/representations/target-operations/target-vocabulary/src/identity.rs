@@ -196,6 +196,7 @@ pub fn encode_integer_type(bytes: &mut Vec<u8>, integer: IntegerType) {
     bytes.push(match integer.carrier() {
         semantic_vocabulary::IntegerCarrier::Fixed => 0,
         semantic_vocabulary::IntegerCarrier::Address => 1,
+        semantic_vocabulary::IntegerCarrier::Unbounded => 2,
     });
     bytes.push(match integer.sign() {
         semantic_vocabulary::IntegerSign::Signed => 0,
@@ -203,9 +204,7 @@ pub fn encode_integer_type(bytes: &mut Vec<u8>, integer: IntegerType) {
     });
     // Raw plan fingerprints preserve scoped symbolic metadata; only the
     // published owner's catalog can establish an executable scalar carrier.
-    integer
-        .width()
-        .write_identity(|part| bytes.extend_from_slice(part));
+    integer.write_width_identity(|part| bytes.extend_from_slice(part));
 }
 
 pub fn encode_hosted_read_byte_identity(
