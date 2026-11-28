@@ -236,6 +236,13 @@ impl ExpressionTable {
         self.identifier_path_members.span_or_empty(span)
     }
 
+    pub fn identifier_path_members_mut(
+        &mut self,
+        span: HandleSpan<Identifier>,
+    ) -> &mut [Identifier] {
+        self.identifier_path_members.span_mut_or_empty(span)
+    }
+
     pub fn iter_expressions(&self) -> impl Iterator<Item = (ExpressionHandle, &ExpressionNode)> {
         self.expressions.iter()
     }
