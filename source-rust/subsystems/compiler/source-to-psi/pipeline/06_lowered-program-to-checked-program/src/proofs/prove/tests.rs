@@ -1368,6 +1368,49 @@ fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
 }
 
 #[test]
+fn input_counterexamples_need_a_defined_result_and_all_the_input_bounds() {
+    let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let mut add_value = |origin| {
+        values.push(ValueRow {
+            scalar_type,
+            origin,
+            rigid: None,
+        })
+    };
+    let input = add_value(ValueOrigin::MachineParameter { position: 0 });
+    let result = add_value(ValueOrigin::Operation(OperationId::new(1).unwrap()));
+    let term = |id| ScalarTerm::value(id, scalar_type);
+    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
+    let assumptions = [
+        Proposition::LessOrEqual(literal(8), term(input)),
+        Proposition::LessOrEqual(term(input), literal(64)),
+    ];
+    let axioms = [Proposition::Equal(
+        term(result),
+        ScalarTerm::IntegerBitwiseOr {
+            scalar_type: integer,
+            left: Box::new(term(input)),
+            right: Box::new(literal(32)),
+        },
+    )];
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let mut activity = ProofSearchActivity::default();
+    let too_small = Proposition::LessOrEqual(term(result), literal(63));
+    let prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
+    assert!(prover.has_input_counterexample(&too_small, &[]));
+    assert!(!prover.has_input_counterexample(&too_small, &[input]));
+    assert!(
+        !prover.has_input_counterexample(&Proposition::LessOrEqual(term(result), literal(96)), &[])
+    );
+    let prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    assert!(!prover.has_input_counterexample(&too_small, &[]));
+}
+
+#[test]
 fn scalar_counterexamples_check_every_premise_and_semantic_axiom() {
     let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);

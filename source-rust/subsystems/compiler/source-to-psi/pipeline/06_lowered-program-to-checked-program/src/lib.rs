@@ -4065,6 +4065,13 @@ fn search_certificate(
             );
         } else if prover.has_rules_for(goal) && !prover.beyond_rules(goal, unreached) {
             UnprovedCause::NoDerivation
+        } else if prover.has_input_counterexample(goal, unreached) {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                "an input allowed by the stated premises violates this obligation".to_owned(),
+            );
         } else {
             UnprovedCause::NoRuleForGoalForm
         };
