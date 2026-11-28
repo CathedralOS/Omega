@@ -1965,7 +1965,16 @@ impl Denotation {
             comparison_first,
             truth_on_left,
         };
+        // Numeric equality orders its operands canonically. The comparison
+        // keeps the order written by the caller.
+        let numeric_identity = self.denote(numeric)?;
+        let comparison_order = self.id(int, x, y);
         if !comparison_first {
+            let Some(evidence) =
+                self.oriented_evidence(numeric_identity, comparison_order, evidence)?
+            else {
+                return Ok(None);
+            };
             let typed = self.map_integer_identity(encode, int, carrier, x, y, evidence)?;
             return self.integer_comparison_evidence(bridge, typed).map(Some);
         }
@@ -1988,7 +1997,8 @@ impl Denotation {
         );
         let x_to_dx = self.symmetry(int, dx, x, round_x);
         let x_to_dy = self.transitivity(int, x, dx, dy, x_to_dx, exact);
-        Ok(Some(self.transitivity(int, x, dy, y, x_to_dy, round_y)))
+        let numeric_proof = self.transitivity(int, x, dy, y, x_to_dy, round_y);
+        self.oriented_evidence(comparison_order, numeric_identity, numeric_proof)
     }
 
     /// Instantiate the receiving verifier's equality law at the two original
