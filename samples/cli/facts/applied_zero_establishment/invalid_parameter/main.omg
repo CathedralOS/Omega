@@ -2,8 +2,8 @@
 // Expected exit: 0
 // Place: parameter.
 data Gate<const Number: u64> requires Number == 0 { code: u8; }
-machine Gate::read<const Selected: u64>(gate: @Gate<Selected>) -> u8 { gate.code }
-machine read(value: @Gate<2>) -> u8 { Gate::read(value) }
+machine read_gate<const Selected: u64>(gate: @Gate<Selected>) -> u8 { gate.code }
+machine read(value: @Gate<2>) -> u8 { read_gate(value) }
 machine start() crashes Trap {
     let value: Gate<2>;
     let code: u8 = read(@value);
