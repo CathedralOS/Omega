@@ -200,6 +200,21 @@ fn a_recursive_view_must_reborrow_its_last_live_carrier() {
 }
 
 #[test]
+fn a_shared_slice_can_supply_a_later_argument_after_forming_its_tail() {
+    let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
+    let source = r#"
+        public machine sum(items: @[u64], acc: u64) -> u64
+        terminates by items -> Slice::Length {
+            transition items.length > 0 {
+                true -> sum(items[1..], acc +% items[0]),
+                _ -> (acc)
+            }
+        }"#;
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+}
+
+#[test]
 fn a_copied_record_does_not_keep_its_slice_cursor_live() {
     let package = PackageKeyIdentity::from_digest([0x78; 32]).unwrap();
     let source = r#"

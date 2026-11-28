@@ -646,7 +646,7 @@ fn a_loop_can_hand_its_last_view_to_the_next_reborrow() {
                 definitions: vec![result.clone()],
                 inputs: vec![(Some(source.clone()), None)],
                 derivations: vec![(source.clone(), result.clone())],
-                reborrows_view: true,
+                view_reborrow: Some(terminal_psi::StructuralAccess::MutableBorrow),
                 successors: vec![edge(1)],
                 ..Default::default()
             },
@@ -676,14 +676,33 @@ fn a_loop_can_hand_its_last_view_to_the_next_reborrow() {
         .inputs
         .push((Some(source.clone()), None));
     assert!(!lifetime(&steps).reborrows_previous());
+    // A shared tail can coexist with a read of its parent until the loop
+    // transfers the tail. Keeping the old parent in a second loop parameter
+    // and reading it on the next pass makes that transfer insufficient.
+    let shared = terminal_psi::StructuralAccess::SharedBorrow;
+    let mut shared_steps = steps.clone();
+    shared_steps.get_mut(&position(0)).unwrap().view_reborrow = Some(shared);
+    let back = &mut shared_steps.get_mut(&position(1)).unwrap().successors[0];
+    back.bindings =
+        vec![DescriptorFlowBinding::new(result.clone(), source.clone(), shared, shared).unwrap()];
+    assert!(lifetime(&shared_steps).reborrows_previous());
+    let read = shared_steps.get_mut(&position(1)).unwrap();
+    read.inputs.push((Some(root(3)), None));
+    read.successors[0].parameters.push(root(3));
+    read.successors[0]
+        .bindings
+        .push(DescriptorFlowBinding::new(source.clone(), root(3), shared, shared).unwrap());
+    assert!(!lifetime(&shared_steps).reborrows_previous());
+
     steps.get_mut(&position(1)).unwrap().inputs.pop();
 
     steps.get_mut(&position(1)).unwrap().may_escape = true;
     assert!(!lifetime(&steps).reborrows_previous());
     steps.get_mut(&position(1)).unwrap().may_escape = false;
-    steps.get_mut(&position(0)).unwrap().reborrows_view = false;
+    steps.get_mut(&position(0)).unwrap().view_reborrow = None;
     assert!(!lifetime(&steps).reborrows_previous());
-    steps.get_mut(&position(0)).unwrap().reborrows_view = true;
+    steps.get_mut(&position(0)).unwrap().view_reborrow =
+        Some(terminal_psi::StructuralAccess::MutableBorrow);
 
     // One return path narrows through a separate child loan. Its bytes
     // originate in the same buffer, but the next pass must name that child.
@@ -709,7 +728,7 @@ fn a_loop_can_hand_its_last_view_to_the_next_reborrow() {
             definitions: vec![root(3)],
             inputs: vec![(Some(result.clone()), None)],
             derivations: vec![(result.clone(), root(3))],
-            reborrows_view: true,
+            view_reborrow: Some(terminal_psi::StructuralAccess::MutableBorrow),
             successors: vec![returning_child],
             ..Default::default()
         },
