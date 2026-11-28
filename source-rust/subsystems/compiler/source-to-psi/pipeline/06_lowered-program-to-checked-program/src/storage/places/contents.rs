@@ -285,7 +285,8 @@ impl<'a> Storage<'a> {
         match tables.values.get(value).map(|row| row.origin) {
             Some(ValueOrigin::Operation(id)) => {
                 let operation = self.operation(id, concerns)?;
-                if self.read_leaf(operation)?.is_none() && self.view_read_leaf(operation)?.is_none()
+                if self.read_leaf(operation)?.is_none()
+                    && self.indexed_view_read(operation)?.is_none()
                 {
                     return Ok(None);
                 }

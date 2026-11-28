@@ -108,6 +108,7 @@ mod leaves;
 mod loans;
 mod log;
 mod read_observations;
+mod view_payloads;
 mod view_writes;
 
 #[cfg(test)]
@@ -688,6 +689,7 @@ struct BlockObservations {
 }
 
 struct ObservedRead {
+    payloads: Vec<Backing>,
     operation: OperationId,
     position: usize,
     value: ValueId,
@@ -4480,12 +4482,7 @@ impl<'a> Storage<'a> {
                     if let Some(observation) = end.checked_sub(1).map(|last| &observations[last])
                         && last.is_none_or(|(_, row)| row.position < observation.position)
                         && !budget.crossed_entries[index(block.get())]
-                        && self.graph.dominates(
-                            ProgramPoint::AfterOperation(observation.operation),
-                            budget.used.ok_or_else(|| {
-                                self.foreign(concerns, "a storage trace has no use point")
-                            })?,
-                        )?
+                        && self.read_is_current(observation, block, budget.used, concerns)?
                     {
                         budget.add_supply(
                             destination,
@@ -7479,12 +7476,15 @@ impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
             ))
     }
 
+    fn result_place(&self, root: PlaceId) -> Option<&Lineage> {
+        let (declared, actual) = self.structural.as_ref()?;
+        (*declared == root || (actual.segments.is_empty() && actual.root == root)).then_some(actual)
+    }
+
     /// The data subject a clause of the result names when `root` is the
     /// declared structural result, and `None` for any other storage.
     fn result_subject(&self, root: PlaceId) -> Result<Option<PlaceId>, crate::Unbound> {
-        if !self.structural.as_ref().is_some_and(|(declared, actual)| {
-            *declared == root || (actual.segments.is_empty() && actual.root == root)
-        }) {
+        if self.result_place(root).is_none() {
             return Ok(None);
         }
         terminal_check_tables::program::self_place()
@@ -7650,7 +7650,33 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
             // accepts the correspondence only if the selected address is stable.
             return self.inputs.structural_read(root, path, ty);
         }
-        terminal_semantics::substitution::clauses::bind_fixed_read(self, root, path, ty)
+        // The selectors have already been substituted into this activation.
+        // Resolve the returned storage or the actual borrowed input at completion.
+        let (actual, shared_input) = if let Some(result) = self.result_place(root) {
+            (result.clone(), false)
+        } else {
+            let access = self.formal_access(root)?;
+            if access == StructuralAccess::Owned {
+                return self.inputs.structural_read(root, path, ty);
+            }
+            if !terminal_psi::structural_access_covers(access, StructuralAccess::SharedBorrow) {
+                return Err(crate::Unbound::Unsupported(
+                    "a clause reads a write-only input",
+                ));
+            }
+            (
+                self.inputs.input_place(root, &[])?,
+                access == StructuralAccess::SharedBorrow,
+            )
+        };
+        let observed = indexed_place(self.storage, self.tables, actual, path)
+            .and_then(|leaf| self.held_at(&leaf)?.observation(&leaf, ty));
+        match observed {
+            Err(crate::Unbound::Unproved(_)) if shared_input => {
+                self.inputs.structural_read(root, path, ty)
+            }
+            other => other,
+        }
     }
 
     fn field_alternatives(
