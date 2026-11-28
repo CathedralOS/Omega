@@ -178,21 +178,15 @@ impl PolicySource<'_> {
                     PackageReviewSemanticDependencyExposure::PublicInterface,
                 )?;
             }
-            let application = if arguments.is_empty() {
-                None
-            } else {
-                let exact = typed
-                    .exact_owner_nominal_identity(symbol, sources)
-                    .and_then(|nominal| typed.type_identity_text(nominal))
-                    .ok_or_else(|| unavailable("the identity of an applied domain family"))?;
-                let canonical = typed
-                    .domain_application_identity(symbol, identity, &exact, sources)
-                    .map_err(unavailable)?;
-                Some(PackageReviewTypeIdentity { canonical })
-            };
+            let arguments = typed
+                .canonical_domain_arguments(symbol, identity, sources, &[], &[])
+                .map_err(unavailable)?
+                .into_iter()
+                .map(|canonical| PackageReviewTypeIdentity { canonical })
+                .collect();
             atoms.push(PackageReviewDomainAtom {
                 declaration: declaring,
-                application,
+                arguments,
                 issuance: self.domain_issuance(member)?,
             });
             pending.extend(inherited_domain_applications(typed, member));

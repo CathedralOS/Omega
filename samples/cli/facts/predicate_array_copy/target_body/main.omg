@@ -35,8 +35,8 @@ X86Evaluate satisfies SelectedEvaluate {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires values[3] == 0
     {
         SelectedBodyCheck::require_tag(17u64);
-        let captured: [u16; 4] in ZeroTail = values;
-        65535u16 + captured[3]
+        let captured: [u16; 4] in ZeroTail = values as +ZeroTail;
+        65535u16 + (captured as -ZeroTail)[3]
     }
 }
 
@@ -45,8 +45,8 @@ ArmEvaluate satisfies SelectedEvaluate {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires values[3] == 0
     {
         SelectedBodyCheck::require_tag(29u64);
-        let captured: [u16; 4] in ZeroTail = values;
-        65535u16 + captured[3]
+        let captured: [u16; 4] in ZeroTail = values as +ZeroTail;
+        65535u16 + (captured as -ZeroTail)[3]
     }
 }
 

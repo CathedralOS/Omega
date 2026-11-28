@@ -332,8 +332,8 @@ pub enum PackageReviewDomainRequirements {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewDomainAtom {
     pub declaration: PackageReviewNominalIdentity,
-    /// The checked carrier and indices for a member of a domain family.
-    pub application: Option<PackageReviewTypeIdentity>,
+    /// The checked carrier and indices, in the declaration’s parameter order.
+    pub arguments: Vec<PackageReviewTypeIdentity>,
     /// Omission permits any issuer. An empty list permits none.
     pub issuance: Option<Vec<PackageReviewDomainEstablishmentRoute>>,
 }

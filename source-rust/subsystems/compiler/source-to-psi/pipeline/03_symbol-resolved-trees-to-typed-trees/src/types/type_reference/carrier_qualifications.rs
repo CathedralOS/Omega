@@ -3,9 +3,8 @@
 use super::domain_constraints::select_domain_candidates_where;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_state::domain::{
-    DomainDefinition, domain_accepts_underlying_carrier, expanded_alias_members,
-    has_generic_carrier, index_parameters, indexed_domain_instance_name_with_substitutions,
-    refinement_parent,
+    DomainDefinition, domain_accepts_underlying_carrier, has_generic_carrier, index_parameters,
+    indexed_domain_instance_name_with_substitutions, refinement_parent,
 };
 use crate::source_state::type_identity::IndexIdentityArgument;
 use crate::source_state::types::{
@@ -102,24 +101,13 @@ impl DomainUse<'_> {
         if domain.alias.is_none() {
             return Some(vec![(domain.symbol, self.arguments.to_vec())]);
         }
-        if let Ok(members) = expanded_alias_members(program, domain.symbol) {
-            return members
-                .into_iter()
-                .map(|(member, identity)| {
-                    let complete =
-                        program.domain_arguments_for_instance(member.symbol, identity)?;
-                    let first_index = usize::from(has_generic_carrier(program, member));
-                    Some((member.symbol, complete.get(first_index..)?.to_vec()))
-                })
-                .collect();
-        }
-        // Written qualifications can be visited before a fixed alias has retained
-        // its implicit carrier. Its resolved source edges already identify leaves
-        // with no explicit indices on this carrier.
         super::domain_aliases::expand_domain_reference(source, program, domain.symbol, Vec::new())
             .ok()?
             .into_iter()
             .map(|leaf| {
+                if let Some((_, indices)) = leaf.application {
+                    return Some((leaf.symbol, indices));
+                }
                 let member = program.domain_definition(leaf.symbol)?;
                 index_parameters(program, member)
                     .is_empty()

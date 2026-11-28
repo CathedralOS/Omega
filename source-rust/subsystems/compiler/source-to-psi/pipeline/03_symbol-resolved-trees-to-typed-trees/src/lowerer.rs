@@ -1928,6 +1928,11 @@ pub(crate) fn type_resolved_cohort(
             .typed_trees
             .push_domain_definition(domain_definition);
     }
+    crate::types::type_reference::domain_aliases::prepare_domain_applications(
+        source,
+        &mut lowerer.typed_trees,
+        cohort.domain_definitions,
+    )?;
     for proposition in source.propositions.iter().skip(cohort.propositions) {
         lowerer.typed_trees.begin_declaration_output();
         let proposition = lowerer.with_type_reference_exposure(
@@ -2155,10 +2160,6 @@ pub(crate) fn close_typed_cohort(
     crate::declarations::package_fields::validate_in_cohort(
         &lowerer.typed_trees,
         cohort.data_definitions,
-    )?;
-    crate::types::type_reference::domain_aliases::retain_member_applications(
-        &mut lowerer.typed_trees,
-        cohort.domain_definitions,
     )?;
     crate::expressions::runtime_callables::validate_pending_token_shapes(
         lowerer.source_trees,

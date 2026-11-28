@@ -181,13 +181,12 @@ pub(super) fn domain(value: &PackagePolicyDomainShape) -> Result {
                 );
             }
             super::ordered_by(atoms, |left, right| {
-                (&left.declaration, &left.application)
-                    .cmp(&(&right.declaration, &right.application))
+                (&left.declaration, &left.arguments).cmp(&(&right.declaration, &right.arguments))
             })?;
             for atom in atoms {
                 atom.declaration.validate_resolved()?;
-                if let Some(application) = &atom.application {
-                    value_type(application)?;
+                for argument in &atom.arguments {
+                    value_type(argument)?;
                 }
                 domain_issuance(atom.issuance.as_deref())?;
             }

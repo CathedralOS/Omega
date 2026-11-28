@@ -49,6 +49,13 @@ fn every_law() -> Vec<CoreLaw> {
     laws.push(CoreLaw::LtIrrefl);
     laws.push(CoreLaw::DivisorCaseSplit);
     for ty in division_carriers() {
+        laws.push(CoreLaw::IntegerValueRoundTrip(ty));
+        for comparison_first in [false, true] {
+            laws.push(CoreLaw::IntegerComparison {
+                ty,
+                comparison_first,
+            });
+        }
         for (a, b) in [(false, false), (false, true), (true, false), (true, true)] {
             laws.push(CoreLaw::DivBound {
                 ty,
@@ -75,6 +82,7 @@ enum Family {
     Irreflexive,
     CaseSplit,
     Division(IntegerType),
+    Comparison(IntegerType),
     Cast(IntegerOperation),
 }
 
@@ -118,6 +126,7 @@ fn family(law: CoreLaw) -> Family {
         L::DivisorCaseSplit => Family::CaseSplit,
         L::DivBound { ty, .. } | L::QuotBound { ty, .. } => Family::Division(ty),
         L::CastId(op) => Family::Cast(op),
+        L::IntegerComparison { ty, .. } | L::IntegerValueRoundTrip(ty) => Family::Comparison(ty),
     }
 }
 
@@ -222,6 +231,11 @@ impl<'a> Model<'a> {
             }
         };
         give(t.integer, Meaning::Carrier);
+        for (ty, &position) in &t.carriers {
+            if ty.as_integer().is_some() {
+                give(Some(position), Meaning::Carrier);
+            }
+        }
         give(t.integer_less_than, Meaning::Less);
         give(t.integer_less_or_equal, Meaning::LessOrEqual);
         for op in [BinaryOp::Add, BinaryOp::Sub, BinaryOp::Mul] {
@@ -351,7 +365,9 @@ impl<'a> Model<'a> {
                 held
             }
             Term::Id { ty, left, right } => {
-                if !matches!(self.meaning(ty), Some(Meaning::Carrier)) {
+                if !matches!(self.meaning(ty), Some(Meaning::Carrier))
+                    && self.denotation.arena.get(ty) != Term::Two
+                {
                     self.unreadable(term);
                 }
                 Some(self.value(left, env)? == self.value(right, env)?)
@@ -374,6 +390,8 @@ impl<'a> Model<'a> {
 
     fn value(&self, term: TermHandle, env: &[Option<i128>]) -> Option<i128> {
         match self.denotation.arena.get(term) {
+            Term::TwoZero => Some(0),
+            Term::TwoOne => Some(1),
             Term::Variable(i) => {
                 let slot = env.len().checked_sub(1 + i as usize);
                 match slot.map(|s| env[s]) {
@@ -407,6 +425,17 @@ impl<'a> Model<'a> {
 
     fn operation(&self, op: IntegerOperation, vals: &[i128]) -> Option<i128> {
         match (op, vals, self.arithmetic) {
+            (IntegerOperation::MathematicalValue(_), &[x], _) => Some(x),
+            (IntegerOperation::TypedValue(_), &[x], Arithmetic::Integers) => Some(x),
+            (IntegerOperation::TypedValue(ty), &[x], Arithmetic::Carriers) => {
+                in_carrier(ty, x).map(to_i128)
+            }
+            (IntegerOperation::TypedEqual(_), &[x, y], Arithmetic::Integers) => {
+                Some(i128::from(x == y))
+            }
+            (IntegerOperation::TypedEqual(ty), &[x, y], Arithmetic::Carriers) => {
+                Some(i128::from(in_carrier(ty, x)? == in_carrier(ty, y)?))
+            }
             (
                 IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Div, _),
                 &[n, d],
@@ -450,14 +479,16 @@ fn declared(d: &mut Denotation, law: CoreLaw) -> TermHandle {
 }
 
 /// The premises of a statement `Π(x : Int)… Π(_ : P₁)… Q`, outermost first.
+fn integer_binder(d: &Denotation, domain: TermHandle) -> bool {
+    matches!(d.arena.get(domain), Term::Constant { declaration, .. } if
+        Some(declaration) == d.tables.integer ||
+        d.tables.carriers.iter().any(|(ty, position)| ty.as_integer().is_some() && *position == declaration))
+}
+
 fn premise_count(d: &Denotation, mut ty: TermHandle) -> usize {
-    let int = d.tables.integer.expect("integer carrier");
     let mut n = 0;
     while let Term::Pi { domain, codomain } = d.arena.get(ty) {
-        match d.arena.get(domain) {
-            Term::Constant { declaration, .. } if declaration == int => {}
-            _ => n += 1,
-        }
+        n += usize::from(!integer_binder(d, domain));
         ty = codomain;
     }
     n
@@ -466,14 +497,10 @@ fn premise_count(d: &Denotation, mut ty: TermHandle) -> usize {
 /// `ty` with its `index`th premise replaced by `Empty → Empty`, which always
 /// holds. The binder stays, so no variable of the statement moves.
 fn weaken_premise(d: &mut Denotation, ty: TermHandle, index: usize) -> TermHandle {
-    let int = d.tables.integer.expect("integer carrier");
     let Term::Pi { domain, codomain } = d.arena.get(ty) else {
         panic!("premise {index} is past the statement's conclusion");
     };
-    let is_binder = matches!(
-        d.arena.get(domain),
-        Term::Constant { declaration, .. } if declaration == int
-    );
+    let is_binder = integer_binder(d, domain);
     let (domain, codomain) = match (is_binder, index) {
         (true, _) => (domain, weaken_premise(d, codomain, index)),
         (false, 0) => {
@@ -545,6 +572,28 @@ fn division_laws_hold_at_every_value_of_small_carriers() {
 }
 
 #[test]
+fn comparison_laws_hold_at_every_pair_of_small_integers() {
+    for ty in division_carriers() {
+        let mut denotation = Denotation::new();
+        let laws = [true, false].map(|comparison_first| {
+            declared(
+                &mut denotation,
+                CoreLaw::IntegerComparison {
+                    ty,
+                    comparison_first,
+                },
+            )
+        });
+        let round_trip = declared(&mut denotation, CoreLaw::IntegerValueRoundTrip(ty));
+        let model = Model::new(&denotation, Arithmetic::Carriers, carrier_values(ty));
+        assert_holds(&model, round_trip, "round trip of a representable integer");
+        for statement in laws {
+            assert_holds(&model, statement, "same-type integer identity");
+        }
+    }
+}
+
+#[test]
 fn cast_laws_hold_at_every_value_of_their_source_carrier() {
     for op in cast_operations() {
         let IntegerOperation::Unary(_, source) = op else {
@@ -578,7 +627,15 @@ fn every_premise_of_every_integer_law_is_needed() {
     }
     let model = integers(&d);
     for (law, index, ty) in weakened {
-        assert_refuted(&model, ty, &format!("{law:?} without premise {index}"));
+        let question = format!("{law:?} without premise {index}");
+        if let CoreLaw::IntegerValueRoundTrip(carrier) = law {
+            let low = to_i128(carrier.minimum_value().unwrap());
+            let high = to_i128(carrier.maximum_value().unwrap());
+            let limits = Model::new(&d, Arithmetic::Carriers, vec![low - 1, low, high, high + 1]);
+            assert_refuted(&limits, ty, &question);
+        } else {
+            assert_refuted(&model, ty, &question);
+        }
     }
     premise_free.sort();
     premise_free.dedup();

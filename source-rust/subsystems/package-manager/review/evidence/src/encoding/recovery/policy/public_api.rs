@@ -268,10 +268,10 @@ pub(in crate::encoding::recovery) fn domain_shape(
             match tag {
                 0 => PackageReviewDomainRequirements::Inherited(Vec::new()),
                 2 | 3 => {
-                    let atoms = reader.sequence(43, |reader| {
+                    let atoms = reader.sequence(50, |reader| {
                         Ok(PackageReviewDomainAtom {
                             declaration: super::identity::nominal(reader)?,
-                            application: reader.option(type_identity)?,
+                            arguments: reader.sequence(8, type_identity)?,
                             issuance: reader
                                 .option(|reader| reader.sequence(42, establishment_route))?,
                         })

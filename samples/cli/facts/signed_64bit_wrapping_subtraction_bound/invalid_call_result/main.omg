@@ -12,7 +12,7 @@ machine verify_diff(diff: i64) -> i32
 }
 
 machine produce_diff(lhs: i64 in Wrapping, rhs: i64 in Wrapping) -> i64
-    requires lhs as i64 >= 80 && lhs as i64 <= 125, rhs as i64 >= 20 && rhs as i64 <= 40
+    requires lhs as -Wrapping >= 80 && lhs as -Wrapping <= 125, rhs as -Wrapping >= 20 && rhs as -Wrapping <= 40
     ensures result >= 40 && result <= 100
 {
     let wrapped: i64 in Wrapping = lhs - rhs;
@@ -20,8 +20,8 @@ machine produce_diff(lhs: i64 in Wrapping, rhs: i64 in Wrapping) -> i64
 }
 
 machine main() crashes Trap {
-    let lhs: i64 in Wrapping = 125;
-    let rhs: i64 in Wrapping = 20;
+    let lhs: i64 in Wrapping = 125i64 as +Wrapping;
+    let rhs: i64 in Wrapping = 20i64 as +Wrapping;
     let diff: i64 = produce_diff(lhs, rhs);
     let check: i32 = verify_diff(diff);
     transition check == 0 {

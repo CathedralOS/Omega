@@ -40,8 +40,15 @@ impl Names<'_> {
                 }
                 for atom in atoms {
                     write!(output, "    requires {}", self.name(&atom.declaration))?;
-                    if let Some(application) = &atom.application {
-                        write!(output, " ({})", application.canonical())?;
+                    if !atom.arguments.is_empty() {
+                        write!(output, "<")?;
+                        for (ordinal, argument) in atom.arguments.iter().enumerate() {
+                            if ordinal != 0 {
+                                write!(output, ", ")?;
+                            }
+                            write!(output, "{}", argument.canonical())?;
+                        }
+                        write!(output, ">")?;
                     }
                     writeln!(output)?;
                     self.domain_issuance(output, "      ", atom.issuance.as_deref())?;

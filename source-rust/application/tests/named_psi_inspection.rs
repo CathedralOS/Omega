@@ -43,6 +43,100 @@ fn assert_reopened_inspection(name: &str, source: Output, reopened: Output) {
 }
 
 #[test]
+fn saved_artifact_observation_profile_is_bound_to_the_inspected_program() {
+    let project = TemporaryDirectory::create("psi-observer", false).unwrap();
+    let saved = TemporaryDirectory::create("psi-observer-files", false).unwrap();
+    std::fs::write(
+        project.path().join("build.omg"),
+        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "observer" }; }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        project.path().join("main.omg"),
+        r#"machine first(fail: bool) crashes Trap crashes Abort {
+    transition fail { true -> stop(), false -> abort() }
+    machine stop() { crash Trap; }
+    machine abort() { crash Abort; }
+}
+machine second(x: u32) -> u32 { x +% 1u32 }
+"#,
+    )
+    .unwrap();
+    for name in ["first", "second"] {
+        let artifact = saved.path().join(format!("{name}.psi"));
+        let output = inspect(project.path(), "main.omg", name, &artifact);
+        assert!(output.status.success(), "{output:?}");
+    }
+    drop(project);
+    let inspect_profile = |artifact: &str, action: &str| {
+        omega(saved.path())
+            .args([
+                "psi",
+                "inspect",
+                "--artifact",
+                artifact,
+                action,
+                "observer.bin",
+            ])
+            .output()
+            .unwrap()
+    };
+    let emitted = inspect_profile("first.psi", "--emit-observation-profile");
+    assert!(emitted.status.success(), "{emitted:?}");
+    let verified = inspect_profile("first.psi", "--verify-observation-profile");
+    assert!(verified.status.success(), "{verified:?}");
+    let wrong_program = inspect_profile("second.psi", "--verify-observation-profile");
+    assert_eq!(wrong_program.status.code(), Some(1), "{wrong_program:?}");
+    assert!(String::from_utf8_lossy(&wrong_program.stderr).contains("observation profile"));
+
+    let profile = saved.path().join("observer.bin");
+    let mut changed = std::fs::read(&profile).unwrap();
+    // Two crash rows name the edges in the decoded program. The fixture has
+    // no boundary calls, trapping primitives, ordinary events or terminal effects.
+    let artifact = std::fs::read(saved.path().join("first.psi")).unwrap();
+    let decoded = CanonicalTerminalArtifact::from_bytes(&artifact).unwrap();
+    let mut edges = Vec::new();
+    for machine in &decoded.semantic_module().machines {
+        for block in &machine.blocks {
+            if let terminal_psi::Terminator::Crash { edge, cause, .. } = block.terminator {
+                let cause_tag = match cause {
+                    semantic_vocabulary::CrashCause::Trap => 1,
+                    semantic_vocabulary::CrashCause::Abort => 2,
+                };
+                edges.push((machine.id.get(), block.id.get(), edge.get(), cause_tag));
+            }
+        }
+    }
+    edges.sort_unstable();
+    assert_eq!(edges.len(), 2);
+    assert_ne!(edges[0].3, edges[1].3);
+    let mut expected = 2u32.to_le_bytes().to_vec();
+    let mut causes = Vec::new();
+    for (machine, block, edge, cause) in edges {
+        expected.push(2); // crash-edge row
+        for id in [machine, block, edge] {
+            expected.extend_from_slice(&id.to_le_bytes());
+        }
+        causes.push(expected.len());
+        expected.push(cause);
+    }
+    expected.extend_from_slice(&[0; 4 * 4]); // four remaining group counts
+    assert!(changed.ends_with(&expected));
+
+    let start = changed.len() - expected.len();
+    changed.swap(start + causes[0], start + causes[1]);
+    std::fs::write(&profile, &changed).unwrap();
+    let redirected = inspect_profile("first.psi", "--verify-observation-profile");
+    assert_eq!(redirected.status.code(), Some(1), "{redirected:?}");
+
+    changed.swap(start + causes[0], start + causes[1]);
+    changed.push(0);
+    std::fs::write(profile, changed).unwrap();
+    let trailing = inspect_profile("first.psi", "--verify-observation-profile");
+    assert_eq!(trailing.status.code(), Some(1), "{trailing:?}");
+}
+
+#[test]
 fn a_saved_process_exit_can_use_a_status_computed_before_a_borrow_ends() {
     let project = TemporaryDirectory::create("saved-process-exit-status", false).unwrap();
     std::fs::write(

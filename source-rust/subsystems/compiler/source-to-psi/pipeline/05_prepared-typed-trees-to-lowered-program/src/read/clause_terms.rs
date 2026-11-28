@@ -1388,13 +1388,7 @@ impl Program<'_> {
                 == Some(symbols::FixedCoreDeclaration::Identity)
         {
             return self
-                .identity_clause(
-                    id,
-                    scope,
-                    expression,
-                    call,
-                    matches!(usage, ClauseUse::ProofRelevantType),
-                )
+                .identity_clause(id, scope, expression, call)
                 .map(ClauseTerm::Proposition);
         }
         if matches!(usage, ClauseUse::ProofRelevantType | ClauseUse::Proposition)

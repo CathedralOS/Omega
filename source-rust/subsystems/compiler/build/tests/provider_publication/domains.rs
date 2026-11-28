@@ -108,9 +108,9 @@ fn public_domain_review_expands_aliases_to_applied_domains_with_independent_issu
     };
     let on_ticket = atom("Marked");
     assert_eq!(byte.declaration, on_ticket.declaration);
-    assert!(byte.application.is_some());
-    assert!(on_ticket.application.is_some());
-    assert_ne!(byte.application, on_ticket.application);
+    assert_eq!(byte.arguments.len(), 1);
+    assert_eq!(on_ticket.arguments.len(), 1);
+    assert_ne!(byte.arguments, on_ticket.arguments);
     assert_eq!(on_ticket.issuance, None);
 }
 

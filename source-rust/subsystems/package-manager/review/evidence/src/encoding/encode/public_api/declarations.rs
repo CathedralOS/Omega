@@ -210,8 +210,8 @@ pub(in crate::encoding::encode) fn domain_shape(
                 }
                 encoder.sequence_field("atoms", atoms, |encoder, atom| {
                     encoder.field_by("declaration", &atom.declaration, encode_nominal)?;
-                    encoder.field("application", |encoder| {
-                        encoder.option(atom.application.as_ref(), encode_type_identity)
+                    encoder.field("arguments", |encoder| {
+                        encoder.sequence(&atom.arguments, Encoder::static_argument)
                     })?;
                     encode_domain_issuance(encoder, atom.issuance.as_deref())
                 })

@@ -12,16 +12,16 @@ machine verify_sum(sum: i8) -> i32
 }
 
 machine produce_sum(lhs: i8 in Saturating, rhs: i8 in Saturating) -> i8
-    requires lhs as i8 >= 40 && lhs as i8 <= 80, rhs as i8 >= 10 && rhs as i8 <= 20
+    requires lhs as -Saturating >= 40 && lhs as -Saturating <= 80, rhs as -Saturating >= 10 && rhs as -Saturating <= 20
     ensures result >= 50 && result <= 100
 {
     let sat: i8 in Saturating = lhs + rhs;
-    sat as i8
+    sat as -Saturating
 }
 
 machine main() crashes Trap {
-    let lhs: i8 in Saturating = 60;
-    let rhs: i8 in Saturating = 15;
+    let lhs: i8 in Saturating = 60i8 as +Saturating;
+    let rhs: i8 in Saturating = 15i8 as +Saturating;
     let sum: i8 = produce_sum(lhs, rhs);
     let check: i32 = verify_sum(sum);
     transition check == 0 {

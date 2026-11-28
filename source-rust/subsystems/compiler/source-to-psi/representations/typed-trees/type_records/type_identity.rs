@@ -10118,11 +10118,37 @@ impl TypedTrees {
         substitutions: &[(SymbolHandle, TypeReferenceHandle)],
         scope_starts: &[usize],
     ) -> Result<String, &'static str> {
+        let parts = self.canonical_domain_arguments(
+            declaration,
+            identity,
+            toolchain_sources,
+            substitutions,
+            scope_starts,
+        )?;
+        if parts.is_empty() {
+            return Ok(declaration_identity.to_owned());
+        }
+        Ok(compound(
+            TypeForm::Generic,
+            std::iter::once(atom(Label::Name, declaration_identity)).chain(parts),
+        ))
+    }
+
+    /// Canonical arguments of the selected domain family in declaration order.
+    /// This includes the implicit carrier and any declared type or value indices.
+    pub fn canonical_domain_arguments(
+        &self,
+        declaration: SymbolHandle,
+        identity: semantic_vocabulary::SemanticDomainId,
+        toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+        substitutions: &[(SymbolHandle, TypeReferenceHandle)],
+        scope_starts: &[usize],
+    ) -> Result<Vec<String>, &'static str> {
         let arguments = self
             .domain_arguments_for_instance(declaration, identity)
             .ok_or("domain identity lost its complete application")?;
         if arguments.is_empty() {
-            return Ok(declaration_identity.to_owned());
+            return Ok(Vec::new());
         }
         let definition = self
             .domain_definition(declaration)
@@ -10147,15 +10173,12 @@ impl TypedTrees {
             .zip(arguments)
             .map(|(parameter, argument)| {
                 normalized_domain_index(self, parameter, *argument, &context)
-            });
-        let application = compound(
-            TypeForm::Generic,
-            std::iter::once(atom(Label::Name, declaration_identity)).chain(parts),
-        );
+            })
+            .collect();
         if invalid.get() {
             return Err("domain identity has an unresolved or unowned application argument");
         }
-        Ok(application)
+        Ok(parts)
     }
 
     pub fn validate_runtime_membership_application(

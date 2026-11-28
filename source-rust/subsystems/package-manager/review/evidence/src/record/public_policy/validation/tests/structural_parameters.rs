@@ -182,7 +182,7 @@ fn a_saved_domain_distinguishes_inherited_requirements_aliases_and_legacy_declar
         .push(domain_without_requirements());
     let atom = PackageReviewDomainAtom {
         declaration: identity("Issued"),
-        application: None,
+        arguments: Vec::new(),
         issuance: Some(vec![PackageReviewDomainEstablishmentRoute::ExactMachine {
             machine_identity: identity("issue"),
         }]),
@@ -253,7 +253,6 @@ fn an_applied_alias_checks_the_package_owners_of_its_type_arguments() {
             ],
         )
     };
-    let family = atom(Label::Name, &nominal(0x56, "Marked"));
     let foreign = compound(
         TypeForm::Named,
         [atom(Label::Name, &nominal(0x42, "Carrier"))],
@@ -263,9 +262,7 @@ fn an_applied_alias_checks_the_package_owners_of_its_type_arguments() {
     let mut alias = domain_without_requirements();
     alias.requirements = PackageReviewDomainRequirements::Alias(vec![PackageReviewDomainAtom {
         declaration: identity("Marked"),
-        application: Some(PackageReviewTypeIdentity {
-            canonical: compound(TypeForm::Generic, [family, foreign]),
-        }),
+        arguments: vec![PackageReviewTypeIdentity { canonical: foreign }],
         issuance: None,
     }]);
     policy.public_api.domains.push(alias);

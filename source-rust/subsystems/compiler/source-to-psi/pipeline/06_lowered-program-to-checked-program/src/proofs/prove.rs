@@ -178,7 +178,11 @@ fn covered(
     }
     match goal {
         Proposition::Truth | Proposition::Falsehood => true,
-        Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => true,
+        Proposition::DeclarationIdentity(clause)
+            if clause.is_float_meaning() || clause.integer_subjects().is_some() =>
+        {
+            true
+        }
         Proposition::ScalarIeeeFloatComparison { .. }
         | Proposition::FloatIntegerConversion(_)
         | Proposition::IeeeFloatIntegerExact { .. }
@@ -2637,8 +2641,26 @@ impl<'a> Prover<'a> {
             Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
                 self.float_meaning(goal)
             }
-            Proposition::DeclarationIdentity(_) => {
-                Err("a typed Identity needs mathematical evidence")
+            Proposition::DeclarationIdentity(identity) => {
+                let (.., left, right) = identity
+                    .integer_subjects()
+                    .ok_or("a typed Identity needs mathematical evidence")?;
+                let comparison = identity
+                    .true_integer_comparison()
+                    .ok_or("identity has no builtin comparison")?;
+                let equality = self.prove(&Proposition::Equal(left.clone(), right.clone()))?;
+                let truth = node(
+                    comparison,
+                    ProofRule::PredicateDenotation {
+                        premise: Box::new(equality),
+                    },
+                );
+                Ok(node(
+                    goal.clone(),
+                    ProofRule::PredicateDenotation {
+                        premise: Box::new(truth),
+                    },
+                ))
             }
             Proposition::Falsehood => Err("the goal is false"),
             Proposition::Conjunction(parts) => {

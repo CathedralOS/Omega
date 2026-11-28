@@ -6,13 +6,13 @@ machine initialize(values: @mutable [u16; 4]) {
     values[3] = 9;
 }
 machine consume(values: [u16; 4] in ZeroTail) -> u16 {
-    65535u16 + values[3]
+    65535u16 + (values as -ZeroTail)[3]
 }
 machine main() crashes Trap {
     let mutable values: [u16; 4];
     initialize(@mutable values);
     values[3] = 0;
-    let answer: u16 = consume(values);
+    let answer: u16 = consume(values as +ZeroTail);
     transition answer == 65535u16 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

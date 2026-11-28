@@ -16,11 +16,18 @@ pub(crate) struct ExpandedDomainReference {
 /// A fixed alias supplies the implicit carrier of each direct member even
 /// when no type or cast mentions the alias. Explicit indices still need
 /// their own authored arguments.
-pub(crate) fn retain_member_applications(
+pub(crate) fn prepare_domain_applications(
+    source: &resolved::SymbolResolvedTrees,
     program: &mut crate::source_state::TypedTrees,
     first: usize,
 ) -> Result<(), Diagnostic> {
     use crate::source_state::domain::{index_argument_is_closed, index_parameters};
+    // Signature parameters are normalized as soon as they are read. Resolve each
+    // domain’s own carrier first so nested aliases already include its qualifications.
+    for position in first..program.domain_definitions().len() {
+        let carrier = program.domain_definitions().at(position).target_type;
+        super::domain_constraints::normalize_domain_constraints_for_type(source, program, carrier)?;
+    }
     for position in first..program.domain_definitions().len() {
         let definition = program.domain_definitions().at(position);
         let Some(alias) = &definition.alias else {
