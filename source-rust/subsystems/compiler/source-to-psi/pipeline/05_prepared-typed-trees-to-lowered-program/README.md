@@ -1320,6 +1320,8 @@ payload field, and an argument. A payload field is a builtin integer,
 - `transition s { S::A { p } -> .., S::B -> .., _ -> .. }`, with payload
   bindings, renames (`p as q`), waived fields (`p as _`), field-value tests
   (`p: value`) and `..`, with repeated alternatives and an ordered fallback;
+- `match` and `transition` over a record, including field equality tests and guards
+  that read bindings from the saved subject;
 - value-position `match` over a sum expression, with scalar arms;
 - a local of sum type declared without an initializer, which holds the
   first declared case with a zeroed payload.
@@ -1346,7 +1348,6 @@ the slice that serves it:
 | a store into a field of a value that is not a local, or into an indexed place | `statement store into a value that is not a local`, `statement assignment to a projected place` |
 | `let x;` with neither a type nor an initializer | `statement uninitialized local without a declared type` |
 | a record pattern that omits a field, or whose subject is not a place | `statement record pattern that omits a field`, `statement record pattern over a value that is not a place` |
-| a record arm that tests a field's value or has a guard | `transition record pattern that tests a field`, `transition record arm with a guard` |
 | a payload member whose spelling two cases share | `spelling member without a field symbol` (finding 19) |
 | a field of a data payload binding, `inner.x` | `expression field read beneath a case payload` |
 | a case arm with a separate guard or a pattern that binds its case | `transition case arm with a guard`, `transition pattern that binds its case` |

@@ -1568,33 +1568,23 @@ impl Program<'_> {
         }
     }
 
-    /// A dispatch arm whose pattern decomposes the record `record`:
-    /// `Pair { first as _, second } -> ...`, or the positional
-    /// `(_, second) -> ...` whose rows typing already gave their fields. A
-    /// record has one shape, so the pattern selects nothing: it is served
-    /// when it cannot fail, and the arm then takes every value like `_`.
-    /// Stage 01 has replaced each use of a binding by a read of its field.
-    ///
-    /// `wiki/spec/language/patterns.md`, "Data and case decomposition":
-    /// "Named patterns account for every field once; positional patterns have
-    /// the corresponding exact arity. An explicit `..` may waive the
-    /// remaining components."
+    /// Check the arm's field coverage and read its optional predicate. The
+    /// resolved predicate tests projected fields in order, followed by the
+    /// authored guard. Both forms of dispatch evaluate it on their saved subject.
     pub(super) fn record_arm(
-        &self,
+        &mut self,
         id: MachineId,
+        slots: &[Slot],
         record: Opened,
         pattern: &TableDestructurePattern,
         at: SourceOrigin,
-    ) -> Checked<()> {
+    ) -> Checked<Option<Expression>> {
         let unserved = |what| refuse_at(id, Unserved::Transition(what));
         if pattern.application_type.is_valid() {
             return Err(unserved("pattern of an applied type"));
         }
         if !pattern.proof_selectors.is_empty() {
             return Err(unserved("pattern with proof selectors"));
-        }
-        if pattern.guard.is_valid() {
-            return Err(unserved("record arm with a guard"));
         }
         let source = self.source(id, record.record())?;
         if pattern.head.is_valid() {
@@ -1615,15 +1605,33 @@ impl Program<'_> {
             }
         }
         let roster = self.typed.expression_table.match_fields(pattern.fields);
-        for row in roster {
-            if row.component != language_core::PatternComponent::Fields {
-                return Err(unserved("pattern that binds its case"));
-            }
-            if matches!(row.action, MatchFieldAction::Equal(_)) {
-                return Err(unserved("record pattern that tests a field"));
-            }
+        if roster
+            .iter()
+            .any(|row| row.component != language_core::PatternComponent::Fields)
+        {
+            return Err(unserved("pattern that binds its case"));
         }
-        record_roster_coverage(id, &source.record_members(), roster, pattern.has_rest)
+        record_roster_coverage(id, &source.record_members(), roster, pattern.has_rest)?;
+        if !pattern.guard.is_valid()
+            && !roster
+                .iter()
+                .any(|row| matches!(row.action, MatchFieldAction::Equal(_)))
+        {
+            return Ok(None);
+        }
+        let condition = self.expression(
+            id,
+            slots,
+            pattern.condition,
+            Some(ValueType::plain(ScalarType::Boolean)),
+        )?;
+        if condition.result != Some(ValueType::plain(ScalarType::Boolean)) {
+            return Err(refuse_at(
+                id,
+                Unserved::Typing("record pattern condition is not bool"),
+            ));
+        }
+        Ok(Some(condition))
     }
 
     /// A member the typed trees hold only as a spelling. It is an error

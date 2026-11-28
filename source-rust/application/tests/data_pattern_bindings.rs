@@ -40,7 +40,9 @@ mod support;
 ///   Its twin names the same record with a different field type.
 /// - `const_head`: the const argument distinguishes records with identical fields.
 /// - `lifetime_head`: the pattern must name the lifetime of its own subject.
-const FORMS: [&str; 9] = [
+/// - `record_decisions`: a field test, a guard, and a fallback select distinct
+///   results in both dispatch forms. Removing the fallback leaves a coverage gap.
+const FORMS: [&str; 10] = [
     "positional_binding",
     "positional_rest",
     "positional_arm",
@@ -50,6 +52,7 @@ const FORMS: [&str; 9] = [
     "applied_head",
     "const_head",
     "lifetime_head",
+    "record_decisions",
 ];
 
 fn invoke(arguments: &[&str], tier: &str, form: &str) -> (bool, String) {
