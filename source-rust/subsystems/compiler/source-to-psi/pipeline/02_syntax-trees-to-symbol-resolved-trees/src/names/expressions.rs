@@ -148,6 +148,7 @@ mod references {
 
         let normalized = super::super::targets::normalize_expression_module_call(
             symbols,
+            machine.type_parameters,
             expression_table,
             expression,
         );

@@ -454,3 +454,121 @@ fn a_static_call_selects_its_owner_before_looking_for_a_member() {
         "Player"
     );
 }
+
+#[test]
+fn an_ordinary_value_does_not_mask_the_owner_of_a_static_call() {
+    use crate::source_resolved::statement::{StatementNode, TransitionTargetNode};
+    use symbols::{SymbolHandle, SymbolKind};
+
+    let source = "trait Player { machine play() -> u32; }
+        Choice satisfies Player { machine play() -> u32 { 7u32 } }
+        machine by_binder<const Choice: u32>() -> u32 { Choice::play() +% Choice }
+        machine by_parameter(Choice: u32) -> u32 { Choice::play(); Choice }
+        machine by_local() -> u32 { let Choice: u32 = 9u32; Choice::play() +% Choice }
+        machine by_transition(Choice: u32) -> u32 { transition { _ -> Choice::play() } }";
+    let (program, _) = compare(source);
+    let assert_selection = |owner: SymbolHandle, target: SymbolHandle| {
+        assert_eq!(program.symbols.get(owner).kind, SymbolKind::Conformance);
+        assert_eq!(program.symbols.name(owner), "Choice");
+        assert_eq!(program.symbols.name(target), "play");
+        assert_eq!(
+            program.symbols.name(program.symbols.get(target).parent),
+            "Player"
+        );
+    };
+    let expressions = body_expressions(&program);
+    let mut operands = Vec::new();
+    let mut expression_calls = 0;
+    for (_, node) in expressions.iter_expressions() {
+        match node {
+            ExpressionNode::Call(call) if call.target.as_str() == "play" => {
+                let receiver = expressions
+                    .name_path_node(call.receiver)
+                    .expect("named implementation");
+                assert_selection(receiver.symbol, call.target_symbol);
+                expression_calls += 1;
+            }
+            ExpressionNode::Name(path)
+                if path.symbol.is_valid() && program.symbols.name(path.symbol) == "Choice" =>
+            {
+                operands.push(program.symbols.get(path.symbol).kind);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(expression_calls, 2);
+    for kind in [
+        SymbolKind::TypeParameter,
+        SymbolKind::Parameter,
+        SymbolKind::Local,
+    ] {
+        assert!(
+            operands.contains(&kind),
+            "missing ordinary operand {kind:?}"
+        );
+    }
+    let body = |name: &str| {
+        let machine = program
+            .machines
+            .iter()
+            .find(|machine| machine.name.as_str() == name)
+            .unwrap();
+        let state = program.machine_state(program.machine_state_handles(machine.states)[0]);
+        program.state_body(state)
+    };
+    let [StatementNode::Call(call), ..] = body("by_parameter") else {
+        panic!("statement call")
+    };
+    assert_selection(call.receiver_symbol, call.target_symbol);
+    let [StatementNode::Transition(transition)] = body("by_transition") else {
+        panic!("terminal call")
+    };
+    let TransitionTargetNode::Named { path, .. } = program
+        .tables
+        .bodies
+        .statements
+        .transition_target(transition.target)
+    else {
+        panic!("named terminal target")
+    };
+    assert_selection(path.receiver_symbol, path.symbol);
+}
+
+#[test]
+fn a_constant_and_a_static_call_can_share_their_name() {
+    let constant = "const Choice: u32 = 3u32;";
+    let implementation = "Choice satisfies Player { machine play() -> u32 { 7u32 } }";
+    for declarations in [[constant, implementation], [implementation, constant]] {
+        let source = format!(
+            "trait Player {{ machine play() -> u32; }} {} {}
+             machine preview() -> u32 {{ Choice::play() +% Choice }}",
+            declarations[0], declarations[1]
+        );
+        let (program, _) = compare(&source);
+        let expressions = body_expressions(&program);
+        let sum = expressions
+            .iter_expressions()
+            .find_map(|(_, node)| match node {
+                ExpressionNode::Binary(sum) => Some(sum),
+                _ => None,
+            })
+            .unwrap();
+        let right = expressions
+            .name_path_node(sum.right)
+            .expect("constant operand");
+        assert_eq!(
+            program.symbols.get(right.symbol).kind,
+            symbols::SymbolKind::Const
+        );
+        let ExpressionNode::Call(call) = expressions.expression(sum.left) else {
+            panic!("qualified call")
+        };
+        let owner = expressions
+            .name_path_node(call.receiver)
+            .expect("qualified receiver");
+        assert_eq!(
+            program.symbols.get(owner.symbol).kind,
+            symbols::SymbolKind::Conformance
+        );
+    }
+}

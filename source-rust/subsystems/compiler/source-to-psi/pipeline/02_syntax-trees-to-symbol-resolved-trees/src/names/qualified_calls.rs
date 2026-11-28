@@ -3,7 +3,7 @@
 //! same owner rules in full and deferred resolution.
 use crate::resolution::symbol_key;
 use crate::source_resolved::SymbolResolvedTrees;
-use crate::source_resolved::data::TypeParameterKind;
+use crate::source_resolved::data::{TypeParameter, TypeParameterKind};
 use crate::source_resolved::expression::ExpressionNode;
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::statement::{Statement, TransitionTarget};
@@ -19,22 +19,8 @@ pub(super) fn validate(program: &SymbolResolvedTrees) -> Result<(), Vec<Diagnost
     let mut record_parameters = declarations
         .data_type_parameters
         .iter()
-        .filter_map(|(_, param)| {
-            let TypeParameterKind::Const { type_reference } = &param.kind else {
-                return None;
-            };
-            let mut reference = type_reference;
-            while let TypeReference::AliasUse { expansion, .. } = reference {
-                reference = expansion;
-            }
-            let schema = match reference {
-                TypeReference::Named { symbol, .. } => *symbol,
-                TypeReference::Generic(application) => application.base_symbol,
-                _ => return None,
-            };
-            (schema.is_valid() && symbols.get(schema).kind == SymbolKind::Trait)
-                .then(|| symbol_key(param.symbol))
-        })
+        .filter(|(_, parameter)| supplies_record(symbols, parameter))
+        .map(|(_, parameter)| symbol_key(parameter.symbol))
         .collect::<Vec<_>>();
     record_parameters.sort_unstable();
 
@@ -140,6 +126,64 @@ pub(super) fn validate(program: &SymbolResolvedTrees) -> Result<(), Vec<Diagnost
     }
 }
 
+fn supplies_record(symbols: &SymbolTable, parameter: &TypeParameter) -> bool {
+    let TypeParameterKind::Const { type_reference } = &parameter.kind else {
+        return false;
+    };
+    let mut reference = type_reference;
+    while let TypeReference::AliasUse { expansion, .. } = reference {
+        reference = expansion;
+    }
+    let schema = match reference {
+        TypeReference::Named { symbol, .. } => *symbol,
+        TypeReference::Generic(application) => application.base_symbol,
+        _ => return false,
+    };
+    schema.is_valid() && symbols.get(schema).kind == SymbolKind::Trait
+}
+
+fn declared_owners(symbols: &SymbolTable, prefix: &DiagnosticName) -> SymbolLookup {
+    symbols.lookup_signature_free_top_level_from_source_matching(
+        prefix.as_str(),
+        &[
+            SymbolKind::Trait,
+            SymbolKind::Conformance,
+            SymbolKind::Domain,
+        ],
+        prefix.source_span(),
+        |_| true,
+    )
+}
+
+/// A bare static qualifier can share its spelling with an ordinary value.
+/// The ordinary lookup can select the value or leave the prefix ambiguous.
+/// Only declarations that can own a named call compete in this position.
+pub(super) fn declared_owner_for_static_call(
+    symbols: &SymbolTable,
+    binders: &[TypeParameter],
+    path: &[DiagnosticName],
+    ordinary_head: SymbolHandle,
+) -> Option<SymbolHandle> {
+    let [prefix] = path else { return None };
+    match symbols.get(ordinary_head).kind {
+        SymbolKind::Unknown | SymbolKind::Const | SymbolKind::Parameter | SymbolKind::Local => {}
+        SymbolKind::TypeParameter => {
+            let parameter = binders
+                .iter()
+                .find(|parameter| parameter.symbol == ordinary_head)?;
+            if !matches!(
+                parameter.kind,
+                TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+            ) || supplies_record(symbols, parameter)
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    declared_owners(symbols, prefix).unique()
+}
+
 fn competing_call_owners(
     symbols: &SymbolTable,
     prefix: &DiagnosticName,
@@ -153,16 +197,7 @@ fn competing_call_owners(
         SymbolKind::Domain => "a domain",
         _ => unreachable!("lookup is restricted to static call owners"),
     };
-    let (first, second) = match symbols.lookup_signature_free_top_level_from_source_matching(
-        prefix.as_str(),
-        &[
-            SymbolKind::Trait,
-            SymbolKind::Conformance,
-            SymbolKind::Domain,
-        ],
-        prefix.source_span(),
-        |_| true,
-    ) {
+    let (first, second) = match declared_owners(symbols, prefix) {
         SymbolLookup::Unique(owner) if local_record => {
             ("the supplied operation record", kind(owner))
         }

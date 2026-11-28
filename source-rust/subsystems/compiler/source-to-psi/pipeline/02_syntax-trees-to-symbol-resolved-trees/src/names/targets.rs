@@ -1128,7 +1128,8 @@ mod static_namespaces {
         source authority and selected callable; it contributes no runtime argument.
     */
 
-    use crate::resolution::names::lookup;
+    use crate::resolution::names::{lookup, qualified_calls::declared_owner_for_static_call};
+    use crate::source_resolved::data::TypeParameter;
     use crate::source_resolved::expression::{ExpressionHandle, ExpressionNode, ExpressionTable};
     use crate::source_resolved::name::DiagnosticName;
     use symbols::{SymbolHandle, SymbolKind};
@@ -1224,6 +1225,7 @@ mod static_namespaces {
     // declaration-wide pass cannot safely erase it.
     pub(in crate::resolution::names) fn normalize_expression_module_call(
         symbols: &crate::source_symbols::SymbolTable,
+        binders: &[TypeParameter],
         expressions: &mut ExpressionTable,
         expression: ExpressionHandle,
     ) -> Option<SymbolHandle> {
@@ -1243,6 +1245,17 @@ mod static_namespaces {
         }
         let path = *path;
         let receiver = expressions.name_path_members(path.members);
+        if let Some(owner) =
+            declared_owner_for_static_call(symbols, binders, receiver, path.head_symbol)
+        {
+            expressions.set_name_path_member_symbol_at_offset(path.member_symbols, 0, owner);
+            if let ExpressionNode::Name(path) = expressions.expression_mut(receiver_handle) {
+                path.head_symbol = owner;
+                path.symbol = owner;
+            }
+            expressions.set_unresolved_name(receiver_handle, Default::default());
+            return None;
+        }
         if receiver.is_empty() {
             return None;
         }
@@ -1287,6 +1300,7 @@ mod static_namespaces {
 
     pub(in crate::resolution::names) fn normalize_statement_module_call(
         symbols: &crate::source_symbols::SymbolTable,
+        binders: &[TypeParameter],
         members: &arena::Arena<DiagnosticName>,
         call: &mut crate::source_resolved::statement::Call,
     ) -> Option<SymbolHandle> {
@@ -1295,6 +1309,13 @@ mod static_namespaces {
             return None;
         }
         let receiver = members.span_or_empty(call.receiver);
+        if let Some(owner) =
+            declared_owner_for_static_call(symbols, binders, receiver, call.receiver_root_symbol)
+        {
+            call.receiver_root_symbol = owner;
+            call.receiver_symbol = owner;
+            return None;
+        }
         let receiver_name = receiver.joined_path();
         let mut reference = lookup::diagnostic_path_source_span(receiver);
         if reference.source_id == call.target.source_span().source_id {
@@ -1323,6 +1344,7 @@ mod static_namespaces {
     */
     pub(super) fn normalize_terminal_namespace(
         symbols: &crate::source_symbols::SymbolTable,
+        binders: &[TypeParameter],
         members: &mut arena::Arena<DiagnosticName>,
         named: &mut crate::source_resolved::statement::NamedTransitionTarget,
     ) -> bool {
@@ -1334,6 +1356,13 @@ mod static_namespaces {
         else {
             return false;
         };
+        if let Some(owner) =
+            declared_owner_for_static_call(symbols, binders, receiver, named.head_symbol)
+        {
+            named.receiver_symbol = owner;
+            named.head_symbol = owner;
+            return false;
+        }
         let receiver_name = receiver.joined_path();
         let reference = lookup::diagnostic_path_source_span(path);
         let name = format!("{receiver_name}::{}", target.as_str());
@@ -1465,6 +1494,7 @@ mod transitions {
             named.receiver_symbol = receiver;
             if super::static_namespaces::normalize_terminal_namespace(
                 symbols,
+                machine.type_parameters,
                 statement_path_members,
                 named,
             ) {
@@ -1475,7 +1505,7 @@ mod transitions {
                     machine,
                     parameters,
                     true,
-                    receiver,
+                    named.receiver_symbol,
                     leaf,
                     child_type_references,
                     symbols,

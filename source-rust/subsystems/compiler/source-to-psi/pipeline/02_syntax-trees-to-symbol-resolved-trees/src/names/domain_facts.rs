@@ -815,6 +815,7 @@ impl ProofExpressionContext<'_> {
                 // static namespace as an ordinary body or callable clause.
                 let normalized = super::targets::normalize_expression_module_call(
                     self.symbols,
+                    self.local_type_parameters.unwrap_or_default(),
                     self.expression_table,
                     expression,
                 );
