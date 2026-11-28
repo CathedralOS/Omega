@@ -41,3 +41,19 @@ fn a_folded_call_requires_its_own_nominal_type_correspondence() {
         Some((removed.caller, removed.site.into()))
     );
 }
+
+#[test]
+fn a_folded_call_checks_the_constant_carried_by_its_jump() {
+    let mut form = generic_form(WALK);
+    let row = form
+        .nominal_calls
+        .iter_mut()
+        .find(|row| matches!(row.site, terminal_psi::CallSite::Edge(_)))
+        .expect("the helper forwards its enclosing constant");
+    let at = (row.caller, row.site.into());
+    let binding = row.const_arguments.first_mut().unwrap();
+    let carrier = binding.actual.scalar_type().as_integer().unwrap();
+    binding.actual = ScalarTerm::integer(carrier, IntegerValue::Unsigned(19)).unwrap();
+    let refusal = crate::nominal_calls::validate(&form).unwrap_err();
+    assert_eq!(refusal.site.in_machine(), Some(at));
+}

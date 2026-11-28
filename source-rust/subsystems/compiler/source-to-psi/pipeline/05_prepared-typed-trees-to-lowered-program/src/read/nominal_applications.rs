@@ -49,7 +49,7 @@ use crate::body::{CallTarget, Expression, ExpressionKind};
 use crate::source_state::types::{FixedArrayLength, TypeConstraintNode, TypeReferenceNode};
 use crate::{SourceOrigin, Unserved, refuse};
 use semantic_vocabulary::{MachineId, ScalarTerm, StructuralTypeId, ValueId};
-use terminal_check_tables::{Checked, Construct};
+use terminal_check_tables::Checked;
 
 pub(super) struct NominalTypeSource {
     callee: MachineId,
