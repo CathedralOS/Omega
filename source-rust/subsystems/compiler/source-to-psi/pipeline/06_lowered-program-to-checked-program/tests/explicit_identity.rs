@@ -662,6 +662,131 @@ CoinByValue satisfies {kind}<Coin> {{
     )
 }
 
+#[test]
+fn integer_comparison_and_a_named_identity_prove_each_other() {
+    let named = |program| {
+        proof(&format!(
+            "let same(x: i32, y: i32): |proof|::Type<0> = |proof|::Identity::<i32>(x, y);\n{program}"
+        ))
+    };
+    accepted(&named(
+        "machine forward(x: i32, y: i32) requires x == y ensures same(x, y) {}",
+    ));
+    accepted(&named(
+        "machine backward(x: i32, y: i32) requires same(x, y) ensures x == y {}",
+    ));
+    accepted(&named(
+        "data Coin { value: i32; }
+machine field(a: Coin, b: Coin) requires |proof|::Identity::<Coin>(a, b)
+ensures same(a.value, b.value) {}",
+    ));
+    assert!(
+        !unproved(&named(
+            "machine wrong(x: i32, y: i32, z: i32) requires x == z ensures same(x, y) {}"
+        ))
+        .is_empty()
+    );
+}
+
+#[test]
+fn saved_operation_evidence_replays_the_integer_identity_premise() {
+    use proof_admission::{EvidenceRoute, Obligation, ObligationClass, verify_obligation};
+    use semantic_vocabulary::{Proposition, PropositionContext};
+    use source_compiler::test_support::checking::{RouteVerdict, judge_compilation};
+    use terminal_check_tables::compilation::TerminalCompilation;
+
+    let main = proof(
+        "machine increment(x: u8) -> u8 requires |proof|::Identity::<u8>(x, 1u8) { x + 1u8 }",
+    );
+    let program = Program::try_of(&[
+        ("core/foundation.omg", FOUNDATION),
+        ("product/main.omg", &main),
+    ])
+    .unwrap();
+    let verdict = judge_compilation(TerminalCompilation::Prepared(program.lowered))
+        .into_iter()
+        .next()
+        .unwrap()
+        .unwrap();
+    let RouteVerdict::Accepted(closure) = verdict else {
+        panic!("increment must be safe: {verdict:?}")
+    };
+    let published = closure.publish().unwrap();
+    let received =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&published.artifact.to_bytes())
+            .unwrap();
+    let evidence = terminal_codec::decode_operation_evidence(
+        &terminal_codec::encode_operation_evidence(&published.seals).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(evidence.module, received.view().identity());
+    let module = received.view().module();
+    terminal_codec::EvidenceSealValidator::new(module, &evidence.seals)
+        .validate_all()
+        .unwrap();
+    let [seal] = evidence.seals.as_slice() else {
+        panic!("the addition has one safety obligation")
+    };
+    let machine = module
+        .machines
+        .iter()
+        .find(|m| m.id == seal.machine)
+        .unwrap();
+    assert!(
+        machine
+            .requires
+            .iter()
+            .any(|p| matches!(p, Proposition::DeclarationIdentity(_))),
+        "Psi must retain the identity at the parameter's original type"
+    );
+    let context = PropositionContext::from_value_types_and_places(
+        machine
+            .parameters
+            .iter()
+            .chain(machine.block_parameters())
+            .chain(machine.operations().filter_map(|op| op.result.scalar_ref()))
+            .map(|v| (v.id, v.scalar_type)),
+        machine.structural_places.iter().map(|p| (p.id, p.kind)),
+    )
+    .unwrap();
+    let goal = Obligation {
+        id: seal.obligation,
+        proposition: seal.goal.clone(),
+        class: ObligationClass::Derivable,
+    };
+    let route = EvidenceRoute::CertificateDerived(seal.certificate.clone());
+    verify_obligation(
+        &context,
+        &goal,
+        &seal.assumptions,
+        &seal.axioms,
+        route.as_ref(),
+    )
+    .unwrap();
+    let without_identity = |inputs: &[Proposition]| {
+        inputs
+            .iter()
+            .map(|p| {
+                if matches!(p, Proposition::DeclarationIdentity(_)) {
+                    Proposition::Truth
+                } else {
+                    p.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        verify_obligation(
+            &context,
+            &goal,
+            &without_identity(&seal.assumptions),
+            &without_identity(&seal.axioms),
+            route.as_ref()
+        )
+        .is_err()
+    );
+}
+
 /// contracts.md, "Equality bridges and comparison facts": "a proof that
 /// builtin `x == y` is true establishes `|proof|::Identity::<T>(x, y)`."
 #[test]

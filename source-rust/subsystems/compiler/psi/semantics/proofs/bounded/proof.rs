@@ -356,19 +356,71 @@ pub(crate) mod equality_rules {
             .ok_or(ProofError::EqualityConclusionMismatch)
     }
 
-    pub(crate) fn predicate_denotation_relation(
+    /// A true builtin comparison gives identity at its original integer type.
+    /// The same evidence conversion runs in reverse. The caller has checked
+    /// both propositions against the receiving machine's value context.
+    fn same_integer_identity<'a>(
+        comparison: &Proposition,
+        identity: &'a Proposition,
+        comparison_first: bool,
+    ) -> Option<IntegerComparisonBridge<'a>> {
+        use semantic_vocabulary::ScalarTerm;
+
+        let Proposition::DeclarationIdentity(identity) = identity else {
+            return None;
+        };
+        let Proposition::Equal(lhs, rhs) = comparison else {
+            return None;
+        };
+        let (comparison, truth_on_left) = match (lhs, rhs) {
+            (ScalarTerm::Boolean(true), comparison) => (comparison, true),
+            (comparison, ScalarTerm::Boolean(true)) => (comparison, false),
+            _ => return None,
+        };
+        let ScalarTerm::IntegerEqual {
+            scalar_type,
+            left,
+            right,
+        } = comparison
+        else {
+            return None;
+        };
+        let (ty, x, y) = identity.integer_subjects()?;
+        (ty == *scalar_type && x == left.as_ref() && y == right.as_ref()).then_some(
+            IntegerComparisonBridge {
+                ty,
+                left: x,
+                right: y,
+                comparison_first,
+                truth_on_left,
+            },
+        )
+    }
+
+    pub(crate) struct IntegerComparisonBridge<'a> {
+        pub ty: semantic_vocabulary::IntegerType,
+        pub left: &'a semantic_vocabulary::ScalarTerm,
+        pub right: &'a semantic_vocabulary::ScalarTerm,
+        pub comparison_first: bool,
+        pub truth_on_left: bool,
+    }
+
+    pub(crate) fn predicate_denotation_relation<'a>(
         context: &PropositionContext,
-        premise: &Proposition,
-        conclusion: &Proposition,
-    ) -> Result<(), ProofError> {
+        premise: &'a Proposition,
+        conclusion: &'a Proposition,
+    ) -> Result<Option<IntegerComparisonBridge<'a>>, ProofError> {
         let original = crate::check_predicate_denotations(context, premise, &[], &[])
             .map_err(|error| ProofError::PredicateDenotation(Box::new(error)))?;
         let converted = crate::check_predicate_denotations(context, conclusion, &[], &[])
             .map_err(|error| ProofError::PredicateDenotation(Box::new(error)))?;
-        if original.goal() != converted.goal() {
-            return Err(ProofError::RuleConclusionMismatch("predicate denotation"));
+        if original.goal() == converted.goal() {
+            return Ok(None);
         }
-        Ok(())
+        same_integer_identity(premise, conclusion, true)
+            .or_else(|| same_integer_identity(conclusion, premise, false))
+            .map(Some)
+            .ok_or(ProofError::RuleConclusionMismatch("predicate denotation"))
     }
 
     pub(super) fn check_predicate_denotation(

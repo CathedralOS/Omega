@@ -304,6 +304,8 @@ enum RelOp {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum IntegerOperation {
+    TypedValue(IntegerType),
+    TypedEqual(IntegerType),
     Unary(UnaryOp, IntegerType),
     Bitwise(BitwiseOp, IntegerType),
     Shift(ShiftOp, IntegerType, IntegerType),
@@ -316,14 +318,11 @@ impl IntegerOperation {
         Self::Arith(ArithPolicy::Exact, ArithKind::Div, ty)
     }
     const fn arity(self) -> usize {
-        if matches!(self, Self::Unary(..)) {
+        if matches!(self, Self::Unary(..) | Self::TypedValue(_)) {
             1
         } else {
             2
         }
-    }
-    const fn returns_boolean(self) -> bool {
-        matches!(self, Self::Rel(..))
     }
 
     fn from_scalar_term(term: &ScalarTerm) -> Option<(Self, &ScalarTerm, Option<&ScalarTerm>)> {
@@ -454,6 +453,10 @@ impl IntegerOperation {
 /// case-split laws elaborated into the mathematical core signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum CoreLaw {
+    IntegerComparison {
+        ty: IntegerType,
+        comparison_first: bool,
+    },
     EqToLe,
     LtToLe,
     LeTrans,
@@ -970,6 +973,7 @@ struct DenotationTables {
     closed_math_values: Vec<Option<BigInt>>,
     scalar_integer_terms: BTreeMap<ScalarTerm, u32>,
     integer_operations: BTreeMap<IntegerOperation, u32>,
+
     carrier_bounds: BTreeMap<(ScalarTerm, bool), u32>,
     rule_axioms: BTreeMap<(Vec<Proposition>, Proposition), u32>,
     constants: Vec<Option<TermHandle>>,
@@ -1326,6 +1330,26 @@ impl Denotation {
         use CoreLaw as L;
         let int = self.integer_constant()?;
         match law {
+            L::IntegerComparison {
+                ty,
+                comparison_first,
+            } => {
+                let (x, y) = (self.var(1), self.var(0));
+                let carrier = self.carrier(ScalarType::Integer(ty))?;
+                let identity = self.id(carrier, x, y);
+                let compared =
+                    self.apply_integer_operation(IntegerOperation::TypedEqual(ty), x, Some(y))?;
+                let truth = self.id(self.two, compared, self.two_one);
+                let (premise, conclusion) = if comparison_first {
+                    (truth, identity)
+                } else {
+                    (identity, truth)
+                };
+                let conclusion = shift(&mut self.arena, conclusion, 0, 1);
+                let implication = self.pi(premise, conclusion);
+                let at_y = self.pi(carrier, implication);
+                return Ok(self.pi(carrier, at_y));
+            }
             L::LtIrrefl => {
                 let lt = self.integer_less_than()?;
                 let (lth, x, empty) = (
@@ -1765,12 +1789,15 @@ impl Denotation {
             |s| &mut s.tables.integer_operations,
             op,
             |s| {
-                let mut ty = if op.returns_boolean() {
-                    s.two
-                } else {
-                    s.integer_constant()?
+                let mut ty = match op {
+                    IntegerOperation::Rel(..) | IntegerOperation::TypedEqual(_) => s.two,
+                    IntegerOperation::TypedValue(ty) => s.carrier(ScalarType::Integer(ty))?,
+                    _ => s.integer_constant()?,
                 };
-                let dom = s.integer_constant()?;
+                let dom = match op {
+                    IntegerOperation::TypedEqual(ty) => s.carrier(ScalarType::Integer(ty))?,
+                    _ => s.integer_constant()?,
+                };
                 for _ in 0..op.arity() {
                     ty = s.pi(dom, ty);
                 }
@@ -1790,6 +1817,56 @@ impl Denotation {
         Ok(match r {
             Some(r) => self.arena.apply_binary(f, l, r),
             None => self.app(f, l),
+        })
+    }
+
+    /// Integer theorem parameters bind their exact mathematical values. Map
+    /// those same terms into the original computational type so abstracting a
+    /// parameter also abstracts every occurrence of it in an identity.
+    fn typed_integer_value(
+        &mut self,
+        ty: IntegerType,
+        subject: &ScalarTerm,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let value = self.fixed_scalar_term(subject)?;
+        self.apply_integer_operation(IntegerOperation::TypedValue(ty), value, None)
+    }
+
+    /// Instantiate the receiving verifier's equality law at the two original
+    /// operands. The signature declaration binds both subjects, so a theorem
+    /// over parameters retains no assumption about particular operand values.
+    fn integer_comparison_evidence(
+        &mut self,
+        bridge: equality_rules::IntegerComparisonBridge<'_>,
+        evidence: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let equality_rules::IntegerComparisonBridge {
+            ty,
+            left,
+            right,
+            comparison_first,
+            truth_on_left,
+        } = bridge;
+        let operation = IntegerOperation::TypedEqual(ty);
+        let left = self.typed_integer_value(ty, left)?;
+        let right = self.typed_integer_value(ty, right)?;
+        let compared = self.apply_integer_operation(operation, left, Some(right))?;
+        let evidence = if comparison_first && truth_on_left {
+            self.symmetry(self.two, self.two_one, compared, evidence)
+        } else {
+            evidence
+        };
+        let applied = self.law(
+            CoreLaw::IntegerComparison {
+                ty,
+                comparison_first,
+            },
+            &[left, right, evidence],
+        )?;
+        Ok(if !comparison_first && truth_on_left {
+            self.symmetry(self.two, compared, self.two_one, applied)
+        } else {
+            applied
         })
     }
 
@@ -1815,6 +1892,17 @@ impl Denotation {
             } => (IntegerOperation::Rel(RelOp::Le, *t), l, r),
             _ => return Ok(None),
         };
+        if let IntegerOperation::Rel(RelOp::Eq, ty) = op
+            && !ty.is_address()
+            && l.scalar_type() == ScalarType::Integer(ty)
+            && r.scalar_type() == ScalarType::Integer(ty)
+        {
+            let left = self.typed_integer_value(ty, l)?;
+            let right = self.typed_integer_value(ty, r)?;
+            return self
+                .apply_integer_operation(IntegerOperation::TypedEqual(ty), left, Some(right))
+                .map(Some);
+        }
         let (lt, rt) = (self.fixed_scalar_term(l)?, self.fixed_scalar_term(r)?);
         self.apply_integer_operation(op, lt, Some(rt)).map(Some)
     }
@@ -2015,6 +2103,7 @@ impl Denotation {
             Proposition::Conjunction(_)
             | Proposition::Disjunction(_)
             | Proposition::Implication { .. } => unreachable!(),
+
             Proposition::ContentConservation(c) => {
                 let (ty, l, r) = (
                     self.content_carrier(c.algebra())?,
@@ -2024,7 +2113,14 @@ impl Denotation {
                 self.id(ty, l, r)
             }
             atomic => {
-                if let Some(test) = self.data_case_test(atomic)? {
+                if let Proposition::DeclarationIdentity(identity) = atomic
+                    && let Some((ty, left, right)) = identity.integer_subjects()
+                {
+                    let carrier = self.carrier(ScalarType::Integer(ty))?;
+                    let left = self.typed_integer_value(ty, left)?;
+                    let right = self.typed_integer_value(ty, right)?;
+                    self.id(carrier, left, right)
+                } else if let Some(test) = self.data_case_test(atomic)? {
                     test
                 } else if let Some(identity) = self.data_identity(atomic)? {
                     identity
@@ -7447,12 +7543,16 @@ impl<'a> Elaboration<'a> {
             }
             ProofRule::PredicateDenotation { premise } => {
                 let ev = ops.take(premise);
-                equality_rules::predicate_denotation_relation(
+                if let Some(bridge) = equality_rules::predicate_denotation_relation(
                     self.context,
                     &premise.conclusion,
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::Certificate)?
+                {
+                    self.rules.insert(AcceptedProofRule::PredicateDenotation);
+                    return self.denotation.integer_comparison_evidence(bridge, ev);
+                }
                 let (pt, gt) = (
                     self.denotation.denote(&premise.conclusion)?,
                     self.denotation.denote(&proof.conclusion)?,

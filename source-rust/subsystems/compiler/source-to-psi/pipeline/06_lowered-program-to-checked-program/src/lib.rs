@@ -1229,9 +1229,33 @@ fn check_prepared_machine(
             ranking_bindings,
         )
         .and_then(|goal| {
+            let mut certify = |goal| {
+                decide_indexed(
+                    context,
+                    graph,
+                    tables,
+                    &mut knowledge,
+                    id,
+                    obligation,
+                    row.created_at,
+                    goal,
+                    unreached,
+                    activity,
+                )
+                .map(Discharged::Certificate)
+            };
             if let Proposition::DeclarationIdentity(clause) = &goal
                 && !clause.is_float_meaning()
             {
+                // Arithmetic can certify the same-type comparison directly. An
+                // enclosing record's identity or a cited law can also prove
+                // these operands identical through the mathematical signature.
+                if clause.integer_subjects().is_some() {
+                    match certify(goal.clone()) {
+                        Err(refusal) if matches!(refusal.reason, RefusalReason::Unproved(_)) => {}
+                        verdict => return verdict,
+                    }
+                }
                 return match row.kind {
                     ObligationKind::NormalGuarantee { exit, .. } => {
                         let mut at_exit = storage.at_return(
@@ -1365,19 +1389,7 @@ fn check_prepared_machine(
                 },
                 _ => Vec::new(),
             };
-            let decided = decide_indexed(
-                context,
-                graph,
-                tables,
-                &mut knowledge,
-                id,
-                obligation,
-                row.created_at,
-                goal,
-                unreached,
-                activity,
-            )
-            .map(Discharged::Certificate);
+            let decided = certify(goal);
             match decided {
                 Err(unproved)
                     if matches!(unproved.reason, RefusalReason::Unproved(_))

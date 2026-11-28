@@ -102,6 +102,9 @@ enum Origin {
     IntegerEquality {
         premise: usize,
     },
+    TypedIntegerIdentity {
+        premise: usize,
+    },
     EqualitySymmetry {
         premise: usize,
     },
@@ -214,6 +217,24 @@ impl Fact<'_> {
                     .clone(),
                 conjunct: *conjunct,
             },
+            Origin::TypedIntegerIdentity { premise } => {
+                let identity = &facts[*premise];
+                let Proposition::DeclarationIdentity(clause) = identity.proposition() else {
+                    unreachable!("the derived equality cites its typed identity");
+                };
+                let comparison = clause
+                    .true_integer_comparison()
+                    .expect("checked integer identity");
+                work.record_node();
+                ProofRule::PredicateDenotation {
+                    premise: Box::new(ProofNode {
+                        conclusion: comparison,
+                        rule: ProofRule::PredicateDenotation {
+                            premise: Box::new(identity.proof_with_work(facts, work)),
+                        },
+                    }),
+                }
+            }
             Origin::IntegerEquality { premise } => {
                 let Proposition::Equal(_, right) = facts[*premise].proposition() else {
                     unreachable!("integer equality originates in a scalar equality");
@@ -425,6 +446,22 @@ impl<'source> Known<'source> {
             );
         }
         let declared_count = facts.len();
+        // Only the exact integer subjects of an identity compare equal.
+        // Keep the original fact so reconstructing this arithmetic premise
+        // must cite the scoped identity proof.
+        for index in 0..declared_count {
+            if let Proposition::DeclarationIdentity(identity) = facts[index].proposition()
+                && let Some((_, left, right)) = identity.integer_subjects()
+            {
+                let equality = Proposition::Equal(left.clone(), right.clone());
+                facts.push(Fact {
+                    proposition: Cow::Owned(equality),
+                    origin: Origin::TypedIntegerIdentity { premise: index },
+                    conjunction_proof: OnceCell::new(),
+                    axiom: None,
+                });
+            }
+        }
         // A supplied equality can name the application on either side.
         // Orient its proved symmetry for substitution; operation equations
         // keep their original read-to-application direction.

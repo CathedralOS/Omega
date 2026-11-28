@@ -68,6 +68,12 @@ and an Identity is known (`Discharged::Identities`). An equality of two
 pairs gives the equality of each component (`paired`), so a record's
 identity gives each field's.
 
+When arithmetic needs a typed integer identity, the certificate cites that
+identity to prove the builtin comparison true. Conversely, a proof that the
+comparison is true can establish the typed identity. Both steps retain the
+original operands, so a receiver can replay an operation's safety proof from
+the same entry contract after publication.
+
 A law over data that contains itself is judged apart from every machine.
 Stage 05 hands this crate one
 [mathematical signature](../../representations/lowered-program/README.md#the-mathematical-signature)
