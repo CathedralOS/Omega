@@ -81,14 +81,13 @@ one formula is read where a clause of such a machine applies it: the formula,
 with each parameter standing for the argument written for it. Its declaration
 adds nothing to the signature. A quotient of mathematical data
 (`data Sign = Representative % same_sign requires same_sign satisfies
-Equivalence<Representative, same_sign> as SameSign;`) is mathematical data
-too (`read/quotients.rs`). The signature declares its relation as a
-definition over two values of the carrier and the quotient as the kernel's
-quotient of the carrier by that relation; `value as Sign` in a clause is the
-class of `value`. Each of the three rows of the conformance the quotient
-selects must have proved exactly the law an equivalence owes for this
-relation, so the signature records that sealed statement on the row's law
-for stage 06 to compare. A conformance whose every row is proved by a
+MereEquivalence<Representative, same_sign> as SameSign;`) is mathematical data
+too. The signature defines the relation on two representatives and forms the
+kernel quotient by that relation. In a clause, `value as Sign` denotes the
+class of `value`. Reading the quotient also reads its four selected laws,
+even when a product uses an imported quotient only in a type annotation.
+Stage 06 checks reflexivity, symmetry, transitivity and agreement of proofs
+against that exact relation. A conformance whose every row is proved by a
 machine over mathematical data states laws only, and the ordinary reader
 skips it. A quotient of data that has storage is run by the ordinary
 reader. A contract's class of such data, `value as Quotient`, is the
