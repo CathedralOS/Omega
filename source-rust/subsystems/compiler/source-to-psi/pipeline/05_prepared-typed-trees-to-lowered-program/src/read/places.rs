@@ -511,6 +511,25 @@ impl Program<'_> {
         if self.mathematical && data.quotient.is_some() && self.is_mathematical_data(data) {
             return self.quotient_record(id, symbol, data);
         }
+        // Finite-layout executable storage cannot bind a static machine
+        // parameter; only proof-only mathematical data and opaque provider
+        // owners may (generics.md, "Nested contracts and proof families").
+        if !self.mathematical
+            && data.supply_mode != language_core::DataSupplyMode::BoundaryOpaque
+            && self.has_machine_binder(data)
+        {
+            let origin = crate::SourceOrigin::of(
+                typed
+                    .symbols
+                    .symbol_provenance_source_span(symbol)
+                    .unwrap_or_default(),
+            );
+            return Err(crate::reject(
+                id,
+                origin,
+                "finite-layout data cannot take a static machine binder",
+            ));
+        }
         if data.quotient.is_some() {
             return self.executable_quotient_record(id, symbol, data);
         }

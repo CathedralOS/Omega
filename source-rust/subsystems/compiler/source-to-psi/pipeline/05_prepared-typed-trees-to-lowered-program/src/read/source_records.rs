@@ -227,11 +227,14 @@ pub(super) fn source_application_in_scope(
     let semantic = semantic_reference_with_plan(typed, reference, machine, || {
         typed.plan_laid_layout_for_type(reference)
     })?;
-    checked_source_application(typed, data, reference, semantic, machine, scope, false)
+    checked_source_application(
+        typed, data, reference, semantic, machine, scope, false, false,
+    )
 }
 
 /// The storage reader keeps the region of each substituted borrow.
 /// Other callers use the region-free entrance above for nominal equations.
+#[allow(clippy::too_many_arguments)]
 fn checked_source_application(
     typed: &crate::source_state::TypedTrees,
     data: &DataDefinition,
@@ -240,6 +243,7 @@ fn checked_source_application(
     machine: MachineId,
     scope: std::sync::Arc<crate::source_state::SourceTypeScope>,
     borrowed_storage: bool,
+    executable_storage: bool,
 ) -> Checked<SourceTypeApplication> {
     use crate::source_state::data::TypeParameterKind;
     let unavailable = |detail| refuse_at(machine, Unserved::Type(detail));
@@ -413,6 +417,21 @@ fn checked_source_application(
                     contract:
                         crate::source_state::data::MachineParameterContract::Structural(required),
                 } => {
+                    if executable_storage
+                        && (template.supply_mode != language_core::DataSupplyMode::BoundaryOpaque
+                            || data.supply_mode != language_core::DataSupplyMode::BoundaryOpaque)
+                    {
+                        return Err(crate::reject(
+                            machine,
+                            crate::SourceOrigin::of(
+                                typed
+                                    .symbols
+                                    .symbol_source_span(parameter.symbol)
+                                    .unwrap_or_default(),
+                            ),
+                            "finite-layout data cannot take a static machine binder",
+                        ));
+                    }
                     let supplied = scope
                         .supplied_type_reference(typed, *argument)
                         .map_err(|why| malformed(machine, why))?;
@@ -840,6 +859,7 @@ impl Program<'_> {
             machine,
             self.source_scope.clone(),
             true,
+            !self.mathematical,
         )
     }
 
@@ -1047,6 +1067,7 @@ impl Program<'_> {
             machine,
             self.source_scope.clone(),
             false,
+            !self.mathematical,
         )?;
         let same = match &source.application {
             Some(retained) => {

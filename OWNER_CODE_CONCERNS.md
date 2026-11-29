@@ -75,13 +75,6 @@ framework or a list of unimplemented features.
 
 ## Entries
 
-### A selected machine can read a finite record indexed by a machine
-- Category: 6. A verdict with nothing behind it.
-- Where: [Subject declaration selection](source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read/subjects.rs#L392) and [storage application arguments](source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read/source_records.rs#L399).
-- Saw: With an empty subject roster, selecting `observe(x: Owner<identity>) -> u8 { x.value }` published `data Owner<const F: Worker> { value: u8; }` as a packed record with one relevant `u8` field on `dcb3624a425`. Including the declaring package as a Product subject refused the same kind of field read.
-- Cost: An invocation can acquire executable storage for a machine-indexed finite record even though [the generic binder rules](wiki/spec/language/generics.md#invocation-lifetime-families) limit those indices to proof families for data with declared fields. The storage reader checks the worker's signature but does not require the record to have an executable layout.
-- Reported: 2026-11-28, Codex, while checking the worker selected by the core activation owner.
-
 <a id="resuming-a-typing-from-retained-source-costs-more-than-typing-afresh"></a>
 ### Completing demanded bodies repeats whole-program name resolution
 - Category: 4. Re-deriving
