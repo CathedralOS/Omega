@@ -173,6 +173,8 @@ pub struct ProviderSelection {
     pub target: Option<ProductTarget>,
     pub subject: ProviderSelectionSubject,
     pub provider_type: ProviderSelectionIdentity,
+    /// Constant declarations used to name the record, starting at the Build operand.
+    pub record_constants: Vec<SymbolHandle>,
     pub composition_mode: CompositionMode,
     pub origin: source_declarations::declaration_selection::BuildSelectionOrigin,
 }

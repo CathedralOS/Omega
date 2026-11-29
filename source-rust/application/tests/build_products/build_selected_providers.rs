@@ -61,6 +61,34 @@ Native satisfies Service {{
     )
 }
 
+#[test]
+fn provider_constant_keeps_the_selected_body_through_forwarding() {
+    let source =
+        referenced("value + 1") + "\nconst Pick: Service = Native;\nconst Forward: Service = Pick;";
+    let build = BUILD.replace("|app|::Native>", "|app|::Forward>");
+    for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
+        let (status, report) = run_fixture(invocation, "forwarded-provider", &source, &build);
+        assert!(status.success(), "{report}");
+    }
+}
+
+#[test]
+fn provider_constant_requires_the_schema_declared_at_each_name() {
+    let source = referenced("value + 1")
+        + "\nboundary trait Other { machine go(value: u32) -> u32 reaches none crashes none; }\nconst Pick: Other = Native;\nconst Forward: Service = Pick;";
+    let build = BUILD.replace("|app|::Native>", "|app|::Forward>");
+    let (status, report) = run_fixture(
+        Invocation::Interpret,
+        "wrong-forwarded-provider",
+        &source,
+        &build,
+    );
+    assert!(
+        !status.success() && report.contains("different schema"),
+        "{report}"
+    );
+}
+
 #[derive(Clone, Copy)]
 enum Invocation {
     Interpret,

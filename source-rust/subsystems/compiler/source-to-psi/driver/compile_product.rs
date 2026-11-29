@@ -478,6 +478,7 @@ pub(crate) fn prepare_lower_and_check(
         }
         for provider in &pass.explicit_providers {
             usage_roots.push(provider.provider_type.symbol);
+            usage_roots.extend_from_slice(&provider.record_constants);
         }
         for supply in &pass.native_supplies {
             usage_roots.extend([supply.selection.subject, supply.selection.requirement]);

@@ -499,6 +499,46 @@ fn retained_provider_choices_rejoin_the_same_declarations_in_another_typing() {
     assert_eq!(rejoined[1].provider_type.canonical_path, "Second");
 }
 
+#[test]
+fn forwarded_provider_record_keeps_the_constructor_and_each_constant() {
+    let product = format!(
+        "{PRODUCT}\npublic const Pick: Service = First;\npublic const Forward: Service = Pick;"
+    );
+    let build = TWO_CHOICES.replace("|app|::First>", "|app|::Forward>");
+    let fixture = Fixture::new(&build, &product, None);
+    let selections = fixture
+        .collect(&fixture.events(&[
+            (ProductTarget::LinuxX86_64, CompositionMode::Fused),
+            (ProductTarget::MacosArm64, CompositionMode::Independent),
+        ]))
+        .unwrap();
+    let row = &selections[0];
+    assert_eq!(row.provider_type.canonical_path, "First");
+    assert_eq!(
+        row.record_constants
+            .iter()
+            .map(|&id| fixture.typed.symbols.name(id))
+            .collect::<Vec<_>>(),
+        ["Forward", "Pick"]
+    );
+    let retained = super::capture_provider_selection(&fixture.typed, row).unwrap();
+    let mut consumer = Fixture::new(&build, &product, None).typed;
+    let rejoined =
+        super::rejoin_provider_defaults(&mut consumer, std::slice::from_ref(&retained)).unwrap();
+    assert_eq!(rejoined[0].provider_type.canonical_path, "First");
+    assert_eq!(rejoined[0].record_constants.len(), 2);
+
+    let mut shortened = retained.clone();
+    shortened.record_constants.pop();
+    assert!(super::rejoin_provider_defaults(&mut consumer, &[shortened]).is_err());
+
+    let different = super::capture_provider_selection(&fixture.typed, &selections[1]).unwrap();
+    let mut replaced = retained;
+    replaced.provider = different.provider;
+    replaced.provider_identity = different.provider_identity;
+    assert!(super::rejoin_provider_defaults(&mut consumer, &[replaced]).is_err());
+}
+
 /// The twin: the consumer's source declares the providers one line further
 /// down. An anchor names a place in source, so nothing there is the
 /// declaration that was chosen, and the same name elsewhere is not taken
