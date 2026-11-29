@@ -653,6 +653,16 @@ fn infer<'a>(
         let binding_scope = dominating_facts
             .or_else(|| (declared_is_truth && candidate.edges.len() == 1).then_some(graph));
         let skip = candidate.skip;
+        let has_int_params = !skip
+            && join
+                .parameters
+                .iter()
+                .any(|parameter| matches!(parameter.scalar_type, ScalarType::Integer(_)));
+        let mut knowledge = if has_int_params {
+            Some(crate::KnowledgeIndex::new(graph, tables)?)
+        } else {
+            None
+        };
         let mut disjuncts = Vec::new();
         for &(edge, source) in &plan.incoming[candidate.edges.clone()] {
             let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
@@ -660,12 +670,12 @@ fn infer<'a>(
             let at_edge = ProgramPoint::Edge(edge);
             // A later backedge or dispatch arm discards the whole predicate.
             // Keep validating the preceding arrivals even in that case.
-            let bounds = if skip {
-                Vec::new()
-            } else {
+            let bounds = if let Some(knowledge) = &mut knowledge {
                 argument_bounds(
-                    id, tables, graph, context, join, at_edge, arguments, activity,
+                    id, tables, graph, knowledge, context, join, edge, at_edge, arguments, activity,
                 )
+            } else {
+                Vec::new()
             };
             let mut snapshot_bindings = Vec::new();
             if !snapshots.is_empty() {
@@ -858,24 +868,29 @@ fn argument_bounds(
     id: MachineId,
     tables: &MachineTables,
     graph: &Graph,
+    knowledge: &mut crate::KnowledgeIndex<'_>,
     context: &PropositionContext,
     join: &terminal_psi::Block,
+    edge: EdgeId,
     at_edge: ProgramPoint,
     arguments: &[ValueId],
     activity: &mut crate::ProofSearchActivity,
 ) -> Vec<Proposition> {
     let mut bounds = Vec::new();
-    if !join
+    let int_args: Vec<ValueId> = join
         .parameters
         .iter()
-        .any(|parameter| matches!(parameter.scalar_type, ScalarType::Integer(_)))
-    {
+        .zip(arguments)
+        .filter_map(|(parameter, &argument)| {
+            matches!(parameter.scalar_type, ScalarType::Integer(_)).then_some(argument)
+        })
+        .collect();
+    if int_args.is_empty() {
         return bounds;
     }
-    let Some(identity) = ObligationId::new(1) else {
-        return bounds;
-    };
-    let Ok(known) = crate::hypotheses(graph, tables, id, identity, at_edge) else {
+    let Ok(known) =
+        knowledge.narrowed_for_values(graph, tables, id, Construct::Edge(edge), at_edge, &int_args)
+    else {
         return bounds;
     };
     let mut prover = crate::prove::Prover::new(
