@@ -38,6 +38,7 @@ ensures result.base == run.storage.base, result.length == run.storage.length
 
 boundary machine retire_empty<P, T>(run: Run<P, T> in Live<P, T>)
     -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+reaches none crashes none
 requires run.count == 0, run.storage.length == 0
 ensures result.base == run.storage.base, result.length == run.storage.length;
 
