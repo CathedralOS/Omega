@@ -544,6 +544,14 @@ records which body a caller's proof depended on: the per-fact dependency the
 specification asks for ("Using a body-derived fact records a dependency on
 that exact checked body") waits for dependency slices.
 
+A witness can use a helper with a narrower field-write guarantee by allowing
+the call to invalidate the whole mutable argument. The checker still judges
+the witness entry and the call. Before accepting the compilation, it matches
+the witness requirement to the checked root body, including its source
+declaration, fixed entry premises and promised results. A witness that needs
+to preserve a fact about a sibling field can be retried with the concrete
+helper body and its checked field writes.
+
 ## The rows are checked against the lowered form
 
 A certificate for every row proves nothing about a row that is missing, that

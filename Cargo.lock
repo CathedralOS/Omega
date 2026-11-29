@@ -3023,6 +3023,7 @@ dependencies = [
  "build-model",
  "build-time-evaluation",
  "checked-program-to-psi",
+ "closed-predicates",
  "declaration-scope",
  "diagnostics",
  "language-core",

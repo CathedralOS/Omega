@@ -53,10 +53,10 @@ mod receiving_applications;
 
 mod carrier;
 mod declaration_values;
-mod literal_declarations;
 pub(crate) mod initializer_dependencies;
 mod initializer_leaves;
 pub(crate) mod initializer_normalization;
+mod literal_declarations;
 pub(crate) use initializer_normalization::constant_initializer_owns_selection;
 mod normalized_expressions;
 mod scalar_carriers;

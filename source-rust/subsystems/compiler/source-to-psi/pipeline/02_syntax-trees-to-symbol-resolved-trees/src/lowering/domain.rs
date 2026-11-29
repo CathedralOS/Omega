@@ -48,12 +48,17 @@ pub(crate) fn lower_domain_definition(
         |lowerer| lower_domain_operators(lowerer, syntax_trees, domain.operators),
     )?;
 
-    let mut semantic_identity =
-        lowerer.sources.as_deref().and_then(|sources| sources.get(domain.name.source_span().source_id))
-            .map(|file| file.directory_namespace()).transpose().map_err(Diagnostic::error)?
-            .filter(|parts| !parts.is_empty()).map(|parts| parts.join("::"))
-            .map(|module| format!("{module}::{}", domain.name.as_str(syntax_trees)))
-            .unwrap_or_else(|| domain.name.as_str(syntax_trees).to_owned());
+    let mut semantic_identity = lowerer
+        .sources
+        .as_deref()
+        .and_then(|sources| sources.get(domain.name.source_span().source_id))
+        .map(|file| file.directory_namespace())
+        .transpose()
+        .map_err(Diagnostic::error)?
+        .filter(|parts| !parts.is_empty())
+        .map(|parts| parts.join("::"))
+        .map(|module| format!("{module}::{}", domain.name.as_str(syntax_trees)))
+        .unwrap_or_else(|| domain.name.as_str(syntax_trees).to_owned());
     let owner = lowerer
         .sources
         .as_deref()

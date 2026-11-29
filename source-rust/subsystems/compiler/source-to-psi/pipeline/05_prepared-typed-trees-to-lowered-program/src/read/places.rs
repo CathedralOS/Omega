@@ -123,6 +123,16 @@ impl Program<'_> {
         source: RecordSource,
     ) -> StructuralTypeId {
         let id = self.records.push(record);
+        if source.declaration.is_valid() {
+            let identity = source
+                .application
+                .as_ref()
+                .map(|applied| applied.type_identity(self.typed));
+            self.record_applications
+                .entry((source.declaration.arena_index() as usize, identity))
+                .or_default()
+                .push(id);
+        }
         self.record_sources.push(source);
         id
     }
@@ -548,11 +558,28 @@ impl Program<'_> {
                 refusal
             },
         )?;
-        let known = self.record_sources.iter().find_map(|(record, source)| {
-            (source.constant_input_owner.is_none_or(|owner| owner == id)
-                && same(source.declaration, &source.application))
-            .then_some(record)
-        });
+        let matches = |source: &RecordSource| {
+            source.constant_input_owner.is_none_or(|owner| owner == id)
+                && same(source.declaration, &source.application)
+        };
+        let known = if let Some(applied) = application.as_ref().filter(|_| symbol.is_valid()) {
+            // A natural declaration can acquire an application after insertion.
+            // Both buckets retain declaration order and the same binder checks.
+            [None, Some(applied.type_identity(typed))]
+                .into_iter()
+                .filter_map(|identity| {
+                    self.record_applications
+                        .get(&(symbol.arena_index() as usize, identity))?
+                        .iter()
+                        .copied()
+                        .find(|record| self.record_sources.get(*record).is_some_and(&matches))
+                })
+                .min()
+        } else {
+            self.record_sources
+                .iter()
+                .find_map(|(record, source)| matches(source).then_some(record))
+        };
         if let Some(record) = known {
             // A field of data that contains itself names the same
             // mathematical type; there is no storage to admit again.
@@ -596,8 +623,17 @@ impl Program<'_> {
                     self.value_records.insert(position, record);
                 }
             }
-            if let Some(application) = &application {
-                self.record_application(id, record, application.reference)?;
+            if let Some(application) = application {
+                if std::sync::Arc::ptr_eq(&application.scope, &self.source_scope) {
+                    // The lookup matched this complete application. Retain it
+                    // on a previously bare nominal row without forming it again.
+                    let source = self.record_sources.get_mut(record).expect("matched record");
+                    if source.application.is_none() {
+                        source.application = Some(application);
+                    }
+                } else {
+                    self.record_application(id, record, application.reference)?;
+                }
             }
             return Ok(ValueType::record(record));
         }
@@ -2087,8 +2123,8 @@ impl Program<'_> {
             ));
         }
         let result = literal_value_type(result, expected);
-        for reference in applications {
-            if reference.is_valid() {
+        for (position, &reference) in applications.iter().enumerate() {
+            if reference.is_valid() && !applications[..position].contains(&reference) {
                 self.record_application(id, record, reference)?;
             }
         }
