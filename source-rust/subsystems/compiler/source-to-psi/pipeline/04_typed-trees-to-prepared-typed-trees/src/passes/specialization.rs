@@ -2084,6 +2084,13 @@ fn copy_declarations_with_region_binders(
     }
     let record_receivers =
         copied_record_receivers(program, copied.iter().map(|(_, _, body)| body), operands);
+    // Forward the complete operand while the call still names its binder. Applying
+    // a machine as a type keeps its declaration, while a call also needs the
+    // selected entry and the source occurrence that authorized it.
+    for (machine, _, body) in &copied {
+        select_requirements(program, body, &selections);
+        substitute_arguments(program, body, machine.symbol, operands, &substitutions)?;
+    }
     let entries = copied
         .iter_mut()
         .zip(&parts)
@@ -2095,9 +2102,7 @@ fn copy_declarations_with_region_binders(
     substitute_widths(program, type_start, operands)?;
     substitute_values(program, expression_start, operands)?;
     settle_const_expressions(program, type_start, operands)?;
-    for (mut machine, state, body) in copied {
-        select_requirements(program, &body, &selections);
-        substitute_arguments(program, &body, machine.symbol, operands, &substitutions)?;
+    for (mut machine, state, _) in copied {
         program.push_machine_state(&mut machine, state);
         program.push_machine(machine);
     }
