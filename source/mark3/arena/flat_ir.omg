@@ -49,7 +49,36 @@ public const TY_U16: u16 = 9;        // Unsigned 16-bit integer.
 public const TY_SLICE: u16 = 10;     // Borrowed slice `@[u8]`.
 public const TY_U32_WRAP: u16 = 11;  // `u32 in Wrapping`.
 public const TY_U64_WRAP: u16 = 12;  // `u64 in Wrapping`.
+public const TY_I8: u16 = 13;        // Signed 8-bit integer.
+public const TY_I16: u16 = 14;       // Signed 16-bit integer.
+public const TY_I32: u16 = 15;       // Signed 32-bit integer.
+public const TY_I64: u16 = 16;       // Signed 64-bit integer.
 public const TY_DATA_BASE: u16 = 100; // User `data` decl_id (1..63) has TypeId = 100 + decl_id.
+
+public machine is_signed_type(ty: u16) -> bool {
+    ty == TY_I8 || ty == TY_I16 || ty == TY_I32 || ty == TY_I64
+}
+
+public machine scalar_byte_size(ty: u16) -> u64 {
+    transition {
+        ty == TY_BOOL || ty == TY_U8 || ty == TY_I8 -> 1,
+        ty == TY_U16 || ty == TY_I16 -> 2,
+        ty == TY_U32 || ty == TY_U32_WRAP || ty == TY_I32 -> 4,
+        ty == TY_U64 || ty == TY_U64_WRAP || ty == TY_I64 || ty == TY_BORROW || ty == TY_BORROW_MUT || ty == TY_SLICE -> 8,
+        _ -> 1
+    }
+}
+
+public machine scalar_align(ty: u16) -> u64 {
+    scalar_byte_size(ty)
+}
+
+public machine align_up(offset: u64, align: u64) -> u64 {
+    transition align > 1 && align <= 64 && offset <= 1000000 {
+        true -> (((offset + (align - 1)) / align) * align),
+        _ -> offset
+    }
+}
 
 // --- Place, Val, and Inst kind vocabularies (0 = ZII sentinel / None) ---
 
@@ -99,8 +128,13 @@ public const OP_ADD_WRAP: u8 = 33;    // dst = ValId, wrapping add (no overflow 
 public const OP_SUB_WRAP: u8 = 34;    // dst = ValId, wrapping sub (no underflow obligation)
 public const OP_SLICE_LEN: u8 = 35;   // dst = ValId (u64), arg0 = slice PlaceId
 public const OP_SLICE_READ: u8 = 36;  // dst = ValId (u8), arg0 = slice PlaceId, arg1 = idx ValId
-public const OP_MAKE_SLICE: u8 = 37;  // dst = ValId (ptr to 2-slot hdr), arg0 = arr PlaceId, imm = len
-public const OP_IO_CALL: u8 = 38;     // dst = ValId, arg0 = ValId0 (or 0), arg1 = ValId1 (or 0), imm = IO_*
+public const OP_MAKE_SLICE: u8 = 37;    // dst = ValId (ptr to 16B hdr), arg0 = arr PlaceId, arg1 = hdr PlaceId, imm = len
+public const OP_IO_CALL: u8 = 38;       // dst = ValId, arg0 = ValId0 (or 0), arg1 = ValId1 (or 0), imm = IO_*
+public const OP_NEG_TRAP: u8 = 39;      // dst = ValId, arg0 = ValId (signed unary `-`, rejects -MIN)
+public const OP_BIT_NOT: u8 = 40;       // dst = ValId, arg0 = ValId (bitwise `~`)
+public const OP_BIT_XOR: u8 = 41;       // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId (bitwise `^`)
+public const OP_SLICE_WRITE: u8 = 42;   // dst = slice PlaceId, arg0 = idx ValId, arg1 = val ValId (`s[i] = v`)
+public const OP_MAKE_SUBSLICE: u8 = 43; // dst = ValId (ptr to 16B hdr), arg0 = arr PlaceId, arg1 = hdr PlaceId, imm = (lo_v << 8) | hi_v
 
 public const IO_READ_IN: u64 = 1;     // __io_read_in() -> u64 (0..=16384)
 public const IO_WRITE_OUT: u64 = 2;   // __io_write_out(len: u64) -> u64 (requires len <= 16384)
@@ -113,12 +147,13 @@ public const IO_OUT_GET: u64 = 5;     // __io_out_get(idx: u64) -> u8 (requires 
 public data Place [copy] {
     kind: u8;         // PLACE_* constant; 0 = None (ZII).
     mutable_flag: u8; // 1 = mutable (`let mutable` or `@mutable`), 0 = immutable.
-    type_id: u16;     // TY_* scalar/array/borrow type or TY_DATA_BASE + decl_id.
-    elem_type: u16;   // Element scalar TypeId for TY_ARRAY, or pointee TypeId for TY_BORROW*.
+    type_id: u16;     // TY_* scalar/array/borrow/slice type or TY_DATA_BASE + decl_id.
+    elem_type: u16;   // Element scalar TypeId for TY_ARRAY/TY_SLICE, or pointee TypeId for TY_BORROW*.
     name_start: u64;  // Byte offset of binding name in src.
     name_len: u64;
-    slot_offset: u64; // 1-based starting 8-byte frame slot (1..63).
-    field_count: u64; // 1 for scalars/borrows; member_count for `data`; N for `[T; N]`.
+    byte_offset: u64; // Low-address frame offset in bytes (`[rbp - byte_offset]`).
+    check_slot: u64;  // 1-based starting slot in Pass 3's 64-entry tracking table (1..63).
+    field_count: u64; // 1 for scalars/borrows; leaf count for `data`; N for `[T; N]`; 2 for slice hdr.
 }
 
 public data Val [copy] {
@@ -148,7 +183,8 @@ public data FlatIR {
     // Lowered representation for ONE machine (reset between machines):
     places: [Place; 64]; // :IrSentinelZero — live entries 1..=place_count.
     place_count: u64;    // Always <= 63.
-    place_slots: u64;    // Total 8-byte slots occupied by places[1..=place_count] (<= 63).
+    frame_bytes: u64;    // Total packed/aligned frame bytes occupied by places[1..=place_count] (<= 4096).
+    check_slots: u64;    // Total Pass 3 check slots occupied by places[1..=place_count] (<= 63).
     vals: [Val; 128];    // :IrSentinelZero — live entries 1..=val_count.
     val_count: u64;      // Always <= 127.
     insts: [Inst; 128];  // :IrSentinelZero — live entries 1..=inst_count.
@@ -171,7 +207,8 @@ public data FlatIR {
 
 public machine reset_flat_ir(ir: @mutable FlatIR) {
     ir.place_count = 0;
-    ir.place_slots = 0;
+    ir.frame_bytes = 0;
+    ir.check_slots = 0;
     ir.val_count = 0;
     ir.inst_count = 0;
     ir.block_count = 0;
@@ -190,16 +227,27 @@ public machine fail_ir(ir: @mutable FlatIR, pos: u64) -> bool {
     false
 }
 
-public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 {
+public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, align: u64, err_pos: u64) -> u64 {
     let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
-    transition ir.place_count < 63 && ir.place_slots < 63 && fc <= 63 && ir.place_slots <= 63 - fc {
-        true -> write_p(ir, p, fc),
+    let cslots: u64 = match p.type_id == TY_ARRAY || p.type_id == TY_SLICE { true -> 1, _ -> fc };
+    let eff_sz: u64 = match byte_size == 0 { true -> 1, _ -> byte_size };
+    let eff_al: u64 = match align == 0 { true -> 1, _ -> align };
+    let fb: u64 = ir.frame_bytes;
+    transition ir.place_count < 63 && ir.check_slots < 63 && cslots <= 63 && ir.check_slots <= 63 - cslots && fb <= 4096 && eff_sz <= 2048 && eff_al <= 64 {
+        true -> check_frame(ir, p, fc, cslots, align_up(fb + eff_sz, eff_al), err_pos),
         _ -> fail_p(ir, err_pos)
     }
-    machine write_p(ir: @mutable FlatIR, p: Place, fc: u64) -> u64
-    requires ir.place_count < 63, ir.place_slots < 63, fc <= 63, ir.place_slots <= 63 - fc {
+    machine check_frame(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64, end_off: u64, err_pos: u64) -> u64
+    requires ir.place_count < 63, ir.check_slots < 63, cslots <= 63, ir.check_slots <= 63 - cslots {
+        transition end_off > 0 && end_off <= 4096 {
+            true -> write_p(ir, p, fc, cslots, end_off),
+            _ -> fail_p(ir, err_pos)
+        }
+    }
+    machine write_p(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64, end_off: u64) -> u64
+    requires ir.place_count < 63, ir.check_slots < 63, cslots <= 63, ir.check_slots <= 63 - cslots {
         let next: u64 = ir.place_count + 1;
-        let off: u64 = ir.place_slots + 1;
+        let cslot: u64 = ir.check_slots + 1;
         ir.places[next] = Place {
             kind: p.kind,
             mutable_flag: p.mutable_flag,
@@ -207,16 +255,29 @@ public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 {
             elem_type: p.elem_type,
             name_start: p.name_start,
             name_len: p.name_len,
-            slot_offset: off,
+            byte_offset: end_off,
+            check_slot: cslot,
             field_count: fc
         };
         ir.place_count = next;
-        ir.place_slots = ir.place_slots + fc;
+        ir.frame_bytes = end_off;
+        ir.check_slots = ir.check_slots + cslots;
         next
     }
     machine fail_p(ir: @mutable FlatIR, pos: u64) -> u64 {
         _ = fail_ir(ir, pos);
         0
+    }
+}
+
+public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 {
+    let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
+    let es: u64 = scalar_byte_size(p.elem_type);
+    transition {
+        p.type_id == TY_ARRAY && fc <= 1024 && es <= 8 -> push_place_sized(ir, p, es * fc, scalar_align(p.elem_type), err_pos),
+        p.type_id == TY_SLICE && fc == 2    -> push_place_sized(ir, p, 16, 8, err_pos),
+        p.type_id == TY_SLICE               -> push_place_sized(ir, p, 8, 8, err_pos),
+        _                                   -> push_place_sized(ir, p, scalar_byte_size(p.type_id), scalar_align(p.type_id), err_pos)
     }
 }
 

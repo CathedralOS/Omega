@@ -332,6 +332,75 @@ machine test_pe64_lazy_match(
     ok_p && ok_n
 }
 
+machine test_pe64_signed_ints_and_negation(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive: signed i8/i64 arithmetic, unary `-`, signed division, signed compare.
+    let pos: [u8; 149] = "machine main() -> u8 { let x: i8 = -10i8; let y: i8 = -x; let a: i64 = -100i64; let q: i64 = a / -5i64; let ok: bool = x < y; (q as u8) + (y as u8) }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 25600;
+
+    // Negative 1: `-128i8` negation overflow -> MUST REJECT!
+    let neg1: [u8; 49] = "machine main() -> i8 { let x: i8 = -128i8; -x }  ";
+    let ok_n1: bool = !|pe64|::compile_program_to_pe64(@neg1[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    // Negative 2: `i8` `MIN / -1` -> MUST REJECT!
+    let neg2: [u8; 69] = "machine main() -> i8 { let a: i8 = -128i8; let b: i8 = -1i8; a / b } ";
+    let ok_n2: bool = !|pe64|::compile_program_to_pe64(@neg2[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n1 && ok_n2
+}
+
+machine test_pe64_bitwise_layout_and_nested_data(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive: `Mixed` packed layout (size_of == 12, align_of == 4) + `~` & `^` + nested `data` read/write.
+    let pos: [u8; 325] = "data Mixed { a: u8; b: u32; c: u8; } data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine main() -> u8 { let mutable o: Outer = Outer { tag: 10, inner: Inner { x: 20, y: 30 } }; o.inner.x = 40; let sz: u64 = size_of::<Mixed>() + align_of::<Mixed>(); (((~0u8 ^ 255u8) & 15u8) + o.inner.x + (sz as u8)) }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && prog.decls[1].byte_size == 12 && prog.decls[1].align == 4
+        && img.ok && img.len == 25600;
+
+    // Negative: nested `data` field overflow (200 + 100 > 255) -> MUST REJECT!
+    let neg: [u8; 184] = "data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine main() -> u8 { let mutable o: Outer = Outer { tag: 100, inner: Inner { x: 200, y: 1 } }; o.inner.x + o.tag }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
+machine test_pe64_mut_slices_and_subslices(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive: `@mutable [u8]` slice write guarded by `i < s.length` + `@a[1..4]` subslice.
+    let pos: [u8; 207] = "machine set_at(s: @mutable [u8], i: u64, v: u8) { transition i < s.length { true -> { s[i] = v; }, _ -> {} } } machine main() -> u8 { let mutable a: [u8; 5] = \"hello\"; set_at(@mutable a[1..4], 0, 90); a[1] }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 25600;
+
+    // Negative 1: unguarded `@mutable [u8]` slice write -> MUST REJECT!
+    let neg1: [u8; 105] = "machine bad(s: @mutable [u8], i: u64, v: u8) { s[i] = v; } machine main() -> u8 { 0 }                    ";
+    let ok_n1: bool = !|pe64|::compile_program_to_pe64(@neg1[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    // Negative 2: out-of-bounds subslice `@a[2..6]` on `[u8; 5]` -> MUST REJECT!
+    let neg2: [u8; 147] = "machine get0(s: @[u8]) -> u8 { transition 0 < s.length { true -> s[0], _ -> 0 } } machine main() -> u8 { let a: [u8; 5] = \"hello\"; get0(@a[2..6]) }";
+    let ok_n2: bool = !|pe64|::compile_program_to_pe64(@neg2[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n1 && ok_n2
+}
+
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -356,4 +425,7 @@ public machine run_all(
         && test_pe64_pratt_precedence(ts, prog, ir, cs, out, img)
         && test_pe64_short_circuit_and_or(ts, prog, ir, cs, out, img)
         && test_pe64_lazy_match(ts, prog, ir, cs, out, img)
+        && test_pe64_signed_ints_and_negation(ts, prog, ir, cs, out, img)
+        && test_pe64_bitwise_layout_and_nested_data(ts, prog, ir, cs, out, img)
+        && test_pe64_mut_slices_and_subslices(ts, prog, ir, cs, out, img)
 }

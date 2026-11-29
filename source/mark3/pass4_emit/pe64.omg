@@ -58,15 +58,22 @@ public machine reset_pe64(img: @mutable Pe64Image) {
     img.ok = false;
     zero(img, 0);
     machine zero(img: @mutable Pe64Image, i: u64) {
-        transition i < 25600 {
+        transition i <= 25592 {
             true -> step(img, i),
             _ -> {}
         }
     }
     machine step(img: @mutable Pe64Image, i: u64)
-    requires i < 25600 {
+    requires i <= 25592 {
         img.bytes[i] = 0;
-        transition { _ -> zero(img, i + 1) }
+        img.bytes[i + 1] = 0;
+        img.bytes[i + 2] = 0;
+        img.bytes[i + 3] = 0;
+        img.bytes[i + 4] = 0;
+        img.bytes[i + 5] = 0;
+        img.bytes[i + 6] = 0;
+        img.bytes[i + 7] = 0;
+        transition { _ -> zero(img, i + 8) }
     }
 }
 

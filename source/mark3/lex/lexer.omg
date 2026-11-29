@@ -92,6 +92,7 @@ public const TOK_GT: u16 = 59;        // >
 public const TOK_BANG: u16 = 60;      // !
 public const TOK_AMP: u16 = 61;       // &
 public const TOK_TILDE: u16 = 62;     // ~
+public const TOK_CARET: u16 = 63;     // ^
 
 public const TOK_ARROW: u16 = 70;     // ->
 public const TOK_COLON2: u16 = 71;    // ::
@@ -214,6 +215,10 @@ public const INT_SUF_U8: u8 = 1;
 public const INT_SUF_U16: u8 = 2;
 public const INT_SUF_U32: u8 = 3;
 public const INT_SUF_U64: u8 = 4;
+public const INT_SUF_I8: u8 = 5;
+public const INT_SUF_I16: u8 = 6;
+public const INT_SUF_I32: u8 = 7;
+public const INT_SUF_I64: u8 = 8;
 
 public data ParsedInt [copy] {
     val: u64;
@@ -244,11 +249,19 @@ machine parse_suffix_kind(src: @[u8], start: u64, len: u64) -> u8 {
     let s_u16: [u8; 3] = "u16";
     let s_u32: [u8; 3] = "u32";
     let s_u64: [u8; 3] = "u64";
+    let s_i8: [u8; 2] = "i8";
+    let s_i16: [u8; 3] = "i16";
+    let s_i32: [u8; 3] = "i32";
+    let s_i64: [u8; 3] = "i64";
     transition {
         span_eq(src, start, len, @s_u8[..])  -> INT_SUF_U8,
         span_eq(src, start, len, @s_u16[..]) -> INT_SUF_U16,
         span_eq(src, start, len, @s_u32[..]) -> INT_SUF_U32,
         span_eq(src, start, len, @s_u64[..]) -> INT_SUF_U64,
+        span_eq(src, start, len, @s_i8[..])  -> INT_SUF_I8,
+        span_eq(src, start, len, @s_i16[..]) -> INT_SUF_I16,
+        span_eq(src, start, len, @s_i32[..]) -> INT_SUF_I32,
+        span_eq(src, start, len, @s_i64[..]) -> INT_SUF_I64,
         _ -> INT_SUF_NONE
     }
 }
@@ -289,7 +302,7 @@ machine validate_int_token(src: @[u8], start: u64, len: u64) -> bool {
         transition {
             b == 95 -> walk(src, i + 1, end, radix, has_digit),
             is_radix_digit(b, radix) -> walk(src, i + 1, end, radix, true),
-            b == 117 -> (has_digit && parse_suffix_kind(src, i, end - i) != INT_SUF_NONE),
+            b == 117 || b == 105 -> (has_digit && parse_suffix_kind(src, i, end - i) != INT_SUF_NONE),
             _ -> false
         }
     }
@@ -349,7 +362,7 @@ public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt {
         transition {
             b == 95   -> walk(src, i + 1, end, radix, acc, has_digit),
             next_p.ok -> walk(src, i + 1, end, radix, next_p.val, true),
-            b == 117  -> finish_suffix(src, i, end, acc, has_digit),
+            b == 117 || b == 105 -> finish_suffix(src, i, end, acc, has_digit),
             _         -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
         }
     }
@@ -671,6 +684,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
             42  -> emit_one(src, idx, TOK_STAR, ts),
             37  -> emit_one(src, idx, TOK_PERCENT, ts),
             126 -> emit_one(src, idx, TOK_TILDE, ts),
+            94  -> emit_one(src, idx, TOK_CARET, ts),
             45  -> check_two(src, idx, 62, TOK_ARROW, TOK_MINUS, ts),  // '-' / '->'
             58  -> check_two(src, idx, 58, TOK_COLON2, TOK_COLON, ts), // ':' / '::'
             61  -> check_two(src, idx, 61, TOK_EQ2, TOK_EQ, ts),       // '=' / '=='

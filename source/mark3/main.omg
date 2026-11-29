@@ -56,7 +56,7 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
     }
 
     machine run_layer5(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) {
-        |console|::Console::write_line("PASS [Layer 4 — pass3_check/check_test.omg]: 13/13 groups passed");
+        |console|::Console::write_line("PASS [Layer 4 — pass3_check/check_test.omg]: 16/16 groups passed");
         transition |emit_test|::run_all(ts, prog, ir, cs, out) {
             true -> run_layer6(ts, prog, ir, cs, out, img),
             _ -> fail("FAIL: Layer 5 (pass4_emit/emit_test.omg)")
@@ -72,8 +72,8 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
     }
 
     machine all_pass(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) {
-        |console|::Console::write_line("PASS [Layer 6 — pass4_emit/pe64_test.omg + elf64]: 16/16 groups passed");
-        |console|::Console::write_line("ALL 6 MARK III LAYERS PASSED (63/63 groups).");
+        |console|::Console::write_line("PASS [Layer 6 — pass4_emit/pe64_test.omg + elf64]: 19/19 groups passed");
+        |console|::Console::write_line("ALL 6 MARK III LAYERS PASSED (69/69 groups).");
         |process_exit|::ProcessExit::exit_process(0);
     }
 

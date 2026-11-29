@@ -53,7 +53,7 @@ machine test_check_mutated_ir_controls(prog: @mutable |arena|::ProgramArena, ir:
     // 1. Read an uninitialized PLACE_LOCAL -> CHK_UNINIT_READ
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_U8;
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U8, def_inst: 1, src_tok: 9 }, 9);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U8, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 9 }, 9);
     _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 1, term_inst: 1 }, 0);
@@ -63,7 +63,7 @@ machine test_check_mutated_ir_controls(prog: @mutable |arena|::ProgramArena, ir:
     // 2. Overwrite a live immutable PLACE_PARAM -> CHK_IMMUTABLE_WRITE
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: 1, src_tok: 12 }, 12);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: 1, arg0: 0, arg1: 0, imm: 5, src_tok: 12 }, 12);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U8, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 14 }, 14);
@@ -74,8 +74,8 @@ machine test_check_mutated_ir_controls(prog: @mutable |arena|::ProgramArena, ir:
     // 3. D1 soundness control: mutating `i` after proving `i < s.length` MUST invalidate the relational bound -> CHK_INDEX_OOB!
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_U8;
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 1 }, 1);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: 1, arg0: 2, arg1: 0, imm: 0, src_tok: 1 }, 1);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 2 }, 2);
@@ -146,7 +146,8 @@ machine test_check_data_records(ts: @mutable |lex|::TokenStream, prog: @mutable 
     // Positive twin: field-sensitive mutation (writing p.x preserves p.y == 20, proves 50 + 20 = 70 <= 255)!
     let pos: [u8; 120] = "data Point { x: u8; y: u8; } machine main() -> u8 { let mutable p: Point = Point { x: 10, y: 20 }; p.x = 50; p.x + p.y }";
     let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
-        && prog.decls[1].byte_size == 16
+        && prog.decls[1].byte_size == 2
+        && prog.decls[1].align == 1
         && |lower|::lower_machine(@pos[..], prog, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
         && cs.ok;
@@ -231,8 +232,8 @@ machine test_dag_loan_merge(prog: @mutable |arena|::ProgramArena, ir: @mutable |
     |arena|::reset_program(prog);
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_BOOL, elem_type: 0, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_BOOL, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_BOOL, def_inst: 1, src_tok: 1 }, 1);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_BOOL, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 1 }, 1);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_BOOL, dst: 0, arg0: 1, arg1: 2, imm: 3, src_tok: 2 }, 2);
@@ -258,8 +259,8 @@ machine test_dag_rel_intersect(prog: @mutable |arena|::ProgramArena, ir: @mutabl
     |arena|::reset_program(prog);
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_U8;
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 1 }, 1);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: 1, arg0: 2, arg1: 0, imm: 0, src_tok: 1 }, 1);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 2 }, 2);
@@ -292,6 +293,75 @@ machine test_check_dag_cfg_joins(ts: @mutable |lex|::TokenStream, prog: @mutable
     ok_p && ok_n && test_dag_loan_merge(prog, ir, cs) && test_dag_rel_intersect(prog, ir, cs)
 }
 
+machine test_check_signed_ints_and_negation(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Positive: signed i8/i64 arithmetic + unary `-`.
+    let pos: [u8; 71] = "machine f() -> i8 { let x: i8 = -10i8; let y: i8 = -x; y + 20i8 - 5i8 }";
+    let ok_p: bool = compile_and_check(@pos[..], ts, prog, ir, cs) && cs.ok;
+
+    // Positive 2: signed i64 subtraction and division (divisor != 0, not MIN / -1).
+    let pos2: [u8; 59] = "machine g() -> i64 { let a: i64 = -100i64; a / -5i64 + 10 }";
+    let ok_p2: bool = compile_and_check(@pos2[..], ts, prog, ir, cs) && cs.ok;
+
+    // Negative 1: `-128i8` negation overflow -> CHK_ADD_OVERFLOW!
+    let neg1: [u8; 47] = "machine bad() -> i8 { let x: i8 = -128i8; -x } ";
+    let ok_n1: bool = !compile_and_check(@neg1[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_ADD_OVERFLOW;
+
+    // Negative 2: `i8` `MIN / -1` overflow -> CHK_ADD_OVERFLOW!
+    let neg2: [u8; 68] = "machine bad() -> i8 { let a: i8 = -128i8; let b: i8 = -1i8; a / b } ";
+    let ok_n2: bool = !compile_and_check(@neg2[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_ADD_OVERFLOW;
+
+    ok_p && ok_p2 && ok_n1 && ok_n2
+}
+
+machine test_check_bitwise_layout_and_nested_data(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Positive 1: real packed/aligned layout (`Mixed` = 12B, align 4) + `size_of`/`align_of` + `~` and `^`.
+    let pos1: [u8; 134] = "data Mixed { a: u8; b: u32; c: u8; } machine f() -> u64 { let s: u64 = size_of::<Mixed>(); let al: u64 = align_of::<Mixed>(); s + al }";
+    let ok_p1: bool = |index|::scan_file(@pos1[..], ts, prog)
+        && prog.decls[1].byte_size == 12
+        && prog.decls[1].align == 4
+        && |lower|::lower_machine(@pos1[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && cs.ok;
+
+    // Positive 2: bitwise `~` and `^` + nested `data` read/write (`o.inner.x`).
+    let pos2: [u8; 222] = "data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine f() -> u8 { let mutable o: Outer = Outer { tag: 10, inner: Inner { x: 20, y: 30 } }; o.inner.x = 40; ((~0u8 ^ 255u8) & 15u8) + o.inner.x + o.tag }";
+    let ok_p2: bool = |index|::scan_file(@pos2[..], ts, prog)
+        && prog.decls[1].byte_size == 4 && prog.decls[1].align == 2
+        && prog.decls[2].byte_size == 6 && prog.decls[2].align == 2
+        && |lower|::lower_machine(@pos2[..], prog, 3, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && cs.ok;
+
+    // Negative: nested `data` field overflow (200 + 100 > 255 -> CHK_ADD_OVERFLOW).
+    let neg: [u8; 183] = "data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine bad() -> u8 { let mutable o: Outer = Outer { tag: 100, inner: Inner { x: 200, y: 1 } }; o.inner.x + o.tag }";
+    let ok_n: bool = |index|::scan_file(@neg[..], ts, prog)
+        && |lower|::lower_machine(@neg[..], prog, 3, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_ADD_OVERFLOW;
+
+    ok_p1 && ok_p2 && ok_n
+}
+
+machine test_check_mut_slices_and_subslices(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Positive 1: `@mutable [u8]` slice write guarded by `i < s.length`.
+    let pos1: [u8; 110] = "machine set_at(s: @mutable [u8], i: u64, v: u8) { transition i < s.length { true -> { s[i] = v; }, _ -> {} } }";
+    let ok_p1: bool = compile_and_check(@pos1[..], ts, prog, ir, cs) && cs.ok;
+
+    // Positive 2: subslice `@a[1..4]` on `[u8; 5]`.
+    let pos2: [u8; 148] = "machine main() -> u8 { let mutable a: [u8; 5] = \"hello\"; let s: @mutable [u8] = @mutable a[1..4]; transition 0 < s.length { true -> s[0], _ -> 0 } }";
+    let ok_p2: bool = compile_and_check(@pos2[..], ts, prog, ir, cs) && cs.ok;
+
+    // Negative 1: unguarded `@mutable [u8]` slice write `s[i] = v` -> CHK_INDEX_OOB!
+    let neg1: [u8; 58] = "machine bad(s: @mutable [u8], i: u64, v: u8) { s[i] = v; }";
+    let ok_n1: bool = !compile_and_check(@neg1[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_INDEX_OOB;
+
+    // Negative 2: out-of-bounds subslice `@a[2..6]` on `[u8; 5]` -> CHK_INDEX_OOB!
+    let neg2: [u8; 76] = "machine bad() -> u8 { let a: [u8; 5] = \"hello\"; let s: @[u8] = @a[2..6]; 0 }";
+    let ok_n2: bool = !compile_and_check(@neg2[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_INDEX_OOB;
+
+    ok_p1 && ok_p2 && ok_n1 && ok_n2
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
     |chk|::lifecycle_example()
         && test_check_pos_const_add(ts, prog, ir, cs)
@@ -306,4 +376,7 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::
         && test_check_const_ops_and_casts(ts, prog, ir, cs)
         && test_check_u16_shifts_and_logic(ts, prog, ir, cs)
         && test_check_dag_cfg_joins(ts, prog, ir, cs)
+        && test_check_signed_ints_and_negation(ts, prog, ir, cs)
+        && test_check_bitwise_layout_and_nested_data(ts, prog, ir, cs)
+        && test_check_mut_slices_and_subslices(ts, prog, ir, cs)
 }
