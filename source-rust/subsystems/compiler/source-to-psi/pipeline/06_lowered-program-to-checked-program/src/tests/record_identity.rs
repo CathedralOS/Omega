@@ -717,3 +717,29 @@ use {omega}/language/core/foundation.omg as proof;
         "returning another field must be refused: {verdict:?}"
     );
 }
+
+#[test]
+fn a_generic_requirement_keeps_the_carrier_selected_by_its_implementation() {
+    let program = "use {omega}/language/core/foundation.omg as proof;
+trait Law<T> {
+    machine check(a: T, b: T) ensures |proof|::Identity::<T>(a, a);
+}
+BoolLaw satisfies Law<bool> { machine check(a: bool, b: bool) {} }";
+    let check = |source: &str| {
+        let typed = super::build_purpose::frontier_with_core(
+            source,
+            "machine build_entry() {}",
+            source_provenance::DependencyScope::Product,
+            &[],
+        );
+        super::entryless::judged_typed(&typed, false)
+    };
+    let verdict = check(program);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+    let false_law = program.replace("::<T>(a, a)", "::<T>(a, b)");
+    let verdict = check(&false_law);
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "{verdict:?}"
+    );
+}
