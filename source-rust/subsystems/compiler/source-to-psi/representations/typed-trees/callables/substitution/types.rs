@@ -320,6 +320,31 @@ impl TypedTrees {
         declaration: SymbolHandle,
         substitutions: &[(SymbolHandle, types::TypeReferenceHandle)],
     ) -> Result<types::TypeReferenceHandle, &'static str> {
+        // A recursive member such as Chain<T> still names the same occurrence
+        // when its declaration receives its own bare parameter.
+        let changed = substitutions
+            .iter()
+            .filter_map(|(binder, actual)| {
+                let unchanged = self.type_reference_table.contains_type_reference(*actual)
+                    && matches!(self.type_reference_node(*actual),
+                    types::TypeReferenceNode::Named { symbol, .. } if symbol == binder)
+                    && self
+                        .type_reference_table
+                        .type_alias_applications(*actual)
+                        .next()
+                        .is_none()
+                    && self.type_reference_table.operand_origin(*actual)
+                        == types::TypeOperandOrigin::Lexical
+                    && self
+                        .type_reference_table
+                        .constant_origins(*actual)
+                        .is_ok_and(<[_]>::is_empty);
+                (!unchanged).then_some(*binder)
+            })
+            .collect::<Vec<_>>();
+        if changed.is_empty() || !self.type_reference_mentions_any(original, &changed) {
+            return Ok(original);
+        }
         CallableApplication {
             region_scope: declaration,
             types: substitutions.to_vec(),
