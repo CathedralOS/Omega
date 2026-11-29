@@ -62,13 +62,7 @@ pub fn primitive_projection_declaration<'a>(
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<StructuralTypeId> {
-    match walk_primitive_projection(
-        declarations.clone(),
-        root,
-        path,
-        plain_scalar_field,
-        |_| {},
-    )? {
+    match walk_primitive_projection(declarations.clone(), root, path, plain_scalar_field, |_| {})? {
         ProjectionTip::Declared(declaration) => {
             return matches!(declaration.shape, StructuralTypeShape::PrimitiveScalar(_))
                 .then_some(declaration.id);
@@ -131,8 +125,7 @@ pub fn borrowed_primitive_projection_declaration<'a>(
         root,
         path,
         |field| {
-            if expected
-                .is_some_and(|expected| expected.scalar_restriction.as_ref() == Some(field))
+            if expected.is_some_and(|expected| expected.scalar_restriction.as_ref() == Some(field))
             {
                 return field.scalar_type();
             }
@@ -228,8 +221,7 @@ pub fn canonical_primitive_read_type<'a>(
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<ScalarType> {
     if let Some((CanonicalStructuralPathSegment::Field(field), prefix)) = path.split_last() {
-        let field =
-            crate::observed_field_declaration(declarations.clone(), root, prefix, *field)?;
+        let field = crate::observed_field_declaration(declarations.clone(), root, prefix, *field)?;
         if let StructuralFieldType::Structural(child) = field.field_type {
             let declaration = canonical_structural_path_tip(declarations, child, &[])?;
             match declaration.shape {
@@ -331,17 +323,15 @@ pub fn canonical_static_projection<'a>(
     &'a StructuralTypeDeclaration,
 )> {
     let mut canonical = Some(Vec::with_capacity(path.len()));
-    let ProjectionTip::Declared(tip) = walk_primitive_projection(
-        declarations,
-        root,
-        path,
-        plain_scalar_field,
-        |step| match (step, &mut canonical) {
+    let ProjectionTip::Declared(tip) =
+        walk_primitive_projection(declarations, root, path, plain_scalar_field, |step| match (
+            step,
+            &mut canonical,
+        ) {
             (Some(segment), Some(canonical)) => canonical.push(segment),
             (None, canonical) => *canonical = None,
             (Some(_), None) => {}
-        },
-    )?
+        })?
     else {
         return None;
     };
@@ -424,13 +414,7 @@ pub fn runtime_structural_path_tip<'a>(
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<&'a StructuralTypeDeclaration> {
-    match walk_primitive_projection(
-        declarations.clone(),
-        root,
-        path,
-        plain_scalar_field,
-        |_| {},
-    )? {
+    match walk_primitive_projection(declarations.clone(), root, path, plain_scalar_field, |_| {})? {
         ProjectionTip::Declared(tip) => Some(tip),
         ProjectionTip::ScalarField(_) => {
             let field = crate::runtime_structural_field(declarations.clone(), root, path)?;
@@ -791,9 +775,7 @@ pub(crate) fn byte_carrier_geometry_matches(
                 capacity: declared,
                 access: declared_access,
             },
-        ) => {
-            field == declared && (declared_access.is_none() || declared_access == field_access)
-        }
+        ) => field == declared && (declared_access.is_none() || declared_access == field_access),
         _ => false,
     }
 }
@@ -941,10 +923,7 @@ fn walk_primitive_projection_with_policy<'a>(
             return None;
         }
         position = match (segment, &declaration.shape) {
-            (
-                StructuralPathSegment::Referent,
-                StructuralTypeShape::Reference { referent, .. },
-            ) => {
+            (StructuralPathSegment::Referent, StructuralTypeShape::Reference { referent, .. }) => {
                 step(None);
                 Position::Declared(*referent)
             }
@@ -952,9 +931,7 @@ fn walk_primitive_projection_with_policy<'a>(
                 let fields = match payload_fields.take() {
                     Some(fields) => fields,
                     None => match shape {
-                        terminal_psi::record_or_mixed_shape_pattern!(fields) => {
-                            fields.as_slice()
-                        }
+                        terminal_psi::record_or_mixed_shape_pattern!(fields) => fields.as_slice(),
                         _ => return None,
                     },
                 };
@@ -1027,10 +1004,7 @@ fn walk_primitive_projection_with_policy<'a>(
                 step(capacity.map(|_| CanonicalStructuralPathSegment::FixedIndex(*index)));
                 Position::ByteElement
             }
-            (
-                StructuralPathSegment::RuntimeIndex { .. },
-                StructuralTypeShape::ByteSequence(_),
-            ) => {
+            (StructuralPathSegment::RuntimeIndex { .. }, StructuralTypeShape::ByteSequence(_)) => {
                 step(None);
                 Position::ByteElement
             }

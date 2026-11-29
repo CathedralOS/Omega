@@ -515,13 +515,21 @@ pub(crate) mod proposition_encoding {
         bytes: &mut CanonicalBytes,
         declaration: semantic_vocabulary::ClauseDeclaration,
     ) {
-        bytes.boolean(declaration.supplier.is_some());
-        if let Some((slot, generation)) = declaration.supplier {
-            bytes.u32(slot);
-            bytes.u32(generation);
+        match declaration {
+            semantic_vocabulary::ClauseDeclaration::Source { supplier, member } => {
+                bytes.boolean(supplier.is_some());
+                if let Some((slot, generation)) = supplier {
+                    bytes.u32(slot);
+                    bytes.u32(generation);
+                }
+                bytes.u32(member.0);
+                bytes.u32(member.1);
+            }
+            semantic_vocabulary::ClauseDeclaration::Selected(selection) => {
+                bytes.u8(2);
+                bytes.slice(&selection, |bytes, byte| bytes.u8(*byte));
+            }
         }
-        bytes.u32(declaration.member.0);
-        bytes.u32(declaration.member.1);
     }
 
     pub(super) fn encode_scalar_term(bytes: &mut CanonicalBytes, term: &ScalarTerm) {
@@ -972,7 +980,7 @@ pub(crate) mod proposition_encoding {
                     ClauseValue {
                         carrier,
                         operand: ClauseOperand::Application {
-                            declaration: ClauseDeclaration { supplier, member },
+                            declaration: ClauseDeclaration::Source { supplier, member },
                             arguments: vec![0],
                         },
                     },
@@ -3231,7 +3239,7 @@ mod declaration_identity_tests {
         let apply = |arguments: Vec<u32>| ClauseValue {
             carrier: ClauseCarrier::Scalar(scalar),
             operand: ClauseOperand::Application {
-                declaration: ClauseDeclaration {
+                declaration: ClauseDeclaration::Source {
                     supplier: Some((1, 2)),
                     member: (3, 4),
                 },
@@ -3255,14 +3263,20 @@ mod declaration_identity_tests {
         let ClauseOperand::Application { declaration, .. } = &mut changed.values[2].operand else {
             unreachable!()
         };
-        declaration.supplier = None;
+        let ClauseDeclaration::Source { supplier, .. } = declaration else {
+            unreachable!()
+        };
+        *supplier = None;
         assert_ne!(original, bytes(&changed));
 
         let mut changed = clause.clone();
         let ClauseOperand::Application { declaration, .. } = &mut changed.values[2].operand else {
             unreachable!()
         };
-        declaration.member.1 = 5;
+        let ClauseDeclaration::Source { member, .. } = declaration else {
+            unreachable!()
+        };
+        member.1 = 5;
         assert_ne!(original, bytes(&changed));
 
         let mut changed = clause.clone();

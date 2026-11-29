@@ -131,7 +131,12 @@ impl SynchronousCallGraph<'_> {
                 condition_demand.include_application(application, |dependency| {
                     enqueue(&mut pending, &mut discovered, dependency);
                 })?;
-                match module.scalars.scalar_applications.declaration(application).copied() {
+                match module
+                    .scalars
+                    .scalar_applications
+                    .declaration(application)
+                    .copied()
+                {
                     Some(ScalarApplication::LayoutObservation { subject, .. }) => storage
                         .visit([subject], |declaration| {
                             if let StructuralTypeShape::FixedArray {

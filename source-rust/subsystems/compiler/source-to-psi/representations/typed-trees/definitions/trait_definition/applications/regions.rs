@@ -1,6 +1,6 @@
 use super::AppliedTraitScope;
 use crate::source_state::TypedTrees;
-use crate::source_state::data::TypeParameterKind;
+use crate::source_state::data::{MachineParameterContract, TypeParameterKind};
 use crate::source_state::name::Identifier;
 use crate::source_state::static_applications::StaticMachineApplicationHandle;
 use crate::source_state::type_identity::lifetime_parameter_identity;
@@ -11,6 +11,27 @@ use crate::source_state::type_identity::{
     portable_applied_lifetime_identity, portable_applied_type_identity,
 };
 use symbols::SymbolHandle;
+
+impl TypedTrees {
+    /// A selected trait requirement has a declaration, but no executable
+    /// machine or entry state. A concrete machine and its entry select the
+    /// same callable index even when the argument only describes it.
+    pub(crate) fn trait_argument_uses_index_value(
+        &self,
+        kind: &TypeParameterKind,
+        reference: crate::source_state::types::TypeReferenceHandle,
+    ) -> bool {
+        match kind {
+            TypeParameterKind::Machine {
+                contract: MachineParameterContract::RequirementIdentity,
+            } => !self
+                .static_operand_from_type_reference(reference)
+                .is_ok_and(|operand| self.trait_machine_signature(operand.symbol).is_some()),
+            TypeParameterKind::Machine { .. } => true,
+            _ => kind.is_const_or_value(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AppliedDeclarationRegionScope {
@@ -149,9 +170,7 @@ impl AppliedTraitScope<'_> {
             .map(|parameter| {
                 let (reference, outer) = self.parameter_application(parameter.symbol)?;
                 let supplying = &scopes[..outer + preceding];
-                if parameter.kind.is_const_or_value()
-                    || matches!(parameter.kind, TypeParameterKind::Machine { .. })
-                {
+                if program.trait_argument_uses_index_value(&parameter.kind, reference) {
                     portable_applied_index_identity(
                         program,
                         IndexIdentityArgument::TypeReference(reference),
@@ -195,12 +214,7 @@ impl AppliedTraitScope<'_> {
                 .trait_type_parameters(self.declaration)
                 .iter()
                 .find(|binder| binder.symbol == parameter)?;
-            if matches!(
-                binder.kind,
-                TypeParameterKind::Const { .. }
-                    | TypeParameterKind::Value { .. }
-                    | TypeParameterKind::Machine { .. }
-            ) {
+            if program.trait_argument_uses_index_value(&binder.kind, reference) {
                 portable_applied_index_identity(
                     program,
                     IndexIdentityArgument::TypeReference(reference),
@@ -266,9 +280,7 @@ impl AppliedTraitScope<'_> {
             .iter()
             .find(|binder| binder.symbol == parameter)?;
         self.with_identity_scopes(program, |scopes| {
-            if binder.kind.is_const_or_value()
-                || matches!(binder.kind, TypeParameterKind::Machine { .. })
-            {
+            if program.trait_argument_uses_index_value(&binder.kind, reference) {
                 applied_index_identity(
                     program,
                     IndexIdentityArgument::TypeReference(reference),
@@ -301,7 +313,14 @@ impl AppliedTraitScope<'_> {
                     .map(|(parameter, argument)| {
                         let is_type = program
                             .data_type_parameter_by_symbol(*parameter)
-                            .is_some_and(|binder| binder.kind == TypeParameterKind::Type);
+                            .is_some_and(|binder| {
+                                binder.kind == TypeParameterKind::Type
+                                    || (matches!(binder.kind, TypeParameterKind::Machine { .. })
+                                        && !program.trait_argument_uses_index_value(
+                                            &binder.kind,
+                                            *argument,
+                                        ))
+                            });
                         (
                             *parameter,
                             if is_type {
@@ -338,12 +357,7 @@ impl AppliedTraitScope<'_> {
                     else {
                         return program.normalized_nominal_type_identity(parameter.symbol);
                     };
-                    if matches!(
-                        parameter.kind,
-                        TypeParameterKind::Const { .. }
-                            | TypeParameterKind::Value { .. }
-                            | TypeParameterKind::Machine { .. }
-                    ) {
+                    if program.trait_argument_uses_index_value(&parameter.kind, reference) {
                         applied_index_identity(
                             program,
                             IndexIdentityArgument::TypeReference(reference),

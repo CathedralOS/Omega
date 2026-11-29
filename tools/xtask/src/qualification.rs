@@ -63,6 +63,7 @@ fn execute(
         &json!({"source": source, "path": archive, "sha256": execution::digest(&archive)?}),
     )?;
     let prepared = producer::prepare(root, &directory.join("producer"))?;
+    let library = root.join("source/library");
     let result = (|| {
         let mut failures = Vec::new();
         let mut observations = Vec::new();
@@ -71,6 +72,7 @@ fn execute(
             prepared.verify()?;
             let result = samples::verify_sample(
                 &prepared.cli,
+                &library,
                 &project,
                 target,
                 &directory.join("samples").join(path),

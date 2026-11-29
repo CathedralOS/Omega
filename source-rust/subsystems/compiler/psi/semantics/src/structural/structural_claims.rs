@@ -68,10 +68,7 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
     .ok_or(ResultClaimCatalogError::ReturnPathMismatch)
 }
 
-fn owned_paths_overlap(
-    left: &[StructuralPathSegment],
-    right: &[StructuralPathSegment],
-) -> bool {
+fn owned_paths_overlap(left: &[StructuralPathSegment], right: &[StructuralPathSegment]) -> bool {
     left.starts_with(right) || right.starts_with(left)
 }
 

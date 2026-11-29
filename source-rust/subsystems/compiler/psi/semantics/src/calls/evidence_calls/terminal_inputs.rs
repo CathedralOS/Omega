@@ -11,16 +11,14 @@ pub(crate) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Result<(), &'stati
         {
             return Err("ordinary evidence invocation names an external completion");
         }
-        let no_normal = invocation.runtime_result
-            == Some(terminal_psi::ProofOutputRuntimeResult::NoNormal);
+        let no_normal =
+            invocation.runtime_result == Some(terminal_psi::ProofOutputRuntimeResult::NoNormal);
         let edge = invocation
             .runtime_call
             .is_some_and(|call| matches!(call.site, InvocationSite::InvokeNoNormal(_)));
         if no_normal || edge {
             if !no_normal || !edge || !invocation.outputs.is_empty() {
-                return Err(
-                    "nonreturning evidence invocation has a normal result or output",
-                );
+                return Err("nonreturning evidence invocation has a normal result or output");
             }
             let retained = invocation
                 .runtime_call
@@ -35,14 +33,13 @@ pub(crate) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Result<(), &'stati
                 retained.target != EvidenceCallableTarget::Machine(call.inputs.callee)
             }) || calls.next().is_some()
             {
-                return Err(
-                    "nonreturning evidence invocation has no exact executable edge",
-                );
+                return Err("nonreturning evidence invocation has no exact executable edge");
             }
         }
     }
     let consumes_snapshots = module
-        .proofs.proof_output_calls
+        .proofs
+        .proof_output_calls
         .iter()
         .any(|call| call.runtime_call.is_some());
     if module.proofs.evidence_contract_lanes.is_empty() && !consumes_snapshots {
@@ -50,7 +47,8 @@ pub(crate) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Result<(), &'stati
     }
     let checks_calls = consumes_snapshots
         || module
-            .proofs.evidence_contract_lanes
+            .proofs
+            .evidence_contract_lanes
             .iter()
             .any(|lane| lane.kind == EvidenceContractLaneKind::Requires);
     let graph = if consumes_snapshots {
@@ -62,7 +60,8 @@ pub(crate) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Result<(), &'stati
     let mut bodies = Vec::with_capacity(module.machines.len());
     for machine in &module.machines {
         let observes = module
-            .proofs.proof_output_calls
+            .proofs
+            .proof_output_calls
             .iter()
             .any(|call| call.caller == machine.id && call.runtime_call.is_some());
         let mut calls = Vec::new();
@@ -80,9 +79,7 @@ pub(crate) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Result<(), &'stati
                     } else if let Some(parts) = operation.kind.callable_invocation() {
                         let role = match operation.result {
                             OperationResult::Unit => terminal_psi::DirectCallRole::Unit,
-                            OperationResult::Scalar(_) => {
-                                terminal_psi::DirectCallRole::Scalar
-                            }
+                            OperationResult::Scalar(_) => terminal_psi::DirectCallRole::Scalar,
                             OperationResult::Structural(_) => {
                                 terminal_psi::DirectCallRole::Structural
                             }

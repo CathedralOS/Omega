@@ -37,9 +37,7 @@ pub fn inline_carrier_declaration<'a>(
             if field
                 .field_type
                 .byte_sequence_carrier()
-                .is_some_and(|field| {
-                    crate::byte_carrier_geometry_matches(field, *declared)
-                }) =>
+                .is_some_and(|field| crate::byte_carrier_geometry_matches(field, *declared)) =>
         {
             Some(carrier)
         }

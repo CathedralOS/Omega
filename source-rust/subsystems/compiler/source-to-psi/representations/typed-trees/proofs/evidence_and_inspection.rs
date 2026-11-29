@@ -378,7 +378,7 @@ pub mod evidence {
         pub enum MathematicalType {
             Ordinary(TypeReferenceHandle),
             Arrow {
-                binder: Option<Identifier>,
+                binder: Option<SymbolHandle>,
                 domain: MathematicalTypeHandle,
                 codomain: MathematicalTypeHandle,
             },

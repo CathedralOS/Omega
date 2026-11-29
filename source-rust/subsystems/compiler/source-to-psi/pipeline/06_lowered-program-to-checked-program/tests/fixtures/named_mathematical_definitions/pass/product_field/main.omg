@@ -1,0 +1,21 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data Pair<A, B> { case Mk(first: A, second: B); }
+
+let first<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(p: Pair<A, B>): A =
+    match p { Pair::Mk { first, second } -> first };
+
+let second<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(p: Pair<A, B>): B =
+    match p { Pair::Mk { first, second } -> second };
+
+let swap<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(p: Pair<A, B>): Pair<B, A> =
+    match p { Pair::Mk { first, second } -> Pair::Mk { first: second, second: first } };
+
+let fst_swap_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(p: Pair<A, B>): |proof|::Type<v> =
+    |proof|::Identity::<B>(first::<B, A>(swap::<A, B>(p)), second::<A, B>(p));
+
+public machine fst_swap<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(p [erased]: Pair<A, B>)
+ensures fst_swap_statement::<A, B>(p)
+{
+    transition p { Pair::Mk { first, second } -> {} }
+}

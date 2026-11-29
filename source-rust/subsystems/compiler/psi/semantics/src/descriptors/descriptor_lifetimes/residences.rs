@@ -93,11 +93,10 @@ pub(crate) fn descriptor_residence_live_positions(
                     outputs.push(name.clone());
                 }
                 for (source, destination) in &step.derivations {
-                    if !rules.captures.contains(&(
-                        *position,
-                        source.clone(),
-                        destination.clone(),
-                    )) && let Some(target) = location.transported(source, destination)
+                    if !rules
+                        .captures
+                        .contains(&(*position, source.clone(), destination.clone()))
+                        && let Some(target) = location.transported(source, destination)
                     {
                         outputs.push(ResidenceName::AddressContents(target));
                     }
@@ -117,7 +116,10 @@ pub(crate) fn descriptor_residence_live_positions(
                     destinations.push(output.clone());
                 }
                 for binding in &edge.bindings {
-                    if binding.indexed_borrow_source().is_some_and(|source| source.overlaps(location)) {
+                    if binding
+                        .indexed_borrow_source()
+                        .is_some_and(|source| source.overlaps(location))
+                    {
                         destinations.push(ResidenceName::Storage(binding.parameter.clone()));
                     }
                     let Some((source, destination)) = binding.locations() else {
@@ -131,8 +133,7 @@ pub(crate) fn descriptor_residence_live_positions(
                             destinations.push(ResidenceName::Storage(destination.clone()));
                         }
                         ResidenceName::AddressContents(_) => {
-                            if let Some(target) = location.transported(source, destination)
-                            {
+                            if let Some(target) = location.transported(source, destination) {
                                 destinations.push(ResidenceName::AddressContents(target));
                             }
                         }
@@ -155,8 +156,7 @@ pub(crate) fn descriptor_residence_live_positions(
     while let Some(occurrence) = observations.pop() {
         if observed.insert(occurrence.clone()) {
             live.insert(occurrence.0);
-            observations
-                .extend(predecessors.get(&occurrence).into_iter().flatten().cloned());
+            observations.extend(predecessors.get(&occurrence).into_iter().flatten().cloned());
         }
     }
     let mut escaped_positions = BTreeSet::new();

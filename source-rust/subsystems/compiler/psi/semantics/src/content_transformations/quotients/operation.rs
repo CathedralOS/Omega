@@ -42,13 +42,18 @@ pub(crate) fn validate_operation(
         match relation {
             Relation::Quotient(relation) => {
                 let mut adaptations =
-                    module.types.quotients.adaptations.iter().filter(|adaptation| {
-                        adaptation.license
-                            == TerminalQuotientAdaptationLicense::Input {
-                                operation: index as u32,
-                                position: position as u32,
-                            }
-                    });
+                    module
+                        .types
+                        .quotients
+                        .adaptations
+                        .iter()
+                        .filter(|adaptation| {
+                            adaptation.license
+                                == TerminalQuotientAdaptationLicense::Input {
+                                    operation: index as u32,
+                                    position: position as u32,
+                                }
+                        });
                 let adaptation = adaptations
                     .next()
                     .ok_or("quotient input adaptation is absent")?;
@@ -56,12 +61,11 @@ pub(crate) fn validate_operation(
                     return Err("quotient input adaptation is duplicated");
                 }
                 if adaptation.machine != public.id || adaptation.result != actual.place {
-                    return Err(
-                        "quotient input adaptation does not supply the selected call",
-                    );
+                    return Err("quotient input adaptation does not supply the selected call");
                 }
                 let representation = module
-                    .types.quotients
+                    .types
+                    .quotients
                     .representations
                     .get(adaptation.representation as usize)
                     .ok_or("quotient input representation is absent")?;
@@ -69,12 +73,11 @@ pub(crate) fn validate_operation(
                     || adaptation.result_type != formal.structural_type
                     || adaptation.result_type != representation.carrier
                 {
-                    return Err(
-                        "quotient input adaptation types differ from the selected formals",
-                    );
+                    return Err("quotient input adaptation types differ from the selected formals");
                 }
                 if module
-                    .types.quotients
+                    .types
+                    .quotients
                     .representations
                     .get(adaptation.representation as usize)
                     .map(|row| &row.formation)
@@ -94,9 +97,7 @@ pub(crate) fn validate_operation(
                         place
                     });
                     if escapes {
-                        return Err(
-                            "quotient representative input escapes its selected call",
-                        );
+                        return Err("quotient representative input escapes its selected call");
                     }
                 }
                 for block in &public.blocks {
@@ -106,9 +107,7 @@ pub(crate) fn validate_operation(
                         place
                     });
                     if escapes {
-                        return Err(
-                            "quotient representative input escapes through control flow",
-                        );
+                        return Err("quotient representative input escapes through control flow");
                     }
                 }
             }
@@ -153,17 +152,22 @@ pub(crate) fn validate_operation(
                 if !returned_claims.is_empty() {
                     return Err("quotient result carries claims");
                 }
-                let origin = whole_origin(public, *source)
-                    .ok_or("quotient result has no exact origin")?;
+                let origin =
+                    whole_origin(public, *source).ok_or("quotient result has no exact origin")?;
                 match &contract.result_relation {
                     Relation::Quotient(relation) => {
                         let mut adaptations =
-                            module.types.quotients.adaptations.iter().filter(|adaptation| {
-                                adaptation.license
-                                    == TerminalQuotientAdaptationLicense::Result {
-                                        operation: index as u32,
-                                    }
-                            });
+                            module
+                                .types
+                                .quotients
+                                .adaptations
+                                .iter()
+                                .filter(|adaptation| {
+                                    adaptation.license
+                                        == TerminalQuotientAdaptationLicense::Result {
+                                            operation: index as u32,
+                                        }
+                                });
                         let adaptation = adaptations
                             .next()
                             .ok_or("quotient result adaptation is absent")?;
@@ -173,15 +177,14 @@ pub(crate) fn validate_operation(
                             || call.result.structural().map(|result| result.place)
                                 != Some(adaptation.source)
                             || module
-                                .types.quotients
+                                .types
+                                .quotients
                                 .representations
                                 .get(adaptation.representation as usize)
                                 .map(|row| &row.formation)
                                 != Some(relation)
                         {
-                            return Err(
-                                "quotient normal result does not return its selected call",
-                            );
+                            return Err("quotient normal result does not return its selected call");
                         }
                     }
                     Relation::ExactEquality {
@@ -189,8 +192,7 @@ pub(crate) fn validate_operation(
                         representative_type,
                     } => {
                         if public_type != representative_type
-                            || call.result.structural().map(|result| result.place)
-                                != Some(origin)
+                            || call.result.structural().map(|result| result.place) != Some(origin)
                         {
                             return Err("quotient exact structural result drifted");
                         }
@@ -207,8 +209,7 @@ pub(crate) fn validate_operation(
                     return Err("quotient nominal result became scalar");
                 };
                 if public_type != representative_type
-                    || scalar_origin(public, *value)
-                        != call.result.scalar().map(|result| result.id)
+                    || scalar_origin(public, *value) != call.result.scalar().map(|result| result.id)
                     || public.result.scalar().map(|result| result.value_type())
                         != representative
                             .result

@@ -1,7 +1,7 @@
 use crate::descriptors::descriptor_lifetimes::{DescriptorLocation, DescriptorPosition};
 use crate::descriptors::descriptor_results::{
-    self, DescriptorAnalysis, DescriptorCasePredicate, DescriptorMachine,
-    PayloadMembershipHistory, PayloadScalarObservation,
+    self, DescriptorAnalysis, DescriptorCasePredicate, DescriptorMachine, PayloadMembershipHistory,
+    PayloadScalarObservation,
 };
 use crate::descriptors::row_source::DescriptorRowSource;
 pub(crate) mod inputs;
@@ -78,12 +78,9 @@ pub(crate) fn validate_runtime_evidence_inputs_in(
             if invocation.static_requirement_dispatch.is_some() {
                 continue;
             }
-            if invocations.next().is_some()
-                || invocation.evidence_arguments.len() != expected.len()
+            if invocations.next().is_some() || invocation.evidence_arguments.len() != expected.len()
             {
-                return Err(
-                    "runtime call has ambiguous or incomplete ordinary evidence inputs",
-                );
+                return Err("runtime call has ambiguous or incomplete ordinary evidence inputs");
             }
             retained.push((caller.id, operation.site));
             let use_position = position(caller, operation)?;
@@ -151,9 +148,7 @@ pub(crate) fn validate_runtime_evidence_inputs_in(
                     || argument.input_position != lane.position
                     || argument.callee_proposition != target_term.proposition
                 {
-                    return Err(
-                        "runtime evidence argument changed its exact declared input lane",
-                    );
+                    return Err("runtime evidence argument changed its exact declared input lane");
                 }
                 if history.is_none() {
                     history = Some(PayloadMembershipHistory::for_current_contracts(
@@ -168,8 +163,7 @@ pub(crate) fn validate_runtime_evidence_inputs_in(
                 let history = history
                     .as_mut()
                     .ok_or("runtime evidence payload history is absent")?;
-                let target_application =
-                    application(module, argument.instantiated_proposition)?;
+                let target_application = application(module, argument.instantiated_proposition)?;
                 let declared = application(module, target_term.proposition)?;
                 same_head(declared, target_application)?;
                 let target = observe_arguments(
@@ -183,23 +177,15 @@ pub(crate) fn validate_runtime_evidence_inputs_in(
                     graph,
                     history,
                 )?;
-                let (source_proposition, source, source_cut) = source_arguments(
-                    module,
-                    caller,
-                    invocation,
-                    argument.source,
-                    graph,
-                    history,
-                )?;
+                let (source_proposition, source, source_cut) =
+                    source_arguments(module, caller, invocation, argument.source, graph, history)?;
                 let source_term = term(module, argument.source)?;
                 if source_term.interface != target_term.interface {
                     return Err("runtime evidence argument changed its witness interface");
                 }
                 same_head(application(module, source_proposition)?, target_application)?;
                 if source.len() != target.len() {
-                    return Err(
-                        "runtime evidence argument changed its complete proposition arity",
-                    );
+                    return Err("runtime evidence argument changed its complete proposition arity");
                 }
                 let mut captured_values = Vec::new();
                 for (source, target) in source.iter().zip(&target) {
@@ -353,9 +339,7 @@ fn validate_output_roster(
             if target.proposition != output.instantiated_proposition
                 || target.interface != declared.interface
             {
-                return Err(
-                    "ordinary evidence output changed its receiving witness declaration",
-                );
+                return Err("ordinary evidence output changed its receiving witness declaration");
             }
         }
     }
@@ -755,9 +739,7 @@ fn source_arguments(
     let lane = lanes
         .next()
         .ok_or("evidence output changed its exact callee lane")?;
-    if lanes.next().is_some()
-        || term(module, lane.term)?.proposition != output.callee_proposition
-    {
+    if lanes.next().is_some() || term(module, lane.term)?.proposition != output.callee_proposition {
         return Err("evidence output declaration is ambiguous or substituted");
     }
     if let Some(input_position) = output.forwarded_input_position {

@@ -1,4 +1,3 @@
-
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{StructuralDomainId, StructuralTypeId};
 use terminal_psi::{
@@ -46,7 +45,8 @@ fn declared_structural_type(
     structural_type: StructuralTypeId,
 ) -> Option<&StructuralTypeDeclaration> {
     let mut matching = module
-        .types.structural_types
+        .types
+        .structural_types
         .iter()
         .filter(|declaration| declaration.id == structural_type);
     let declaration = matching.next()?;
@@ -85,10 +85,9 @@ fn resolve_referent_place(
                     length: terminal_psi::ArrayExtent::Literal(length),
                 },
             ) if index < length => *element,
-            (
-                StructuralPathSegment::Referent,
-                StructuralTypeShape::Reference { referent, .. },
-            ) => *referent,
+            (StructuralPathSegment::Referent, StructuralTypeShape::Reference { referent, .. }) => {
+                *referent
+            }
             _ => return None,
         };
     }
@@ -112,7 +111,8 @@ pub fn access_view_input_parameter<'module>(
         return Err(AccessViewInputError::MachineIdentityMismatch);
     }
     if !module
-        .types.structural_types
+        .types
+        .structural_types
         .iter()
         .any(|carrier| carrier.identity == row.carrier_identity)
     {
@@ -126,7 +126,8 @@ pub fn access_view_input_parameter<'module>(
         .get(row.runtime_position as usize)
         .ok_or(AccessViewInputError::ParameterMissing)?;
     let carrier = module
-        .types.structural_types
+        .types
+        .structural_types
         .iter()
         .find(|carrier| carrier.id == parameter.structural_type)
         .ok_or(AccessViewInputError::CarrierIdentityMissing)?;

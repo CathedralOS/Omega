@@ -4,9 +4,7 @@ use terminal_psi::TerminalIdentityIndex;
 #[test]
 fn scalar_application_reads_keep_the_exact_catalog_identity_and_carrier() {
     use semantic_vocabulary::{OperationId, ScalarQualificationSetId, ValueId};
-    use terminal_psi::{
-        LayoutMeasurement, OperationResult, ScalarApplication, ValueDeclaration,
-    };
+    use terminal_psi::{LayoutMeasurement, OperationResult, ScalarApplication, ValueDeclaration};
     let carrier = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let mut applications = ScalarApplications::default();
     let declare = |measurement| ScalarApplication::LayoutObservation {
@@ -50,10 +48,7 @@ fn scalar_application_reads_keep_the_exact_catalog_identity_and_carrier() {
         "one observation cannot supply another observation's result"
     );
     assert_eq!(
-        scalar_application_read_equation(
-            &ScalarApplications::default(),
-            &read(size, result)
-        ),
+        scalar_application_read_equation(&ScalarApplications::default(), &read(size, result)),
         Err("scalar application read has no catalog declaration")
     );
     let wrong = ValueDeclaration {

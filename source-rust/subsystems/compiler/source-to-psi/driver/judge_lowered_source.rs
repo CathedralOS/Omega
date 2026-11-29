@@ -226,7 +226,7 @@ impl SourcePublication {
     ) -> LoweredSourcePublication {
         timings
             .record_result(stages::LOWER, || {
-                Ok::<_, std::convert::Infallible>(closure.complete())
+                Ok::<_, std::convert::Infallible>(closure.complete_with_mutable_stubs())
             })
             .unwrap_or_else(|never| match never {})
     }
@@ -245,11 +245,25 @@ impl SourcePublication {
         policy: ProofWorkPolicy,
         timings: &mut CompileTimings,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let (judgment, advisories) = timings
-            .record_result(stages::CHECK, || {
-                judge_publication_with_policy(lowered, optimizations, policy)
-            })
-            .map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
+        let source = lowered.source();
+        let retry = source
+            .roster
+            .as_ref()
+            .filter(|_| source.correspondence.used_mutable_stubs)
+            .map(|roster| (source.owner.clone(), roster.clone(), optimizations.clone()));
+        let mut result = timings.record_result(stages::CHECK, || {
+            judge_publication_with_policy(lowered, optimizations, policy)
+        });
+        if result.is_err()
+            && let Some((source, roster, selections)) = retry
+        {
+            let precise = Self::lower_product(source, roster, timings)?;
+            result = timings.record_result(stages::CHECK, || {
+                judge_publication_with_policy(precise, selections, policy)
+            });
+        }
+        let (judgment, advisories) =
+            result.map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
         let publication = timings.record_result(stages::ACCEPT, || {
             checked_program_to_psi::SourcePublication::from_judgment(judgment)
         })?;

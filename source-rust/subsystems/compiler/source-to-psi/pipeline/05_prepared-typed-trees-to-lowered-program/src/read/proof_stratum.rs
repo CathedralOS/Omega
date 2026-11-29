@@ -71,7 +71,14 @@ impl Program<'_> {
     /// fields of other declarations. The declarations it so reaches and that
     /// reach it again are one mutual block with it (`signature::record_block`).
     pub(crate) fn contains_itself(&self, data: &DataDefinition) -> bool {
-        self.reaches(data, data.symbol, &mut Vec::new())
+        // Instantiated fields can mention the same constructor at a smaller
+        // type argument, as in Option<Option<A>>. Recursion is a property of
+        // the declared field types.
+        let declaration = self
+            .typed
+            .unique_data_definition_by_symbol(data.symbol)
+            .unwrap_or(data);
+        self.reaches(declaration, declaration.symbol, &mut Vec::new())
     }
 
     /// Each declaration a field of `data`, or of one of its cases, names.
@@ -415,8 +422,8 @@ impl Program<'_> {
         })
     }
 
-    /// A proposition that quantifies over functions or equates inductive values
-    /// uses the same kernel terms for its definition and its erased theorem.
+    /// A law observing an inductive value or a value of a bound type needs
+    /// the same kernel terms for its inputs, definition and erased proof.
     pub(crate) fn kernel_term_proposition(
         &self,
         definition: &crate::source_state::mathematical::MathematicalDefinition,
@@ -449,11 +456,41 @@ impl Program<'_> {
                     else {
                         return false;
                     };
-                    self.typed
+                    let [carrier] = call.machine_arguments.as_ref() else {
+                        return false;
+                    };
+                    if self
+                        .typed
                         .symbols
                         .fixed_core_declaration_for_symbol(call.target_symbol)
-                        == Some(symbols::FixedCoreDeclaration::Identity)
-                        && matches!(call.machine_arguments.as_ref(), [carrier] if self.names_data(carrier.type_reference).is_some())
+                        != Some(symbols::FixedCoreDeclaration::Identity)
+                    {
+                        return false;
+                    }
+                    if self.names_data(carrier.type_reference).is_some() {
+                        return true;
+                    }
+                    let binders = self
+                        .typed
+                        .data_type_parameters
+                        .span_or_empty(definition.binders);
+                    self.typed
+                        .mathematical_parameters(definition.parameters)
+                        .iter()
+                        .any(|input| {
+                            let MathematicalType::Ordinary(reference) =
+                                self.typed.mathematical_type(input.ty)
+                            else {
+                                return false;
+                            };
+                            self.names_data(*reference).is_some()
+                                || (reference.is_valid()
+                                    && matches!(
+                                        self.typed.type_reference_table.type_reference(*reference),
+                                        TypeReferenceNode::Named { symbol, .. }
+                                            if binders.iter().any(|binder| binder.symbol == *symbol)
+                                    ))
+                        })
                 }
                 MathematicalBody::Assumption => false,
             }

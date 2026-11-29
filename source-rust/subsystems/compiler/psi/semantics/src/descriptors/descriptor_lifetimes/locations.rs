@@ -249,15 +249,11 @@ pub fn canonical_descriptor_location(
     let path = path
         .iter()
         .map(|segment| match segment {
-            CanonicalStructuralPathSegment::Field(field) => {
-                DescriptorPathSegment::Field(*field)
-            }
+            CanonicalStructuralPathSegment::Field(field) => DescriptorPathSegment::Field(*field),
             CanonicalStructuralPathSegment::FixedIndex(index) => {
                 DescriptorPathSegment::FixedIndex(*index)
             }
-            CanonicalStructuralPathSegment::Case(case) => {
-                DescriptorPathSegment::Case(*case)
-            }
+            CanonicalStructuralPathSegment::Case(case) => DescriptorPathSegment::Case(*case),
             CanonicalStructuralPathSegment::Referent => DescriptorPathSegment::Referent,
         })
         .collect::<Vec<_>>();
@@ -320,8 +316,7 @@ fn descriptor_location_with<'a, L: crate::StructuralDeclarations<'a>>(
         let declaration = types.unique(tip?)?;
         let canonical = match segment {
             StructuralPathSegment::Referent if case_fields.is_none() => {
-                let StructuralTypeShape::Reference { referent, .. } = declaration.shape
-                else {
+                let StructuralTypeShape::Reference { referent, .. } = declaration.shape else {
                     return None;
                 };
                 tip = Some(referent);
@@ -342,9 +337,9 @@ fn descriptor_location_with<'a, L: crate::StructuralDeclarations<'a>>(
                     Some(fields) => fields,
                     None => fields(declaration)?,
                 };
-                let mut matching = fields.iter().filter(|field| {
-                    field.identity == *name && !field.relevance.is_erased()
-                });
+                let mut matching = fields
+                    .iter()
+                    .filter(|field| field.identity == *name && !field.relevance.is_erased());
                 let field = matching.next()?;
                 if matching.next().is_some()
                     || fields.iter().filter(|other| other.id == field.id).count() != 1
@@ -391,9 +386,9 @@ pub fn fixed_runtime_index_alternatives(
     root_type: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Option<Vec<DescriptorLocation>> {
-    let index_at = path.iter().position(|segment| {
-        matches!(segment, StructuralPathSegment::RuntimeIndex { .. })
-    })?;
+    let index_at = path
+        .iter()
+        .position(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))?;
     let suffix = &path[index_at + 1..];
     if suffix
         .iter()
@@ -449,9 +444,7 @@ fn indexed_carrier_length(
             ByteSequenceCarrier::BoundedView { capacity, .. }
             | ByteSequenceCarrier::BoundedOwned { capacity },
         ) => Some(*capacity),
-        StructuralTypeShape::Reference { referent, .. } => {
-            indexed_carrier_length(types, *referent)
-        }
+        StructuralTypeShape::Reference { referent, .. } => indexed_carrier_length(types, *referent),
         _ => None,
     }
 }
@@ -505,8 +498,7 @@ pub fn view_element_descriptor_prefix(
         if case_fields.is_none()
             && matches!(
                 segment,
-                DescriptorPathSegment::FixedIndex(_)
-                    | DescriptorPathSegment::RuntimeIndex { .. }
+                DescriptorPathSegment::FixedIndex(_) | DescriptorPathSegment::RuntimeIndex { .. }
             )
             && owner.shape.is_view_descriptor()
             && element.replace(position).is_some()
@@ -548,8 +540,7 @@ pub fn view_element_descriptor_prefix(
                 };
                 Some(referent)
             }
-            DescriptorPathSegment::FixedIndex(_)
-            | DescriptorPathSegment::RuntimeIndex { .. }
+            DescriptorPathSegment::FixedIndex(_) | DescriptorPathSegment::RuntimeIndex { .. }
                 if case_fields.is_none() =>
             {
                 match owner.shape {
@@ -643,8 +634,7 @@ fn resolved_path_with<'a, L: crate::StructuralDeclarations<'a>>(
         let declaration = types.unique(tip?)?;
         result.push(match segment {
             DescriptorPathSegment::Referent if case_fields.is_none() => {
-                let StructuralTypeShape::Reference { referent, .. } = declaration.shape
-                else {
+                let StructuralTypeShape::Reference { referent, .. } = declaration.shape else {
                     return None;
                 };
                 tip = Some(referent);
@@ -812,10 +802,7 @@ fn fields(
     }
 }
 
-fn fixed_element(
-    shape: &StructuralTypeShape,
-    index: u64,
-) -> Option<Option<StructuralTypeId>> {
+fn fixed_element(shape: &StructuralTypeShape, index: u64) -> Option<Option<StructuralTypeId>> {
     match shape {
         StructuralTypeShape::FixedArray {
             element,

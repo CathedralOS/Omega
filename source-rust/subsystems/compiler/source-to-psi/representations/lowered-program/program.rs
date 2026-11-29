@@ -217,6 +217,14 @@ pub struct DomainSource {
     pub label: String,
 }
 
+/// Source declaration and body that must justify a conservative witness call.
+#[derive(Debug, Clone)]
+pub struct RootWitnessCallee {
+    pub requirement: MachineId,
+    pub body: MachineId,
+    pub declaration: Option<terminal_psi::CheckedMachineDeclaration>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Elaboration {
     /// A proof-only conformance root for an installation-bound requirement.
@@ -265,6 +273,10 @@ pub struct Elaboration {
     /// encoded or run (generics.md: "Generic bodies use the abstract
     /// requirement envelope").
     pub requirements: Vec<MachineId>,
+    /// Witness requirement and concrete Product machine. A modular call may
+    /// forget the body's narrower write frame only when the same compilation
+    /// discharges that body under the same declared input contract.
+    pub root_witness_callees: Vec<RootWitnessCallee>,
     /// Authored ceilings of abstract interfaces; omission remains distinct
     /// from an explicit empty row. Concrete modules publish full envelopes.
     pub requirement_ceilings: IdTable<MachineId, crate::contracts::RequirementCeilings>,
@@ -438,7 +450,10 @@ impl Elaboration {
         use semantic_vocabulary::TargetMachineCallable;
         let module = &self.module;
         if !module.interfaces.callback_applications.is_empty()
-            || !module.interfaces.installed_interrupt_registrations.is_empty()
+            || !module
+                .interfaces
+                .installed_interrupt_registrations
+                .is_empty()
             || module.execution.dynamic_dispatch != Default::default()
             || !module.execution.task_activation_demands.is_empty()
         {

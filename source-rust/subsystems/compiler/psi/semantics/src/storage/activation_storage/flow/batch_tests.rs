@@ -4,9 +4,9 @@ use semantic_vocabulary::{
     StructuralTypeId, ValueId,
 };
 use terminal_psi::{
-    Block, Operation, OperationKind, OperationResult, StructuralAccess,
-    StructuralMultiplicity, StructuralParameterDeclaration, TerminalMachine,
-    TerminalMachineResult, TerminalModule, Terminator,
+    Block, Operation, OperationKind, OperationResult, StructuralAccess, StructuralMultiplicity,
+    StructuralParameterDeclaration, TerminalMachine, TerminalMachineResult, TerminalModule,
+    Terminator,
 };
 
 fn machine(id: u64) -> TerminalMachine {

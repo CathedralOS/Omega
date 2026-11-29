@@ -4,8 +4,7 @@ use semantic_vocabulary::{
     IntegerSign, IntegerType, ObligationId, OperationId, ScalarType, ValueId,
 };
 use terminal_psi::{
-    Operation, OperationKind, OperationResult, TrappingIntegerOperation as Trap,
-    ValueDeclaration,
+    Operation, OperationKind, OperationResult, TrappingIntegerOperation as Trap, ValueDeclaration,
 };
 
 #[test]

@@ -870,6 +870,14 @@ impl Program<'_> {
                 "record source application changed its declaration",
             ));
         }
+        // A previous read of this exact occurrence in the same lexical scope
+        // already checked its template, members, regions and substitutions.
+        if source.application.as_ref().is_some_and(|application| {
+            application.reference == reference
+                && std::sync::Arc::ptr_eq(&application.scope, &self.source_scope)
+        }) {
+            return Ok(());
+        }
         let application = self.source_record_application(data, reference, semantic, machine)?;
         if let Some(retained) = &source.application
             && !same_application(self.typed, retained, &application)

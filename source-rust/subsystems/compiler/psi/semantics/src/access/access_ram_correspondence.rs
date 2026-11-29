@@ -1,4 +1,3 @@
-
 use access_admission::validate_access_resources;
 use access_admission::validate_resource_profile;
 use access_vocabulary::AtomicCapability;
@@ -9,9 +8,7 @@ use access_vocabulary::ResourceProfile;
 use access_vocabulary::ResourceRegion;
 use access_vocabulary::StableCapability;
 use semantic_vocabulary::StructuralTypeId;
-use terminal_psi::{
-    StructuralAccess, StructuralPathSegment, StructuralTypeShape, TerminalModule,
-};
+use terminal_psi::{StructuralAccess, StructuralPathSegment, StructuralTypeShape, TerminalModule};
 
 pub fn access_reference_correspondence(
     module: &TerminalModule,
@@ -23,9 +20,7 @@ pub fn access_reference_correspondence(
         .structural_type(result_reference)
         .map(|row| &row.shape)
     else {
-        return Err(
-            "placed establishment requires an ordinary reference descriptor".to_owned(),
-        );
+        return Err("placed establishment requires an ordinary reference descriptor".to_owned());
     };
     if !matches!(
         source_access,
@@ -35,9 +30,7 @@ pub fn access_reference_correspondence(
         StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
     ) || !access.admits(source_access)
     {
-        return Err(
-            "placed establishment cannot acquire access from its result type".to_owned(),
-        );
+        return Err("placed establishment cannot acquire access from its result type".to_owned());
     }
     access_ram_correspondence(module, *referent, source_schema)
 }
@@ -53,7 +46,8 @@ pub(crate) fn access_ram_correspondence(
         format!("RAM interpretation has an invalid placement catalog: {reason:?}")
     })?;
     let mut plans = module
-        .access.access_view_plans
+        .access
+        .access_view_plans
         .iter()
         .filter(|plan| plan.carrier == carrier);
     let (Some(plan), None) = (plans.next(), plans.next()) else {
@@ -80,9 +74,8 @@ pub fn access_ram_plan_correspondence(
         return Err("RAM interpretation must retain its ordinary source schema".to_owned());
     }
     let (source_byte_length, _) =
-        crate::reference_storage_layout(declarations.iter(), source_schema).ok_or_else(
-            || "RAM source has no complete contiguous declared storage".to_owned(),
-        )?;
+        crate::reference_storage_layout(declarations.iter(), source_schema)
+            .ok_or_else(|| "RAM source has no complete contiguous declared storage".to_owned())?;
     let StructuralTypeShape::Record {
         fields: schema_fields,
         ..
@@ -117,9 +110,7 @@ pub fn access_ram_plan_correspondence(
         if let Some(region) = plan.placement.access().field_region(access.key()) {
             let source_region =
                 crate::reference_storage_region(declarations.iter(), source_schema, &path)
-                    .ok_or_else(|| {
-                        "RAM array source has no complete storage region".to_owned()
-                    })?;
+                    .ok_or_else(|| "RAM array source has no complete storage region".to_owned())?;
             if source_region.byte_offset != region.byte_offset()
                 || source_region.byte_length != region.byte_length()
             {
@@ -149,11 +140,10 @@ pub fn access_ram_plan_correspondence(
                 }
             }
         }
-        let source =
-            crate::reference_storage_projection(declarations.iter(), source_schema, &path)
-                .ok_or_else(|| {
-                    "RAM source field has no complete scalar storage projection".to_owned()
-                })?;
+        let source = crate::reference_storage_projection(declarations.iter(), source_schema, &path)
+            .ok_or_else(|| {
+                "RAM source field has no complete scalar storage projection".to_owned()
+            })?;
         let source_width = u16::from(
             crate::reference_storage_byte_width(source.stored_scalar)
                 .ok_or_else(|| "RAM source scalar has no fixed byte width".to_owned())?,

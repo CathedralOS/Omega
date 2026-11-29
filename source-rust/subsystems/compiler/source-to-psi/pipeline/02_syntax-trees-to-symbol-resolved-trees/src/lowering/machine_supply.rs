@@ -791,7 +791,11 @@ mod compiler_machine_tests {
     fn byte_observation_shape_does_not_replace_catalog_custody() {
         let edited = format!("{BYTE_OBSERVATION}\n// local edit\n");
         for (text, path, origin) in [
-            (BYTE_OBSERVATION, "byte_observation/byte_observation.omg", SourceOrigin::User),
+            (
+                BYTE_OBSERVATION,
+                "byte_observation/byte_observation.omg",
+                SourceOrigin::User,
+            ),
             (
                 BYTE_OBSERVATION,
                 "copied/byte_observation.omg",
@@ -819,7 +823,11 @@ mod compiler_machine_tests {
         let check = |text: &str| {
             // Directly exercise shape checking; these edited bytes receive
             // no catalog custody, as the separate source-origin test pins.
-            let (syntax, _) = parsed(text, "byte_observation/byte_observation.omg", SourceOrigin::Toolchain);
+            let (syntax, _) = parsed(
+                text,
+                "byte_observation/byte_observation.omg",
+                SourceOrigin::Toolchain,
+            );
             let machine = syntax
                 .root_items()
                 .find_map(|item| match item {
@@ -859,7 +867,11 @@ mod compiler_machine_tests {
         for (text, path, origin) in [
             (ATOMIC, "Atomic/atomic.omg", SourceOrigin::User),
             (ATOMIC, "other.omg", SourceOrigin::Toolchain),
-            (edited.as_str(), "Atomic/atomic.omg", SourceOrigin::Toolchain),
+            (
+                edited.as_str(),
+                "Atomic/atomic.omg",
+                SourceOrigin::Toolchain,
+            ),
         ] {
             let errors = resolved(text, path, origin)
                 .expect_err("source custody must not be inferred from the machine shape");

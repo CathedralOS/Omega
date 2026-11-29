@@ -273,6 +273,12 @@ pub(crate) fn evaluate_demanded_values_with_timings(
         demand.layout_scopes,
         &dependencies,
     )?;
+    let mut non_layout_holders = Vec::new();
+    for kind in [&plans as &dyn DemandedValues, &arguments, &initializers] {
+        for value in 0..kind.len() {
+            non_layout_holders.extend_from_slice(kind.holders(value));
+        }
+    }
     if let Some(start) = start {
         timings.add_completed(
             StageMeta::new(
@@ -283,11 +289,39 @@ pub(crate) fn evaluate_demanded_values_with_timings(
             start.elapsed().as_micros(),
         );
     }
+    let first_program = timings.record_result(
+        StageMeta::new(
+            "preparation / check layout policies",
+            "PolicyCalls",
+            "CheckedPolicies",
+        ),
+        || {
+            Ok::<_, Vec<Diagnostic>>(if layouts.len() == 0 {
+                None
+            } else {
+                let mut bootstrap = PreparedBuildMachineProgram::prepare_for(
+                    program,
+                    demand.authority.clone(),
+                    demand.compilation.purpose,
+                    demand.source_consent.clone(),
+                )?;
+                let precompiled = layouts.precompile_plans(
+                    program,
+                    &bootstrap,
+                    &non_layout_holders,
+                    &dependencies,
+                );
+                bootstrap.precompile_layout_policies(precompiled);
+                Some(bootstrap)
+            })
+        },
+    )?;
     settle_in_demand_order(
         program,
         demand,
         &mut [&mut layouts, &mut plans, &mut arguments, &mut initializers],
         dependencies,
+        first_program,
         accounting,
         timings,
     )?;
@@ -367,6 +401,7 @@ fn settle_in_demand_order(
     demand: &ValueDemand<'_>,
     kinds: &mut [&mut dyn DemandedValues],
     dependencies: ComputationDependencyRows,
+    mut first_program: Option<PreparedBuildMachineProgram>,
     accounting: &mut SourceCompletionAccounting,
     timings: &mut crate::CompileTimings,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -402,6 +437,9 @@ fn settle_in_demand_order(
     // Every round holds at least one value and settles each value it holds,
     // and a round with no value refuses the request. So the loop takes at
     // most `places.len()` rounds, and no value is evaluated twice.
+    let shared_layouts = first_program
+        .as_ref()
+        .and_then(PreparedBuildMachineProgram::shared_layouts);
     for number in 0.. {
         let round = match order.next_round() {
             Round::Finished => break,
@@ -410,12 +448,17 @@ fn settle_in_demand_order(
             }
             Round::Evaluate(round) => round,
         };
-        let calls = PreparedBuildMachineProgram::prepare_for(
-            program,
-            demand.authority.clone(),
-            demand.compilation.purpose,
-            demand.source_consent.clone(),
-        )?;
+        // The bootstrap and the first round read the same typed declarations.
+        let calls = match first_program.take() {
+            Some(calls) => calls,
+            None => PreparedBuildMachineProgram::prepare_for(
+                program,
+                demand.authority.clone(),
+                demand.compilation.purpose,
+                demand.source_consent.clone(),
+            )?
+            .with_shared_layouts(shared_layouts.clone()),
+        };
         let mut judged = RoundProgram::from_calls(calls, number);
         // Each kind names the calls its values in this round will make
         // before any of them is evaluated.
