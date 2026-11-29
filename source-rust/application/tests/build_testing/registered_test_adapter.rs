@@ -139,3 +139,122 @@ fn an_adapter_must_call_the_selected_test_on_each_normal_return() {
         );
     }
 }
+
+#[test]
+fn an_adapter_observes_returned_values_and_mutated_fields_across_both_engines() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let target = host.target_name();
+    let (binding, write_sig, write_call) = match host {
+        target::TargetProfile::WindowsX64 | target::TargetProfile::WindowsArm64 => (
+            format!(
+                r#"Build::bind_native::<|app|::Out::write>(builder, {target},
+        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::PeByName {{ library: "msvcrt.dll", export: "_write" }} }});"#
+            ),
+            "machine write(fd: i32, byte: @u8, count: u32) -> i32",
+            "let _: i32 = Out::write(1, @value, 1u32);",
+        ),
+        target::TargetProfile::LinuxX64 => (
+            format!(
+                r#"Build::bind_native::<|app|::Out::write>(builder, {target}, |native|::ForeignBinding::Syscall {{ number: 1 }});"#
+            ),
+            "machine write(fd: i32, byte: @u8, count: u64) -> i64",
+            "let _: i64 = Out::write(1, @value, 1u64);",
+        ),
+        target::TargetProfile::LinuxArm64 => (
+            format!(
+                r#"Build::bind_native::<|app|::Out::write>(builder, {target}, |native|::ForeignBinding::Syscall {{ number: 64 }});"#
+            ),
+            "machine write(fd: i32, byte: @u8, count: u64) -> i64",
+            "let _: i64 = Out::write(1, @value, 1u64);",
+        ),
+        _ => return,
+    };
+    let build = format!(
+        r#"use main.omg as app;
+use {{omega}}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "observed_value_and_field" }};
+    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+    {binding}
+    let group: TestGroup = builder.tests.group::<|app|::Checks::compute, observe_value_and_field>();
+    TestGroup::expect(group, TestOutput::Stdout, "AB");
+}}"#
+    );
+    let product = format!(
+        r#"use {{omega}}/language/core/process_authority.omg;
+
+boundary trait Out {{
+    {write_sig} reaches |process_authority|::StandardOutput crashes none;
+}}
+
+data Registers {{ status: u32; transmit: u8; }}
+
+trait Checks {{
+    machine compute(view: @mutable Registers) -> u8 reaches none crashes Trap;
+}}
+
+machine first_check(view: @mutable Registers) -> u8 satisfies Checks::compute reaches none {{
+    view.transmit = 66u8;
+    65u8
+}}
+
+machine second_check(view: @mutable Registers) -> u8 satisfies Checks::compute reaches none {{
+    view.transmit = 66u8;
+    65u8
+}}
+
+machine emit(value: u8) reaches |process_authority|::StandardOutput {{
+    {write_call}
+}}
+
+machine observe_value_and_field<machine Test>()
+requires machine Test(view: @mutable Registers) -> u8 reaches none crashes Trap;
+reaches |process_authority|::StandardOutput
+crashes Trap
+{{
+    let mutable fixture: Registers = Registers {{ status: 41u32, transmit: 3u8 }};
+    let returned: u8 = Test(@mutable fixture);
+    emit(returned);
+    emit(fixture.transmit);
+}}
+
+machine main() {{}}"#
+    );
+
+    let (passed, output) = compare(&build, &product, target);
+    assert!(passed, "{output}");
+    for name in ["first_check", "second_check"] {
+        let label = format!("test `{name}` in group `Checks::compute`");
+        let row = output
+            .lines()
+            .find(|line| line.contains(&label))
+            .unwrap_or_else(|| panic!("missing result for {name}\n{output}"));
+        assert!(
+            row.contains("passed on Psi interpreter, native")
+                && row.contains("native/Psi comparison agrees"),
+            "{row}"
+        );
+    }
+
+    let wrong_expected = build.replace(r#""AB""#, r#""AC""#);
+    let (passed, output) = compare(&wrong_expected, &product, target);
+    assert!(!passed, "{output}");
+    for name in ["first_check", "second_check"] {
+        let label = format!("test `{name}` in group `Checks::compute`");
+        let row = output
+            .lines()
+            .find(|line| line.contains(&label))
+            .unwrap_or_else(|| panic!("missing result for {name}\n{output}"));
+        assert!(
+            row.contains(
+                "failed on the Psi interpreter engine: stdout byte 1: expected 0x43, observed 0x42"
+            ) && row.contains(
+                "failed on the native engine: stdout byte 1: expected 0x43, observed 0x42"
+            ) && row.contains("native/Psi comparison agrees"),
+            "{row}"
+        );
+    }
+}

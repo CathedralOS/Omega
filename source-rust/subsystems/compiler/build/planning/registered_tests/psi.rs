@@ -1,0 +1,351 @@
+//! Execute a registered test product in the Psi interpreter.
+use super::observation::{
+    EngineError, EngineRun, FileObservation, PsiTermination, TestObservation, TestTermination,
+};
+use super::{TEST_FILE_CAPTURE_BYTES, TEST_PSI_WORK_ALLOWANCE, standard_input};
+use product_publication::CompletedProduct;
+use source_compiler::registered_tests::{TestExpectations, TestInvocationInputs};
+use std::collections::BTreeMap;
+use target::TargetProfile;
+use terminal_runtime::{
+    TerminalDomainExitDelegation, TerminalExecutionResult, TerminalExecutionStatus,
+    TerminalFilesystemDelegation, TerminalRuntimeRequest,
+};
+
+pub(super) fn execute(
+    report: &CompletedProduct,
+    profile: TargetProfile,
+    inputs: &TestInvocationInputs,
+    expected: &TestExpectations,
+) -> EngineRun {
+    let Some(artifact) = report
+        .retained_native_program()
+        .map(|program| program.psi_artifact())
+        .or_else(|| report.artifact())
+    else {
+        return Err(EngineError::Failed(
+            "the test report lost its Psi artifact".to_owned(),
+        ));
+    };
+    let limits = crate::NativeEntryLimits::INSTALLED;
+    let target = profile.target_name();
+    let x86_flags = match terminal_runtime::capture_host_x86_flags(target) {
+        Ok(flags) => flags,
+        Err(error) => return Err(EngineError::Unavailable(error.to_string())),
+    };
+    let (filesystem, windows_private_root) = prepare_filesystem(profile, inputs, expected)?;
+    let observation = retained_image_runtime::execute(
+        TerminalRuntimeRequest {
+            entry: None,
+            native_provider: None,
+            native_services: terminal_runtime::TerminalNativeServiceDelegation::Unprovided,
+            filesystem,
+            x86_flags,
+            memory_ordering:
+                terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(target),
+            artifact,
+            target: Some(target),
+            provisions: report
+                .runtime_provisions()
+                .map(|runtime| runtime.execution()),
+            provider_proposal: None,
+            work_budget: TEST_PSI_WORK_ALLOWANCE,
+            domain_exit: TerminalDomainExitDelegation::IsolatedContainingDomain,
+            output_limits: Some(terminal_runtime::TerminalOutputLimits {
+                stdout_bytes: limits.capture.stdout_bytes,
+                stderr_bytes: limits.capture.stderr_bytes,
+                combined_bytes: usize::try_from(limits.combined_output_bytes).unwrap_or(usize::MAX),
+            }),
+            standard_input: standard_input(inputs, profile).map(|bytes| {
+                Box::new(std::io::Cursor::new(bytes)) as Box<dyn std::io::Read + Send>
+            }),
+            clock: None,
+            containment: None,
+        },
+        report.retained_native_artifact(),
+    );
+    let observation = observation.map_err(|error| {
+        if let Some(reason) = error.sponsor_exhaustion() {
+            EngineError::Incomplete(reason.to_owned())
+        } else if matches!(
+            error,
+            terminal_runtime::TerminalRuntimeError::FileObservation(_)
+        ) {
+            EngineError::Incomplete(error.to_string())
+        } else if error.unavailable_before_guest_effects() {
+            EngineError::Unavailable(error.to_string())
+        } else {
+            EngineError::Failed(error.to_string())
+        }
+    })?;
+    let termination = match observation.status {
+        TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit) => {
+            PsiTermination::Returned
+        }
+        TerminalExecutionStatus::Crashed(crash) => PsiTermination::Crashed(crash.cause),
+        TerminalExecutionStatus::ExternalCompletion(completion) => {
+            PsiTermination::Exited(completion.return_code)
+        }
+        TerminalExecutionStatus::SponsorExhausted(exhaustion) => {
+            return Err(EngineError::Incomplete(exhaustion.to_string()));
+        }
+        status => {
+            return Err(EngineError::Failed(format!(
+                "did not return normally: {status:?}"
+            )));
+        }
+    };
+    let files = match windows_private_root {
+        Some(private_root) => collect_windows_private_files(private_root, expected)?,
+        None => observation
+            .files
+            .into_iter()
+            .map(|(path, bytes)| (path, FileObservation::from_option(bytes)))
+            .collect(),
+    };
+    Ok(TestObservation {
+        termination: TestTermination::Psi(termination),
+        stdout: observation.stdout,
+        stderr: observation.stderr,
+        files,
+    })
+}
+
+fn prepare_filesystem(
+    profile: TargetProfile,
+    inputs: &TestInvocationInputs,
+    expected: &TestExpectations,
+) -> Result<
+    (
+        TerminalFilesystemDelegation,
+        Option<platform_custody::temporary_directory::TemporaryDirectory>,
+    ),
+    EngineError,
+> {
+    if !inputs.private_filesystem {
+        return Ok((TerminalFilesystemDelegation::StandardStreamsOnly, None));
+    }
+    if matches!(profile, TargetProfile::LinuxX64 | TargetProfile::LinuxArm64) {
+        return Ok((
+            TerminalFilesystemDelegation::Private {
+                initial_files: inputs.files.clone(),
+                output_paths: expected.files.keys().cloned().collect(),
+                capture_bytes: TEST_FILE_CAPTURE_BYTES,
+            },
+            None,
+        ));
+    }
+    #[cfg(windows)]
+    if matches!(
+        profile,
+        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
+    ) && TargetProfile::host_if_supported() == Some(profile)
+    {
+        return prepare_windows_private_filesystem(inputs);
+    }
+    Err(EngineError::Unavailable(
+        "the target has no private filesystem adapter".into(),
+    ))
+}
+
+#[cfg(windows)]
+fn prepare_windows_private_filesystem(
+    inputs: &TestInvocationInputs,
+) -> Result<
+    (
+        TerminalFilesystemDelegation,
+        Option<platform_custody::temporary_directory::TemporaryDirectory>,
+    ),
+    EngineError,
+> {
+    use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMappings};
+    use std::io::Write;
+
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "test-psi-private",
+        false,
+    )
+    .map_err(|error| {
+        EngineError::Unavailable(format!("cannot create a private test directory: {error}"))
+    })?;
+    let mut total = 0usize;
+    for (path, bytes) in &inputs.files {
+        let relative = validate_windows_private_path(path)?;
+        total = total.checked_add(bytes.len()).ok_or_else(|| {
+            EngineError::Failed("initial files exceed the private filesystem's capacity".into())
+        })?;
+        if total > TEST_FILE_CAPTURE_BYTES {
+            return Err(EngineError::Failed(
+                "initial files exceed the private filesystem's capacity".into(),
+            ));
+        }
+        for (index, &byte) in path.iter().enumerate() {
+            if byte == b'/' && inputs.files.contains_key(&path[..index]) {
+                return Err(EngineError::Failed(
+                    "an initial file is also a parent directory".into(),
+                ));
+            }
+        }
+        let target_path = directory.path().join(&relative);
+        if let Some(parent) = target_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                EngineError::Failed(format!("cannot create seeded parent directory: {error}"))
+            })?;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target_path)
+            .map_err(|error| EngineError::Failed(format!("cannot seed private file: {error}")))?;
+        file.write_all(bytes)
+            .map_err(|error| EngineError::Failed(format!("cannot write seeded file: {error}")))?;
+    }
+    let mut mappings = DirectoryMappings::default();
+    mappings
+        .grant(directory.path(), "/", DirectoryAccess::ReadWrite)
+        .map_err(|error| {
+            EngineError::Unavailable(format!("cannot bind private test directory: {error}"))
+        })?;
+    Ok((
+        TerminalFilesystemDelegation::Mapped(mappings),
+        Some(directory),
+    ))
+}
+
+#[cfg(windows)]
+fn validate_windows_private_path(path: &[u8]) -> Result<std::path::PathBuf, EngineError> {
+    if path.len() >= 4096
+        || path.contains(&0)
+        || !path
+            .split(|&byte| byte == b'/')
+            .all(|part| !part.is_empty() && part.len() <= 255 && part != b"." && part != b"..")
+    {
+        return Err(EngineError::Failed(
+            "private file needs a canonical relative byte path".into(),
+        ));
+    }
+    let text = std::str::from_utf8(path)
+        .map_err(|_| EngineError::Failed("Windows private file path must be valid UTF-8".into()))?;
+    if text.contains('\\') || text.contains(':') {
+        return Err(EngineError::Failed(
+            "Windows private file path cannot contain separators or drive qualifiers".into(),
+        ));
+    }
+    let mut relative = std::path::PathBuf::new();
+    for segment in text.split('/') {
+        relative.push(segment);
+    }
+    Ok(relative)
+}
+
+#[cfg(windows)]
+fn collect_windows_private_files(
+    directory: platform_custody::temporary_directory::TemporaryDirectory,
+    expected: &TestExpectations,
+) -> Result<BTreeMap<Vec<u8>, FileObservation>, EngineError> {
+    use std::io::Read;
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    let mut remaining = TEST_FILE_CAPTURE_BYTES;
+    let mut observed = BTreeMap::new();
+    for path in expected.files.keys() {
+        let relative = validate_windows_private_path(path).map_err(|err| match err {
+            EngineError::Failed(reason)
+            | EngineError::Incomplete(reason)
+            | EngineError::Unavailable(reason) => {
+                EngineError::Incomplete(format!("cannot observe declared files: {reason}"))
+            }
+        })?;
+        // Walk each component under the private root so a guest-created reparse
+        // point or non-directory ancestor cannot redirect observation outside it.
+        let mut current = directory.path().to_path_buf();
+        let components: Vec<_> = relative.components().collect();
+        let mut absent = false;
+        for (index, component) in components.iter().enumerate() {
+            current.push(component);
+            let is_last = index + 1 == components.len();
+            let metadata = match std::fs::symlink_metadata(&current) {
+                Ok(metadata) => metadata,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    absent = true;
+                    break;
+                }
+                Err(error) => {
+                    return Err(EngineError::Incomplete(format!(
+                        "cannot observe declared files: {error}"
+                    )));
+                }
+            };
+            if metadata.file_type().is_symlink()
+                || (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+            {
+                return Err(EngineError::Incomplete(
+                    "cannot observe declared files: declared output is not a regular file".into(),
+                ));
+            }
+            if !is_last && !metadata.is_dir() {
+                absent = true;
+                break;
+            }
+            if is_last && !metadata.is_file() {
+                return Err(EngineError::Incomplete(
+                    "cannot observe declared files: declared output is not a regular file".into(),
+                ));
+            }
+        }
+        if absent {
+            observed.insert(path.clone(), FileObservation::Absent);
+            continue;
+        }
+        let file = std::fs::File::open(&current).map_err(|error| {
+            EngineError::Incomplete(format!("cannot observe declared files: {error}"))
+        })?;
+        let metadata = file.metadata().map_err(|error| {
+            EngineError::Incomplete(format!("cannot observe declared files: {error}"))
+        })?;
+        if !metadata.is_file() {
+            return Err(EngineError::Incomplete(
+                "cannot observe declared files: declared output is not a regular file".into(),
+            ));
+        }
+        if metadata.len() > remaining as u64 {
+            return Err(EngineError::Incomplete(
+                "cannot observe declared files: declared files exceed their capture allowance"
+                    .into(),
+            ));
+        }
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(metadata.len() as usize)
+            .map_err(|error| {
+                EngineError::Incomplete(format!("cannot observe declared files: {error}"))
+            })?;
+        file.take((remaining as u64).saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|error| {
+                EngineError::Incomplete(format!("cannot observe declared files: {error}"))
+            })?;
+        remaining = remaining.checked_sub(bytes.len()).ok_or_else(|| {
+            EngineError::Incomplete(
+                "cannot observe declared files: declared files exceed their capture allowance"
+                    .into(),
+            )
+        })?;
+        observed.insert(path.clone(), FileObservation::Present(bytes));
+    }
+    Ok(observed)
+}
+
+#[cfg(not(windows))]
+fn collect_windows_private_files(
+    _directory: platform_custody::temporary_directory::TemporaryDirectory,
+    _expected: &TestExpectations,
+) -> Result<BTreeMap<Vec<u8>, FileObservation>, EngineError> {
+    unreachable!("Windows private test directory is only created on Windows hosts")
+}
