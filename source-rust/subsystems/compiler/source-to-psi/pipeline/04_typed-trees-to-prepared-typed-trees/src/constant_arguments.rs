@@ -8,7 +8,6 @@ use crate::source_state::types::{
     DomainConstraintSubject, FixedArrayLength, TypeConstraintNode, TypeReferenceHandle,
     TypeReferenceNode,
 };
-use typed_trees::data_applications::prepare;
 
 /// At preparation, an evaluated width names the same builtin carrier as its
 /// literal spelling. Replace the family at its existing occurrence so fields,
@@ -125,15 +124,7 @@ pub fn settle_const_argument(
                 .set_fixed_array_length(reference, length);
         }
     }
-    // Forget every stale view before forming any: a view formed while a
-    // nested one is still stale would read that one's old verdict.
-    for reference in &applications {
-        program.discard_open_data_application(*reference);
-    }
-    for reference in applications {
-        prepare(program, reference)?;
-    }
-    Ok(())
+    typed_trees::data_applications::settle_views(program, &applications)
 }
 
 /// Complete any `CheckedOperator` selections inside a const expression whose

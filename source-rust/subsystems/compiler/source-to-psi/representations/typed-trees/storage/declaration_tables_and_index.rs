@@ -2604,6 +2604,18 @@ pub(crate) mod declaration_tables {
                 .then(|| self.tables.data_definitions.get(definition))
         }
 
+        pub(crate) fn set_data_application_closed(
+            &mut self,
+            application: TypeReferenceHandle,
+            closed: bool,
+        ) {
+            let row = Handle::from_parts(application.arena_index(), application.generation());
+            self.tables
+                .data_application_definitions
+                .get_mut(row)
+                .is_closed = closed;
+        }
+
         pub fn data_application_is_closed(&self, application: TypeReferenceHandle) -> bool {
             let row = Handle::from_parts(application.arena_index(), application.generation());
             self.tables
