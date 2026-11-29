@@ -4,6 +4,7 @@
 //! every partial computation uses the ordinary scalar goal and proof kernel.
 
 use terminal_semantics::content_transformations::declarations as content_guarantees;
+mod clause_applications;
 mod content_projections;
 
 use std::borrow::Cow;
@@ -191,6 +192,11 @@ pub fn prepare_replay<'source>(
     module(
         &elaboration.module,
         &elaboration.predicate_sources,
+        activity,
+    )?;
+    clause_applications::check(
+        &elaboration.module,
+        &elaboration.clause_applications,
         activity,
     )?;
     // A caller may retain old contents only outside the callee's actual
@@ -689,6 +695,37 @@ struct Scope<'a, 'activity> {
 }
 
 impl<'a, 'activity> Scope<'a, 'activity> {
+    fn for_signature(
+        module: &'a TerminalModule,
+        diagnostic: MachineId,
+        inputs: Vec<ValueDeclaration>,
+        structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
+        result: &terminal_psi::TerminalMachineResult,
+        activity: &'activity mut crate::ProofSearchActivity,
+    ) -> Self {
+        let mut roots = roots(structural_parameters);
+        if let Some(result) = result.structural() {
+            roots.push(Root {
+                place: result.place,
+                ty: result.structural_type,
+                access: StructuralAccess::Owned,
+                result: true,
+                has_entry: false,
+            });
+        }
+        Self {
+            module,
+            diagnostic,
+            inputs,
+            result: result.scalar(),
+            roots,
+            subject_prefix: Vec::new(),
+            completion: false,
+            facts: Facts::default(),
+            activity,
+        }
+    }
+
     fn data_subject(
         module: &'a TerminalModule,
         diagnostic: MachineId,
@@ -1318,31 +1355,19 @@ pub(crate) fn contract(
     ) {
         return Ok(());
     }
-    let mut scope = Scope {
+    let mut scope = Scope::for_signature(
         module,
         diagnostic,
-        inputs: contract
+        contract
             .parameters
             .iter()
             .chain(&contract.erased_scalar_formals)
             .copied()
             .collect(),
-        result: contract.result.scalar(),
-        roots: roots(&contract.structural_parameters),
-        subject_prefix: Vec::new(),
-        completion: false,
-        facts: Facts::default(),
-        activity: &mut *activity,
-    };
-    if let Some(result) = contract.result.structural() {
-        scope.roots.push(Root {
-            place: result.place,
-            ty: result.structural_type,
-            access: StructuralAccess::Owned,
-            result: true,
-            has_entry: false,
-        });
-    }
+        &contract.structural_parameters,
+        &contract.result,
+        activity,
+    );
     scope.clauses(&contract.requires, "callable requires")?;
     // Source-checked contracts are independently retained interfaces, not an
     // additional premise that can establish the executable input contract.

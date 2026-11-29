@@ -97,7 +97,9 @@ impl Program<'_> {
         body: impl FnOnce(&mut Self) -> Checked<T>,
     ) -> Checked<(T, Vec<bool>)> {
         self.unfolding_calls.push(frame);
+        let outer_premises = self.enclosing_requires.len();
         let read = body(self);
+        self.enclosing_requires.truncate(outer_premises);
         let unfolding = self.unfolding_calls.pop().ok_or_else(|| {
             refuse_at(
                 id,

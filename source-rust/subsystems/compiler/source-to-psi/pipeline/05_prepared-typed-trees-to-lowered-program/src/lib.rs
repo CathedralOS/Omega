@@ -2174,6 +2174,22 @@ fn lower_program_with_parallel<'source>(
         records: source_records,
         ..SourceFormCorrespondence::default()
     };
+    let mut clause_applications = Vec::new();
+    if let Some(program) = declarations {
+        for (id, signature, calls) in &program.clause_applications {
+            clause_applications.push(lower::clause_applications(
+                *id,
+                signature,
+                calls,
+                signatures,
+                &outcomes,
+                &declared.records,
+                callables,
+                boundaries,
+                &qualifications,
+            )?);
+        }
+    }
     let loop_rows = std::sync::Mutex::new(terminal_check_tables::LoopCheckingRows::default());
     let mut static_reach_applications = Vec::new();
     let decl_contracts_len = module.execution.declaration_contracts.len();
@@ -2565,6 +2581,7 @@ fn lower_program_with_parallel<'source>(
             static_schemas,
             static_conformances,
             predicate_sources: Vec::new(),
+            clause_applications,
         },
     };
     if declarations.is_none() {

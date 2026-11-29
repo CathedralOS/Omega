@@ -360,6 +360,29 @@ pub struct Elaboration {
     /// Diagnostic custody only. The module owns predicate bodies and formals;
     /// these rows cannot add a definition or affect its arithmetic judgment.
     pub predicate_sources: Vec<PredicateSource>,
+    /// Source applications that unfold while reading a declaration. Their
+    /// preconditions are formation questions even when the value is discarded.
+    pub clause_applications: Vec<ClauseApplications>,
+}
+
+/// The formal observations shared by the applications in one authored signature.
+#[derive(Debug, Clone)]
+pub struct ClauseApplications {
+    pub diagnostic: MachineId,
+    pub inputs: Vec<terminal_psi::ValueDeclaration>,
+    pub places: Vec<terminal_psi::StructuralParameterDeclaration>,
+    pub result: terminal_psi::TerminalMachineResult,
+    pub calls: Vec<ClauseCall>,
+}
+
+/// One selected call's substituted requirement, with only the conditions
+/// available at that expression before the call forms its result.
+#[derive(Debug, Clone)]
+pub struct ClauseCall {
+    pub premises: Vec<semantic_vocabulary::Proposition>,
+    pub requirement: semantic_vocabulary::Proposition,
+    pub at_completion: bool,
+    pub source: Option<source_text::SourceSpan>,
 }
 
 /// The complete declared identity of the source implementation operand and

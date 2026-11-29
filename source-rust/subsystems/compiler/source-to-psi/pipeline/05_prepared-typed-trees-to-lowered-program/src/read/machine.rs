@@ -4037,7 +4037,10 @@ impl<'t> Program<'t> {
             id,
             "contract span",
         )?;
-        self.contract_parts(
+        let outer_calls = self.reading_clause_calls.replace(Vec::new());
+        let outer_phase = std::mem::replace(&mut self.clause_at_completion, false);
+        let outer_premises = std::mem::take(&mut self.enclosing_requires);
+        let read = self.contract_parts(
             id,
             owner,
             formals,
@@ -4046,7 +4049,17 @@ impl<'t> Program<'t> {
             declared,
             binders,
             bound,
-        )
+        );
+        self.enclosing_requires = outer_premises;
+        self.clause_at_completion = outer_phase;
+        let calls = std::mem::replace(&mut self.reading_clause_calls, outer_calls)
+            .expect("reading a signature opened a clause scope");
+        let (signature, names) = read?;
+        if !calls.is_empty() {
+            self.clause_applications
+                .push((id, signature.clone(), calls));
+        }
+        Ok((signature, names))
     }
 
     pub(super) fn contract_parts(
@@ -4241,6 +4254,7 @@ impl<'t> Program<'t> {
                 SignatureContractKind::Ensures => {
                     let saved_requires =
                         std::mem::replace(&mut self.enclosing_requires, requires.clone());
+                    let outer_phase = std::mem::replace(&mut self.clause_at_completion, true);
                     let read_ensures = (|| -> Checked<()> {
                         for fact in facts {
                             if let Some(equation) = self.content_equation(id, &exit, fact)? {
@@ -4271,6 +4285,7 @@ impl<'t> Program<'t> {
                         Ok(())
                     })();
                     self.enclosing_requires = saved_requires;
+                    self.clause_at_completion = outer_phase;
                     read_ensures?;
                 }
                 SignatureContractKind::EnsuresForResultCase { .. } => {
