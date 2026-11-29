@@ -38,6 +38,7 @@ pub(in crate::encoding::recovery) fn expression(
                 operator: super::tag!(reader => {
                     0 => PackageReviewContractUnaryOperator::BitwiseNot,
                     1 => PackageReviewContractUnaryOperator::LogicalNot,
+                    2 => PackageReviewContractUnaryOperator::Dereference,
                 }),
                 operand: reader.boxed(expression)?,
             },
