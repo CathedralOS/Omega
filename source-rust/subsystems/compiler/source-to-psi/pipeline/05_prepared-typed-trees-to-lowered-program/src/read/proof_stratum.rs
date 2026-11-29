@@ -418,7 +418,7 @@ impl Program<'_> {
         })
     }
 
-    /// A proposition that quantifies over functions or equates inductive values
+    /// A proposition that quantifies over functions or equates inductive values or their fields
     /// uses the same kernel terms for its definition and its erased theorem.
     pub(crate) fn kernel_term_proposition(
         &self,
@@ -452,11 +452,39 @@ impl Program<'_> {
                     else {
                         return false;
                     };
-                    self.typed
+                    let [carrier] = call.machine_arguments.as_ref() else {
+                        return false;
+                    };
+                    if self
+                        .typed
                         .symbols
                         .fixed_core_declaration_for_symbol(call.target_symbol)
-                        == Some(symbols::FixedCoreDeclaration::Identity)
-                        && matches!(call.machine_arguments.as_ref(), [carrier] if self.names_data(carrier.type_reference).is_some())
+                        != Some(symbols::FixedCoreDeclaration::Identity)
+                    {
+                        return false;
+                    }
+                    if self.names_data(carrier.type_reference).is_some() {
+                        return true;
+                    }
+                    // A projected field may have the type of a binder even when the
+                    // argument it came from is an inductive value.
+                    self.typed
+                        .data_type_parameters
+                        .span_or_empty(definition.binders)
+                        .iter()
+                        .any(|binder| binder.symbol == carrier.symbol)
+                        && self
+                            .typed
+                            .mathematical_parameters(definition.parameters)
+                            .iter()
+                            .any(|input| {
+                                let MathematicalType::Ordinary(reference) =
+                                    self.typed.mathematical_type(input.ty)
+                                else {
+                                    return false;
+                                };
+                                self.names_data(*reference).is_some()
+                            })
                 }
                 MathematicalBody::Assumption => false,
             }

@@ -2879,6 +2879,29 @@ pub(crate) mod direct {
         lower_operand_with_context(source_trees, typed_trees, type_reference, exposure, None)
     }
 
+    pub(super) fn lower_application_arguments(
+        source: &SymbolResolvedTrees,
+        target: &mut typed::TypedTrees,
+        declaration: symbols::SymbolHandle,
+        arguments: &[resolved::types::TypeReference],
+        exposure: Option<AuthoredDeclarationSelectionExposure>,
+    ) -> Result<Vec<typed::types::TypeReferenceHandle>, Diagnostic> {
+        let parameters = super::trait_parameters(source, declaration);
+        arguments
+            .iter()
+            .enumerate()
+            .map(|(position, argument)| {
+                lower_operand_with_context(
+                    source,
+                    target,
+                    argument,
+                    exposure,
+                    parameters.get(position),
+                )
+            })
+            .collect()
+    }
+
     pub(crate) fn lower_operand_with_context(
         source_trees: &SymbolResolvedTrees,
         typed_trees: &mut typed::TypedTrees,
@@ -2973,11 +2996,13 @@ pub(crate) mod direct {
                 } else {
                     let source_arguments = source_trees.child_type_references(generic.arguments);
                     integer_family_width(source_trees, generic, source_arguments)?;
-                    let mut lowered_arguments = Vec::with_capacity(source_arguments.len());
-                    for argument in source_arguments {
-                        let argument = lower!(argument)?;
-                        lowered_arguments.push(argument);
-                    }
+                    let lowered_arguments = lower_application_arguments(
+                        source_trees,
+                        typed_trees,
+                        generic.base_symbol,
+                        source_arguments,
+                        exposure,
+                    )?;
                     let arguments = typed_trees
                         .type_reference_table
                         .insert_type_reference_handles(lowered_arguments);
@@ -3996,16 +4021,23 @@ pub(crate) mod table {
     fn lower_type_argument_handles(
         source_trees: &SymbolResolvedTrees,
         typed_trees: &mut typed::TypedTrees,
+        declaration: symbols::SymbolHandle,
         arguments: HandleSpan<resolved::types::TypeReferenceHandle>,
         exposure: Option<AuthoredDeclarationSelectionExposure>,
     ) -> Result<HandleSpan<typed::types::TypeReferenceHandle>, Diagnostic> {
         let mut lowered_arguments = HandleSpan::empty();
-        for argument in type_references(source_trees).type_reference_handles(arguments) {
-            let argument = lower_type_reference_handle_from_table_with_context(
+        let parameters = super::trait_parameters(source_trees, declaration);
+        for (position, argument) in type_references(source_trees)
+            .type_reference_handles(arguments)
+            .iter()
+            .enumerate()
+        {
+            let argument = lower_operand_from_table(
                 source_trees,
                 typed_trees,
                 *argument,
                 exposure,
+                parameters.get(position),
             )?;
             typed_trees
                 .type_reference_table
@@ -4019,6 +4051,16 @@ pub(crate) mod table {
         typed_trees: &mut typed::TypedTrees,
         type_reference: resolved::types::TypeReferenceHandle,
         exposure: Option<AuthoredDeclarationSelectionExposure>,
+    ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
+        lower_operand_from_table(source_trees, typed_trees, type_reference, exposure, None)
+    }
+
+    fn lower_operand_from_table(
+        source_trees: &SymbolResolvedTrees,
+        typed_trees: &mut typed::TypedTrees,
+        type_reference: resolved::types::TypeReferenceHandle,
+        exposure: Option<AuthoredDeclarationSelectionExposure>,
+        parameter: Option<&resolved::data::TypeParameter>,
     ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
         let result: Result<_, Diagnostic> = match type_references(source_trees)
             .type_reference(type_reference)
@@ -4112,6 +4154,7 @@ pub(crate) mod table {
                     let lowered_arguments = lower_type_argument_handles(
                         source_trees,
                         typed_trees,
+                        *base_symbol,
                         *arguments,
                         exposure,
                     )?;
@@ -4157,7 +4200,7 @@ pub(crate) mod table {
                     *symbol,
                     name,
                     exposure,
-                    None,
+                    parameter,
                 )
             }
             resolved::types::TypeReferenceNode::AliasUse {
@@ -4271,6 +4314,38 @@ pub(crate) fn lower_type_reference_into_table(
         type_reference,
         None,
     )
+}
+
+fn trait_parameters(
+    source: &resolved::SymbolResolvedTrees,
+    declaration: SymbolHandle,
+) -> &[resolved::data::TypeParameter] {
+    source
+        .trait_definition(declaration)
+        .map(|definition| source.trait_type_parameters(definition))
+        .unwrap_or_default()
+}
+
+/// Lower each written operand in the role its receiving trait declares.
+/// The surrounding declaration owns every type created for its application.
+pub(crate) fn lower_trait_arguments(
+    lowerer: &mut Lowerer,
+    declaration: SymbolHandle,
+    arguments: arena::HandleSpan<resolved::types::TypeReference>,
+) -> Result<Vec<typed::types::TypeReferenceHandle>, Diagnostic> {
+    let first = lowerer
+        .typed_trees
+        .type_reference_table
+        .type_reference_count();
+    let lowered = direct::lower_application_arguments(
+        lowerer.source_trees,
+        &mut lowerer.typed_trees,
+        declaration,
+        lowerer.source_trees.child_type_references(arguments),
+        lowerer.type_reference_exposure,
+    )?;
+    retain_new_type_owners(&mut lowerer.typed_trees, lowerer.source_owner, first)?;
+    Ok(lowered)
 }
 
 pub(crate) fn lower_declared_operand(

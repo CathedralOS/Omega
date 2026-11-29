@@ -97,8 +97,26 @@ pub(crate) fn infer(
         return Ok(());
     }
     let mut machines = callees_first(elaboration)?;
-    // A private result summary can flow only through a direct call.
-    machines.retain(|&machine| !scope.callers_of(machine).is_empty());
+    // A private result summary can flow only through a direct call, and only
+    // machines returning a non-callable scalar with a normal return can publish
+    // a summary.
+    machines.retain(|&machine| {
+        !scope.callers_of(machine).is_empty()
+            && scope
+                .source()
+                .module
+                .machine(machine)
+                .is_some_and(|lowered| {
+                    matches!(
+                        &lowered.result,
+                        TerminalMachineResult::Scalar(declared)
+                            if !matches!(declared.scalar_type, ScalarType::Callable(_))
+                    ) && lowered
+                        .blocks
+                        .iter()
+                        .any(|block| matches!(block.terminator, Terminator::Return { .. }))
+                })
+    });
     if only_changed {
         let affected = affected_callers(scope, unreached);
         machines.retain(|&machine| affected.contains(machine));
@@ -116,49 +134,145 @@ pub(crate) fn infer(
     }
     let mut visited = arena::IdSet::new();
     let mut stale_callers = arena::IdSet::new();
-    let mut remaining = machines.into_iter().peekable();
-    while remaining.peek().is_some() {
-        // A descriptor row includes the scalar postconditions of its callees.
-        // One immutable revision serves the whole wave, until the next machine
-        // can observe a proposed contract via a direct or indirect call.
-        let analyses = terminal_semantics::ModuleAnalyses::new(&scope.source().module);
-        let mut dependent = arena::IdSet::new();
-        let mut publications = Vec::new();
-        while let Some(&id) = remaining.peek() {
-            if !publications.is_empty() && (dependent.contains(id) || indirect.contains(id)) {
-                break;
+    let parallel = worker_budget::current_workers() > 1 && activity.has_full_search_allowance();
+    if parallel {
+        use rayon::prelude::*;
+        let mut pending = machines;
+        while !pending.is_empty() {
+            // Collect a maximal independent wave: no machine in `wave` has a
+            // callee in `wave` or an earlier unscheduled callee in `next`.
+            let mut wave = Vec::new();
+            let mut next = Vec::new();
+            let mut blocked = arena::IdSet::new();
+            let mut stop_wave = false;
+            for id in pending {
+                if !stop_wave
+                    && !blocked.contains(id)
+                    && (!indirect.contains(id) || wave.is_empty())
+                {
+                    wave.push(id);
+                    mark_callers(scope, id, &mut blocked);
+                    if indirect.contains(id) {
+                        stop_wave = true;
+                    }
+                } else {
+                    next.push(id);
+                    mark_callers(scope, id, &mut blocked);
+                }
             }
-            remaining.next();
-            visited.insert(id);
-            let mut beyond = false;
-            // Proof searches share an exhaustion allowance. Advance it in the
-            // original postorder, including formation, before the next search.
-            let proposal = summarize(
-                scope,
-                &analyses,
-                id,
-                unreached,
-                inhabitation,
-                &mut beyond,
-                activity,
-            )?;
-            if beyond {
-                unreached.mark_result(id);
+            pending = next;
+            for &id in &wave {
+                visited.insert(id);
             }
-            if let Some(proposal) = proposal {
-                if !only_changed {
-                    for &caller in scope.callers_of(id) {
-                        if visited.contains(caller) {
-                            stale_callers.insert(caller);
+            let analyses = terminal_semantics::ModuleAnalyses::new(&scope.source().module);
+            let evaluated: Vec<_> = if wave.len() >= 2 && activity.has_full_search_allowance() {
+                let scope_ref: &crate::ReplayScope<'_> = scope;
+                let unreached_ref: &crate::Unreached = unreached;
+                wave.into_par_iter()
+                    .with_max_len(1)
+                    .map(|id| {
+                        let mut beyond = false;
+                        let mut local_activity = crate::ProofSearchActivity::default();
+                        let proposal = summarize(
+                            scope_ref,
+                            &analyses,
+                            id,
+                            unreached_ref,
+                            inhabitation,
+                            &mut beyond,
+                            &mut local_activity,
+                        );
+                        (id, beyond, proposal, local_activity)
+                    })
+                    .collect()
+            } else {
+                wave.into_iter()
+                    .map(|id| {
+                        let mut beyond = false;
+                        let mut local_activity = crate::ProofSearchActivity::default();
+                        let proposal = summarize(
+                            scope,
+                            &analyses,
+                            id,
+                            unreached,
+                            inhabitation,
+                            &mut beyond,
+                            &mut local_activity,
+                        );
+                        (id, beyond, proposal, local_activity)
+                    })
+                    .collect()
+            };
+            let mut publications = Vec::new();
+            let mut evaluated = evaluated;
+            for (_, _, _, local_activity) in &mut evaluated {
+                activity.merge(std::mem::take(local_activity));
+            }
+            for (id, beyond, proposal, _) in evaluated {
+                let proposal = proposal?;
+                if beyond {
+                    unreached.mark_result(id);
+                }
+                if let Some(proposal) = proposal {
+                    if !only_changed {
+                        for &caller in scope.callers_of(id) {
+                            if visited.contains(caller) {
+                                stale_callers.insert(caller);
+                            }
                         }
                     }
+                    publications.push(proposal);
                 }
-                mark_callers(scope, id, &mut dependent);
-                publications.push(proposal);
+            }
+            for proposal in publications {
+                scope.summarize(proposal)?;
             }
         }
-        for proposal in publications {
-            scope.summarize(proposal)?;
+    } else {
+        let mut remaining = machines.into_iter().peekable();
+        while remaining.peek().is_some() {
+            // A descriptor row includes the scalar postconditions of its callees.
+            // One immutable revision serves the whole wave, until the next machine
+            // can observe a proposed contract via a direct or indirect call.
+            let analyses = terminal_semantics::ModuleAnalyses::new(&scope.source().module);
+            let mut dependent = arena::IdSet::new();
+            let mut publications = Vec::new();
+            while let Some(&id) = remaining.peek() {
+                if !publications.is_empty() && (dependent.contains(id) || indirect.contains(id)) {
+                    break;
+                }
+                remaining.next();
+                visited.insert(id);
+                let mut beyond = false;
+                // Proof searches share an exhaustion allowance. Advance it in the
+                // original postorder, including formation, before the next search.
+                let proposal = summarize(
+                    scope,
+                    &analyses,
+                    id,
+                    unreached,
+                    inhabitation,
+                    &mut beyond,
+                    activity,
+                )?;
+                if beyond {
+                    unreached.mark_result(id);
+                }
+                if let Some(proposal) = proposal {
+                    if !only_changed {
+                        for &caller in scope.callers_of(id) {
+                            if visited.contains(caller) {
+                                stale_callers.insert(caller);
+                            }
+                        }
+                    }
+                    mark_callers(scope, id, &mut dependent);
+                    publications.push(proposal);
+                }
+            }
+            for proposal in publications {
+                scope.summarize(proposal)?;
+            }
         }
     }
     if !only_changed {
