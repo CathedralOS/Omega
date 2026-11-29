@@ -1,5 +1,8 @@
 //! Form compiler inputs from the capture, Build return, and package graph of one opened Product.
 
+mod checked;
+pub use checked::CheckedProduct;
+
 use super::PlannedProduct;
 use build_declarations::BuildDeclaration;
 use compiler::{NativeApplicationSettings, Program, SourceNativeTarget, StageSource};
@@ -7,7 +10,6 @@ use declaration_scope::PackageDeclarationScope;
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
 use optimization_requests::{OptimizationRollback, OptimizationRollbackReceipt};
-use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator};
 use retained_product_selections::RetainedProviderSelection;
 use semantic_vocabulary::source_selections::ProductTarget;
 use source_compiler::compile_product::source_targets::SourceTarget;
@@ -270,138 +272,6 @@ impl<'a> ProductStage<'a> {
 
     pub fn deployment_targets(&self) -> &[&'static str] {
         &self.deployments
-    }
-
-    pub fn check(
-        &self,
-        profile: TargetProfile,
-        timings: &mut source_compiler::CompileTimings,
-    ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-        self.check_with_declaration_usage(profile, None, timings)
-    }
-
-    pub fn check_with_declaration_usage(
-        &self,
-        profile: TargetProfile,
-        declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
-        timings: &mut source_compiler::CompileTimings,
-    ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-        let application = matches!(
-            self.product.evaluated().configuration.project_declaration,
-            Some(BuildDeclaration::Application(_))
-        );
-        if !application && !self.binds_entry(profile) {
-            return compiler::check_with_declaration_usage(
-                self.source(),
-                declaration_usage,
-                timings,
-            );
-        }
-        // Source checks the semantic arrival of every bound entry. Prepare the
-        // other rows' physical contracts only where the target installs one.
-        // Requesting a target itself still requires its backend.
-        let mut checked = vec![profile];
-        checked.extend(TargetProfile::ALL.into_iter().filter(|&other| {
-            other != profile
-                && self.binds_entry(other)
-                && other
-                    .program_entry_slot()
-                    .physical_contract_package
-                    .is_some()
-        }));
-        if checked.len() == 1 {
-            return self
-                .program(profile, Vec::new())?
-                .check_target(declaration_usage, timings)?
-                .require_complete();
-        }
-        let stage = ProductStage {
-            rollback: self.rollback.clone(),
-            ..self.product.product_stage(&checked)?
-        };
-        let names = checked
-            .iter()
-            .map(|target| target.target_name())
-            .collect::<Vec<_>>();
-        let mut advisories = Vec::new();
-        let realized = [profile.target_name()];
-        let mut source = stage.source();
-        source.product.realization_targets = &realized;
-        let publications = source_compiler::compile_for_targets_with_advisories(
-            source,
-            &names,
-            Some(&mut advisories),
-            declaration_usage,
-            timings,
-        )?;
-        // Each target's native preparation reads only its own publication and
-        // the shared Product, so the targets prepare in parallel on the
-        // invocation's workers. Results keep the checked order, so the first
-        // failing target in that order is still the one reported.
-        let enabled = timings.is_enabled();
-        let prepared = timings.record_result(
-            artifacts::compile_timings::CHECKED_TARGET_PREPARATION,
-            || {
-                Ok::<_, Vec<Diagnostic>>(worker_budget::within_budget(|| {
-                    checked
-                        .into_par_iter()
-                        .zip(publications)
-                        .map(|(target, publication)| {
-                            let mut target_timings = if enabled {
-                                source_compiler::CompileTimings::enabled()
-                            } else {
-                                source_compiler::CompileTimings::default()
-                            };
-                            let result = stage.check_publication(
-                                target,
-                                profile,
-                                publication,
-                                &mut target_timings,
-                            );
-                            (target_timings, result)
-                        })
-                        .collect::<Vec<_>>()
-                }))
-            },
-        )?;
-        for (target_timings, result) in prepared {
-            timings.extend(&target_timings);
-            advisories.extend(result?);
-        }
-        Ok(advisories)
-    }
-
-    /// Prepare `target`'s native inputs from its checked publication. A
-    /// refusal on a target other than the requested `profile` names its Build row.
-    fn check_publication(
-        &self,
-        target: TargetProfile,
-        profile: TargetProfile,
-        publication: source_compiler::PublishedTargetProgram,
-        timings: &mut source_compiler::CompileTimings,
-    ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-        let program = self.published_program(target, publication, Vec::new())?;
-        program
-            .check_target(None, timings)
-            .and_then(|row| {
-                if target == profile {
-                    row.require_complete()
-                } else {
-                    Ok(row.advisories)
-                }
-            })
-            .map_err(|mut diagnostics| {
-                if target != profile {
-                    for diagnostic in &mut diagnostics {
-                        diagnostic.message = format!(
-                            "the `{}` Build row: {}",
-                            target.target_name(),
-                            diagnostic.message
-                        );
-                    }
-                }
-                diagnostics
-            })
     }
 
     /// Whether the Build binds a program entry for `profile`.

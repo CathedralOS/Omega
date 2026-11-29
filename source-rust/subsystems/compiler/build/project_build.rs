@@ -5,11 +5,11 @@ mod native_entry;
 pub use native_entry::NativeEntryLimits;
 #[path = "planning/observations.rs"]
 pub mod observations;
-#[path = "planning/product.rs"]
+#[path = "planning/product/mod.rs"]
 mod product;
 #[path = "planning/registered_tests/mod.rs"]
 mod registered_tests;
-pub use product::{ProductStage, PublishedDeployment, PublishedProduct};
+pub use product::{CheckedProduct, ProductStage, PublishedDeployment, PublishedProduct};
 pub use registered_tests::{RegisteredTestPlan, TestExecution};
 #[path = "planning/package_review/mod.rs"]
 mod package_review;

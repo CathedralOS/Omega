@@ -65,22 +65,59 @@ fn check_agreement(fixture: &TemporaryDirectory, agrees: bool) {
 fn a_constant_folds_through_the_provider_common_to_its_targets() {
     check_agreement(&fixture(Some("Four"), 8), true);
     let single = fixture(Some("Alternate"), 8);
+    let checked = project::omega(
+        single.path(),
+        &["--check", "--target", "linux_x86_64", "build.omg"],
+    );
+    assert!(checked.status.success(), "{checked:?}");
     let psi = project::omega(
         single.path(),
         &["run", "--target", "linux_x86_64", "build.omg"],
     );
     assert!(psi.status.success(), "{psi:?}");
-    let native = project::build_and_run_command(
-        Command::new(env!("CARGO_BIN_EXE_omega"))
-            .current_dir(single.path())
-            .args(["build", "--target", "linux_x86_64", "build.omg"]),
-    );
-    assert!(native.compiler.status.success(), "{:?}", native.compiler);
-    let execution = native.execution.unwrap();
-    assert!(
-        execution.status.success() && execution.stdout.is_empty() && execution.stderr.is_empty(),
-        "{execution:?}"
-    );
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let native = project::build_and_run_command(
+            Command::new(env!("CARGO_BIN_EXE_omega"))
+                .current_dir(single.path())
+                .args(["build", "--target", "linux_x86_64", "build.omg"]),
+        );
+        assert!(native.compiler.status.success(), "{:?}", native.compiler);
+        let execution = native.execution.unwrap();
+        assert!(
+            execution.status.success()
+                && execution.stdout.is_empty()
+                && execution.stderr.is_empty(),
+            "{execution:?}"
+        );
+    } else {
+        let built = project::omega(
+            single.path(),
+            &["build", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert!(built.status.success(), "{built:?}");
+        if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+            let windows_single = fixture(Some("Four"), 8);
+            let build_path = windows_single.path().join("build.omg");
+            let build = std::fs::read_to_string(&build_path).unwrap().replace(
+                "Build::select_provider::<|app|::Answer, |app|::Four>(builder, linux_x86_64);",
+                "Build::select_provider::<|app|::Answer, |app|::Alternate>(builder, linux_x86_64);",
+            );
+            std::fs::write(build_path, build).unwrap();
+            let native = project::build_and_run_command(
+                Command::new(env!("CARGO_BIN_EXE_omega"))
+                    .current_dir(windows_single.path())
+                    .args(["build", "--target", "windows_x86_64", "build.omg"]),
+            );
+            assert!(native.compiler.status.success(), "{:?}", native.compiler);
+            let execution = native.execution.unwrap();
+            assert!(
+                execution.status.success()
+                    && execution.stdout.is_empty()
+                    && execution.stderr.is_empty(),
+                "{execution:?}"
+            );
+        }
+    }
 }
 
 #[test]

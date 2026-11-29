@@ -590,7 +590,7 @@ fn compile_target(
             };
             portable = Some(CompletedProduct::from_published_psi(artifact).map_err(output_error)?);
         }
-        PreparedProduct::Check(stage) => {
+        PreparedProduct::Check(shared) => {
             let reason;
             (kind, reason) = if arguments.check_only {
                 ("check", "--check produces no native target operations")
@@ -603,14 +603,28 @@ fn compile_target(
             rows = arguments
                 .stage_validators
                 .stages_not_produced(&[profile.target_name()], |_| reason)?;
-            let checked = timeline.borrow_mut().record("product_check", || {
-                stage.check_with_declaration_usage(profile, Some(declaration_usage), &mut timings)
+            // A named native validator may refuse this request before source checking.
+            // The first target that reaches this point checks the whole opened Product.
+            let checked = shared.checked.get_or_init(|| {
+                let result = timeline.borrow_mut().record("product_check", || {
+                    shared.stage.check_targets(
+                        &shared.deployments,
+                        Some(declaration_usage),
+                        &mut timings,
+                    )
+                });
+                if arguments.timings {
+                    print_phases("Product (source)", &timings);
+                }
+                result
             });
-            print_product_timings(&timings);
-            // The dependency rechecks ran alongside this check. Settle them
-            // before its advisories or refusal are reported.
             settle_rechecks()?;
-            advisories = checked?;
+            let checked = checked.as_ref().map_err(Clone::clone)?;
+            if !shared.shared_advisories_reported.replace(true) {
+                let mut shared_advisories = checked.shared_advisories();
+                print_advisories(planned, &mut shared_advisories);
+            }
+            advisories = checked.for_target(profile)?;
             test_roster = tests.execute()?;
         }
         PreparedProduct::Native(deployment) => {
