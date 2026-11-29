@@ -4060,7 +4060,8 @@ impl<'a> Prover<'a> {
             self.activity.sign_queries += 1;
         }
         let zero = ScalarTerm::integer(integer, integer.zero()).ok()?;
-        self.prove(&Proposition::LessThan(zero, term.clone())).ok()
+        self.prove_direct_subgoal(&Proposition::LessThan(zero, term.clone()))
+            .ok()
     }
 
     /// A proof of `0 <= term`.
@@ -4070,7 +4071,7 @@ impl<'a> Prover<'a> {
             self.activity.sign_queries += 1;
         }
         let zero = ScalarTerm::integer(integer, integer.zero()).ok()?;
-        self.prove(&Proposition::LessOrEqual(zero, term.clone()))
+        self.prove_direct_subgoal(&Proposition::LessOrEqual(zero, term.clone()))
             .ok()
     }
 
