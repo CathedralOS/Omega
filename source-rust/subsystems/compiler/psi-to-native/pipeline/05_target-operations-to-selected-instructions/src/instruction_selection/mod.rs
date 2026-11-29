@@ -23,6 +23,8 @@ mod selection_edge_transfers;
 mod selection_inputs;
 #[path = "selection/interrupts.rs"]
 mod selection_interrupts;
+#[path = "selection/saturation.rs"]
+mod selection_saturation;
 #[path = "selection/scalar_graph.rs"]
 mod selection_scalar_graph;
 #[path = "selection/shared_parameters.rs"]

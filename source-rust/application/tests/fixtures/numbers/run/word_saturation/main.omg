@@ -1,0 +1,55 @@
+machine sum_i13(x: i13, y: i13) -> i13 {
+    ((x as +Saturating) + y) as -Saturating
+}
+
+machine difference_i13(x: i13, y: i13) -> i13 {
+    ((x as +Saturating) - y) as -Saturating
+}
+
+machine product_i13(x: i13, y: i13) -> i13 {
+    ((x as +Saturating) * y) as -Saturating
+}
+
+machine quotient_i13(x: i13, y: i13) -> i13 requires y != 0i13 {
+    ((x as +Saturating) / y) as -Saturating
+}
+
+machine remainder_i13(x: i13, y: i13) -> i13 requires y != 0i13 {
+    ((x as +Saturating) % y) as -Saturating
+}
+
+machine sum_u48(x: u48, y: u48) -> u48 {
+    ((x as +Saturating) + y) as -Saturating
+}
+
+machine difference_u48(x: u48, y: u48) -> u48 {
+    ((x as +Saturating) - y) as -Saturating
+}
+
+machine product_u48(x: u48, y: u48) -> u48 {
+    ((x as +Saturating) * y) as -Saturating
+}
+
+machine quotient_u48(x: u48, y: u48) -> u48 requires y != 0u48 {
+    ((x as +Saturating) / y) as -Saturating
+}
+
+machine remainder_u48(x: u48, y: u48) -> u48 requires y != 0u48 {
+    ((x as +Saturating) % y) as -Saturating
+}
+
+machine main() crashes Trap {
+    match sum_i13(4095i13, 1i13) == 4095i13
+        && difference_i13(-4096i13, 1i13) == -4096i13
+        && product_i13(-4096i13, -1i13) == 4095i13
+        && quotient_i13(-4096i13, -1i13) == 4095i13
+        && remainder_i13(-4096i13, -1i13) == 0i13
+        && sum_u48(281474976710655u48, 1u48) == 281474976710655u48
+        && difference_u48(0u48, 1u48) == 0u48
+        && product_u48(281474976710655u48, 281474976710655u48) == 281474976710655u48
+        && quotient_u48(31u48, 7u48) == 4u48
+        && remainder_u48(31u48, 7u48) == 3u48 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}
