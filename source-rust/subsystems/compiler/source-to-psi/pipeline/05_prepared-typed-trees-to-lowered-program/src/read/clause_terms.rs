@@ -848,15 +848,10 @@ impl Program<'_> {
                                         || matches!(
                                             scope.result,
                                             ResultTerm::Structural(..)
-                                        )))) =>
+                                        ))))
+                            && let Some((root, path, value_type)) =
+                                self.read_projection(id, scope, read, None)? =>
                     {
-                        let Some((root, path, value_type)) =
-                            self.read_projection(id, scope, read, None)?
-                        else {
-                            return Err(unavailable(
-                                "name other than the clause's subject, a field of it or a literal",
-                            ));
-                        };
                         let Some(path) = static_read_path(&path) else {
                             let ValueType::Scalar(scalar_type, _) = value_type else {
                                 return Err(unavailable(
@@ -2647,8 +2642,13 @@ impl Program<'_> {
             // A formal or result reaching this path has no constructed fields to unpack.
             if let ExpressionNode::Name(path) = table.expression(member.receiver)
                 && (path.reserved_result_of.is_valid()
-                    || scope.slots.iter().any(|slot| slot.symbol == path.symbol))
+                    || path
+                        .resolved_symbol()
+                        .is_some_and(|symbol| scope.slots.iter().any(|slot| slot.symbol == symbol)))
             {
+                if path.reserved_result_of.is_valid() {
+                    self.require_result_owner(id, scope, path.reserved_result_of)?;
+                }
                 return Err(unavailable("clause that projects a formal or result"));
             }
             let receiver = self.clause_term(id, scope, member.receiver, ClauseUse::Value(None))?;

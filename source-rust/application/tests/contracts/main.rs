@@ -12,4 +12,5 @@ mod lifetime_callback_contracts;
 mod proof_goal_form_coverage;
 mod proof_only_contract_identity;
 mod retained_cast_membership;
+mod returned_record_fields;
 mod short_circuit_match;

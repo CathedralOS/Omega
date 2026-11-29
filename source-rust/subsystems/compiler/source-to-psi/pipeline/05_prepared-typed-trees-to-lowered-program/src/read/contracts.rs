@@ -2299,7 +2299,8 @@ impl Program<'_> {
                 let Some((root, mut base, receiver)) =
                     self.read_projection(id, scope, member.receiver, location_query)?
                 else {
-                    return Err(not_data());
+                    // A call can return a record value without giving the clause a storage place.
+                    return Ok(None);
                 };
                 let Some(record) = self.opened(id, Some(receiver), Access::Read)? else {
                     return Err(not_data());
