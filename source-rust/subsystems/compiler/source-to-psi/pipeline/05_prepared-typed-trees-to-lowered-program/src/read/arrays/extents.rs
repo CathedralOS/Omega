@@ -31,9 +31,14 @@ impl Program<'_> {
         else {
             return Err(unavailable("array length without a constant expression"));
         };
-        let (length, _) =
-            self.template_scalar_expression(machine, declaration, parameters, *expression, None)?;
-        let Some(integer) = length.scalar_type().as_integer() else {
+        let length = self.template_scalar_expression_type(
+            machine,
+            declaration,
+            parameters,
+            *expression,
+            None,
+        )?;
+        let Some(semantic_vocabulary::ScalarType::Integer(integer)) = length.scalar() else {
             return Err(crate::reject(
                 machine,
                 crate::SourceOrigin::of(self.typed.expression_table.source_span(*expression)),

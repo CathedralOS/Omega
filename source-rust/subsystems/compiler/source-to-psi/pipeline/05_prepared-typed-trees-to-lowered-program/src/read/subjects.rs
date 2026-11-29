@@ -884,14 +884,14 @@ impl Program<'_> {
 
     /// Form a scalar index under the static parameters of its declaration.
     /// Closed applications evaluate it using their actual arguments.
-    pub(in crate::read) fn template_scalar_expression(
+    pub(in crate::read) fn template_scalar_expression_type(
         &mut self,
         machine: MachineId,
         declaration: SymbolHandle,
         parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
         expression: crate::source_state::expression::ExpressionHandle,
         expected: Option<semantic_vocabulary::ScalarType>,
-    ) -> Checked<(semantic_vocabulary::ScalarTerm, crate::body::ValueType)> {
+    ) -> Checked<crate::body::ValueType> {
         use super::clause_terms::ClauseUse;
         use super::contracts::{ClauseScope, ResultTerm};
         use crate::source_state::data::TypeParameterKind;
@@ -920,8 +920,10 @@ impl Program<'_> {
             formal_fields: false,
             logical: None,
         };
-        self.clause_term(machine, &scope, expression, ClauseUse::Scalar(expected))?
-            .scalar(machine)
+        let (_, value_type) = self
+            .clause_term(machine, &scope, expression, ClauseUse::Scalar(expected))?
+            .scalar(machine)?;
+        Ok(value_type)
     }
 
     /// Form an open type in the declaration that owns its binders. A field
@@ -1074,7 +1076,7 @@ impl Program<'_> {
                                 let crate::body::ValueType::Scalar(carrier, _) = expected else {
                                     return Err(unserved());
                                 };
-                                let (_, actual) = self.template_scalar_expression(
+                                let actual = self.template_scalar_expression_type(
                                     entry,
                                     declaration,
                                     parameters,
