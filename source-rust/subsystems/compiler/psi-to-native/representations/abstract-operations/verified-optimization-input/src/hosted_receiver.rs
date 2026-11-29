@@ -188,6 +188,17 @@ pub struct ReceiverArgumentInput<'a> {
     pub abi: &'a target_operations::LegalizedFunctionAbi,
 }
 
+pub fn supports_hosted_receiver_profile(profile: target::TargetProfile) -> bool {
+    matches!(
+        profile,
+        target::TargetProfile::LinuxX64
+            | target::TargetProfile::LinuxArm64
+            | target::TargetProfile::MacosArm64
+            | target::TargetProfile::WindowsX64
+            | target::TargetProfile::WindowsArm64
+    )
+}
+
 pub fn validate_entry_arguments(
     input: ReceiverArgumentInput<'_>,
     source: &SelectedProgramEntrySignature,
@@ -202,13 +213,8 @@ pub fn validate_entry_arguments(
     } = input;
     use calling_conventions::CallingPolicy;
     let invalid = || invalid(target);
-    if ![
-        target::NativeTarget::linux_x64(),
-        target::NativeTarget::linux_arm64(),
-        target::NativeTarget::macos_arm64(),
-        target::NativeTarget::windows_x64(),
-    ]
-    .contains(&target)
+    if !supports_hosted_receiver_profile(source.target_slot().owner)
+        || source.target_slot().owner.native_realization() != Some(target)
         || private_entry_ram.is_empty()
     {
         return Err(invalid());

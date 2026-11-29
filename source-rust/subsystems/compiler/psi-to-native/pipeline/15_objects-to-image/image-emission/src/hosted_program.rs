@@ -148,6 +148,10 @@ pub(crate) fn prepare(
             "omega_windows_x86_64_installed_entry_ram",
             EntrySurface::WindowsReceiver,
         ),
+        (HostedEntryMode::Receiver, target) if target == target::NativeTarget::windows_arm64() => (
+            "omega_windows_arm64_installed_entry_ram",
+            EntrySurface::WindowsReceiver,
+        ),
         (HostedEntryMode::Receiver, target) if target == target::NativeTarget::linux_x64() => (
             "omega_linux_x86_64_hosted_receiver_entry",
             EntrySurface::LinuxReceiver,
