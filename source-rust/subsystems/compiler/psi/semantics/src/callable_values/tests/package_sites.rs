@@ -1,4 +1,6 @@
 //! Two structurally distinct package subjects share one public declaration.
+mod copies;
+
 use super::*;
 use crate::packages::check_package_sites;
 use semantic_vocabulary::{PlaceId, StructuralFieldId, StructuralTypeId};
@@ -153,6 +155,230 @@ fn readers() -> TerminalModule {
 }
 
 #[test]
+fn a_closed_callback_preserves_an_unpassed_exclusive_input() {
+    let mut module = readers();
+    let machine = &mut module.machines[0];
+    for parameter in &machine.contract.structural_parameters {
+        machine.structural_places.push(StructuralPlaceDeclaration {
+            id: parameter.place,
+            kind: StructuralPlaceKind::Parameter {
+                position: parameter.position,
+            },
+        });
+    }
+    let after_call = (machine.entry, 2);
+    let caller = machine.id;
+    let field_path = vec![DescriptorPathSegment::Field(field(2))];
+    let program = terminal_callable_values(&module).unwrap();
+    let right = resolve_callable_value(
+        &program,
+        CallableValueQuery::Storage {
+            machine: caller,
+            position: after_call,
+            location: DescriptorLocation {
+                root: place(2),
+                path: field_path.clone(),
+            },
+            contract: callable(1),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        right.inputs,
+        vec![CallableFormalInput {
+            machine: caller,
+            parameter: CallableParameter::Structural {
+                position: 1,
+                path: field_path
+            },
+            contract: callable(1)
+        }]
+    );
+    assert!(right.unresolved_ceilings.is_empty());
+}
+
+#[test]
+fn a_case_edge_exposes_only_the_reader_it_forwards_to_a_mutating_callback() {
+    for forwarded in [place(1), place(2)] {
+        let mut module = readers();
+        module.execution.packages = TerminalPackageCatalog::default();
+        let case = semantic_vocabulary::StructuralCaseId::new(1).unwrap();
+        let mut tag = byte_view_descriptor(8, None);
+        tag.shape = StructuralTypeShape::Sum {
+            cases: vec![terminal_psi::StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: case,
+                identity: TerminalIdentityIndex(8),
+                fields: Vec::new(),
+            }],
+        };
+        module.types.structural_types.push(tag);
+        // A closed callback may replace any inline field of its mutable Reader.
+        let mut mutator = module.execution.callables.contracts[0].clone();
+        mutator.id = callable(6);
+        mutator.identity = TerminalIdentityIndex(6);
+        mutator.proof.id = ContractId::new(6).unwrap();
+        mutator.structural_parameters = vec![param(1, ty(7))];
+        mutator.proof.structural_parameters = mutator.structural_parameters.clone();
+        module.execution.callables.contracts.push(mutator);
+        let machine = &mut module.machines[0];
+        let mut callback = value(1);
+        callback.scalar_type = ScalarType::Callable(callable(6));
+        machine.contract.parameters = vec![callback];
+        machine.contract.structural_parameters.push(param(3, ty(8)));
+        for formal in &machine.contract.structural_parameters {
+            machine.structural_places.push(StructuralPlaceDeclaration {
+                id: formal.place,
+                kind: StructuralPlaceKind::Parameter {
+                    position: formal.position,
+                },
+            });
+        }
+
+        let arm = BlockId::new(2).unwrap();
+        let alias = place(4);
+        let original_return = machine.blocks[0].terminator.clone();
+        machine.blocks[0].operations.clear();
+        machine.blocks[0].terminator = Terminator::StructuralCase {
+            source: place(3),
+            path: Vec::new(),
+            cases: vec![terminal_psi::StructuralCaseSuccessorEdge {
+                edge: EdgeId::new(2).unwrap(),
+                target: arm,
+                case,
+                payload_fields: Vec::new(),
+                structural_arguments: vec![StructuralArgument::whole(
+                    forwarded,
+                    StructuralAccess::MutableBorrow,
+                )],
+                cleanup_actions: Vec::new(),
+            }],
+        };
+        let mut call = indirect_call(1, callback.id);
+        let O::CallMachine {
+            contract,
+            structural_arguments,
+            ..
+        } = &mut call.kind
+        else {
+            unreachable!()
+        };
+        *contract = callable(6);
+        structural_arguments.push(StructuralArgument::whole(
+            alias,
+            StructuralAccess::MutableBorrow,
+        ));
+        let mut target = Block::plain(arm, Vec::new(), original_return);
+        target.operations.push(call);
+        let mut parameter = param(1, ty(7));
+        parameter.place = alias;
+        target.structural_parameters.push(parameter);
+        machine.structural_places.push(StructuralPlaceDeclaration {
+            id: alias,
+            kind: StructuralPlaceKind::BlockParameter {
+                block: arm,
+                position: 0,
+            },
+        });
+        machine.blocks.push(target);
+
+        let program = terminal_callable_values(&module).unwrap();
+        let right = resolve_callable_value(
+            &program,
+            CallableValueQuery::Storage {
+                machine: machine_id(1),
+                position: (arm, 1),
+                location: DescriptorLocation {
+                    root: place(2),
+                    path: vec![DescriptorPathSegment::Field(field(2))],
+                },
+                contract: callable(1),
+            },
+        )
+        .unwrap();
+        if forwarded == place(2) {
+            assert!(!right.unresolved_ceilings.is_empty(), "{right:?}");
+        } else {
+            assert!(right.unresolved_ceilings.is_empty(), "{right:?}");
+            assert_eq!(right.inputs.len(), 1);
+        }
+    }
+}
+
+#[test]
+fn package_value_queries_keep_the_origin_of_each_callback() {
+    let mut program = readers();
+    add_two_constructions(&mut program);
+    let entry = &mut program.machines[0];
+    for parameter in &entry.contract.structural_parameters {
+        entry.structural_places.push(StructuralPlaceDeclaration {
+            id: parameter.place,
+            kind: StructuralPlaceKind::Parameter {
+                position: parameter.position,
+            },
+        });
+    }
+    for (slot, producer) in [(5, 3), (6, 4)] {
+        entry.structural_places.push(StructuralPlaceDeclaration {
+            id: place(slot),
+            kind: StructuralPlaceKind::OperationResult {
+                producer: operation_id(producer),
+                structural_type: ty(7),
+            },
+        });
+    }
+    let boundary = (entry.entry, entry.blocks[0].operations.len() as u32);
+    let body = entry.id;
+    let projected = terminal_callable_values(&program).unwrap();
+    let field_path = vec![DescriptorPathSegment::Field(field(2))];
+    let opened = resolve_callable_value(
+        &projected,
+        CallableValueQuery::Scalar {
+            machine: body,
+            value: value(1).id,
+            contract: callable(2),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        opened.inputs,
+        vec![CallableFormalInput {
+            machine: body,
+            parameter: CallableParameter::Structural {
+                position: 0,
+                path: field_path.clone()
+            },
+            contract: callable(1),
+        }]
+    );
+    for (index, slot) in [5, 6].into_iter().enumerate() {
+        let initialized = resolve_callable_value(
+            &projected,
+            CallableValueQuery::Storage {
+                machine: body,
+                position: boundary,
+                location: DescriptorLocation {
+                    root: place(slot),
+                    path: field_path.clone(),
+                },
+                contract: callable(1),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            initialized.inputs,
+            vec![CallableFormalInput {
+                machine: body,
+                parameter: CallableParameter::Scalar(index),
+                contract: callable(index as u64 + 4),
+            }]
+        );
+        assert!(initialized.descriptors.is_empty());
+        assert!(initialized.unresolved_ceilings.is_empty());
+    }
+}
+
+#[test]
 fn package_sites_retain_descriptors_and_require_the_same_state() {
     let mut program = readers();
     let sites = check_package_sites(&program).unwrap();
@@ -176,6 +402,26 @@ fn package_sites_retain_descriptors_and_require_the_same_state() {
         structural_arguments[0].place = place(2);
     }
     assert!(check_package_sites(&program).is_err());
+}
+
+#[test]
+fn opened_descriptors_preserve_the_named_requirement() {
+    let mut program = readers();
+    let mut identities = program.identities.into_builder();
+    let read = identities.intern("Preview::read");
+    let other_read = identities.intern("Other::read");
+    program.identities = identities.build();
+    for contract in &mut program.execution.callables.contracts {
+        contract.requirement = Some(read);
+    }
+    let sites = check_package_sites(&program).unwrap();
+    for (requirement, admitted) in [(Some(read), true), (Some(other_read), false), (None, false)] {
+        program.execution.callables.contracts[4].requirement = requirement;
+        assert_eq!(
+            sites.admits_descriptor(&program, machine_id(1), operation_id(2), callable(5)),
+            admitted
+        );
+    }
 }
 
 #[test]
@@ -435,7 +681,60 @@ fn result(slot: u64, ty: StructuralTypeId) -> OperationResult {
 }
 
 #[test]
-fn package_sites_repack_only_references_from_the_same_live_opening() {
+fn a_field_read_through_an_alias_must_reach_its_recorded_package() {
+    let mut program = readers();
+    program.machines[0].structural_places = vec![
+        StructuralPlaceDeclaration {
+            id: place(1),
+            kind: StructuralPlaceKind::Parameter { position: 0 },
+        },
+        StructuralPlaceDeclaration {
+            id: place(2),
+            kind: StructuralPlaceKind::Parameter { position: 1 },
+        },
+        StructuralPlaceDeclaration {
+            id: place(3),
+            kind: StructuralPlaceKind::OperationResult {
+                producer: operation_id(3),
+                structural_type: ty(8),
+            },
+        },
+    ];
+    let mut descriptor = byte_view_descriptor(8, None);
+    descriptor.shape = StructuralTypeShape::Reference {
+        referent: ty(7),
+        access: StructuralAccess::SharedBorrow,
+    };
+    program.types.structural_types.push(descriptor);
+    let operations = &mut program.machines[0].blocks[0].operations;
+    let O::PrimitiveScalarRead { source, path } = &mut operations[0].kind else {
+        unreachable!()
+    };
+    *source = place(3);
+    path.insert(0, StructuralPathSegment::Referent);
+    operations.insert(
+        0,
+        Operation::unsuspended(
+            operation_id(3),
+            result(3, ty(8)),
+            O::EstablishReference {
+                source: StructuralArgument::whole(place(1), StructuralAccess::SharedBorrow),
+                storage: None,
+            },
+        ),
+    );
+    check_package_sites(&program).expect("the alias borrows the recorded reader");
+    let O::EstablishReference { source, .. } =
+        &mut program.machines[0].blocks[0].operations[0].kind
+    else {
+        unreachable!()
+    };
+    source.place = place(2);
+    let error = check_package_sites(&program).unwrap_err();
+    assert_eq!(error, "package projection reads a field of another subject");
+}
+
+fn repacked_shared_pair() -> TerminalModule {
     use terminal_psi::{RecordFieldInitializer, RecordFieldValue};
     let mut program = shared_pair_projections();
     let m = &mut program.machines[0];
@@ -470,6 +769,12 @@ fn package_sites_repack_only_references_from_the_same_live_opening() {
             witnesses: vec![ty(2)],
         },
     });
+    program
+}
+
+#[test]
+fn package_sites_repack_only_references_from_the_same_live_opening() {
+    let mut program = repacked_shared_pair();
     check_package_sites(&program).expect("two shared references from one package may be repacked");
     let op = &mut program.machines[0].blocks[0].operations[1];
     if let O::StructuralLeafCopy { source, .. } = &mut op.kind {
@@ -868,4 +1173,580 @@ fn package_sites_keep_a_fixed_reader_index_across_a_scalar_output_write() {
         index: ValueId::new(9).unwrap(),
         obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
     }));
+}
+
+#[test]
+fn a_saved_callback_survives_a_field_write_that_preserves_its_package_witness() {
+    let mut program = callback_field_assignment();
+    let final_site = TerminalPackageSite {
+        operation: operation_id(4),
+        ..program.execution.packages.sites[1].clone()
+    };
+    program.execution.packages.sites.push(final_site);
+    let operations = &mut program.machines[0].blocks[0].operations;
+    let mut final_store = operations[1].clone();
+    final_store.id = operation_id(4);
+    operations.push(final_store);
+    check_package_sites(&program).expect("two stores of the same saved callback keep its witness");
+
+    // An evidence-free store may update the independent tag. Reusing that
+    // operation to write a dependent callback without a receipt must fail.
+    let StructuralTypeShape::Record { fields, .. } =
+        &mut program.types.structural_types.last_mut().unwrap().shape
+    else {
+        unreachable!()
+    };
+    fields.push(declaration(
+        4,
+        StructuralFieldType::Scalar(ScalarType::Boolean),
+    ));
+    program.execution.packages.sites.remove(1);
+    let ops = &mut program.machines[0].blocks[0].operations;
+    ops.insert(
+        1,
+        Operation::unsuspended(
+            operation_id(2),
+            OperationResult::Scalar(ValueDeclaration {
+                scalar_type: ScalarType::Boolean,
+                ..value(2)
+            }),
+            O::BooleanConstant { value: true },
+        ),
+    );
+    ops[2] = Operation::unsuspended(
+        operation_id(3),
+        OperationResult::Unit,
+        O::StructuralScalarFieldStore {
+            destination: place(1),
+            path: vec![],
+            field: field(4),
+            value: value(2).id,
+            range_obligation: None,
+        },
+    );
+    check_package_sites(&program).expect("the independent tag cannot replace the package witness");
+    let O::StructuralScalarFieldStore {
+        field: target,
+        value: source,
+        ..
+    } = &mut program.machines[0].blocks[0].operations[2].kind
+    else {
+        unreachable!()
+    };
+    *target = field(2);
+    *source = value(1).id;
+    assert!(check_package_sites(&program).is_err());
+}
+
+#[test]
+fn a_saved_callback_at_a_join_requires_both_paths_to_keep_the_same_package() {
+    let mut program = callback_field_assignment();
+    let machine = &mut program.machines[0];
+    let branch = BlockId::new(2).unwrap();
+    let join = BlockId::new(3).unwrap();
+    let edge = |id, target| terminal_psi::SuccessorEdge {
+        edge: EdgeId::new(id).unwrap(),
+        target,
+        arguments: vec![],
+        erased_arguments: vec![],
+        erased_proof_arguments: vec![],
+        structural_arguments: vec![],
+        cleanup_actions: vec![],
+    };
+    let first_store = machine.blocks[0].operations.pop().unwrap();
+    let mut last_store = first_store.clone();
+    last_store.id = operation_id(4);
+    machine.parameters.push(ValueDeclaration {
+        scalar_type: ScalarType::Boolean,
+        ..value(2)
+    });
+    machine.parameter_order.push(BoundaryParameterKind::Scalar);
+    let returned = std::mem::replace(
+        &mut machine.blocks[0].terminator,
+        Terminator::Conditional {
+            condition: value(2).id,
+            when_true: edge(2, branch),
+            when_false: edge(3, join),
+        },
+    );
+    // A receiver can serialize the join before its predecessor.
+    machine
+        .blocks
+        .push(Block::plain(join, vec![], returned));
+    machine.blocks[1].operations.push(last_store);
+    machine.blocks.push(Block::plain(
+        branch,
+        vec![],
+        Terminator::Jump {
+            edge: EdgeId::new(4).unwrap(),
+            target: join,
+            arguments: vec![],
+            erased_arguments: vec![],
+            erased_proof_arguments: vec![],
+            structural_arguments: vec![],
+            cleanup_actions: vec![],
+        },
+    ));
+    machine.blocks[2].operations.push(first_store);
+    program.execution.packages.sites.push(TerminalPackageSite {
+        operation: operation_id(4),
+        ..program.execution.packages.sites[1].clone()
+    });
+    check_package_sites(&program)
+        .expect("the saved callback survives a checked field update on one path");
+
+    program.machines[0].blocks[2].operations[0].kind = O::StoreStructuralField {
+        destination: place(1),
+        path: vec![],
+        field: None,
+        value: StructuralArgument::whole(place(2), StructuralAccess::Owned),
+        disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
+    };
+    assert!(
+        check_package_sites(&program).is_err(),
+        "a whole-package replacement cannot claim the old field Store receipt"
+    );
+    program.execution.packages.sites.remove(1);
+    assert!(
+        check_package_sites(&program).is_err(),
+        "a whole-package write on either path expires the saved callback"
+    );
+}
+
+fn callback_field_assignment() -> TerminalModule {
+    let mut program = readers();
+    let StructuralTypeShape::Record { fields, .. } =
+        &mut program.types.structural_types.last_mut().unwrap().shape
+    else {
+        unreachable!()
+    };
+    fields.push(declaration(
+        3,
+        StructuralFieldType::Scalar(ScalarType::Callable(callable(1))),
+    ));
+    let machine = &mut program.machines[0];
+    for position in 0..2 {
+        machine
+            .parameter_order
+            .push(BoundaryParameterKind::Structural);
+        machine.structural_places.push(StructuralPlaceDeclaration {
+            id: place(u64::from(position) + 1),
+            kind: StructuralPlaceKind::Parameter { position },
+        });
+    }
+    let operations = &mut program.machines[0].blocks[0].operations;
+    let O::PrimitiveScalarRead { path, .. } = &mut operations[0].kind else {
+        unreachable!()
+    };
+    *path = vec![StructuralPathSegment::Field(TerminalIdentityIndex(3))];
+    operations[1] = Operation::unsuspended(
+        operation_id(2),
+        OperationResult::Unit,
+        O::StructuralScalarFieldStore {
+            destination: place(1),
+            path: vec![],
+            field: field(2),
+            value: value(1).id,
+            range_obligation: None,
+        },
+    );
+    let sites = &mut program.execution.packages.sites;
+    sites[0].event = TerminalPackageEvent::Project {
+        opening: 0,
+        field: field(3),
+    };
+    sites[1].event = TerminalPackageEvent::Store {
+        opening: 0,
+        field: field(2),
+    };
+    program
+}
+
+#[test]
+fn stored_callback_keeps_the_destination_packages_current_witness() {
+    let mut program = callback_field_assignment();
+    assert_eq!(
+        check_package_sites(&program)
+            .unwrap()
+            .stored_field_type(machine_id(1), operation_id(2)),
+        Some(&StructuralFieldType::Scalar(ScalarType::Callable(
+            callable(2)
+        )))
+    );
+
+    assert!(check_package_sites(&program).unwrap().admits_descriptor(
+        &program,
+        machine_id(1),
+        operation_id(2),
+        callable(4)
+    ));
+
+    let mut crossed = program.clone();
+    let read = &mut crossed.machines[0].blocks[0].operations[0];
+    let O::PrimitiveScalarRead { source, .. } = &mut read.kind else {
+        unreachable!()
+    };
+    *source = place(2);
+    let OperationResult::Scalar(result) = &mut read.result else {
+        unreachable!()
+    };
+    result.scalar_type = ScalarType::Callable(callable(3));
+    crossed.execution.packages.sites[0].event = TerminalPackageEvent::Project {
+        opening: 1,
+        field: field(3),
+    };
+    assert!(check_package_sites(&crossed).is_err());
+
+    let mut wrong_target = program.clone();
+    let O::StructuralScalarFieldStore { destination, .. } =
+        &mut wrong_target.machines[0].blocks[0].operations[1].kind
+    else {
+        unreachable!()
+    };
+    *destination = place(2);
+    assert!(check_package_sites(&wrong_target).is_err());
+
+    program.execution.packages.sites.pop();
+    assert!(check_package_sites(&program).is_err());
+}
+
+#[test]
+fn a_consuming_descriptor_replays_its_nominal_owner_and_custody() {
+    let mut program = readers();
+    let mut names = std::mem::take(&mut program.identities).into_builder();
+    let hidden = "named(name(hidden))";
+    let file = "named(name(File))";
+    program.types.structural_types[1].identity = names.intern(hidden);
+    program.types.structural_types[3].identity = names.intern(file);
+    let extent = names.intern("named(name(Extent))");
+    program.types.structural_types[4].identity = extent;
+    let owner = names.intern("declaration of Owner");
+    let provider = names.intern("declaration of Owner.provider");
+    let storage = names.intern("storage");
+    let storage_declaration = names.intern("declaration of Owner.storage");
+    for (id, argument) in [(8, hidden), (9, file)] {
+        let mut row = byte_view_descriptor(id, None);
+        row.identity = names.intern(&format!("generic(name(Owner),{argument})"));
+        row.declaration_identity = owner;
+        row.multiplicity = StructuralMultiplicity::Linear;
+        row.owns_linear_claim = true;
+        row.no_code_affine_cleanup = false;
+        row.descriptor_cleanup = false;
+        let mut resident = declaration(id * 2, StructuralFieldType::Structural(ty(5)));
+        resident.identity = storage;
+        resident.declaration_identity = storage_declaration;
+        let mut handle = declaration(id * 2 + 1, StructuralFieldType::Scalar(ScalarType::Boolean));
+        handle.identity = names.intern("provider");
+        handle.declaration_identity = provider;
+        row.requires.push(semantic_vocabulary::Proposition::Equal(
+            semantic_vocabulary::ScalarTerm::boolean_field(place(1), handle.id),
+            semantic_vocabulary::ScalarTerm::Boolean(true),
+        ));
+        row.shape = StructuralTypeShape::Record {
+            fields: vec![resident, handle],
+            storage: StructuralRecordStorage::Packed,
+        };
+        program.types.structural_types.push(row);
+    }
+    let wrong_application = names.intern(&format!("generic(name(Other),{file})"));
+    let wrong_placement = names.intern(&format!(
+        "generic(name(Resident),named(name(OtherPlacement)),{file})"
+    ));
+    let byte = names.intern("named(name(u8))");
+    let byte_owner = names.intern("generic(name(Owner),named(name(u8)))");
+    let byte_resident = names.intern(
+        r"generic(name(Resident),named(name(Placement)),named(name(compiler-type\(atom\(u8\)\))))",
+    );
+    let domain = |id| semantic_vocabulary::StructuralDomainId::new(id).unwrap();
+    for (id, identity) in [
+        (
+            1,
+            format!("generic(name(Resident),named(name(Placement)),{hidden})"),
+        ),
+        (2, "named(name(Granted))".to_string()),
+        (
+            3,
+            format!("generic(name(Resident),named(name(Placement)),{file})"),
+        ),
+    ] {
+        program
+            .types
+            .structural_domains
+            .push(terminal_psi::StructuralDomainDeclaration {
+                id: domain(id),
+                identity: names.intern(&identity),
+                semantic_domain: semantic_vocabulary::DomainSemanticId::new(id).unwrap(),
+                carrier: ty(5),
+                subject_identity: extent,
+                complete_predicate_theory: false,
+                required_memberships: Some(vec![]),
+                predicate: None,
+                establishment_routes: Some(vec![]),
+                access_policy: None,
+                content_projection: None,
+                byte_predicate: None,
+            });
+    }
+    program.identities = names.build();
+    for (contract, carrier, domains) in [(1, 8, [1, 2]), (3, 9, [2, 3])] {
+        let info = &mut program.execution.callables.contracts[contract];
+        let mut owned = param(1, ty(carrier));
+        owned.access = StructuralAccess::Owned;
+        owned.multiplicity = StructuralMultiplicity::Linear;
+        owned.projected_qualifications = domains
+            .map(|id| terminal_psi::StructuralPathQualification {
+                path: vec![StructuralPathSegment::Field(storage)],
+                domain: domain(id),
+            })
+            .to_vec();
+        info.structural_parameters = vec![owned];
+        info.proof.structural_parameters = info.structural_parameters.clone();
+    }
+    let admitted = |module: &TerminalModule| {
+        crate::packages::opened_callable_admits(module, &[ty(2)], callable(2), callable(4))
+    };
+    assert!(admitted(&program));
+    let mut calls = PackageCallableSites::default();
+    let mut open = |argument| {
+        calls.opened_call(
+            &program.execution.callables,
+            operation_id(1),
+            callable(2),
+            vec![callable(4)],
+            [(0, argument)],
+        )
+    };
+    // The package argument has the public opened type. A concrete owner's
+    // type is valid only inside the selected descriptor's own telescope.
+    assert!(open(ty(9)).is_err());
+    assert!(open(ty(8)).is_ok());
+    // The caller can give the returned owner to another operation of this
+    // package. A descriptor with only an output can bind the same witness.
+    let mut returning = program.clone();
+    for index in [1, 3] {
+        let contract = &mut returning.execution.callables.contracts[index];
+        let carrier = &contract.structural_parameters[0];
+        contract.result =
+            BoundaryMachineResult::Structural(terminal_psi::BoundaryStructuralResultDeclaration {
+                structural_type: carrier.structural_type,
+                multiplicity: carrier.multiplicity,
+                qualifications: carrier.qualifications.clone(),
+                projected_qualifications: carrier.projected_qualifications.clone(),
+            });
+        contract.proof_result =
+            TerminalMachineResult::Structural(terminal_psi::StructuralResultDeclaration {
+                place: place(2),
+                structural_type: carrier.structural_type,
+                multiplicity: carrier.multiplicity,
+                qualifications: carrier.qualifications.clone(),
+                projected_qualifications: carrier.projected_qualifications.clone(),
+                reference_sources: Vec::new(),
+            });
+        contract.proof.result = contract.proof_result.clone();
+    }
+    assert!(admitted(&returning));
+    for index in [1, 3] {
+        let contract = &mut returning.execution.callables.contracts[index];
+        contract.structural_parameters.clear();
+        contract.proof.structural_parameters.clear();
+    }
+    assert!(admitted(&returning));
+    let mut unqualified = returning.clone();
+    let contract = &mut unqualified.execution.callables.contracts[3];
+    let BoundaryMachineResult::Structural(result) = &mut contract.result else {
+        unreachable!()
+    };
+    result.projected_qualifications.clear();
+    let TerminalMachineResult::Structural(result) = &mut contract.proof_result else {
+        unreachable!()
+    };
+    result.projected_qualifications.clear();
+    contract.proof.result = contract.proof_result.clone();
+    assert!(!admitted(&unqualified));
+    returning.execution.callables.contracts[3].proof.result = TerminalMachineResult::Unit;
+    assert!(!admitted(&returning));
+    let concrete = program.types.structural_types.len() - 1;
+    let mut weaker = program.clone();
+    weaker.types.structural_types[concrete].requires.clear();
+    assert!(!admitted(&weaker));
+    let mut wrong_field = program.clone();
+    wrong_field.types.structural_types[concrete].requires[0] =
+        semantic_vocabulary::Proposition::Equal(
+            semantic_vocabulary::ScalarTerm::boolean_field(place(1), field(18)),
+            semantic_vocabulary::ScalarTerm::Boolean(true),
+        );
+    assert!(!admitted(&wrong_field));
+    let mut stale_field = program.clone();
+    stale_field.types.structural_types[concrete].requires = program.types.structural_types
+        [concrete - 1]
+        .requires
+        .clone();
+    assert!(!admitted(&stale_field));
+    let mut primitive = program.clone();
+    primitive.types.structural_types[3].identity = byte;
+    let u8_type = semantic_vocabulary::IntegerType::from_fixed(
+        numerics::integer_carrier::FixedInteger::unsigned(8),
+    )
+    .unwrap();
+    primitive.types.structural_types[3].shape =
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(u8_type));
+    primitive.types.structural_types[concrete].identity = byte_owner;
+    primitive.types.structural_domains[2].identity = byte_resident;
+    assert!(admitted(&primitive));
+    primitive.types.structural_types[3].shape =
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+    assert!(!admitted(&primitive));
+    let mut changed = program.clone();
+    changed.types.structural_domains[2].identity = wrong_placement;
+    assert!(!admitted(&changed));
+    let mut changed = program.clone();
+    changed.types.structural_domains[2].establishment_routes = None;
+    assert!(!admitted(&changed));
+    let mut changed = program.clone();
+    changed.types.structural_types[concrete].identity = wrong_application;
+    assert!(!admitted(&changed));
+    let mut changed = program.clone();
+    changed.types.structural_types[concrete].declaration_identity = provider;
+    assert!(!admitted(&changed));
+    let mut changed = program.clone();
+    changed.types.structural_types[concrete].owns_linear_claim = false;
+    assert!(!admitted(&changed));
+    let mut changed = program;
+    changed.types.structural_types[concrete].multiplicity = StructuralMultiplicity::Unrestricted;
+    assert!(!admitted(&changed));
+}
+
+mod uniform_fields;
+
+#[test]
+fn a_call_can_change_a_local_readers_lender_without_overwriting_a_neighboring_callback() {
+    let mut program = readers();
+    add_two_constructions(&mut program);
+    let reader = ty(7);
+    let mut examine = machine(2);
+    examine.structural_parameters = vec![param(1, reader)];
+    examine.structural_places.push(StructuralPlaceDeclaration {
+        id: place(1),
+        kind: StructuralPlaceKind::Parameter { position: 0 },
+    });
+    program.machines.push(examine);
+    let envelope = program.execution.callables.contracts[0].envelope.clone();
+    program
+        .execution
+        .callables
+        .machine_envelopes
+        .resize(2, None);
+    program.execution.callables.machine_envelopes[1] =
+        Some(terminal_psi::TerminalMachineEnvelope {
+            machine: machine_id(2),
+            envelope,
+        });
+
+    let entry = &mut program.machines[0];
+    entry.structural_parameters.truncate(2);
+    for parameter in &entry.contract.structural_parameters {
+        entry.structural_places.push(StructuralPlaceDeclaration {
+            id: parameter.place,
+            kind: StructuralPlaceKind::Parameter {
+                position: parameter.position,
+            },
+        });
+    }
+    let mut prepared = Vec::new();
+    for i in 0..2 {
+        let state = 7 + i;
+        let reference = 3 + i;
+        for (slot, id, carrier, kind) in [
+            (
+                state,
+                10 + 2 * i,
+                ty(4 + i),
+                O::EstablishRecord { fields: vec![] },
+            ),
+            (
+                reference,
+                11 + 2 * i,
+                ty(8 + i),
+                O::EstablishReference {
+                    source: StructuralArgument::whole(
+                        place(state),
+                        StructuralAccess::MutableBorrow,
+                    ),
+                    storage: None,
+                },
+            ),
+        ] {
+            prepared.push(Operation::unsuspended(
+                operation_id(id),
+                result(slot, carrier),
+                kind,
+            ));
+            entry.structural_places.push(StructuralPlaceDeclaration {
+                id: place(slot),
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: operation_id(id),
+                    structural_type: carrier,
+                },
+            });
+        }
+        entry.structural_places.push(StructuralPlaceDeclaration {
+            id: place(5 + i),
+            kind: StructuralPlaceKind::OperationResult {
+                producer: operation_id(3 + i),
+                structural_type: reader,
+            },
+        });
+    }
+    entry.blocks[0].operations.splice(2..2, prepared);
+    let mut visit = direct_call(17, 2, vec![]);
+    let O::CallUnit {
+        structural_arguments,
+        ..
+    } = &mut visit.kind
+    else {
+        unreachable!()
+    };
+    structural_arguments.push(StructuralArgument::whole(
+        place(5),
+        StructuralAccess::MutableBorrow,
+    ));
+    entry.blocks[0].operations.push(visit);
+    let cut = (entry.entry, entry.blocks[0].operations.len() as u32);
+    for broad_callback in [false, true] {
+        if broad_callback {
+            for contract in &mut program.execution.callables.contracts {
+                contract.envelope.service_reach = vec![ServiceId::new(1).unwrap()];
+            }
+        }
+        let projected = terminal_callable_values(&program).unwrap();
+        for slot in [5, 6] {
+            let found = resolve_callable_value(
+                &projected,
+                CallableValueQuery::Storage {
+                    machine: machine_id(1),
+                    position: cut,
+                    location: DescriptorLocation {
+                        root: place(slot),
+                        path: vec![DescriptorPathSegment::Field(field(2))],
+                    },
+                    contract: callable(1),
+                },
+            )
+            .unwrap();
+            if slot == 6 && !broad_callback {
+                assert_eq!(
+                    found.inputs,
+                    vec![CallableFormalInput {
+                        machine: machine_id(1),
+                        parameter: CallableParameter::Scalar(1),
+                        contract: callable(5)
+                    }]
+                );
+                assert!(found.unresolved_ceilings.is_empty());
+            } else {
+                assert!(found.inputs.is_empty());
+                assert_eq!(found.unresolved_ceilings, vec![callable(1)]);
+            }
+        }
+    }
 }

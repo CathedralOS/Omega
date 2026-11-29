@@ -343,6 +343,29 @@ fn a_machine_transition_requires_its_named_block_to_be_adjacent() {
 }
 
 #[test]
+fn register_addition_and_subtraction_retain_modular_arithmetic() {
+    use numerics::arithmetic::ArithmeticDomain;
+    use syntax_trees::expression::BinaryOperator;
+    let prepared = prepare_source(
+        "machine answer() {
+        asm { mov eax, 0; sub eax, 1; add eax, 1; }
+    }",
+    )
+    .expect("prepare arithmetic instructions");
+    let arithmetic: Vec<_> = prepared
+        .expressions
+        .iter_expressions()
+        .filter_map(|(_, node)| {
+            let ExpressionNode::Binary(binary) = node else {
+                return None;
+            };
+            (binary.policy == ArithmeticDomain::Wrapping).then_some(binary.operator)
+        })
+        .collect();
+    assert_eq!(arithmetic, [BinaryOperator::Subtract, BinaryOperator::Add]);
+}
+
+#[test]
 fn prepares_register_move_as_an_ordinary_checked_assignment() {
     let source = r#"
         data Main {

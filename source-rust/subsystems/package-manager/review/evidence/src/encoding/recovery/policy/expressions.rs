@@ -38,6 +38,7 @@ pub(in crate::encoding::recovery) fn expression(
                 operator: super::tag!(reader => {
                     0 => PackageReviewContractUnaryOperator::BitwiseNot,
                     1 => PackageReviewContractUnaryOperator::LogicalNot,
+                    2 => PackageReviewContractUnaryOperator::Dereference,
                 }),
                 operand: reader.boxed(expression)?,
             },
@@ -144,6 +145,10 @@ pub(in crate::encoding::recovery) fn expression(
                 0 => symbols::BuiltinTypeMember::AddressBound,
             })),
             26 => Expression::TypeEquality { left: type_identity(reader)?, right: type_identity(reader)?, negated: reader.boolean()? },
+            28 => Expression::Constant {
+                declared_type: type_identity(reader)?,
+                meaning: reader.boxed(super::declarations::const_meaning)?,
+            },
             27 => Expression::LayoutQuery {
                 kind: super::tag!(reader => {
                     0 => crate::record::PackageReviewLayoutQueryKind::Size,
@@ -269,6 +274,34 @@ pub(in crate::encoding::recovery) fn static_argument(
 mod codec_tests {
     use super::super::PackagePolicyRecoveryLimits;
     use super::*;
+
+    #[test]
+    fn private_constant_recovers_its_type_and_checked_value() {
+        use crate::record::{PackageReviewConstMeaning, PackageReviewTypeIdentity};
+
+        let canonical = "named(name(i64))";
+        let value = "integer1:0";
+        let mut bytes = vec![28];
+        bytes.extend_from_slice(&(canonical.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(canonical.as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(&(value.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(value.as_bytes());
+        let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
+        assert_eq!(
+            expression(&mut reader).unwrap(),
+            PackageReviewContractExpression::Constant {
+                declared_type: PackageReviewTypeIdentity {
+                    canonical: canonical.to_string()
+                },
+                meaning: Box::new(PackageReviewConstMeaning::Evaluated(value.to_string())),
+            }
+        );
+        reader.finish().unwrap();
+        bytes.pop();
+        let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
+        assert!(expression(&mut reader).is_err());
+    }
 
     #[test]
     fn layout_queries_recover_exact_dependencies_and_refuse_malformed_frames() {

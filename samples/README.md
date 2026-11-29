@@ -73,7 +73,10 @@ Dependency packages inside an invalid project remain libraries, not additional
 negative controls. Squalr is discovered as an external project from `.gitmodules`;
 its Git submodule entry retains the pinned revision.
 
-For an ambiguous role or non-`main.omg` entry, add one local `sample.json`:
+For an intended-invalid project, the gate checks its `build.omg` when present
+so the compiler receives the declared dependencies and target bindings.
+A local `sample.json` can select an individual source file or resolve an
+ambiguous role.
 
 ```json
 {
@@ -83,12 +86,20 @@ For an ambiguous role or non-`main.omg` entry, add one local `sample.json`:
 }
 ```
 
+Set `"package_workflow": "staged"` for a sample whose Build supplies package
+bindings to its successor stages. The gate runs the authored Build for both
+native and Psi execution. The default `"locked"` workflow prepares the version 4
+package lock with `omega packages update` before running the sample.
+
 `source_inputs`, when supplied, is a nonempty list of source-root-relative files
 or subtrees. The caller captures exactly that inventory before Build execution
 and Product discovery; list the required entry, Build companion, and other
 owned source/data inputs. The gate forwards it to checking, package preparation,
 and execution with `--build-input`; a resumed package review retains its recorded
 selection. Standalone `omega` and `omega run` accept the same flags.
+
+Set `psi_work_budget` to a positive integer when a sample needs a specific
+interpreter work allowance. The gate passes it to `omega run --psi-work-budget`.
 
 For a runnable sample with observable file outputs, `output_files` maps a
 guest-working-directory-relative name to a sample-relative fixture with the

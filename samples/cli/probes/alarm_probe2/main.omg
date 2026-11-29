@@ -20,7 +20,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine Main::dispatch(main: @mutable Main, event: AlarmEvent) {
+machine dispatch(main: @mutable Main, event: AlarmEvent) {
     transition event {
         AlarmEvent::Trigger -> do_trigger(main),
         AlarmEvent::Dismiss -> do_dismiss(),
@@ -38,10 +38,10 @@ machine Main::dispatch(main: @mutable Main, event: AlarmEvent) {
     machine done() {}
 }
 
-machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("alarm_probe2: no-payload Trigger arm at position 0 -- must fire twice");
-    Main::dispatch(main, AlarmEvent::Trigger);
-    Main::dispatch(main, AlarmEvent::Trigger);
+    dispatch(main, AlarmEvent::Trigger);
+    dispatch(main, AlarmEvent::Trigger);
 
     transition main.fire_count == 2 {
         true -> good(main),
@@ -64,5 +64,5 @@ machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit + |p
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block Main::main(@mutable entry_storage);
+    block exercise(@mutable entry_storage);
 }

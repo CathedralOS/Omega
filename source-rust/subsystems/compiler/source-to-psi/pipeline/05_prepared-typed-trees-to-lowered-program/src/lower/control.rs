@@ -325,6 +325,37 @@ impl Lowering<'_> {
             );
         }
         match statement {
+            Statement::PortWrite {
+                port,
+                byte,
+                service,
+                source,
+                ..
+            } => {
+                let operation = match (&port.kind, &byte.kind) {
+                    (
+                        ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(port)),
+                        ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(byte)),
+                    ) => terminal_psi::OperationKind::PortWrite {
+                        service: *service,
+                        port: u16::try_from(*port)
+                            .map_err(|_| self.internal("port exceeds its checked width"))?,
+                        value: u8::try_from(*byte)
+                            .map_err(|_| self.internal("byte exceeds its checked width"))?,
+                    },
+                    _ => {
+                        let port = continuing!(self.scalar(port));
+                        let value = continuing!(self.scalar(byte));
+                        terminal_psi::OperationKind::RegisterAccess {
+                            service: Some(*service),
+                            event: terminal_psi::RegisterAccessEvent::PortWrite { port, value },
+                        }
+                    }
+                };
+                let id = self.operation_identity(*source);
+                self.emit(id, None, operation)?;
+                Ok(Reached::Value(()))
+            }
             Statement::AssemblyAdjacent {
                 slots,
                 requires,
@@ -392,6 +423,10 @@ impl Lowering<'_> {
                     });
                 self.jump(next, arguments, *source)?;
                 self.enter(next);
+                Ok(Reached::Value(()))
+            }
+            Statement::AssemblyRegister { slot } => {
+                *self.slot_mut(*slot)? = Some(Bound::UninitializedRegister);
                 Ok(Reached::Value(()))
             }
             Statement::Bind { slot, value } => {
@@ -501,59 +536,26 @@ impl Lowering<'_> {
                 guard: ArmGuard::When(guard),
                 target,
                 source,
-            } => {
-                let condition = continuing!(self.scalar(guard));
-                let decided_in = self.current()?;
-                let arm = self.block(*source);
-                let rest = self.block(SourceOrigin::Unpositioned(
-                    Unpositioned::DispatchContinuation,
-                ));
-                // Each arm only some arrivals take is a row the checker asks
-                // whether any arrival can take (`MachineSources::branches`):
-                // this arm, and the arm after it when that one takes
-                // whatever this guard turned away.
-                self.authored_arm(arm, decided_in, *source, guard.source);
-                let fallthrough = self.owns_body.then_some(crate::Branch {
-                    block: rest,
-                    decided_in,
-                    arm: (*source).into(),
-                    condition: guard.source.into(),
-                });
-                self.fallthrough = None;
-                self.branch(
-                    condition,
-                    (arm, Vec::new()),
-                    (rest, Vec::new()),
-                    guard.source,
-                )?;
-                let taken = self.decision(condition, true)?;
-                let not_taken = self.decision(condition, false)?;
-                // The arm completes the machine, so what it binds (the home a
-                // loan gives a local) and any nested dispatch decisions are
-                // not the continuation's.
-                let bound = self.slots.clone();
-                let path_len = self.path.len();
-                self.enter(arm);
-                self.path.push(taken);
-                let completed = self.complete(target, *source);
-                self.path.truncate(path_len);
-                self.slots = bound;
-                completed?;
-                self.fallthrough = fallthrough;
-                self.enter(rest);
-                self.path.push(not_taken);
-                Ok(Reached::Value(()))
-            }
+            } => self.guarded_arm(guard, target, *source),
             Statement::Arm {
                 guard: ArmGuard::Final(guard),
                 target,
                 source,
             } => {
-                let condition = continuing!(self.scalar(guard));
-                self.enter_final_arm(condition, guard, *source)?;
                 let path_len = self.path.len();
-                let taken = self.decision(condition, true)?;
-                self.path.push(taken);
+                let decided_in = self.current()?;
+                for test in logical_operands(guard, true) {
+                    let condition = match self.scalar(test)? {
+                        Reached::Value(value) => value,
+                        Reached::Ended(call) => {
+                            self.path.truncate(path_len);
+                            return Ok(Reached::Ended(call));
+                        }
+                    };
+                    self.establish_final_test(condition, test.source)?;
+                    self.path.push(self.decision(condition, true)?);
+                }
+                self.authored_arm(self.current()?, decided_in, *source, guard.source);
                 let completed = self.complete(target, *source);
                 self.path.truncate(path_len);
                 completed?;
@@ -665,6 +667,85 @@ impl Lowering<'_> {
             Reached::Value(Value::Record(root)) => self.return_record(root, expression.source),
             Reached::Value(Value::Unit) => self.return_unit(expression.source),
         }
+    }
+
+    /// Branch directly on each conjunct. A successful arm is dominated by
+    /// the actual membership tests that make its payload reads valid. Every
+    /// first-false edge continues at the next arm with the observed result.
+    fn guarded_arm(
+        &mut self,
+        guard: &Expression,
+        target: &Target,
+        source: SourceOrigin,
+    ) -> Evaluation<()> {
+        let mut tests = logical_operands(guard, true);
+        let mut test = tests.next().expect("a guard has at least one operand");
+        let mut condition = continuing!(self.scalar(test));
+        let decided_in = self.current()?;
+        let mut next = tests.next();
+        let destination_source = |more| {
+            if more {
+                SourceOrigin::Unpositioned(Unpositioned::ShortCircuitRight)
+            } else {
+                source
+            }
+        };
+        let mut destination = self.block(destination_source(next.is_some()));
+        let rest = self.block(SourceOrigin::Unpositioned(
+            Unpositioned::DispatchContinuation,
+        ));
+        let joined = if next.is_some() {
+            let value = self.value(
+                ScalarType::Boolean,
+                ValueOrigin::BlockParameter {
+                    block: rest,
+                    position: 0,
+                },
+            );
+            self.parameter(rest, value, ScalarType::Boolean)?;
+            Some(value)
+        } else {
+            None
+        };
+        let continuation = |condition| (rest, joined.map(|_| condition).into_iter().collect());
+        let not_taken = self.decision(joined.unwrap_or(condition), false)?;
+        let path_len = self.path.len();
+        let fallthrough = self.owns_body.then_some(crate::Branch {
+            block: rest,
+            decided_in,
+            arm: source.into(),
+            condition: guard.source.into(),
+        });
+        self.fallthrough = None;
+        loop {
+            self.branch(
+                condition,
+                (destination, Vec::new()),
+                continuation(condition),
+                test.source,
+            )?;
+            self.enter(destination);
+            self.path.push(self.decision(condition, true)?);
+            let Some(next_test) = next else {
+                self.authored_arm(destination, decided_in, source, guard.source);
+                let bound = self.slots.clone();
+                self.complete(target, source)?;
+                self.slots = bound;
+                break;
+            };
+            test = next_test;
+            let Reached::Value(value) = self.scalar(test)? else {
+                break;
+            };
+            condition = value;
+            next = tests.next();
+            destination = self.block(destination_source(next.is_some()));
+        }
+        self.path.truncate(path_len);
+        self.fallthrough = fallthrough;
+        self.enter(rest);
+        self.path.push(not_taken);
+        Ok(Reached::Value(()))
     }
 
     /// One branch decision on the path: the branch value equal to the Boolean
@@ -880,11 +961,33 @@ impl Lowering<'_> {
             if let (Some(capture), Some(tested)) = (capture, tested) {
                 self.scalar_subjects.push((capture, tested));
             }
-            let result = self.scalar_match(tested, subject_type, arms, default, finish);
+            let result = self.ordered_match(
+                tested.map(|value| (value, subject_type)),
+                arms,
+                default,
+                finish,
+            );
             if capture.is_some() && tested.is_some() {
                 self.scalar_subjects.pop();
             }
             return result;
+        }
+        if arms
+            .iter()
+            .any(|(selector, _)| matches!(selector, Selector::Guard(_)))
+        {
+            let (_, selected) =
+                continuing!(self.select(subject, &[], Some(source), source, capture));
+            let (block, chosen) =
+                selected.ok_or_else(|| self.internal("record dispatch lost its subject"))?;
+            self.enter(block);
+            let temporary = chosen.temporary();
+            self.selected.push(chosen);
+            let read = self.ordered_match(None, arms, default, |lowering, value, _| {
+                finish(lowering, value, temporary)
+            });
+            self.selected.pop();
+            return read;
         }
         let cases = arms
             .iter()
@@ -1064,13 +1167,12 @@ impl Lowering<'_> {
         Ok(ended.map_or(Reached::Value(()), Reached::Ended))
     }
 
-    /// Scalar patterns retain their authored order and decisions. A pattern
+    /// Scalar values and Boolean conditions retain their authored order and decisions. A pattern
     /// that ends control preserves any earlier completed arms through the
     /// caller's ordinary value-arrival or invocation-completion owner.
-    fn scalar_match(
+    fn ordered_match(
         &mut self,
-        tested: Option<ValueId>,
-        subject_type: ScalarType,
+        tested: Option<(ValueId, ScalarType)>,
         arms: &[(Selector, Expression)],
         default: Option<&Expression>,
         mut finish: impl FnMut(&mut Self, &Expression, Option<PlaceId>) -> Checked<()>,
@@ -1082,7 +1184,7 @@ impl Lowering<'_> {
             let (condition, pattern) = match (selector, tested) {
                 // A condition arm is its own branch condition.
                 (Selector::Guard(guard), _) => (continuing!(self.scalar(guard)), guard),
-                (Selector::Value(pattern), Some(tested)) => {
+                (Selector::Value(pattern), Some((tested, subject_type))) => {
                     let expected = continuing!(self.scalar(pattern));
                     let Value::Scalar(condition) = self.strict(
                         Strict::Equal,
@@ -1095,6 +1197,7 @@ impl Lowering<'_> {
                     else {
                         return Err(self.internal("an equality test without a value"));
                     };
+                    self.qualify(condition, crate::body::Qualification::NONE)?;
                     (condition, pattern)
                 }
                 (Selector::Value(_), None) => {
@@ -1105,7 +1208,16 @@ impl Lowering<'_> {
                 }
             };
             if remaining.peek().is_none() && default.is_none() {
-                self.enter_final_arm(condition, pattern, value.source)?;
+                let here = self.current()?;
+                self.establish_final_test(condition, pattern.source)?;
+                // The final test proves coverage on arrivals left by the
+                // preceding decision. Record where those arrivals first
+                // become impossible so the authored arm retains its warning.
+                let (entry, decision) = match decided_in {
+                    Some(previous) => (here, previous),
+                    None => (self.current()?, here),
+                };
+                self.authored_arm(entry, decision, value.source, pattern.source);
                 let taken = self.decision(condition, true)?;
                 let bound = self.slots.clone();
                 self.path.push(taken);
@@ -1154,18 +1266,16 @@ impl Lowering<'_> {
         Ok(Reached::Value(()))
     }
 
-    /// Preserve the final guard's evaluation and source. An ordinary block
-    /// invariant requires every incoming edge to prove the guard true.
-    fn enter_final_arm(
-        &mut self,
-        condition: ValueId,
-        guard: &Expression,
-        arm: SourceOrigin,
-    ) -> Checked<()> {
-        let here = self.current()?;
-        let Some(ValueType::Scalar(ScalarType::Boolean, qualification)) = guard.result else {
-            return Err(self.internal("a final dispatch guard without a Boolean result"));
+    /// Prove the final Boolean test on its incoming edge. A value pattern's
+    /// test is the equality result, whose carrier can differ from the pattern's.
+    fn establish_final_test(&mut self, condition: ValueId, source: SourceOrigin) -> Checked<()> {
+        let Some(row) = self.tables.values.get(condition) else {
+            return Err(self.internal("final dispatch test has no value"));
         };
+        if row.rigid.is_some() || row.scalar_type != ScalarType::Boolean {
+            return Err(self.internal("a final dispatch guard without a Boolean result"));
+        }
+        let qualification = self.declared_qualification(condition)?;
         let formal = ValueId::new(1).expect("first scalar formal");
         self.establish_predicates(
             condition,
@@ -1173,9 +1283,8 @@ impl Lowering<'_> {
             qualification,
             &[self.decision(formal, true)?],
             Some(&terminal_check_tables::program::EstablishedCondition::DispatchCoverage),
-            guard.source,
+            source,
         )?;
-        self.authored_arm(self.current()?, here, arm, guard.source);
         Ok(())
     }
 
@@ -1401,12 +1510,7 @@ impl Lowering<'_> {
             },
         );
         self.parameter(established, result, scalar_type)?;
-        let original = self
-            .value_qualifications
-            .get((operand.get() - 1) as usize)
-            .copied()
-            .flatten()
-            .ok_or_else(|| self.internal("cast operand has no declared qualification"))?;
+        let original = self.declared_qualification(operand)?;
         let only_removes_qualifications = original != qualification
             && qualification.domains.is_subset_of(&original.domains)
             && (qualification.policy.is_none() || qualification.policy == original.policy);
@@ -1453,6 +1557,14 @@ impl Lowering<'_> {
         Ok(result)
     }
 
+    fn declared_qualification(&self, value: ValueId) -> Checked<crate::body::Qualification> {
+        self.value_qualifications
+            .get((value.get() - 1) as usize)
+            .copied()
+            .flatten()
+            .ok_or_else(|| self.internal("scalar operand has no declared qualification"))
+    }
+
     /// Declares `value` as the next scalar parameter of `block`.
     pub(super) fn parameter(
         &mut self,
@@ -1484,23 +1596,8 @@ impl Lowering<'_> {
         left: &Expression,
         right: &Expression,
     ) -> Evaluation<Value> {
-        let mut pending = vec![right, left];
-        let mut operands = std::iter::from_fn(|| {
-            while let Some(operand) = pending.pop() {
-                if let ExpressionKind::ShortCircuit {
-                    conjunction: nested,
-                    left,
-                    right,
-                } = &operand.kind
-                    && *nested == conjunction
-                {
-                    pending.extend([right.as_ref(), left.as_ref()]);
-                } else {
-                    return Some(operand);
-                }
-            }
-            None
-        });
+        let mut operands =
+            logical_operands(left, conjunction).chain(logical_operands(right, conjunction));
         let first = operands
             .next()
             .expect("a binary connective has a left operand");
@@ -1551,6 +1648,27 @@ impl Lowering<'_> {
         self.enter(join);
         Ok(Reached::Value(Value::Scalar(result)))
     }
+}
+
+/// Visit the operands of one connective in source order. Other connectives
+/// are values in this chain and retain their own short-circuit evaluation.
+fn logical_operands(root: &Expression, conjunction: bool) -> impl Iterator<Item = &Expression> {
+    let mut first = Some(root);
+    let mut pending = Vec::new();
+    std::iter::from_fn(move || {
+        let mut operand = first.take().or_else(|| pending.pop())?;
+        while let ExpressionKind::ShortCircuit {
+            conjunction: nested,
+            left,
+            right,
+        } = &operand.kind
+            && *nested == conjunction
+        {
+            pending.push(right);
+            operand = left;
+        }
+        Some(operand)
+    })
 }
 
 /// The arms of a value-position `match` lowered so far: for each that

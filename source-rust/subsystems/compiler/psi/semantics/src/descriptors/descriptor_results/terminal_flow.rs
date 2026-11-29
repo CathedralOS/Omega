@@ -65,8 +65,7 @@ fn record_owned_consumption(
         if argument.access != StructuralAccess::Owned {
             return Some(false);
         }
-        if let Some(source) = crate::structural_argument_source(machine, argument.place, 0)
-        {
+        if let Some(source) = crate::structural_argument_source(machine, argument.place, 0) {
             return Some(source.multiplicity != StructuralMultiplicity::Unrestricted);
         }
         match &exactly_one(machine.structural_places.iter(), |place| {
@@ -104,10 +103,8 @@ fn record_owned_consumption(
         }
     }
     if let Some(invocation) = operation.declared_invocation() {
-        let parameters = module.invocation_structural_parameters(
-            invocation.callee,
-            invocation.required_contract,
-        )?;
+        let parameters = module
+            .invocation_structural_parameters(invocation.callee, invocation.required_contract)?;
         consume_call(
             invocation.structural_arguments,
             parameters
@@ -123,7 +120,8 @@ fn record_owned_consumption(
     } = &operation.kind
     {
         let parameters = &module
-            .execution.dynamic_dispatch
+            .execution
+            .dynamic_dispatch
             .interface(*interface)?
             .slots
             .get(usize::try_from(*slot).ok()?)?
@@ -172,7 +170,7 @@ pub(crate) fn residence_rules(
                     let destination =
                         DescriptorLocation::whole(operation.result.structural()?.place);
                     for (at, source) in
-                        crate::storage::native_borrows::address_origin(machine, *address)
+                        crate::storage::native_borrows::address_origin(module, machine, *address)
                             .observed_sources()
                     {
                         if let Some(source) = capture(source, at)? {
@@ -462,10 +460,11 @@ fn adapt_flow(
                     .or_default()
                     .push((location, ScalarTerm::value(result.id, result.scalar_type)));
             }
-            let is_invocation = matches!(
-                &operation.kind,
-                terminal_psi::call_structural_argument_variants!(_arguments)
-            ) || matches!(&operation.kind, OperationKind::Call { .. });
+            let mut needs_invocation_summary =
+                matches!(
+                    &operation.kind,
+                    terminal_psi::call_structural_argument_variants!(_arguments)
+                ) || matches!(&operation.kind, OperationKind::Call { .. });
             // A scalar sibling does not observe the reference leaves
             // beside it. Retain the representation's projected uses;
             // reducing them to roots spuriously extends those loans.
@@ -800,7 +799,8 @@ fn adapt_flow(
                 } if event.modifies_resident() => {
                     payload_writes.push(payload_query(*place, path, None));
                 }
-                OperationKind::AtomicAccess { .. }
+                OperationKind::SelectMachine { .. }
+                | OperationKind::AtomicAccess { .. }
                 | OperationKind::AtomicFence { .. }
                 | OperationKind::StorageAddress { .. }
                 | OperationKind::StorageAlignment { .. }
@@ -971,14 +971,15 @@ fn adapt_flow(
                     ));
                 }
                 OperationKind::BorrowAt { address } => {
-                    let origin = crate::storage::native_borrows::address_origin(machine, *address);
+                    let origin =
+                        crate::storage::native_borrows::address_origin(module, machine, *address);
                     graph.native_address_borrow(
                         &module.types.structural_types,
                         position,
                         &mut step,
                         operation.id,
                         result?,
-                        origin.observed_sources().map(|(at, source)| (at, *source)),
+                        origin.observed_sources(),
                         origin.exact,
                         origin.parameters.clone(),
                         origin.opaque,
@@ -1066,6 +1067,14 @@ fn adapt_flow(
                     // payload origin, never the descriptor's home.
                     let captures_storage = match &operation.kind {
                         element_view_establish_pair_pattern!(source, element, ..) => {
+                            let access = if matches!(
+                                operation.kind,
+                                OperationKind::EstablishElementView { .. }
+                            ) {
+                                StructuralAccess::SharedBorrow
+                            } else {
+                                StructuralAccess::MutableBorrow
+                            };
                             crate::runtime_structural_path_tip(
                                 module.types.structural_types.iter(),
                                 *graph.place_types.get(&source.place)?,
@@ -1078,11 +1087,13 @@ fn adapt_flow(
                                     *element,
                                 )
                             })
-                            .is_some_and(|backing| match backing.storage {
-                                crate::CollectionStorage::Inline => true,
-                                crate::CollectionStorage::Borrowed => {
-                                    step.reborrows_view = true;
-                                    false
+                            .is_some_and(|backing| {
+                                match backing.storage {
+                                    crate::CollectionStorage::Inline => true,
+                                    crate::CollectionStorage::Borrowed => {
+                                        step.view_reborrow = Some(access);
+                                        false
+                                    }
                                 }
                             })
                         }
@@ -1283,6 +1294,7 @@ fn adapt_flow(
                             },
                             result.structural_type,
                             true,
+                            selector,
                         )?,
                     );
                     if let Some(source) = location(&graph, *source, path, *field) {
@@ -1326,6 +1338,7 @@ fn adapt_flow(
                             },
                             value_type,
                             false,
+                            selector,
                         )?,
                     );
                     if let (Some(destination), Some(source)) = (
@@ -1359,6 +1372,7 @@ fn adapt_flow(
                             *graph.place_types.get(destination)?,
                             path,
                             *field,
+                            graph.contents_transfers.get(&position)?,
                         )?);
                         step.may_escape = true;
                     }
@@ -1524,6 +1538,7 @@ fn adapt_flow(
                                 },
                                 result.structural_type,
                                 false,
+                                selector,
                             )?,
                         );
                     } else if operation.result.scalar_ref().is_none() {
@@ -1532,6 +1547,9 @@ fn adapt_flow(
                 }
                 OperationKind::EstablishRecord { fields }
                 | OperationKind::EstablishStructuralCase { fields, .. } => {
+                    let is_package = result.is_some_and(|result| {
+                        crate::packages::schema(module, result.structural_type).is_ok()
+                    });
                     for (field_ordinal, field) in fields.iter().enumerate() {
                         let destination = match &operation.kind {
                             OperationKind::EstablishStructuralCase {
@@ -1564,7 +1582,16 @@ fn adapt_flow(
                         if let Some(source) = field.value.as_structural() {
                             if let Some(source) = location(&graph, source.place, &source.path, None)
                             {
-                                step.copy_value(source, destination);
+                                if is_package {
+                                    let source_type = *graph.place_types.get(&source.root)?;
+                                    step.copy_package_field(
+                                        &module.types.structural_types,
+                                        (source, source_type),
+                                        (destination, result?.structural_type),
+                                    )?;
+                                } else {
+                                    step.copy_value(source, destination);
+                                }
                             } else {
                                 step.may_escape = true;
                             }
@@ -2006,33 +2033,73 @@ fn adapt_flow(
                         )?;
                     }
                     let mut declarations = module
-                        .interfaces.boundary_machines
+                        .interfaces
+                        .boundary_machines
                         .iter()
                         .filter(|declaration| declaration.id == *boundary);
-                    if let (Some(declaration), None) =
-                        (declarations.next(), declarations.next())
-                        && slot_kind != DescriptorSlotKind::AccessOrigins
-                    {
-                        insert_invocation(
-                            &mut graph.calls,
-                            position,
-                            provider_invocation(
-                                operation.id,
-                                &module.types.structural_types,
+                    if let (Some(declaration), None) = (declarations.next(), declarations.next()) {
+                        let park = super::boundary_calls::checked_park_anchor(
+                            module,
+                            machine,
+                            operation,
+                            declaration,
+                        );
+                        if let Some(shape) = park
+                            && matches!(
                                 slot_kind,
-                                declaration,
-                                structural_arguments,
-                                result,
-                                &graph.place_types,
-                            )?,
-                        )?;
+                                DescriptorSlotKind::BorrowedStorage
+                                    | DescriptorSlotKind::AccessOrigins
+                            )
+                            && result.is_none_or(|r| {
+                                plain_owned_shape(
+                                    module.types.structural_types.iter(),
+                                    r.structural_type,
+                                )
+                            })
+                        {
+                            // The sealed park reads the stored reference, not the
+                            // contents it points to. Keep that read at the actual
+                            // argument path so its owner's field policy still applies.
+                            let [request] = structural_arguments.as_slice() else {
+                                return None;
+                            };
+                            let mut anchor = descriptor_location(
+                                &module.types.structural_types,
+                                request.place,
+                                *graph.place_types.get(&request.place)?,
+                                &request.path,
+                                None,
+                            )?;
+                            anchor.path.push(DescriptorPathSegment::Field(shape.anchor));
+                            step.inputs.push((
+                                Some(anchor.clone()),
+                                Some((access_vocabulary::AccessOperation::Read, anchor.into())),
+                            ));
+                            // This graph records the operation itself. There is
+                            // no implementation to call for a second summary.
+                            needs_invocation_summary = false;
+                        } else if slot_kind != DescriptorSlotKind::AccessOrigins {
+                            insert_invocation(
+                                &mut graph.calls,
+                                position,
+                                provider_invocation(
+                                    operation.id,
+                                    &module.types.structural_types,
+                                    slot_kind,
+                                    declaration,
+                                    structural_arguments,
+                                    result,
+                                    &graph.place_types,
+                                )?,
+                            )?;
+                        }
                     }
                 }
                 _ => {}
             }
             // Record unresolved invocations only after attempting exact
             // construction; a later cohort cannot overwrite unknown effects.
-            if is_invocation && !graph.calls.contains_key(&position) {
+            if needs_invocation_summary && !graph.calls.contains_key(&position) {
                 graph.calls.insert(position, None);
             }
             record_owned_consumption(module, machine, operation, &mut step)?;

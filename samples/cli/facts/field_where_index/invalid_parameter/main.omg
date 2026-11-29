@@ -17,16 +17,16 @@ requires 0 <= index && index <= 4
     main.arr[index + 1]
 }
 
-machine use(main: @Main) -> i32 in Wrapping {
+machine read_index(main: @Main) -> i32 in Wrapping {
     read_at(main, main.k)
 }
 
-machine Main::main(main: @mutable Main) {
+machine check_index(main: @mutable Main) {
     main.k = 2;
-    main.r = use(main);
+    main.r = read_index(main);
     transition { _ -> successor(main) }
     machine successor(main: @mutable Main) {
-        main.r = use(main);
+        main.r = read_index(main);
         main.hits = main.r;
     }
 }
@@ -34,5 +34,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    check_index(@mutable entry_storage);
 }

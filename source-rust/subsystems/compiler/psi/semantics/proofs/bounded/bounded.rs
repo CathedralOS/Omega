@@ -164,7 +164,14 @@ pub(crate) mod admission {
             SourceCheckedOutsideOperation,
         }
 
-        crate::debug_display!(EvidenceError);
+        impl std::fmt::Display for EvidenceError {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                match self {
+                    Self::Certificate(error) => write!(f, "certificate: {error}"),
+                    _ => write!(f, "{self:?}"),
+                }
+            }
+        }
 
         impl std::error::Error for EvidenceError {}
 
@@ -222,7 +229,7 @@ pub(crate) mod admission {
                 assert!(matches!(
                     verify_obligation(&context, &query, &wrong, &[], owned.as_ref()),
                     Err(EvidenceError::Certificate(
-                        crate::ProofError::AssumptionConclusionMismatch(0)
+                        crate::ProofError::AssumptionConclusionMismatch(0, _)
                     ))
                 ));
             }
@@ -344,7 +351,9 @@ mod float_meaning;
 mod ieee_float_rules;
 mod integer_rules;
 mod kernel;
+mod mismatch;
 mod predicate_denotation;
+pub use mismatch::StatementMismatch;
 mod proof;
 pub(crate) mod term_matchers {
     use semantic_vocabulary::{IntegerMathTerm, IntegerType, ScalarTerm};
@@ -431,6 +440,7 @@ pub use integer_rules::integer_shift::{
     IntegerShiftChainWitnessError, IntegerShiftDirection, IntegerShiftStepWitness,
     check_integer_shift_chain_witness,
 };
+pub use integer_rules::open_terms::integer_subject_offset;
 pub use kernel::{KernelError, PrimitiveJudgment, decide_primitive};
 pub use mathematical_kernel::{
     Budget, Context, CoreError, DEFAULT_CONVERSION_STEPS, Declaration, DeclarationKind,
@@ -453,7 +463,7 @@ pub use predicate_denotation::{
     CheckedPredicateDenotations, CheckedValueEquations, PredicateDenotationError,
     check_predicate_denotations, check_predicate_denotations_with_value_equalities,
     check_predicate_evaluation_size, check_value_equality_denotation,
-    check_value_equality_substitution,
+    check_value_equality_substitution, closed_integer_relation,
 };
 pub use proof::subtract_antitone::{UnsignedDifference, unsigned_difference};
 pub use proof::{

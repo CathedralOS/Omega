@@ -674,7 +674,8 @@ pub(crate) struct Signatures<'a> {
     pub inferred_inputs: Option<&'a [MachineId]>,
     pub theorems: &'a [terminal_psi::TheoremParameter],
     pub machines: &'a IdTable<MachineId, Signature>,
-    pub declarations: &'a IdTable<semantic_vocabulary::ContractId, Signature>,
+    pub declarations:
+        &'a IdTable<semantic_vocabulary::ContractId, crate::read::DeclarationContract<'a>>,
     pub declaration_aliases:
         Option<&'a IdTable<semantic_vocabulary::ContractId, semantic_vocabulary::ContractId>>,
     pub boundaries: &'a crate::declare::boundaries::BoundaryNamespace,
@@ -713,7 +714,8 @@ impl<'a> Signatures<'a> {
                 required,
                 caller,
                 terminal_check_tables::Construct::Machine,
-            ),
+            )
+            .map(|contract| &contract.signature),
         }
     }
 
@@ -1022,6 +1024,17 @@ pub struct Body {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
+    /// Reserve this region's private register slot. Its first write supplies its value.
+    AssemblyRegister { slot: usize },
+    /// The catalog supplies the port service. Its source identity contributes to
+    /// the caller's reach and the same applied service owns the published write.
+    PortWrite {
+        port: Expression,
+        byte: Expression,
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+        source: SourceOrigin,
+    },
     /// Transfer to the next assembly block. Its predicates refer to the
     /// incoming slots in order; lowering binds them to the actual edge.
     AssemblyAdjacent {
@@ -1267,7 +1280,10 @@ pub(crate) fn scalar_clause_value(
                     scalar_type,
                 }
             }
-            ClauseOperand::Input(_) | ClauseOperand::Formal(_) | ClauseOperand::FloatMeaning(_) => {
+            ClauseOperand::Input(_)
+            | ClauseOperand::Formal(_)
+            | ClauseOperand::MathematicalApplication { .. }
+            | ClauseOperand::FloatMeaning(_) => {
                 return None;
             }
         };
@@ -1460,6 +1476,7 @@ pub enum ExpressionKind {
     /// position in the record's declaration and its operand; every field
     /// appears exactly once.
     Record {
+        package_witnesses: Vec<StructuralTypeId>,
         fields: Vec<(usize, Expression)>,
         erased: Vec<(StructuralFieldId, Expression)>,
     },
@@ -1505,12 +1522,9 @@ pub enum ExpressionKind {
     /// (a slot or a path beneath one, so observing it evaluates nothing),
     /// and arms and `default` are as in `Statement::Dispatch`. Over a scalar
     /// every arm is a `Selector::Value` tested in authored order against the
-    /// one value the subject evaluated to, there is no capture, and
-    /// `default` is always present: the wildcard, or the last arm of a
-    /// Boolean match whose arms name both values (patterns.md: "Boolean
-    /// coverage includes true/false").
-    /// A subjectless match retains each guard. Without a wildcard the last
-    /// guard owes coverage on all remaining arrivals.
+    /// captured subject. A subjectless match retains each guard. In either
+    /// form only a written wildcard supplies a default. Without one the final
+    /// test owes coverage on every remaining arrival.
     Match {
         capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
         subject: Box<Expression>,
@@ -1626,6 +1640,10 @@ impl ProofSupply {
 /// What a mathematical application applies (`ExpressionKind::Applied`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppliedHead {
+    /// A type supplied as a term of a universe, with no machine or value arguments.
+    Type(ValueType),
+    /// The projection from a mathematical quotient's carrier to its class.
+    Project(StructuralTypeId),
     /// A machine parameter of the machine whose body this is.
     Parameter(symbols::SymbolHandle),
     /// A generic mathematical machine.
@@ -1684,9 +1702,8 @@ pub enum Selector {
     /// `Integer` or `Boolean` literal of the subject's carrier, so it has no
     /// operand, storage use or call for a walker to visit.
     Value(Expression),
-    /// An arm of a match without a subject: it runs when this Boolean
-    /// condition is true. Its subject is the constant `true` and is never
-    /// evaluated or compared.
+    /// A Boolean condition in authored arm order. A record arm can project
+    /// its saved subject here. A subjectless arm evaluates only the condition.
     Guard(Expression),
 }
 

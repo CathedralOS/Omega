@@ -270,6 +270,32 @@ machine build_entry(cell: @Cell) {{
     assert_eq!(verdict(&source.replacen("@local", "cell", 1)), "accepted");
 }
 
+#[test]
+fn a_specialized_machine_cannot_return_local_bytes_for_its_declared_lifetime() {
+    let source = r#"
+machine view<'input, const N: u64>(input: @'input [u8; N]) -> @'input [u8] {
+    let local: [u8; 2] = [99u8, 100u8];
+    @local[..]
+}
+machine build_entry() {
+    let bytes: [u8; 2] = [31u8, 47u8];
+    let borrowed: @[u8] = view(@bytes);
+}
+"#;
+    let Ok(RouteVerdict::Rejected { violations, .. }) = judge_build(source) else {
+        panic!("expected rejection for returning a view of local bytes");
+    };
+    assert!(violations.iter().any(|violation| {
+        violation
+            .statement
+            .contains("this view borrows storage owned by the current invocation")
+    }));
+    assert_eq!(
+        verdict(&source.replace("@local[..]", "@input[..]")),
+        "accepted"
+    );
+}
+
 /// Returning the carrier keeps both possible input loans. At execution the
 /// write follows the chosen one, as for a selection inside the caller.
 #[test]
@@ -366,4 +392,19 @@ machine entry() crashes Trap {
         );
     let refused = run(&conflict).unwrap_err();
     assert!(refused.contains("ChangeWhileBorrowed"), "{refused}");
+}
+
+#[test]
+fn a_returned_case_keeps_its_payloads_input_lifetime() {
+    let source = r#"
+data Found<'a> { bytes: @'a [u8]; }
+data Maybe<T> { case Present(value: T); case Missing; }
+machine relay<'a, 'b>(first: Maybe<Found<'a>>, second: Maybe<Found<'b>>) -> Maybe<Found<'a>> {
+    first
+}
+machine build_entry() {}
+"#;
+    assert_eq!(verdict(source), "accepted");
+    let wrong = source.replace("    first\n", "    second\n");
+    assert!(verdict(&wrong).contains("another lifetime of the machine than its result names"));
 }

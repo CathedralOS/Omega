@@ -1,3 +1,5 @@
 public boundary trait Sink { machine emit() -> i32 reaches none crashes none; }
-public data Provider {}
-machine Provider::emit() -> i32 satisfies Sink::emit { 37 }
+
+public Provider satisfies Sink {
+    machine emit() -> i32 reaches none crashes none { 37 }
+}

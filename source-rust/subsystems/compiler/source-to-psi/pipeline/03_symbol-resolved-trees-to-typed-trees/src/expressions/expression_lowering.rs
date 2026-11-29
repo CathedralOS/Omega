@@ -850,12 +850,12 @@ pub(crate) mod expression {
                         // subject's record gives each place its field here.
                         // The arm keeps its own `has_rest`, so a field only
                         // `..` covers gets no row.
+                        let record = self.types_at(program, subject).record(subject)?;
                         let placed = crate::patterns::data_patterns::field_rows(
-                            program,
                             self.source,
                             subject,
                             written,
-                            None,
+                            record,
                         )?;
                         let written = if placed.is_some() { &[][..] } else { written };
                         for row in placed
@@ -1054,6 +1054,7 @@ pub(crate) mod expression {
                 pub(crate) program: Option<&'program resolved::SymbolResolvedTrees>,
                 pub(crate) source: &'program resolved::expression::ExpressionTable,
                 pub(crate) target_trees: &'target mut typed::TypedTrees,
+                local_types: Option<&'target crate::expressions::statement::LocalTypes>,
                 symbol_substitution:
                     Option<(symbols::SymbolHandle, typed::expression::ExpressionHandle)>,
                 source_owner: symbols::SymbolHandle,
@@ -1086,6 +1087,22 @@ pub(crate) mod expression {
             }
 
             impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
+                pub(super) fn types_at(
+                    &mut self,
+                    program: &'program resolved::SymbolResolvedTrees,
+                    subject: resolved::expression::ExpressionHandle,
+                ) -> crate::expressions::result_types::ExpressionTypes<'program, '_>
+                {
+                    crate::expressions::result_types::ExpressionTypes {
+                        source_trees: program,
+                        expressions: self.source,
+                        typed_trees: self.target_trees,
+                        source_owner: self.source_owner,
+                        type_reference_exposure: self.source.authored_expression_exposure(subject),
+                        locals: self.local_types,
+                    }
+                }
+
                 pub(crate) fn new(
                     program: Option<&'program resolved::SymbolResolvedTrees>,
                     source: &'program resolved::expression::ExpressionTable,
@@ -1100,6 +1117,7 @@ pub(crate) mod expression {
                         source,
                         target_trees,
                         symbol_substitution,
+                        local_types: None,
                         source_owner: symbols::SymbolHandle::invalid(),
                         fact_position: false,
                         proof_context: false,
@@ -1108,6 +1126,23 @@ pub(crate) mod expression {
                         match_captures: Vec::new(),
                         pending_blocks: None,
                     }
+                }
+
+                pub(crate) fn for_body(
+                    lowerer: &'target mut crate::lowerer::Lowerer<'program>,
+                ) -> Self {
+                    let program = lowerer.source_trees;
+                    let mut expressions = Self::new(
+                        Some(program),
+                        &program.tables.bodies.expressions,
+                        &mut lowerer.typed_trees,
+                        None,
+                    )
+                    .with_source_owner(lowerer.source_owner)
+                    .admitting_policy_operators(true)
+                    .collecting_blocks(&mut lowerer.pending_blocks, &lowerer.block_captures);
+                    expressions.local_types = Some(&lowerer.local_types);
+                    expressions
                 }
 
                 pub(crate) fn with_source_owner(mut self, owner: symbols::SymbolHandle) -> Self {
@@ -1621,6 +1656,7 @@ pub(crate) mod expression {
                                     typed::expression::TableCastExpression {
                                         value,
                                         target_type,
+                                        operand_type: Default::default(),
                                         recast_storage_type: Default::default(),
                                         result_type: typed::types::TypeReferenceHandle::invalid(),
                                         target_label,
@@ -2088,11 +2124,21 @@ pub(crate) mod expression {
                                 )))
                         }
                         resolved::expression::ExpressionNode::Member(member) => {
-                            let (selection, case_variant) = super::member_binding::selected_member(
-                                self.program,
-                                self.source,
-                                member,
-                            )?;
+                            let (mut selection, case_variant) =
+                                super::member_binding::selected_member(
+                                    self.program,
+                                    self.source,
+                                    member,
+                                )?;
+                            if selection == typed::expression::MemberSelection::Unresolved
+                                && case_variant.is_none()
+                                && let Some(program) = self.program
+                                && let Some(field) = self
+                                    .types_at(program, member.receiver)
+                                    .projection_field(member)?
+                            {
+                                selection = typed::expression::MemberSelection::Field(field);
+                            }
                             if matches!(
                                 selection,
                                 typed::expression::MemberSelection::CollectionMeasure(
@@ -2150,12 +2196,7 @@ pub(crate) mod expression {
                             {
                                 return Ok(substitution);
                             }
-                            let mut lowered = lower_table_name_path_node_into_table(
-                                self.source,
-                                self.target(),
-                                path,
-                            );
-                            if path.static_application.is_valid() {
+                            let static_application = if path.static_application.is_valid() {
                                 let selected = self
                                     .source
                                     .static_member(path.static_application)
@@ -2174,9 +2215,31 @@ pub(crate) mod expression {
                                         .authored_selection_occurrences(expression)
                                         .collect::<Vec<_>>(),
                                 )?;
-                                lowered.static_application =
-                                    self.target().insert_static_member(selected);
-                            }
+                                // An uninvoked data application already has its complete
+                                // type reference. Publish it as a type operand while it
+                                // still has the constructor's source and substitutions.
+                                if selected.type_reference.is_valid()
+                                    && !selected.symbol.is_valid()
+                                    && selected.application.is_none()
+                                    && selected.const_literal.is_none()
+                                    && selected.evidence_projection.is_none()
+                                {
+                                    return Ok(self.target().insert(
+                                        typed::expression::ExpressionNode::TypeExpression(
+                                            selected.type_reference,
+                                        ),
+                                    ));
+                                }
+                                self.target().insert_static_member(selected)
+                            } else {
+                                arena::Handle::invalid()
+                            };
+                            let mut lowered = lower_table_name_path_node_into_table(
+                                self.source,
+                                self.target(),
+                                path,
+                            );
+                            lowered.static_application = static_application;
                             Ok(self
                                 .target()
                                 .insert(typed::expression::ExpressionNode::Name(lowered)))
@@ -3177,9 +3240,7 @@ pub(crate) mod expression {
                         _ => Err(fail("lost its already-selected field")),
                     };
                 }
-                if !program.symbols.symbols().nodes().is_valid(selected)
-                    || program.symbols.get(selected).kind != SymbolKind::Field
-                {
+                if !program.is_record_field_declaration(selected) {
                     return Err(fail("has a missing, stale or non-field declaration"));
                 }
                 if let Target::Resolved(previous) = target {
@@ -3225,6 +3286,7 @@ pub(crate) mod expression {
                 match expressions.expression(callee) {
                     ExpressionNode::Member(member) => {
                         declared_receiver_field(program, expressions, member, 0).is_some()
+                            || operation_field(program, expressions, member).is_some()
                     }
                     _ => false,
                 }
@@ -3235,7 +3297,7 @@ pub(crate) mod expression {
                 /// its symbol and its name. After this the read is the same
                 /// member a named pattern or `subject.field` produces.
                 pub(crate) fn positional_member(
-                    &self,
+                    &mut self,
                     member: &TableMemberExpression,
                     expression: ExpressionHandle,
                 ) -> Result<
@@ -3249,12 +3311,15 @@ pub(crate) mod expression {
                         )
                         .with_source_span(at));
                     };
+                    let record = self
+                        .types_at(program, member.receiver)
+                        .record(member.receiver)?;
                     let field = crate::patterns::data_patterns::positional_field(
-                        program,
                         self.source,
                         member.receiver,
                         position,
                         at,
+                        record,
                     )?;
                     Ok((field.symbol, crate::lowerer::name::lower_name(&field.name)))
                 }
@@ -3335,7 +3400,37 @@ pub(crate) mod expression {
                             },
                         )
                     })
+                    .or_else(|| {
+                        program
+                            .and_then(|p| operation_field(p, expressions, member))
+                            .map(|symbol| (symbol, None))
+                    })
                     .unwrap_or_else(|| (member.member_symbol, member.case_variant.clone()))
+            }
+
+            fn operation_field(
+                program: &resolved::SymbolResolvedTrees,
+                expressions: &resolved::expression::ExpressionTable,
+                member: &TableMemberExpression,
+            ) -> Option<SymbolHandle> {
+                if member.position.is_some() || member.case_variant.is_some() {
+                    return None;
+                }
+                let receiver = declared_type(program, expressions, member.receiver, 0)?;
+                let TypeReference::Named { symbol, .. } = peel(program, receiver) else {
+                    return None;
+                };
+                let owner = program.roots.trait_definition(*symbol)?;
+                let mut matches = program
+                    .trait_machine_signatures(owner.machines)
+                    .iter()
+                    .filter(|op| {
+                        op.name.as_str() == member.member.as_str()
+                            && op.symbol.is_valid()
+                            && program.symbols.get(op.symbol).parent == *symbol
+                    });
+                let field = matches.next()?.symbol;
+                matches.next().is_none().then_some(field)
             }
 
             fn declared_receiver_field<'program>(
@@ -4112,22 +4207,6 @@ pub(crate) mod expression {
                 .lower(expression)
         }
 
-        pub(crate) fn lower_executable_expression_handle_from_table(
-            program: &resolved::SymbolResolvedTrees,
-            source: &resolved::expression::ExpressionTable,
-            target: &mut typed::TypedTrees,
-            expression: resolved::expression::ExpressionHandle,
-            source_owner: symbols::SymbolHandle,
-            pending_blocks: &mut Vec<crate::lowerer::PendingBlock>,
-            block_captures: &[crate::lowerer::BlockCapture],
-        ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
-            lowerer::ExpressionTableLowerer::new(Some(program), source, target, None)
-                .with_source_owner(source_owner)
-                .admitting_policy_operators(true)
-                .collecting_blocks(pending_blocks, block_captures)
-                .lower(expression)
-        }
-
         pub(crate) fn lower_expression_handle_from_table_in_fact_position(
             program: &resolved::SymbolResolvedTrees,
             source: &resolved::expression::ExpressionTable,
@@ -4151,16 +4230,6 @@ pub(crate) mod expression {
                 .admitting_policy_operators(admits_policy_operators)
                 .lower(expression)
         }
-
-        pub(crate) fn lower_transition_pattern(
-            program: &resolved::SymbolResolvedTrees,
-            source: &resolved::expression::ExpressionTable,
-            target: &mut typed::TypedTrees,
-            pattern: resolved::statement::TransitionPattern,
-        ) -> Result<typed::statement::TransitionPattern, Diagnostic> {
-            lowerer::ExpressionTableLowerer::new(Some(program), source, target, None)
-                .lower_transition_pattern(pattern)
-        }
     }
     pub(crate) use table::declared_receiver_method_target;
 
@@ -4170,24 +4239,7 @@ pub(crate) mod expression {
         lowerer: &mut Lowerer,
         expression: resolved::expression::ExpressionHandle,
     ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
-        let Lowerer {
-            typed_trees,
-            source_trees,
-            source_owner,
-            pending_blocks,
-            block_captures,
-            ..
-        } = lowerer;
-        let source = &source_trees.tables.bodies.expressions;
-        table::lower_executable_expression_handle_from_table(
-            source_trees,
-            source,
-            typed_trees,
-            expression,
-            *source_owner,
-            pending_blocks,
-            block_captures,
-        )
+        table::lowerer::ExpressionTableLowerer::for_body(lowerer).lower(expression)
     }
 
     pub(crate) fn lower_expression_handle(

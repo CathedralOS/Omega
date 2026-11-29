@@ -330,12 +330,13 @@ impl Program<'_> {
                         invocation.required_contract,
                     )?;
                     let envelope = if let Some(required) = invocation.required_contract {
-                        self.declaration_envelopes.get(required).ok_or_else(|| {
-                            unavailable(
-                                id,
-                                "selected public contract has no complete envelope coordinate",
-                            )
-                        })?
+                        let declaration = terminal_check_tables::row(
+                            &self.declarations,
+                            required,
+                            id,
+                            Construct::Machine,
+                        )?;
+                        &declaration.envelope
                     } else {
                         match invocation.target {
                             CallTarget::Machine(callee) => terminal_check_tables::row(
@@ -403,22 +404,23 @@ impl Program<'_> {
                                     .parameter_arguments
                                     .iter()
                                     .filter(|(argument, _)| *argument == source_position)
-                                    .map(|(_, parameter)| parameter.invocation(suffix))
-                                    .collect();
+                                    .map(|(_, parameter)| {
+                                        let borrowed = target_signature.borrowed.iter()
+                                            .any(|formal| formal.position == source_position);
+                                        parameter.invocation(suffix, borrowed).ok_or_else(|| {
+                                            unavailable(id, "the invocation path does not reach the borrowed callable")
+                                        })
+                                    })
+                                    .collect::<Checked<_>>()?;
                                 if !forwarded.is_empty() {
                                     union(&mut reached.invocations, &forwarded);
                                     continue;
                                 }
-                                let Some(ValueType::Scalar(
-                                    semantic_vocabulary::ScalarType::Callable(contract),
-                                    _,
-                                )) = actual.result
-                                else {
-                                    return Err(unavailable(
+                                let contract = callable_at(&self.records, actual.result, suffix)
+                                    .ok_or_else(|| unavailable(
                                         id,
-                                        "invocation permission actual has no retained callable type",
-                                    ));
-                                };
+                                        "invocation permission selects no callable in its actual",
+                                    ))?;
                                 let actual =
                                     self.callables.contracts.get(contract).ok_or_else(|| {
                                         unavailable(
@@ -451,7 +453,10 @@ impl Program<'_> {
                         }
                     }
                     for parameter in &invocation.selected_parameters {
-                        union(&mut reached.invocations, &[parameter.invocation(&[])]);
+                        let selection = parameter.invocation(&[], false).ok_or_else(|| {
+                            unavailable(id, "the selected reference has no callable value")
+                        })?;
+                        union(&mut reached.invocations, &[selection]);
                     }
                 }
                 let policy = policies
@@ -479,34 +484,26 @@ impl Program<'_> {
                 }
             }
             for (contract, policy) in declaration_policies.iter() {
-                let selected = self.declaration_selections.get(contract).ok_or_else(|| {
+                let declaration = self.declarations.get_mut(contract).ok_or_else(|| {
                     unavailable(
                         MachineId::new(1).expect("nonzero diagnostic"),
                         "public contract lost its selection coordinate",
                     )
                 })?;
-                let Some((caller, callee, ..)) = selected else {
+                let Some(selection) = &declaration.selection else {
                     continue;
                 };
                 let reached = published
-                    .get(*callee)
+                    .get(selection.body)
                     .ok_or_else(|| {
                         unavailable(
-                            *caller,
+                            selection.caller,
                             "selected public contract has no actual body envelope",
                         )
                     })?
                     .clone();
                 let next = policy.complete(reached);
-                let previous = self
-                    .declaration_envelopes
-                    .get_mut(contract)
-                    .ok_or_else(|| {
-                        unavailable(
-                            *caller,
-                            "selected public contract lost its complete envelope coordinate",
-                        )
-                    })?;
+                let previous = &mut declaration.envelope;
                 if *previous != next {
                     *previous = next;
                     changed = true;
@@ -518,14 +515,14 @@ impl Program<'_> {
         }
         // Public invocation contracts must be finite at publication. An open
         // static requirement elsewhere in the body graph is independent.
-        for (contract, selected) in self.declaration_selections.iter() {
-            if let Some((caller, ..)) = selected
+        for (contract, declaration) in self.declarations.iter() {
+            if let Some(selection) = &declaration.selection
                 && !self
-                    .declaration_axes(*caller, contract, &declaration_policies, &known)?
+                    .declaration_axes(selection.caller, contract, &declaration_policies, &known)?
                     .is_complete()
             {
                 return Err(unavailable(
-                    *caller,
+                    selection.caller,
                     "selected public contract depends on an unknown operational bound of its implementation",
                 ));
             }
@@ -668,9 +665,9 @@ impl Program<'_> {
         let policy = policies.get(contract).ok_or_else(|| {
             unavailable(caller, "selected public contract lost its declared policy")
         })?;
-        match self.declaration_selections.get(contract) {
-            Some(Some((_, selected, ..))) => known
-                .get(*selected)
+        match self.declarations.get(contract).map(|row| &row.selection) {
+            Some(Some(selection)) => known
+                .get(selection.body)
                 .map(|axes| axes.with_policy(policy))
                 .ok_or_else(|| {
                     unavailable(
@@ -688,21 +685,10 @@ impl Program<'_> {
 
     fn declaration_policies(&self) -> Checked<IdTable<ContractId, Policy>> {
         let diagnostic = MachineId::new(1).expect("nonzero diagnostic identity");
-        if self.declaration_signatures.len() != self.declaration_sources.len()
-            || self.declaration_signatures.len() != self.declaration_selections.len()
-            || self.declaration_signatures.len() != self.declaration_envelopes.len()
-        {
-            return Err(unavailable(
-                diagnostic,
-                "public contracts lost their exact source coordinate tables",
-            ));
-        }
         let mut policies = IdTable::default();
-        for (contract, signature) in self.declaration_signatures.iter() {
-            let envelope = self
-                .declaration_envelopes
-                .get(contract)
-                .ok_or_else(|| unavailable(diagnostic, "public contract has no source envelope"))?;
+        for (contract, declaration) in self.declarations.iter() {
+            let signature = &declaration.signature;
+            let envelope = &declaration.envelope;
             let policy = Policy {
                 reach: matches!(signature.reaches, crate::Ceiling::Authored(_))
                     .then(|| envelope.service_reach.clone()),
@@ -712,7 +698,7 @@ impl Program<'_> {
                 blocks: signature.operational.blocking,
                 termination: envelope.termination.clone(),
             };
-            if matches!(self.declaration_selections.get(contract), Some(None))
+            if declaration.selection.is_none()
                 && (policy.reach.is_none()
                     || policy.invokes.is_none()
                     || policy.suspends.is_none()
@@ -909,15 +895,12 @@ fn call_terminates(
     named: &IdTable<MachineId, bool>,
 ) -> bool {
     if let Some(required) = invocation.required_contract {
-        return program
-            .declaration_envelopes
-            .get(required)
-            .is_some_and(|envelope| {
-                matches!(
-                    envelope.termination,
-                    TerminalCallableTermination::Terminates { .. }
-                )
-            });
+        return program.declarations.get(required).is_some_and(|contract| {
+            matches!(
+                contract.envelope.termination,
+                TerminalCallableTermination::Terminates { .. }
+            )
+        });
     }
     match invocation.target {
         CallTarget::Machine(machine) => named.get(*machine) == Some(&true),
@@ -1041,23 +1024,107 @@ fn union<T: Clone + Ord>(to: &mut Vec<T>, from: &[T]) {
     to.sort();
     to.dedup();
 }
+/// A local record can be supplied by any constructor of its type. Read the
+/// contract at the invoked field even when its specific machine is unknown.
+fn callable_at(
+    records: &IdTable<semantic_vocabulary::StructuralTypeId, RecordType>,
+    actual: Option<ValueType>,
+    path: &[semantic_vocabulary::InvocationPathSegment],
+) -> Option<semantic_vocabulary::CallableContractId> {
+    use semantic_vocabulary::{InvocationPathSegment as Step, ScalarType};
+
+    let mut ty = actual?;
+    let mut path = path.iter();
+    while let Some(step) = path.next() {
+        let ValueType::Record(id, _, _) = ty else {
+            return None;
+        };
+        let owner = records.get(id)?;
+        ty = match step {
+            Step::Field(name) => {
+                owner
+                    .fields()
+                    .iter()
+                    .find(|field| field.identity == *name)?
+                    .value_type
+            }
+            Step::Case(name) => {
+                let case = owner.cases().iter().find(|case| case.identity == *name)?;
+                let Step::Field(name) = path.next()? else {
+                    return None;
+                };
+                case.fields
+                    .iter()
+                    .find(|field| field.identity == *name)?
+                    .value_type
+            }
+            Step::FixedIndex(index) => {
+                let StorageShape::FixedArray {
+                    element, length, ..
+                } = owner.shape
+                else {
+                    return None;
+                };
+                if *index >= length.literal()? {
+                    return None;
+                }
+                ValueType::record(element)
+            }
+            Step::Referent => {
+                let StorageShape::Reference { referent, .. } = owner.shape else {
+                    return None;
+                };
+                ValueType::record(referent)
+            }
+        };
+    }
+    let scalar = match ty {
+        ValueType::Scalar(scalar, _) => scalar,
+        ValueType::Record(id, _, _) => {
+            let StorageShape::PrimitiveScalar { scalar_type, .. } = records.get(id)?.shape else {
+                return None;
+            };
+            scalar_type
+        }
+        ValueType::Rigid(_) => return None,
+    };
+    match scalar {
+        ScalarType::Callable(contract) => Some(contract),
+        _ => None,
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct FormalSelection {
     position: u32,
     path: Vec<semantic_vocabulary::InvocationPathSegment>,
+    /// Reference carriers formed while selecting this caller place. A use
+    /// of their referent denotes the selected place itself.
+    borrows: usize,
 }
 impl FormalSelection {
-    fn invocation(&self, suffix: &[semantic_vocabulary::InvocationPathSegment]) -> Invocation {
+    fn invocation(
+        &self,
+        suffix: &[semantic_vocabulary::InvocationPathSegment],
+        borrowed_formal: bool,
+    ) -> Option<Invocation> {
+        use semantic_vocabulary::InvocationPathSegment as Step;
+        // Passing a borrowed formal already lends its referent. An owned
+        // reference actual retains each still-present layer in the callee.
+        let pending = self.borrows.saturating_sub(usize::from(borrowed_formal));
+        let (through, suffix) = suffix.split_at_checked(pending)?;
+        if !through.iter().all(|step| *step == Step::Referent) {
+            return None;
+        }
         if self.path.is_empty() && suffix.is_empty() {
-            return Invocation::Parameter(self.position);
+            return Some(Invocation::Parameter(self.position));
         }
         let mut path = Vec::with_capacity(self.path.len() + suffix.len());
         path.extend_from_slice(&self.path);
         path.extend_from_slice(suffix);
-        Invocation::ProjectedParameter {
+        Some(Invocation::ProjectedParameter {
             parameter: self.position,
             path,
-        }
+        })
     }
 }
 struct Use<'a> {
@@ -1105,6 +1172,7 @@ impl<'a> CallCollector<'a> {
                     position: u32::try_from(position)
                         .map_err(|_| unavailable(id, "invocation parameter coordinate overflow"))?,
                     path: Vec::new(),
+                    borrows: 0,
                 });
             }
         }
@@ -1188,6 +1256,9 @@ impl<'a> CallCollector<'a> {
                     return false;
                 };
                 for selection in &mut found[cut..] {
+                    if selection.borrows != 0 {
+                        return false;
+                    }
                     if let Some(case) = case {
                         selection.path.push(Step::Case(case.identity.clone()));
                     }
@@ -1201,7 +1272,11 @@ impl<'a> CallCollector<'a> {
                     return false;
                 }
                 for selection in &mut found[cut..] {
-                    selection.path.push(Step::Referent);
+                    if selection.borrows != 0 {
+                        selection.borrows -= 1;
+                    } else {
+                        selection.path.push(Step::Referent);
+                    }
                 }
                 true
             }
@@ -1220,11 +1295,23 @@ impl<'a> CallCollector<'a> {
                     return false;
                 }
                 for selection in &mut found[cut..] {
+                    if selection.borrows != 0 {
+                        return false;
+                    }
                     selection.path.push(Step::FixedIndex(index));
                 }
                 true
             }
-            E::Borrow { place, .. } => self.traced(place, found),
+            E::Borrow { place, .. } => {
+                let cut = found.len();
+                if !self.traced(place, found) {
+                    return false;
+                }
+                for selection in &mut found[cut..] {
+                    selection.borrows += 1;
+                }
+                true
+            }
             E::MachineValue { .. } => true,
             E::Requalify(value) => self.traced(value, found),
             _ => match Self::slot(expression).and_then(|slot| self.parameters.get(slot)) {
@@ -1248,6 +1335,16 @@ impl<'a> CallCollector<'a> {
 
 fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>) {
     match statement {
+        Statement::PortWrite {
+            port,
+            byte,
+            source_service,
+            ..
+        } => {
+            union_services(&mut calls.services, &[*source_service]);
+            collect_expression(port, calls);
+            collect_expression(byte, calls);
+        }
         Statement::Observe { value, .. }
         | Statement::Bind { value, .. }
         | Statement::Evaluate {
@@ -1264,6 +1361,7 @@ fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>
         // binding; its initializer's calls were charged at that earlier Bind.
         Statement::CaptureReference { .. } => {}
         Statement::Witness { .. }
+        | Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
         | Statement::Declare { .. } => {}
         Statement::Dispatch {
@@ -1458,8 +1556,8 @@ impl Program<'_> {
                 source_roots(row, &mut roots);
             }
         }
-        for (_, row) in self.declaration_envelopes.iter() {
-            source_roots(row, &mut roots);
+        for row in self.declarations.values() {
+            source_roots(&row.envelope, &mut roots);
         }
         for (_, row) in self.boundaries.rows.iter() {
             source_roots(&row.envelope, &mut roots);

@@ -500,7 +500,7 @@ impl RealizedTargetSupply {
         let target = realization
             .target()
             .ok_or("folded constants require an explicit target")?;
-        let closure = reach.bind(original.view(), target, realization.plans().plans())?;
+        let closure = reach.bind(original.view(), target, realization)?;
         if closure.dependencies.is_empty() {
             return Ok(None);
         }

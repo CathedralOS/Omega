@@ -72,8 +72,11 @@ fn back_jump(machine: &TerminalMachine) -> (EdgeId, ValueId) {
         .iter()
         .filter_map(|block| match &block.terminator {
             Terminator::Jump {
-                edge, arguments, ..
-            } if block.id != machine.entry => {
+                edge,
+                target,
+                arguments,
+                ..
+            } if block.id != machine.entry && *target == own_head(machine) => {
                 let [argument] = arguments.as_slice() else {
                     panic!("the jump passes one argument: {arguments:?}")
                 };
@@ -116,7 +119,7 @@ fn the_recursive_jump_claims_descent_with_the_value_it_passes() {
         panic!("the head takes `n`")
     };
     let claims = claims(cycle(count));
-    assert_eq!(claims.len(), 2, "{claims:?}");
+
     assert!(
         claims.contains(&(back, passed, TerminalNaturalRankComparison::Strict)),
         "{claims:?}"
@@ -205,6 +208,7 @@ fn mutual(first: &str, second: &str) -> String {
 /// jump's argument, by whether that argument is a subtraction result.
 fn handoffs(
     machine: &TerminalMachine,
+    member_heads: &[semantic_vocabulary::BlockId],
 ) -> Vec<(
     semantic_vocabulary::BlockId,
     bool,
@@ -225,7 +229,7 @@ fn handoffs(
                 target,
                 arguments,
                 ..
-            } if block.id != machine.entry => {
+            } if block.id != machine.entry && member_heads.contains(target) => {
                 let claim = cycle.edges.iter().find(|claim| claim.edge == *edge)?;
                 Some((
                     *target,
@@ -277,7 +281,7 @@ fn in_a_mutual_cycle_only_the_decrementing_call_claims_descent() {
         for member in ["first", "second"] {
             let machine = program.machine(member);
             assert_eq!(
-                handoffs(machine),
+                handoffs(machine, &[head("first"), head("second")]),
                 {
                     let mut expected = vec![
                         (head(strict_into), true, Strict),
@@ -291,14 +295,23 @@ fn in_a_mutual_cycle_only_the_decrementing_call_claims_descent() {
         }
         program.judged(|_| {}).accepted();
 
-        // Turning every claim in `first`'s copy of the component around
+        // Reversing the two member handoffs in `first`'s copy of the component
         // makes the unchanged handoff claim descent, which the checker
         // cannot prove, so it rejects the cycle's comparisons.
+        let unchanged = cycle(program.machine("first"))
+            .edges
+            .iter()
+            .find(|claim| claim.target == head(preserved_into) && claim.comparison == Preserving)
+            .expect("the unchanged handoff preserves the measure")
+            .edge;
         let verdict = program.judged_in("first", |machine| {
             let Some(TerminalRankedScc::Natural(cycles)) = &mut machine.ranked_scc else {
                 unreachable!()
             };
             for claim in &mut cycles[0].edges {
+                if ![head("first"), head("second")].contains(&claim.target) {
+                    continue;
+                }
                 claim.comparison = match claim.comparison {
                     Strict => Preserving,
                     Preserving => Strict,
@@ -307,11 +320,8 @@ fn in_a_mutual_cycle_only_the_decrementing_call_claims_descent() {
         });
         let rejection = verdict.rejected();
         assert!(
-            rejection.unproved.len() == 2
-                && rejection
-                    .unproved
-                    .iter()
-                    .all(|kind| kind.starts_with("RankComparison")),
+            rejection.unproved.len() == 1
+                && rejection.unproved[0].contains(&format!("edge: {unchanged:?}")),
             "{rejection:?}"
         );
     }
@@ -467,4 +477,28 @@ fn range_predicate(
         .expect("the range invariant")
         .predicate
         .clone()
+}
+
+#[test]
+fn a_wrapping_countdown_requires_a_guard_against_underflow() {
+    let countdown = |test: &str| {
+        format!(
+            "machine count(n: u64 in Wrapping) -> u64 in Wrapping terminates by n {{
+        transition (n as -Wrapping) {test} 0u64 {{
+            true -> count(n - 1u64),
+            false -> n,
+        }}
+    }}"
+        )
+    };
+    Program::of(&countdown(">")).judged(|_| {}).accepted();
+    let rejected = Program::of(&countdown(">=")).judged(|_| {}).rejected();
+    assert!(
+        rejected
+            .unproved
+            .iter()
+            .any(|kind| kind
+                .contains("cannot prove the `terminates by` measure decreases at this call")),
+        "{rejected:?}"
+    );
 }

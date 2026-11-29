@@ -291,6 +291,7 @@ impl Definitions {
                     SignatureEntryKind::Data { .. }
                     | SignatureEntryKind::Record { .. }
                     | SignatureEntryKind::Boolean
+                    | SignatureEntryKind::TypeParameter { .. }
                     | SignatureEntryKind::FunctionType
                     | SignatureEntryKind::Encoding { .. }
                     | SignatureEntryKind::Scheme
@@ -1857,6 +1858,23 @@ pub(crate) fn prove_licensed(
     // The box of a strict statement is introduced from a proof of that
     // statement, and a squash is proved strictly (`squashed`).
     let head = weak_head_normalize(arena, context.signature(), goal, conversion)?;
+    if matches!(arena.get(head), Term::Id { .. }) {
+        // Check a supplied equality before enumerating instances of every
+        // universally quantified hypothesis. A named lemma can already prove
+        // the goal by evaluation of its arguments or transparent definitions.
+        let mut direct = Budget::new(
+            conversion
+                .remaining()
+                .min(proof_admission::DEFAULT_CONVERSION_STEPS),
+        );
+        for &citation in citations.iter().rev() {
+            match proof_admission::check_type(arena, context, citation, goal, &mut direct) {
+                Ok(()) => return Ok(citation),
+                Err(CoreError::StepCeiling) => break,
+                Err(_) => {}
+            }
+        }
+    }
     match arena.get(head) {
         Term::Pi { .. } => {
             // A hypothesis about every index of a particular sequence is
@@ -2827,6 +2845,15 @@ impl From<SearchError> for Unproved {
     }
 }
 
+mod finite_sum;
+
+#[derive(Clone)]
+struct FiniteSum {
+    record: StructuralTypeId,
+    cases: Vec<semantic_vocabulary::StructuralCaseId>,
+    reconstruction: finite_sum::Reconstruction,
+}
+
 struct Declarations<'a> {
     module: &'a TerminalModule,
     machine: &'a TerminalMachine,
@@ -2843,6 +2870,9 @@ struct Declarations<'a> {
     entries: Vec<(Named, TermHandle)>,
     signature: Vec<Declaration>,
     products: Vec<Product>,
+    sums: Vec<FiniteSum>,
+    /// The storage observation and the case test it denotes on its sum value.
+    case_values: Vec<(semantic_vocabulary::ValueId, TermHandle)>,
     /// Records whose carrier is being declared, so a record that contained
     /// itself would be refused rather than declared forever.
     declaring: Vec<StructuralTypeId>,
@@ -2858,11 +2888,13 @@ struct Declarations<'a> {
 pub(crate) struct CheckedIdentityTable {
     suppliers: Vec<(u32, u32)>,
     arena: TermArena,
-    /// The table's declarations, every one ordinary and checked by the
-    /// kernel together.
+    /// The declarations the kernel checked together, including each finite
+    /// sum's inductive declaration, constructors and recursor.
     declarations: Vec<Declaration>,
+    all_ordinary: bool,
     entries: Vec<(Named, TermHandle)>,
     products: Vec<Product>,
+    sums: Vec<FiniteSum>,
 }
 
 /// A generic check form's Identity table, checked, or the reason it could
@@ -2913,16 +2945,6 @@ pub(crate) fn check_identity_table(
         Ok::<_, &'static str>(())
     })();
     read.map_err(|why| format!("the machine's Identity table cannot be declared: {why}"))?;
-    // A checked table is extended without being checked again, from its
-    // declarations alone, which holds only for ordinary declarations: an
-    // inductive one is checked with tables of its own.
-    if declarations
-        .signature
-        .iter()
-        .any(|declaration| !matches!(declaration.kind, DeclarationKind::Ordinary))
-    {
-        return Err("the machine's Identity table declares an inductive type".to_owned());
-    }
     check_signature(
         &mut declarations.arena,
         &declarations.signature,
@@ -2938,9 +2960,14 @@ pub(crate) fn check_identity_table(
             .map(|supplier| (supplier.arena_index(), supplier.generation()))
             .collect(),
         arena: declarations.arena,
+        all_ordinary: declarations
+            .signature
+            .iter()
+            .all(|entry| matches!(entry.kind, DeclarationKind::Ordinary)),
         declarations: declarations.signature,
         entries: declarations.entries,
         products: declarations.products,
+        sums: declarations.sums,
     })
 }
 
@@ -2960,6 +2987,8 @@ impl<'a> Declarations<'a> {
             entries: Vec::new(),
             signature: Vec::new(),
             products: Vec::new(),
+            sums: Vec::new(),
+            case_values: Vec::new(),
             declaring: Vec::new(),
             suppliers: None,
         }
@@ -2986,6 +3015,8 @@ impl<'a> Declarations<'a> {
                 .collect(),
             signature: table.declarations.clone(),
             products: table.products.clone(),
+            sums: table.sums.clone(),
+            case_values: Vec::new(),
             declaring: Vec::new(),
             suppliers: Some(table.suppliers.clone()),
         }
@@ -2997,7 +3028,13 @@ impl<'a> Declarations<'a> {
 
     fn entry(&mut self, key: Named, ty: TermHandle) -> Result<TermHandle, &'static str> {
         if let Some(index) = self.known(&key) {
-            if !self.arena.structurally_equal(self.signature[index].ty, ty) {
+            let Term::Constant { declaration, .. } = self.arena.get(self.entries[index].1) else {
+                return Err("a named signature entry has no declaration");
+            };
+            if !self
+                .arena
+                .structurally_equal(self.signature[declaration as usize].ty, ty)
+            {
                 return Err("the same signature entry has two different types");
             }
             return Ok(self.entries[index].1);
@@ -3104,9 +3141,9 @@ impl<'a> Declarations<'a> {
         self.field_carrier(FieldCarrier::Clause(carrier))
     }
 
-    /// A concrete record is the product of its fields' carriers; every other
-    /// carrier (including sums, arrays, views, references, atomics, and erased
-    /// fields) is an opaque type.
+    /// A record is the product of its fields. A sum with only nullary
+    /// constructors has its own nominal inductive type. Other structural
+    /// carriers, including sums with payloads, stay opaque here.
     fn field_carrier(&mut self, carrier: FieldCarrier) -> Result<TermHandle, &'static str> {
         let key = Named::Carrier(carrier);
         if let Some(index) = self.known(&key) {
@@ -3115,9 +3152,43 @@ impl<'a> Declarations<'a> {
         let universe = self
             .arena
             .insert(Term::Sort(Sort::Type(Level::Constant(0))));
+        if carrier == FieldCarrier::Clause(ClauseCarrier::Scalar(ScalarType::Boolean)) {
+            let two = self.arena.insert(Term::Two);
+            return self.declare(key, Declaration::definition(0, universe, two));
+        }
         let FieldCarrier::Clause(ClauseCarrier::Structural(record)) = carrier else {
             return self.entry(key, universe);
         };
+        if let Some(cases) = self.module.structural_type(record).and_then(|declaration| {
+            let terminal_psi::StructuralTypeShape::Sum { cases } = &declaration.shape else {
+                return None;
+            };
+            (declaration.quotient_carrier.is_none()
+                && declaration.scalar_restriction.is_none()
+                && !cases.is_empty()
+                && cases.iter().all(|case| case.fields.is_empty()))
+            .then_some(cases)
+        }) {
+            let first = u32::try_from(self.signature.len())
+                .map_err(|_| "sum declaration exceeds the signature")?;
+            let data = PlainData::new(vec![Vec::new(); cases.len()])
+                .ok_or("the sum has no constructors")?;
+            self.signature
+                .extend(data.declarations(&mut self.arena, first));
+            let ty = self.arena.insert(Term::Constant {
+                declaration: first,
+                levels: Vec::new(),
+            });
+            self.entries.push((key, ty));
+            let reconstruction = finite_sum::Reconstruction::of(&mut self.arena, data, first, ty)
+                .ok_or("the finite sum has a constructor with fields")?;
+            self.sums.push(FiniteSum {
+                record,
+                cases: cases.iter().map(|case| case.id).collect(),
+                reconstruction,
+            });
+            return Ok(ty);
+        }
         let Some(fields) = self.product_fields(record) else {
             return self.entry(key, universe);
         };
@@ -3211,7 +3282,8 @@ impl<'a> Declarations<'a> {
             ))
         } else if !binders.is_empty() {
             return Err("law names storage outside its telescope");
-        } else if self.product(FieldCarrier::Clause(carrier))?.is_some()
+        } else if (self.product(FieldCarrier::Clause(carrier))?.is_some()
+            || matches!(carrier, ClauseCarrier::Structural(sum) if self.sums.iter().any(|known| known.record == sum)))
             && let Some(contents) =
                 self.contents_of(root, &mut Vec::new(), FieldCarrier::Clause(carrier))?
         {
@@ -3252,6 +3324,43 @@ impl<'a> Declarations<'a> {
             let term = self.scalar(&held, &[])?;
             self.contents.push(held);
             return Ok(Some(term));
+        }
+        let ty = self.field_carrier(carrier)?;
+        if let FieldCarrier::Clause(ClauseCarrier::Structural(record)) = carrier
+            && let Some(position) = self.sums.iter().position(|sum| sum.record == record)
+        {
+            let key = if path.is_empty() {
+                Named::Input(root)
+            } else {
+                Named::Field(root, path.clone())
+            };
+            let sum = &self.sums[position];
+            let mut named = Vec::new();
+            if let Some(entry) = self.entry.as_deref_mut() {
+                for (position, &case) in sum.cases.iter().enumerate() {
+                    match entry.case(root, path, case) {
+                        Ok(crate::CaseAnswer::Holds(true)) => {
+                            return Ok(Some(sum.reconstruction.constructor(position)));
+                        }
+                        Ok(crate::CaseAnswer::Named(id)) => {
+                            named.push((id, sum.reconstruction.tests[position]))
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let value = self.entry(key, ty)?;
+            for (id, test) in named {
+                let tested = self.arena.apply_arguments(test, &[value]);
+                if !self.case_values.iter().any(|&(seen, observation)| {
+                    seen == id && self.arena.structurally_equal(observation, tested)
+                }) {
+                    self.case_values.push((id, tested));
+                    self.contents
+                        .push(ScalarTerm::value(id, ScalarType::Boolean));
+                }
+            }
+            return Ok(Some(value));
         }
         let Some(fields) = self.product(carrier)?.map(|product| product.fields.clone()) else {
             let ty = self.field_carrier(carrier)?;
@@ -3345,9 +3454,25 @@ impl<'a> Declarations<'a> {
                         .map_err(|_| "too many law formals")?,
                 )))
             }
-            ScalarTerm::Boolean(_)
-            | ScalarTerm::Integer { .. }
-            | ScalarTerm::IeeeFloatLiteral(_) => self.entry(Named::Scalar(term.clone()), ty),
+            ScalarTerm::Boolean(value) => {
+                Ok(self
+                    .arena
+                    .insert(if *value { Term::TwoZero } else { Term::TwoOne }))
+            }
+            ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Boolean,
+            } => {
+                let mut observations = self.case_values.iter().filter(|(known, _)| known == id);
+                match (observations.next(), observations.next()) {
+                    (Some((_, test)), None) => Ok(*test),
+                    (None, _) => self.entry(Named::Scalar(term.clone()), ty),
+                    _ => Err("a Boolean observation names more than one sum case test"),
+                }
+            }
+            semantic_vocabulary::scalar_integer_literal!() | ScalarTerm::IeeeFloatLiteral(_) => {
+                self.entry(Named::Scalar(term.clone()), ty)
+            }
             _ if binders.is_empty() => self.entry(Named::Scalar(term.clone()), ty),
             _ => Err("no whole-value mathematical input for this scalar operand"),
         }
@@ -3517,6 +3642,9 @@ impl<'a> Declarations<'a> {
                     self.input(input.root(), input.path(), value.carrier, binders)?
                 }
                 ClauseOperand::Scalar(term) => self.scalar(term, binders)?,
+                ClauseOperand::MathematicalApplication { .. } => {
+                    return Err("mathematical machine outside its signature");
+                }
                 ClauseOperand::Application {
                     declaration,
                     arguments,
@@ -3672,6 +3800,14 @@ impl<'a> Declarations<'a> {
         let Err(SearchError::NoProof) = whole else {
             return whole.map_err(Unproved::from);
         };
+        if let FieldCarrier::Clause(ClauseCarrier::Structural(record)) = carrier
+            && let Some(sum) = self.sums.iter().find(|sum| sum.record == record)
+        {
+            return sum
+                .reconstruction
+                .prove_from_case_tests(&mut self.arena, context, left, right, citations, budget)
+                .map_err(Unproved::from);
+        }
         let Some(product) = self.product(carrier).map_err(|_| SearchError::NoProof)? else {
             return Err(SearchError::NoProof.into());
         };
@@ -3769,7 +3905,6 @@ pub(crate) fn discharge(
         Some(table) => Declarations::from_table(module, machine, table, entry),
         None => Declarations::new(module, machine, Some(entry)),
     };
-    let expected = declarations.identity(goal, &[]).map_err(unavailable)?;
     let mut proofs = Vec::new();
     let mut citations = Vec::new();
     let mut premises = Vec::new();
@@ -3871,6 +4006,7 @@ pub(crate) fn discharge(
         premises.push(declarations.identity(actual, &[]).map_err(unavailable)?);
         citations.push(row);
     }
+    let expected = declarations.identity(goal, &[]).map_err(unavailable)?;
     // An equality of a value an input's field held at entry, such as the
     // instantiated requirement `a.x == b.x`, is a field identity the goal
     // may rebuild a record from. Other scalar equalities stay with the
@@ -4005,16 +4141,17 @@ pub(crate) fn discharge(
     declarations
         .declare_integer_bridges()
         .map_err(unavailable)?;
-    // Only what this obligation added after the table is checked here.
+    // A table of ordinary declarations can be extended directly. Rechecking
+    // an inductive block also reconstructs its constructor and recursor tables.
     let signature = match table {
-        Some(table) => extend_signature(
+        Some(table) if table.all_ordinary => extend_signature(
             &mut declarations.arena,
             &Signature::from_declarations(table.declarations.clone()),
             &declarations.signature[table.declarations.len()..],
             &mut budget,
         )
         .map_err(|refused| refused.error),
-        None => check_signature(
+        _ => check_signature(
             &mut declarations.arena,
             &declarations.signature,
             &mut budget,

@@ -200,6 +200,21 @@ fn a_recursive_view_must_reborrow_its_last_live_carrier() {
 }
 
 #[test]
+fn a_shared_slice_can_supply_a_later_argument_after_forming_its_tail() {
+    let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
+    let source = r#"
+        public machine sum(items: @[u64], acc: u64) -> u64
+        terminates by items -> Slice::Length {
+            transition items.length > 0 {
+                true -> sum(items[1..], acc +% items[0]),
+                _ -> (acc)
+            }
+        }"#;
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+}
+
+#[test]
 fn a_copied_record_does_not_keep_its_slice_cursor_live() {
     let package = PackageKeyIdentity::from_digest([0x78; 32]).unwrap();
     let source = r#"
@@ -2440,31 +2455,63 @@ fn the_order_files_are_met_in_does_not_change_the_published_psi() {
     );
 }
 
+fn proof_product(source: &str) -> StageSource<'static> {
+    let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
+    let (mut files, root) = captured(package, source);
+    let core = Path::new("toolchain/core");
+    let foundation = files
+        .add_with_metadata(
+            core.join("foundation.omg"),
+            include_str!("../../../../../source/library/core/foundation.omg").into(),
+            core.to_owned(),
+            None,
+            SourceOrigin::Toolchain,
+        )
+        .source_id;
+    let mut stage = product(files, root, package, &[]).unwrap();
+    stage.parsed.roots.push(foundation);
+    stage
+        .parsed
+        .imports
+        .push(SourceScopedTopLevelBinding::file_import(
+            root, foundation, "proof",
+        ));
+    stage
+}
+
+#[test]
+fn unbounded_integer_identity_publishes_and_reopens_with_its_original_values() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, Proposition, ScalarTerm};
+
+    for (carrier, sign) in [("i", IntegerSign::Signed), ("u", IntegerSign::Unsigned)] {
+        let source = format!("use {{omega}}/language/core/foundation.omg as proof;
+            let same(x: {carrier}, y: {carrier}): |proof|::Type<0> = |proof|::Identity::<{carrier}>(x, y);
+            public machine forward(x: {carrier}, y: {carrier}) requires x == y ensures same(x, y) {{}}
+            public machine backward(x: {carrier}, y: {carrier}) requires same(x, y) ensures x == y {{}}
+            machine main() ensures same(340282366920938463463374607431768211456{carrier},
+                                         340282366920938463463374607431768211456{carrier}) {{}}");
+        let bytes = compile(proof_product(&source), None).unwrap().to_bytes();
+        let received = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+        let integer = IntegerType::unbounded(sign);
+        let literal =
+            ScalarTerm::integer_literal(integer, bignum::BigInt::from_i128(1).shl_bits(128))
+                .unwrap();
+        assert!(received.semantic_module().machines.iter().any(|machine| {
+            machine.ensures.iter().any(|clause| {
+                let Proposition::DeclarationIdentity(identity) = &clause.proposition else {
+                    return false;
+                };
+                identity.integer_subjects() == Some((integer, &literal, &literal))
+            })
+        }));
+        assert_eq!(received.to_bytes(), bytes);
+    }
+}
+
 #[test]
 fn identity_checks_the_complete_applied_data_type_of_both_subjects() {
-    let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
-    let check = |source: &str| {
-        let (mut files, root) = captured(package, source);
-        let core = Path::new("toolchain/core");
-        let foundation = files
-            .add_with_metadata(
-                core.join("foundation.omg"),
-                include_str!("../../../../../source/library/core/foundation.omg").into(),
-                core.to_owned(),
-                None,
-                SourceOrigin::Toolchain,
-            )
-            .source_id;
-        let mut stage = product(files, root, package, &[]).unwrap();
-        stage.parsed.roots.push(foundation);
-        stage
-            .parsed
-            .imports
-            .push(SourceScopedTopLevelBinding::file_import(
-                root, foundation, "proof",
-            ));
-        source_compiler::check(stage, &mut Default::default())
-    };
+    let check =
+        |source: &str| source_compiler::check(proof_product(source), &mut Default::default());
     let source = r#"use {omega}/language/core/foundation.omg as proof;
 data Holder<T> { field: T; }
 machine carry(left: Holder<Holder<u32>>, right: Holder<Holder<u32>>)
@@ -2578,4 +2625,100 @@ fn routed_membership_tests_preserve_the_domain_index() {
             }
         }
     }
+}
+
+#[test]
+fn removing_a_domain_from_an_owned_argument_preserves_its_callers_other_field() {
+    let package = PackageKeyIdentity::from_digest([0x65; 32]).unwrap();
+    let source = "data Cell [linear] { n: u64; }
+domain Cell::Granted established by issue;
+domain Cell::Vacant established by issue;
+data Vacant = Cell in Cell::Granted & Cell::Vacant;
+data Pair [linear] { taken: Vacant; rest: Vacant; }
+data Wrapped [linear] { used: Cell in Cell::Granted; }
+data Output [linear] { used: Wrapped; rest: Vacant; }
+machine issue(v: Cell) -> Vacant { v as +Cell::Granted +Cell::Vacant }
+machine take(v: Vacant) -> Wrapped { Wrapped { used: v as =Cell::Granted -Cell::Vacant } }
+machine carry(pair: Pair) -> Output { Output { used: take(pair.taken), rest: pair.rest } }
+machine main() {}";
+    let (files, root) = captured(package, source);
+    let artifact = source_compiler::inspect(product(files, root, package, &[]).unwrap(), "carry")
+        .expect("the caller retains the unpassed field and both of its domains");
+    let bytes = artifact.to_bytes();
+    let reopened = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
+        .expect("replay preserves the independent grant when take consumes its argument");
+    assert_eq!(reopened.to_bytes(), bytes);
+
+    let missing_grant = source.replace(
+        "taken: Vacant; rest: Vacant;",
+        "taken: Vacant; rest: Cell in Cell::Vacant;",
+    );
+    let (files, root) = captured(package, &missing_grant);
+    let errors = source_compiler::inspect(product(files, root, package, &[]).unwrap(), "carry")
+        .expect_err("the caller must supply the grant on the second field itself");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("Cell::Granted")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_generic_array_store_retains_the_replacement_loan() {
+    let package = PackageKeyIdentity::from_digest([0x78; 32]).unwrap();
+    let source = r#"
+        public data Cell { value: u64; }
+        data Reader<'a> [copy] { cell: @'a Cell; }
+        machine put<T [copy]>(slots: @mutable [T; 2], index: u64, next: @T)
+        requires index < 2 { slots[index] = $next; }
+        public machine read<'a>(first: @'a mutable Cell, second: @'a mutable Cell) -> u64 {
+            let old: Reader<'a> = Reader { cell: @$first };
+            let new: Reader<'a> = Reader { cell: @$second };
+            let mutable slots: [Reader<'a>; 2] = [old, old];
+            put::<Reader<'a>>(@mutable slots, 1u64, @new);
+            slots[1].cell.value
+        }"#;
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+
+    let conflict = source.replace(
+        "slots[1].cell.value",
+        "second.value = 6u64; slots[1].cell.value",
+    );
+    let (files, root) = captured(package, &conflict);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("conflicting loans")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_bounded_addend_extends_a_scaled_count() {
+    let package = PackageKeyIdentity::from_digest([0x78; 32]).unwrap();
+    let source = r#"
+        machine accept(count: u64, total: u64) -> u64
+        requires count <= 12
+        requires total <= count * 1000000
+        { total }
+        public machine extend(count: u64, total: u64, next: u64) -> u64
+        requires count < 12
+        requires total <= count * 1000000
+        requires next <= 1000000
+        { accept(count + 1, total + next) }"#;
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+
+    let oversized = source.replace("next <= 1000000", "next <= 1000001");
+    let (files, root) = captured(package, &oversized);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("cannot prove requires contract for call accept")),
+        "{errors:?}"
+    );
 }

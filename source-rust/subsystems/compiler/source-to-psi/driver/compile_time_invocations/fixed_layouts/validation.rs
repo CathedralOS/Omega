@@ -40,8 +40,13 @@ pub(super) fn record_plan(
     let Value::Array(cells) = field(result, "entries")? else {
         return Err("layout entries are not an array".into());
     };
-    if cells.len() != 64 || entry_count > 64 {
+    if cells.len() != 64 {
         return Err("layout result does not retain its complete 64-entry carrier".into());
+    }
+    if entry_count > 64 {
+        return Err(format!(
+            "layout entry_count {entry_count} is outside 0..=64"
+        ));
     }
     let Value::Bool(dynamic) = field(result, "size_is_dynamic")? else {
         return Err("layout size_is_dynamic is not a bool".into());

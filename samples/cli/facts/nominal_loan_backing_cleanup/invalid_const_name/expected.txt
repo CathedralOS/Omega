@@ -1,3 +1,1 @@
-cannot prove automatic cleanup requires
-drop_room
-room.count == 10
+cannot prove requires contract for call drop_room from scope: @mutable room.count == 10

@@ -1,13 +1,14 @@
 use arena::{Handle, HandleSpan};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
-    ExpressionHandle, ExpressionNode, MatchSubjectCapture, TableAtomicExpression,
-    TableBinaryExpression, TableBlockExpression, TableBorrowExpression, TableCallExpression,
-    TableCastExpression, TableIndexedExpression, TableMemberExpression, TableMembershipExpression,
-    TableRangeExpression, TableSavedSubject, TableStructLiteral, TableStructLiteralField,
-    TableUnaryExpression,
+    ExpressionHandle, ExpressionNode, MatchSubjectCapture, StaticMachineArgument,
+    TableAtomicExpression, TableBinaryExpression, TableBlockExpression, TableBorrowExpression,
+    TableCallExpression, TableCastExpression, TableIndexedExpression, TableMemberExpression,
+    TableMembershipExpression, TableRangeExpression, TableSavedSubject, TableStructLiteral,
+    TableStructLiteralField, TableUnaryExpression,
 };
 use syntax_trees::identifier::Identifier;
+use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 
 pub(crate) fn bare_binding(trees: &SyntaxTrees, head: ExpressionHandle) -> Option<Identifier> {
     if !head.is_valid() {
@@ -37,6 +38,25 @@ pub(crate) struct DestructureBinding {
     /// the field at this place, and `member` names no field.
     pub(crate) position: Option<u32>,
     pub(crate) case_variant: Option<Identifier>,
+}
+
+/// A pattern keeps the argument-bearing carrier and the separately selected
+/// member path. A case binder and its projections refer to the same head.
+pub(crate) fn retain_applied_head(
+    syntax: &mut SyntaxTrees,
+    path: StaticMachineArgument,
+) -> (HandleSpan<Identifier>, TypeReferenceHandle) {
+    let members = path.selected_members(syntax).cloned().collect::<Vec<_>>();
+    let mut span = HandleSpan::empty();
+    for member in members {
+        syntax
+            .expressions
+            .append_identifier_path_member_to_span(&mut span, member);
+    }
+    let carrier = syntax
+        .type_references
+        .insert(TypeReferenceNode::ConstructorCarrier(path));
+    (span, carrier)
 }
 
 pub(crate) fn rewrite_destructure_guard_expression(

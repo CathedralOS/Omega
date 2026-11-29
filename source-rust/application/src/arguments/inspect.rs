@@ -2,7 +2,12 @@
 
 use std::path::PathBuf;
 
-pub(super) const USAGE: &str = "usage: omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>]";
+pub(super) const USAGE: &str = "usage: omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]";
+
+pub(crate) enum ProfileAction {
+    Emit(PathBuf),
+    Verify(PathBuf),
+}
 
 pub(crate) enum InspectTerminalArguments {
     Source {
@@ -14,6 +19,7 @@ pub(crate) enum InspectTerminalArguments {
     Artifact {
         path: PathBuf,
         max_psi_input_bytes: Option<u64>,
+        profile: Option<ProfileAction>,
     },
 }
 
@@ -25,10 +31,22 @@ pub(super) fn parse_arguments(
     let mut root_path = None;
     let mut target_name = None;
     let mut artifact_path = None;
+    let mut profile = None;
     let mut max_psi_input_bytes = None;
     let mut output = None;
     while let Some(argument) = arguments.next_argument() {
         match argument.to_str() {
+            Some(flag @ ("--emit-observation-profile" | "--verify-observation-profile")) => {
+                if profile.is_some() {
+                    return Err("choose one observation profile action".into());
+                }
+                let path = PathBuf::from(super::take_value(arguments, flag)?);
+                profile = Some(if flag == "--emit-observation-profile" {
+                    ProfileAction::Emit(path)
+                } else {
+                    ProfileAction::Verify(path)
+                });
+            }
             Some("--max-psi-input-bytes") => super::parse_byte_limit(
                 arguments,
                 "--max-psi-input-bytes",
@@ -69,9 +87,13 @@ pub(super) fn parse_arguments(
             Ok(Some(InspectTerminalArguments::Artifact {
                 path,
                 max_psi_input_bytes,
+                profile,
             }))
         }
         Some(_) => Err("--artifact cannot be combined with source inspection arguments".into()),
+        None if profile.is_some() => {
+            Err("observation profile inspection requires --artifact".into())
+        }
         None if max_psi_input_bytes.is_some() => {
             Err("--max-psi-input-bytes requires --artifact for Psi inspection".into())
         }

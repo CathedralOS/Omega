@@ -5,7 +5,7 @@
 // discharges `accept`'s scalar requires through the domain fact.
 //
 //   * `main.password in Valid | Secure` — union membership to bool.
-//   * `machine Main::main requires main.password in Valid` — entry
+//   * `machine exercise requires main.password in Valid` — entry
 //     machines may carry requires contracts.
 //   * `accept(length) requires length > 0` satisfied by the domain
 //     fact's member expression, no literal proof.
@@ -32,29 +32,29 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::accept(length: i32)
+machine accept(length: i32)
 requires
     length > 0
 {
 }
 
-machine Main::main(main: @mutable Main)
+machine exercise(main: @mutable Main)
 requires
     main.password in Password::Valid
 {
-    main.hits = 0;
-    Main::accept(main.password.length);
+    main.hits = 0i32 as +Wrapping;
+    accept(main.password.length);
     transition (main.password in Password::Valid | Password::Secure) {
-        (true) -> Main::good(main),
-        _ -> Main::bad(main)
+        (true) -> good(main),
+        _ -> bad(main)
     }
-    machine good(main: @mutable Main) { main.hits = 1; }
-    machine bad(main: @mutable Main) { main.hits = -1; }
+    machine good(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine bad(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start()
 {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

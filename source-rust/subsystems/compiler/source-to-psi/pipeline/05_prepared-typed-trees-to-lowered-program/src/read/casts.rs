@@ -117,23 +117,40 @@ impl Program<'_> {
         use numerics::arithmetic::ArithmeticDomain;
         let named = Policy::of_domain(cast.domain);
         let target_type = self.value_type(id, cast.target_type)?;
+        let quotient = self
+            .quotient_of(target_type)
+            .filter(|_| self.mathematical)
+            .map(|row| (ValueType::record(row.carrier), Some(row.record)))
+            .or_else(|| {
+                self.executable_quotient_of(target_type)
+                    .map(|row| (row.carrier, None))
+            });
         if named.is_none()
-            && let Some(quotient) = self.executable_quotient_of(target_type).cloned()
+            && let Some((carrier, mathematical)) = quotient
         {
             if cast.result_type.is_valid() && self.value_type(id, cast.result_type)? != target_type
             {
                 return Err(refuse_at(id, Unserved::Typing("cast result type")));
             }
-            let operand = self.expression(id, slots, cast.value, Some(quotient.carrier))?;
-            if operand.result != Some(quotient.carrier) {
+            let operand = self.expression(id, slots, cast.value, Some(carrier))?;
+            if operand.result != Some(carrier) {
                 return unserved("quotient construction operand does not match its carrier");
             }
-            return Ok(Expression {
-                call_context: None,
-                kind: ExpressionKind::Record {
+            let kind = match mathematical {
+                Some(record) => ExpressionKind::Applied {
+                    head: crate::body::AppliedHead::Project(record),
+                    machines: Vec::new(),
+                    arguments: vec![operand],
+                },
+                None => ExpressionKind::Record {
+                    package_witnesses: Vec::new(),
                     fields: vec![(0, operand)],
                     erased: Vec::new(),
                 },
+            };
+            return Ok(Expression {
+                call_context: None,
+                kind,
                 result: Some(target_type),
                 source,
             });
@@ -223,6 +240,36 @@ impl Program<'_> {
             (Some(from), Some(to)) if from == to
         ) {
             operand
+        } else if let (Some(ScalarType::Boolean), Some(ScalarType::Integer(to))) =
+            (source_type.scalar(), target.scalar())
+        {
+            if to.is_address() {
+                return unserved("cast to or from an address");
+            }
+            let result = Some(ValueType::plain(ScalarType::Integer(to)));
+            let integer = |value| Expression {
+                call_context: None,
+                kind: ExpressionKind::Integer(value),
+                result,
+                source,
+            };
+            let selected = Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(true),
+                result: Some(ValueType::plain(ScalarType::Boolean)),
+                source,
+            };
+            Expression {
+                call_context: None,
+                kind: ExpressionKind::Match {
+                    capture: None,
+                    subject: Box::new(operand),
+                    arms: vec![(crate::body::Selector::Value(selected), integer(to.one()))],
+                    default: Some(Box::new(integer(to.zero()))),
+                },
+                result,
+                source,
+            }
         } else if let (Some(ScalarType::IeeeFloat(from)), Some(ScalarType::IeeeFloat(to))) =
             (source_type.scalar(), target.scalar())
         {
@@ -274,7 +321,7 @@ impl Program<'_> {
                     domain: ArithmeticDomain::Exact,
                 },
                 operand,
-                source,
+                handle,
             )?
         } else if let (Some(ScalarType::IeeeFloat(from)), Some(ScalarType::Integer(to))) =
             (source_type.scalar(), target.scalar())
@@ -314,7 +361,7 @@ impl Program<'_> {
                     domain: ArithmeticDomain::Exact,
                 },
                 operand,
-                source,
+                handle,
             )?
         } else if let (Some(ScalarType::Integer(from)), Some(ScalarType::IeeeFloat(to))) =
             (source_type.scalar(), target.scalar())
@@ -360,7 +407,7 @@ impl Program<'_> {
                     domain: ArithmeticDomain::Exact,
                 },
                 operand,
-                source,
+                handle,
             )?
         } else {
             let (Some(ScalarType::Integer(from)), Some(carrier @ ScalarType::Integer(to))) =
@@ -405,8 +452,14 @@ impl Program<'_> {
         id: MachineId,
         meaning: numerics::intrinsics::NumericIntrinsic,
         operand: Expression,
-        source: SourceOrigin,
+        handle: ExpressionHandle,
     ) -> Checked<Expression> {
+        let span = self.typed.expression_table.source_span(handle);
+        let source = self.authored_node(
+            id,
+            crate::source_state::SourceNode::Expression(handle),
+            span,
+        )?;
         let unavailable = |detail| refuse_at(id, Unserved::Expression(detail));
         let declaration = terminal_semantics::numeric_primitives::declaration_path(meaning)
             .map_err(unavailable)?;
@@ -478,7 +531,14 @@ impl Program<'_> {
                 Some(input)
             } else if self.wholly_anonymous(value) {
                 result.scalar().map(ValueType::plain)
-            } else if self.byte_literal_operand(value) || self.array_literal_operand(value) {
+            } else if matches!(
+                self.node(id, value)?,
+                ExpressionNode::String(_)
+                    | ExpressionNode::ArrayLiteral(_)
+                    | ExpressionNode::StructLiteral(_)
+            ) {
+                // A literal forms its bare carrier at the cast's inferred regions.
+                // Its borrowed fields must still fit those regions.
                 result.qualified(Qualification::NONE)
             } else {
                 None
@@ -638,10 +698,13 @@ impl Program<'_> {
         if Policy::of_domain(cast.domain).is_some() {
             return Ok(DomainSet::EMPTY);
         }
-        let selected = crate::body::DomainInstance {
-            declaration: cast.semantic_domain_symbol,
-            identity: cast.semantic_domain_id,
-        };
+        let selected = self.supplied_domain_instance(
+            id,
+            DomainInstance {
+                declaration: cast.semantic_domain_symbol,
+                identity: cast.semantic_domain_id,
+            },
+        )?;
         let definition = self.domain_theory(id, selected)?;
         if definition.alias.is_none() {
             return Ok(DomainSet::EMPTY.with(selected).expect("one domain fits"));
@@ -994,32 +1057,6 @@ impl Program<'_> {
     }
 }
 
-impl Program<'_> {
-    /// Whether `expression` is a quoted byte literal, by the node typing
-    /// recorded for it.
-    fn byte_literal_operand(
-        &self,
-        expression: crate::source_state::expression::ExpressionHandle,
-    ) -> bool {
-        expression.is_valid()
-            && matches!(
-                self.typed.expression_table.expression(expression),
-                crate::source_state::expression::ExpressionNode::String(_)
-            )
-    }
-
-    fn array_literal_operand(
-        &self,
-        expression: crate::source_state::expression::ExpressionHandle,
-    ) -> bool {
-        expression.is_valid()
-            && matches!(
-                self.typed.expression_table.expression(expression),
-                crate::source_state::expression::ExpressionNode::ArrayLiteral(_)
-            )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1034,6 +1071,7 @@ mod tests {
         TableCastExpression {
             value: ExpressionHandle::invalid(),
             target_type: TypeReferenceHandle::invalid(),
+            operand_type: Default::default(),
             recast_storage_type: Default::default(),
             result_type: TypeReferenceHandle::invalid(),
             target_label: arena::HandleSpan::empty(),

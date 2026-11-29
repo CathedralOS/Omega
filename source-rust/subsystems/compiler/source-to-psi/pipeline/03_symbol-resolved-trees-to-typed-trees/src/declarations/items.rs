@@ -695,7 +695,7 @@ pub(crate) mod machine {
     pub(crate) fn lower_machine(
         lowerer: &mut Lowerer,
         machine: &resolved::machine::Machine,
-    ) -> Result<typed::machine::Machine, Diagnostic> {
+    ) -> Result<(), Diagnostic> {
         if let Some(factory) = access_borrow_factory(lowerer.source_trees, machine.symbol)?
             && !lowerer
                 .typed_trees
@@ -712,7 +712,27 @@ pub(crate) mod machine {
         };
         lowerer.with_source_owner(machine.symbol, |lowerer| {
             lowerer.with_type_reference_exposure(exposure, |lowerer| {
-                lower_machine_contents(lowerer, machine)
+                let mut declaration = lower_machine_contents(lowerer, machine)?;
+                // Checking a body can instantiate a field type that names one of
+                // this machine's lifetimes. Publish the signature before checking it.
+                let completed_header =
+                    if machine.body_status == resolved::machine::MachineBodyStatus::Complete {
+                        let position = lowerer.typed_trees.machines().len();
+                        lowerer.typed_trees.push_machine(declaration.clone());
+                        complete_machine_body(lowerer, machine, &mut declaration)?;
+                        Some(position)
+                    } else {
+                        None
+                    };
+                if let Some(view) = lower_token_binding_view(lowerer, machine, &declaration)? {
+                    lowerer.typed_trees.push_machine_token_binding(view);
+                }
+                if let Some(position) = completed_header {
+                    lowerer.typed_trees.set_machine(position, declaration);
+                } else {
+                    lowerer.typed_trees.push_machine(declaration);
+                }
+                Ok(())
             })
         })
     }
@@ -1110,9 +1130,6 @@ pub(crate) mod machine {
             retain_machine_ranking_expressions(lowerer, machine)
         })?;
 
-        if machine.body_status == resolved::machine::MachineBodyStatus::Complete {
-            complete_machine_body(lowerer, machine, &mut typed_machine)?;
-        }
         Ok(typed_machine)
     }
 
@@ -1441,6 +1458,7 @@ pub(crate) mod machine {
                 source_owner: SymbolHandle::invalid(),
                 type_reference_exposure: None,
                 admits_contract_policy_operators: false,
+                local_types: Default::default(),
                 pending_blocks: Vec::new(),
                 block_captures: Vec::new(),
             };
@@ -1999,12 +2017,23 @@ pub(crate) mod state {
             ));
         }
         let statements = lowerer.source_trees.state_body(state);
-        let mut local_types = LocalTypes::new(
+        let locals = LocalTypes::new(
             &lowerer.typed_trees,
             typed_state,
             lowerer.source_trees,
             statements,
         )?;
+        let outer = std::mem::replace(&mut lowerer.local_types, locals);
+        let result = lower_body_statements(lowerer, typed_state, statements);
+        lowerer.local_types = outer;
+        result
+    }
+
+    fn lower_body_statements(
+        lowerer: &mut Lowerer,
+        typed_state: &mut typed::state::State,
+        statements: &[resolved::statement::StatementNode],
+    ) -> Result<(), Diagnostic> {
         let mut pending = Vec::new();
         for (index, statement) in statements.iter().enumerate() {
             let closes_run = matches!(statement,
@@ -2064,13 +2093,7 @@ pub(crate) mod state {
                     });
                 continue;
             }
-            pending.extend(lower_statement(
-                lowerer,
-                state,
-                &mut local_types,
-                statement,
-                closes_run,
-            )?);
+            pending.extend(lower_statement(lowerer, statement, closes_run)?);
         }
 
         // Every block value is typed by the statement that holds it.

@@ -1,3 +1,20 @@
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/access/access.omg;
+
+public StampAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none crashes none terminates {
+        let mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        plan
+    }
+}
+
+public data Ticket { number: i32; }
+public domain Ticket::Stamped access StampAccess;
+public machine stamp(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
+
 public domain u32::Distance;
 public domain u32::Span;
 public domain u32::Offset;

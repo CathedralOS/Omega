@@ -10,7 +10,7 @@ preserve their exact decimal spelling so every format read rounds once through
 mod evaluated_constant;
 pub use evaluated_constant::EvaluatedConstant;
 
-use numerics::integer_carrier::FixedInteger;
+use numerics::integer_carrier::{FixedInteger, IntegerSign};
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -23,6 +23,7 @@ use std::sync::Arc;
 pub enum LandedIntegerType {
     Fixed(FixedInteger),
     Addr,
+    Unbounded(IntegerSign),
 }
 
 impl LandedIntegerType {
@@ -30,37 +31,50 @@ impl LandedIntegerType {
     pub const U64: Self = Self::Fixed(FixedInteger::U64);
 
     pub fn from_name(name: &str) -> Option<Self> {
-        if name == "address" {
-            return Some(Self::Addr);
+        match name {
+            "address" => Some(Self::Addr),
+            "i" => Some(Self::Unbounded(IntegerSign::Signed)),
+            "u" => Some(Self::Unbounded(IntegerSign::Unsigned)),
+            _ => FixedInteger::from_decimal_spelling(name).map(Self::Fixed),
         }
-        FixedInteger::from_decimal_spelling(name).map(Self::Fixed)
     }
 
     /* The integer whose range and word operations the landed value has. */
-    pub fn value_carrier(self) -> FixedInteger {
+    pub fn fixed_value_carrier(self) -> Option<FixedInteger> {
         match self {
-            Self::Fixed(carrier) => carrier,
-            Self::Addr => FixedInteger::U64,
+            Self::Fixed(carrier) => Some(carrier),
+            Self::Addr => Some(FixedInteger::U64),
+            Self::Unbounded(_) => None,
         }
     }
 
     /* `None` when an endpoint exceeds a host integer; see `FixedInteger::bounds_i128`. */
     pub fn bounds(self) -> Option<(i128, i128)> {
-        self.value_carrier().bounds_i128()
+        self.fixed_value_carrier()?.bounds_i128()
     }
 
     /* Membership of a host integer in the landed range, exact at every width. */
     pub fn admits_i128(self, value: i128) -> bool {
-        self.value_carrier()
-            .admits(&bignum::BigInt::from_i128(value))
+        self.admits(&bignum::BigInt::from_i128(value))
     }
 
-    pub fn bit_width(self) -> u64 {
-        self.value_carrier().width()
+    /// Whether the exact value belongs to this literal's original carrier.
+    pub fn admits(self, value: &bignum::BigInt) -> bool {
+        match self {
+            Self::Fixed(carrier) => carrier.admits(value),
+            Self::Addr => FixedInteger::U64.admits(value),
+            Self::Unbounded(IntegerSign::Unsigned) => !value.is_negative(),
+            Self::Unbounded(IntegerSign::Signed) => true,
+        }
+    }
+
+    pub fn bit_width(self) -> Option<u64> {
+        self.fixed_value_carrier().map(FixedInteger::width)
     }
 
     pub fn is_signed(self) -> bool {
         matches!(self, Self::Fixed(carrier) if carrier.is_signed())
+            || self == Self::Unbounded(IntegerSign::Signed)
     }
 
     pub fn name(self) -> String {
@@ -73,6 +87,8 @@ impl std::fmt::Display for LandedIntegerType {
         match self {
             Self::Fixed(carrier) => carrier.fmt(formatter),
             Self::Addr => formatter.write_str("address"),
+            Self::Unbounded(IntegerSign::Signed) => formatter.write_str("i"),
+            Self::Unbounded(IntegerSign::Unsigned) => formatter.write_str("u"),
         }
     }
 }
@@ -346,6 +362,11 @@ enum IntegerRepresentation {
         text: Arc<String>,
         landing: Option<IntegerLanding>,
     },
+    /// A computed value wider than the inline magnitude already has exact limbs.
+    Computed {
+        value: Arc<bignum::BigInt>,
+        landing: Option<IntegerLanding>,
+    },
 }
 
 pub struct CanonicalIntegerSpelling<'literal> {
@@ -354,6 +375,7 @@ pub struct CanonicalIntegerSpelling<'literal> {
 
 enum IntegerSpellingStorage<'literal> {
     Borrowed(&'literal str),
+    Computed(String),
     Inline { bytes: [u8; 67], start: u8 },
 }
 
@@ -361,6 +383,7 @@ impl CanonicalIntegerSpelling<'_> {
     pub fn as_str(&self) -> &str {
         match &self.storage {
             IntegerSpellingStorage::Borrowed(text) => text,
+            IntegerSpellingStorage::Computed(text) => text,
             IntegerSpellingStorage::Inline { bytes, start } => {
                 std::str::from_utf8(&bytes[usize::from(*start)..])
                     .expect("canonical integer formatting writes only ASCII")
@@ -412,6 +435,18 @@ impl PartialEq for IntegerLiteral {
                 IntegerRepresentation::Large { text: left, .. },
                 IntegerRepresentation::Large { text: right, .. },
             ) => left == right,
+            (
+                IntegerRepresentation::Computed { value: left, .. },
+                IntegerRepresentation::Computed { value: right, .. },
+            ) => left == right,
+            (
+                IntegerRepresentation::Computed { value, .. },
+                IntegerRepresentation::Large { text, .. },
+            )
+            | (
+                IntegerRepresentation::Large { text, .. },
+                IntegerRepresentation::Computed { value, .. },
+            ) => bignum::BigInt::from_decimal_str(text).as_ref() == Some(value.as_ref()),
             _ => false,
         }
     }
@@ -480,6 +515,22 @@ impl IntegerLiteral {
         })
     }
 
+    pub fn from_integer(value: bignum::BigInt) -> Self {
+        let representation = match value.magnitude_words() {
+            [] | [_] => IntegerRepresentation::Small {
+                magnitude: value.magnitude_words().first().copied().unwrap_or(0),
+                radix: IntegerRadix::Decimal,
+                negative: value.is_negative(),
+                landing: None,
+            },
+            _ => IntegerRepresentation::Computed {
+                value: Arc::new(value),
+                landing: None,
+            },
+        };
+        Self { representation }
+    }
+
     pub fn from_value(value: i64) -> Self {
         Self {
             representation: IntegerRepresentation::Small {
@@ -499,6 +550,7 @@ impl IntegerLiteral {
         let mut result = self.clone();
         match &mut result.representation {
             IntegerRepresentation::Small { landing: slot, .. }
+            | IntegerRepresentation::Computed { landing: slot, .. }
             | IntegerRepresentation::Large { landing: slot, .. } => *slot = Some(landing),
         }
         result
@@ -507,6 +559,7 @@ impl IntegerLiteral {
     pub fn landing(&self) -> Option<IntegerLanding> {
         match self.representation {
             IntegerRepresentation::Small { landing, .. }
+            | IntegerRepresentation::Computed { landing, .. }
             | IntegerRepresentation::Large { landing, .. } => landing,
         }
     }
@@ -515,6 +568,7 @@ impl IntegerLiteral {
         match &self.representation {
             IntegerRepresentation::Small { negative, .. } => *negative,
             IntegerRepresentation::Large { text, .. } => text.starts_with('-'),
+            IntegerRepresentation::Computed { value, .. } => value.is_negative(),
         }
     }
 
@@ -531,6 +585,12 @@ impl IntegerLiteral {
                     radix: *radix,
                     landing: *landing,
                     negative: !(*magnitude == 0 && *radix == IntegerRadix::Decimal) && !negative,
+                },
+            },
+            IntegerRepresentation::Computed { value, landing } => Self {
+                representation: IntegerRepresentation::Computed {
+                    value: Arc::new(value.negate()),
+                    landing: *landing,
                 },
             },
             IntegerRepresentation::Large { text, landing } => Self {
@@ -576,6 +636,7 @@ impl IntegerLiteral {
     pub fn magnitude_u128(&self) -> Option<u128> {
         match &self.representation {
             IntegerRepresentation::Small { magnitude, .. } => Some(u128::from(*magnitude)),
+            IntegerRepresentation::Computed { value, .. } => value.abs().to_u128(),
             IntegerRepresentation::Large { text, .. } => {
                 let (radix, digits) = split_radix(text.strip_prefix('-').unwrap_or(text));
                 u128::from_str_radix(digits, radix).ok()
@@ -585,6 +646,7 @@ impl IntegerLiteral {
 
     pub fn value_bignum(&self) -> Option<bignum::BigInt> {
         match &self.representation {
+            IntegerRepresentation::Computed { value, .. } => Some(value.as_ref().clone()),
             IntegerRepresentation::Small {
                 magnitude,
                 negative,
@@ -632,6 +694,7 @@ impl IntegerLiteral {
             }),
             IntegerRepresentation::Small { .. } => None,
             IntegerRepresentation::Large { text, .. } => text.parse().ok(),
+            IntegerRepresentation::Computed { value, .. } => value.to_i128(),
         }
     }
 
@@ -643,12 +706,16 @@ impl IntegerLiteral {
             } => self.value_bignum(),
             IntegerRepresentation::Small { .. } => None,
             IntegerRepresentation::Large { text, .. } => bignum::BigInt::from_decimal_str(text),
+            IntegerRepresentation::Computed { value, .. } => Some(value.as_ref().clone()),
         }
     }
 
     pub fn canonical_spelling(&self) -> CanonicalIntegerSpelling<'_> {
         let storage = match &self.representation {
             IntegerRepresentation::Large { text, .. } => IntegerSpellingStorage::Borrowed(text),
+            IntegerRepresentation::Computed { value, .. } => {
+                IntegerSpellingStorage::Computed(value.to_string())
+            }
             IntegerRepresentation::Small {
                 magnitude,
                 radix,
@@ -899,8 +966,34 @@ mod tests {
         assert_eq!(landed.negated().value_i64(), Some(-5));
         assert_eq!(anonymous.landing(), None);
         assert!(!LandedIntegerType::U64.is_signed());
-        assert_eq!(LandedIntegerType::U64.bit_width(), 64);
+        assert_eq!(LandedIntegerType::U64.bit_width(), Some(64));
         assert!(LandedIntegerType::Fixed(FixedInteger::signed(8)).is_signed());
+    }
+
+    #[test]
+    fn computed_wide_integer_survives_storage_with_its_declared_type() {
+        use record_storage::{RecordLimits, decode, encode};
+
+        let digits = u128::MAX.to_string();
+        let computed =
+            IntegerLiteral::from_integer(bignum::BigInt::from_decimal_str(&digits).unwrap());
+        let authored = IntegerLiteral::from_parts(false, IntegerRadix::Decimal, &digits).unwrap();
+        assert_eq!(computed, authored);
+        let landing = IntegerLanding {
+            landed_type: LandedIntegerType::Fixed(FixedInteger::unsigned(128)),
+            domain: numerics::arithmetic::ArithmeticDomain::Wrapping,
+        };
+        let computed = computed.with_landing(landing);
+        let bytes = encode(&computed, RecordLimits::default()).unwrap();
+        let restored: IntegerLiteral = decode(&bytes, RecordLimits::default()).unwrap();
+        assert_eq!(restored.landing(), Some(landing));
+        assert_eq!(restored.magnitude_u128(), Some(u128::MAX));
+        assert_eq!(restored.value_u64(), None);
+        assert_eq!(restored.negated(), authored.negated());
+        assert_eq!(
+            restored.negated().canonical_spelling().as_str(),
+            format!("-{digits}")
+        );
     }
 
     #[test]
@@ -913,7 +1006,7 @@ mod tests {
             .chain([LandedIntegerType::Addr]);
         for carrier in carriers {
             assert_eq!(LandedIntegerType::from_name(&carrier.name()), Some(carrier));
-            let modulus = 1i128 << carrier.bit_width();
+            let modulus = 1i128 << carrier.bit_width().unwrap();
             let expected = if carrier.is_signed() {
                 (-(modulus >> 1), (modulus >> 1) - 1)
             } else {
@@ -923,9 +1016,7 @@ mod tests {
         }
         assert_eq!(LandedIntegerType::Addr.name(), "address");
         assert!(!LandedIntegerType::Addr.is_signed());
-        for spelling in [
-            "bool", "f32", "f64", "addr", "usize", "U8", "u0", "i08", "u", "",
-        ] {
+        for spelling in ["bool", "f32", "f64", "addr", "usize", "U8", "u0", "i08", ""] {
             assert_eq!(LandedIntegerType::from_name(spelling), None);
         }
     }

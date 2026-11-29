@@ -411,6 +411,26 @@ impl BorrowedLoanSources {
             }
         }
     }
+
+    /// Returning a descriptor passes on the whole choice made by its
+    /// producing call. Each possible loan must pass normal return cleanup.
+    pub fn returned_loans(self) -> Result<Vec<semantic_vocabulary::ObligationId>, &'static str> {
+        if let Self::Selected(mut choice) = self {
+            return match choice.nodes.remove(&choice.root) {
+                Some(crate::descriptor_lifetimes::LoanChoice::CallResult { loans, .. }) => {
+                    Ok(loans)
+                }
+                _ => Err("returned reference needs the exact loans selected by its producing call"),
+            };
+        }
+        match self.single()? {
+            BorrowedLoanSource::Loan(parent) => Ok(vec![parent]),
+            BorrowedLoanSource::Incoming | BorrowedLoanSource::Provider => Ok(Vec::new()),
+            BorrowedLoanSource::Owner => {
+                Err("owned view backing is not an incoming reference occurrence")
+            }
+        }
+    }
 }
 
 /// Check the permission of a borrowed descriptor from the original provider
@@ -799,6 +819,13 @@ pub fn borrowed_loan_sources<'a>(
         }
         return Ok(BorrowedLoanSources::Incoming(family));
     }
+    if source_origins.is_none()
+        && analysis
+            .unchanged_selected_input_reference(machine, at, descriptor)
+            .is_some()
+    {
+        return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming));
+    }
     let origins = source_origins
         .ok_or("reference descriptor has no complete original loan correspondence")?;
     if provider_loan_access(module, machine, descriptor, &origins)?.is_some() {
@@ -849,30 +876,6 @@ pub fn borrowed_loan_sources<'a>(
     // None denotes this verified caller-owned resource, not a failed
     // lookup. No local Loan identity is invented for an incoming leaf.
     Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming))
-}
-
-pub fn reference_loan_parent<'a>(
-    module: &terminal_psi::TerminalModule,
-    machine: &terminal_psi::TerminalMachine,
-    analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
-    at: crate::descriptor_lifetimes::DescriptorPosition,
-    descriptor: &crate::descriptor_lifetimes::DescriptorLocation,
-    candidates: impl Iterator<
-        Item = (
-            semantic_vocabulary::ObligationId,
-            &'a crate::descriptor_lifetimes::DescriptorLifetime,
-        ),
-    >,
-) -> Result<Option<semantic_vocabulary::ObligationId>, &'static str> {
-    match borrowed_loan_source(module, machine, analysis, at, descriptor, candidates)? {
-        BorrowedLoanSource::Loan(parent) => Ok(Some(parent)),
-        // Both resources were authenticated above and neither was formed by a
-        // local loan obligation. Provider keepalive dependencies have their own ends.
-        BorrowedLoanSource::Incoming | BorrowedLoanSource::Provider => Ok(None),
-        BorrowedLoanSource::Owner => {
-            Err("owned view backing is not an incoming reference occurrence")
-        }
-    }
 }
 
 /// The storage one call input keeps borrowed after the call returns, and
@@ -1266,6 +1269,32 @@ fn reference_call_lifetimes_with_index(
     // form a new reference to the storage that previously held the value.
     let returns_reference = !result_inventory.references.is_empty();
     let arguments = operation.kind.structural_arguments();
+    let at = if let Some(at) = index.map(|i| i.at) {
+        at
+    } else {
+        let mut positions = caller.blocks.iter().flat_map(|block| {
+            block
+                .operations
+                .iter()
+                .enumerate()
+                .filter_map(move |(ordinal, candidate)| {
+                    (candidate.id == operation.id && candidate == operation)
+                        .then_some((block.id, ordinal))
+                })
+        });
+        let (block, ordinal) = positions
+            .next()
+            .ok_or_else(|| refuse("returned reference has no exact caller operation"))?;
+        if positions.next().is_some() {
+            return Err(refuse(
+                "returned reference has ambiguous caller operation coordinates",
+            ));
+        }
+        (
+            block,
+            u32::try_from(ordinal).map_err(|_| refuse("call ordinal overflows"))?,
+        )
+    };
     let (declared_parameters, slots, actual, public) = if let Some(call) = runtime {
         let contract = module
             .execution
@@ -1368,14 +1397,14 @@ fn reference_call_lifetimes_with_index(
                         Some(requirement),
                     )
                 } else {
-                    let contents = analysis.result_contents(callee.id).ok_or_else(|| {
+                    let mut contents = analysis.result_contents(module, callee.id).ok_or_else(|| {
                     // A dependency can fail before its return sources are
                     // exported. Keep that flow's actual machine and site.
                     analysis.flow(callee.id).err().unwrap_or_else(|| {
                         refuse("returned reference callee has no complete actual source correspondence")
                     })
                 })?;
-                    let actual = if has_reference_contents {
+                    let mut actual = if has_reference_contents {
                         super::reference_origins::reference_result_contents(
                             &module.types.structural_types,
                             &callee.structural_parameters,
@@ -1403,6 +1432,21 @@ fn reference_call_lifetimes_with_index(
                         public
                             .validate_actual_sources(&callee.structural_parameters, &actual)
                             .map_err(refuse)?;
+                    } else if actual.iter().any(|mapping| mapping.sources.len() > 1) {
+                        // The declaration covers every call. The loans created
+                        // by this invocation follow its actual return paths.
+                        contents.slots = analysis
+                            .result_slots_at_call(caller.id, at, operation.id)
+                            .ok_or_else(|| {
+                                refuse("returned reference lacks its call-specific origins")
+                            })?;
+                        actual = super::reference_origins::reference_result_contents(
+                            &module.types.structural_types,
+                            &callee.structural_parameters,
+                            signature,
+                            &contents,
+                        )
+                        .map_err(refuse)?;
                     }
                     (
                         callee.structural_parameters.as_slice(),
@@ -1445,32 +1489,6 @@ fn reference_call_lifetimes_with_index(
             arguments,
         )
         .map_err(refuse)?
-    };
-    let at = if let Some(at) = index.map(|i| i.at) {
-        at
-    } else {
-        let mut positions = caller.blocks.iter().flat_map(|block| {
-            block
-                .operations
-                .iter()
-                .enumerate()
-                .filter_map(move |(ordinal, candidate)| {
-                    (candidate.id == operation.id && candidate == operation)
-                        .then_some((block.id, ordinal))
-                })
-        });
-        let (block, ordinal) = positions
-            .next()
-            .ok_or_else(|| refuse("returned reference has no exact caller operation"))?;
-        if positions.next().is_some() {
-            return Err(refuse(
-                "returned reference has ambiguous caller operation coordinates",
-            ));
-        }
-        (
-            block,
-            u32::try_from(ordinal).map_err(|_| refuse("call ordinal overflows"))?,
-        )
     };
     let flow = analysis.flow_arc(caller.id)?;
     let compute_lifetime =

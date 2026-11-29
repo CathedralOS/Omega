@@ -154,7 +154,12 @@ impl Program<'_> {
     /// not a record this route can read and stays with the scalar route's
     /// refusal.
     pub(super) fn data_declaration(&self, symbol: SymbolHandle) -> Option<&DataDefinition> {
-        if !symbol.is_valid() || self.typed.symbols.get(symbol).kind != SymbolKind::Data {
+        if !symbol.is_valid()
+            || !matches!(
+                self.typed.symbols.get(symbol).kind,
+                SymbolKind::Data | SymbolKind::Trait
+            )
+        {
             return None;
         }
         self.typed.data_definition_by_symbol(symbol)
@@ -232,6 +237,16 @@ impl Program<'_> {
         }) {
             return self.occurrence_regions(id, data, semantic);
         }
+        if !data.lifetime_parameters.is_empty() {
+            // A reference-valued type argument adds another region to the
+            // named regions. Keep refusing until both are represented.
+            return Err(refuse_at(
+                id,
+                Unserved::Type(
+                    "record occurrence with both declared regions and a borrowed type argument",
+                ),
+            ));
+        }
         // The stored application may have been shared by occurrences at
         // different lifetimes. Read this occurrence's actual arguments.
         let TypeReferenceNode::Generic {
@@ -283,7 +298,7 @@ impl Program<'_> {
                 continue;
             }
             // One slot can be substituted simultaneously at every field.
-            // Several reference arguments need independent declaration-local
+            // Several region-bearing arguments need independent declaration-local
             // slots even if their original concrete lifetimes coincide.
             if !tuple.is_empty() {
                 return Err(refuse_at(
@@ -291,14 +306,17 @@ impl Program<'_> {
                     Unserved::Type("record application with multiple borrowed type arguments"),
                 ));
             }
-            let actual =
-                super::source_records::retained_borrow(typed, &application.scope, *supplied)
-                    .ok_or_else(|| {
-                        refuse_at(
-                            id,
-                            Unserved::Type("record occurrence lost its borrow region"),
-                        )
-                    })?;
+            let actual = super::source_records::retained_argument_region(
+                typed,
+                &application.scope,
+                *supplied,
+            )
+            .ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Type("record occurrence lost its borrow region"),
+                )
+            })?;
             tuple.push(super::regions::Region::Parameter(actual));
         }
         Ok(self.intern_regions(tuple))
@@ -441,6 +459,44 @@ impl Program<'_> {
         application: Option<crate::source_state::SourceTypeApplication>,
     ) -> Checked<ValueType> {
         let typed = self.typed;
+        let unserved = |what| refuse_at(id, Unserved::Type(what));
+        if data.package_parameters.is_empty() {
+            return self.read_record_definition(id, data, application);
+        }
+        let hidden = typed
+            .data_type_parameters
+            .span(data.package_parameters)
+            .ok_or_else(|| unserved("package declaration lost its hidden type roster"))?;
+        if hidden.iter().any(|parameter| {
+            parameter.kind != crate::source_state::data::TypeParameterKind::Type
+                || !typed.symbols.symbols().nodes().is_valid(parameter.symbol)
+                || typed.symbols.get(parameter.symbol).kind != SymbolKind::TypeParameter
+                || typed.symbols.get(parameter.symbol).parent != data.symbol
+        }) {
+            return Err(unserved(
+                "package field scope contains a foreign or non-type parameter",
+            ));
+        }
+        // The declaration binds S for both its field types and the custody
+        // predicates emitted for those fields, including a nested Owner<S>.
+        let scope = std::sync::Arc::new(crate::source_state::SourceTypeScope {
+            parent: Some(self.source_scope.clone()),
+            substitutions: Vec::new(),
+            rigid_parameters: hidden.iter().map(|parameter| parameter.symbol).collect(),
+        });
+        let outer = std::mem::replace(&mut self.source_scope, scope);
+        let read = self.read_record_definition(id, data, application);
+        self.source_scope = outer;
+        read
+    }
+
+    fn read_record_definition(
+        &mut self,
+        id: MachineId,
+        data: &DataDefinition,
+        application: Option<crate::source_state::SourceTypeApplication>,
+    ) -> Checked<ValueType> {
+        let typed = self.typed;
         let symbol = data.symbol;
         self.served(id, symbol)?;
         let same =
@@ -529,9 +585,7 @@ impl Program<'_> {
                 let enclosing = std::mem::replace(&mut self.lifetime_owner, symbol);
                 let read = (|| {
                     if let Some(application) = &application {
-                        for (_, argument) in &application.substitutions {
-                            self.value_type(id, *argument)?;
-                        }
+                        self.admit_record_argument_types(id, symbol, application)?;
                     }
                     self.declared_members(id, typed.data_members(data))
                 })();
@@ -644,20 +698,7 @@ impl Program<'_> {
                         }
                     }
                 }
-                for (parameter, argument) in typed
-                    .data_type_parameters(template)
-                    .iter()
-                    .zip(&application.substitutions)
-                {
-                    if matches!(
-                        parameter.kind,
-                        crate::source_state::data::TypeParameterKind::Type
-                    ) {
-                        self.value_type(id, argument.1)?;
-                    }
-                    // source_application checks each const against its carrier;
-                    // a const is not itself a runtime value type to read here.
-                }
+                self.admit_record_argument_types(id, symbol, application)?;
             }
             // The supplied types are admitted above; the members are read as
             // fields of this declaration, which state their lifetimes.
@@ -814,6 +855,7 @@ impl Program<'_> {
             erased: erased_symbols,
         };
         let record = self.push_record_row(record_type, source);
+        self.retain_package_schema(id, record, data)?;
         if application.is_none() && data.predicate_subject_type.is_valid() {
             self.record_application(id, record, data.predicate_subject_type)?;
         }
@@ -923,9 +965,7 @@ impl Program<'_> {
                 case,
             };
             owed.push(in_case(*case));
-            let mut disjuncts = vec![semantic_vocabulary::Proposition::Conjunction(
-                canonical::clauses(owed, Repeated::Refuse, id)?,
-            )];
+            let mut disjuncts = vec![canonical::conjunction(owed, id)?];
             disjuncts.extend(
                 cases
                     .iter()
@@ -1184,7 +1224,6 @@ impl Program<'_> {
                     Unserved::Typing("applied data without an argument for its value parameter"),
                 ));
             };
-            let scalar_type = self.scalar_type(id, type_reference)?;
             if let TypeReferenceNode::Named { symbol, .. } =
                 self.typed.type_reference_table.type_reference(*argument)
                 && self
@@ -1194,12 +1233,44 @@ impl Program<'_> {
             {
                 owner = Some(id);
             }
-            bound.push((
-                parameter.symbol,
-                self.bound_scalar_value(id, scalar_type, *argument, true)?,
-            ));
+            // Only authored data clauses consume these scalar terms. A record
+            // with no such clauses still keeps its checked index and its owner.
+            if !template.requires_facts.is_empty() {
+                let scalar_type = self.scalar_type(id, type_reference)?;
+                bound.push((
+                    parameter.symbol,
+                    self.bound_scalar_value(id, scalar_type, *argument, true)?,
+                ));
+            }
         }
         Ok((bound, owner))
+    }
+
+    /// Fresh and cached records admit the same types. The source application
+    /// has already checked constant and machine arguments against their binders.
+    fn admit_record_argument_types(
+        &mut self,
+        id: MachineId,
+        declaration: SymbolHandle,
+        application: &crate::source_state::SourceTypeApplication,
+    ) -> Checked<()> {
+        let typed = self.typed;
+        let template = typed
+            .unique_data_definition_by_symbol(declaration)
+            .ok_or_else(|| refuse_at(id, Unserved::Typing("applied data lost its template")))?;
+        for (parameter, (_, argument)) in typed
+            .data_type_parameters(template)
+            .iter()
+            .zip(&application.substitutions)
+        {
+            if matches!(
+                parameter.kind,
+                crate::source_state::data::TypeParameterKind::Type
+            ) {
+                self.value_type(id, *argument)?;
+            }
+        }
+        Ok(())
     }
 
     fn source(&self, id: MachineId, record: StructuralTypeId) -> Checked<&RecordSource> {
@@ -1427,6 +1498,18 @@ impl Program<'_> {
                 "record pattern over a value that is not a record",
             )));
         };
+        let types = &self.typed.type_reference_table;
+        if local.type_reference.is_valid() && !types.contains_type_reference(local.type_reference) {
+            return Err(refused(Unserved::Typing(
+                "record pattern with a missing type reference",
+            )));
+        }
+        if !local.type_is_inferred
+            && local.type_reference.is_valid()
+            && let TypeReferenceNode::Generic { .. } = types.type_reference(local.type_reference)
+        {
+            self.check_pattern_carrier(id, local.type_reference, record, subject.source)?;
+        }
         let source = terminal_check_tables::row(
             &self.record_sources,
             record.record(),
@@ -1468,33 +1551,52 @@ impl Program<'_> {
         }
     }
 
-    /// A dispatch arm whose pattern decomposes the record `record`:
-    /// `Pair { first as _, second } -> ...`, or the positional
-    /// `(_, second) -> ...` whose rows typing already gave their fields. A
-    /// record has one shape, so the pattern selects nothing: it is served
-    /// when it cannot fail, and the arm then takes every value like `_`.
-    /// Stage 01 has replaced each use of a binding by a read of its field.
-    ///
-    /// `wiki/spec/language/patterns.md`, "Data and case decomposition":
-    /// "Named patterns account for every field once; positional patterns have
-    /// the corresponding exact arity. An explicit `..` may waive the
-    /// remaining components."
-    pub(super) fn record_arm(
-        &self,
+    /// An explicitly applied head selects its own carrier and lifetime arguments.
+    /// The subject may carry additional domains or be read through a borrow.
+    fn check_pattern_carrier(
+        &mut self,
         id: MachineId,
+        application: crate::source_state::types::TypeReferenceHandle,
+        record: Opened,
+        at: SourceOrigin,
+    ) -> Checked<()> {
+        if application.is_valid() {
+            let head = self.local_type(id, application)?;
+            let carrier = Some(record.carrier());
+            if !self.same_type(carrier, head) {
+                let destination = if self.data_type(id, record.record())?.cases().is_empty() {
+                    super::rejections::Destination::RecordPattern
+                } else {
+                    super::rejections::Destination::CasePattern
+                };
+                return Err(self.mistyped(
+                    id,
+                    at,
+                    destination,
+                    Some(head),
+                    carrier,
+                    "pattern type arguments",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check the arm's field coverage and read its optional predicate. The
+    /// resolved predicate tests projected fields in order, followed by the
+    /// authored guard. Both forms of dispatch evaluate it on their saved subject.
+    pub(super) fn record_arm(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
         record: Opened,
         pattern: &TableDestructurePattern,
         at: SourceOrigin,
-    ) -> Checked<()> {
+    ) -> Checked<Option<Expression>> {
         let unserved = |what| refuse_at(id, Unserved::Transition(what));
-        if pattern.application_type.is_valid() {
-            return Err(unserved("pattern of an applied type"));
-        }
+        self.check_pattern_carrier(id, pattern.application_type, record, at)?;
         if !pattern.proof_selectors.is_empty() {
             return Err(unserved("pattern with proof selectors"));
-        }
-        if pattern.guard.is_valid() {
-            return Err(unserved("record arm with a guard"));
         }
         let source = self.source(id, record.record())?;
         if pattern.head.is_valid() {
@@ -1502,7 +1604,10 @@ impl Program<'_> {
                 ExpressionNode::Name(path) if !path.static_application.is_valid() => path.symbol,
                 _ => return Err(unserved("record pattern head that is not a name")),
             };
-            if named != source.declaration {
+            // Name resolution builds the same membership test as `value in D`.
+            // Its checked carrier and predicate decide this arm even when the
+            // domain declaration and the subject record have different names.
+            if named != source.declaration && !self.names_domain(pattern) {
                 return Err(crate::reject(
                     id,
                     at,
@@ -1515,15 +1620,29 @@ impl Program<'_> {
             }
         }
         let roster = self.typed.expression_table.match_fields(pattern.fields);
-        for row in roster {
-            if row.component != language_core::PatternComponent::Fields {
-                return Err(unserved("pattern that binds its case"));
-            }
-            if matches!(row.action, MatchFieldAction::Equal(_)) {
-                return Err(unserved("record pattern that tests a field"));
-            }
+        if roster
+            .iter()
+            .any(|row| row.component != language_core::PatternComponent::Fields)
+        {
+            return Err(unserved("pattern that binds its case"));
         }
-        record_roster_coverage(id, &source.record_members(), roster, pattern.has_rest)
+        record_roster_coverage(id, &source.record_members(), roster, pattern.has_rest)?;
+        if !self.has_pattern_predicate(pattern) {
+            return Ok(None);
+        }
+        let condition = self.expression(
+            id,
+            slots,
+            pattern.condition,
+            Some(ValueType::plain(ScalarType::Boolean)),
+        )?;
+        if condition.result != Some(ValueType::plain(ScalarType::Boolean)) {
+            return Err(refuse_at(
+                id,
+                Unserved::Typing("record pattern condition is not bool"),
+            ));
+        }
+        Ok(Some(condition))
     }
 
     /// A member the typed trees hold only as a spelling. It is an error
@@ -1606,10 +1725,20 @@ impl Program<'_> {
         &mut self,
         id: MachineId,
         slots: &[Slot],
+        expression: crate::source_state::expression::ExpressionHandle,
         member: &TableMemberExpression,
         source: SourceOrigin,
         access: Access,
     ) -> Checked<Expression> {
+        let source = if self.typed.package_projection(expression).is_some() {
+            self.authored_node(
+                id,
+                crate::source_state::SourceNode::Expression(expression),
+                self.typed.expression_table.source_span(expression),
+            )?
+        } else {
+            source
+        };
         if let crate::source_state::expression::MemberSelection::CollectionMeasure(measure) =
             member.selection
         {
@@ -1666,7 +1795,18 @@ impl Program<'_> {
             match self.member_of(id, record, member.selection.field_symbol())? {
                 Member::Field(field) => Expression {
                     call_context: None,
-                    result: Some(self.field_type(id, record, regions, field)?),
+                    result: Some(
+                        match self.opened_field_type(
+                            id,
+                            member.selection.field_symbol(),
+                            record.record(),
+                            regions,
+                            source,
+                        )? {
+                            Some(opened) => opened,
+                            None => self.field_type(id, record, regions, field)?,
+                        },
+                    ),
                     kind: ExpressionKind::Field { base, field },
                     source,
                 },
@@ -1711,6 +1851,13 @@ impl Program<'_> {
             .data_declaration(literal.type_symbol)
             .ok_or_else(|| unserved("literal of a type that is not a data declaration"))?;
         let package = super::packages::check_construction(self.typed, id, declaration, literal)?;
+        let mut package_witnesses = Vec::new();
+        if let Some(evidence) = literal.package.as_deref() {
+            for &ty in &evidence.witnesses {
+                let value = self.value_type(id, ty)?;
+                package_witnesses.push(self.storage_type(id, ty, value)?);
+            }
+        }
         let applications = [
             literal.application_type,
             self.typed
@@ -1873,8 +2020,10 @@ impl Program<'_> {
             } else {
                 storage_type
             };
-            let operand = self.expression(id, slots, field.value, Some(field_type))?;
-            if !self.agrees(operand.result, Some(field_type)) {
+            let dependent = self.mathematical && self.depends_on_type_field(field_type);
+            let operand =
+                self.expression(id, slots, field.value, (!dependent).then_some(field_type))?;
+            if !dependent && !self.agrees(operand.result, Some(field_type)) {
                 return Err(self.mistyped(
                     id,
                     operand.source,
@@ -1884,11 +2033,17 @@ impl Program<'_> {
                     "record literal field type",
                 ));
             }
-            // Keep concrete reference and callable types until the storage
-            // conversion can prove they share this package's witness.
-            if field_type != storage_type && !self.agrees(operand.result, Some(storage_type)) {
+            if field_type != storage_type
+                && !self.agrees(operand.result, Some(storage_type))
+                && !self.package_field_storage_agrees(
+                    literal.type_symbol,
+                    &package_witnesses,
+                    storage_type,
+                    field_type,
+                )
+            {
                 return Err(unserved(
-                    "package field requires a checked witness-preserving storage conversion",
+                    "package field has no checked uniform representation",
                 ));
             }
             fields.push((position, operand));
@@ -1920,6 +2075,7 @@ impl Program<'_> {
             call_context: None,
             kind: match case {
                 None => ExpressionKind::Record {
+                    package_witnesses,
                     fields,
                     erased: erased_terms,
                 },
@@ -2005,6 +2161,7 @@ impl Program<'_> {
                         }
                         match case {
                             None => ExpressionKind::Record {
+                                package_witnesses: Vec::new(),
                                 fields,
                                 erased: Vec::new(),
                             },
@@ -2144,6 +2301,30 @@ impl Program<'_> {
         })
     }
 
+    pub(super) fn names_domain(&self, pattern: &TableDestructurePattern) -> bool {
+        let expressions = &self.typed.expression_table;
+        expressions.expression_is_valid(pattern.head)
+            && expressions
+                .name_path_node(pattern.head)
+                .is_some_and(|name| {
+                    !name.static_application.is_valid()
+                        && self.typed.domain_definition(name.symbol).is_some()
+                })
+    }
+
+    /// Field tests and the optional guard can reject an otherwise matching
+    /// shape. Resolution already assembled their ordered Boolean condition.
+    fn has_pattern_predicate(&self, pattern: &TableDestructurePattern) -> bool {
+        self.names_domain(pattern)
+            || pattern.guard.is_valid()
+            || self
+                .typed
+                .expression_table
+                .match_fields(pattern.fields)
+                .iter()
+                .any(|field| matches!(field.action, MatchFieldAction::Equal(_)))
+    }
+
     /// Preserve the checked projected-equality condition as an ordinary
     /// expression. It will execute only after lowering selects this case.
     pub(super) fn case_selector(
@@ -2162,13 +2343,8 @@ impl Program<'_> {
             pattern.condition,
             Some(ValueType::plain(ScalarType::Boolean)),
         )?;
-        let tests_fields = self
-            .typed
-            .expression_table
-            .match_fields(pattern.fields)
-            .iter()
-            .any(|field| matches!(field.action, MatchFieldAction::Equal(_)));
-        if !tests_fields
+        let conditional = self.has_pattern_predicate(pattern);
+        if !conditional
             && !super::expressions::same_computation(
                 &condition,
                 &super::expressions::case_condition(subject, case),
@@ -2181,7 +2357,7 @@ impl Program<'_> {
         }
         Ok(CaseSelector {
             case,
-            condition: tests_fields.then(|| Box::new(condition)),
+            condition: conditional.then(|| Box::new(condition)),
         })
     }
 
@@ -2200,21 +2376,26 @@ impl Program<'_> {
     /// case decomposition"). A pattern that lists none may be a case named as
     /// a value, which this reader does not tell apart, and stays refused.
     pub(super) fn case_pattern(
-        &self,
+        &mut self,
         id: MachineId,
         record: Opened,
         pattern: &TableDestructurePattern,
         at: SourceOrigin,
     ) -> Checked<usize> {
         let unserved = |what| refuse_at(id, Unserved::Transition(what));
-        if pattern.application_type.is_valid() {
-            return Err(unserved("pattern of an applied type"));
-        }
+        let application = if pattern.application_type.is_valid() {
+            pattern.application_type
+        } else if pattern.head.is_valid()
+            && let ExpressionNode::StructLiteral(literal) =
+                self.typed.expression_table.expression(pattern.head)
+        {
+            literal.application_type
+        } else {
+            Default::default()
+        };
+        self.check_pattern_carrier(id, application, record, at)?;
         if !pattern.proof_selectors.is_empty() {
             return Err(unserved("pattern with proof selectors"));
-        }
-        if pattern.guard.is_valid() {
-            return Err(unserved("case arm with a guard"));
         }
         let Some(symbol) = self.named_case(pattern.head) else {
             return Err(unserved("pattern head that is not a case"));

@@ -98,74 +98,64 @@ impl Program<'_> {
             .typed
             .statement_table
             .transition_patterns(transition.patterns);
-        let condition = match (transition.guard, patterns) {
-            (TransitionGuardNode::Always, []) => None,
-            (TransitionGuardNode::When(guard), []) => Some(self.expression(
-                id,
-                slots,
-                guard,
-                Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
-            )?),
-            // A pattern that decomposes a record cannot fail, so its arm is
-            // unconditional. Stage 01 has replaced each binding by a read of
-            // its field from the local that holds the subject.
-            (TransitionGuardNode::Always, [pattern])
-                if pattern.is_structural && !self.names_case(pattern) =>
-            {
-                let subject = self.expression(id, slots, pattern.subject, None)?;
-                let record = match self.opened(id, subject.result, Access::Read)? {
-                    Some(record) if self.data_type(id, record.record())?.cases().is_empty() => {
-                        record
-                    }
-                    _ => {
-                        return Err(refuse_at(id, Unserved::Transition("destructuring pattern")));
-                    }
+        let boolean = Some(ValueType::plain(ScalarType::Boolean));
+        let source = SourceOrigin::of(transition.source_span);
+        let guard = match transition.guard {
+            TransitionGuardNode::Always => None,
+            TransitionGuardNode::When(guard) => Some(self.expression(id, slots, guard, boolean)?),
+        };
+        let condition = if patterns.is_empty() {
+            guard
+        } else {
+            // A row is the left-to-right conjunction of its component tests.
+            // The optional authored guard runs once after all components match.
+            let mut tests = Vec::with_capacity(patterns.len());
+            for pattern in patterns {
+                tests.push(self.pattern_test(id, slots, pattern, source)?);
+            }
+            if let Some(guard) = guard {
+                let row = if transition.has_row_guard {
+                    let ExpressionKind::ShortCircuit {
+                        conjunction: true,
+                        left,
+                        ..
+                    } = &guard.kind
+                    else {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Transition("missing pattern tests before row guard"),
+                        ));
+                    };
+                    left.as_ref()
+                } else {
+                    &guard
                 };
-                self.record_arm(
-                    id,
-                    record,
-                    &pattern.pattern,
-                    SourceOrigin::of(transition.source_span),
-                )?;
-                None
-            }
-            (TransitionGuardNode::Always, [pattern]) => {
-                let condition = self.value_pattern(id, pattern)?;
-                Some(self.expression(
-                    id,
-                    slots,
-                    condition,
-                    Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
-                )?)
-            }
-            // Stage 03 keeps the arm's value test twice: as the
-            // transition guard and, as a separate copy, as the
-            // pattern's condition. The guard is evaluated once;
-            // the copy must read to the same computation.
-            (TransitionGuardNode::When(guard), [pattern]) => {
-                let condition = self.value_pattern(id, pattern)?;
-                let read_guard = self.expression(
-                    id,
-                    slots,
-                    guard,
-                    Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
-                )?;
-                let read_condition = self.expression(
-                    id,
-                    slots,
-                    condition,
-                    Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
-                )?;
-                if !same_computation(&read_guard, &read_condition) {
+                if !row_matches(row, &tests) {
                     return Err(refuse_at(
                         id,
                         Unserved::Transition("guard and pattern condition differ"),
                     ));
                 }
-                Some(read_guard)
-            }
-            (_, [_, _, ..]) => {
-                return Err(refuse_at(id, Unserved::Transition("tuple pattern")));
+                // An unguarded product binding with no field tests takes every arrival.
+                if tests.iter().all(Option::is_none) && !transition.has_row_guard {
+                    None
+                } else {
+                    Some(guard)
+                }
+            } else {
+                tests
+                    .into_iter()
+                    .flatten()
+                    .reduce(|left, right| Expression {
+                        call_context: None,
+                        result: boolean,
+                        source,
+                        kind: ExpressionKind::ShortCircuit {
+                            conjunction: true,
+                            left: Box::new(left),
+                            right: Box::new(right),
+                        },
+                    })
             }
         };
         if condition.as_ref().is_some_and(|guard| {
@@ -176,14 +166,57 @@ impl Program<'_> {
         Ok(condition)
     }
 
+    fn pattern_test(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        pattern: &TransitionPattern,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        if !pattern.is_structural && !pattern.pattern.head.is_valid() {
+            let condition = self.value_pattern(id, pattern)?;
+            return self
+                .expression(
+                    id,
+                    slots,
+                    condition,
+                    Some(ValueType::plain(ScalarType::Boolean)),
+                )
+                .map(Some);
+        }
+        let subject = self.expression(id, slots, pattern.subject, None)?;
+        let record = self
+            .opened(id, subject.result, Access::Read)?
+            .ok_or_else(|| refuse_at(id, Unserved::Transition("destructuring pattern")))?;
+        let domain = self.names_domain(&pattern.pattern);
+        if !domain && self.names_case(pattern) {
+            let selector =
+                self.case_selector(id, slots, record, &pattern.pattern, &subject, source)?;
+            return Ok(Some(
+                selector
+                    .condition
+                    .map(|value| *value)
+                    .unwrap_or_else(|| case_test_of(&subject, selector.case)),
+            ));
+        }
+        if !domain && !self.data_type(id, record.record())?.cases().is_empty() {
+            return Err(refuse_at(id, Unserved::Transition("destructuring pattern")));
+        }
+        self.record_arm(id, slots, record, &pattern.pattern, source)
+    }
+
     /// Whether a transition starts a sum dispatch. A structural transition
     /// with only a subject asks the checker to rule out every declared case.
     pub(super) fn case_arm(&self, transition: &TableTransition) -> bool {
+        if transition.subject_count > 1 {
+            return false;
+        }
         let patterns = self
             .typed
             .statement_table
             .transition_patterns(transition.patterns);
         matches!(patterns, [pattern] if pattern.pattern.head.is_valid()
+            && !self.names_domain(&pattern.pattern)
             && (self.names_case(pattern) || !pattern.is_structural))
             || self.empty_dispatch_subject(transition, patterns).is_some()
     }
@@ -279,6 +312,9 @@ impl Program<'_> {
             else {
                 break;
             };
+            if transition.subject_count > 1 {
+                break;
+            }
             let patterns = self
                 .typed
                 .statement_table
@@ -301,7 +337,7 @@ impl Program<'_> {
             }
             let case = match (transition.guard, patterns, &subject) {
                 (TransitionGuardNode::When(guard), [pattern], _)
-                    if pattern.pattern.head.is_valid() =>
+                    if pattern.pattern.head.is_valid() && !self.names_domain(&pattern.pattern) =>
                 {
                     let read = self.expression(id, slots, pattern.subject, None)?;
                     let (ExpressionKind::Slot(_), Some(record)) =
@@ -343,7 +379,7 @@ impl Program<'_> {
                             .as_deref()
                             .is_some_and(|condition| same_computation(&guard, condition))
                     {
-                        return Err(unserved("case arm with a guard"));
+                        return Err(unserved("case arm guard and pattern condition differ"));
                     }
                     // Generated visitation candidates name callbacks for precisely
                     // the cases that can occur. Use the same record and contracts
@@ -580,5 +616,67 @@ impl Program<'_> {
                 unserved("crash with a value or call target")
             }
         }
+    }
+}
+
+/// Resolution builds a left-associated conjunction over the saved subjects.
+/// Its leaves may themselves be conjunctions (a case tag and a field test).
+fn row_matches(mut row: &Expression, tests: &[Option<Expression>]) -> bool {
+    let Some((first, rest)) = tests.split_first() else {
+        return false;
+    };
+    let agrees = |row: &Expression, test: &Option<Expression>| match test {
+        Some(test) => same_computation(row, test),
+        None => matches!(row.kind, ExpressionKind::Boolean(true)),
+    };
+    for test in rest.iter().rev() {
+        let ExpressionKind::ShortCircuit {
+            conjunction: true,
+            left,
+            right,
+        } = &row.kind
+        else {
+            return false;
+        };
+        if !agrees(right, test) {
+            return false;
+        }
+        row = left;
+    }
+    agrees(row, first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_comparison_keeps_each_components_own_conjunction() {
+        let slot = |index| Expression {
+            call_context: None,
+            kind: ExpressionKind::Slot(index),
+            result: Some(ValueType::plain(ScalarType::Boolean)),
+            source: SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+        };
+        let and = |left: &Expression, right: &Expression| Expression {
+            kind: ExpressionKind::ShortCircuit {
+                conjunction: true,
+                left: Box::new(left.clone()),
+                right: Box::new(right.clone()),
+            },
+            ..left.clone()
+        };
+        let first = slot(0);
+        let second = and(&slot(1), &slot(2));
+        let guard = and(&first, &second);
+        assert!(row_matches(
+            &guard,
+            &[Some(first.clone()), Some(second.clone())]
+        ));
+        assert!(!row_matches(&guard, &[Some(second), Some(first.clone())]));
+        assert!(!row_matches(
+            &guard,
+            &[Some(first), Some(slot(1)), Some(slot(2))]
+        ));
     }
 }

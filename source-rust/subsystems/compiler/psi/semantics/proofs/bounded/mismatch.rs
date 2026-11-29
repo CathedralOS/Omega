@@ -1,0 +1,142 @@
+//! Short descriptions of the two statements at a failed certificate check.
+use std::fmt::{self, Write};
+
+use semantic_vocabulary::{IntegerMathTerm, IntegerSign, IntegerValue, Proposition, ScalarTerm};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatementMismatch {
+    pub required: String,
+    pub supplied: String,
+}
+
+impl StatementMismatch {
+    pub(crate) fn between(required: &Proposition, supplied: &Proposition) -> Box<Self> {
+        let brief = Self {
+            required: Excerpt::render(|out| write_statement(out, required)),
+            supplied: Excerpt::render(|out| write_statement(out, supplied)),
+        };
+        if brief.required != brief.supplied {
+            return Box::new(brief);
+        }
+        // A scalar and its mathematical embedding can have the same spelling.
+        // Include the representation when the short form hides the distinction.
+        Box::new(Self {
+            required: Excerpt::render(|out| write!(out, "{required:?}")),
+            supplied: Excerpt::render(|out| write!(out, "{supplied:?}")),
+        })
+    }
+}
+
+// Stop formatting as soon as the excerpt fills. A saved premise can contain
+// thousands of nested terms, including when the verifier is reporting an error.
+#[derive(Default)]
+struct Excerpt(String);
+
+impl Write for Excerpt {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        const LIMIT: usize = 192;
+        let remaining = LIMIT - self.0.len();
+        if s.len() <= remaining {
+            self.0.push_str(s);
+            return Ok(());
+        }
+        self.0.push_str(&s[..s.floor_char_boundary(remaining)]);
+        Err(fmt::Error)
+    }
+}
+
+impl Excerpt {
+    fn render(write: impl FnOnce(&mut Self) -> fmt::Result) -> String {
+        let mut out = Self::default();
+        if write(&mut out).is_err() {
+            out.0.push('\u{2026}');
+        }
+        out.0
+    }
+}
+
+fn write_statement(out: &mut Excerpt, statement: &Proposition) -> fmt::Result {
+    match statement {
+        Proposition::IntegerMathLessOrEqual(left, right) => math_relation(out, left, " <= ", right),
+        Proposition::IntegerMathLessThan(left, right) => math_relation(out, left, " < ", right),
+        Proposition::IntegerMathEqual(left, right) => math_relation(out, left, " == ", right),
+        Proposition::Equal(left, right) => scalar_relation(out, left, " == ", right),
+        Proposition::LessThan(left, right) => scalar_relation(out, left, " < ", right),
+        Proposition::LessOrEqual(left, right) => scalar_relation(out, left, " <= ", right),
+        Proposition::DeclarationIdentity(identity)
+            if let Some((ty, left, right)) = identity.integer_subjects()
+                && let Some(bits) = ty.bits() =>
+        {
+            let sign = match ty.sign() {
+                IntegerSign::Unsigned => 'u',
+                IntegerSign::Signed => 'i',
+            };
+            write!(out, "Identity<{sign}{bits}>(")?;
+            scalar_relation(out, left, ", ", right)?;
+            out.write_char(')')
+        }
+        _ => write!(out, "{statement:?}"),
+    }
+}
+
+fn scalar_relation(
+    out: &mut Excerpt,
+    left: &ScalarTerm,
+    op: &str,
+    right: &ScalarTerm,
+) -> fmt::Result {
+    scalar(out, left)?;
+    out.write_str(op)?;
+    scalar(out, right)
+}
+
+fn scalar(out: &mut Excerpt, term: &ScalarTerm) -> fmt::Result {
+    match term {
+        ScalarTerm::Value { id, .. } => write!(out, "%{}", id.get()),
+        ScalarTerm::Integer {
+            value: IntegerValue::Unsigned(n),
+            ..
+        } => write!(out, "{n}"),
+        ScalarTerm::Integer {
+            value: IntegerValue::Signed(n),
+            ..
+        } => write!(out, "{n}"),
+        _ => write!(out, "{term:?}"),
+    }
+}
+
+fn math_relation(
+    out: &mut Excerpt,
+    left: &IntegerMathTerm,
+    op: &str,
+    right: &IntegerMathTerm,
+) -> fmt::Result {
+    math_term(out, left, 0)?;
+    out.write_str(op)?;
+    math_term(out, right, 0)
+}
+
+fn math_term(out: &mut Excerpt, term: &IntegerMathTerm, depth: usize) -> fmt::Result {
+    if depth == 8 {
+        return out.write_char('…');
+    }
+    let (left, op, right) = match term {
+        IntegerMathTerm::IntegerLiteral(n) => {
+            if n.negative() {
+                out.write_char('-')?;
+            }
+            return write!(out, "{}", n.magnitude());
+        }
+        IntegerMathTerm::MathValue { value, .. } => return write!(out, "%{}", value.get()),
+        IntegerMathTerm::Embed(term) => return scalar(out, term),
+        IntegerMathTerm::Add(left, right) => (left, " + ", right),
+        IntegerMathTerm::Subtract(left, right) => (left, " - ", right),
+        IntegerMathTerm::Multiply(left, right) => (left, " * ", right),
+        IntegerMathTerm::ShiftLeft { value, count } => (value, " << ", count),
+    };
+    out.write_char('(')?;
+    math_term(out, left, depth + 1)?;
+    out.write_str(op)?;
+    math_term(out, right, depth + 1)?;
+    out.write_char(')')
+}

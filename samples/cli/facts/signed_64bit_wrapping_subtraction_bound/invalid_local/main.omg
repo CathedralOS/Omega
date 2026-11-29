@@ -16,10 +16,10 @@ machine verify_diff(diff: i64) -> i32
 }
 
 machine main() crashes Trap {
-    let lhs: i64 in Wrapping = 125;
-    let rhs: i64 in Wrapping = 20;
+    let lhs: i64 in Wrapping = 125i64 as +Wrapping;
+    let rhs: i64 in Wrapping = 20i64 as +Wrapping;
     let diff_wrapped: i64 in Wrapping = compute_wrap(lhs, rhs);
-    let diff: i64 = diff_wrapped as i64;
+    let diff: i64 = diff_wrapped as -Wrapping;
     let local_diff: i64 = diff;
     let check: i32 = verify_diff(local_diff);
     transition check == 0 {

@@ -3,16 +3,14 @@ use crate::read::refuse_at;
 Quotients of mathematical data.
 
 `data Class = Representative % related requires related satisfies
-Equivalence<Representative, related> as Name;` over data with no layout has
-no layout either. It is read here for the mathematical signature: the carrier
-it is a quotient of, the relation as the formula its proposition is declared
-as, and the three rows of the equivalence it selects. The signature states
-the quotient with the kernel's quotient declarations
-(wiki/spec/proofs/quotients.md, "Set-quotient foundation") and checks each
-row against the sealed statement of its law.
+MereEquivalence<Representative, related> as Name;` forms a mathematical
+quotient when the representative has no runtime layout. Reading the type
+brings its carrier, relation and four selected laws into the mathematical
+signature. The kernel checks each law against its required statement
+(wiki/spec/proofs/quotients.md, "Set-quotient foundation").
 
-A quotient of data that has storage is not read here; the ordinary reader
-refuses it as before.
+For a representative with storage, the executable quotient reader checks the
+carrier's custody and copyability before assigning its runtime representation.
 
 An operation on a quotient is given by an operation on its representatives:
 `machine class_op(value: Class) -> Class { Quotient::lift::<op, respects,
@@ -475,6 +473,12 @@ impl<'t> Program<'t> {
             formula,
             rows,
         });
+        // A type annotation can be the only use of an imported quotient.
+        // Register its selected laws before reading their bodies, so any
+        // reference back to the quotient resolves to this record.
+        for row in &conformance.rows {
+            self.machine(row.realization_machine)?;
+        }
         Ok(ValueType::record(record))
     }
 
@@ -942,6 +946,7 @@ impl<'t> Program<'t> {
             Ok(Expression {
                 call_context: None,
                 kind: ExpressionKind::Record {
+                    package_witnesses: Vec::new(),
                     fields: vec![(0, call_expr)],
                     erased: Vec::new(),
                 },

@@ -74,6 +74,7 @@ fn unavailable_judgment(construct: &str) -> diagnostics::Diagnostic {
 }
 
 mod declarations {
+    pub(crate) mod applied_callable_signatures;
     pub(crate) mod constant_initializers;
     pub(crate) mod constructor_applications;
     pub(crate) mod contracts_and_signatures;
@@ -148,6 +149,7 @@ pub(crate) mod expressions {
     pub(crate) mod operator_calls;
     pub(crate) mod package_escapes;
     pub(crate) mod package_openings;
+    pub(crate) mod result_types;
     pub(crate) mod runtime_callables;
 
     pub(crate) use crate::expressions::call_and_product_selections::{

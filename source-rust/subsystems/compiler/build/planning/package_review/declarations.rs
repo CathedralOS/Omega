@@ -4,15 +4,18 @@
 //! the review incomplete instead of vanishing from its inventory.
 
 use super::input::PolicySource;
+use super::telescope::SignatureScope;
 use diagnostics::Diagnostic;
-use review_evidence::record::PackageReviewDomainEstablishmentRoute as ReviewedIssuer;
 use review_evidence::record::{
-    PackagePolicyDataShape, PackagePolicyDomainShape, PackageReviewByteSequencePredicate,
-    PackageReviewContractBinaryOperator, PackageReviewContractCallTarget,
-    PackageReviewContractExpression, PackageReviewContractFact,
+    PackagePolicyDataShape, PackagePolicyDomainShape, PackageReviewArithmeticDomain,
+    PackageReviewByteSequencePredicate, PackageReviewCastForm, PackageReviewContractBinaryOperator,
+    PackageReviewContractCallTarget, PackageReviewContractExpression, PackageReviewContractFact,
     PackageReviewContractOperatorMeaning, PackageReviewDataField, PackageReviewDataKind,
     PackageReviewDataMember, PackageReviewDataProperties, PackageReviewNominalIdentity,
-    PackageReviewSemanticDependencyExposure, PackageReviewTypeIdentity,
+    PackageReviewNominalOwner, PackageReviewSemanticDependencyExposure, PackageReviewTypeIdentity,
+};
+use review_evidence::record::{
+    PackageReviewConstMeaning, PackageReviewDomainEstablishmentRoute as ReviewedIssuer,
 };
 use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_state::TypedTrees;
@@ -23,9 +26,13 @@ use source_compiler::representations::source_state::evidence::byte_predicates::{
 };
 use source_compiler::representations::source_state::expression::{
     BinaryOperator, CollectionMeasure, ExpressionHandle, ExpressionNode, MemberSelection,
-    TableIndexedExpression,
+    TableIndexedExpression, TableUnaryExpression, UnaryOperator,
 };
-use source_compiler::representations::source_state::types::TypeReferenceHandle;
+use source_compiler::representations::source_state::type_identity::builtin_type_identity;
+use source_compiler::representations::source_state::mathematical::MathematicalBody;
+use source_compiler::representations::source_state::types::{
+    TypeReferenceHandle, TypeReferenceNode, builtin_type_atom,
+};
 use symbols::SymbolHandle;
 
 /// Names in a reviewed clause come from its retained declaration, never from
@@ -194,7 +201,12 @@ impl<'a> PolicySource<'a> {
             if !symbols.symbols().nodes().is_valid(symbol) {
                 return Err(unavailable("a stale declaration in a public type"));
             }
-            if matches!(symbols.get(symbol).kind, symbols::SymbolKind::BuiltinType | symbols::SymbolKind::TypeParameter | symbols::SymbolKind::ConformanceParameter) {
+            if matches!(
+                symbols.get(symbol).kind,
+                symbols::SymbolKind::BuiltinType
+                    | symbols::SymbolKind::TypeParameter
+                    | symbols::SymbolKind::ConformanceParameter
+            ) {
                 continue;
             }
             let dependency_owner = symbols.symbol_package_identity(symbol);
@@ -282,14 +294,10 @@ impl<'a> PolicySource<'a> {
             }
             // Lifetime binders are retained by this declaration's exact
             // owner and count; field type identities name the ordinals in
-            // that scope. Other generic and cleanup contracts
-            // still need a complete projection before they can be reviewed.
-            if !definition.conformance_bounds.is_empty()
-                || definition.quotient.is_some()
-                || definition.cleanup_selection.is_some()
-            {
+            // that scope.
+            if !definition.conformance_bounds.is_empty() || definition.quotient.is_some() {
                 return Err(unavailable(
-                    "this data declaration's complete generic or cleanup signature",
+                    "this data declaration's complete generic or quotient signature",
                 ));
             }
             let mut members = Vec::new();
@@ -342,6 +350,34 @@ impl<'a> PolicySource<'a> {
             rows.push(PackagePolicyDataShape {
                 identity: self.nominal(definition.symbol)?,
                 kind: PackageReviewDataKind::Ordinary,
+                cleanup: definition
+                    .cleanup_selection
+                    .map(|selection| {
+                        let typed = self.typed();
+                        let table = &typed.expression_table;
+                        if !table.static_machine_application_is_valid(selection.application) {
+                            return Err(unavailable("the selected data cleanup application"));
+                        }
+                        let app = table.static_machine_application(selection.application);
+                        if app.lexical_owner != definition.symbol
+                            || app.registration_operation != app.binding_declaration
+                            || !app.arguments.is_empty()
+                            || !app.lifetime_bindings.is_empty()
+                            || !app.bindings.is_empty()
+                            || !app.input_selections.is_empty()
+                            || !app.selected_machine_arguments.is_empty()
+                            || app.conformance_selection.is_some()
+                            || typed
+                                .machine_by_symbol(app.registration_operation)
+                                .is_none_or(|m| !m.type_parameters.is_empty())
+                        {
+                            return Err(unavailable(
+                                "a data cleanup with explicit application arguments",
+                            ));
+                        }
+                        self.nominal(app.registration_operation)
+                    })
+                    .transpose()?,
                 supply: definition.supply_mode,
                 lifetime_parameter_count: definition.lifetime_parameters.len(),
                 type_parameters: self.type_parameters(definition.symbol)?,
@@ -362,7 +398,7 @@ impl<'a> PolicySource<'a> {
         &self,
         package: PackageKeyIdentity,
     ) -> Result<Vec<review_evidence::record::PackageReviewConstShape>, Vec<Diagnostic>> {
-        use review_evidence::record::{PackageReviewConstMeaning, PackageReviewConstShape};
+        use review_evidence::record::PackageReviewConstShape;
         let mut rows = Vec::new();
         for declaration in self
             .typed()
@@ -379,38 +415,45 @@ impl<'a> PolicySource<'a> {
             {
                 continue;
             }
-            let meaning = if declaration.pending_target_observation {
-                PackageReviewConstMeaning::TargetDependent(self.scoped_expression(
-                    declaration.authored_initializer,
-                    ContractScope {
-                        owner: declaration.symbol,
-                        subject: None,
-                        statics: Default::default(),
-                        parameters: Default::default(),
-                        result: None,
-                    },
-                    0,
-                )?)
-            } else {
-                let value = declaration
-                    .evaluated_value
-                    .as_ref()
-                    .ok_or_else(|| unavailable("a public constant without an evaluated value"))?;
-                PackageReviewConstMeaning::Evaluated(match value {
-                    numeric_literals::EvaluatedConstant::Encoded(value) => value.clone(),
-                    numeric_literals::EvaluatedConstant::UndeterminedNaN(format) => {
-                        format!("semantic-nan:{}", format.name())
-                    }
-                })
-            };
             rows.push(PackageReviewConstShape {
                 identity: self.nominal(declaration.symbol)?,
                 declared_type: self.type_identity(declaration.symbol, declaration.declared_type)?,
-                meaning,
+                meaning: self.const_meaning(declaration, 0)?,
             });
         }
         rows.sort_by(|left, right| left.identity.cmp(&right.identity));
         Ok(rows)
+    }
+
+    fn const_meaning(
+        &self,
+        declaration: &source_compiler::representations::source_state::constant::ConstDeclaration,
+        depth: usize,
+    ) -> Result<PackageReviewConstMeaning, Vec<Diagnostic>> {
+        Ok(if declaration.pending_target_observation {
+            PackageReviewConstMeaning::TargetDependent(self.scoped_expression(
+                declaration.authored_initializer,
+                ContractScope {
+                    owner: declaration.symbol,
+                    subject: None,
+                    statics: Default::default(),
+                    parameters: Default::default(),
+                    result: None,
+                },
+                depth,
+            )?)
+        } else {
+            let value = declaration
+                .evaluated_value
+                .as_ref()
+                .ok_or_else(|| unavailable("a constant without an evaluated value"))?;
+            PackageReviewConstMeaning::Evaluated(match value {
+                numeric_literals::EvaluatedConstant::Encoded(value) => value.clone(),
+                numeric_literals::EvaluatedConstant::UndeterminedNaN(format) => {
+                    format!("semantic-nan:{}", format.name())
+                }
+            })
+        })
     }
 
     fn domain_issuance(
@@ -468,16 +511,12 @@ impl<'a> PolicySource<'a> {
             if !self.owns(definition.symbol, package)? {
                 continue;
             }
-            if !definition.type_parameters.is_empty()
-                || !definition.index_arguments.is_empty()
-                || definition.alias.is_some()
+            if definition.alias.is_some()
                 || definition.classification.is_some()
                 || definition.cleanup_selection.is_some()
                 || !definition.operators.is_empty()
             {
-                return Err(unavailable(
-                    "this domain's complete parameter, alias or role contract",
-                ));
+                return Err(unavailable("this domain's complete alias or role contract"));
             }
             if definition.semantic_roles.denotation_dimension.is_some()
                 || definition.semantic_roles.arithmetic_policy.is_some()
@@ -499,11 +538,16 @@ impl<'a> PolicySource<'a> {
             }
             predicate_facts.sort();
             predicate_facts.dedup();
+            let scope = SignatureScope::declaration(self, &[definition.symbol])?;
             rows.push(PackagePolicyDomainShape {
                 identity: self.nominal(definition.symbol)?,
-                type_parameters: Vec::new(),
-                target_type: self.type_identity(definition.symbol, definition.target_type)?,
-                index_arguments: Vec::new(),
+                type_parameters: self.scoped_parameters(definition.symbol, &scope)?,
+                target_type: self.scoped_type(definition.symbol, definition.target_type, &scope)?,
+                index_arguments: definition
+                    .index_arguments
+                    .iter()
+                    .map(|&argument| self.scoped_type(definition.symbol, argument, &scope))
+                    .collect::<Result<_, _>>()?,
                 predicate_presence: definition.predicate_presence,
                 predicate_facts,
                 alias_expansion: None,
@@ -546,7 +590,7 @@ impl<'a> PolicySource<'a> {
                 owner: domain.symbol,
                 subject: Some((domain.subject_symbol, domain.target_type)),
                 parameters: Default::default(),
-                statics: Default::default(),
+                statics: self.typed().domain_type_parameters(domain),
                 result: None,
             },
             0,
@@ -561,6 +605,7 @@ impl<'a> PolicySource<'a> {
         expression: ExpressionHandle,
         scope: ContractScope<'_>,
         depth: usize,
+        reviewed_operands: [&PackageReviewContractExpression; 2],
     ) -> Result<(), Vec<Diagnostic>> {
         let typed = self.typed();
         let ExpressionNode::Binary(binary) = typed.expression_table.expression(expression) else {
@@ -572,22 +617,49 @@ impl<'a> PolicySource<'a> {
         if matches!(binary.operator, BinaryOperator::And | BinaryOperator::Or) {
             return Ok(());
         }
-        let spelling =
-            source_compiler::representations::source_state::operator::binary_operator_spelling(
-                binary.operator,
+        use source_compiler::representations::source_state::closed_numeric::has_anonymous_numeric_results;
+        use source_compiler::representations::source_state::operator::{
+            binary_operator_spelling, core_integer_result, has_builtin_spelled_expression_meaning,
+        };
+        let operands = if reviewed_operands.into_iter().any(mathematical_integer) {
+            // Both operands of a checked mathematical operation live in Int.
+            // An anonymous literal takes that meaning from its other operand.
+            let reference = typed
+                .symbols
+                .builtin_atom_symbol(symbols::BuiltinTypeAtom::Int)
+                .and_then(|symbol| typed.type_reference_table.find_named_type_reference(symbol));
+            [reference; 2]
+        } else {
+            [
+                self.operand_type(binary.left, scope, depth + 1)?,
+                self.operand_type(binary.right, scope, depth + 1)?,
+            ]
+        };
+        let builtin = if let Some(spelling) = binary_operator_spelling(binary.operator) {
+            has_builtin_spelled_expression_meaning(
+                typed,
+                scope.owner,
+                expression,
+                spelling,
+                &operands,
             )
-            .ok_or_else(|| unavailable("an unserved contract operator family"))?;
-        let operands = [
-            self.operand_type(binary.left, scope, depth + 1)?,
-            self.operand_type(binary.right, scope, depth + 1)?,
-        ];
-        if source_compiler::representations::source_state::operator::has_builtin_spelled_expression_meaning(
-            typed,
-            scope.owner,
-            expression,
-            spelling,
-            &operands,
-        ) {
+        } else if binary.operator.is_arithmetic() {
+            // Shifts and bitwise operations have fixed integer signatures.
+            // Typing determines the result carrier, including when a shift
+            // count has a different carrier from the shifted value.
+            core_integer_result(
+                typed,
+                binary.operator,
+                binary.policy,
+                operands[0],
+                operands[1],
+            )
+            .is_some()
+                || has_anonymous_numeric_results(typed, expression)
+        } else {
+            return Err(unavailable("an unserved contract operator family"));
+        };
+        if builtin {
             Ok(())
         } else {
             Err(unavailable(
@@ -657,7 +729,6 @@ impl<'a> PolicySource<'a> {
                 }
                 if name.symbol.is_valid()
                     && let Some(declaration) = typed.const_declaration_by_symbol(name.symbol)
-                    && declaration.is_public
                 {
                     return Ok(Some(declaration.declared_type));
                 }
@@ -712,14 +783,37 @@ impl<'a> PolicySource<'a> {
                 let Some(landing) = literal.landing() else {
                     return Ok(None);
                 };
-                (
-                    source_compiler::representations::source_state::types::builtin_type_atom(
-                        landing.landed_type,
-                    ),
-                    landing.domain,
-                )
+                (builtin_type_atom(landing.landed_type), landing.domain)
             }
-            ExpressionNode::Boolean(_) => (
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
+                let reference = self
+                    .operand_type(unary.operand, scope, depth + 1)?
+                    .filter(|value| typed.type_reference_table.contains_type_reference(*value))
+                    .ok_or_else(|| unavailable("the source type of a contract reference read"))?;
+                let TypeReferenceNode::Reference { referee, .. } =
+                    typed.type_reference_table.type_reference(reference)
+                else {
+                    return Err(unavailable(
+                        "the referent type of a contract reference read",
+                    ));
+                };
+                return typed
+                    .type_reference_table
+                    .contains_type_reference(*referee)
+                    .then_some(Some(*referee))
+                    .ok_or_else(|| {
+                        unavailable("the declared referent of a contract reference read")
+                    });
+            }
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::BitwiseNot => {
+                // Complement preserves the operand's integer carrier and arithmetic policy.
+                return self.operand_type(unary.operand, scope, depth + 1);
+            }
+            ExpressionNode::Boolean(_)
+            | ExpressionNode::Unary(TableUnaryExpression {
+                operator: UnaryOperator::LogicalNot,
+                ..
+            }) => (
                 symbols::BuiltinTypeAtom::Bool,
                 numerics::arithmetic::ArithmeticDomain::Exact,
             ),
@@ -785,7 +879,29 @@ impl<'a> PolicySource<'a> {
         }
         Ok(match self.typed().expression_table.expression(expression) {
             ExpressionNode::Boolean(value) => Expression::Boolean(*value),
-            ExpressionNode::Integer(value) => Expression::Integer(value.to_string()),
+            ExpressionNode::Integer(literal) => {
+                let value = literal
+                    .value_bignum()
+                    .ok_or_else(|| unavailable("the value of an integer literal"))?;
+                let value = Expression::Integer(value.to_string());
+                if let Some(landing) = literal.landing() {
+                    // A landed literal denotes a value conversion at this leaf. Its
+                    // width can change the meaning of the enclosing operation.
+                    let atom = builtin_type_atom(landing.landed_type);
+                    Expression::Cast {
+                        value: Box::new(value),
+                        target: PackageReviewTypeIdentity {
+                            canonical: builtin_type_identity(atom),
+                        },
+                        arithmetic_domain: review_arithmetic_domain(landing.domain),
+                        semantic_domain: None,
+                        semantic_domain_arguments: Vec::new(),
+                        form: PackageReviewCastForm::Value,
+                    }
+                } else {
+                    value
+                }
+            }
             ExpressionNode::Float(literal) => {
                 use numeric_literals::FloatFormat;
                 use review_evidence::record::PackageReviewFloatLiteral;
@@ -828,10 +944,6 @@ impl<'a> PolicySource<'a> {
             },
             ExpressionNode::Cast(cast) => {
                 use language_core::cast_form::{CastEntryKind, CastForm};
-                use numerics::arithmetic::ArithmeticDomain;
-                use review_evidence::record::{
-                    PackageReviewArithmeticDomain as Policy, PackageReviewCastForm,
-                };
                 let (form, target) = match cast.form {
                     CastForm::Value => (PackageReviewCastForm::Value, cast.target_type),
                     CastForm::Recast(access) => (
@@ -876,12 +988,7 @@ impl<'a> PolicySource<'a> {
                 Expression::Cast {
                     value: Box::new(self.scoped_expression(cast.value, scope, depth + 1)?),
                     target: self.declared_type(scope.owner, target)?,
-                    arithmetic_domain: match cast.domain {
-                        ArithmeticDomain::Exact => Policy::Exact,
-                        ArithmeticDomain::Wrapping => Policy::Wrapping,
-                        ArithmeticDomain::Saturating => Policy::Saturating,
-                        ArithmeticDomain::Trapping => Policy::Trapping,
-                    },
+                    arithmetic_domain: review_arithmetic_domain(cast.domain),
                     semantic_domain,
                     semantic_domain_arguments: self
                         .typed()
@@ -931,12 +1038,19 @@ impl<'a> PolicySource<'a> {
                 {
                     Expression::BuiltinTypeMember(member)
                 } else if name.symbol.is_valid()
-                    && self
-                        .typed()
-                        .const_declaration_by_symbol(name.symbol)
-                        .is_some_and(|constant| constant.is_public)
+                    && let Some(declaration) = self.typed().const_declaration_by_symbol(name.symbol)
                 {
-                    Expression::Nominal(self.nominal(name.symbol)?)
+                    if declaration.is_public {
+                        Expression::Nominal(self.nominal(name.symbol)?)
+                    } else {
+                        // Private declarations have no row in the public API. The
+                        // contract still depends on their type and checked value.
+                        Expression::Constant {
+                            declared_type: self
+                                .type_identity(declaration.symbol, declaration.declared_type)?,
+                            meaning: Box::new(self.const_meaning(declaration, depth + 1)?),
+                        }
+                    }
                 } else {
                     return Err(unavailable(
                         "a contract name outside its declaration's scope",
@@ -953,6 +1067,18 @@ impl<'a> PolicySource<'a> {
                         depth + 1,
                     )?),
                     index: Box::new(self.scoped_expression(indexed.index, scope, depth + 1)?),
+                }
+            }
+            ExpressionNode::Unary(unary) => {
+                use review_evidence::record::PackageReviewContractUnaryOperator as Operator;
+                let operator = match unary.operator {
+                    UnaryOperator::LogicalNot => Operator::LogicalNot,
+                    UnaryOperator::BitwiseNot => Operator::BitwiseNot,
+                    UnaryOperator::Dereference => Operator::Dereference,
+                };
+                Expression::Unary {
+                    operator,
+                    operand: Box::new(self.scoped_expression(unary.operand, scope, depth + 1)?),
                 }
             }
             ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::CaseMembership => {
@@ -976,8 +1102,11 @@ impl<'a> PolicySource<'a> {
                 use language_core::data_layout_queries::DataLayoutQueryKind;
                 use review_evidence::record::PackageReviewLayoutQueryKind;
                 use source_compiler::representations::source_state::expression::DataLayoutQueryRequest;
-                let Some(DataLayoutQueryRequest::Type { kind, operand }) = &call.layout_query else {
-                    return Err(unavailable("the fixed type operand of a public layout observation"));
+                let Some(DataLayoutQueryRequest::Type { kind, operand }) = &call.layout_query
+                else {
+                    return Err(unavailable(
+                        "the fixed type operand of a public layout observation",
+                    ));
                 };
                 if !operand.type_reference.is_valid()
                     || operand.const_literal.is_some()
@@ -1033,11 +1162,31 @@ impl<'a> PolicySource<'a> {
                         .ok_or_else(|| {
                             unavailable("the checked nominal target of a contract call")
                         })?;
-                    let machine = source
-                        .machine(binding.selected)
-                        .filter(|machine| machine.is_public && machine.type_parameters.is_empty())
-                        .ok_or_else(|| unavailable("a complete public contract-call signature"))?;
-                    PackageReviewContractCallTarget::Nominal(self.nominal(machine.symbol)?)
+                    let nominal = self.nominal(binding.selected)?;
+                    let retained = match source.symbols.get(binding.selected).kind {
+                        symbols::SymbolKind::MathematicalDefinition => {
+                            // The source commitment and declaration path identify the definition.
+                            // A package-owned definition would need its own review record.
+                            matches!(nominal.owner, PackageReviewNominalOwner::ToolchainSource(_))
+                                && source.mathematical_definitions().iter().any(|definition| {
+                                    definition.symbol == binding.selected
+                                        && definition.is_public
+                                        && definition.binders.is_empty()
+                                        && definition.parameters.len() == call.arguments.len()
+                                        && matches!(
+                                            definition.body,
+                                            MathematicalBody::Definition(_)
+                                        )
+                                })
+                        }
+                        _ => source.machine(binding.selected).is_some_and(|machine| {
+                            machine.is_public && machine.type_parameters.is_empty()
+                        }),
+                    };
+                    if !retained {
+                        return Err(unavailable("a complete public contract-call signature"));
+                    }
+                    PackageReviewContractCallTarget::Nominal(nominal)
                 };
                 let receiver = call
                     .receiver
@@ -1097,7 +1246,9 @@ impl<'a> PolicySource<'a> {
                 }
             }
             ExpressionNode::Binary(binary) => {
-                self.builtin_operator(expression, scope, depth)?;
+                let left = Box::new(self.scoped_expression(binary.left, scope, depth + 1)?);
+                let right = Box::new(self.scoped_expression(binary.right, scope, depth + 1)?);
+                self.builtin_operator(expression, scope, depth, [&left, &right])?;
                 let operator = match binary.operator {
                     BinaryOperator::Add => Output::Add,
                     BinaryOperator::And => Output::And,
@@ -1127,12 +1278,24 @@ impl<'a> PolicySource<'a> {
                 Expression::Binary {
                     meaning: PackageReviewContractOperatorMeaning::Builtin,
                     operator,
-                    left: Box::new(self.scoped_expression(binary.left, scope, depth + 1)?),
-                    right: Box::new(self.scoped_expression(binary.right, scope, depth + 1)?),
+                    left,
+                    right,
                 }
             }
             _ => return Err(unavailable("this contract expression form")),
         })
+    }
+}
+
+fn review_arithmetic_domain(
+    domain: numerics::arithmetic::ArithmeticDomain,
+) -> PackageReviewArithmeticDomain {
+    use numerics::arithmetic::ArithmeticDomain;
+    match domain {
+        ArithmeticDomain::Exact => PackageReviewArithmeticDomain::Exact,
+        ArithmeticDomain::Wrapping => PackageReviewArithmeticDomain::Wrapping,
+        ArithmeticDomain::Saturating => PackageReviewArithmeticDomain::Saturating,
+        ArithmeticDomain::Trapping => PackageReviewArithmeticDomain::Trapping,
     }
 }
 
@@ -1144,5 +1307,27 @@ fn reference_access(
         language_core::ReferenceAccess::Shared => Access::Shared,
         language_core::ReferenceAccess::Mutable => Access::Mutable,
         language_core::ReferenceAccess::WriteOnly => Access::WriteOnly,
+    }
+}
+
+/// Only mathematical arithmetic carries an embedded integer out to its parent.
+/// A call, index or comparison can consume one and still return a runtime value.
+fn mathematical_integer(expression: &PackageReviewContractExpression) -> bool {
+    use PackageReviewContractBinaryOperator::{Add, Multiply, Subtract};
+    use PackageReviewContractExpression as Expression;
+    match expression {
+        Expression::Call {
+            target:
+                PackageReviewContractCallTarget::BuiltinFunction(symbols::BuiltinFunction::IntegerEmbed),
+            ..
+        }
+        | Expression::BuiltinTypeMember(symbols::BuiltinTypeMember::AddressBound) => true,
+        Expression::Binary {
+            operator: Add | Subtract | Multiply,
+            left,
+            right,
+            ..
+        } => mathematical_integer(left) || mathematical_integer(right),
+        _ => false,
     }
 }

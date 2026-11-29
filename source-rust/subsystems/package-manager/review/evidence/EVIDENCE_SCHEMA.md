@@ -6,9 +6,8 @@ encoding, its canonical rows, their recovery envelope and the obligation ledger
 were removed; package review reads only the policy baseline and its components.
 Each "review" version below is from that retired encoding and fixes no current
 bytes. Proof-interface sections follow the
-[contract/bundle direction](../../../../../wiki/spec/proofs/contracts.md); source
-and encoding changes and refusing old exact versions belong to
-`PROOF-CONTRACT-MIGRATION`.
+[source proof contracts](../../../../../wiki/spec/proofs/contracts.md). Readers
+must refuse an unsupported encoding version.
 
 This is the current encoding and its limits, not a requirement to certify
 installation. The ratified lock records pins, the graph, compact
@@ -17,9 +16,11 @@ Compiler proof/reach checks and native artifact validation are independent of
 installation.
 
 A selected-provider service method records each routed domain membership as a
-counted path followed by its domain identity. For an input, the first path
-entry has tag 4 and a little-endian `u32` runtime parameter ordinal. The
-remaining entries are field (1), case (2) or fixed index (3) projections.
+counted path followed by its domain identity. A membership required on entry
+starts with tag 4. A membership promised on that input after normal return
+starts with tag 5. Both tags precede the same little-endian `u32` runtime
+parameter ordinal. The remaining entries are field (1), case (2) or fixed
+index (3) projections.
 A path with only projections, including the empty path, retains the existing
 normal-result encoding. Service validation checks the ordinal against the
 method's parameter count and requires a result for each normal-result row.
@@ -160,7 +161,9 @@ ASCII letters, digits and underscores. `sequence <count> { item { ... } ... }`
 retains count and order. `option none` and `option some { ... }` distinguish
 absence from a supplied value. `tag <variant> <byte>` names each closed variant
 without changing its binary tag. Numeric primitives use their explicit width
-and canonical decimal spelling; booleans use `true` or `false`.
+and canonical decimal spelling. A plain computational integer type uses primitive
+type tag 13 with a signedness boolean and carries no width. Booleans use
+`true` or `false`.
 
 Strings and byte fields use quoted ASCII with `\"`, `\\`, and lowercase
 `\xhh` escapes; non-ASCII UTF-8 bytes remain lossless. Fixed identity digests use
@@ -239,8 +242,7 @@ Missing, duplicate, redirected or stale selection custody is refused. These
 forms keep already-checked public facts; they do not widen what calls the
 checker accepts. Executable evidence projections and nested executable machine
 applications are not admitted by adding a review row. Contract/bundle migration
-must preserve exact occurrence, substitution, law/member, and witness joins;
-replacement encodings remain `PROOF-CONTRACT-MIGRATION` work.
+must preserve exact occurrence, substitution, law/member, and witness joins.
 
 Nominal membership capture uses Psi's exact carrier validator with the real
 machine/state owner, declaration-owned subject, or exact parameter roster. Nested

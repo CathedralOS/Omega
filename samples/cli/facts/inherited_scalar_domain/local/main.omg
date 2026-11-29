@@ -5,10 +5,10 @@ domain u64::Nested requires self in Small;
 domain u64::Nested::Inherited;
 
 machine consume(held: u64 in Nested::Inherited) -> u64 {
-    5 - held
+    5 - (held as -Nested::Inherited -Nested)
 }
 machine main() crashes Trap {
-    let held: u64 in Nested::Inherited = 3;
+    let held: u64 in Nested::Inherited = 3u64 as +Nested +Nested::Inherited;
     transition consume(held) == 2 {
         true -> done(),
         _ -> bad()

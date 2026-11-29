@@ -1,1 +1,2 @@
-cannot prove scalar result domain for return from issue at statement 0: u64::Nonzero
+cannot prove the value of this cast is in the domain it adds in machine `issue`
+domain `u64::Nonzero` requires `self > 0`

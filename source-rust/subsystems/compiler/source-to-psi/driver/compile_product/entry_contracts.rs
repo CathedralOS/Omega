@@ -83,6 +83,37 @@ pub fn select_program_entry_contract(
     })
 }
 
+fn physical_entry_contract(
+    profile: &SourceTarget,
+) -> Result<&super::source_targets::SourceEntryContract, Vec<Diagnostic>> {
+    profile.entry_contract.as_ref().ok_or_else(|| {
+        vec![Diagnostic::error(format!(
+            "selected target `{}` has no source physical entry contract",
+            profile.name
+        ))]
+    })
+}
+
+impl super::ProductSourceInputs<'_> {
+    /// Admit the target's binding and installed contract before the shared source
+    /// projects physical entry calls. Its semantic binding remains mandatory.
+    pub(crate) fn deployment_entry(&self, target: &str) -> Result<(), Vec<Diagnostic>> {
+        let profile = super::source_targets::target_named(self.targets, target)
+            .map_err(|error| vec![error])?;
+        let selected = selected_entry_slot(
+            self.root_binding_requests
+                .iter()
+                .map(|row| row.slot.as_str()),
+            profile,
+            self.targets,
+        )?;
+        if selected.is_some() {
+            physical_entry_contract(profile)?;
+        }
+        Ok(())
+    }
+}
+
 /// Resolve the selected target schema inside its admitted contract source.
 pub fn selected_program_entry_boundary(
     catalog: crate::source_state::service_declarations::ServiceCatalog<'_>,
@@ -99,10 +130,7 @@ pub fn selected_program_entry_boundary(
     }
     let typed = context.typed;
     let exact_sources = catalog.exact_toolchain_sources();
-    let contract = profile
-        .entry_contract
-        .as_ref()
-        .ok_or_else(|| failure("selected target has no source physical entry contract"))?;
+    let contract = physical_entry_contract(profile)?;
     let schema = profile
         .boundary_schema
         .ok_or_else(|| failure("selected target has no calling boundary schema"))?;
@@ -161,16 +189,30 @@ pub(super) fn selected_program_entry(
     selected_profile: &SourceTarget,
     targets: &[SourceTarget],
 ) -> Result<Option<usize>, Vec<Diagnostic>> {
-    if root_bindings.is_empty() {
+    selected_entry_slot(
+        root_bindings.iter().map(|row| row.slot.as_str()),
+        selected_profile,
+        targets,
+    )
+}
+
+/// Find this deployment's exact row before projecting its calling contract.
+/// Authored bindings remain in the shared source roster regardless of the result.
+fn selected_entry_slot<'a>(
+    slots: impl ExactSizeIterator<Item = &'a str>,
+    selected_profile: &SourceTarget,
+    targets: &[SourceTarget],
+) -> Result<Option<usize>, Vec<Diagnostic>> {
+    if slots.len() == 0 {
         return Ok(None);
     }
     let mut diagnostics = Vec::new();
     let mut selected_ordinals = Vec::new();
-    for (ordinal, binding) in root_bindings.iter().enumerate() {
-        let Some((profile, slot_name)) = binding.slot.rsplit_once("::") else {
+    for (ordinal, binding) in slots.enumerate() {
+        let Some((profile, slot_name)) = binding.rsplit_once("::") else {
             diagnostics.push(Diagnostic::error(format!(
                 "root slot `{}` is not target-qualified; expected `target::ProgramEntry`",
-                binding.slot
+                binding
             )));
             continue;
         };
@@ -179,7 +221,7 @@ pub(super) fn selected_program_entry(
             Err(_) => {
                 diagnostics.push(Diagnostic::error(format!(
                     "root slot `{}` belongs to unknown target profile `{profile}`",
-                    binding.slot
+                    binding
                 )));
                 continue;
             }
@@ -188,7 +230,7 @@ pub(super) fn selected_program_entry(
         if required_slot.slot_name != slot_name {
             diagnostics.push(Diagnostic::error(format!(
                 "target profile `{}` declares no required root slot `{}`",
-                profile.name, binding.slot
+                profile.name, binding
             )));
             continue;
         };

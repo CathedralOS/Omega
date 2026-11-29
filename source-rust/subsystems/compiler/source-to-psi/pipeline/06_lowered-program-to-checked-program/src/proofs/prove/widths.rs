@@ -49,11 +49,16 @@ pub(super) fn mentions_parameter_width(
     width: &dyn Fn(ValueId) -> bool,
 ) -> bool {
     match term {
-        IntegerMathTerm::MathValue { source_type, .. } => source_type.bits().is_none(),
-        IntegerMathTerm::Embed(term) => term
-            .scalar_type()
-            .as_integer()
-            .is_some_and(|integer| integer.bits().is_none()),
+        IntegerMathTerm::MathValue { source_type, .. } => matches!(
+            source_type.width(),
+            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+        ),
+        IntegerMathTerm::Embed(term) => term.scalar_type().as_integer().is_some_and(|integer| {
+            matches!(
+                integer.width(),
+                Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+            )
+        }),
         IntegerMathTerm::ShiftLeft { value, count }
             if **value == IntegerMathTerm::literal(IntegerValue::Unsigned(1))
                 && width_exponent(count).is_some_and(width) =>
@@ -162,7 +167,8 @@ impl Prover<'_> {
                 .identity(position)
                 .expect("proof value owner retains each actual input identity");
             if let Some(ScalarType::Integer(integer)) = self.values.scalar_type(value)
-                && let semantic_vocabulary::IntegerWidth::Parameter(parameter) = integer.width()
+                && let Some(semantic_vocabulary::IntegerWidth::Parameter(parameter)) =
+                    integer.width()
                 && !binders.contains(&parameter.value)
             {
                 binders.push(parameter.value);
@@ -426,8 +432,8 @@ impl Prover<'_> {
         direction: Direction,
     ) -> Option<ProofNode> {
         let conclusion = match direction {
-            Direction::Upper => order(value.clone(), IntegerMathTerm::carrier_maximum(integer)),
-            Direction::Lower => order(IntegerMathTerm::carrier_minimum(integer), value.clone()),
+            Direction::Upper => order(value.clone(), IntegerMathTerm::carrier_maximum(integer)?),
+            Direction::Lower => order(IntegerMathTerm::carrier_minimum(integer)?, value.clone()),
         };
         decide_primitive(
             self.context,

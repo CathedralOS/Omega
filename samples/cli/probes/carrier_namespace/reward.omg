@@ -1,0 +1,5 @@
+public data Reward { gold: i32 in Wrapping; }
+
+public machine bump(reward: @mutable Reward) {
+    reward.gold = reward.gold + (1i32 as +Wrapping);
+}

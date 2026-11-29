@@ -18,7 +18,9 @@ the compilation verdict, including every demanded generic and conformance form.
 A selected entry also has obligations that depend on which machines it calls
 and which storage they receive. For an atomic wait on a private cell, the
 checker follows the initial value and the callee’s retry condition. An entry
-requirement can prove that the wait returns. When progress remains unproved,
+requirement can prove that the wait returns. When a runtime callback can select
+several known handlers, the checker follows each handler on the caller’s actual
+storage and checks waits that follow its return. When progress remains unproved,
 the diagnostic points to the call. A known permanently blocked call receives
 a deadlock diagnostic. [Synchronization checking](../../../psi/semantics/src/synchronization.rs)
 
@@ -41,7 +43,19 @@ Start at [`judge_compilation`](src/verdict.rs) to follow the checks in order. [P
 
 An abstract algebra can cite a law of its supplied record to prove identity of
 two operation results. The checker instantiates the law's signature and records
-the kernel-checked proof of the requested identity. For a concrete record determined by its fields, the
+the kernel-checked proof of the requested identity. When a caller passes a
+field by value, storage analysis traces its copy to the original input and
+field path. The field's cited theorem can then supply that field's identity
+to the enclosing record proof.
+
+A sum with only payload-free cases keeps its own inductive type in the
+kernel. Each case test eliminates a value of that type to a Boolean.
+Induction proves that choosing a constructor from those answers recovers the
+original value. The checker uses this proof to establish field identity
+from matching cases. In the opposite direction, applying each case test to
+identical values gives identical Boolean answers.
+
+For a concrete record determined by its fields, the
 [automatic discharge rule](../../../../../../wiki/spec/proofs/contracts.md#record-identity-from-field-identities)
 requires a kernel proof built from their identities. A raw float field's
 identity is one of them: an entry `Identity<f64>(a.x, b.x)` is known over the
@@ -68,6 +82,12 @@ and an Identity is known (`Discharged::Identities`). An equality of two
 pairs gives the equality of each component (`paired`), so a record's
 identity gives each field's.
 
+When arithmetic needs a typed integer identity, the certificate cites that
+identity to prove the builtin comparison true. Conversely, a proof that the
+comparison is true can establish the typed identity. Both steps retain the
+original operands, so a receiver can replay an operation's safety proof from
+the same entry contract after publication.
+
 A law over data that contains itself is judged apart from every machine.
 Stage 05 hands this crate one
 [mathematical signature](../../representations/lowered-program/README.md#the-mathematical-signature)
@@ -78,7 +98,10 @@ per case, over an arbitrary value of that case, and assembles the cases into
 one induction. A case is proved by normalizing both sides with the kernel and
 rewriting with the laws the case cites and with the law itself at a field of
 the case ([equality.rs](src/proofs/equality.rs), `prove_under`). The kernel checks
-the assembled term against the law's statement; the judgment is
+the assembled term against the law's statement. An open element type in that
+signature supplies a type with no constructors, instances or equality axioms.
+The checker can use the surrounding list's induction principle while its
+elements remain arbitrary. The judgment is
 `RouteVerdict::Laws`, and a law or case left unproved is one entry of
 `RouteVerdict::UnprovedLaws` that names the equality and the arm.
 
@@ -120,10 +143,11 @@ one unit less as what a self-citation names; with no fuel left there is no
 such hypothesis and the goal must follow without it.
 
 Two classes of a quotient are equal when their representatives are related.
-When the search proves no equality of two classes, `Proving::sound` in
-`laws.rs` reads the representative out of each side, proves the relation's
-formula at the two with the same search and evidence, and applies the
-kernel's soundness assumption for quotients to that proof. The kernel's
+When the search reaches an equality of classes, `Proving::sound` unfolds
+named projections to recover their representatives. It checks supplied
+evidence at the selected relation on those representatives or proves that
+relation from the available hypotheses. The resulting term applies the
+kernel's quotient soundness assumption to that proof. The kernel's
 receipt then counts the assumptions the law rests on: the quotient type, the
 class of a value and soundness.
 
@@ -1098,6 +1122,12 @@ earlier loan for a reborrow, the admitted provider permission for a
 provider-established view, or else the storage owner. Its access must be the
 callee formal's declared access. A row the lowered form does not owe, or owes
 differently, is `ForeignIdentity`.
+
+A write-only loan permits replacing its referent or lending it with the same
+access. The checker validates the access used by each storage observation,
+including field selections that cross another reference. It can use the
+caller's entry contracts and the incoming record invariant to prove a later
+write restores the record. Those proof facts grant no executable read.
 
 A loan used only during a call ends when it returns, so it is live on no
 edge and no edge disposes of it. A returned view can instead keep the input

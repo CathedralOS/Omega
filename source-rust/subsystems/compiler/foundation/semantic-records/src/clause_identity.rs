@@ -31,6 +31,13 @@ pub enum ClauseOperand {
         declaration: ClauseDeclaration,
         arguments: Vec<u32>,
     },
+    /// A mathematical function at the checking instance selected by its
+    /// static type arguments. The lowered-form checker consumes its proof;
+    /// this operand has no executable meaning.
+    MathematicalApplication {
+        machine: crate::MachineId,
+        arguments: Vec<u32>,
+    },
     /// A meaning projection of a float, or a float-semantics catalog
     /// application whose meaning operands name earlier values.
     FloatMeaning(FloatMeaningClauseValue),
@@ -68,6 +75,33 @@ impl ClauseIdentity {
                     )
             )
         })
+    }
+
+    /// The original integer type and subjects of a portable computational
+    /// identity. An address and its same-width unsigned integer have separate
+    /// meanings, so address comparison supplies no integer identity law.
+    pub fn integer_subjects(&self) -> Option<(crate::IntegerType, &ScalarTerm, &ScalarTerm)> {
+        let scalar = |index: u32| match self.values.get(index as usize)? {
+            ClauseValue {
+                carrier: ClauseCarrier::Scalar(ScalarType::Integer(ty)),
+                operand: ClauseOperand::Scalar(term),
+            } if term.scalar_type() == ScalarType::Integer(*ty) => Some((*ty, term)),
+            _ => None,
+        };
+        let (ty, left) = scalar(self.left)?;
+        let (right_ty, right) = scalar(self.right)?;
+        (ty == right_ty && !ty.is_address() && self.is_portable()).then_some((ty, left, right))
+    }
+
+    /// The true builtin comparison that a checked same-type identity can
+    /// supply, or that a certificate must prove to establish this identity.
+    pub fn true_integer_comparison(&self) -> Option<crate::Proposition> {
+        let (ty, left, right) = self.integer_subjects()?;
+        let compared = ScalarTerm::integer_equal(ty, left.clone(), right.clone()).ok()?;
+        Some(crate::Proposition::Equal(
+            compared,
+            ScalarTerm::Boolean(true),
+        ))
     }
 
     /// Whether the two sides are identical, for an Identity whose sides are
@@ -119,6 +153,7 @@ impl ClauseIdentity {
                     }
                 }
                 ClauseOperand::Application { arguments, .. }
+                | ClauseOperand::MathematicalApplication { arguments, .. }
                     if arguments.iter().any(|&arg| arg as usize >= position) =>
                 {
                     return Err(invalid());

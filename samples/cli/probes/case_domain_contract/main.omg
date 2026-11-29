@@ -1,3 +1,4 @@
+// Expected exit: 0
 // Case identities as domains: `Choice::Cell` is a domain — a
 // machine can `ensures result in Choice::Cell` and later machines
 // can `requires choice in Choice::Cell`. A saved call result
@@ -12,8 +13,6 @@
 //     `Main::main(main: @mutable Main)` FAIL to inherit the saved
 //     guarantee ('cannot prove requires contract').
 //
-// Compile-checked only: no standard-library dependency, no ProcessExit
-// provider.
 
 data Choice {
     case Cell(counter: u32);
@@ -41,14 +40,15 @@ requires choice in Choice::Cell
     }
 }
 
-machine main() {
+machine main() crashes Trap {
     let choice: Choice = make();
     let first: u32 = observe(@choice, 3);
     let second: u32 = observe(@choice, 4);
     let third: u32 = take(choice, 5);
     transition first == 3 && second == 4 && third == 8 {
         true -> done(),
-        _ -> done()
+        _ -> failed()
     }
     machine done() {}
+    machine failed() { crash Trap; }
 }

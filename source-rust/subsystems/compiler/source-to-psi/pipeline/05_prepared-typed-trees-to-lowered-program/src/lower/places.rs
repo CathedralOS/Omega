@@ -114,6 +114,7 @@ pub(crate) struct WriteRow {
 /// beside it, the interned identity Terminal Psi's declarations and
 /// structural paths name each field by.
 pub(crate) struct Records<'a> {
+    pub(crate) field_openings: crate::read::field_openings::FieldOpenings,
     types: &'a IdTable<StructuralTypeId, RecordType>,
     zero_eligibility: IdTable<StructuralTypeId, Result<(), ZeroEligibilityError>>,
     pub(crate) inhabitation: terminal_semantics::inhabitation::Inhabitation,
@@ -905,6 +906,7 @@ pub(crate) fn declare<'a, 'b>(
     }
     Ok(Declared {
         records: Records {
+            field_openings: Default::default(),
             types,
             zero_eligibility: zero_eligibility(types),
             inhabitation: terminal_semantics::inhabitation::Inhabitation::prepare(
@@ -1079,8 +1081,12 @@ fn statement_homes<'b>(
             expression_homes(destination, slots, homes);
             expression_homes(value, slots, homes);
         }
+        Statement::PortWrite { port, byte, .. } => {
+            expression_homes(port, slots, homes);
+            expression_homes(byte, slots, homes);
+        }
         // A scalar local declared without an initializer is its own home.
-        Statement::AssemblyAdjacent { .. } => {}
+        Statement::AssemblyAdjacent { .. } | Statement::AssemblyRegister { .. } => {}
         Statement::Declare { slot, home, .. } => {
             if let Some(value_type @ ValueType::Scalar(..)) = slots.get(*slot).copied() {
                 homes(value_type, home.as_ref(), None);
@@ -1251,13 +1257,12 @@ fn expression_homes<'b>(
     }
 }
 
-/// The Terminal access of a structural argument or parameter that lends
-/// with `access`; `None` for write-only access, which no slice lends yet.
-pub(crate) fn borrowed_access(access: language_core::ReferenceAccess) -> Option<StructuralAccess> {
+/// Keep the source loan's authority on the structural place it lends.
+pub(crate) fn borrowed_access(access: language_core::ReferenceAccess) -> StructuralAccess {
     match access {
-        language_core::ReferenceAccess::Shared => Some(StructuralAccess::SharedBorrow),
-        language_core::ReferenceAccess::Mutable => Some(StructuralAccess::MutableBorrow),
-        language_core::ReferenceAccess::WriteOnly => None,
+        language_core::ReferenceAccess::Shared => StructuralAccess::SharedBorrow,
+        language_core::ReferenceAccess::Mutable => StructuralAccess::MutableBorrow,
+        language_core::ReferenceAccess::WriteOnly => StructuralAccess::WriteOnlyBorrow,
     }
 }
 
@@ -1498,6 +1503,7 @@ impl Records<'_> {
 /// place that is its home.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Bound {
+    UninitializedRegister,
     Scalar(ValueId),
     Record(PlaceId),
     Observed(usize),
@@ -1986,6 +1992,50 @@ impl<'a> Lowering<'a> {
             .ok_or_else(|| self.internal("a case is past its sum's declaration"))
     }
 
+    /// A nested projection can be typed as Link<opened S> while its parent
+    /// place still stores Link<schema S>. Resolve the checked loan coordinate
+    /// in the stored declaration, just as the operation's named path does.
+    fn stored_field_id(
+        &self,
+        parent: ExactPlaceId,
+        step: Step,
+    ) -> Checked<semantic_vocabulary::StructuralFieldId> {
+        let selected = self.declared(step)?.id;
+        let Step::Field { owner, .. } = step else {
+            return Ok(selected);
+        };
+        if self.records.field_openings.is_empty() {
+            return Ok(selected);
+        }
+        let (root, path) = self.lineage(parent)?;
+        let (_, root_type) = self
+            .roots
+            .get(root)
+            .ok_or_else(|| self.internal("field parent has no root type"))?;
+        let Some(stored) = terminal_semantics::descriptor_lifetimes::descriptor_location_type(
+            self.structural_types,
+            *root_type,
+            &path,
+        ) else {
+            return Ok(selected);
+        };
+        if owner == stored {
+            return Ok(selected);
+        }
+
+        use semantic_vocabulary::CanonicalStructuralPathSegment::Field;
+        let mapped = terminal_semantics::call_projection::translate(
+            self.structural_types,
+            owner,
+            stored,
+            &[Field(selected)],
+        );
+        match mapped.as_deref() {
+            Some([Field(field)]) => Ok(*field),
+            _ => Err(self.internal("opened member does not match its declared storage field")),
+        }
+    }
+
     /// The place one step beneath `parent`, interned.
     fn step(&mut self, parent: ExactPlaceId, step: Step) -> Checked<ExactPlaceId> {
         if let Step::Referent { owner } = step {
@@ -2009,7 +2059,7 @@ impl<'a> Lowering<'a> {
                 },
             );
         }
-        let field = self.declared(step)?.id;
+        let field = self.stored_field_id(parent, step)?;
         let parent = match step {
             Step::Index { .. } | Step::Referent { .. } => {
                 return Err(self.internal("a non-field step was not projected"));
@@ -2627,9 +2677,12 @@ impl<'a> Lowering<'a> {
                         record,
                         fresh: false,
                     })),
-                    Some(Bound::Scalar(_) | Bound::Home(_) | Bound::Erased(_)) => {
-                        Err(self.internal("a scalar slot is used as a record"))
-                    }
+                    Some(
+                        Bound::Scalar(_)
+                        | Bound::UninitializedRegister
+                        | Bound::Home(_)
+                        | Bound::Erased(_),
+                    ) => Err(self.internal("a scalar slot is used as a record")),
                     None => Err(self.internal("a slot is read before it is bound")),
                 }
             }
@@ -2753,8 +2806,7 @@ impl<'a> Lowering<'a> {
                 } else {
                     None
                 };
-                let lent_access = borrowed_access(*access)
-                    .ok_or_else(|| self.internal("write-only array view"))?;
+                let lent_access = borrowed_access(*access);
                 let lent = self.captured_loan(base, lent_access, captured, None)?;
                 let operation = self.operation_identity(expression.source);
                 let before = self.here()?;
@@ -3042,9 +3094,18 @@ impl<'a> Lowering<'a> {
                     fresh: true,
                 }))
             }
-            ExpressionKind::Record { fields, erased } => {
-                let (root, place) =
-                    continuing!(self.establish(record, fields, erased, expression.source));
+            ExpressionKind::Record {
+                fields,
+                erased,
+                package_witnesses,
+            } => {
+                let (root, place) = continuing!(self.establish(
+                    record,
+                    fields,
+                    erased,
+                    package_witnesses,
+                    expression.source
+                ));
                 Ok(Reached::Value(Located {
                     root,
                     place,
@@ -3203,7 +3264,7 @@ impl<'a> Lowering<'a> {
                 else {
                     return Err(self.internal("a persistent loan has no reference descriptor type"));
                 };
-                if Some(declared) != borrowed_access(*access) {
+                if declared != borrowed_access(*access) {
                     return Err(self.internal("a reference formation changed its source access"));
                 }
                 let reinterpret = place.result.map(ValueType::erased)
@@ -3224,7 +3285,7 @@ impl<'a> Lowering<'a> {
                 let shared_descriptor = reinterpret
                     && declared == StructuralAccess::SharedBorrow
                     && captured.1.is_empty()
-                    && self.exclusive_roots.binary_search(&captured.0).is_ok()
+                    && self.root_loan_access(captured.0) == Some(StructuralAccess::MutableBorrow)
                     && if let ValueType::Record(actual, _, _) = captured.3 {
                         match (
                             &self.record_type(actual)?.shape,
@@ -3353,7 +3414,7 @@ impl<'a> Lowering<'a> {
                                 ));
                             }
                         };
-                        let lender = if self.borrowed_roots.contains(&at.root) {
+                        let lender = if self.root_loan_access(at.root).is_some() {
                             Lender::Incoming
                         } else {
                             Lender::Owner
@@ -3460,10 +3521,12 @@ impl<'a> Lowering<'a> {
         value_type: ValueType,
         source: SourceOrigin,
     ) -> Evaluation<PlaceId> {
+        self.readable_contents(at.root, &at.path, source)?;
         let moving = !self.record_type(at.record)?.is_copyable();
-        let borrowed = self.borrowed_roots.contains(&at.root);
+        let root_access = self.root_loan_access(at.root);
+        let borrowed = root_access.is_some();
         let mut window = borrowed;
-        let mut exclusive_path = !borrowed || self.exclusive_roots.contains(&at.root);
+        let mut exclusive_path = !borrowed || root_access == Some(StructuralAccess::MutableBorrow);
         for step in &at.path {
             if let Step::Referent { owner } = step {
                 window = true;
@@ -3497,7 +3560,7 @@ impl<'a> Lowering<'a> {
                 | StorageShape::ByteSequence(
                     terminal_psi::ByteSequenceCarrier::BorrowedView { access: None }
                     | terminal_psi::ByteSequenceCarrier::BoundedView { access: None, .. },
-                ) => self.exclusive_roots.contains(&at.root),
+                ) => root_access == Some(StructuralAccess::MutableBorrow),
                 _ => false,
             };
         }
@@ -3516,7 +3579,23 @@ impl<'a> Lowering<'a> {
                 Unserved::Expression("owned extraction from borrowed storage"),
             ));
         }
-        self.name_contents(at.place, value_type)?;
+        // A hidden field has one declared storage type. Each extraction
+        // produces the type belonging to the opening of this package value.
+        let projection = match (self.records.field_openings.get(source), at.path.last()) {
+            (Some(projection), Some(Step::Field { owner, field })) => {
+                let stored = self
+                    .record_type(*owner)?
+                    .fields()
+                    .get(*field)
+                    .ok_or_else(|| self.internal("a projected field has no structural identity"))?;
+                Some((projection.clone(), *owner, stored.id, stored.value_type))
+            }
+            _ => None,
+        };
+        self.name_contents(
+            at.place,
+            projection.as_ref().map_or(value_type, |row| row.3),
+        )?;
         // Whole records still select an element. Retain this descriptor's
         // current length immediately before the indexed copy or move.
         if let Some((descriptor, _, _)) = &view {
@@ -3524,6 +3603,19 @@ impl<'a> Lowering<'a> {
         }
         let operation = self.operation_identity(source);
         let path = self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
+        if let Some((projection, owner, field, _)) = projection {
+            let Some((StructuralPathSegment::Field(_), subject_path)) = path.split_last() else {
+                return Err(
+                    self.internal("a hidden field extraction has no final field projection")
+                );
+            };
+            let subject = StructuralArgument {
+                place: at.root,
+                path: subject_path.to_vec(),
+                access: StructuralAccess::SharedBorrow,
+            };
+            self.package_projection_site(projection, subject, owner, field, operation, None)?;
+        }
         let (root, exact) = self.produce(
             operation,
             value_type,
@@ -3631,8 +3723,7 @@ impl<'a> Lowering<'a> {
         let value_type = place
             .result
             .ok_or_else(|| self.internal("a loan of a Unit value"))?;
-        let lent_access =
-            borrowed_access(access).ok_or_else(|| self.internal("a write-only loan"))?;
+        let lent_access = borrowed_access(access);
         if matches!(place.kind, ExpressionKind::OwnedTemporary { .. }) {
             // A returned reference or a folded call can keep borrowing
             // this backing. It belongs to ordinary owned-root cleanup.
@@ -3722,7 +3813,7 @@ impl<'a> Lowering<'a> {
         if lent_access != StructuralAccess::SharedBorrow {
             self.touch_selected(exact)?;
         }
-        let lender = if self.borrowed_roots.contains(&root) {
+        let lender = if self.root_loan_access(root).is_some() {
             Lender::Incoming
         } else {
             Lender::Owner
@@ -3885,6 +3976,14 @@ impl<'a> Lowering<'a> {
         &mut self,
         expression: &Expression,
     ) -> Evaluation<(PlaceId, Vec<Step>, ExactPlaceId, ValueType)> {
+        self.capture_place_as(expression, None)
+    }
+
+    fn capture_place_as(
+        &mut self,
+        expression: &Expression,
+        opened_field: Option<ValueType>,
+    ) -> Evaluation<(PlaceId, Vec<Step>, ExactPlaceId, ValueType)> {
         let captured = match &expression.kind {
             ExpressionKind::OwnedTemporary {
                 value, scalar_home, ..
@@ -3954,7 +4053,7 @@ impl<'a> Lowering<'a> {
                     owner,
                     field: *field,
                 };
-                let value_type = self.declared(step)?.value_type;
+                let value_type = opened_field.unwrap_or(self.declared(step)?.value_type);
                 let exact = self.step(parent, step)?;
                 steps.push(step);
                 (root, steps, exact, value_type)
@@ -4067,6 +4166,7 @@ impl<'a> Lowering<'a> {
         record: StructuralTypeId,
         fields: &[(usize, Expression)],
         erased: &[(semantic_vocabulary::StructuralFieldId, Expression)],
+        package_witnesses: &[StructuralTypeId],
         source: SourceOrigin,
     ) -> Evaluation<(PlaceId, ExactPlaceId)> {
         let declared = self.record_type(record)?.fields();
@@ -4106,9 +4206,23 @@ impl<'a> Lowering<'a> {
             });
         }
         if self.record_type(record)?.authored_layout {
+            if !package_witnesses.is_empty() {
+                return Err(
+                    self.internal("package construction requires an ordinary record layout")
+                );
+            }
             return self.establish_laid_out(record, roster, source);
         }
         let operation = self.operation_identity(source);
+        if !package_witnesses.is_empty() {
+            self.packages.sites.push(terminal_psi::TerminalPackageSite {
+                machine: self.id,
+                operation,
+                event: terminal_psi::TerminalPackageEvent::Construct {
+                    witnesses: package_witnesses.to_vec(),
+                },
+            });
+        }
         for (field, expression) in erased {
             let witness = self.witness(expression)?;
             let term = witness.term(&self.erased_applications);
@@ -4774,6 +4888,7 @@ impl<'a> Lowering<'a> {
         steps: &[Step],
         expression: &Expression,
     ) -> Checked<Value> {
+        self.readable_contents(root, steps, expression.source)?;
         if let Some((view, index, position)) = self.element_view_projection(root, steps)? {
             let scalar = expression
                 .result
@@ -4789,6 +4904,52 @@ impl<'a> Lowering<'a> {
         }
         self.name_passed_clauses(root, steps)?;
         self.read_primitive_leaf(root, leaf, steps, expression)
+    }
+
+    /// Read permission comes from each reference or view crossed on the way to
+    /// the contents. Check it before substituting a value known from a store.
+    fn readable_contents(
+        &self,
+        root: PlaceId,
+        steps: &[Step],
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        let refuse = || {
+            crate::reject(
+                self.id,
+                source,
+                "cannot read stored contents through write-only access",
+            )
+        };
+        if self.root_loan_access(root) == Some(StructuralAccess::WriteOnlyBorrow) {
+            return Err(refuse());
+        }
+        for step in steps {
+            let owner = match step {
+                Step::Referent { owner } | Step::Index { owner, .. } => *owner,
+                _ => continue,
+            };
+            if matches!(
+                self.record_type(owner)?.shape,
+                StorageShape::Reference {
+                    access: StructuralAccess::WriteOnlyBorrow,
+                    ..
+                } | StorageShape::ElementView {
+                    access: Some(StructuralAccess::WriteOnlyBorrow),
+                    ..
+                } | StorageShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView {
+                        access: Some(StructuralAccess::WriteOnlyBorrow)
+                    } | terminal_psi::ByteSequenceCarrier::BoundedView {
+                        access: Some(StructuralAccess::WriteOnlyBorrow),
+                        ..
+                    }
+                )
+            ) {
+                return Err(refuse());
+            }
+        }
+        Ok(())
     }
 
     fn read_primitive_leaf(
@@ -4855,6 +5016,60 @@ impl<'a> Lowering<'a> {
         let leaf = self.step(at.place, step)?;
         let mut steps = at.path;
         steps.push(step);
+        if let Some(projection) = self.records.field_openings.get(expression.source).cloned() {
+            self.readable_contents(at.root, &steps, expression.source)?;
+            if self.element_view_projection(at.root, &steps)?.is_some() {
+                return Err(self.internal(
+                    "a projected package in a dynamic element view has no checked value path",
+                ));
+            }
+            let Some(ValueType::Scalar(carrier, _)) = expression.result else {
+                return Err(
+                    self.internal("a materialized package field is missing its scalar type")
+                );
+            };
+            // The place keeps its declared schema even when later reads of
+            // that same storage produce a different scoped callable type.
+            let stored = self
+                .record_type(at.record)?
+                .fields()
+                .get(field)
+                .ok_or_else(|| self.internal("a projected field has no structural identity"))?;
+            let field_id = stored.id;
+            let stored_type = stored.value_type;
+            self.name_passed_clauses(at.root, &steps)?;
+            self.name_contents(leaf, stored_type)?;
+            let operation = self.operation_identity(expression.source);
+            let path = self.storage_path(
+                &steps,
+                ExecutionSite::Operation(operation),
+                expression.source,
+            )?;
+            let Some((StructuralPathSegment::Field(_), subject_path)) = path.split_last() else {
+                return Err(self.internal("a package field read has no final field projection"));
+            };
+            let subject = StructuralArgument {
+                place: at.root,
+                path: subject_path.to_vec(),
+                access: StructuralAccess::SharedBorrow,
+            };
+            let result = self.emit(
+                operation,
+                Some(carrier),
+                OperationKind::PrimitiveScalarRead {
+                    source: at.root,
+                    path,
+                },
+            )?;
+            let descriptor = match (carrier, &result) {
+                (ScalarType::Callable(_), Value::Scalar(value)) => Some(*value),
+                _ => None,
+            };
+            self.package_projection_site(
+                projection, subject, at.record, field_id, operation, descriptor,
+            )?;
+            return Ok(Reached::Value(result));
+        }
         self.read_projected_scalar(at.root, leaf, &steps, expression)
             .map(Reached::Value)
     }
@@ -5407,6 +5622,7 @@ impl<'a> Lowering<'a> {
     /// a previous read: intervening stores and calls can change storage."
     pub(super) fn read_home(&mut self, home: PlaceId, expression: &Expression) -> Checked<Value> {
         // A borrowed scalar formal's place holds the caller's value at entry.
+        self.readable_contents(home, &[], expression.source)?;
         let place = self.exact_root(home)?;
         self.read_primitive_leaf(home, place, &[], expression)
     }
@@ -5442,7 +5658,10 @@ impl<'a> Lowering<'a> {
         }
         // Capturing visits the destination before the right-hand side and
         // retains each selector's exact SSA value in the existing Step roster.
-        let (root, steps, place, expected) = continuing!(self.capture_place(destination));
+        let projected = self.records.field_openings.get(destination.source).cloned();
+        let opened_type = projected.as_ref().and(destination.result);
+        let (root, steps, place, expected) =
+            continuing!(self.capture_place_as(destination, opened_type));
         let (root, steps, place) =
             self.capture_view_element(root, steps, place, StructuralAccess::MutableBorrow, source)?;
         self.name_passed_clauses(root, &steps)?;
@@ -5455,36 +5674,36 @@ impl<'a> Lowering<'a> {
                 let stored = continuing!(self.scalar(value));
                 let operation = self.operation_identity(source);
 
-                let kind = if let Some(Step::Field { .. }) = steps.last() {
-                    let field = self
-                        .declared(
-                            *steps
-                                .last()
-                                .ok_or_else(|| self.internal("a field store lost its step"))?,
-                        )?
-                        .id;
-                    let storage = self.storage_path(
-                        &steps[..steps.len() - 1],
-                        ExecutionSite::Operation(operation),
-                        source,
-                    )?;
-                    OperationKind::StructuralScalarFieldStore {
-                        destination: root,
-                        path: storage,
-                        field,
-                        value: stored,
-                        range_obligation: None,
-                    }
-                } else {
-                    let storage =
-                        self.storage_path(&steps, ExecutionSite::Operation(operation), source)?;
-                    OperationKind::WriteOnlyPrimitiveStore {
-                        destination: root,
-                        path: storage,
-                        value: stored,
-                        range_obligation: None,
-                    }
-                };
+                let kind =
+                    if let Some((step @ Step::Field { owner, .. }, parent)) = steps.split_last() {
+                        let field = self.declared(*step)?.id;
+                        let storage =
+                            self.storage_path(parent, ExecutionSite::Operation(operation), source)?;
+                        if let Some(projection) = projected {
+                            let subject = StructuralArgument {
+                                place: root,
+                                path: storage.clone(),
+                                access: StructuralAccess::SharedBorrow,
+                            };
+                            self.package_store_site(projection, subject, *owner, field, operation)?;
+                        }
+                        OperationKind::StructuralScalarFieldStore {
+                            destination: root,
+                            path: storage,
+                            field,
+                            value: stored,
+                            range_obligation: None,
+                        }
+                    } else {
+                        let storage =
+                            self.storage_path(&steps, ExecutionSite::Operation(operation), source)?;
+                        OperationKind::WriteOnlyPrimitiveStore {
+                            destination: root,
+                            path: storage,
+                            value: stored,
+                            range_obligation: None,
+                        }
+                    };
                 self.emit(operation, None, kind)?;
                 self.write(
                     place,
@@ -5507,6 +5726,29 @@ impl<'a> Lowering<'a> {
                     }
                     _ => None,
                 };
+                if let Some(projection) = projected {
+                    let (
+                        Some(Step::Field { owner, field }),
+                        Some((StructuralPathSegment::Field(_), parent)),
+                    ) = (steps.last(), storage.split_last())
+                    else {
+                        return Err(
+                            self.internal("a dependent field store has no destination field")
+                        );
+                    };
+                    let field = self
+                        .record_type(*owner)?
+                        .fields()
+                        .get(*field)
+                        .ok_or_else(|| self.internal("a dependent field store has no declaration"))?
+                        .id;
+                    let subject = StructuralArgument {
+                        place: root,
+                        path: parent.to_vec(),
+                        access: StructuralAccess::SharedBorrow,
+                    };
+                    self.package_store_site(projection, subject, *owner, field, operation)?;
+                }
                 let kind = match view_field {
                     Some(field) => {
                         // The carrier is the path without the field itself.
@@ -5620,10 +5862,7 @@ impl<'a> Lowering<'a> {
             });
         self.jump_with_structural(block, Vec::new(), vec![argument], source)?;
         self.enter(block);
-        self.borrowed_roots.push(captured);
-        if access == StructuralAccess::MutableBorrow {
-            self.exclusive_roots.push(captured);
-        }
+        self.borrowed_roots.push((captured, access));
         Ok((captured, exact))
     }
 
@@ -5653,7 +5892,9 @@ impl<'a> Lowering<'a> {
             }) => true,
             StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
                 access: None,
-            }) => self.exclusive_roots.binary_search(&root).is_ok(),
+            }) => self
+                .root_loan_access(root)
+                .is_some_and(|access| StructuralAccess::WriteOnlyBorrow.admits(access)),
             _ => false,
         };
         if !writable {

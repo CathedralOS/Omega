@@ -1,3 +1,4 @@
+// Expected exit: 0
 // crash_route_exits: explicit crash routes as sample code — the first
 // sample declaring `crashes Trap` on ordinary machines.
 //
@@ -11,8 +12,6 @@
 //     the dormant path — every route exists in the checked program while
 //     none fires in this run.
 //
-// Compile-checked only: no standard-library dependency, no ProcessExit
-// provider.
 machine inspect(n: i32) -> bool
 crashes Trap {
     transition n < 0 {
@@ -37,9 +36,10 @@ crashes Trap {
 machine crash_route_exits() crashes Trap {
     let flagged: bool = probe(5);
     transition flagged {
-        true -> done(70),
-        _ -> done(71)
+        true -> passed(),
+        _ -> failed()
     }
 
-    machine done(code: i32) {}
+    machine passed() {}
+    machine failed() { crash Trap; }
 }

@@ -91,18 +91,30 @@ pub fn compile_with_declaration_usage(
     advisories: Option<&mut Vec<Diagnostic>>,
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
 ) -> Result<PublishedPsi, Vec<Diagnostic>> {
-    driver::publish_stage(
+    compile_with_timings(
         source,
-        ProductEntry::BuildBindings,
         advisories,
         declaration_usage,
-        &mut Default::default(),
         &mut CompileTimings::default(),
     )
-    .and_then(|(artifact, checked)| {
-        checked.admit_dependency_uses()?;
-        Ok(artifact)
-    })
+}
+
+pub fn compile_with_timings(
+    source: StageSource<'_>,
+    advisories: Option<&mut Vec<Diagnostic>>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    timings: &mut CompileTimings,
+) -> Result<PublishedPsi, Vec<Diagnostic>> {
+    let publication = publish_product_source(source, advisories, declaration_usage, timings)?;
+    if !publication.unavailable.is_empty() {
+        return Err(publication
+            .unavailable
+            .into_iter()
+            .flat_map(|(_, errors)| errors)
+            .collect());
+    }
+    publication.checked.admit_dependency_uses()?;
+    Ok(publication.artifact)
 }
 
 pub fn compile_for_target(
@@ -129,16 +141,65 @@ pub fn compile_for_target_with_advisories(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
-    let (artifact, checked, subject) = publish_deployment(
-        source,
-        target,
+    verify_deployment(&source, target)?;
+    publish_product_source(source, advisories, declaration_usage, timings)?.for_target(target)
+}
+
+/// One source judgment and its portable artifact. Each deployment settles its own
+/// provider demand against this judgment and retains its own target inputs.
+pub struct PublishedProductSource {
+    unavailable: Vec<(String, Vec<Diagnostic>)>,
+    artifact: PublishedPsi,
+    checked: compile_product::CompletedProductSource,
+    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+}
+
+impl PublishedProductSource {
+    pub fn for_target(&self, target: &str) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
+        if let Some((_, errors)) = self.unavailable.iter().find(|(name, _)| name == target) {
+            return Err(errors.clone());
+        }
+        driver::published_target(
+            Arc::clone(&self.artifact),
+            &self.checked,
+            target,
+            self.subject,
+        )
+    }
+}
+
+pub fn publish_product_source(
+    source: StageSource<'_>,
+    advisories: Option<&mut Vec<Diagnostic>>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    timings: &mut CompileTimings,
+) -> Result<PublishedProductSource, Vec<Diagnostic>> {
+    let mut calling_targets = Vec::new();
+    let mut unavailable = Vec::new();
+    for &name in source.product.calling_targets {
+        match source.product.deployment_entry(name) {
+            Ok(()) => calling_targets.push(name),
+            Err(errors) => unavailable.push((name.to_owned(), errors)),
+        }
+    }
+    // The full binding roster still undergoes source checking. Only an available
+    // deployment can contribute its physical calling contract to the shared Psi.
+    let mut publication = publish_product(
+        StageSource {
+            parsed: source.parsed,
+            product: ProductSourceInputs {
+                calling_targets: &calling_targets,
+                ..source.product
+            },
+        },
         ProductEntry::BuildBindings,
         advisories,
         declaration_usage,
         &mut Default::default(),
         timings,
     )?;
-    driver::published_target(artifact, &checked, target, subject)
+    publication.unavailable = unavailable;
+    Ok(publication)
 }
 
 /// Check the source once and publish it for each of `targets`, in order.
@@ -163,31 +224,18 @@ pub fn compile_for_targets_with_advisories(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<Vec<PublishedTargetProgram>, Vec<Diagnostic>> {
-    let Some(&first) = targets.first() else {
+    if targets.is_empty() {
         return Err(vec![Diagnostic::error(
             "source publication requires at least one deployment target",
         )]);
-    };
-    if let Some(missing) = targets
-        .iter()
-        .find(|target| !source.product.calling_targets.contains(target))
-    {
-        return Err(vec![Diagnostic::error(format!(
-            "source program did not select deployment target `{missing}`"
-        ))]);
     }
-    let (artifact, checked, subject) = publish_deployment(
-        source,
-        first,
-        ProductEntry::BuildBindings,
-        advisories,
-        declaration_usage,
-        &mut Default::default(),
-        timings,
-    )?;
+    for target in targets {
+        verify_deployment(&source, target)?;
+    }
+    let publication = publish_product_source(source, advisories, declaration_usage, timings)?;
     targets
         .iter()
-        .map(|target| driver::published_target(Arc::clone(&artifact), &checked, target, subject))
+        .map(|target| publication.for_target(target))
         .collect()
 }
 
@@ -201,9 +249,14 @@ pub fn review_package(
             "package review requires a named source subject",
         )]
     })?;
-    let (artifact, mut checked, subject) = publish_deployment(
+    verify_deployment(&source, target)?;
+    let PublishedProductSource {
+        artifact,
+        mut checked,
+        subject,
+        ..
+    } = publish_product(
         source,
-        target,
         ProductEntry::PackageReview,
         None,
         None,
@@ -223,27 +276,24 @@ pub fn review_package(
     Ok((declarations, target))
 }
 
-fn publish_deployment(
+fn verify_deployment(source: &StageSource<'_>, target: &str) -> Result<(), Vec<Diagnostic>> {
+    if source.product.calling_targets.contains(&target) {
+        Ok(())
+    } else {
+        Err(vec![Diagnostic::error(format!(
+            "source program did not select deployment target `{target}`"
+        ))])
+    }
+}
+
+fn publish_product(
     source: StageSource<'_>,
-    target: &str,
     entry: ProductEntry<'_>,
     advisories: Option<&mut Vec<Diagnostic>>,
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
     timings: &mut CompileTimings,
-) -> Result<
-    (
-        PublishedPsi,
-        compile_product::CompletedProductSource,
-        Option<semantic_vocabulary::PackageKeyIdentity>,
-    ),
-    Vec<Diagnostic>,
-> {
-    if !source.product.calling_targets.contains(&target) {
-        return Err(vec![Diagnostic::error(format!(
-            "source program did not select deployment target `{target}`"
-        ))]);
-    }
+) -> Result<PublishedProductSource, Vec<Diagnostic>> {
     let subject = source.product.subject;
     let (artifact, checked) = driver::publish_stage(
         source,
@@ -253,7 +303,12 @@ fn publish_deployment(
         accounting,
         timings,
     )?;
-    Ok((artifact, checked, subject))
+    Ok(PublishedProductSource {
+        unavailable: Vec::new(),
+        artifact,
+        checked,
+        subject,
+    })
 }
 
 /// A complete source judgment and its deployment share one frozen owner.

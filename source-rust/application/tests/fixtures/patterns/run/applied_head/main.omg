@@ -1,0 +1,12 @@
+data Pair<T> { first: T; second: T; }
+
+machine check(pair: @Pair<u8>) -> bool {
+    let Pair<u8> { first, second } = pair;
+    first == 7u8 && second == 9u8
+}
+machine main() crashes Trap {
+    let pair: Pair<u8> = Pair { first: 7u8, second: 9u8 };
+    transition check(@pair) { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

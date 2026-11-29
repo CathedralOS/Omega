@@ -11,7 +11,7 @@ data BoxedSlot {
 }
 
 machine initialize_slot(destination: @write BoxedSlot) {
-    destination.value = 100u64;
+    destination.value = 100u64 as +SlotDomain;
 }
 
 const EXPECTED_VALUE: u64 = 100u64;
@@ -19,9 +19,9 @@ const EXPECTED_VALUE: u64 = 100u64;
 machine probe() -> u64
 ensures
     result == 0u64 {
-    let mutable slot: BoxedSlot = BoxedSlot { value: 100u64 };
+    let mutable slot: BoxedSlot = BoxedSlot { value: 100u64 as +SlotDomain };
     initialize_slot(@write slot);
-    let current: u64 = slot.value;
+    let current: u64 = slot.value as -SlotDomain;
     current - EXPECTED_VALUE
 }
 

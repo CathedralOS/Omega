@@ -334,12 +334,16 @@ external submodules use their own gates.
 checkout with `mbx` and authenticates its Cargo artifacts, fingerprints and
 effective Rust flags. It rejects `--cli`: an external executable cannot supply
 the required current-source build evidence. Builds use the checkout's own Cargo
-target directory (`target/`, or `CARGO_TARGET_DIR`). The gate then runs each
-sample's `omega packages update`, builds it and runs it. By default a sample's
+target directory (`target/`, or `CARGO_TARGET_DIR`). By default the gate prepares
+each project's package lock with `omega packages update`, then builds and runs
+the sample. Projects that declare `"package_workflow": "staged"` in `sample.json`
+use the authored Build stages to supply and admit their dependencies. By default a sample's
 inputs are its files, assets and module subdirectories, stopping at nested
 projects with their own `build.omg` or `sample.json`, which are found
 separately. A `source_inputs` list in the sample replaces that default. The
-gate passes the same input list to preparation, checking and execution.
+gate passes the same input list to preparation, checking and execution. A sample
+that needs more interpreter work can set a positive integer `psi_work_budget`
+in `sample.json`. The gate passes that limit to `omega run --psi-work-budget`.
 Package review of a sample using std takes minutes with an unoptimized binary:
 31 projects took 66 s with the optimized CLI and 436 s unoptimized, with the
 same results. The dev profile is opt-level 1, so compatible gate builds and a
@@ -359,7 +363,18 @@ against the sample's expected result. `native-outputs/` and `psi-outputs/`
 retain raw guest stdout and stderr separately from the CLI diagnostics.
 Their `termination.tsv` records the observed native wait status, trap
 presentation and whether the retained program permits process exit, or the Psi return, exact exit status, crash or incomplete result.
-A Unix wait status exposes only the low byte. A matching byte leaves an explicit Psi process exit unverified, including exits in the range 0 through 255. For a unit return, the gate requires native wait status zero and a retained program whose instructions exclude process exit. A
+A Unix wait status exposes only the low byte of the exit code. On Linux x86-64,
+when `strace` is available and the compiler reports the addresses of the
+program's process-exit instructions, the gate records the execution in
+`native-process.trace`. A single process that exits from a reported instruction
+supplies the full signed argument for comparison with Psi. On macOS a
+single-child observer reads the signed status from Darwin's child-exit signal
+and checks its low byte against the wait status. A nonzero signed status
+distinguishes process exit from a unit return even when the wait byte is zero.
+A signed zero alone leaves an explicit Psi exit unverified. On hosts with only
+a wait byte, a matching byte also leaves an explicit Psi exit unverified. For a unit return, the gate
+requires native wait status zero and a retained program whose instructions
+exclude process exit. A
 failure caused by this checkout's stale package state (an accepted lock or
 review left by an interrupted run or another compiler build) is measured once
 more from a clean review and reported as `retried`; a compiler defect
@@ -379,18 +394,43 @@ no-oracle/freestanding reporting and positive package-review behavior are unchan
 `mbx xtask sample-gate --facts` limits the run to `samples/cli/facts`.
 `--filter` selects path fragments.
 The unfiltered gate still checks every discovered project.
-`--jobs <n>` verifies that many samples at once (each in its own directory and
-evidence folder; the default is one), and `--out <file.json>` writes one row per
-sample with the gate's verdict (`pass`, `checked`, `rejected`, `no-oracle`,
-`not-host-runnable` or `fail`) and, for a failure, its reason.
+By default the gate runs one sample per CPU available to its process, up to the
+CPU budget inherited from mbx. Use `--jobs <n>` to choose a worker count.
+The gate divides the CPU budget among concurrent samples and sets each Omega
+compiler's Rayon pool to its share. A smaller caller-supplied
+`RAYON_NUM_THREADS` still applies. The gate prints both worker counts.
+Each sample has its own directory and evidence folder. `--out <file.json>`
+records the revision, target, mode and each sample's result and failure reason.
 
-The sample gate executes a project carrying `input.txt` beside its entry with
-that file as stdin (absent means an empty stream) and then scores the authored
-`expected_native_exit[.<target>].txt`, `expected_stdout.txt` and
-`expected_stderr.txt` files exactly where present, falling back to the
-header oracle for channels without a file. Samples without `input.txt` run
-with empty stdin under the header oracle alone. Every non-execution child in
-both gates still gets an empty stdin. Close stdin
+For a fast first pass, run `mbx xtask sample-gate --source-only --out build/source.json`.
+This checks each selected program with `omega --check` and judges intended
+rejections against their diagnostic expectations. A `checked` result covers
+source checking. Package review, native compilation and execution have their
+own results in the full gate.
+
+To include package review in triage, run `mbx xtask sample-gate --check-only --out build/check.json`.
+Locked projects report `reviewed` after package candidate checking for the
+selected target. Staged projects report `checked` after the source check.
+Intended-invalid projects must still produce their expected diagnostics. Use the
+full gate on a repaired sample to verify its native and Psi behavior.
+
+Run `mbx xtask sample-gate --summarize build/check.json` to rank the failures in
+any saved report, including older full runs. Each failed sample contributes its
+first compiler diagnostic or, when there is none, its gate failure. The summary
+groups quoted names and gives one sample path per group. Check the original
+row for the exact diagnostic. Start with the largest group and reproduce it
+at the revision being repaired before claiming the common cause. Share that
+claim across hosts and group the samples repaired by that cause in one PR.
+Use each host for the native verification its target requires.
+
+The sample gate feeds each program its `input.txt`, or an empty stream when
+that file is absent. For every program it checks `expected_stdout.txt` and
+`expected_stderr.txt` byte for byte when present. For termination it reads
+`expected_native_exit.<target>.txt` first, then `expected_native_exit.txt`.
+A signed integer specifies the expected exit status. The value `trap` requires
+the native executable to terminate with its published trap presentation and Psi
+to report a `Trap` crash. The source header supplies expectations for channels
+without a file. Non-execution commands receive empty stdin. Close stdin
 (`< /dev/null`, or `$null |` in PowerShell) on a direct `omega` command run in
 the background: `omega run` forwards stdin and otherwise waits at zero CPU.
 

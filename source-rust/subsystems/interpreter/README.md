@@ -117,7 +117,8 @@ declared scalar restrictions confer which whole-scalar domains
 (`AdmittedTerminalProgram::intrinsic_memberships`, used by reference paths and
 boundary qualifications), each primitive store's declared restriction and
 UTF-8 obligation (`primitive_store_plan`), and which declared types hold claims
-(`claim_roster`). Path walks read declarations through `ProgramDeclarations`'
+(`claim_roster`). A scalar write through a reference field retains the
+containing value and checks the actual backing. Path walks read declarations through `ProgramDeclarations`'
 binary search rather than a scan. All are keyed by the program's
 exact declaration view, so a layout or scalar-geometry replacement prepares its
 own. Prepared plans keep the checks of predicates on actual values and the
@@ -682,8 +683,8 @@ disposal, staged byte-buffer writeback, later operation or cleanup commits.
 Host effects already performed cannot be undone. Resuming again returns the
 same crash without charging or calling again. An ordinary operand crash keeps
 its original edge and stops the enclosing boundary call. Installed-provider
-refinement and native support are separate work. No `TerminalTraceV1`
-observer exists yet (**OBSERVATION-PROFILE** in `TASKS.md`).
+refinement and native support are separate work. Saved Psi inspection reconstructs the static
+[`TerminalTraceV1` observation profile](../compiler/psi/artifact/wire/README.md#observation-profile).
 
 A structural response today has an exact type, qualifications, an opaque
 identity and an empty path. Linear results, result claims, projected

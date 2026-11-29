@@ -1,6 +1,6 @@
 # Affine Move Carry
 
-Depend-free compile-scope probe: affine values — the first sample where
+Affine values — the first sample where
 plain data (no `[copy]` marker) moves through calls and cycles exactly
 once.
 
@@ -13,11 +13,8 @@ once.
 - `direct` reads a moved-into-call result (70) and `diverted` reads the
   untouched arm's fresh construction (71).
 
-Compile-checked only (no system dependency, no ProcessExit provider):
+The program exits 0 when its checks pass and traps on a wrong result.
 
 ```sh
-mbx run -p omega -- --check samples/cli/probes/affine_move_carry/main.omg
-mbx run -p omega -- packages update --project samples/cli/probes/affine_move_carry
+mbx xtask sample-gate --filter samples/cli/probes/affine_move_carry
 ```
-
-Both green on Linux x86-64; `omega.lock` publishes locally, ignored.

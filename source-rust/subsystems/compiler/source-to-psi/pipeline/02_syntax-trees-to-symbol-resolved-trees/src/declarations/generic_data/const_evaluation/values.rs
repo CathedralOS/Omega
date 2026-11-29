@@ -1305,7 +1305,7 @@ fn validate_selected_const_type(
        | TypeReferenceNode::Callable { .. }
 
        | TypeReferenceNode::ConstExpression(_)
-       | TypeReferenceNode::StaticSelection(_)
+       | TypeReferenceNode::ConstructorCarrier(_) | TypeReferenceNode::StaticSelection(_)
 => Err(
            "const index types require finite structural values with decidable equality and one canonical form"
                .to_owned(),
@@ -1899,7 +1899,7 @@ pub(in crate::resolution::declarations::generic_data) fn validate_syntax_integer
     integer_type: LandedIntegerType,
     value: &BigInt,
 ) -> Result<(), String> {
-    if !integer_type.value_carrier().admits(value) {
+    if !integer_type.admits(value) {
         Err(format!(
             "const value `{value}` does not fit `{integer_type}`"
         ))

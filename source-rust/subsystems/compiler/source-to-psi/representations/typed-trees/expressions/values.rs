@@ -78,7 +78,7 @@ pub mod const_integer {
         BinaryOperator, ExpressionHandle, ExpressionNode, ExpressionTable, TableNamePath,
     };
     use bignum::BigInt;
-    use numeric_literals::{IntegerLanding, IntegerLiteral, IntegerRadix, LandedIntegerType};
+    use numeric_literals::{IntegerLanding, IntegerLiteral, LandedIntegerType};
     use numerics::arithmetic::ArithmeticDomain;
 
     /// What exact evaluation found for one integer calculation.
@@ -249,7 +249,7 @@ pub mod const_integer {
     }
 
     fn admits(carrier: IntegerLanding, value: &BigInt) -> bool {
-        carrier.landed_type.value_carrier().admits(value)
+        carrier.landed_type.admits(value)
     }
 
     /// A literal or an anonymous peer outside its carrier: no carrier
@@ -295,26 +295,17 @@ pub mod const_integer {
         expressions: &ExpressionTable,
         expression: ExpressionHandle,
     ) -> Option<IntegerLiteral> {
-        if !matches!(
-            expressions.expression(expression),
-            ExpressionNode::Binary(_)
-        ) {
-            return None;
+        match expressions.expression(expression) {
+            ExpressionNode::Integer(literal) => return Some(literal.clone()),
+            ExpressionNode::Binary(_) => {}
+            _ => return None,
         }
         let ExactInteger::Value { value, landing } =
             exact_value(expressions, expression, Operators::Ring, &|_| None)
         else {
             return None;
         };
-        let literal = match value.to_i64() {
-            Some(narrow) => IntegerLiteral::from_value(narrow),
-            None => IntegerLiteral::from_parts(
-                value.is_negative(),
-                IntegerRadix::Decimal,
-                &value.abs().to_string(),
-            )
-            .ok()?,
-        };
+        let literal = IntegerLiteral::from_integer(value);
         Some(match landing {
             Some(landing) => literal.with_landing(landing),
             None => literal,
@@ -325,6 +316,7 @@ pub mod const_integer {
     mod tests {
         use super::super::expression::TableBinaryExpression;
         use super::*;
+        use numeric_literals::IntegerRadix;
 
         fn landed(value: i64, name: &str) -> IntegerLiteral {
             IntegerLiteral::from_value(value).with_landing(IntegerLanding {
@@ -391,10 +383,14 @@ pub mod const_integer {
             ] {
                 assert_eq!(calculation(left, operator, right), None);
             }
-            // One literal is not a calculation: its reader takes it as is.
+        }
+
+        #[test]
+        fn a_closed_literal_keeps_its_declared_integer_type() {
             let mut expressions = ExpressionTable::default();
-            let literal = expressions.insert(ExpressionNode::Integer(anonymous(3)));
-            assert!(closed_literal(&expressions, literal).is_none());
+            let value = landed(3, "u64");
+            let literal = expressions.insert(ExpressionNode::Integer(value.clone()));
+            assert_eq!(closed_literal(&expressions, literal), Some(value));
         }
 
         fn carrier(name: &str, domain: ArithmeticDomain) -> IntegerLanding {
@@ -2306,6 +2302,7 @@ pub mod expression {
                         self.insert(ExpressionNode::Cast(TableCastExpression {
                             value,
                             target_type: cast.target_type,
+                            operand_type: cast.operand_type,
                             recast_storage_type: cast.recast_storage_type,
                             result_type: cast.result_type,
                             target_label,
@@ -4927,6 +4924,8 @@ pub mod expression {
     pub struct TableCastExpression {
         pub value: ExpressionHandle,
         pub target_type: crate::source_state::types::TypeReferenceHandle,
+        /// Declared operand carrier of a value cast, before conversion.
+        pub operand_type: crate::source_state::types::TypeReferenceHandle,
         /// Root storage whose geometry an explicit recast must establish.
         pub recast_storage_type: crate::source_state::types::TypeReferenceHandle,
         pub result_type: crate::source_state::types::TypeReferenceHandle,
@@ -5218,6 +5217,18 @@ pub mod expression {
                     symbols.get(self.symbol).kind,
                     symbols::SymbolKind::Conformance | symbols::SymbolKind::ConformanceParameter
                 )
+        }
+
+        /// A resolved bare path describes its declaration, not a partly
+        /// supplied application. The lexical spelling adds no identity.
+        pub fn is_bare_declaration(&self) -> bool {
+            self.symbol.is_valid()
+                && self.type_reference == Default::default()
+                && self.authored_machine_application == Default::default()
+                && self.authored_selection.is_none()
+                && self.application.is_none()
+                && self.const_literal.is_none()
+                && self.evidence_projection.is_none()
         }
     }
 
@@ -5931,14 +5942,18 @@ pub mod subtrees {
             use language_core::atomic::AtomicOrderingPlan;
             let (success, failure) = match atomic.ordering {
                 AtomicOrderingPlan::CompareExchange { success, failure }
-                | AtomicOrderingPlan::CompareExchangeOnce { success, failure } => (success, failure),
+                | AtomicOrderingPlan::CompareExchangeOnce { success, failure } => {
+                    (success, failure)
+                }
                 _ => return None,
             };
             if atomic.result.is_valid()
                 || !atomic.result_custody.has_structural_result()
                 || !atomic.result_custody.is_valid_for(atomic.ordering)
                 || !failure.valid_compare_exchange_failure(success)
-                || !atomic.inputs().all(|input| self.expression_table.expression_is_valid(input))
+                || !atomic
+                    .inputs()
+                    .all(|input| self.expression_table.expression_is_valid(input))
             {
                 return None;
             }

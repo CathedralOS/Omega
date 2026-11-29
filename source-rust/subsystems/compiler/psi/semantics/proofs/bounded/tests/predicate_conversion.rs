@@ -55,6 +55,192 @@ fn conversion_rejects_wrong_polarity_identity_type_and_unproved_child() {
 }
 
 #[test]
+fn same_integer_comparison_and_identity_replay_in_both_directions() {
+    use semantic_vocabulary::{
+        ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, IntegerSign,
+    };
+
+    for integer in [
+        IntegerType::new(IntegerSign::Signed, 32).unwrap(),
+        IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+        IntegerType::address(64).unwrap(),
+        IntegerType::unbounded(IntegerSign::Signed),
+        IntegerType::unbounded(IntegerSign::Unsigned),
+    ] {
+        let carrier = ScalarType::Integer(integer);
+        let ids = [1, 2, 3].map(|id| ValueId::new(id).unwrap());
+        let other_sign = match integer.sign() {
+            IntegerSign::Unsigned => IntegerSign::Signed,
+            IntegerSign::Signed => IntegerSign::Unsigned,
+        };
+        let other_carrier = ScalarType::Integer(integer.bits().map_or_else(
+            || IntegerType::unbounded(other_sign),
+            |bits| IntegerType::new(other_sign, bits).unwrap(),
+        ));
+        let other_id = ValueId::new(4).unwrap();
+        let subjects = [
+            (ids[0], carrier),
+            (ids[1], carrier),
+            (ids[2], carrier),
+            (other_id, other_carrier),
+        ];
+        let [x, y, z] = ids.map(|id| ScalarTerm::value(id, carrier));
+        let identity = Proposition::DeclarationIdentity(ClauseIdentity {
+            values: [x.clone(), y.clone()]
+                .map(|term| ClauseValue {
+                    carrier: ClauseCarrier::Scalar(carrier),
+                    operand: ClauseOperand::Scalar(term),
+                })
+                .into(),
+            left: 0,
+            right: 1,
+        });
+        let comparison = |right, outcome| {
+            Proposition::Equal(
+                ScalarTerm::integer_equal(integer, x.clone(), right).unwrap(),
+                ScalarTerm::boolean(outcome),
+            )
+        };
+        let replay = |goal: &Proposition, premise: &Proposition, assumptions: &[Proposition]| {
+            let proof = converted(
+                goal.clone(),
+                ProofNode {
+                    conclusion: premise.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                },
+            );
+            proof_admission::verify_bounded_theorem(
+                &subjects,
+                &[],
+                &[],
+                goal,
+                assumptions,
+                &[],
+                &proof,
+                &mut proof_admission::Budget::default(),
+            )
+        };
+        let same = comparison(y.clone(), true);
+        let Proposition::Equal(predicate, truth) = &same else {
+            unreachable!()
+        };
+        let reversed = Proposition::Equal(truth.clone(), predicate.clone());
+        for (goal, premise) in [
+            (&identity, &same),
+            (&same, &identity),
+            (&identity, &reversed),
+            (&reversed, &identity),
+        ] {
+            let result = replay(goal, premise, from_ref(premise));
+            if integer.is_address() {
+                assert!(result.is_err());
+            } else {
+                result.expect("the receiving kernel must check the proof over both bound subjects");
+            }
+            assert!(replay(goal, premise, &[]).is_err());
+        }
+        if !integer.is_address() {
+            // Source contracts also express a true comparison as the numeric
+            // equality of its operands. Its conversion must bind those same
+            // operands when the receiver closes a theorem over them.
+            let numeric = Proposition::Equal(x.clone(), y.clone());
+            replay(&same, &numeric, from_ref(&numeric))
+                .expect("numeric equality proves comparison");
+            replay(&numeric, &same, from_ref(&same)).expect("comparison proves numeric equality");
+            let one = ScalarTerm::integer(
+                integer,
+                match integer.sign() {
+                    IntegerSign::Unsigned => semantic_vocabulary::IntegerValue::Unsigned(1),
+                    IntegerSign::Signed => semantic_vocabulary::IntegerValue::Signed(1),
+                },
+            )
+            .unwrap();
+            let with_literal = comparison(one.clone(), true);
+            let numeric_literal = Proposition::Equal(x.clone(), one);
+            replay(&numeric_literal, &with_literal, from_ref(&with_literal))
+                .expect("comparison preserves the exact literal value");
+            replay(&with_literal, &numeric_literal, from_ref(&numeric_literal))
+                .expect("canonical numeric equality proves the original comparison");
+            let mixed = comparison(ScalarTerm::value(other_id, other_carrier), true);
+            assert!(replay(&identity, &mixed, from_ref(&mixed)).is_err());
+            assert!(replay(&mixed, &identity, from_ref(&identity)).is_err());
+        }
+        for other in [comparison(z, true), comparison(y, false)] {
+            assert!(replay(&identity, &other, from_ref(&other)).is_err());
+            assert!(replay(&other, &identity, from_ref(&identity)).is_err());
+        }
+    }
+}
+
+#[test]
+fn unbounded_identity_certificate_replays_at_the_original_sign_and_magnitude() {
+    use semantic_vocabulary::{
+        ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, IntegerSign,
+    };
+
+    let id = ValueId::new(1).unwrap();
+    for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
+        let integer = IntegerType::unbounded(sign);
+        let scalar = ScalarType::Integer(integer);
+        let x = ScalarTerm::value(id, scalar);
+        let literal = |high| {
+            ScalarTerm::integer_literal(
+                integer,
+                bignum::BigInt::from_canonical_words(false, vec![0, 0, high]).unwrap(),
+            )
+            .unwrap()
+        };
+        let same = |right: ScalarTerm| {
+            Proposition::DeclarationIdentity(ClauseIdentity {
+                values: [x.clone(), right]
+                    .map(|term| ClauseValue {
+                        carrier: ClauseCarrier::Scalar(scalar),
+                        operand: ClauseOperand::Scalar(term),
+                    })
+                    .into(),
+                left: 0,
+                right: 1,
+            })
+        };
+        let equals = |right| {
+            Proposition::Equal(
+                ScalarTerm::integer_equal(integer, x.clone(), right).unwrap(),
+                ScalarTerm::boolean(true),
+            )
+        };
+        let replay = |owed: &Proposition, given: &Proposition| {
+            let proof = converted(
+                owed.clone(),
+                ProofNode {
+                    conclusion: given.clone(),
+                    rule: ProofRule::Assumption { index: 0 },
+                },
+            );
+            proof_admission::verify_bounded_theorem(
+                &[(id, scalar)],
+                &[],
+                &[],
+                owed,
+                from_ref(given),
+                &[],
+                &proof,
+                &mut proof_admission::Budget::default(),
+            )
+        };
+        let numeric = |right| Proposition::Equal(x.clone(), right);
+        for (given, owed, changed) in [
+            (equals(literal(1)), numeric(literal(1)), numeric(literal(2))),
+            (numeric(literal(1)), equals(literal(1)), equals(literal(2))),
+            (equals(literal(1)), same(literal(1)), same(literal(2))),
+            (same(literal(1)), equals(literal(1)), equals(literal(2))),
+        ] {
+            replay(&owed, &given).expect("the verifier must abstract the original typed operand");
+            assert!(replay(&changed, &given).is_err());
+        }
+    }
+}
+
+#[test]
 fn conversion_cannot_bypass_denotation_resource_limits() {
     let mut term = value(1);
     for _ in 0..65 {

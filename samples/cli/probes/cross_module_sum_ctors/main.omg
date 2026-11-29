@@ -5,7 +5,7 @@ machine make_boolean() -> |first|::Choice<bool> { |first|::Choice::Full { value:
 machine other() -> |second|::Choice<u64> { |second|::Choice::Full { value: 9 } }
 machine packet() -> |first|::Packet<u64> { |first|::Packet::Full { value: 11, stamp: 2 } }
 data Main { kept: |first|::Choice<u64>; }
-machine Main::main(main: @mutable Main) {
+machine exercise(main: @mutable Main) {
     main.kept = make();
     let p: |first|::Packet<u64> = packet();
 }
@@ -13,5 +13,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

@@ -49,9 +49,7 @@ conversion whose strict collapse depends on the shared type's sort, never on
 term shape. It also owns the first primitive of the selected
 [native inductive profile](../../../../../../../wiki/spec/proofs/inductive_profile.md):
 the `Two` type with `zero`/`one` and dependent `caseTwo` elimination computing
-on each constructor, restricted to motives in relevant `Type`. It is the
-`PROOF-KERNEL-CORE` model; the bounded `Proposition` kernel above is an
-interface for producers, not a second representation of truth.
+on each constructor, restricted to motives in relevant `Type`. Proof producers express bounded claims through the `Proposition` interface above.
 `accept_certificate` connects the two: it also translates every bounded
 certificate it accepts into the core (`bounded_denotation.rs`), and the
 kernel judges it when the translation covers its rule families. So a supplied
@@ -59,6 +57,14 @@ certificate discharging a theorem machine's `ensures` obligation is checked
 at admission as the judgment `Γ ⊢ t : ⟦goal⟧`. The acceptance records
 `Judged` with the judgment's measurements, or `Refused` naming the uncovered
 family; a covered certificate the kernel rejects is rejected.
+
+A receiving verifier can replay a true builtin integer comparison as typed
+identity, or use that identity to recover the true comparison. It checks
+the cited proof in scope and matches both original operands and their
+computational type. The mathematical kernel checks the corresponding
+implication over two values of that type. The operands depend on the same
+exact values that a theorem binds. The [integer comparison rule](../../../../../../../wiki/spec/terminal-psi/integer_certificates.md#same-type-integer-identity)
+requires this in both directions.
 
 ## Normalization is not authority
 

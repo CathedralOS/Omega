@@ -257,6 +257,39 @@ fn u32_value() -> ValueType {
     ValueType::plain(u32_type())
 }
 
+#[test]
+fn a_copy_bound_permits_replacing_a_field_with_a_borrowed_copy() {
+    let source = super::boundary_calls::typed(
+        "data Slot<T [copy]> { value: T; }
+         machine entry<T [copy]>(slot: @mutable Slot<T>, fresh: @T) {
+             slot.value = $fresh;
+         }",
+    );
+    let verdict = judge(crate::lowering::elaborate_generic(
+        &source,
+        super::boundary_calls::entry(&source),
+    ))
+    .unwrap();
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+}
+
+#[test]
+fn a_copy_bound_permits_replacing_the_selected_array_element() {
+    let source = super::boundary_calls::typed(
+        "data Buffer<T [copy]> { items: [T; 2]; }
+         machine entry<T [copy]>(buffer: @mutable Buffer<T>, index: u64, fresh: @T)
+         requires index < 2 {
+             buffer.items[index] = $fresh;
+         }",
+    );
+    let verdict = judge(crate::lowering::elaborate_generic(
+        &source,
+        super::boundary_calls::entry(&source),
+    ))
+    .unwrap();
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+}
+
 /// One machine with a `u32` result: its formals, contract and statements.
 struct Shape {
     parameters: Vec<ValueType>,
@@ -1738,10 +1771,16 @@ fn a_runtime_callback_remains_finite_beside_an_open_static_requirement() {
             .service_reach
             .is_empty()
     );
+    let generic = form
+        .generic_callable_declarations
+        .iter()
+        .find(|row| !row.reach.parameters.is_empty())
+        .expect("the static requirement contributes open callback reach");
+    let scope = &form.module.scalars.scalar_applications.proof_scope;
+    let callable = terminal_psi::TargetMachineCallable::Machine(generic.machine);
     assert!(
-        form.generic_callable_declarations
-            .iter()
-            .any(|row| !row.reach.parameters.is_empty())
+        scope.callable_declaration(callable).is_none(),
+        "checking the generic body must not publish an executable callable"
     );
     let verdict = judge(Ok(form)).unwrap();
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
@@ -1873,7 +1912,7 @@ fn a_generic_empty_case_has_no_live_payload_contents() {
             &form.module.types.structural_types,
             &graph,
         );
-    let contents = analysis.result_contents(machine.id).unwrap();
+    let contents = analysis.result_contents(&form.module, machine.id).unwrap();
     assert!(
         terminal_semantics::reference_result_contents(
             &form.module.types.structural_types,

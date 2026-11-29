@@ -463,14 +463,14 @@ mod bound_fact_index {
         };
         let add = |a, b| IntegerMathTerm::Add(Box::new(a), Box::new(b));
         let bound = add(
-            IntegerMathTerm::carrier_maximum(address),
+            IntegerMathTerm::carrier_maximum(address).unwrap(),
             IntegerMathTerm::literal(IntegerValue::Unsigned(1)),
         );
         let whole = add(math(0), math(1));
         let requested = add(math(0), math(2));
         let goal = Proposition::IntegerMathLessOrEqual(
             requested.clone(),
-            IntegerMathTerm::carrier_maximum(address),
+            IntegerMathTerm::carrier_maximum(address).unwrap(),
         );
         let mut observed_cases = Vec::new();
         for (strict_extent, strict_count, accepted) in [
@@ -524,7 +524,7 @@ mod bound_fact_index {
         );
         let alias_goal = Proposition::IntegerMathLessOrEqual(
             alias_sum,
-            IntegerMathTerm::carrier_maximum(address),
+            IntegerMathTerm::carrier_maximum(address).unwrap(),
         );
         let mut activity = ProofSearchActivity::default();
         assert!(
@@ -1112,6 +1112,120 @@ fn a_later_named_result_can_bound_the_same_expression_more_tightly() {
 }
 
 #[test]
+fn wrapping_product_bounds_stop_at_the_first_overflowing_input() {
+    let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let [input, result] = [
+        ValueOrigin::MachineParameter { position: 0 },
+        ValueOrigin::Operation(OperationId::new(1).unwrap()),
+    ]
+    .map(|origin| {
+        let id = values.push(ValueRow {
+            scalar_type,
+            origin,
+            rigid: None,
+        });
+        ScalarTerm::value(id, scalar_type)
+    });
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
+    let product =
+        ScalarTerm::wrapping_integer_multiply(integer, literal(3), input.clone()).unwrap();
+    let axioms = [Proposition::Equal(result.clone(), product)];
+    for upper in [42, 43] {
+        let assumptions = [
+            Proposition::LessOrEqual(literal(0), input.clone()),
+            Proposition::LessOrEqual(input.clone(), literal(upper)),
+        ];
+        let mut activity = ProofSearchActivity::default();
+        let mut prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
+        let lower = Proposition::LessOrEqual(literal(0), result.clone());
+        if upper == 43 {
+            assert!(prover.prove(&lower).is_err(), "3 * 43 wraps to -127");
+            continue;
+        }
+        for goal in [
+            lower,
+            Proposition::LessOrEqual(result.clone(), literal(126)),
+        ] {
+            let proof = prover.prove(&goal).unwrap();
+            proof_admission::accept_certificate(&context, &goal, &assumptions, &axioms, &proof)
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn wrapping_decimal_division_and_remainder_propagate_checked_bounds() {
+    let integer = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let [input, result] = [
+        ValueOrigin::MachineParameter { position: 0 },
+        ValueOrigin::Operation(OperationId::new(1).unwrap()),
+    ]
+    .map(|origin| {
+        let id = values.push(ValueRow {
+            scalar_type,
+            origin,
+            rigid: None,
+        });
+        ScalarTerm::value(id, scalar_type)
+    });
+    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let quotient =
+        ScalarTerm::wrapping_integer_divide(integer, input.clone(), literal(10)).unwrap();
+    let remainder =
+        ScalarTerm::wrapping_integer_remainder(integer, input.clone(), literal(10)).unwrap();
+    for (expression, goal, lower_bound, provable) in [
+        (
+            quotient.clone(),
+            Proposition::LessThan(literal(0), result.clone()),
+            10,
+            true,
+        ),
+        (
+            quotient,
+            Proposition::LessThan(literal(0), result.clone()),
+            9,
+            false,
+        ),
+        (
+            remainder.clone(),
+            Proposition::LessOrEqual(literal(0), result.clone()),
+            0,
+            true,
+        ),
+        (
+            remainder,
+            Proposition::LessOrEqual(literal(0), result.clone()),
+            -1,
+            false,
+        ),
+    ] {
+        let assumptions = [Proposition::LessOrEqual(
+            literal(lower_bound),
+            input.clone(),
+        )];
+        let axioms = [Proposition::Equal(result.clone(), expression)];
+        let mut activity = ProofSearchActivity::default();
+        let proof =
+            Prover::new(&context, &assumptions, &axioms, &values, &mut activity).prove(&goal);
+        assert_eq!(proof.is_ok(), provable);
+        if let Ok(proof) = proof {
+            proof_admission::accept_certificate(&context, &goal, &assumptions, &axioms, &proof)
+                .unwrap();
+        }
+    }
+}
+
+#[test]
 fn policy_translation_maps_bounds_only_with_the_required_headroom() {
     let mut activity = ProofSearchActivity::default();
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
@@ -1251,6 +1365,94 @@ fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
             assert!(proof.is_err(), "254 + 2 may produce zero");
         }
     }
+}
+
+#[test]
+fn only_a_proved_nonzero_difference_refutes_a_wrapping_result() {
+    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let mut parameter = |position| {
+        ScalarTerm::value(
+            values.push(ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            }),
+            scalar_type,
+        )
+    };
+    let input = parameter(0);
+    let result = parameter(1);
+    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let add = |left, right| ScalarTerm::WrappingIntegerAdd {
+        scalar_type: integer,
+        left: Box::new(left),
+        right: Box::new(right),
+    };
+    let assumptions = [Proposition::Equal(
+        result.clone(),
+        add(input.clone(), literal(7)),
+    )];
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    for (comparison, refused) in [
+        (add(input.clone(), literal(9)), true),
+        (add(add(input.clone(), literal(6)), literal(1)), false),
+        // The difference at zero is nonzero, but the two sides agree at 7.
+        (add(input.clone(), input), false),
+    ] {
+        assert_eq!(
+            prover.proves_modular_offset(&Proposition::Equal(result.clone(), comparison)),
+            refused
+        );
+    }
+}
+
+#[test]
+fn input_counterexamples_need_a_defined_result_and_all_the_input_bounds() {
+    let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let mut add_value = |origin| {
+        values.push(ValueRow {
+            scalar_type,
+            origin,
+            rigid: None,
+        })
+    };
+    let input = add_value(ValueOrigin::MachineParameter { position: 0 });
+    let result = add_value(ValueOrigin::Operation(OperationId::new(1).unwrap()));
+    let term = |id| ScalarTerm::value(id, scalar_type);
+    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Signed(n)).unwrap();
+    let assumptions = [
+        Proposition::LessOrEqual(literal(8), term(input)),
+        Proposition::LessOrEqual(term(input), literal(64)),
+    ];
+    let axioms = [Proposition::Equal(
+        term(result),
+        ScalarTerm::IntegerBitwiseOr {
+            scalar_type: integer,
+            left: Box::new(term(input)),
+            right: Box::new(literal(32)),
+        },
+    )];
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let mut activity = ProofSearchActivity::default();
+    let too_small = Proposition::LessOrEqual(term(result), literal(63));
+    let prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
+    assert!(prover.has_input_counterexample(&too_small, &[]));
+    assert!(!prover.has_input_counterexample(&too_small, &[input]));
+    assert!(
+        !prover.has_input_counterexample(&Proposition::LessOrEqual(term(result), literal(96)), &[])
+    );
+    let prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    assert!(!prover.has_input_counterexample(&too_small, &[]));
 }
 
 #[test]
@@ -3147,4 +3349,138 @@ fn a_sixty_fifth_combination_is_reported_as_exhausted_search() {
         prover.remaining_case_combinations,
         CASE_COMBINATION_BUDGET - 1
     );
+}
+
+#[test]
+fn an_endpoint_counterexample_must_satisfy_all_correlated_choices() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let scalar = ScalarType::Integer(ty);
+    let mut values = IdTable::default();
+    let id = values.push(ValueRow {
+        scalar_type: scalar,
+        origin: ValueOrigin::MachineParameter { position: 0 },
+        rigid: None,
+    });
+    let tag = values.push(ValueRow {
+        scalar_type: ScalarType::Boolean,
+        origin: ValueOrigin::MachineParameter { position: 1 },
+        rigid: None,
+    });
+    let ctx =
+        PropositionContext::from_value_types(values.iter().map(|(v, row)| (v, row.scalar_type)))
+            .unwrap();
+    let x = ScalarTerm::value(id, scalar);
+    let b = |v| {
+        Proposition::Equal(
+            ScalarTerm::value(tag, ScalarType::Boolean),
+            ScalarTerm::Boolean(v),
+        )
+    };
+    let lit = |n| ScalarTerm::integer(ty, IntegerValue::Unsigned(n)).unwrap();
+    let eq = |n| Proposition::Equal(x.clone(), lit(n));
+    let upper = |n| Proposition::LessOrEqual(x.clone(), lit(n));
+    let lower = |n| Proposition::LessOrEqual(lit(n), x.clone());
+    let tagged = |a, z| {
+        Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![b(true), a]),
+            Proposition::Conjunction(vec![b(false), z]),
+        ])
+    };
+    let u = |n| Some(IntegerValue::Unsigned(n));
+    for (assumptions, required, expected) in [
+        (
+            vec![b(true), tagged(upper(1), upper(9))],
+            upper(1),
+            (None, u(1)),
+        ),
+        (
+            vec![
+                Proposition::Disjunction(vec![eq(1), eq(9)]),
+                Proposition::Disjunction(vec![eq(2), eq(9)]),
+            ],
+            lower(9),
+            (u(9), u(9)),
+        ),
+        (
+            vec![tagged(upper(1), upper(9)), tagged(upper(9), upper(1))],
+            upper(1),
+            (None, u(1)),
+        ),
+        (
+            vec![tagged(lower(8), lower(0)), b(true)],
+            lower(8),
+            (u(8), None),
+        ),
+    ] {
+        let mut activity = ProofSearchActivity::default();
+        let mut prover = Prover::new(&ctx, &assumptions, &[], &values, &mut activity);
+        let found = prover.literal_bounds(id);
+        let proved = prover.prove(&required).ok().is_some_and(|proof| {
+            proof_admission::accept_certificate(&ctx, &required, &assumptions, &[], &proof).is_ok()
+        });
+        assert_eq!(found, expected, "{assumptions:?}");
+        assert!(proved, "{required:?}");
+    }
+}
+
+#[test]
+fn equal_strides_prove_the_cross_product_only_with_both_footprints() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let values = IdTable::from_rows((0..6).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type: ScalarType::Integer(ty),
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let scalar = |id| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(ty));
+    let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
+    let mul = |left, right| IntegerMathTerm::Multiply(Box::new(left), Box::new(right));
+    let footprint = |bytes, count, stride| {
+        Proposition::IntegerMathEqual(term(bytes), mul(term(count), term(stride)))
+    };
+    let goal = Proposition::IntegerMathEqual(mul(term(1), term(4)), mul(term(3), term(2)));
+    // Bytes/count of the first and second run, followed by two independent strides.
+    let left = footprint(1, 2, 5);
+    let singleton = Proposition::Equal(
+        scalar(4),
+        ScalarTerm::integer(ty, IntegerValue::Unsigned(1)).unwrap(),
+    );
+    let cases = [
+        (vec![left.clone(), footprint(3, 4, 5)], true),
+        (
+            vec![
+                left.clone(),
+                singleton.clone(),
+                Proposition::Equal(scalar(3), scalar(5)),
+            ],
+            true,
+        ),
+        (vec![left.clone(), footprint(3, 4, 6)], false),
+        (vec![left, singleton], false),
+    ];
+    for (facts, valid) in cases {
+        let mut activity = ProofSearchActivity::default();
+        let mut prover = Prover::new(&context, &facts, &[], &values, &mut activity);
+        let result = prover.prove(&goal);
+        assert_eq!(result.is_ok(), valid, "{facts:?}: {result:?}");
+        if let Ok(proof) = result {
+            proof_admission::verify_bounded_certificate(
+                &context,
+                &goal,
+                &facts,
+                &[],
+                &proof,
+                &mut mathematical_kernel::Budget::default(),
+            )
+            .unwrap();
+        }
+    }
 }

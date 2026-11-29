@@ -130,6 +130,83 @@ public machine image_tail() -> address reaches |program_image|::ProgramImage cra
     );
 }
 
+#[test]
+fn a_source_provider_can_call_the_selected_external_image_member() {
+    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "mixed-image-provider",
+        false,
+    )
+    .unwrap();
+    let path = temporary.path().join("build.omg");
+    std::fs::write(
+        &path,
+        r#"use main.omg as app;
+use {omega}/language/core/program_image.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "mixed_image" };
+    Build::select_provider::<|app|::ImageTail, |app|::FirmwareTail>(builder, uefi_x86_64);
+    Build::select_provider::<|program_image|::ProgramImage, |program_image|::ProgramImageNativeProvider>(builder, uefi_x86_64);
+}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        temporary.path().join("main.omg"),
+        r"use {omega}/language/core/program_image.omg;
+public boundary trait ImageTail {
+    machine start() -> address reaches |program_image|::ProgramImage crashes none;
+}
+public FirmwareTail satisfies ImageTail {
+    machine start() -> address reaches |program_image|::ProgramImage crashes none {
+        |program_image|::ProgramImage::retained_suffix_start()
+    }
+}",
+    )
+    .unwrap();
+    let target = TargetProfile::UefiX64;
+    let project = super::open_project(&path, &[target]);
+    let stage = project.product_stage(&[target]).unwrap();
+    let published = source_compiler::compile_for_target(stage.source(), target.target_name(), None)
+        .unwrap()
+        .into_parts()
+        .0;
+    let artifact = CanonicalTerminalArtifact::from_bytes(&published.to_bytes()).unwrap();
+    let module = artifact.semantic_module();
+    let [source] = module.interfaces.provider_candidates.as_slice() else {
+        panic!("expected the selected source body")
+    };
+    let graph = terminal_semantics::synchronous_calls::call_analyses(module).unwrap();
+    let reached = graph
+        .calls()
+        .from_root(source.candidate)
+        .unwrap()
+        .boundaries;
+    assert_eq!(reached.len(), 1, "the checked body calls one image member");
+    let leaf = *reached.first().unwrap();
+    let logical = ClosedLogicalProviders::select(
+        module,
+        artifact.view().identity(),
+        target.target_name(),
+        &[source.boundary, leaf],
+    )
+    .unwrap();
+    let rows = logical
+        .providers()
+        .iter()
+        .flat_map(|provider| &provider.rows);
+    use terminal_semantics::logical_providers::LogicalRealization;
+    assert_eq!(
+        rows.clone()
+            .filter(|row| matches!(row.realization, LogicalRealization::Checked(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        rows.filter(|row| matches!(row.realization, LogicalRealization::External(_)))
+            .count(),
+        1
+    );
+}
+
 fn published_firmware_application() -> CanonicalTerminalArtifact {
     let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
         "firmware-entry-grants",

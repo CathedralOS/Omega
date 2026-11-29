@@ -30,7 +30,7 @@ fn proofs(source: &str) -> String {
     )
 }
 
-fn judged(source: &str, core: &[(&str, &str, &str)]) -> Vec<RouteVerdict> {
+pub(super) fn judged(source: &str, core: &[(&str, &str, &str)]) -> Vec<RouteVerdict> {
     let typed = super::build_purpose::frontier_with_core(
         source,
         "machine build_entry() {}",
@@ -369,6 +369,247 @@ machine denominator_of_{name}(p: {name}) ensures |proof|::Squash::<positive_{nam
 machine regularity_of_{name}(p: {name}) ensures |proof|::Squash::<regular_{name}(p.samples)>
 {{}}"
     )
+}
+
+const REAL_SEQUENCES: &str =
+    include_str!("../../tests/fixtures/sequence/pass/constructive_real/main.omg");
+
+fn real_frontier(program: &str) -> crate::source_state::TypedTrees {
+    macro_rules! core_source {
+        ($file:literal, $name:literal) => {
+            (
+                $file,
+                $name,
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/",
+                    $file
+                )),
+            )
+        };
+    }
+    super::build_purpose::frontier_with_core(
+        program,
+        "machine build_entry() {}",
+        source_provenance::DependencyScope::Product,
+        &[
+            core_source!("algebra.omg", "CommutativeSemiring"),
+            core_source!("relation.omg", "MereEquivalence"),
+            core_source!("nat.omg", "Nat"),
+            core_source!("nat_metric.omg", "nat_max"),
+            core_source!("int.omg", "IntPair"),
+            core_source!("rat.omg", "Rat"),
+            core_source!("cauchy.omg", "Samples"),
+            core_source!("real.omg", "Real"),
+        ],
+    )
+}
+
+fn judged_real(program: &str) -> Vec<RouteVerdict> {
+    judged_frontier(real_frontier(program))
+}
+
+#[test]
+fn the_public_real_quotient_identifies_converging_sequences() {
+    let verdicts = judged_real(REAL_SEQUENCES);
+    let signature = signature(&verdicts);
+    let law = |name| {
+        signature
+            .laws
+            .iter()
+            .find(|row| row.machine == name)
+            .unwrap_or_else(|| panic!("missing law {name}"))
+    };
+    super::quotient::verify_quotient_projection(law("convergent_sequences"));
+    let effectiveness = law("equal_classes_converge");
+    let proof =
+        terminal_codec::decode_mathematical_certificate(&effectiveness.certificate).unwrap();
+    use proof_admission::{QUOTIENT, QUOTIENT_EFFECTIVE, QUOTIENT_PROJECT};
+    let mut grants =
+        std::collections::BTreeSet::from([QUOTIENT, QUOTIENT_EFFECTIVE, QUOTIENT_PROJECT]);
+    let mut carrier = proof.certificate.clone();
+    let assumed_laws: Vec<_> =
+        proof_admission::certificate_assumption_closure(&proof.arena, &proof.certificate)
+            .difference(&grants)
+            .map(|&index| {
+                carrier.expected = carrier.signature[index as usize].ty;
+                let key = terminal_codec::theorem_implication_key(&proof.arena, &carrier).unwrap();
+                (index, key)
+            })
+            .collect();
+    let mut transitive = None;
+    for obligation in ["proofs_agree", "reflexive", "symmetric", "transitive"] {
+        let name = format!("Convergence::{obligation}");
+        let expected: Vec<_> = signature
+            .laws
+            .iter()
+            .filter(|row| row.machine == name)
+            .map(|row| {
+                let checked =
+                    terminal_codec::decode_mathematical_certificate(&row.certificate).unwrap();
+                terminal_codec::theorem_implication_key(&checked.arena, &checked.certificate)
+                    .unwrap()
+            })
+            .collect();
+        let selected: Vec<_> = assumed_laws
+            .iter()
+            .filter_map(|(index, key)| expected.contains(key).then_some(*index))
+            .collect();
+        let [index] = selected.as_slice() else {
+            panic!("expected one source {obligation} grant, found {selected:?}");
+        };
+        grants.insert(*index);
+        if obligation == "transitive" {
+            transitive = Some(*index);
+        }
+    }
+    super::quotient::verify_with_grants(effectiveness, grants, transitive.unwrap());
+    for name in [
+        "Convergence::reflexive",
+        "Convergence::symmetric",
+        "Convergence::transitive",
+        "Convergence::proofs_agree",
+        "samples_of_pair",
+        "class_of_pair_samples",
+    ] {
+        let mut received =
+            terminal_codec::decode_mathematical_certificate(&law(name).certificate).unwrap();
+        proof_admission::verify_mathematical_certificate(
+            &mut received.arena,
+            &received.certificate,
+            &mut Default::default(),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn the_published_real_and_its_total_carrier_keep_their_universe() {
+    let prepared = crate::prepare_fixture(real_frontier(REAL_SEQUENCES));
+    let subjects = [Some(super::build_purpose::package())];
+    let compilation =
+        super::build_purpose::roster(&[], &subjects, source_provenance::DependencyScope::Product);
+    let lower = crate::lowering::lower_for_publication(
+        prepared,
+        compilation,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    let (published, _) = crate::judge_publication(lower, Default::default()).unwrap();
+    let (_, program, _) = published.into_source_and_program();
+    let bytes = terminal_codec::encode_module(&program.elaboration().module).unwrap();
+    let received = terminal_codec::decode_module(&bytes).unwrap();
+    use proof_admission::{Level, Sort, Term};
+    for name in ["Samples", "Regular", "Real"] {
+        let matches: Vec<_> = received
+            .types
+            .mathematical_carriers
+            .iter()
+            .filter(|row| {
+                received
+                    .identities
+                    .text(row.type_identity)
+                    .is_some_and(|ty| ty.contains(name))
+            })
+            .collect();
+        let [row] = matches.as_slice() else {
+            let names: Vec<_> = received
+                .types
+                .mathematical_carriers
+                .iter()
+                .filter_map(|row| received.identities.text(row.type_identity))
+                .collect();
+            panic!("expected one saved {name} carrier in {names:?}");
+        };
+        let carrier = terminal_codec::decode_mathematical_certificate(&row.carrier_key).unwrap();
+        let Term::Constant { declaration, .. } = carrier.arena.get(carrier.certificate.term) else {
+            panic!("{name} must name its carrier")
+        };
+        assert_eq!(
+            carrier
+                .arena
+                .get(carrier.certificate.signature[declaration as usize].ty),
+            Term::Sort(Sort::Type(Level::Constant(1))),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_public_real_quotient_requires_convergence_of_the_projected_sequences() {
+    let convergence = ",\n         |real|::converges(regular(rational(l)),regular(function(r)))";
+    for premise in [
+        "",
+        ", |real|::converges(regular(rational(l)),regular(rational(l)))",
+    ] {
+        let source = REAL_SEQUENCES
+            .replace("\r\n", "\n")
+            .replace(convergence, premise);
+        let verdicts = judged_real(&source);
+        assert!(verdicts.iter().any(|verdict| matches!(
+            verdict, RouteVerdict::UnprovedLaws(laws) if laws.iter().any(|law|
+                law.machine == "convergent_sequences" && law.cause == UnprovedCause::NoDerivation)
+        )), "{verdicts:?}");
+    }
+}
+
+#[test]
+fn the_real_sequence_cannot_store_a_large_state_directly() {
+    let source = format!(
+        "use {{omega}}/language/core/int.omg;\n{REAL_SEQUENCES}\n{}",
+        r"machine at_large(x: Pair, n: |nat|::Nat) -> |rat|::Rat {
+    |rat|::Rat { num: |int|::IntPair { neg: |nat|::Nat::Zero, pos: n }, den: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } }
+}
+machine pack_large(s: |cauchy|::Sequence<Pair, at_large>) -> |cauchy|::Samples {
+    |cauchy|::pack::<Pair, at_large>(s)
+}
+machine observe_large(s: |cauchy|::Sequence<Pair, at_large>, n: |nat|::Nat)
+ensures |proof|::Identity::<|rat|::Rat>(|cauchy|::sample(pack_large(s), n), at_large(s.state,n)) {}"
+    );
+    let verdicts = judged_real(&source);
+    assert!(
+        verdicts.iter().any(|verdict| matches!(
+            verdict, RouteVerdict::UnprovedLaws(laws) if laws.iter().any(|law|
+                law.cause == UnprovedCause::KernelRefused && law.machine.starts_with("pack")
+                    && law.machine.contains("Pair"))
+        )),
+        "{verdicts:?}"
+    );
+}
+
+#[test]
+fn forming_a_regular_representative_requires_both_of_its_stored_conditions() {
+    for required in ["Positive", "Regularity"] {
+        let original = "requires |proof|::Squash::<|real|::Positive(s)>, |proof|::Squash::<|real|::Regularity(s)>";
+        let remaining = format!("requires |proof|::Squash::<|real|::{required}(s)>");
+        let source = REAL_SEQUENCES.replace(original, &remaining);
+        let verdicts = judged_real(&source);
+        assert!(
+            verdicts.iter().any(|verdict| matches!(
+                verdict, RouteVerdict::UnprovedLaws(laws) if laws.iter().any(|law|
+                    law.statement.contains("domain of `Regular`"))
+            )),
+            "{required} alone: {verdicts:?}"
+        );
+    }
+    let source = format!(
+        r"{REAL_SEQUENCES}
+machine other_regularity(s: |cauchy|::Samples, t: |cauchy|::Samples) -> |real|::Regular
+requires |proof|::Squash::<|real|::Positive(s)>, |proof|::Squash::<|real|::Regularity(t)>
+{{ |real|::Regular {{ samples: s }} }}
+machine project_other(s: |cauchy|::Samples, t: |cauchy|::Samples)
+requires |proof|::Squash::<|real|::Positive(s)>, |proof|::Squash::<|real|::Regularity(t)>
+ensures |proof|::Identity::<|real|::Real>(other_regularity(s,t) as |real|::Real,
+                                           other_regularity(s,t) as |real|::Real) {{}}"
+    );
+    let verdicts = judged_real(&source);
+    assert!(
+        verdicts.iter().any(|verdict| matches!(verdict,
+            RouteVerdict::UnprovedLaws(laws) if laws.iter().any(|law|
+                law.machine == "other_regularity" && law.statement.contains("domain of `Regular`"))
+        )),
+        "{verdicts:?}"
+    );
 }
 
 #[test]

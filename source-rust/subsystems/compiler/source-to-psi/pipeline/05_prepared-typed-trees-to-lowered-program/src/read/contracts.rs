@@ -33,6 +33,44 @@ use crate::body::ValueType;
 use crate::canonical::{self, Repeated};
 use crate::{ClauseText, Piece, SourceOrigin, Unserved, reject};
 
+fn compare_conditions(
+    id: MachineId,
+    left: Proposition,
+    right: Proposition,
+    comparison: BinaryOperator,
+) -> Checked<Proposition> {
+    if left == right {
+        // The operands can contain projections or partial arithmetic. Keep
+        // the predicate in the obligation so formation checks its terms.
+        let reflexive = Proposition::Implication {
+            premise: Box::new(left),
+            conclusion: Box::new(right),
+        };
+        return Ok(if comparison == BinaryOperator::Equal {
+            reflexive
+        } else {
+            Proposition::Implication {
+                premise: Box::new(reflexive),
+                conclusion: Box::new(Proposition::Falsehood),
+            }
+        });
+    }
+    let not = |condition: &Proposition| Proposition::Implication {
+        premise: Box::new(condition.clone()),
+        conclusion: Box::new(Proposition::Falsehood),
+    };
+    let branches = if comparison == BinaryOperator::Equal {
+        [[left.clone(), right.clone()], [not(&left), not(&right)]]
+    } else {
+        [[left.clone(), not(&right)], [not(&left), right]]
+    };
+    let alternatives = branches
+        .into_iter()
+        .map(|terms| canonical::conjunction(terms.into(), id))
+        .collect::<Checked<Vec<_>>>()?;
+    canonical::disjunction(alternatives, id)
+}
+
 /// Names a clause is being read through, each standing for an expression.
 /// For a named proposition: its declaration, which owns what its formula
 /// writes, and each parameter with the argument written for it where the
@@ -117,7 +155,7 @@ pub(super) fn needs_call_argument_formation(term: &ScalarTerm) -> bool {
         term,
         ScalarTerm::Value { .. }
             | ScalarTerm::Boolean(_)
-            | ScalarTerm::Integer { .. }
+            | semantic_vocabulary::scalar_integer_literal!()
             | ScalarTerm::IeeeFloatLiteral(_)
     )
 }
@@ -425,7 +463,7 @@ impl Program<'_> {
                 other => disjuncts.push(other),
             }
         }
-        canonical::clauses(disjuncts, Repeated::Refuse, id).map(Proposition::Disjunction)
+        canonical::disjunction(disjuncts, id)
     }
 
     /// Read one authored callable predicate at the observation its contract
@@ -551,16 +589,27 @@ impl Program<'_> {
         })
     }
 
-    /// Whether `expression` is a case test, `x in S::C` or `x == S::C`.
-    fn tests_a_case(&self, expression: ExpressionHandle) -> bool {
-        expression.is_valid()
-            && matches!(
-                self.typed.expression_table.expression(expression),
-                ExpressionNode::Binary(binary)
-                    if binary.operator == BinaryOperator::CaseMembership
-                        || (binary.operator == BinaryOperator::Equal
-                            && self.named_case(binary.right).is_some())
-            )
+    /// A short-circuit connective or case test denotes a proposition in a clause.
+    fn is_clause_predicate(&self, expression: ExpressionHandle) -> bool {
+        if !expression.is_valid() {
+            return false;
+        }
+        match self.typed.expression_table.expression(expression) {
+            ExpressionNode::Binary(binary) => match binary.operator {
+                BinaryOperator::And | BinaryOperator::Or | BinaryOperator::CaseMembership => true,
+                BinaryOperator::Equal | BinaryOperator::NotEqual => {
+                    (binary.operator == BinaryOperator::Equal
+                        && self.named_case(binary.right).is_some())
+                        || self.is_clause_predicate(binary.left)
+                        || self.is_clause_predicate(binary.right)
+                }
+                _ => false,
+            },
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
+                self.is_clause_predicate(unary.operand)
+            }
+            _ => false,
+        }
     }
 
     /*
@@ -654,6 +703,7 @@ impl Program<'_> {
                 return match self.clause_term(id, scope, expression, ClauseUse::Proposition)? {
                     ClauseTerm::Proposition(proposition) => Ok(proposition),
                     ClauseTerm::Scalar(..)
+                    | ClauseTerm::Place(..)
                     | ClauseTerm::Integer(_)
                     | ClauseTerm::Operand(_)
                     | ClauseTerm::TypeParameter(_) => {
@@ -662,12 +712,22 @@ impl Program<'_> {
                 };
             }
             ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
-                // A callable predicate is Boolean, including a named input
-                // and its negation. Keep its actual contract input identity;
-                // a caller substitutes that identity, never its spelling.
-                return Ok(Proposition::Implication {
-                    premise: Box::new(self.clause(id, scope, unary.operand)?),
-                    conclusion: Box::new(Proposition::Falsehood),
+                // An integer order and its reverse cover every pair of values.
+                // Publish the reverse bound so subtraction can use it directly.
+                // IEEE comparisons have their own proposition and may be unordered.
+                return Ok(match self.clause(id, scope, unary.operand)? {
+                    Proposition::LessThan(left, right) => Proposition::LessOrEqual(right, left),
+                    Proposition::LessOrEqual(left, right) => Proposition::LessThan(right, left),
+                    Proposition::IntegerMathLessThan(left, right) => {
+                        Proposition::IntegerMathLessOrEqual(right, left)
+                    }
+                    Proposition::IntegerMathLessOrEqual(left, right) => {
+                        Proposition::IntegerMathLessThan(right, left)
+                    }
+                    premise => Proposition::Implication {
+                        premise: Box::new(premise),
+                        conclusion: Box::new(Proposition::Falsehood),
+                    },
                 });
             }
             ExpressionNode::Name(path)
@@ -825,45 +885,15 @@ impl Program<'_> {
                 case,
             });
         }
-        // `flag == (x in S::C)`: a case test has no carrier value, but as an
-        // operand of `==` or `!=` it is the proposition it states (domains.md:
-        // "`x in A | B` states union membership", a proposition like any
-        // other). `L == R` is that both sides hold or neither does, and
-        // `L != R` that exactly one does, so the published clause vocabulary
-        // is unchanged and a proof splits on the two alternatives as for any
-        // `||`.
+        // Reading each operand as a clause keeps the same short-circuit
+        // guards and case tests it has as a standalone predicate.
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
-            && (self.tests_a_case(binary.left) || self.tests_a_case(binary.right))
+            && (self.is_clause_predicate(binary.left) || self.is_clause_predicate(binary.right))
         {
             *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
             let left = self.clause(id, scope, binary.left)?;
             let right = self.clause(id, scope, binary.right)?;
-            let not = |proposition: &Proposition| Proposition::Implication {
-                premise: Box::new(proposition.clone()),
-                conclusion: Box::new(Proposition::Falsehood),
-            };
-            let (first, second) = if operator == BinaryOperator::Equal {
-                ([left.clone(), right.clone()], [not(&left), not(&right)])
-            } else {
-                ([left.clone(), not(&right)], [not(&left), right.clone()])
-            };
-            let mut alternatives = Vec::with_capacity(2);
-            for parts in [first, second] {
-                let mut conjuncts = Vec::new();
-                for part in parts {
-                    match part {
-                        Proposition::Conjunction(inner) => conjuncts.extend(inner),
-                        other => conjuncts.push(other),
-                    }
-                }
-                alternatives.push(Proposition::Conjunction(canonical::clauses(
-                    conjuncts,
-                    Repeated::Refuse,
-                    id,
-                )?));
-            }
-            return canonical::clauses(alternatives, Repeated::Refuse, id)
-                .map(Proposition::Disjunction);
+            return compare_conditions(id, left, right, operator);
         }
         let comparison = match operator {
             BinaryOperator::And => {
@@ -928,6 +958,7 @@ impl Program<'_> {
             && let Some(proposition) =
                 self.applied_boolean_comparison(id, scope, comparison, binary.left, binary.right)?
         {
+            *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
             return Ok(proposition);
         }
         // A wholly anonymous operand lands in its partner's type; an
@@ -944,9 +975,50 @@ impl Program<'_> {
                 right,
             )
         } else {
-            let left = self
-                .clause_term(id, scope, binary.left, ClauseUse::Scalar(None))?
-                .scalar(id)?;
+            let left = self.clause_term(id, scope, binary.left, ClauseUse::Scalar(None))?;
+            if let ClauseTerm::Place(subject, left_type) = left {
+                let right = self.clause_term(id, scope, binary.right, ClauseUse::Scalar(None))?;
+                let ClauseTerm::Place(other, right_type) = right else {
+                    return unserved("sum comparison needs two operands of the same type");
+                };
+                if !matches!(comparison, BinaryOperator::Equal | BinaryOperator::NotEqual)
+                    || !self.intrinsic_enum_equality(
+                        id,
+                        Some(left_type),
+                        Some(right_type),
+                        SourceOrigin::of(typed.expression_table.source_span(expression)),
+                    )?
+                {
+                    return unserved("sum comparison needs intrinsic tag equality");
+                }
+                *operands = [
+                    self.operator_operand_reference(left_type),
+                    self.operator_operand_reference(right_type),
+                ];
+                let ValueType::Record(record, ..) = left_type else {
+                    return unserved("sum comparison lost its declared case roster");
+                };
+                let mut tests = Vec::new();
+                for case in self.data_type(id, record)?.cases() {
+                    let [left, right] = [subject.clone(), other.clone()].map(|subject| {
+                        Proposition::StructuralCaseMembership {
+                            subject,
+                            case: case.id,
+                        }
+                    });
+                    tests.push(compare_conditions(id, left, right, BinaryOperator::Equal)?);
+                }
+                let same = canonical::conjunction(tests, id)?;
+                return Ok(if comparison == BinaryOperator::Equal {
+                    same
+                } else {
+                    Proposition::Implication {
+                        premise: Box::new(same),
+                        conclusion: Box::new(Proposition::Falsehood),
+                    }
+                });
+            }
+            let left = left.scalar(id)?;
             let expected = if self.wholly_anonymous(binary.right) {
                 left.1.scalar()
             } else {
@@ -1032,15 +1104,13 @@ impl Program<'_> {
             // disjunction the kernel denotes a false integer equality by
             // (`predicate_denotation`: `a < b or b < a`), so a requirement
             // and a guard of the same disequality state the same fact.
-            BinaryOperator::NotEqual => canonical::clauses(
+            BinaryOperator::NotEqual => canonical::disjunction(
                 vec![
                     Proposition::LessThan(left.clone(), right.clone()),
                     Proposition::LessThan(right, left),
                 ],
-                Repeated::Refuse,
                 id,
-            )
-            .map(Proposition::Disjunction),
+            ),
             _ => unserved("comparison"),
         }
     }
@@ -1148,12 +1218,15 @@ impl Program<'_> {
                     // A proposition generated at closed types copies the
                     // call's argument and its application's apart: the same
                     // written type in two rows.
-                    let table = &typed.type_reference_table;
+                    let retained = applied.type_reference;
                     let mut applied = applied.clone();
                     applied.type_reference = argument.type_reference;
                     applied == *argument
-                        && table.type_reference(applied_type(expressions, application_handle))
-                            == table.type_reference(argument.type_reference)
+                        && typed.contains_type_reference(retained)
+                        && (typed.type_reference_table.type_reference(retained)
+                            == typed.type_reference_table.type_reference(argument.type_reference)
+                            || matches!(typed.type_reference_table.type_reference(retained), TypeReferenceNode::Generic {..})
+                                && typed.normalized_type_identity(retained) == typed.normalized_type_identity(argument.type_reference))
                 }
             )
         {
@@ -1331,78 +1404,19 @@ impl Program<'_> {
         } else {
             false
         };
-        // A copy of a machine generic over `T` writes the subject where its
-        // template wrote `Identity::<T>` with the same call occurrence, and
-        // the copy's specialization binds `T` to the subject.
-        let specialized_type = written_type.is_none()
-            && !parameter_in_scope
-            && !supplied_type
-            && [owner, typed.symbols.get(owner).parent]
-                .into_iter()
-                .filter_map(|instance| typed.machine_instantiation(instance).ok().flatten())
-                .any(|instantiation| {
-                    let mut pending = Vec::new();
-                    let template = instantiation.template();
-                    let declarations = typed
-                        .machine_by_symbol(template)
-                        .into_iter()
-                        .flat_map(|machine| {
-                            typed.machine_states(machine).iter().map(move |state| (machine, state))
-                        })
-                        .chain(typed.machine_states_named(template));
-                    for (machine, state) in declarations {
-                        for contracts in [machine.contracts, state.contracts] {
-                            for contract in typed.signature_contracts.span_or_empty(contracts) {
-                                pending.extend(
-                                    typed
-                                        .proof_facts
-                                        .span_or_empty(contract.facts)
-                                        .iter()
-                                        .filter_map(|fact| fact.as_expression().copied()),
-                                );
-                            }
-                        }
-                    }
-                    let mut binder = None;
-                    while let Some(handle) = pending.pop() {
-                        if !expressions.expression_is_valid(handle) {
-                            continue;
-                        }
-                        let node = expressions.expression(handle);
-                        if let ExpressionNode::Call(written) = node
-                            && written.authored_call_selection == Some(selection)
-                            && let [written] = written.machine_arguments.as_ref()
-                            && typed.symbols.symbols().nodes().is_valid(written.symbol)
-                            && typed.symbols.get(written.symbol).kind
-                                == symbols::SymbolKind::TypeParameter
-                        {
-                            binder = Some(written.symbol);
-                            break;
-                        }
-                        typed.expression_children(node, |child| pending.push(child));
-                    }
-                    binder.is_some_and(|binder| {
-                        expressions
-                            .static_machine_application_bindings(
-                                instantiation.binding_application(),
-                            )
-                            .iter()
-                            .any(|binding| {
-                                binding.parameter == binder
-                                    && matches!(binding.value,
-                                        crate::source_state::static_applications::StaticMachineBindingValue::Type(
-                                            supplied,
-                                        ) if names_subject(supplied))
-                            })
-                    })
-                });
+        let specialized_type =
+            if (applied || written_type.is_none()) && !parameter_in_scope && !supplied_type {
+                self.specialized_identity_type(id, owner, call, argument.type_reference, applied)?
+            } else {
+                None
+            };
         // A member the compiler copied from its trait's requirement, such as
         // a synthesized equality evidence law, writes the implementation's
         // type where the requirement wrote `Identity::<T>` with the same call
         // occurrence.
         let copied_requirement = !parameter_in_scope
             && !supplied_type
-            && !specialized_type
+            && specialized_type.is_none()
             && [owner, typed.symbols.get(owner).parent]
                 .into_iter()
                 .filter_map(|member| typed.owned_conformance_realization(member))
@@ -1427,7 +1441,10 @@ impl Program<'_> {
                 });
         if !attached_call
             || written_type.map_or(
-                !(parameter_in_scope || supplied_type || specialized_type || copied_requirement),
+                !(parameter_in_scope
+                    || supplied_type
+                    || specialized_type.is_some()
+                    || copied_requirement),
                 |row| {
                     let typed_source = row.source_span();
                     // A copied requirement's type is the implementation's
@@ -1451,9 +1468,19 @@ impl Program<'_> {
         if applied {
             let head = written_type
                 .ok_or_else(|| unavailable("Identity lost its applied type selection"))?;
+            let (written, bindings) = specialized_type
+                .as_ref()
+                .map(|(authored, application)| {
+                    (
+                        *authored,
+                        expressions.static_machine_application_bindings(*application),
+                    )
+                })
+                .unwrap_or((argument.type_reference, &[]));
             self.check_identity_type_application(
                 id,
-                argument.type_reference,
+                written,
+                bindings,
                 source,
                 head.source_span(),
                 nested_types,
@@ -1480,7 +1507,6 @@ impl Program<'_> {
         scope: &ClauseScope<'_>,
         expression: ExpressionHandle,
         call: &TableCallExpression,
-        preserve_type: bool,
     ) -> Checked<Proposition> {
         let (subject_type, [left, right], origin) =
             self.identity_inputs(id, scope, expression, call)?;
@@ -1532,20 +1558,8 @@ impl Program<'_> {
             .map_err(|refusal| refusal.with_source_span(origin.span()))?;
             return Ok(Proposition::DeclarationIdentity(classes));
         }
-        // Keep the arithmetic prover's integer relation when both operands
-        // already have scalar denotations. An abstract operation stays applied.
-        if !preserve_type
-            && matches!(carrier.scalar(), Some(ScalarType::Integer(_)))
-            && let (
-                semantic_vocabulary::ClauseOperand::Scalar(a),
-                semantic_vocabulary::ClauseOperand::Scalar(b),
-            ) = (
-                &values[left as usize].operand,
-                &values[right as usize].operand,
-            )
-        {
-            return canonical::equal(a.clone(), b.clone(), id);
-        }
+        // The receiver needs the original carrier and operands when it checks
+        // the proof that connects this identity to a builtin comparison.
         Ok(Proposition::DeclarationIdentity(
             semantic_vocabulary::ClauseIdentity {
                 values,
@@ -2290,7 +2304,16 @@ impl Program<'_> {
                     return Err(unavailable("index of something that is not an array"));
                 };
                 let array = self.through_shared_referent(id, &mut path, array)?;
-                let (element, qualification, extent) = self.array_element(id, array)?;
+                let (value_type, extent) = if self.is_readable_byte_view(id, array.record())? {
+                    let element = self.byte_view_element_type(id, array.record())?;
+                    (
+                        self.value_type(id, element)?,
+                        terminal_semantics::CollectionExtent::StoredLength,
+                    )
+                } else {
+                    let (element, qualification, extent) = self.array_element(id, array)?;
+                    (self.storage_value_type(id, element, qualification)?, extent)
+                };
                 let count = ScalarType::Integer(
                     semantic_vocabulary::IntegerType::new(
                         semantic_vocabulary::IntegerSign::Unsigned,
@@ -2349,7 +2372,6 @@ impl Program<'_> {
                 // Keep the checked index in the same typed path as fields
                 // and cases. Storage substitution must follow this exact leaf.
                 path.push(selector);
-                let value_type = self.storage_value_type(id, element, qualification)?;
                 return Ok(Some((root, path, value_type)));
             }
             // `$held.slot` follows a shared reference stored in a field or
@@ -2975,23 +2997,13 @@ fn mathematical_relation(
         BinaryOperator::LessOrEqual => Ok(Proposition::IntegerMathLessOrEqual(left, right)),
         BinaryOperator::Greater => Ok(Proposition::IntegerMathLessThan(right, left)),
         BinaryOperator::GreaterOrEqual => Ok(Proposition::IntegerMathLessOrEqual(right, left)),
-        BinaryOperator::NotEqual => canonical::clauses(
+        BinaryOperator::NotEqual => canonical::disjunction(
             vec![
                 Proposition::IntegerMathLessThan(left.clone(), right.clone()),
                 Proposition::IntegerMathLessThan(right, left),
             ],
-            Repeated::Refuse,
             id,
-        )
-        .map(Proposition::Disjunction),
+        ),
         _ => Err(refuse_at(id, Unserved::Contract("comparison"))),
     }
-}
-
-/// The written type of the one argument of an `Identity` application.
-fn applied_type(
-    expressions: &crate::source_state::expression::ExpressionTable,
-    application: crate::source_state::static_applications::StaticMachineApplicationHandle,
-) -> crate::source_state::types::TypeReferenceHandle {
-    expressions.static_machine_application_arguments(application)[0].type_reference
 }

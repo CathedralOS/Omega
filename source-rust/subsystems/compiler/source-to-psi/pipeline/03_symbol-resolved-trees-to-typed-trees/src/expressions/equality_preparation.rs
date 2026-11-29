@@ -200,6 +200,9 @@ pub(crate) fn prepare_in_cohort(
             ))
             .with_source_span(site));
         }
+        if evidence {
+            preparation.compose_field_laws(application, conformance, site)?;
+        }
     }
     if sites.is_empty() {
         return Ok(());
@@ -312,6 +315,7 @@ pub(crate) fn prepare_in_cohort(
         };
         let left_type = observed(left)?;
         let right_type = observed(right)?;
+        let already_borrowed = [left != left_type, right != right_type];
         let left_data = preparation.data(left_type);
         let right_data = preparation.data(right_type);
         if left_data.is_none() && right_data.is_none() {
@@ -329,8 +333,14 @@ pub(crate) fn prepare_in_cohort(
         if preparation.is_implicit(left_type) {
             continue;
         }
-        let comparison =
-            preparation.compare(left_type, binary.left, binary.right, site, own_synthesis)?;
+        let comparison = preparation.compare(
+            left_type,
+            binary.left,
+            binary.right,
+            site,
+            own_synthesis,
+            already_borrowed,
+        )?;
         let comparison = if binary.operator == BinaryOperator::NotEqual {
             let false_value = preparation.insert(ExpressionNode::Boolean(false));
             preparation.binary(comparison, BinaryOperator::Equal, false_value)
@@ -613,6 +623,148 @@ impl Preparation<'_> {
         Ok(None)
     }
 
+    /// The outer law can cite the matching theorem of each selected component.
+    /// Calls in the generated body owe ordinary preconditions and contribute
+    /// only what the checked implementation guarantees.
+    fn compose_field_laws(
+        &mut self,
+        application: TypeReferenceHandle,
+        conformance: SymbolHandle,
+        site: source_text::SourceSpan,
+    ) -> Result<(), Diagnostic> {
+        use crate::source_state::statement::StatementNode;
+
+        let laws = self
+            .program
+            .conformance_by_symbol(conformance)
+            .ok_or_else(|| Diagnostic::error("structural equality law lost its conformance"))?
+            .rows
+            .iter()
+            .filter(|row| {
+                row.source == ConformanceRowSource::Synthesized
+                    && self.program.symbols.sealed_intrinsic(row.declaring_trait)
+                        == Some(SealedIntrinsic::EqualityEvidence)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for law in laws {
+            let machine = self
+                .program
+                .machine_by_symbol(law.realization_machine)
+                .ok_or_else(|| Diagnostic::error("structural equality law lost its realization"))?;
+            let state = (0..machine.states.count())
+                .map(|position| machine.states.handle_at(position))
+                .find(|state| {
+                    self.program.machine_states.get(*state).symbol == law.realization_state
+                })
+                .ok_or_else(|| Diagnostic::error("structural equality law lost its state"))?;
+            let declaration = self.program.machine_states.get(state);
+            let formals = self.program.state_parameters(declaration);
+            let mut formals = formals.iter();
+            let (Some(left), Some(right), None) = (formals.next(), formals.next(), formals.next())
+            else {
+                return Err(Diagnostic::error(
+                    "structural equality law needs two operands",
+                ));
+            };
+            let mut paths = Vec::new();
+            self.collect_field_laws(application, site, &law, &mut Vec::new(), &mut paths)?;
+            if paths.is_empty() {
+                continue;
+            }
+            let roots = [left, right]
+                .map(|p| (p.symbol, p.name.clone()))
+                .map(|(symbol, name)| self.named_operand(symbol, name));
+            let mut statements = Vec::with_capacity(paths.len());
+            for (selected, path) in paths {
+                let mut operands = roots;
+                for field in &path {
+                    for operand in &mut operands {
+                        *operand = self.field(field, None, *operand)?;
+                    }
+                }
+                let expression =
+                    self.selected_call(selected, law.requirement_name.clone(), operands);
+                statements.push(StatementNode::Evaluate {
+                    expression,
+                    discards_result: false,
+                });
+            }
+            let body = self.program.statement_table.insert_statements(statements);
+            self.program.machine_states.get_mut(state).statement_nodes = body;
+        }
+        Ok(())
+    }
+
+    fn collect_field_laws(
+        &self,
+        application: TypeReferenceHandle,
+        site: source_text::SourceSpan,
+        law: &crate::source_state::trait_definition::ConformanceRow,
+        path: &mut Vec<DataField>,
+        citations: &mut Vec<(Selection, Vec<DataField>)>,
+    ) -> Result<(), Diagnostic> {
+        let data = self.data(application).ok_or_else(|| {
+            Diagnostic::error("structural equality law lost its data declaration")
+        })?;
+        for member in self.program.data_members(data) {
+            let DataMember::Field(field) = member else {
+                continue;
+            };
+            if field.relevance.is_erased()
+                || self.is_primitive(field.type_reference)
+                || self.is_implicit(field.type_reference)
+                || self.is_text(field.type_reference)
+            {
+                continue;
+            }
+            let selected = self.selection(field.type_reference, site)?;
+            path.push(field.clone());
+            if selected.synthesized {
+                self.collect_field_laws(
+                    field.type_reference,
+                    self.declaration_site(selected.conformance),
+                    law,
+                    path,
+                    citations,
+                )?;
+            } else if let Some(component_law) = self
+                .program
+                .conformance_by_symbol(selected.conformance)
+                .and_then(|implementation| {
+                    implementation.rows.iter().find(|row| {
+                        row.requirement == law.requirement
+                            && row.declaring_trait == law.declaring_trait
+                    })
+                })
+            {
+                let mut operation = selected.clone();
+                operation.requirement = component_law.requirement;
+                citations.push((operation, path.clone()));
+            }
+            path.pop();
+        }
+        Ok(())
+    }
+
+    fn named_operand(
+        &mut self,
+        symbol: SymbolHandle,
+        name: crate::source_state::name::Identifier,
+    ) -> ExpressionHandle {
+        let mut names = arena::HandleSpan::empty();
+        self.program
+            .expression_table
+            .push_name_path_member(&mut names, name);
+        let mut symbols = arena::HandleSpan::empty();
+        self.program
+            .expression_table
+            .push_name_path_member_symbol(&mut symbols, symbol);
+        self.insert(ExpressionNode::Name(TableNamePath::new(
+            names, symbols, symbol, symbol,
+        )))
+    }
+
     fn compare(
         &mut self,
         application: TypeReferenceHandle,
@@ -620,6 +772,7 @@ impl Preparation<'_> {
         right: ExpressionHandle,
         mut site: source_text::SourceSpan,
         own_synthesis: Option<NormalizedTypeIdentity>,
+        already_borrowed: [bool; 2],
     ) -> Result<ExpressionHandle, Diagnostic> {
         self.require_ordinary_equality(application)?;
         if self.is_primitive(application)
@@ -633,7 +786,7 @@ impl Preparation<'_> {
             let selected = self.selection(application, site)?;
             if !selected.synthesized {
                 let selected = selected.clone();
-                return self.call(selected, left, right);
+                return self.call(selected, left, right, already_borrowed);
             }
             // The inlined structural body selects its fields as its declaring
             // package does, not as this comparison's package would.
@@ -716,7 +869,14 @@ impl Preparation<'_> {
             }
             let left = self.field(field, variant, left)?;
             let right = self.field(field, variant, right)?;
-            comparisons.push(self.compare(field.type_reference, left, right, site, None)?);
+            comparisons.push(self.compare(
+                field.type_reference,
+                left,
+                right,
+                site,
+                None,
+                [false; 2],
+            )?);
         }
         Ok(comparisons)
     }
@@ -812,35 +972,48 @@ impl Preparation<'_> {
         selected: Selection,
         left: ExpressionHandle,
         right: ExpressionHandle,
+        already_borrowed: [bool; 2],
     ) -> Result<ExpressionHandle, Diagnostic> {
-        let arguments = [left, right].map(|target| {
-            self.insert(ExpressionNode::Borrow(TableBorrowExpression {
-                target,
-                access: language_core::ReferenceAccess::Shared,
-            }))
-        });
+        let arguments = [(left, already_borrowed[0]), (right, already_borrowed[1])].map(
+            |(target, borrowed)| {
+                let target = if borrowed {
+                    self.insert(ExpressionNode::Unary(
+                        crate::source_state::expression::TableUnaryExpression {
+                            operator: crate::source_state::expression::UnaryOperator::Dereference,
+                            operand: target,
+                        },
+                    ))
+                } else {
+                    target
+                };
+                self.insert(ExpressionNode::Borrow(TableBorrowExpression {
+                    target,
+                    access: language_core::ReferenceAccess::Shared,
+                }))
+            },
+        );
+        Ok(self.selected_call(
+            selected,
+            crate::source_state::name::Identifier::generated("equals"),
+            arguments,
+        ))
+    }
+
+    fn selected_call(
+        &mut self,
+        selected: Selection,
+        member: crate::source_state::name::Identifier,
+        arguments: [ExpressionHandle; 2],
+    ) -> ExpressionHandle {
         let arguments = self
             .program
             .expression_table
             .insert_expression_handles(arguments);
-        let mut members = arena::HandleSpan::empty();
-        self.program
-            .expression_table
-            .push_name_path_member(&mut members, selected.name);
-        let mut member_symbols = arena::HandleSpan::empty();
-        self.program
-            .expression_table
-            .push_name_path_member_symbol(&mut member_symbols, selected.conformance);
-        let receiver = self.insert(ExpressionNode::Name(TableNamePath::new(
-            members,
-            member_symbols,
-            selected.conformance,
-            selected.conformance,
-        )));
-        Ok(self.insert(ExpressionNode::Call(TableCallExpression {
+        let receiver = self.named_operand(selected.conformance, selected.name);
+        self.insert(ExpressionNode::Call(TableCallExpression {
             receiver,
             target_symbol: selected.requirement,
-            target: crate::source_state::name::Identifier::generated("equals"),
+            target: member,
             arguments,
             operational_acknowledgement: language_core::CallOperationalAcknowledgement {
                 origin: language_core::CallOperationalAcknowledgementOrigin::CompilerSynthesized,
@@ -862,7 +1035,7 @@ impl Preparation<'_> {
             native_code_layout: None,
             build_selection: Default::default(),
             evidence_arguments: Box::default(),
-        })))
+        }))
     }
 
     fn insert(&mut self, expression: ExpressionNode) -> ExpressionHandle {
@@ -1041,7 +1214,14 @@ mod tests {
         };
         let missing = crate::source_state::expression::ExpressionHandle::invalid();
         let error = preparation
-            .compare(application, missing, missing, Default::default(), None)
+            .compare(
+                application,
+                missing,
+                missing,
+                Default::default(),
+                None,
+                [false; 2],
+            )
             .unwrap_err();
         assert!(
             error.message.contains("checked equivalence decision law"),

@@ -116,7 +116,7 @@ pub use references::reference_completion::{
     BorrowedLoanSource, BorrowedLoanSources, CallLifetimeIndex, ReferenceCompletionError,
     ReferenceCompletionOccurrence, RetainedCallLoan, borrowed_loan_source, borrowed_loan_sources,
     disposed_reference_on_return, incoming_view_occurrence, reference_call_lifetimes,
-    reference_call_lifetimes_indexed, reference_loan_parent, validate_reference_result_completion,
+    reference_call_lifetimes_indexed, validate_reference_result_completion,
 };
 pub use references::reference_origins::{
     BorrowedResultLeaf, BorrowedResultLeafKind, ReferenceCallContract, ReferenceCallOrigin,
@@ -147,7 +147,8 @@ pub use structural::inline_carriers::{
 };
 pub(crate) mod operations;
 pub use structural::structural_store::{
-    StructuralStoreValueError, structural_store_value_admitted, validate_structural_store_values,
+    StructuralStoreValueError, discardable_store_value, structural_store_value_admitted,
+    validate_structural_store_values,
 };
 
 pub use access::access_view_referent::{
@@ -181,12 +182,12 @@ pub use references::reference_views::{
     borrowed_field_presentation, descriptor_geometry_matches, descriptor_reborrow_matches,
     descriptor_reborrow_shapes_match, descriptor_source_projection_accessible,
     descriptor_value_transfer_matches, is_copyable_carrier, mutability_upgrade_shapes_match,
-    mutability_upgrade_source, reference_byte_field_compatible, reference_source_compatible,
-    reference_source_projection_accessible, reference_source_projection_compatible,
-    reference_source_storage_path, reference_storage_export_byte_width,
-    reference_storage_source_compatible, scalar_reference_view_admits,
-    shared_byte_descriptor_storage_matches, shared_descriptor_copy_matches,
-    shared_direct_byte_descriptor_source, stored_reference_access,
+    mutability_upgrade_source, reference_byte_field_compatible, reference_referent_compatible,
+    reference_source_compatible, reference_source_projection_accessible,
+    reference_source_projection_compatible, reference_source_storage_path,
+    reference_storage_export_byte_width, reference_storage_source_compatible,
+    scalar_reference_view_admits, shared_byte_descriptor_storage_matches,
+    shared_descriptor_copy_matches, shared_direct_byte_descriptor_source, stored_reference_access,
     successor_argument_carrier_matches,
 };
 pub use references::representation_geometry::{
@@ -244,9 +245,10 @@ pub use structural::primitive_place::{
     canonical_primitive_read_path, canonical_primitive_read_type, canonical_read_projection,
     canonical_static_projection, inline_descriptor_type, preceding_collection_length,
     primitive_projection_declaration, primitive_projection_restriction, primitive_projection_type,
-    primitive_read_projection_type, projection_stays_in_inline_storage,
-    runtime_read_projection_tip, runtime_structural_copy_type, runtime_structural_path_tip,
-    scalar_index_bound, stored_descriptor_paths, visit_runtime_index_goals,
+    primitive_read_projection_type, primitive_store_preserves_custody,
+    projection_stays_in_inline_storage, runtime_read_projection_tip, runtime_structural_copy_type,
+    runtime_structural_path_tip, scalar_index_bound, stored_descriptor_paths,
+    visit_runtime_index_goals,
 };
 pub(crate) use structural::primitive_place::{
     byte_carrier_geometry_matches, primitive_operation_projection_type, primitive_read_field,

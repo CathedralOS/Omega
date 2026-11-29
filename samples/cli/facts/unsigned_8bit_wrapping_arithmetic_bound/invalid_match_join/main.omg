@@ -16,10 +16,10 @@ machine verify_sum(sum: u8) -> i32
 }
 
 machine main() crashes Trap {
-    let lhs: u8 in Wrapping = 85;
-    let rhs: u8 in Wrapping = 20;
+    let lhs: u8 in Wrapping = 85u8 as +Wrapping;
+    let rhs: u8 in Wrapping = 20u8 as +Wrapping;
     let sum_wrapped: u8 in Wrapping = compute_wrap(lhs, rhs);
-    let sum: u8 = sum_wrapped as u8;
+    let sum: u8 = sum_wrapped as -Wrapping;
     let joined: u8 = match true {
         true -> sum,
         _ -> sum

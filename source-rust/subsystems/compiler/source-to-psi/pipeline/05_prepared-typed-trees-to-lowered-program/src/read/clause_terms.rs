@@ -54,6 +54,7 @@ pub(super) enum ClauseTerm {
     TypeParameter(u32),
     Proposition(Proposition),
     Scalar(ScalarTerm, ValueType),
+    Place(semantic_vocabulary::StructuralCaseSubject, ValueType),
     Integer(IntegerMathTerm),
 }
 
@@ -147,7 +148,8 @@ impl Program<'_> {
             .machine_by_symbol(machine)
             .filter(|declared| {
                 // Machine arguments are for a machine generic over machines.
-                call.machine_arguments.is_empty() != self.mathematical_template(declared)
+                (call.machine_arguments.is_empty() != self.mathematical_template(declared)
+                    || self.open_type_template(declared))
                     && self.proof_machine(declared)
                     && typed
                         .machine_states(declared)
@@ -155,6 +157,78 @@ impl Program<'_> {
                         .is_some_and(|entry| entry.return_type.is_valid())
             })
             .map(|declared| declared.symbol)
+    }
+
+    /// The selected check form supplies the domains and result of a clause
+    /// call. Its source declaration can have several applications in this
+    /// signature, including ones at different open type parameters.
+    fn open_mathematical_callee(
+        &mut self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        call: &crate::source_state::expression::TableCallExpression,
+        target: SymbolHandle,
+    ) -> Checked<Option<MachineId>> {
+        if !self
+            .typed
+            .machine_by_symbol(target)
+            .is_some_and(|machine| self.open_type_template(machine))
+        {
+            return Ok(None);
+        }
+        let invocation = self.static_invocation(
+            crate::source_state::references::StaticArgumentCall::Expression(expression, call),
+        );
+        if invocation.unsupported
+            || call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("mathematical application has another dispatch or effect"),
+            ));
+        }
+        self.direct_selection(
+            id,
+            call.target_symbol,
+            call.authored_call_selection,
+            call.authored_call_binding,
+        )?;
+        self.visible_to(id, target)?;
+        let caller = self.machine_symbol(id)?;
+        let actual = self.application_arguments(
+            id,
+            caller,
+            target,
+            call.authored_machine_application,
+            &call.machine_arguments,
+        )?;
+        self.application(
+            id,
+            target,
+            super::machine::ApplicationTypes::Machine(actual.types, actual.type_sources),
+        )
+        .map(Some)
+    }
+
+    fn mathematical_call_result(
+        &mut self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        call: &crate::source_state::expression::TableCallExpression,
+        target: SymbolHandle,
+    ) -> Checked<ValueType> {
+        if let Some(selected) = self.open_mathematical_callee(id, expression, call, target)? {
+            self.machine_signature(selected)?.result.ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Contract("mathematical function call has no result"),
+                )
+            })
+        } else {
+            let (_, entry) = self.declaration(id, target)?;
+            self.value_type(id, entry.return_type)
+        }
     }
 
     /// Read `expression` as a term of the sort `usage` asks for, with its
@@ -191,8 +265,7 @@ impl Program<'_> {
             ExpressionNode::Call(call) if self.mathematical => {
                 match self.mathematical_function(call) {
                     Some(target) => {
-                        let (_, entry) = self.declaration(id, target)?;
-                        Some(self.value_type(id, entry.return_type)?)
+                        Some(self.mathematical_call_result(id, receiver, call, target)?)
                     }
                     None => None,
                 }
@@ -536,9 +609,13 @@ impl Program<'_> {
                                 },
                                 ValueType::Scalar(scalar_type, qualification),
                             ),
-                            ResultTerm::Structural(..) => {
-                                return Err(unavailable(
-                                    "whole structural result in a scalar clause",
+                            ResultTerm::Structural(root, ty) => {
+                                return Ok(ClauseTerm::Place(
+                                    semantic_vocabulary::StructuralCaseSubject::new(
+                                        root,
+                                        Vec::new(),
+                                    ),
+                                    ty,
                                 ));
                             }
                             ResultTerm::Absent(why) => return Err(unavailable(why)),
@@ -561,9 +638,10 @@ impl Program<'_> {
                             .find(|(_, (symbol, _))| *symbol == path.symbol)
                             .map(|(position, (_, literal))| (position, literal.clone()))
                             .ok_or_else(|| unavailable("value parameter binding"))?;
-                        self.use_unfolded_argument(id, scope.owner, position)?;
+                        let qualification =
+                            self.use_unfolded_argument(id, scope.owner, position)?;
                         let scalar_type = literal.scalar_type();
-                        (literal, ValueType::plain(scalar_type))
+                        (literal, ValueType::Scalar(scalar_type, qualification))
                     }
                     ExpressionNode::Member(member)
                         if matches!(
@@ -747,7 +825,10 @@ impl Program<'_> {
                                 return Err(unavailable("callable field in a clause"));
                             }
                             ValueType::Record(_, _, _) => {
-                                return Err(unavailable("data value compared whole in a clause"));
+                                return Ok(ClauseTerm::Place(
+                                    semantic_vocabulary::StructuralCaseSubject::new(root, path),
+                                    value_type,
+                                ));
                             }
                         };
                         (term, value_type)
@@ -811,6 +892,14 @@ impl Program<'_> {
                     }
                     ExpressionNode::Name(path) => {
                         let slot = self.slot_of(id, scope.slots, path)?;
+                        if matches!(scope.slots[slot].value_type, ValueType::Record(..))
+                            && let Some((root, path, ty)) = self.projected(id, scope, read)?
+                        {
+                            return Ok(ClauseTerm::Place(
+                                semantic_vocabulary::StructuralCaseSubject::new(root, path),
+                                ty,
+                            ));
+                        }
                         // A borrowed scalar named bare is the reference, not
                         // the value it refers to. expressions.md, "Explicit
                         // dereference": "Omega never inserts a dereference to
@@ -888,14 +977,14 @@ impl Program<'_> {
                         )
                     }
                     ExpressionNode::Integer(literal) => {
-                        let (value, integer) = self.literal(id, literal, expected)?;
-                        (
-                            ScalarTerm::Integer {
-                                scalar_type: integer,
-                                value,
-                            },
-                            ValueType::plain(ScalarType::Integer(integer)),
-                        )
+                        Self::require_exact_integer_literal(id, literal)?;
+                        let integer = self.literal_carrier(id, literal, expected)?;
+                        let value = literal
+                            .value_bignum()
+                            .ok_or_else(|| unavailable("invalid integer literal"))?;
+                        let term = ScalarTerm::integer_literal(integer, value)
+                            .map_err(|_| unavailable("integer literal outside its type"))?;
+                        (term, ValueType::plain(ScalarType::Integer(integer)))
                     }
                     ExpressionNode::Binary(_)
                         if self.wholly_anonymous(read)
@@ -1388,13 +1477,7 @@ impl Program<'_> {
                 == Some(symbols::FixedCoreDeclaration::Identity)
         {
             return self
-                .identity_clause(
-                    id,
-                    scope,
-                    expression,
-                    call,
-                    matches!(usage, ClauseUse::ProofRelevantType),
-                )
+                .identity_clause(id, scope, expression, call)
                 .map(ClauseTerm::Proposition);
         }
         if matches!(usage, ClauseUse::ProofRelevantType | ClauseUse::Proposition)
@@ -1476,8 +1559,7 @@ impl Program<'_> {
                     ExpressionNode::Call(call) if self.mathematical => {
                         match self.mathematical_function(call) {
                             Some(target) => {
-                                let (_, entry) = self.declaration(id, target)?;
-                                self.value_type(id, entry.return_type)?
+                                self.mathematical_call_result(id, expression, call, target)?
                                     == ValueType::plain(ScalarType::Boolean)
                             }
                             None => false,
@@ -1559,20 +1641,32 @@ impl Program<'_> {
                     let target = self
                         .mathematical_function(call)
                         .expect("the guard found the machine");
-                    // The signature needs the applied machine's definition.
-                    self.machine(target)?;
-                    let (_, entry) = self.declaration(id, target)?;
-                    let result = self.value_type(id, entry.return_type)?;
+                    let applied = self.open_mathematical_callee(id, expression, call, target)?;
+                    let (result, parameters) = if let Some(selected) = applied {
+                        let selected = self.machine_signature(selected)?;
+                        let result = selected.result.ok_or_else(|| {
+                            unavailable("mathematical function call has no result")
+                        })?;
+                        (result, selected.parameters.clone())
+                    } else {
+                        self.machine(target)?;
+                        let (_, entry) = self.declaration(id, target)?;
+                        let result = self.value_type(id, entry.return_type)?;
+                        let parameters = typed
+                            .state_parameters
+                            .span(entry.parameters)
+                            .ok_or_else(|| unavailable("clause application lost its parameters"))?
+                            .iter()
+                            .map(|formal| self.value_type(id, formal.type_reference))
+                            .collect::<Checked<Vec<_>>>()?;
+                        (result, parameters)
+                    };
                     if expected.is_some_and(|expected| expected != result) {
                         return Err(unavailable(
                             "clause application result differs from the written carrier",
                         ));
                     }
                     expected = Some(result);
-                    let parameters = typed
-                        .state_parameters
-                        .span(entry.parameters)
-                        .ok_or_else(|| unavailable("clause application lost its parameters"))?;
                     let actuals = table.expression_handles(call.arguments);
                     if parameters.len() != actuals.len() {
                         return Err(unavailable(
@@ -1585,7 +1679,7 @@ impl Program<'_> {
                     // (`machine_argument`). Machine arguments come before
                     // the value arguments, as the generic machine's
                     // definition takes them.
-                    if !call.machine_arguments.is_empty() {
+                    if applied.is_none() && !call.machine_arguments.is_empty() {
                         let callee =
                             self.required_machine(id, target, "clause application target")?;
                         let required = self.required_callables(id, callee)?;
@@ -1598,19 +1692,25 @@ impl Program<'_> {
                             arguments.push(self.machine_argument(id, argument, required, values)?);
                         }
                     }
-                    for (formal, &actual) in parameters.iter().zip(actuals) {
-                        let ty = self.value_type(id, formal.type_reference)?;
+                    for (ty, &actual) in parameters.into_iter().zip(actuals) {
                         arguments.push(
                             self.clause_term(id, scope, actual, ClauseUse::Operand(ty, values))?
                                 .operand(id)?,
                         );
                     }
-                    ClauseOperand::Application {
-                        declaration: ClauseDeclaration {
-                            member: (target.arena_index(), target.generation()),
-                            supplier: None,
-                        },
-                        arguments,
+                    if let Some(selected) = applied {
+                        ClauseOperand::MathematicalApplication {
+                            machine: selected,
+                            arguments,
+                        }
+                    } else {
+                        ClauseOperand::Application {
+                            declaration: ClauseDeclaration {
+                                member: (target.arena_index(), target.generation()),
+                                supplier: None,
+                            },
+                            arguments,
+                        }
                     }
                 }
                 // A case of such data is a declaration too: the clause applies
@@ -1772,9 +1872,58 @@ impl Program<'_> {
                         .or(sibling.map(|(_, conformance)| conformance))
                         .or(self.clause_supplier)
                         .filter(|_| bodyless.is_none() && parameter.is_none());
+                    let evidence = if let Some(binder) = supplier.filter(|binder| {
+                        typed.symbols.get(*binder).kind == SymbolKind::ConformanceParameter
+                    }) {
+                        let lexical = typed.symbols.get(binder).parent;
+                        if receiver.is_some() {
+                            typed
+                                .evidence_bound_requirement(
+                                    self.machine_symbol(id)?,
+                                    binder,
+                                    target,
+                                )
+                                .map_err(|why| super::unavailable(id, why))?
+                                .map(|required| (required.signature, required.application))
+                        } else {
+                            let law = typed
+                                .evidence_bound_requirement(
+                                    lexical,
+                                    binder,
+                                    self.machine_symbol(id)?,
+                                )
+                                .map_err(|why| super::unavailable(id, why))?;
+                            law.and_then(|law| {
+                                let member = typed
+                                    .closed_requirement_application(target)
+                                    .map_or(target, |row| row.template);
+                                let application = law
+                                    .application
+                                    .declaring_scope(typed, typed.symbols.get(member).parent)?;
+                                let signature = typed.trait_machine_signature_by_symbol(
+                                    application.declaration,
+                                    member,
+                                )?;
+                                Some((signature, application))
+                            })
+                        }
+                        .ok_or_else(|| {
+                            unavailable("clause comparison is outside its evidence bound")
+                        })
+                        .map(Some)?
+                    } else {
+                        None
+                    };
                     let member = bodyless
                         .as_ref()
                         .map(|(machine, _)| *machine)
+                        .or_else(|| {
+                            evidence.as_ref().map(|(signature, _)| {
+                                typed
+                                    .closed_requirement_application(signature.symbol)
+                                    .map_or(signature.symbol, |row| row.template)
+                            })
+                        })
                         .unwrap_or_else(|| {
                             typed
                                 .closed_requirement_application(target)
@@ -1791,6 +1940,9 @@ impl Program<'_> {
                         Some(signature)
                     } else if let Some(realization) = &realization {
                         Some(realization)
+                    } else if let Some((signature, application)) = &evidence {
+                        inherited = Some(application.clone());
+                        Some(*signature)
                     } else if let Some(supplier) = supplier {
                         let lexical = typed.symbols.get(supplier).parent;
                         if receiver.is_some()
@@ -1856,11 +2008,8 @@ impl Program<'_> {
                     // implementation supplies it. Each satisfier's
                     // `equals` is read against these same clauses with its
                     // own envelope, so the abstract row needs none here.
-                    let evidence_law = parameter.is_none()
-                        && bodyless.is_none()
-                        && realization.is_none()
-                        && supplier.is_none()
-                        && {
+                    let evidence_law =
+                        parameter.is_none() && bodyless.is_none() && realization.is_none() && {
                             use language_core::sealed_intrinsics::SealedIntrinsic::{
                                 EqualityEvidence, EqualityProtocol,
                             };
@@ -1868,8 +2017,22 @@ impl Program<'_> {
                             let declaring = typed
                                 .closed_requirement_application(owner)
                                 .map_or(owner, |row| row.template);
-                            symbols.sealed_intrinsic(symbols.get(declaring).parent)
-                                == Some(EqualityEvidence)
+                            let owns_law = supplier.is_none()
+                                && symbols.sealed_intrinsic(symbols.get(declaring).parent)
+                                    == Some(EqualityEvidence);
+                            let bound_supplies_law = evidence.is_some()
+                                && supplier
+                                    .and_then(|binder| {
+                                        typed.machine_by_symbol(symbols.get(binder).parent)
+                                    })
+                                    .is_some_and(|machine| {
+                                        machine.conformance_bounds.iter().any(|bound| {
+                                            Some(bound.binder) == supplier
+                                                && symbols.sealed_intrinsic(bound.trait_symbol)
+                                                    == Some(EqualityEvidence)
+                                        })
+                                    });
+                            (owns_law || bound_supplies_law)
                                 && symbols.sealed_intrinsic(symbols.get(member).parent)
                                     == Some(EqualityProtocol)
                         };
@@ -2387,8 +2550,14 @@ impl Program<'_> {
             return Err(unavailable("clause application lost its selected call"));
         };
         let unfolded = self.unfold(id, scope, call)?;
-        let (term, used) =
-            self.within_unfolding(id, unfolded.machine, unfolded.bound.len(), |program| {
+        let (term, used) = self.within_unfolding(
+            id,
+            super::clause_calls::Unfolding::new(
+                unfolded.machine,
+                unfolded.bound.len(),
+                unfolded.qualifications,
+            ),
+            |program| {
                 let callee = ClauseScope {
                     slots: &unfolded.callee_slots,
                     values: &[],
@@ -2440,7 +2609,8 @@ impl Program<'_> {
                         Ok(ClauseTerm::Scalar(value, ValueType::plain(unfolded.result)))
                     }
                 }
-            })?;
+            },
+        )?;
         // A scalar term still contains each used argument. Reading a
         // predicate may discard a branch, so all its arguments must form.
         self.retain_call_arguments(
@@ -2651,7 +2821,7 @@ impl Program<'_> {
     }
 
     /// `X == true`, `X == false`, `X != true` or `X != false` (either side)
-    /// where `X` calls a row of a closed named implementation: the
+    /// where `X` calls a checked predicate or a closed implementation: the
     /// proposition that `X`'s result is that Boolean. Stage 03 expands
     /// `a != b` over data with a user comparison to `equals(@a, @b) ==
     /// false`, and an applied comparison over records has no scalar term to
@@ -2688,7 +2858,20 @@ impl Program<'_> {
             .map(|name| name.symbol)
             .filter(|&receiver| typed.conformance_by_symbol(receiver).is_some());
         if !call.receiver.is_valid() || implementation.is_none() {
-            return Ok(None);
+            let Ok(literal) = other else {
+                return Ok(None);
+            };
+            // Keep the predicate over the helper's typed operands when the
+            // caller compares its result with a Boolean literal.
+            let predicate = self.clause(id, scope, applied)?;
+            return Ok(Some(if literal == (comparison == BinaryOperator::Equal) {
+                predicate
+            } else {
+                Proposition::Implication {
+                    premise: Box::new(predicate),
+                    conclusion: Box::new(Proposition::Falsehood),
+                }
+            }));
         }
         let ClauseTerm::Proposition(Proposition::DeclarationIdentity(mut identity)) =
             self.clause_term(id, scope, applied, ClauseUse::Proposition)?

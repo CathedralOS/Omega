@@ -85,18 +85,17 @@ fn modular_binary(
     source: ExpressionHandle,
     operator: BinaryOperator,
 ) -> ExpressionHandle {
-    let left = cast(trees, destination, ArithmeticDomain::Wrapping);
-    let right = cast(trees, source, ArithmeticDomain::Wrapping);
-    let result = trees
+    let left = cast(trees, destination, ArithmeticDomain::Exact);
+    let right = cast(trees, source, ArithmeticDomain::Exact);
+    trees
         .expressions
         .insert(ExpressionNode::Binary(TableBinaryExpression {
-            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            policy: ArithmeticDomain::Wrapping,
             negation: false,
             left,
             operator,
             right,
-        }));
-    cast(trees, result, ArithmeticDomain::Exact)
+        }))
 }
 
 pub(crate) fn zero_flag(trees: &mut SyntaxTrees, destination: ExpressionHandle) -> StatementHandle {
@@ -121,7 +120,6 @@ pub(crate) fn zero_flag(trees: &mut SyntaxTrees, destination: ExpressionHandle) 
 pub(crate) fn bind(
     trees: &mut SyntaxTrees,
     scope: usize,
-    machine_body: bool,
 ) -> (
     [ExpressionHandle; ASM_SCRATCH_SLOT_COUNT],
     Vec<StatementHandle>,
@@ -162,27 +160,14 @@ pub(crate) fn bind(
             } else {
                 unsigned_type(trees)
             };
-            let initial_value = if machine_body {
-                ExpressionHandle::invalid()
-            } else {
-                trees.expressions.insert(if index == ASM_ZERO_FLAG_SLOT {
-                    ExpressionNode::Boolean(false)
-                } else {
-                    ExpressionNode::Integer(IntegerLiteral::zero())
-                })
-            };
             bindings.push(
                 trees
                     .statements
                     .insert(StatementNode::LocalData(TableLocalData {
-                        role: if machine_body {
-                            language_core::LocalBindingRole::AssemblyRegister
-                        } else {
-                            Default::default()
-                        },
+                        role: language_core::LocalBindingRole::AssemblyRegister,
                         name: Identifier::generated(&hidden),
                         type_reference,
-                        initial_value,
+                        initial_value: ExpressionHandle::invalid(),
                         is_mutable: true,
                         relevance: Default::default(),
                         pattern_fields: Default::default(),

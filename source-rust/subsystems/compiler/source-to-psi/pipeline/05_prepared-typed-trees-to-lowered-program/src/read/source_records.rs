@@ -71,15 +71,31 @@ fn selected_sampler(
     bindings: &[(SymbolHandle, TypeReferenceHandle)],
 ) -> Result<SymbolHandle, SelectedMachine> {
     use SelectedMachine::{Rejected, Unserved};
-    let TypeReferenceNode::Named { symbol, .. } =
-        typed.type_reference_table.type_reference(argument)
-    else {
-        return Err(Unserved("record machine argument that names no machine"));
+    let selected = typed
+        .static_operand_from_type_reference(argument)
+        .map_err(|_| Unserved("record machine argument that names no machine"))?;
+    let symbol = selected.symbol;
+    if !typed.symbols.symbols().nodes().is_valid(symbol)
+        || selected.application.is_some()
+        || selected.evidence_projection.is_some()
+        || selected.const_literal.is_some()
+    {
+        return Err(Unserved(
+            "record machine argument that names no closed machine",
+        ));
+    }
+    let owner = match typed.symbols.get(symbol).kind {
+        symbols::SymbolKind::Machine => symbol,
+        symbols::SymbolKind::State => typed.symbols.get(symbol).parent,
+        symbols::SymbolKind::MachineParameter | symbols::SymbolKind::TypeParameter => {
+            return Err(Unserved(
+                "record machine argument still names an unbound parameter",
+            ));
+        }
+        _ => return Err(Unserved("record machine argument that names no machine")),
     };
-    let machine = (symbol.is_valid()
-        && typed.symbols.get(*symbol).kind == symbols::SymbolKind::Machine)
-        .then(|| typed.machine_by_symbol(*symbol))
-        .flatten()
+    let machine = typed
+        .machine_by_symbol(owner)
         .ok_or(Unserved("record machine argument that names no machine"))?;
     if !typed.machine_type_parameters(machine).is_empty() {
         return Err(Unserved("record machine argument that is generic"));
@@ -88,6 +104,11 @@ fn selected_sampler(
         .machine_states(machine)
         .first()
         .ok_or(Unserved("record machine argument without its entry"))?;
+    if symbol != owner && symbol != entry.symbol {
+        return Err(Unserved(
+            "record machine argument selects a state other than the machine entry",
+        ));
+    }
     let same = |selected: TypeReferenceHandle, declared: TypeReferenceHandle| {
         let expected = typed.type_identity_with_simultaneous_substitutions(
             crate::source_state::type_identity::TypeIdentityRequest {
@@ -157,7 +178,7 @@ pub(super) fn source_application_in_scope(
     checked_source_application(typed, data, reference, machine, scope, false)
 }
 
-/// The storage reader retains the region of a directly substituted borrow.
+/// The storage reader retains the region of a directly substituted type argument.
 /// Other callers use the region-free entrance above for nominal equations.
 fn checked_source_application(
     typed: &crate::source_state::TypedTrees,
@@ -229,9 +250,16 @@ fn checked_source_application(
         let template = typed
             .unique_data_definition_by_symbol(*base_symbol)
             .ok_or_else(|| malformed(machine, "record application has no unique template"))?;
-        if !lifetime_arguments.is_empty() || !template.lifetime_parameters.is_empty() {
-            return Err(unavailable(
-                "record application with type and lifetime arguments",
+        // Specializing the value/type arguments must not change the set of
+        // lifetime binders. The use of this record carries their actual
+        // regions, not the shared storage description.
+        if template.lifetime_parameters != data.lifetime_parameters
+            || (!lifetime_arguments.is_empty()
+                && lifetime_arguments.len() != template.lifetime_parameters.len())
+        {
+            return Err(malformed(
+                machine,
+                "record application changed its lifetime binders",
             ));
         }
         if !template.conformance_bounds.is_empty() || !data.conformance_bounds.is_empty() {
@@ -380,11 +408,16 @@ fn checked_source_application(
                                 "record const argument with an unsupported canonical carrier",
                             ));
                         }
-                        let value =
-                            crate::source_state::canonical_const_argument_value(typed, *argument)
-                                .ok_or_else(|| {
-                                unavailable("record const argument has no canonical value")
-                            })?;
+                        let supplied = scope
+                            .supplied_type_reference(typed, *argument)
+                            .map_err(|reason| malformed(machine, reason))?;
+                        let value = crate::source_state::canonical_const_argument_value(
+                            typed,
+                            supplied.reference,
+                        )
+                        .ok_or_else(|| {
+                            unavailable("record const argument has no canonical value")
+                        })?;
                         let bindings = parameters
                             .iter()
                             .zip(arguments)
@@ -432,7 +465,8 @@ fn checked_source_application(
                 return Err(refusal);
             }
             if scope.region_free_type_identity(typed, *argument).is_none()
-                && !(borrowed_storage && retained_borrow(typed, &scope, *argument).is_some())
+                && !(borrowed_storage
+                    && retained_argument_region(typed, &scope, *argument).is_some())
             {
                 return Err(unavailable(
                     "record application whose reference regions are not retained",
@@ -484,9 +518,10 @@ fn checked_source_application(
     })
 }
 
-/// The outer region must belong to this written operand. A retained
-/// binder cannot be inferred from the spelling of the result's field.
-pub(super) fn retained_borrow(
+/// A type argument can supply one region directly, through a reference or a
+/// named data type. Its other components must be region-free so this slot
+/// accounts for every lifetime that field substitution must preserve.
+pub(super) fn retained_argument_region(
     typed: &crate::source_state::TypedTrees,
     scope: &std::sync::Arc<crate::source_state::SourceTypeScope>,
     reference: TypeReferenceHandle,
@@ -495,21 +530,40 @@ pub(super) fn retained_borrow(
         lifetime_parameter_identity, lifetime_parameter_name,
     };
     let table = &typed.type_reference_table;
-    let TypeReferenceNode::Reference {
-        referee,
-        lifetime: Some(tag),
-        ..
-    } = table.type_reference(reference)
-    else {
-        return None;
+    let (tag, children) = match table.type_reference(reference) {
+        TypeReferenceNode::Reference {
+            referee,
+            lifetime: Some(tag),
+            ..
+        } => (tag, std::slice::from_ref(referee)),
+        TypeReferenceNode::Generic {
+            base_symbol,
+            lifetime_arguments,
+            arguments,
+            ..
+        } => {
+            let [tag] = lifetime_arguments.as_slice() else {
+                return None;
+            };
+            let declaration = typed.unique_data_definition_by_symbol(*base_symbol)?;
+            if declaration.lifetime_parameters.len() != 1
+                || typed.data_type_parameters(declaration).len() != arguments.len()
+            {
+                return None;
+            }
+            (tag, table.type_reference_handles(*arguments))
+        }
+        _ => return None,
     };
-    let supplied = scope.supplied_type_reference(typed, *referee).ok()?;
-    if !crate::source_state::domain::index_argument_is_closed(typed, supplied.reference) {
-        return None;
+    for child in children {
+        let supplied = scope.supplied_type_reference(typed, *child).ok()?;
+        if !crate::source_state::domain::index_argument_is_closed(typed, supplied.reference) {
+            return None;
+        }
+        supplied
+            .scope
+            .region_free_type_identity(typed, supplied.reference)?;
     }
-    supplied
-        .scope
-        .region_free_type_identity(typed, supplied.reference)?;
     let owner = table.operand_lifetime_owner(reference);
     let parameter = match table.operand_lifetimes(reference) {
         [parameter] if parameter.declaration.is_valid() => *parameter,
@@ -555,9 +609,8 @@ fn validate_applied_members(
         {
             return scope.region_free_type_identity(typed, actual).is_some();
         }
-        // A directly substituted borrow must reach the actual field with
-        // the retained region from the template argument. More complex
-        // applications still need correspondence for each nested leaf.
+        // The selected field must carry the same region as the type argument
+        // substituted for this template parameter.
         let TypeReferenceNode::Named { symbol, .. } =
             typed.type_reference_table.type_reference(expected)
         else {
@@ -566,8 +619,8 @@ fn validate_applied_members(
         substitutions
             .iter()
             .find(|(binder, _)| binder == symbol)
-            .and_then(|(_, argument)| retained_borrow(typed, scope, *argument))
-            .is_some_and(|region| retained_borrow(typed, scope, actual) == Some(region))
+            .and_then(|(_, argument)| retained_argument_region(typed, scope, *argument))
+            .is_some_and(|region| retained_argument_region(typed, scope, actual) == Some(region))
     };
     let same_field = |expected: &DataField, actual: &DataField, owner| {
         typed.data_constructor_field(reference, template.symbol, expected.symbol) == Some(actual)
@@ -1132,6 +1185,34 @@ impl Program<'_> {
                 machine,
                 Construct::Machine,
             )?;
+            if self
+                .witness_index(source.declaration)
+                .is_ok_and(|index| self.package_witnesses[index].1 == record)
+            {
+                let reference = source
+                    .application
+                    .as_ref()
+                    .ok_or_else(|| {
+                        malformed(machine, "abstract package referent lost its source type")
+                    })?
+                    .reference;
+                if !matches!(declaration.shape, crate::StorageShape::Opaque)
+                    || self.typed.package_qualified_type_identity_text(reference)
+                        != declaration.identity
+                    || self
+                        .typed
+                        .type_reference_table
+                        .type_reference(reference)
+                        .as_named_symbol()
+                        != Some(source.declaration)
+                {
+                    return Err(malformed(
+                        machine,
+                        "abstract package referent changed its binder",
+                    ));
+                }
+                continue;
+            }
             if let crate::StorageShape::TypeParameter(rigid) = declaration.shape {
                 let retained = self
                     .rigid_storage

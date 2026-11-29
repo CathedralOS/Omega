@@ -1,0 +1,2 @@
+a conditional case pattern leaves values uncovered; add a case fallback or wildcard
+main.omg:3:5

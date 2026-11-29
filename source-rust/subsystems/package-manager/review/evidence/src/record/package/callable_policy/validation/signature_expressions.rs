@@ -22,6 +22,13 @@ pub(in crate::record) fn expression(
         | Expression::ByteSequence(_)
         | Expression::BuiltinTypeMember(_) => {}
         Expression::Integer(value) => text(value)?,
+        Expression::Constant {
+            declared_type,
+            meaning,
+        } => {
+            value_type(declared_type)?;
+            crate::record::public_policy::validation::validate_const_meaning(meaning, nesting + 1)?;
+        }
         Expression::DomainSubject => {
             if !scope.domain_subject {
                 return Err("expression has no domain or data subject binder");

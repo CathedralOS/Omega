@@ -192,6 +192,10 @@ pub(crate) struct ReferenceStorage {
     pub(crate) placed: Option<target_operations::TargetAccessInterpretation>,
 }
 
+#[path = "references/package_fields.rs"]
+mod package_fields;
+pub(crate) use package_fields::OpenedReferenceField;
+
 pub(crate) struct ReferentProjection {
     pub(crate) carrier_type: StructuralTypeId,
     pub(crate) referent: StructuralTypeId,
@@ -304,14 +308,8 @@ pub(crate) fn reference_call_argument(
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let (root_type, source) = if let Some(home) = live.structural_homes.get(&argument.place) {
-        if home.has_claims()
-            || home.multiplicity() == StructuralMultiplicity::Linear
-            || home
-                .operation_result()
-                .is_some_and(|(_, result)| !result.qualification_establishments.is_empty())
-        {
-            return Err(LoweringError::unsupported_control_flow(function.machine));
-        }
+        // The argument borrows the referent. Loading its pointer from this home
+        // does not move the owner or transfer any of its qualifications.
         let source = home.argument_source();
         (home.structural_type(), source)
     } else {
@@ -354,6 +352,7 @@ pub(crate) fn reference_call_argument(
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     Ok(TargetStructuralArgument {
+        opened_referent: None,
         place: argument.place,
         access: argument.access,
         path: argument.path.clone(),
@@ -1019,6 +1018,7 @@ mod copies {
         result: &StructuralOperationResult,
         source: PlaceId,
         path: &abstract_operations::StructuralCopyPath,
+        package: Option<OpenedReferenceField>,
     ) -> Result<BTreeMap<(PlaceId, Vec<StructuralPathSegment>), ReferenceStorage>, LoweringError>
     {
         let mut copied = BTreeMap::new();
@@ -1040,7 +1040,8 @@ mod copies {
                 .ok_or(LoweringError::unsupported_control_flow(function.machine))?,
             ),
         };
-        if leaf_type(types, source_type, &path) != Some(result.structural_type)
+        let storage_type = package.map_or(result.structural_type, |field| field.storage_type);
+        if leaf_type(types, source_type, &path) != Some(storage_type)
             || live
                 .references
                 .keys()
@@ -1048,6 +1049,19 @@ mod copies {
             || live.structural_homes.contains_key(&result.place)
         {
             return Err(LoweringError::unsupported_control_flow(function.machine));
+        }
+        if is_native_window(function, types, live, source, &path) {
+            // The asserted address identifies the outer cell. The stored
+            // reference gets its backing from the checked read at this cut.
+            let invalid = || LoweringError::unsupported_control_flow(function.machine);
+            for relative in leaf_paths(types, result.structural_type, 4096).ok_or_else(invalid)? {
+                let mut selected = path.to_vec();
+                selected.extend_from_slice(&relative);
+                let resident = observations::observe(function, live, types, source, &selected)
+                    .ok_or_else(invalid)?;
+                copied.insert((result.place, relative), resident);
+            }
+            return Ok(copied);
         }
         let cursors = storage_regions(function, types, live, source, &path)?;
         let mut candidates: BTreeMap<Vec<StructuralPathSegment>, Vec<ReferenceStorage>> =
@@ -1061,7 +1075,7 @@ mod copies {
                 &prefix,
             )
             .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-            if leaf_type(types, root, &prefix) != Some(result.structural_type) {
+            if leaf_type(types, root, &prefix) != Some(storage_type) {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
             for ((resident, path), original) in &live.references {
@@ -1074,6 +1088,12 @@ mod copies {
                 if relative.contains(&StructuralPathSegment::Referent) {
                     continue;
                 }
+                let mut original = original.clone();
+                if let Some(package) = package
+                    && (!relative.is_empty() || !package.open(&mut original))
+                {
+                    return Err(LoweringError::unsupported_control_flow(function.machine));
+                }
                 let carrier_type = leaf_type(types, result.structural_type, relative)
                     .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
                 if carrier_type != original.carrier_type
@@ -1085,7 +1105,7 @@ mod copies {
                 candidates
                     .entry(relative.to_vec())
                     .or_default()
-                    .push(original.clone());
+                    .push(original);
             }
         }
         for (relative, alternatives) in candidates {
@@ -1175,8 +1195,7 @@ mod observations {
                 .observations
                 .get(&function.machine)?
                 .get(&live.reference_position)?;
-            let current = sources_at_storage(snapshot, &location);
-            let current = current?;
+            let current = sources_at_storage(snapshot, &location)?;
             for source in current {
                 let origin = if let Some(slot) = source.captured_entry_slot() {
                     let contract = function.structural_parameter(slot.root)?.structural_type;
@@ -1234,6 +1253,56 @@ mod observations {
                                     .path
                                     .iter()
                                     .cloned()
+                                    .map(terminal_psi::ReferenceOriginProjection::Exact)
+                                    .collect(),
+                                extent: semantic_vocabulary::ReferenceOriginExtent::Projected,
+                            }
+                        }
+                        DescriptorSourceOrigin::Backing(DescriptorCallOrigin::NativeAddress {
+                            machine,
+                            operation,
+                            carrier,
+                            projection,
+                            ..
+                        }) => {
+                            let path = projection.captured_address_path().ok()?;
+                            let (StructuralPathSegment::Referent, cell) = path.split_last()? else {
+                                return None;
+                            };
+                            let StructuralTypeShape::Reference {
+                                referent: base,
+                                access,
+                            } = types.get(*carrier)?.shape
+                            else {
+                                return None;
+                            };
+                            if projection.is_native_enclosing_storage()
+                                || !matches!(
+                                    types.get(carrier_type)?.shape,
+                                    StructuralTypeShape::Reference {
+                                        access: StructuralAccess::SharedBorrow,
+                                        ..
+                                    }
+                                )
+                                || leaf_type(types, base, cell) != Some(carrier_type)
+                                || !terminal_semantics::reference_source_projection_accessible(
+                                    types.values().copied(),
+                                    base,
+                                    types.get(base)?.multiplicity,
+                                    access,
+                                    &path,
+                                    StructuralAccess::SharedBorrow,
+                                )
+                            {
+                                return None;
+                            }
+                            target_operations::TargetReferenceOrigin {
+                                base: target_operations::TargetReferenceOriginBase::NativeAddress {
+                                    machine: *machine,
+                                    operation: *operation,
+                                },
+                                path: path
+                                    .into_iter()
                                     .map(terminal_psi::ReferenceOriginProjection::Exact)
                                     .collect(),
                                 extent: semantic_vocabulary::ReferenceOriginExtent::Projected,
@@ -1334,7 +1403,7 @@ mod stored_calls {
 
     type Location = (PlaceId, Vec<StructuralPathSegment>);
     struct Effect {
-        destination: StructuralArgument,
+        destinations: Vec<StructuralArgument>,
         sources: Vec<Source>,
     }
     #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -1762,15 +1831,18 @@ mod stored_calls {
                     }
                     let parameter = function.structural_parameters.get(row.parameter)
                         .ok_or("stored-reference destination parameter is unavailable")?;
-                    let destination = StructuralArgument {
-                        place: parameter.place,
-                        path: descriptor_path(
-                            types.catalog(),
-                            parameter.structural_type,
-                            &row.exact_path().ok_or("stored-reference destination is not an exact path")?,
-                        ).ok_or("stored-reference destination path has no typed storage")?,
-                        access: parameter.access,
-                    };
+                    let destinations = row.writable_paths(
+                        types.catalog(), parameter.place, parameter.structural_type, parameter.access,
+                    ).ok_or("stored-reference destination has no finite set of writable slots")?
+                        .into_iter().map(|path| {
+                            Ok(StructuralArgument {
+                                place: parameter.place,
+                                path: descriptor_path(types.catalog(), parameter.structural_type, &path)
+                                    .ok_or("stored-reference destination path has no typed storage")?,
+                                access: parameter.access,
+                            })
+                        }).collect::<Result<Vec<_>, &'static str>>()?;
+                    let representative = destinations.first().ok_or("stored-reference write has no destination")?;
                     let mut sources = Vec::new();
                     for origin in row.origins {
                         trace_origin(function.machine, &origin);
@@ -1803,7 +1875,7 @@ mod stored_calls {
                                 let source = function.structural_parameters.get(position)
                                     .ok_or("stored-reference backing parameter is unavailable")?;
                                 let carrier =
-                                    leaf_type(types, parameter.structural_type, &destination.path)
+                                    leaf_type(types, parameter.structural_type, &representative.path)
                                         .ok_or("stored-reference destination carrier type is unavailable")?;
                                 let StructuralTypeShape::Reference { access, .. } =
                                     types.get(carrier).ok_or("stored-reference destination carrier declaration is unavailable")?.shape
@@ -1842,7 +1914,7 @@ mod stored_calls {
                     sources.sort();
                     sources.dedup();
                     Ok(Effect {
-                        destination,
+                        destinations,
                         sources,
                     })
                 })
@@ -1908,8 +1980,13 @@ mod stored_calls {
             window_storage(function, types, live, argument.place, &argument.path)
         };
         let mut destinations = BTreeSet::new();
-        for effect in effects {
-            let destination = actual(&effect.destination)?;
+        for (effect, formal) in effects.iter().flat_map(|effect| {
+            effect
+                .destinations
+                .iter()
+                .map(move |formal| (effect, formal))
+        }) {
+            let destination = actual(formal)?;
             if !destinations.insert(destination.clone()) {
                 return Err(invalid(
                     "stored-reference effects overlap at one destination",
@@ -2078,6 +2155,20 @@ mod stored_calls {
                 }
                 leaf.carrier_type = carrier_type;
                 candidates.push(leaf);
+            }
+            if effect.destinations.len() > 1 {
+                if candidates.is_empty() {
+                    return Err(invalid("a selected write has no replacement reference"));
+                }
+                let previous = live.references.get(&destination).ok_or_else(|| {
+                    invalid("a selected write has no previous reference at a possible destination")
+                })?;
+                if previous.carrier_type != carrier_type || previous.referent != referent {
+                    return Err(invalid(
+                        "a selected write changes the destination reference type",
+                    ));
+                }
+                candidates.push(previous.clone());
             }
             let replacement = if candidates.is_empty() {
                 None
@@ -2741,6 +2832,30 @@ pub(crate) fn window_descriptors(
     Ok(descriptors)
 }
 
+/// An asserted native address has no local home to hold its pointee's
+/// descriptor metadata. The checked storage observations describe its contents.
+pub(crate) fn is_native_window(
+    function: &AbstractFunction,
+    types: &StructuralTypeLookup<'_>,
+    live: &LiveDefinitions,
+    place: PlaceId,
+    path: &[StructuralPathSegment],
+) -> bool {
+    path.contains(&StructuralPathSegment::Referent)
+        && window_descriptors(function, types, live, place, path).is_ok_and(|descriptors| {
+            descriptors.iter().all(|leaf| {
+                let origins = leaf.root.origins();
+                !origins.is_empty()
+                    && origins.iter().all(|origin| {
+                        matches!(
+                            origin.base,
+                            target_operations::TargetReferenceOriginBase::NativeAddress { .. }
+                        )
+                    })
+            })
+        })
+}
+
 pub(crate) fn window_storage(
     function: &AbstractFunction,
     types: &StructuralTypeLookup<'_>,
@@ -2798,13 +2913,16 @@ pub(crate) fn subtree_leaves(
 
 pub(crate) fn relocate_leaves(
     live: &mut LiveDefinitions,
-    result_place: PlaceId,
+    result_place: Option<PlaceId>,
     relocations: Vec<(ReferenceStorage, Vec<StructuralPathSegment>)>,
     moved: BTreeSet<(PlaceId, Vec<StructuralPathSegment>)>,
 ) {
     for source in moved {
         live.references.remove(&source);
     }
+    let Some(result_place) = result_place else {
+        return;
+    };
     for (descriptor, destination) in relocations {
         live.references
             .insert((result_place, destination), descriptor);

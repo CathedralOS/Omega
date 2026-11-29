@@ -61,18 +61,19 @@ pub use contracts::{
     PackageReviewConstMeaning, PackageReviewConstShape, PackageReviewContractBinaryOperator,
     PackageReviewContractCallTarget, PackageReviewContractExpression, PackageReviewContractFact,
     PackageReviewContractKind, PackageReviewContractOperatorMeaning,
-    PackageReviewEvidenceInterface, PackageReviewEvidenceRequirement, PackageReviewFloatLiteral,
-    PackageReviewLayoutQueryKind, PackageReviewOperatorCoordinate, PackageReviewReferenceAccess,
-    PackageReviewResultCaseIdentity, PackageReviewSynchronousInvocation,
+    PackageReviewContractUnaryOperator, PackageReviewEvidenceInterface,
+    PackageReviewEvidenceRequirement, PackageReviewFloatLiteral, PackageReviewLayoutQueryKind,
+    PackageReviewOperatorCoordinate, PackageReviewReferenceAccess, PackageReviewResultCaseIdentity,
+    PackageReviewSynchronousInvocation,
 };
 pub(crate) use contracts::{
     PackageReviewAtomicLoadOrdering, PackageReviewContractEvidenceArgument,
-    PackageReviewContractStaticArgument, PackageReviewContractUnaryOperator,
-    PackageReviewOperatorRealization, PackageReviewPropositionApplication,
-    PackageReviewPropositionBinder, PackageReviewPropositionBinderArgumentKind,
-    PackageReviewPropositionBinderKind, PackageReviewPropositionBinderValue,
-    PackageReviewPropositionEvidence, PackageReviewPropositionParameterApplication,
-    PackageReviewPropositionShape, PackageReviewPublicPropositionBody,
+    PackageReviewContractStaticArgument, PackageReviewOperatorRealization,
+    PackageReviewPropositionApplication, PackageReviewPropositionBinder,
+    PackageReviewPropositionBinderArgumentKind, PackageReviewPropositionBinderKind,
+    PackageReviewPropositionBinderValue, PackageReviewPropositionEvidence,
+    PackageReviewPropositionParameterApplication, PackageReviewPropositionShape,
+    PackageReviewPublicPropositionBody,
 };
 #[cfg(any(test, feature = "full-policy-recovery"))]
 pub(crate) use contracts::{

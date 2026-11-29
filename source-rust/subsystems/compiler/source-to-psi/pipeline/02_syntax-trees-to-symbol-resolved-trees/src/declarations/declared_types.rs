@@ -238,6 +238,22 @@ mod static_operands {
             let mut expressions = HashSet::new();
             collect_statement_expression_handles(syntax, statement, &mut expressions);
             if let StatementNode::Transition(transition) = syntax.statements.statement(statement) {
+                let transition = *transition;
+                let patterns = syntax
+                    .statements
+                    .transition_patterns(transition.patterns)
+                    .iter()
+                    .map(|row| row.pattern)
+                    .filter(|pattern| pattern.application_type.is_valid())
+                    .collect::<Vec<_>>();
+                for pattern in patterns {
+                    self.reference(syntax, pattern.application_type, bound)?;
+                    super::super::constructor_aliases::expand_pattern_head(
+                        syntax,
+                        self.selection,
+                        &pattern,
+                    );
+                }
                 let selectors = syntax
                     .statements
                     .outcome_proof_selectors(transition.proof_selectors);
@@ -292,6 +308,7 @@ mod static_operands {
                     scoped
                 });
                 let bound = scoped_bound.as_deref().unwrap_or(bound);
+                self.applied_case_value(syntax, expression, bound)?;
                 if let ExpressionNode::Binary(binary) =
                     syntax.expressions.expression(expression).clone()
                     && matches!(
@@ -317,6 +334,124 @@ mod static_operands {
                 for reference in references {
                     self.reference(syntax, reference, bound)?;
                 }
+                if let ExpressionNode::Match(dispatch) = syntax.expressions.expression(expression) {
+                    let patterns = syntax
+                        .expressions
+                        .match_arms(dispatch.arms)
+                        .iter()
+                        .filter_map(|arm| match arm.pattern {
+                            syntax_trees::expression::MatchPattern::Destructure(pattern)
+                                if pattern.application_type.is_valid() =>
+                            {
+                                Some(pattern)
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    for pattern in patterns {
+                        super::super::constructor_aliases::expand_pattern_head(
+                            syntax,
+                            self.selection,
+                            &pattern,
+                        );
+                    }
+                }
+                if let ExpressionNode::StructLiteral(literal) =
+                    syntax.expressions.expression(expression)
+                    && let Some(name) = super::super::constructor_aliases::expanded_literal_name(
+                        syntax,
+                        self.selection,
+                        literal,
+                    )
+                {
+                    let mut literal = literal.clone();
+                    literal.constructor_name = name;
+                    syntax
+                        .expressions
+                        .replace_expression(expression, ExpressionNode::StructLiteral(literal));
+                }
+            }
+            Ok(())
+        }
+
+        /// A fully selected payload-free variant denotes a value even without braces.
+        /// Keep the same carrier and declaration selection as an empty literal.
+        fn applied_case_value(
+            &mut self,
+            syntax: &mut SyntaxTrees,
+            expression: ExpressionHandle,
+            bound: &[String],
+        ) -> Result<(), Diagnostic> {
+            let Some(path) = syntax.expressions.applied_name(expression) else {
+                return Ok(());
+            };
+            if !path
+                .application
+                .as_ref()
+                .is_some_and(|app| app.member.is_valid())
+                || path
+                    .path
+                    .first()
+                    .is_none_or(|root| bound.iter().any(|name| name == root.as_str(syntax)))
+            {
+                return Ok(());
+            }
+            let Some(name) = path.selected_name(syntax) else {
+                return Ok(());
+            };
+            let selection = self.selection;
+            let payload_free = |syntax: &SyntaxTrees, name: &Identifier| {
+                selection
+                    .qualified_payload_free_case(syntax, name)
+                    .ok()
+                    .flatten()
+                    .is_some()
+            };
+            let direct = payload_free(syntax, &name);
+            if !direct {
+                let Some((prefix, _)) = name.as_str(syntax).rsplit_once("::") else {
+                    return Ok(());
+                };
+                let prefix = Identifier::new(prefix, name.source_span());
+                if self.selection.type_alias_source(syntax, &prefix).is_none() {
+                    return Ok(());
+                }
+            }
+            // Alias expansion can rewrite existing argument nodes. Commit those
+            // changes only when the selected member actually denotes a case value.
+            let mut through_alias = if direct {
+                None
+            } else {
+                syntax.share_pages();
+                Some(syntax.clone())
+            };
+            let formed = through_alias.as_mut().unwrap_or(syntax);
+            let reference = formed
+                .type_references
+                .insert(TypeReferenceNode::ConstructorCarrier(path));
+            let mut literal = syntax_trees::expression::TableStructLiteral {
+                constructor_name: name,
+                fields: Default::default(),
+                application_type: reference,
+                zero_omitted_fields: false,
+            };
+            if !direct {
+                self.reference(formed, reference, bound)?;
+                let expanded = super::super::constructor_aliases::expanded_literal_name(
+                    formed,
+                    self.selection,
+                    &literal,
+                );
+                let Some(case) = expanded.filter(|case| payload_free(formed, case)) else {
+                    return Ok(());
+                };
+                literal.constructor_name = case;
+            }
+            formed
+                .expressions
+                .replace_expression(expression, ExpressionNode::StructLiteral(literal));
+            if let Some(formed) = through_alias {
+                *syntax = formed;
             }
             Ok(())
         }
@@ -688,6 +823,7 @@ struct Expansion<'a, 'base> {
     selection: &'a ConstantSelection<'base>,
     /* The forest's root headers, indexed once for every name this pass reads. */
     headers: RootHeaders,
+    nested_data: bool,
     active: Vec<SourceSpan>,
     supplied: Vec<TypeReferenceHandle>,
 }
@@ -703,6 +839,36 @@ impl Expansion<'_, '_> {
             return Ok(());
         }
         let node = syntax.type_references.type_reference(reference).clone();
+        if let TypeReferenceNode::ConstructorCarrier(path) = node {
+            let carrier = super::static_type_arguments::constructor_carrier(
+                syntax,
+                self.selection,
+                &self.headers,
+                path,
+            )?;
+            let node = syntax.type_references.type_reference(carrier).clone();
+            syntax
+                .type_references
+                .replace_type_reference(reference, node);
+            return self.reference(syntax, reference, bound);
+        }
+        if self.nested_data
+            && !syntax
+                .type_references
+                .nested_data_application_origin(reference)
+                .is_valid()
+            && let Some(formed) =
+                super::nested_data_types::form(syntax, self.selection, &self.headers, &node)?
+        {
+            let authored = syntax.type_references.insert(node);
+            syntax
+                .type_references
+                .replace_type_reference(reference, formed);
+            syntax
+                .type_references
+                .retain_nested_data_application_origin(reference, authored);
+            return self.reference(syntax, reference, bound);
+        }
         let (head, lifetimes, mut arguments) = match &node {
             TypeReferenceNode::Named(name) => (Some(name.clone()), Vec::new(), Vec::new()),
             TypeReferenceNode::Generic {
@@ -881,7 +1047,7 @@ impl Expansion<'_, '_> {
         let mut types = Vec::new();
         let mut lifetime_uses = Vec::new();
         let mut undeclared_lifetimes = Vec::new();
-        let mut array_length_uses = Vec::new();
+        let mut static_name_uses = Vec::new();
         let mut expressions = expression_bindings::ExpressionBindings::default();
         bind_type_occurrences(
             forest,
@@ -893,7 +1059,7 @@ impl Expansion<'_, '_> {
             &mut types,
             &mut lifetime_uses,
             &mut undeclared_lifetimes,
-            &mut array_length_uses,
+            &mut static_name_uses,
             &mut expressions,
             None,
         );
@@ -920,6 +1086,14 @@ impl Expansion<'_, '_> {
                 .map_err(|diagnostic| diagnostic.with_source_span(name.source_span()))?;
         let authored = syntax.type_references.type_reference(reference).clone();
         let raw = syntax.type_references.insert(authored);
+        let scoped = syntax
+            .type_references
+            .nested_data_application_origin(reference);
+        if scoped.is_valid() {
+            syntax
+                .type_references
+                .retain_nested_data_application_origin(raw, scoped);
+        }
         syntax
             .type_references
             .retain_copied_operand_owner(reference, raw);
@@ -929,7 +1103,7 @@ impl Expansion<'_, '_> {
             &types,
             &supplied_expressions,
             &lifetime_uses,
-            &array_length_uses,
+            &static_name_uses,
         );
         self.active.push(declaration);
         let prior_supplied = self.supplied.len();
@@ -1011,7 +1185,7 @@ fn bind_type_occurrences(
     types: &mut Vec<(TypeReferenceHandle, TypeReferenceHandle)>,
     lifetime_uses: &mut Vec<(SourceSpan, String, Identifier)>,
     undeclared_lifetimes: &mut Vec<Identifier>,
-    array_length_uses: &mut Vec<(SourceSpan, String, TypeReferenceHandle)>,
+    static_name_uses: &mut Vec<(SourceSpan, String, TypeReferenceHandle)>,
     expressions: &mut expression_bindings::ExpressionBindings,
     callable_scope: Option<(&SignatureInputs, usize)>,
 ) {
@@ -1026,7 +1200,7 @@ fn bind_type_occurrences(
             types,
             lifetime_uses,
             undeclared_lifetimes,
-            array_length_uses,
+            static_name_uses,
             expressions,
             callable_scope,
         );
@@ -1090,6 +1264,50 @@ fn bind_type_occurrences(
                 .type_reference_handles(*arguments)
                 .to_vec()
         }
+        TypeReferenceNode::StaticSelection(path) => {
+            let mut children = Vec::new();
+            let mut pending = vec![(path, false)];
+            while let Some((part, operand)) = pending.pop() {
+                if part.type_reference.is_valid() {
+                    children.push(part.type_reference);
+                } else if operand
+                    && part.application.is_none()
+                    && part.evidence_projection.is_none()
+                    && let [name] = part.path.as_ref()
+                    && !callable_scope.is_some_and(|(inputs, scope)| {
+                        inputs.hides_type(scope, name.as_str(templates))
+                    })
+                    && let Some(position) = templates
+                        .items
+                        .type_parameters(alias.type_parameters)
+                        .iter()
+                        .position(|parameter| {
+                            parameter.name.as_str(templates) == name.as_str(templates)
+                        })
+                {
+                    static_name_uses.push((
+                        name.source_span(),
+                        name.as_str(templates).to_owned(),
+                        arguments[position],
+                    ));
+                }
+                if let Some(application) = &part.application {
+                    for region in &application.lifetime_arguments {
+                        lifetime(region);
+                    }
+                    pending.extend(
+                        application
+                            .arguments
+                            .iter()
+                            .map(|argument| (argument, true)),
+                    );
+                    if let Some(member) = templates.expressions.static_member(application.member) {
+                        pending.push((member, false));
+                    }
+                }
+            }
+            children
+        }
         TypeReferenceNode::ConstExpression(expression) => {
             expression_bindings::bind_const_expression(
                 templates,
@@ -1137,7 +1355,7 @@ fn bind_type_occurrences(
                             parameter.name.as_str(templates) == name.as_str(templates)
                         })
                     {
-                        array_length_uses.push((
+                        static_name_uses.push((
                             name.source_span(),
                             name.as_str(templates).to_owned(),
                             arguments[position],
@@ -1183,7 +1401,7 @@ fn bind_type_occurrences(
                     types,
                     lifetime_uses,
                     undeclared_lifetimes,
-                    array_length_uses,
+                    static_name_uses,
                     expressions,
                     Some((&inputs, scope)),
                 );
@@ -1204,7 +1422,7 @@ fn bind_type_occurrences(
             types,
             lifetime_uses,
             undeclared_lifetimes,
-            array_length_uses,
+            static_name_uses,
             expressions,
             callable_scope,
         );
@@ -1222,13 +1440,15 @@ pub(super) fn normalize(
     selection: &ConstantSelection<'_>,
 ) -> Result<(), Vec<Diagnostic>> {
     super::type_equations::normalize_applied_operands(syntax).map_err(|error| vec![error])?;
-    if !needs_normalization(syntax, selection) {
+    let nested_data = super::nested_data_types::has_candidates(syntax, selection);
+    if !nested_data && !needs_normalization(syntax, selection) {
         return Ok(());
     }
     let templates = syntax.clone();
     let mut expansion = Expansion {
         selection,
         headers: RootHeaders::of(syntax),
+        nested_data,
         active: Vec::new(),
         supplied: Vec::new(),
     };
@@ -1263,6 +1483,12 @@ pub(super) fn normalize(
 
 fn needs_normalization(syntax: &SyntaxTrees, selection: &ConstantSelection<'_>) -> bool {
     selection.has_aliases()
+        || syntax
+            .type_references
+            .iter_type_references()
+            .any(|(_, node)| matches!(node, TypeReferenceNode::ConstructorCarrier(_)))
+        || syntax.expressions.iter_expressions().any(|(_, node)| matches!(node,
+            syntax_trees::expression::ExpressionNode::Name { application: Some(application), .. } if application.member.is_valid()))
         || syntax.items.type_parameter_entries().any(|parameter| {
             if matches!(parameter.kind, TypeParameterKind::SomeType) {
                 return true;

@@ -433,10 +433,24 @@ impl<'a> SliceRowsById<'a> {
     }
 }
 
+/// Known scalar arguments belong only to this invocation. Nested calls share
+/// the same work allowance so a chain of helpers making two calls each
+/// cannot expand exponentially. Exhausting it retains all possible lenders.
+struct CallInputs<'a> {
+    machine: MachineId,
+    values: Vec<(
+        semantic_vocabulary::ValueId,
+        semantic_vocabulary::ScalarTerm,
+    )>,
+    remaining: &'a std::sync::atomic::AtomicUsize,
+}
+
 pub(crate) struct Replay<'a> {
     pub(crate) types: &'a [StructuralTypeDeclaration],
     pub(crate) type_index: ReplayTypeIndex<'a>,
     pub(crate) slot_kind: DescriptorSlotKind,
+    /// Exact Boolean inputs for a call whose possible returned loans depend on them.
+    call_inputs: Option<CallInputs<'a>>,
     pub(crate) machines: crate::module_analyses::DescriptorRowView<'a>,
     /// Present when `machines` is a caller's slice.
     slice_rows: Option<SliceRowsById<'a>>,
@@ -570,6 +584,7 @@ impl<'a> Replay<'a> {
             types,
             type_index,
             slot_kind,
+            call_inputs: None,
             slice_rows: machines.as_slice().map(SliceRowsById::new),
             machines,
             summaries: BTreeMap::new(),
@@ -1077,14 +1092,16 @@ impl<'a> Replay<'a> {
                     DescriptorDefinition::Parameter {
                         access: StructuralAccess::Owned,
                         ..
+                    }
+                    | DescriptorDefinition::Arrival {
+                        access: StructuralAccess::Owned,
                     } if self
                         .inline_steps(machine, &DescriptorContentsQuery::from_location(location))
                         .is_some_and(|steps| steps.into_iter().all(|inline| inline)) =>
                     {
-                        // By-value arguments have private working storage.
-                        // Keep its writes in the local flow, but publish
-                        // only effects that can reach the caller's storage.
-                        // A reference or view crossing is not inline.
+                        // A value passed by ownership to a machine or a block
+                        // has private inline storage. Its reference and view
+                        // fields can still name storage outside the machine.
                         continue;
                     }
                     DescriptorDefinition::Parameter { .. } => {}
@@ -1251,6 +1268,13 @@ impl<'a> Replay<'a> {
         location: &DescriptorLocation,
         resolution: Option<StorageResolution>,
     ) -> Result<DescriptorLocation, &'static str> {
+        // Loan packets have the address of their generic carrier. Resolve
+        // the real storage and verify its binder before naming the packet.
+        if location.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
+            return self
+                .canonical_contents_packet(machine, state, location)
+                .ok_or(INEXACT_REFERENCE_BACKING);
+        }
         match resolution.ok_or(INEXACT_REFERENCE_BACKING)? {
             StorageResolution::Unique(location)
             | StorageResolution::CapturedEntry { location, .. }
@@ -1787,7 +1811,26 @@ impl<'a> Replay<'a> {
                     root: current.root,
                     path: current.path[..position].to_vec(),
                 };
-                let Some(Some(origins)) = state.slots.get(&prefix) else {
+                // A descriptor inside an incoming referent lives in the caller's
+                // storage. Its current contents account for writes since entry.
+                let incoming_contents;
+                let origins = match state.slots.get(&prefix) {
+                    Some(slot) => slot.as_ref(),
+                    None if captured_entry.is_some()
+                        && self.slot_kind.tracks_references()
+                        && prefix.path.contains(&DescriptorPathSegment::Referent) =>
+                    {
+                        incoming_contents = self.read_contents_with_depth(
+                            machine,
+                            state,
+                            &DescriptorContentsQuery::from_location(&prefix),
+                            depth,
+                        );
+                        incoming_contents.as_ref()
+                    }
+                    None => None,
+                };
+                let Some(origins) = origins else {
                     unavailable
                         .get_or_insert("reference descriptor has no current origin account");
                     continue;
@@ -2063,6 +2106,12 @@ impl<'a> Replay<'a> {
                 let Some((target, entry)) = targets.pop() else {
                     return Some(StorageResolution::Alternatives(Vec::new()));
                 };
+                // Following a captured entry pointer can confirm this exact
+                // crossing while leaving the storage coordinate unchanged.
+                if target == current && entry.is_some() {
+                    captured_entry = entry;
+                    continue;
+                }
                 next = Some(target);
                 if let Some(entry) = entry {
                     captured_entry = Some(entry);
@@ -2285,14 +2334,13 @@ impl<'a> Replay<'a> {
     ) -> Value {
         let _read = depth.enter()?;
         if location.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
-            let ty = self.unknown_contents_type(machine, location)?;
-            if !matches!(
-                self.type_index.find(ty)?.shape,
-                StructuralTypeShape::TypeParameter
-            ) {
-                return None;
-            }
-            return state.slots.get(location)?.clone();
+            self.unknown_contents_type(machine, location)?;
+            let value = state.slots.get(location)?.clone();
+            return if include_selected {
+                state.selected_inline_contents(location, value)
+            } else {
+                value
+            };
         }
         if location.path.is_empty()
             && matches!(machine.place_definition(location.root)?, DescriptorDefinition::Arrival { access } if *access != StructuralAccess::Owned)
@@ -3098,6 +3146,7 @@ impl<'a> Replay<'a> {
         let summary = self
             .invocation_summary(call, depth + 1)
             .ok_or("the callee's borrowed-storage summary is unavailable")?;
+        let summary = self.result_for_arguments(machine.id, call, summary, depth + 1);
         after.contents_invalidated |= summary.invalidates_contents;
         if summary.invalidates_contents {
             after.cases = Arc::default();
@@ -3237,14 +3286,21 @@ impl<'a> Replay<'a> {
                 } = target
                 {
                     if destinations.iter().any(
-                        |(previous, definite): &(DescriptorLocation, bool)| {
-                            (strong || *definite)
+                        |(previous, definite, parameter): &(DescriptorLocation, bool, usize)| {
+                            // One formal can hold an unconditional value and a
+                            // later selected replacement. Replay joins both
+                            // possible origins at their common storage slot.
+                            let selected_alternative = strong != *definite
+                                && *parameter == effect.parameter
+                                && *previous == location;
+                            !selected_alternative
+                                && (strong || *definite)
                                 && (location.contains(previous) || previous.contains(&location))
                         },
                     ) {
                         return Err("two call writes overlap in the caller");
                     }
-                    destinations.push((location, strong));
+                    destinations.push((location, strong, effect.parameter));
                 }
             }
             let mut origins = BTreeSet::new();
@@ -3804,6 +3860,23 @@ impl<'a> Replay<'a> {
                     Some(position),
                     "descriptor case selection cannot be reconstructed",
                 );
+                if self
+                    .call_inputs
+                    .as_ref()
+                    .is_some_and(|inputs| inputs.machine == machine.id)
+                    && let Some(Some(semantic_vocabulary::Proposition::Equal(left, right))) =
+                        machine
+                            .payload_edge_predicates
+                            .get(&position)
+                            .and_then(|edges| edges.get(ordinal))
+                    && let (Some(left), Some(right)) = (
+                        self.call_boolean(machine.id, left),
+                        self.call_boolean(machine.id, right),
+                    )
+                    && left != right
+                {
+                    continue;
+                }
                 let mut selected = after.clone();
                 if let Some((predicate, truth)) = machine
                     .case_successors
@@ -3930,6 +4003,132 @@ impl<'a> Replay<'a> {
             DescriptorInvocationTarget::Provider { .. } => None,
         }
     }
+    fn call_boolean(
+        &self,
+        machine: MachineId,
+        term: &semantic_vocabulary::ScalarTerm,
+    ) -> Option<bool> {
+        if term.scalar_type() != semantic_vocabulary::ScalarType::Boolean {
+            return None;
+        }
+        let Some(inputs) = &self.call_inputs else {
+            return term.boolean_value();
+        };
+        if inputs.machine != machine {
+            return term.boolean_value();
+        }
+        crate::substitution::substitute_scalar_term_values_with(term, &|formal| {
+            inputs
+                .values
+                .binary_search_by_key(&formal, |entry| entry.0)
+                .ok()
+                .map(|i| &inputs.values[i].1)
+        })
+        .boolean_value()
+    }
+
+    /// The ordinary result records every possible returned loan. If the
+    /// caller fixes a Boolean that selects between them, replay the callee
+    /// with that input and retain the resulting origin set for this call.
+    /// Its general summary remains available to callers with unknown inputs.
+    pub(super) fn result_for_arguments(
+        &self,
+        caller: MachineId,
+        call: &DescriptorInvocation,
+        general: Arc<Summary>,
+        depth: usize,
+    ) -> Arc<Summary> {
+        let DescriptorInvocationTarget::Machine(callee) = call.target else {
+            return general;
+        };
+        if call.scalar_arguments.is_empty()
+            || !general
+                .result
+                .slots()
+                .is_some_and(|slots| slots.iter().any(|slot| slot.origins.len() > 1))
+        {
+            return general;
+        }
+        let inputs: Vec<_> = call
+            .scalar_arguments
+            .iter()
+            .filter_map(|(formal, actual)| {
+                Some((
+                    *formal,
+                    semantic_vocabulary::ScalarTerm::Boolean(self.call_boolean(caller, actual)?),
+                ))
+            })
+            .collect();
+        if inputs.is_empty() {
+            return general;
+        }
+        let Some(body) = self.machine(callee) else {
+            return general;
+        };
+        if body
+            .flow
+            .values()
+            .any(|step| step.successors.iter().any(|edge| edge.target == body.entry))
+        {
+            return general;
+        }
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let allowance = AtomicUsize::new(STATE_REPLAY_DEPTH_BOUND);
+        let remaining = self
+            .call_inputs
+            .as_ref()
+            .map_or(&allowance, |inputs| inputs.remaining);
+        if remaining
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                count.checked_sub(1)
+            })
+            .is_err()
+        {
+            return general;
+        }
+        let mut specialized =
+            Replay::with_type_index(self.types, &self.type_index, self.machines, self.slot_kind);
+        specialized.call_inputs = Some(CallInputs {
+            machine: callee,
+            values: inputs,
+            remaining,
+        });
+        let Some(checked) = specialized.summary(callee, depth) else {
+            return general;
+        };
+        // A known argument may remove potential lenders. It cannot add
+        // another result slot, establish an unknown loan, or release any
+        // independent contents, effects or case obligations of the call.
+        let (Some(all), Some(certain)) = (general.result.slots(), checked.result.slots()) else {
+            return general;
+        };
+        if !checked.result.unknown().is_empty()
+            || all.len() != certain.len()
+            || !all.iter().zip(certain).all(|(declared, selected)| {
+                declared.path == selected.path
+                    && !selected.origins.is_empty()
+                    && selected
+                        .origins
+                        .iter()
+                        .all(|origin| declared.origins.contains(origin))
+            })
+        {
+            return general;
+        }
+        if all
+            .iter()
+            .zip(certain)
+            .all(|(left, right)| left.origins.len() == right.origins.len())
+        {
+            return general;
+        }
+        let mut applied = (*general).clone();
+        if let ResultObservations::Observed { slots, .. } = &mut applied.result {
+            *slots = Some(certain.clone());
+        }
+        Arc::new(applied)
+    }
+
     pub(crate) fn invocation_summary(
         &mut self,
         call: &DescriptorInvocation,
@@ -4899,17 +5098,46 @@ impl<'a> Replay<'a> {
                         return None;
                     }
                     let incoming = BTreeSet::from([Origin::Incoming(opaque.location.clone())]);
+                    let expected = self.unknown_contents_type(machine, &opaque.location)?;
                     let mut lost = false;
+                    let mut origins = BTreeSet::new();
                     for exit in completed.values() {
-                        match self.read(machine, exit, &opaque.location) {
+                        // The selected writes are published separately below.
+                        let packet = self.read_slot(
+                            machine,
+                            exit,
+                            &opaque.location,
+                            &DescriptorReadDepth::at(machine, exit, None),
+                            false,
+                        );
+                        match packet {
                             Some(packet) if packet == incoming => {
                                 lost |= exit.contents_invalidated;
+                                origins.extend(packet);
                             }
+                            Some(packet) if !packet.is_empty() && packet.iter().all(|origin| {
+                                matches!(origin, Origin::Incoming(source)
+                                    if self.unknown_contents_type(machine, source) == Some(expected))
+                            }) => origins.extend(packet),
                             None if exit.contents_invalidated => lost = true,
-                            // A known replacement needs its own lifetime account,
-                            // even if another write invalidated some observations.
                             _ => return None,
                         }
+                    }
+                    if origins != incoming && !origins.is_empty() {
+                        if lost {
+                            return None;
+                        }
+                        written.push((
+                            parameter,
+                            opaque
+                                .location
+                                .path
+                                .iter()
+                                .copied()
+                                .map(DescriptorContentsStep::Address)
+                                .collect(),
+                            origins,
+                        ));
                     }
                     if lost {
                         unobserved.push(UnobservedWrite {
@@ -5265,18 +5493,7 @@ impl State {
         location: &'a DescriptorLocation,
     ) -> impl Iterator<Item = &'a Value> {
         self.contents_for(location.root)
-            .filter_map(|(written, value)| {
-                (written.is_symbolic_location()
-                    && written.steps.len() == location.path.len()
-                    && written
-                        .steps
-                        .iter()
-                        .zip(&location.path)
-                        .all(|(step, segment)| {
-                            step.may_match(&DescriptorContentsStep::Address(*segment))
-                        }))
-                .then_some(value)
-            })
+            .filter_map(|(written, value)| written.selects_inline_slot(location).then_some(value))
     }
 
     pub(crate) fn has_selected_inline_contents(&self, location: &DescriptorLocation) -> bool {

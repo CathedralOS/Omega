@@ -1,18 +1,125 @@
 use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/relation.omg;
+use cauchy.omg;
+use nat.omg;
+use rat.omg;
 
-// Core Real, a temporary axiomatic surface.
-//
-// Real is deliberately an ordinary declaration in the core library, not a compiler
-// numeric primitive, standard-library convenience, or runtime float format.
-// The opaque carrier has no layout.
-// Its claim-free operations merely introduce proof symbols; each law is a
-// separate accepted declaration and therefore a separate trust row. Replacing
-// it with the constructive Cauchy quotient must keep the relation, witness,
-// quotient and receiving-axiom contracts consumers rely on, not merely the
-// names; PROOF-KERNEL-CORE on the board owns that work.
+// Every stored rational has a positive denominator. Regularity bounds the
+// distance between samples m and n by 1/m + 1/n for positive m and n.
+// Quantifying their predecessors covers every such pair.
+machine denominator(q: |rat|::Rat) -> |nat|::Nat { q.den }
 
-public boundary data Real;
+public let Positive(s: |cauchy|::Samples): |proof|::Type<0> =
+    (n: |nat|::Nat) -> |proof|::Identity::<|nat|::Nat>(
+        |nat|::saturating_sub(|nat|::one(), denominator(|cauchy|::sample(s, n))),
+        |nat|::Nat::Zero);
 
+machine positive_index(i: |nat|::Nat) -> |nat|::Nat {
+    |nat|::Nat::Succ { prev: i }
+}
+
+machine regular_bound(s: |cauchy|::Samples, m: |nat|::Nat, n: |nat|::Nat) -> |nat|::Nat {
+    |rat|::rat_within(|cauchy|::sample(s, m), |cauchy|::sample(s, n),
+                      |nat|::add(m, n), |nat|::mul(m, n))
+}
+
+public let Regularity(s: |cauchy|::Samples): |proof|::Type<0> =
+    (i: |nat|::Nat) -> (j: |nat|::Nat) -> |proof|::Identity::<|nat|::Nat>(
+        regular_bound(s, positive_index(i), positive_index(j)), |nat|::Nat::Zero);
+
+public data Regular
+requires |proof|::Squash::<Positive(samples)>, |proof|::Squash::<Regularity(samples)>
+{ samples: |cauchy|::Samples; }
+
+// At every positive n, representatives of the same real lie within 4/n.
+// Checking the relation at 5n leaves room to move each outer sample from
+// n to 5n when composing two convergence proofs.
+machine distance(left: Regular, right: Regular, n: |nat|::Nat) -> |nat|::Nat {
+    |rat|::rat_within(|cauchy|::sample(left.samples, n), |cauchy|::sample(right.samples, n),
+                      |nat|::four(), n)
+}
+
+public let Pointwise(left: Regular, right: Regular): |proof|::Type<0> =
+    (i: |nat|::Nat) -> |proof|::Identity::<|nat|::Nat>(
+        distance(left, right, positive_index(i)), |nat|::Nat::Zero);
+
+public proposition converges(left: Regular, right: Regular) =
+    |proof|::Box::<|proof|::Squash::<Pointwise(left, right)>>;
+
+machine related_at(left: Regular, right: Regular, i: |nat|::Nat)
+requires Pointwise(left, right)
+ensures |proof|::Identity::<|nat|::Nat>(distance(left, right, positive_index(i)), |nat|::Nat::Zero)
+{}
+
+machine regular_at(s: |cauchy|::Samples, i: |nat|::Nat, j: |nat|::Nat)
+requires Regularity(s)
+ensures |proof|::Identity::<|nat|::Nat>(
+    regular_bound(s, positive_index(i), positive_index(j)), |nat|::Nat::Zero)
+{}
+
+machine positive_at(s: |cauchy|::Samples, n: |nat|::Nat)
+requires Positive(s)
+ensures |proof|::Identity::<|nat|::Nat>(
+    |nat|::saturating_sub(|nat|::one(), denominator(|cauchy|::sample(s, n))), |nat|::Nat::Zero)
+{}
+
+public Convergence satisfies |relation|::MereEquivalence<Regular, converges> {
+    machine reflexive(value: Regular, i: |nat|::Nat)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(value, value, positive_index(i)), |nat|::Nat::Zero)
+    {
+        let n: |nat|::Nat = positive_index(i);
+        |rat|::rat_within_reflexive(|cauchy|::sample(value.samples, n), |nat|::four(), n);
+    }
+
+    machine symmetric(left: Regular, right: Regular, i: |nat|::Nat)
+    requires Pointwise(left, right)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(right, left, positive_index(i)), |nat|::Nat::Zero)
+    {
+        let n: |nat|::Nat = positive_index(i);
+        related_at(left, right, i);
+        |rat|::rat_within_symmetric(|cauchy|::sample(left.samples, n),
+                                    |cauchy|::sample(right.samples, n), |nat|::four(), n);
+    }
+
+    machine transitive(left: Regular, middle: Regular, right: Regular, i: |nat|::Nat)
+    requires Pointwise(left, middle), Pointwise(middle, right),
+             Positive(left.samples), Positive(middle.samples), Positive(right.samples),
+             Regularity(left.samples), Regularity(right.samples)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(left, right, positive_index(i)), |nat|::Nat::Zero)
+    {
+        let n: |nat|::Nat = positive_index(i);
+        let m: |nat|::Nat = |nat|::mul(|nat|::five(), n);
+        let j: |nat|::Nat = |nat|::add(i, |nat|::mul(|nat|::four(), n));
+        related_at(left, middle, j);
+        related_at(middle, right, j);
+        regular_at(left.samples, i, j);
+        regular_at(right.samples, j, i);
+        positive_at(left.samples, m);
+        positive_at(middle.samples, m);
+        positive_at(right.samples, m);
+        _ = |nat|::le_one_succ(i);
+        |rat|::regular_transitive_at(
+            |cauchy|::sample(left.samples, n), |cauchy|::sample(left.samples, m),
+            |cauchy|::sample(middle.samples, m), |cauchy|::sample(right.samples, m),
+            |cauchy|::sample(right.samples, n), n);
+    }
+
+    machine proofs_agree(a: Regular, b: Regular)
+    ensures |relation|::IsMere(converges(a, b)) {}
+}
+
+public data Real = Regular % converges
+requires converges satisfies |relation|::MereEquivalence<Regular, converges> as Convergence;
+
+public machine project(s: |cauchy|::Samples) -> Real
+requires |proof|::Squash::<Positive(s)>, |proof|::Squash::<Regularity(s)>
+{
+    let regular: Regular = Regular { samples: s };
+    regular as Real
+}
+
+// Arithmetic keeps its existing boundary declarations. Consumers of either
+// commutativity law must admit that law independently of quotient soundness.
 public boundary machine Real::add(a: Real, b: Real) -> Real;
 public boundary machine Real::multiply(a: Real, b: Real) -> Real;
 

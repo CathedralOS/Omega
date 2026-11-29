@@ -11,9 +11,17 @@ what it supports is refused. To check a source program without running its
 Build, see
 [Running the checker on a source program](../06_lowered-program-to-checked-program/README.md#running-the-checker-on-a-source-program).
 
+An integer `Identity<T>(x, y)` in a contract retains its declared type and both operands in Psi. Naming that proposition with a `let` produces the same clause as writing it directly. The checker can then verify where a proof moves between typed identity and integer comparison.
+
 Each emitted Psi machine carries the instruction catalog target required by its source body. When recursive transitions share a machine, their bodies must admit a common target.
 
 For a supplier export, this stage records which checked implementation supplies each member of the exported requirement. A target's private provider selection is separate, even when the two records satisfy the same requirement.
+
+A named mathematical function can return a value of the carrier its author
+declared. Stage 05 adds its parameter types, result type and body to the
+mathematical signature. The kernel checks the definition even if no caller
+uses it. Applying the first arguments of a function leaves a term of the
+remaining function type. [Named mathematical definitions](../../../../../../wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)
 
 Data that contains itself by value has no storage, so a machine over it never
 runs. Such declarations take a second route: [mathematics.rs](src/mathematics.rs)
@@ -33,8 +41,12 @@ conformance. A `satisfies` clause may name its conformance
 different conformances of the same trait, and a law proved in one licenses
 nothing in another. A machine that returns a value and states an equality is read
 as a definition and as a law. Data with a field of mathematical data is
-mathematical too: a record of such fields is read as the product of their
-types, with field access and record literals as projections and tuples.
+mathematical too. Its fields form a dependent pair when a later field uses a
+type stored earlier in the record. For example, a sequence can store a type
+`S : Type<0>`, a sampler whose first parameter has type `S`, and a value of
+type `S`. Stage 05 retains those domains in field order and computes the
+universe of the record and its quotient from them. Field access and record
+literals elaborate to projections and tuples.
 Conformances are read in the order of the data they are about, so a record's
 laws come after the laws of its fields' type. A case of a law may call a nested machine that
 dispatches on another of its formals: its cases are read as a split inside
@@ -79,14 +91,13 @@ one formula is read where a clause of such a machine applies it: the formula,
 with each parameter standing for the argument written for it. Its declaration
 adds nothing to the signature. A quotient of mathematical data
 (`data Sign = Representative % same_sign requires same_sign satisfies
-Equivalence<Representative, same_sign> as SameSign;`) is mathematical data
-too (`read/quotients.rs`). The signature declares its relation as a
-definition over two values of the carrier and the quotient as the kernel's
-quotient of the carrier by that relation; `value as Sign` in a clause is the
-class of `value`. Each of the three rows of the conformance the quotient
-selects must have proved exactly the law an equivalence owes for this
-relation, so the signature records that sealed statement on the row's law
-for stage 06 to compare. A conformance whose every row is proved by a
+MereEquivalence<Representative, same_sign> as SameSign;`) is mathematical data
+too. The signature defines the relation on two representatives and forms the
+kernel quotient by that relation. In a clause, `value as Sign` denotes the
+class of `value`. Reading the quotient also reads its four selected laws,
+even when a product uses an imported quotient only in a type annotation.
+Stage 06 checks reflexivity, symmetry, transitivity and agreement of proofs
+against that exact relation. A conformance whose every row is proved by a
 machine over mathematical data states laws only, and the ordinary reader
 skips it. A quotient of data that has storage is run by the ordinary
 reader. A contract's class of such data, `value as Quotient`, is the
@@ -140,7 +151,10 @@ signature declares each such type as a native inductive declaration
 child with an induction hypothesis, and any other field is a payload of its own
 kernel type. A fixed-width payload or formal is the integer it holds, read in
 the integer vocabulary; a definition only passes such a value along, so a
-result of that type is still refused. Generic data is declared once, from its
+result of that type is still refused. When a machine over recursive data takes
+type parameters, the compiler checks its body with a fresh opaque type for each
+source binder. An application in a contract uses the selected machine and its
+exact types, including types supplied by another generic proof. Generic data is declared once, from its
 template, as one block whose former takes a uniform `Type 0` parameter per type
 parameter (`GenericPlainData`). An application such as `Seq<u64>` is that block
 at the argument types: definitions laid out as plain data, so laws over the
@@ -356,7 +370,11 @@ data clause is about. So a term form read once is read in every clause; `!b`,
 for example, is a Boolean operand (`a == !b`) as well as a whole clause, and
 so is a comparison (`flag == (a < b)`): it is the Boolean value it computes,
 with `>` and `>=` read as `<` and `<=` of the exchanged operands and `!=` as
-the negation of `==`. A comparison under an arithmetic policy is refused as
+the negation of `==`. For a negated integer order, the reader publishes the bound that
+holds when the comparison is false. For example, `!(value > limit)` gives
+`value <= limit`. The reader makes this choice after resolving the comparison.
+An IEEE float can be unordered, so its negation keeps the IEEE comparison.
+A comparison under an arithmetic policy is refused as
 an operand by name. A case test `x in S::C` is read in a machine clause as
 well as in a data clause, of a formal or of the result (`requires outcome in
 Outcome::Good`, `ensures result in Result::Ok`), beside an alternative
@@ -367,6 +385,10 @@ operand it is the proposition it states, and `L == R` is read as `(L && R)
 refused by name. Stage 06 decides each test, or states it over the Boolean
 that names the sum's case at entry or after a call, which lowering names
 for every sum of an input or a call result (`ValueOrigin::StorageCase`).
+A comparison of two payload-free sums tests whether both operands hold the
+same declared case by comparing their Boolean membership in each case.
+When a clause compares fields, lowering records the case
+names at each field's exact path, including fields the body never reads.
 A comparison `a == b` or `a != b` over data whose selected comparison is a
 user row (`CoinByValue satisfies Equatable<Coin> { machine equals ... }`)
 reaches the clause reader as stage 03's call `CoinByValue::equals(@a, @b)`,
@@ -499,6 +521,20 @@ selected calling plan. The current body reader serves a straight-line chain
 with one initialized result register. Conditional branches, register entry
 bindings, and hardware flag restoration still require additional lowering.
 
+An inline x86 `out port, byte` contributes the core `PortIo` service to the
+enclosing machine and its callers. Literal operands preserve the exact port
+and byte in Psi for physical authority review. Other operands carry their
+evaluated `u16` port and `u8` byte. Execution resumes after the assembly region
+on normal fallthrough.
+
+Package review currently refuses these instructions. The package policy needs
+a record of the target's physical mechanism, tied to its callable and
+instruction site, alongside the checked service reach. For immediate writes
+the target can classify the exact port. Computed ports require the receiving
+provider's scope. The existing terminal permission rows describe grants to
+service requirements. Direct instruction effects need their own review
+evidence. See [package review](../../../../../../wiki/spec/packages/review.md#distinct-evidence-roles).
+
 The base subset is machines with one state and a complete body whose
 formals, locals and result are builtin integers (`i8` to `u64`) or `bool`.
 Such a body may use:
@@ -607,6 +643,11 @@ another package's private requirement. Actual calls keep their visibility and
 operational checks; providers are judged separately as supplies. Other
 selected declarations, including ordinary traits and operator families, are
 refused.
+
+A closed caller-controlled park names its sealed core declaration, the
+selected reply type and the call's suspension crossing. Lowering obtains
+that declaration through the generated machine's source template. A
+similarly named package declaration does not acquire its execution meaning.
 
 A supply (`Supply { slot, provider }`) names a boundary trait or one of its
 requirements and the provider chosen for it, by a Build selection or by
@@ -730,6 +771,11 @@ member for those arguments, and its selection records the literals
 from its declaration and those literals; dispatch carries the exact
 requirement and selected realization, not a second prepared signature.
 
+A closed trait requirement owns the operators in its substituted clauses.
+Selection capture visits those clauses when the current check reads that
+signature. Traversing a trait can also encounter requirements instantiated for
+other checks.
+
 **A type parameter** of the generic check form's entry is rigid: a formal
 or result of type `T` has `ValueType::Rigid`, which is neither a scalar nor a
 record, so every operator, comparison, field and literal rule refuses it.
@@ -804,7 +850,9 @@ operand value is representable in `T` (a wider carrier of the same sign, or
 unsigned to a wider signed one), and otherwise `IntegerExactCast` with an
 `OperationSafety` obligation ("exact widening, or narrowing with
 representability proved"). A cast to the operand's own carrier converts
-nothing and is its operand.
+nothing and is its operand. When a cast involves a floating-point carrier, the
+reader attaches the cast expression and its lexical owner to the call of the
+sealed Core conversion. The checker still requires exact representability.
 
 The reader decides from what the typed trees record, never from the cast's
 spelling: a recast (`CastForm::Recast`), a cast with a domain symbol, a cast
@@ -1071,6 +1119,11 @@ local `Terminates` summary".
 
 ### Records
 
+The `fields` query consumes the prepared type operand and constructs the same
+immutable schema graph as `schema`. Both operations check the lexical
+author's authority for the selected type. The core library reads the graph's
+field descriptions in declaration order. [Reflection lowering](src/read/reflection.rs)
+
 A formal, a local, a result, a field and an argument may also be a
 plain record whose fields are builtin integers, `bool` or other such records.
 A `[copy]` declaration permits copying; ordinary data remains affine. On such values the subset
@@ -1100,7 +1153,9 @@ serves:
   shape, so the arm takes every value as `_` does and the dispatch has no
   case terminator: lowering jumps to the arm's block with the subject saved
   for the field reads its bindings became. The pattern must name each field
-  at most once, and all of them unless it ends in `..`;
+  at most once, and all of them unless it ends in `..`. A domain head such as
+  `Header::Selected` tests the resolved membership predicate on that saved
+  subject. The wildcard receives values for which the predicate is false;
 - a `requires` on the declaration, over `self` and its fields
   ([Data `requires`](#data-requires)).
 
@@ -1246,7 +1301,9 @@ call forms for it.
 - **A loan** is the argument for a borrowed formal: `@place` or `@mutable
   place` with the formal's access, the place a slot or a field path beneath
   one (`ExpressionKind::Borrow`), or a borrowed formal of the caller named
-  whole, which reborrows its referent (`set(value)`). The call passes the
+  whole, which reborrows its referent (`set(value)`). A shared value parameter
+  also borrows an owned place of the same type for the duration of the call.
+  The call passes the
   lent place itself as a structural argument with the loan's access, the
   invocation row names that exact place, and one `Loan` obligation is
   minted at the point before the call: captured place, access, and lender
@@ -1260,8 +1317,9 @@ call forms for it.
   A store through an exclusive reference owes the same data obligations as a
   store into owned storage. The checker's invariant windows require the
   predicate to hold again when the loan is handed back on a normal path. This
-  does not establish missing input storage or allow write-only reference
-  formals.
+  check uses the incoming data predicate and the fields the callee writes.
+  A write-only formal can replace a field without loading its previous value.
+  Reading a scalar or a stored descriptor through that formal is refused.
 - **When the call returns**, the loan has ended: each is formed for one call
   and returns with it, so no loan is live on any edge. An exclusive loan
   logs `Overwritten` on the lent place at the call's normal continuation:
@@ -1277,10 +1335,10 @@ refuses, by name, what the slice does not serve:
 
 | Construct | Refusal detail |
 | --- | --- |
-| `@write T`, a reference with a named lifetime, an `[erased]` reference, `mutable` on a shared reference, a reference of a requirement, a referent of a type parameter | `parameter write-only reference parameter`, `parameter reference parameter with a named lifetime`, `parameter erased reference parameter`, `parameter mutable binding of a shared reference`, `parameter reference parameter of a requirement`, `parameter reference to a value of a type parameter` |
+| A reference with a named lifetime, an `[erased]` reference, `mutable` on a shared reference, a reference of a requirement, a referent of a type parameter | `parameter reference parameter with a named lifetime`, `parameter erased reference parameter`, `parameter mutable binding of a shared reference`, `parameter reference parameter of a requirement`, `parameter reference to a value of a type parameter` |
 | a reference local, a reference result or field, a reference anywhere but a formal | `type reference` |
 | a borrow anywhere but the argument for a borrowed formal | `expression borrow` |
-| an argument for a borrowed formal that is not a borrow, a borrow with another access than its formal's, of a value that is not a place, of a case payload | `call argument for a borrowed formal that is not a borrow`, `call borrow whose access differs from its formal's`, `call borrow of a value that is not a place`, `call borrow of a case payload` |
+| an owned argument that requires an explicit loan, a borrow with another access than its formal's, of a value that is not a place, of a case payload | `call argument for a borrowed formal that is not a borrow`, `call borrow whose access differs from its formal's`, `call borrow of a value that is not a place`, `call borrow of a case payload` |
 | `@mutable` of a binding that is not `mutable` (an exclusive reborrow of a shared reference is the checker's conflict) | `call exclusive loan of an immutable binding` |
 | another argument of the same call that names a lent slot (`f(@mutable a, a)`): the lowered form forms every loan at the call, so it does not say that the read runs while the loan is live. A shared loan beside a shared loan is not refused: a nested call's `@a` in `f(g(@a), @a)` reborrows and moves nothing | `call argument that names storage another argument lends` |
 | a loan that would give an SSA local a home inside the right of `&&` or `||` or a value `match` arm, so on some paths only | `call loan of a value local on some paths only` |
@@ -1306,7 +1364,9 @@ payload field, and an argument. A payload field is a builtin integer,
   comparison or conformance call;
 - `transition s { S::A { p } -> .., S::B -> .., _ -> .. }`, with payload
   bindings, renames (`p as q`), waived fields (`p as _`), field-value tests
-  (`p: value`) and `..`, with repeated alternatives and an ordered fallback;
+  (`p: value`), guards and `..`, with repeated alternatives and an ordered fallback;
+- `match` and `transition` over a record, including field equality tests and guards
+  that read bindings from the saved subject;
 - value-position `match` over a sum expression, with scalar arms;
 - a local of sum type declared without an initializer, which holds the
   first declared case with a zeroed payload.
@@ -1333,13 +1393,11 @@ the slice that serves it:
 | a store into a field of a value that is not a local, or into an indexed place | `statement store into a value that is not a local`, `statement assignment to a projected place` |
 | `let x;` with neither a type nor an initializer | `statement uninitialized local without a declared type` |
 | a record pattern that omits a field, or whose subject is not a place | `statement record pattern that omits a field`, `statement record pattern over a value that is not a place` |
-| a record arm that tests a field's value or has a guard | `transition record pattern that tests a field`, `transition record arm with a guard` |
 | a payload member whose spelling two cases share | `spelling member without a field symbol` (finding 19) |
 | a field of a data payload binding, `inner.x` | `expression field read beneath a case payload` |
-| a case arm with a separate guard or a pattern that binds its case | `transition case arm with a guard`, `transition pattern that binds its case` |
+| a pattern that binds its case | `transition pattern that binds its case` |
 | `crash` in a case arm | `transition crash in a case arm` (finding 21) |
 | `match` on a scalar or with value patterns, on a subject that is not a place, with a data result | `expression match on a scalar subject`, `expression match arm on a value pattern`, `expression match on a subject that is not a place`, `expression match with a data result` |
-| a `match` arm with a separate guard | `transition case arm with a guard` |
 | `s in S::C` whose right side names no case | `expression case membership` |
 | a pattern that names fewer than all payload fields without `..` | `typing pattern misses a payload field` |
 | a clause that names a record formal whole, an `ensures` that projects a formal, and any clause that projects `result` | `contract record formal named whole in a clause`, `contract clause that projects a formal or result`, `contract result of a record machine` |
@@ -1537,8 +1595,8 @@ implies none.
 read: the strongly connected sets of the call graph. Nesting plays no part
 ([control flow](../../../../../../wiki/spec/terminal-psi/control_flow.md):
 "Source nesting does not bound the component or justify any edge."). Each
-machine still gets its own Terminal machine, and a machine on a cycle holds
-its whole component in its own graph
+machine still has its own callable entry. A machine that implements the loop
+holds its whole component in its own graph
 (control flow: "Constant-stack terminal cycles may become block backedges"):
 
 - **The entry** holds the machine's formals as machine parameters and jumps
@@ -1556,6 +1614,14 @@ its whole component in its own graph
 Each member has its own entry and its own graph. When two entries produce
 identical checking tables for places or scalar values, the compiler stores
 one copy of that table. Updating one entry leaves the other entry's rows intact.
+
+For a ranked group returning an owned record, a single member called from
+outside the group can hold the loop. Another entry can execute its own body
+and call toward that member when the calls form a finite chain. Lowering
+checks each internal call's actual rank against the immutable integer its
+caller received at entry. If they differ, that caller keeps its full loop
+and the checker judges the transfer under the caller's own contract. An
+outer entry can reach a helper with a narrower range than that helper admits.
 
 **`requires` at a head.** A member's `requires` clauses, each formal
 replaced by the head's parameter, are the head's one row in the module's
@@ -2132,3 +2198,7 @@ worked around by adding to `terminal-check-tables`.
     final expression as an expression, and the reader makes it the
     unguarded arm that completes the machine, so `machine f(n: u32) -> u32
     { f(n) }` is a jump back like `transition { _ -> f(n) }`.
+
+Atomic fetch lowering reads the selected atomic member and its operand from
+the typed event. A fetch requires exactly one member that agrees with its
+read-modify-write ordering.

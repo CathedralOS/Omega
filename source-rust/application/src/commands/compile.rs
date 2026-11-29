@@ -1,4 +1,6 @@
 //! Compile a source project or reopen a saved Psi publication.
+mod preparation;
+use preparation::{PreparedProduct, PreparedTarget};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -67,16 +69,12 @@ pub(crate) fn run(arguments: CompileArguments, output: DiagnosticOutput) {
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
     {
-        match build_saved(arguments) {
-            Ok(paths) => {
-                for path in paths {
-                    println!("executable {}", path.display());
-                }
-            }
-            Err(error) => {
-                eprintln!("{error}");
-                std::process::exit(i32::from(error.outcome().halt_value()));
-            }
+        let outcome = build_saved(arguments).unwrap_or_else(|error| {
+            eprintln!("{error}");
+            error.outcome()
+        });
+        if outcome != CompilerRequestOutcome::Complete {
+            std::process::exit(i32::from(outcome.halt_value()));
         }
         return;
     }
@@ -118,7 +116,6 @@ fn compile_project(
     let timeline = RefCell::new(Timeline::new(started, arguments.timings));
     let result = compile_targets(arguments, output, &mut report, started, &timeline);
     let verdict = match result {
-        Ok(refusals) if refusals.is_empty() => CompilerRequestOutcome::Complete,
         Ok(refusals) => batch_outcome(refusals),
         Err(diagnostics) => {
             let name = arguments
@@ -305,49 +302,15 @@ fn compile_subject(
 ) -> Result<Vec<CompilerRequestOutcome>, Vec<Diagnostic>> {
     let CompilationTargets {
         profiles,
-        leases,
         batch,
         started,
         output,
         timeline,
+        ..
     } = *targets;
     // Announce every selected target's test plan before starting any of its guests.
-    let mut prepared = Vec::with_capacity(profiles.len());
-    let mut portable_plans = Vec::new();
-    timeline.borrow_mut().record("prepare_targets", || {
-        for (&profile, lease) in profiles.iter().zip(leases) {
-            let selected = (|| {
-                let lease = lease.as_ref().map_err(output_error)?;
-                let plans = plans
-                    .as_ref()
-                    .expect("an acquired target lease opens a Product")
-                    .as_ref()
-                    .map_err(Clone::clone)?;
-                Ok::<_, NativeValidationError>((plans.select(profile)?, lease))
-            })();
-            // A shared plan with the complete target set issues a single portable program.
-            if arguments.emit_psi.is_some()
-                && let Ok((planned, _)) = &selected
-            {
-                if portable_plans
-                    .iter()
-                    .any(|&previous| std::ptr::eq(previous, *planned))
-                {
-                    continue;
-                }
-                portable_plans.push(*planned);
-            }
-            let target = selected.and_then(|(planned, lease)| {
-                let deployments = if arguments.emit_psi.is_some() {
-                    profiles
-                } else {
-                    std::slice::from_ref(&profile)
-                };
-                PreparedTarget::new(arguments, planned, deployments, profile, lease.directory())
-                    .map_err(|error| attribute_error(planned, error))
-            });
-            prepared.push((profile, target));
-        }
+    let prepared = timeline.borrow_mut().record("prepare_targets", || {
+        preparation::prepare_targets(arguments, plans.as_ref(), targets, declaration_usage)
     });
     for target in prepared
         .iter()
@@ -535,46 +498,6 @@ fn attribute_error(
     error
 }
 
-struct PreparedTarget<'a> {
-    planned: &'a PlannedProduct,
-    stage: project_build::ProductStage<'a>,
-    profile: TargetProfile,
-    directory: &'a Path,
-    rollback: Option<optimization_requests::OptimizationRollbackReceipt>,
-    tests: project_build::RegisteredTestPlan,
-}
-
-impl<'a> PreparedTarget<'a> {
-    fn new(
-        arguments: &CompileArguments,
-        planned: &'a PlannedProduct,
-        deployments: &[TargetProfile],
-        profile: TargetProfile,
-        directory: &'a Path,
-    ) -> Result<Self, NativeValidationError> {
-        let mut stage = planned.product_stage(deployments)?;
-        let rollback = stage.apply_rollback(&arguments.optimization_rollback);
-        let tests = if arguments.check_only || arguments.emit_psi.is_some() {
-            project_build::RegisteredTestPlan::default()
-        } else {
-            let execution = if arguments.compare_tests {
-                project_build::TestExecution::Compare
-            } else {
-                project_build::TestExecution::Available
-            };
-            stage.plan_registered_tests(profile, &arguments.installation_assumptions, execution)?
-        };
-        Ok(Self {
-            planned,
-            stage,
-            profile,
-            directory,
-            rollback,
-            tests,
-        })
-    }
-}
-
 fn compile_target(
     arguments: &CompileArguments,
     target: PreparedTarget<'_>,
@@ -584,7 +507,7 @@ fn compile_target(
 ) -> Result<TargetReport, NativeValidationError> {
     let PreparedTarget {
         planned,
-        stage,
+        product,
         profile,
         directory,
         rollback,
@@ -608,166 +531,194 @@ fn compile_target(
     let mut show_summary = true;
     let kind;
     let rows;
-    if stage.artifact_only() {
-        kind = "build outputs";
-        if completed.is_none() || arguments.emit_psi.is_some() {
-            return Err(output_error(
-                "an artifact-only Build requires completed outputs and cannot publish executable Psi",
-            ));
-        }
-        test_roster = tests.execute()?;
-        rows = arguments.stage_validators.stages_not_produced(
-            &[profile.target_name()],
-            |_| "the Build produces only completed files",
-        )?;
-    } else if arguments.emit_psi.is_some() {
-        kind = "Psi";
-        rows = arguments.stage_validators.stages_not_produced(
-            stage.deployment_targets(),
-            |_| "a portable Psi publication produces no native target operations",
-        )?;
-        let Artifact::Psi(artifact) = compiler::compile(
-            CompileRequest::Psi(stage.source()),
-            compiler::CompileOptions {
-                advisories: Some(&mut advisories),
-                declaration_usage: Some(declaration_usage),
-                ..Default::default()
-            },
-        )?
-        .artifact
-        else {
-            return Err(output_error(
-                "source compilation returned an unexpected product",
-            ));
-        };
-        portable = Some(CompletedProduct::from_published_psi(artifact).map_err(output_error)?);
-    } else if arguments.check_only
-        || matches!(
-            configuration.project_declaration,
-            Some(build_declarations::BuildDeclaration::Package(_))
-        )
-    {
-        let reason;
-        (kind, reason) = if arguments.check_only {
-            ("check", "--check produces no native target operations")
-        } else {
-            (
-                "package",
-                "a source package produces no native target operations",
-            )
-        };
-        rows = arguments
-            .stage_validators
-            .stages_not_produced(&[profile.target_name()], |_| reason)?;
-        let mut timings = if arguments.timings {
-            CompileTimings::enabled()
-        } else {
-            CompileTimings::default()
-        };
-        let checked = timeline.borrow_mut().record("product_check", || {
-            stage.check_with_declaration_usage(profile, Some(declaration_usage), &mut timings)
-        });
-        if arguments.timings {
-            print_phases(&format!("Product ({})", profile.target_name()), &timings);
-        }
-        // The dependency rechecks ran alongside this check. Settle them
-        // before its advisories or refusal are reported.
-        settle_rechecks()?;
-        advisories = checked?;
-        test_roster = tests.execute()?;
+    let mut timings = if arguments.timings {
+        CompileTimings::enabled()
     } else {
-        kind = "native artifact";
-        let program = stage.program(
-            profile,
-            arguments
-                .installation_assumptions
-                .iter()
-                .filter(|row| row.profile() == profile)
-                .cloned()
-                .collect(),
-        )?;
-        let compiled = compiler::compile(
-            CompileRequest::Native {
-                program,
-                entry_memory: &[],
-            },
-            compiler::CompileOptions {
-                validators: Some(&arguments.stage_validators),
-                advisories: Some(&mut advisories),
-                declaration_usage: Some(declaration_usage),
-            },
-        )?;
-        rows = compiled.validations;
-        let Artifact::Native(product) = compiled.artifact else {
-            return Err(output_error(
-                "native compilation returned an unexpected product",
-            ));
-        };
-        test_roster = tests.execute()?;
-        // Publication consumes the program. Retain its process-exit capability
-        // with the report so artifact tests can distinguish return from exit(0).
-        let can_exit = arguments.report_file.as_ref().and_then(|_| {
-            product.retained_native_program().map(|program| {
-                program
-                    .psi_artifact()
-                    .semantic_module()
-                    .can_end_the_process()
-            })
-        });
-        let published = product
-            .publish(&arguments.root_path, directory)
-            .map_err(output_error)?;
-        if let Some(artifact) = published.artifact() {
-            writeln!(
-                publications,
-                "Psi manifest {}",
-                artifact.manifest().identity()
-            )
-            .unwrap();
+        CompileTimings::default()
+    };
+    let print_product_timings = |timings: &CompileTimings| {
+        if timings.is_enabled() {
+            print_phases(&format!("Product ({})", profile.target_name()), timings);
         }
-        if let Some(receipt) = rollback {
-            writeln!(publications, "optimizer rollback: {receipt}").unwrap();
+    };
+    match product.as_ref() {
+        PreparedProduct::BuildOutputs(_) => {
+            kind = "build outputs";
+            if completed.is_none() || arguments.emit_psi.is_some() {
+                return Err(output_error(
+                    "an artifact-only Build requires completed outputs and cannot publish executable Psi",
+                ));
+            }
+            test_roster = tests.execute()?;
+            rows = arguments.stage_validators.stages_not_produced(
+                &[profile.target_name()],
+                |_| "the Build produces only completed files",
+            )?;
         }
-        let executable = published
-            .checked_native_executable_path()
-            .ok_or_else(|| output_error("native publication produced no executable"))?;
-        published
-            .validate_component_process_inputs(executable)
-            .map_err(output_error)?;
-        if arguments.report_file.is_some() {
-            let admission = match can_exit {
-                Some(false) => "process-exit-excluded",
-                Some(true) => "process-exit-possible",
-                None => "process-exit-unknown",
+        PreparedProduct::Psi(stage) => {
+            kind = "Psi";
+            rows = arguments.stage_validators.stages_not_produced(
+                stage.deployment_targets(),
+                |_| "a portable Psi publication produces no native target operations",
+            )?;
+            let compiled = timeline.borrow_mut().record("compile_psi", || {
+                compiler::compile_with_timings(
+                    CompileRequest::Psi(stage.source()),
+                    compiler::CompileOptions {
+                        advisories: Some(&mut advisories),
+                        declaration_usage: Some(declaration_usage),
+                        ..Default::default()
+                    },
+                    &mut timings,
+                )
+            });
+            print_product_timings(&timings);
+            let Artifact::Psi(artifact) = compiled?.artifact else {
+                return Err(output_error(
+                    "source compilation returned an unexpected product",
+                ));
             };
-            let trap = project_build::observations::trap_presentation(profile)
-                .map_or_else(|| "unknown".into(), |status| status.describe());
-            writeln!(process_evidence, "{admission}\ntrap-presentation: {trap}").unwrap();
+            portable = Some(CompletedProduct::from_published_psi(artifact).map_err(output_error)?);
         }
-        if let Some(package) = published.checked_native_package_path() {
-            writeln!(
-                publications,
-                "published macOS package to {}",
-                package.display()
-            )
-            .unwrap();
-            writeln!(
-                process_evidence,
-                "published native output to {}",
-                executable.display()
-            )
-            .unwrap();
-        } else {
-            writeln!(
-                publications,
-                "published native output to {}",
-                executable.display()
-            )
-            .unwrap();
+        PreparedProduct::Check(stage) => {
+            let reason;
+            (kind, reason) = if arguments.check_only {
+                ("check", "--check produces no native target operations")
+            } else {
+                (
+                    "package",
+                    "a source package produces no native target operations",
+                )
+            };
+            rows = arguments
+                .stage_validators
+                .stages_not_produced(&[profile.target_name()], |_| reason)?;
+            let checked = timeline.borrow_mut().record("product_check", || {
+                stage.check_with_declaration_usage(profile, Some(declaration_usage), &mut timings)
+            });
+            print_product_timings(&timings);
+            // The dependency rechecks ran alongside this check. Settle them
+            // before its advisories or refusal are reported.
+            settle_rechecks()?;
+            advisories = checked?;
+            test_roster = tests.execute()?;
         }
-        publish_outputs(completed.take(), directory, &mut publications)?;
-        wrote_output = true;
-        show_summary = false;
+        PreparedProduct::Native(publication) => {
+            kind = "native artifact";
+            let program = timeline.borrow_mut().record("prepare_native_program", || {
+                publication.program(
+                    profile,
+                    arguments
+                        .installation_assumptions
+                        .iter()
+                        .filter(|row| row.profile() == profile)
+                        .cloned()
+                        .collect(),
+                )
+            })?;
+            let compiled = timeline.borrow_mut().record("compile_native", || {
+                compiler::compile_with_timings(
+                    CompileRequest::Native {
+                        program,
+                        entry_memory: &[],
+                    },
+                    compiler::CompileOptions {
+                        validators: Some(&arguments.stage_validators),
+                        advisories: Some(&mut advisories),
+                        declaration_usage: Some(declaration_usage),
+                    },
+                    &mut timings,
+                )
+            });
+            print_product_timings(&timings);
+            let compiled = compiled?;
+            rows = compiled.validations;
+            let Artifact::Native(product) = compiled.artifact else {
+                return Err(output_error(
+                    "native compilation returned an unexpected product",
+                ));
+            };
+            test_roster = tests.execute()?;
+            // Publication consumes the program. Retain its process-exit capability
+            // with the report so artifact tests can distinguish return from exit(0).
+            let can_exit = arguments.report_file.as_ref().and_then(|_| {
+                product.retained_native_program().map(|program| {
+                    program
+                        .psi_artifact()
+                        .semantic_module()
+                        .can_end_the_process()
+                })
+            });
+            if arguments.report_file.is_some()
+                && let Some(artifact) = product.retained_native_artifact()
+            {
+                for site in artifact.image().linux_x64_process_exit_sites() {
+                    writeln!(
+                        process_evidence,
+                        "linux-x64-exit-site {:#x}..{:#x}",
+                        site.start, site.end
+                    )
+                    .unwrap();
+                }
+            }
+            let published = timeline
+                .borrow_mut()
+                .record("publish_native", || {
+                    product.publish(&arguments.root_path, directory)
+                })
+                .map_err(output_error)?;
+            if let Some(artifact) = published.artifact() {
+                writeln!(
+                    publications,
+                    "Psi manifest {}",
+                    artifact.manifest().identity()
+                )
+                .unwrap();
+            }
+            if let Some(receipt) = rollback {
+                writeln!(publications, "optimizer rollback: {receipt}").unwrap();
+            }
+            let executable = published
+                .checked_native_executable_path()
+                .ok_or_else(|| output_error("native publication produced no executable"))?;
+            published
+                .validate_component_process_inputs(executable)
+                .map_err(output_error)?;
+            if arguments.report_file.is_some() {
+                let admission = match can_exit {
+                    Some(false) => "process-exit-excluded",
+                    Some(true) => "process-exit-possible",
+                    None => "process-exit-unknown",
+                };
+                let trap = project_build::observations::trap_presentation(profile)
+                    .map_or_else(|| "unknown".into(), |status| status.describe());
+                writeln!(process_evidence, "{admission}\ntrap-presentation: {trap}").unwrap();
+            }
+            if let Some(package) = published.checked_native_package_path() {
+                writeln!(
+                    publications,
+                    "published macOS package to {}",
+                    package.display()
+                )
+                .unwrap();
+                writeln!(
+                    process_evidence,
+                    "published native output to {}",
+                    executable.display()
+                )
+                .unwrap();
+            } else {
+                writeln!(
+                    publications,
+                    "published native output to {}",
+                    executable.display()
+                )
+                .unwrap();
+            }
+            publish_outputs(completed.take(), directory, &mut publications)?;
+            wrote_output = true;
+            show_summary = false;
+        }
     }
     if let Some(outputs) = completed
         && !arguments.check_only
@@ -779,12 +730,7 @@ fn compile_target(
     if arguments.timings && !rows.is_empty() {
         eprintln!("{} validator rows", rows.len());
     }
-    planned.attribute_diagnostics(&mut advisories);
-    if !advisories.is_empty() {
-        let mut text = String::new();
-        diagnostics::write_diagnostics(&mut text, &advisories).unwrap();
-        eprintln!("{text}");
-    }
+    print_advisories(planned, &mut advisories);
     let sources = &planned.source().parsed.files;
     let file_count = sources
         .files()
@@ -827,6 +773,15 @@ fn compile_target(
     })
 }
 
+fn print_advisories(planned: &PlannedProduct, advisories: &mut [Diagnostic]) {
+    planned.attribute_diagnostics(advisories);
+    if !advisories.is_empty() {
+        let mut text = String::new();
+        diagnostics::write_diagnostics(&mut text, advisories).unwrap();
+        eprintln!("{text}");
+    }
+}
+
 fn publish_outputs(
     outputs: Option<RetainedBuildOutputs>,
     directory: &Path,
@@ -846,7 +801,7 @@ fn publish_outputs(
     Ok(())
 }
 
-fn build_saved(arguments: CompileArguments) -> Result<Vec<PathBuf>, SavedProgramError> {
+fn build_saved(arguments: CompileArguments) -> Result<CompilerRequestOutcome, SavedProgramError> {
     let authorization = crate::saved_program::input::open_trusted_program(
         &arguments.root_path,
         arguments.trusted_artifact.as_deref(),
@@ -854,13 +809,32 @@ fn build_saved(arguments: CompileArguments) -> Result<Vec<PathBuf>, SavedProgram
     )?;
     let targets = resolve_targets(&arguments.target_names)?;
     let profiles = targets.profiles()?;
-    crate::saved_program::publish(
+    let publications = crate::saved_program::publish(
         authorization,
         &arguments.root_path,
         arguments.build_dir.as_deref(),
         &profiles,
-        matches!(targets, RequestedTargets::Batch(_)),
-    )
+    )?;
+    let outcomes = publications
+        .into_iter()
+        .map(|publication| match publication.executable {
+            Ok(path) => {
+                println!("executable {}", path.display());
+                CompilerRequestOutcome::Complete
+            }
+            Err(error) => {
+                if profiles.len() > 1 {
+                    eprintln!(
+                        "target {} failed: {error}",
+                        publication.profile.target_name()
+                    );
+                } else {
+                    eprintln!("{error}");
+                }
+                error.outcome()
+            }
+        });
+    Ok(batch_outcome(outcomes))
 }
 
 enum RequestedTargets {
@@ -900,29 +874,24 @@ fn resolve_targets(target_names: &[String]) -> Result<RequestedTargets, Vec<Diag
 fn batch_outcome(
     outcomes: impl IntoIterator<Item = CompilerRequestOutcome>,
 ) -> CompilerRequestOutcome {
-    let mut combined: Option<CompilerRequestOutcome> = None;
-    for outcome in outcomes {
-        combined = Some(match (combined, outcome) {
-            (_, CompilerRequestOutcome::InternalFailure)
-            | (Some(CompilerRequestOutcome::InternalFailure), _) => {
-                CompilerRequestOutcome::InternalFailure
-            }
-            (
-                None | Some(CompilerRequestOutcome::Incomplete(_)),
-                CompilerRequestOutcome::Incomplete(_),
-            ) => combined.unwrap_or(outcome),
-            _ => CompilerRequestOutcome::Reject,
-        });
-    }
-    combined.unwrap_or(CompilerRequestOutcome::Reject)
+    use CompilerRequestOutcome::{Complete, Incomplete, InternalFailure, Reject};
+    outcomes
+        .into_iter()
+        .fold(Complete, |combined, outcome| match (combined, outcome) {
+            (InternalFailure, _) | (_, InternalFailure) => InternalFailure,
+            (Reject, _) | (_, Reject) => Reject,
+            (Incomplete(_), _) => combined,
+            (Complete, _) => outcome,
+        })
 }
 
 fn print_phases(scope: &str, timings: &CompileTimings) {
     for phase in timings.phases() {
         eprintln!(
-            "{:>10.3} ms  {scope} / {}",
+            "{:>10.3} ms  {scope} / {}  [n={}]",
             phase.microseconds as f64 / 1_000.0,
-            phase.phase
+            phase.phase,
+            phase.measurements
         );
     }
 }
@@ -971,7 +940,7 @@ fn write_report_or_exit(path: &Path, contents: &str) {
 mod tests {
     use super::batch_outcome;
     use compiler::CompilerRequestOutcome;
-    use compiler::CompilerRequestOutcome::{Incomplete, InternalFailure, Reject};
+    use compiler::CompilerRequestOutcome::{Complete, Incomplete, InternalFailure, Reject};
     use diagnostics::{Diagnostic, ExceededProvision};
 
     const PROVISION: ExceededProvision = ExceededProvision {
@@ -986,6 +955,16 @@ mod tests {
         let rejected = CompilerRequestOutcome::of_refusal(&[Diagnostic::error("bad source")]);
         assert_eq!(batch_outcome([rejected]).halt_value(), 1);
         assert_eq!(batch_outcome([InternalFailure]).halt_value(), 3);
+    }
+
+    #[test]
+    fn successful_targets_preserve_the_other_targets_outcomes() {
+        assert_eq!(batch_outcome([]), Complete);
+        assert_eq!(batch_outcome([Complete, Complete]), Complete);
+        assert_eq!(
+            batch_outcome([Complete, Incomplete(PROVISION), Complete]),
+            Incomplete(PROVISION)
+        );
     }
 
     #[test]

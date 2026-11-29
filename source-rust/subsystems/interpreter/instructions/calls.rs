@@ -64,6 +64,18 @@ pub(crate) mod arguments {
             callee: MachineId,
             arguments: &[StructuralArgument],
         ) -> Result<StructuralCallArguments, TerminalInterpretError> {
+            self.prepare_structural_call_at(callee, arguments, None)
+        }
+
+        pub(crate) fn prepare_structural_call_at(
+            &self,
+            callee: MachineId,
+            arguments: &[StructuralArgument],
+            opened: Option<(
+                &terminal_psi::Operation,
+                &terminal_psi::TerminalCallableContract,
+            )>,
+        ) -> Result<StructuralCallArguments, TerminalInterpretError> {
             let machine = self.program.verified_machine(callee)?;
             if machine.structural_parameters.len() != arguments.len() {
                 return Err(TerminalInterpretError::StructuralArgumentCount {
@@ -74,7 +86,13 @@ pub(crate) mod arguments {
             let mut scalar_arrays = ScalarArrayBindings::new(self.account.as_ref());
             let mut opaque_parameters = Vec::new();
             let mut opaque_arguments = Vec::new();
-            for (parameter, argument) in machine.structural_parameters.iter().zip(arguments) {
+            let mut opened_owners = Vec::new();
+            for (index, (parameter, argument)) in machine
+                .structural_parameters
+                .iter()
+                .zip(arguments)
+                .enumerate()
+            {
                 if scalar_array_leaf_shape(
                     self.structural_types().values(),
                     parameter.structural_type,
@@ -86,14 +104,52 @@ pub(crate) mod arguments {
                     let value = self.prepare_scalar_array_argument(machine, parameter, argument)?;
                     scalar_arrays.publish(parameter.place, value)?;
                 } else {
+                    if let Some((operation, contract)) = opened
+                        && parameter.access == StructuralAccess::Owned
+                        && let Some(public_type) = self
+                            .program
+                            .package_sites()?
+                            .invocation_argument(self.current_machine, operation.id, index)
+                    {
+                        let public = contract
+                            .structural_parameters
+                            .get(index)
+                            .ok_or_else(malformed)?;
+                        if public.structural_type != public_type
+                            || public.access != argument.access
+                            || argument.access != StructuralAccess::Owned
+                            || !argument.path.is_empty()
+                        {
+                            return Err(malformed());
+                        }
+                        opened_owners.push((opaque_parameters.len(), public));
+                    }
                     opaque_parameters.push(parameter.clone());
                     opaque_arguments.push(argument.clone());
                 }
             }
             let provenance = self.structural_argument_provenance(&opaque_arguments)?;
-            let mut prepared = self
+            let mut boundary = self
                 .prepare_boundary_arguments(&opaque_parameters, &opaque_arguments)
-                .map_err(|error| error.in_argument_preparation("resolve argument carriers"))?
+                .map_err(|error| error.in_argument_preparation("resolve argument carriers"))?;
+            // The dispatch already proved that the stored descriptor instantiates
+            // this exact opening. Change only the public names on the owned value.
+            for (index, public) in opened_owners {
+                let value = boundary.values.get_mut(index).ok_or_else(malformed)?;
+                let concrete = &opaque_parameters[index];
+                if value.structural_type != public.structural_type
+                    || value.qualifications != public.qualifications
+                    || value.projected_qualifications != public.projected_qualifications
+                {
+                    return Err(malformed());
+                }
+                value.structural_type = concrete.structural_type;
+                value.qualifications.clone_from(&concrete.qualifications);
+                value
+                    .projected_qualifications
+                    .clone_from(&concrete.projected_qualifications);
+            }
+            let mut prepared = boundary
                 .into_call_arguments(
                     &opaque_parameters,
                     &self.structural_types(),
@@ -709,9 +765,41 @@ pub(crate) mod frames {
             prepared_arguments: StructuralCallArguments,
             claim_transfers: &[ClaimTransfer],
             claim_origin: crate::engine::execution::ResultClaimOrigin,
+            opened_contract: Option<&terminal_psi::TerminalCallableContract>,
         ) -> Result<(), TerminalInterpretError> {
             let program = std::sync::Arc::clone(&self.program);
             let callee = program.verified_machine(callee_id)?;
+            let mut result = result;
+            let mut opened_owner = None;
+            if let Some(contract) = opened_contract
+                && let Some(public) = contract.proof_result.structural()
+                && let Some(concrete) = callee.result.structural()
+                && public.structural_type != concrete.structural_type
+            {
+                let declaration = self.structural_declaration(public.structural_type)?;
+                if result.structural_type != public.structural_type
+                    || result.multiplicity != public.multiplicity
+                    || result.qualifications != public.qualifications
+                    || result.projected_qualifications != public.projected_qualifications
+                    || !result.qualification_establishments.is_empty()
+                    || declaration.declaration_identity.is_absent()
+                    || declaration.declaration_identity
+                        != self
+                            .structural_declaration(concrete.structural_type)?
+                            .declaration_identity
+                    || !matches!(declaration.shape, StructuralTypeShape::Record { .. })
+                {
+                    return Err(malformed());
+                }
+                // The callee validates its concrete result and transfers its actual
+                // claims before the caller can see the owner's opened type again.
+                opened_owner = Some(contract.id);
+                result.structural_type = concrete.structural_type;
+                result.qualifications.clone_from(&concrete.qualifications);
+                result
+                    .projected_qualifications
+                    .clone_from(&concrete.projected_qualifications);
+            }
             let invalid_result = |reason| TerminalInterpretError::StructuralCallResultContract {
                 callee: callee_id,
                 place: result.place,
@@ -819,6 +907,7 @@ pub(crate) mod frames {
                     claim_origin,
                     expected_reference_backings: Vec::new(),
                     preserved_projected_qualifications,
+                    opened_owner,
                     profile_completion: None,
                 },
             )
@@ -3211,17 +3300,95 @@ impl<'artifact> TerminalExecution<'artifact> {
             callee: operand, contract, ref arguments, ref structural_arguments,
             ref claim_transfers, ..
         });
-        let callee = self
-            .scalar_value(operand)?
-            .selected_machine(&program.catalogs.execution.callables, contract)
-            .ok_or_else(malformed)?;
-        self.execute_selected_call(
+        let descriptor = self.scalar_value(operand)?;
+        let sites = program.package_sites()?;
+        let catalog = &program.catalogs.execution.callables;
+        let opened = sites.invocation_contract(self.current_machine, operation.id);
+        let dispatch_contract = if let Some(required) = opened {
+            let crate::boundary::values::TerminalScalarValue::Callable {
+                contract: actual, ..
+            } = descriptor
+            else {
+                return Err(malformed());
+            };
+            if required != contract
+                || !sites.admits_descriptor(
+                    &program.catalogs,
+                    self.current_machine,
+                    operation.id,
+                    actual,
+                )
+            {
+                return Err(malformed());
+            }
+            actual
+        } else {
+            contract
+        };
+        let callee = descriptor
+            .selected_machine(catalog, dispatch_contract)
+            .ok_or(malformed())?;
+        if opened.is_some() {
+            let concrete = catalog.contract(dispatch_contract).ok_or(malformed())?;
+            self.opened_call_references = self.prepare_opened_call_references(
+                sites,
+                operation.id,
+                structural_arguments,
+                &concrete.structural_parameters,
+            )?;
+        }
+        let outcome = self.execute_selected_call(
             operation,
             callee,
             arguments,
             structural_arguments,
             claim_transfers,
-        )
+        );
+        self.opened_call_references.clear();
+        outcome
+    }
+
+    fn prepare_opened_call_references(
+        &self,
+        sites: &terminal_semantics::packages::CheckedPackageSites,
+        operation: semantic_vocabulary::OperationId,
+        arguments: &[terminal_psi::StructuralArgument],
+        parameters: &[terminal_psi::StructuralParameterDeclaration],
+    ) -> Result<
+        crate::storage::runtime_rows::RuntimeRows<
+            crate::boundary::values::StructuralRuntimePlace,
+            semantic_vocabulary::StructuralTypeId,
+        >,
+        TerminalInterpretError,
+    > {
+        let mut references = crate::storage::runtime_rows::RuntimeRows::new(self.account.as_ref());
+        for (index, (arg, param)) in arguments.iter().zip(parameters).enumerate() {
+            let Some(public) = sites.borrowed_argument(self.current_machine, operation, index)
+            else {
+                continue;
+            };
+            let Some((terminal_psi::StructuralPathSegment::Referent, prefix)) =
+                arg.path.split_last()
+            else {
+                return Err(malformed());
+            };
+            let carrier = self.resolve_live_projection(arg.place, prefix, arg.access)?;
+            let (referent, authority) = self.reference_contract(carrier.structural_type)?;
+            if referent != public
+                || arg.access != param.access
+                || !terminal_psi::structural_access_covers(authority, param.access)
+            {
+                return Err(malformed());
+            }
+            let home = crate::boundary::values::StructuralRuntimePlace::from(&carrier);
+            if references
+                .insert(home, param.structural_type)?
+                .is_some_and(|previous| previous != param.structural_type)
+            {
+                return Err(malformed());
+            }
+        }
+        Ok(references)
     }
 
     pub(crate) fn execute_call_dynamic(
@@ -3309,8 +3476,14 @@ impl<'artifact> TerminalExecution<'artifact> {
                 error.in_argument_preparation("read scalar call arguments")
             }
         })?;
+        let program = self.program.clone();
+        let opened = program
+            .package_sites()?
+            .invocation_contract(self.current_machine, operation.id)
+            .and_then(|contract| program.catalogs.execution.callables.contract(contract))
+            .map(|contract| (operation, contract));
         let prepared_arguments =
-            self.prepare_structural_call_arguments(callee, structural_arguments)?;
+            self.prepare_structural_call_at(callee, structural_arguments, opened)?;
         match &operation.result {
             terminal_psi::OperationResult::Unit => self.begin_unit_call(
                 callee,
@@ -3336,6 +3509,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                     prepared_arguments,
                     claim_transfers,
                     crate::engine::execution::ResultClaimOrigin::CalleeReturn,
+                    opened.map(|(_, contract)| contract),
                 )?,
         }
         Ok(OperationFlow::Redispatch)
@@ -3596,6 +3770,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                         prepared_arguments,
                         &claim_transfers,
                         crate::engine::execution::ResultClaimOrigin::CheckedProvider,
+                        None,
                     )?;
                     let Some(SuspendedCall {
                         result:
@@ -3981,7 +4156,38 @@ impl<'artifact> TerminalExecution<'artifact> {
         operation: &terminal_psi::Operation,
         handler: &mut impl TerminalEffectHandler,
     ) -> Result<OperationFlow, TerminalInterpretError> {
-        dispatched_operation!(operation => PortWrite { service, port, value });
+        let (service, port, value) = match operation.kind {
+            OperationKind::PortWrite {
+                service,
+                port,
+                value,
+            } => (service, port, value),
+            OperationKind::RegisterAccess {
+                service: Some(service),
+                event: terminal_psi::RegisterAccessEvent::PortWrite { port, value },
+            } => {
+                let operand = |id, width| {
+                    let (ty, semantic_vocabulary::IntegerValue::Unsigned(value)) =
+                        self.integer_operand(id)?
+                    else {
+                        return Err(malformed());
+                    };
+                    let expected = semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        width,
+                    )
+                    .map_err(|_| malformed())?;
+                    if ty != expected {
+                        return Err(malformed());
+                    }
+                    Ok(value)
+                };
+                let port = u16::try_from(operand(port, 16)?).map_err(|_| malformed())?;
+                let byte = u8::try_from(operand(value, 8)?).map_err(|_| malformed())?;
+                (service, port, byte)
+            }
+            _ => return Err(malformed()),
+        };
         if !matches!(operation.result, terminal_psi::OperationResult::Unit) {
             return Err(malformed());
         }
@@ -4220,5 +4426,124 @@ mod finite_family_tests {
                 assert_eq!(execution.current_machine, MachineId::new(1).unwrap());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod port_output_tests {
+    use super::*;
+    use crate::TerminalScalarValue;
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, OperationId, ServiceId, ValueId,
+    };
+    use terminal_psi::{Operation, OperationResult, RegisterAccessEvent};
+
+    #[test]
+    fn literal_and_runtime_operands_reach_the_supplied_port_handler() {
+        #[derive(Default)]
+        struct Ports(Vec<(ServiceId, u16, u8)>);
+        impl TerminalEffectHandler for Ports {
+            fn handle_effect(
+                &mut self,
+                effect: &TerminalEffect,
+            ) -> Result<(), TerminalEffectRejection> {
+                let TerminalEffect::PortWrite {
+                    service,
+                    port,
+                    value,
+                    ..
+                } = *effect
+                else {
+                    return Err(TerminalEffectRejection::new(
+                        "unexpected effect in port test",
+                    ));
+                };
+                if !matches!(port, 0x20 | 0xa0) {
+                    return Err(TerminalEffectRejection::new("port outside modeled PIC"));
+                }
+                self.0.push((service, port, value));
+                Ok(())
+            }
+        }
+
+        let mut execution = TerminalExecution::start_with_program(
+            frames::tests::empty_program(),
+            &[],
+            Default::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let port = ValueId::new(1).unwrap();
+        let byte = ValueId::new(2).unwrap();
+        for (id, width, value) in [(port, 16, 0xa0), (byte, 8, 0x31)] {
+            execution
+                .values
+                .insert(
+                    id,
+                    TerminalScalarValue::Integer {
+                        scalar_type: IntegerType::new(IntegerSign::Unsigned, width).unwrap(),
+                        value: IntegerValue::Unsigned(value),
+                    },
+                )
+                .unwrap();
+        }
+        let service = ServiceId::new(1).unwrap();
+        let mut ports = Ports::default();
+        let immediate = Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::PortWrite {
+                service,
+                port: 0x20,
+                value: 0x20,
+            },
+        );
+        let dynamic = Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Unit,
+            OperationKind::RegisterAccess {
+                service: Some(service),
+                event: RegisterAccessEvent::PortWrite { port, value: byte },
+            },
+        );
+        execution
+            .execute_port_write(&immediate, &mut ports)
+            .unwrap();
+        execution.execute_port_write(&dynamic, &mut ports).unwrap();
+        assert_eq!(ports.0, [(service, 0x20, 0x20), (service, 0xa0, 0x31)]);
+
+        execution
+            .values
+            .insert(
+                port,
+                TerminalScalarValue::Integer {
+                    scalar_type: IntegerType::new(IntegerSign::Unsigned, 16).unwrap(),
+                    value: IntegerValue::Unsigned(0x40),
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            execution.execute_port_write(&dynamic, &mut ports),
+            Err(TerminalInterpretError::EffectRejected { .. })
+        ));
+        assert_eq!(ports.0.len(), 2);
+        assert_eq!(execution.effects.len(), 2);
+
+        execution
+            .values
+            .insert(
+                byte,
+                TerminalScalarValue::Integer {
+                    scalar_type: IntegerType::new(IntegerSign::Unsigned, 16).unwrap(),
+                    value: IntegerValue::Unsigned(0x31),
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            execution.execute_port_write(&dynamic, &mut ports),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert_eq!(ports.0.len(), 2);
     }
 }

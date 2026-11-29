@@ -7,9 +7,7 @@ seeded continuation (`seeded_continuation`).
 
 use crate::declarations::items::data::lower_data_definition;
 use crate::declarations::items::domain::lower_domain_definition;
-use crate::declarations::items::machine::{
-    lower_machine, lower_token_binding_view, settle_satisfied_declarations_from,
-};
+use crate::declarations::items::machine::{lower_machine, settle_satisfied_declarations_from};
 use crate::declarations::items::mathematical::lower_mathematical_definition;
 use crate::declarations::items::operator::lower_operator_definition;
 use crate::declarations::items::proposition::lower_proposition_definition;
@@ -879,6 +877,7 @@ pub(crate) mod seeded_continuation {
                 AuthoredDeclarationSelectionExposure::PrivateImplementation,
             ),
             admits_contract_policy_operators: false,
+            local_types: Default::default(),
             pending_blocks: Vec::new(),
             block_captures: Vec::new(),
         };
@@ -958,6 +957,7 @@ pub(crate) mod seeded_continuation {
                 AuthoredDeclarationSelectionExposure::PrivateImplementation,
             ),
             admits_contract_policy_operators: false,
+            local_types: Default::default(),
             pending_blocks: Vec::new(),
             block_captures: Vec::new(),
         };
@@ -1599,6 +1599,7 @@ pub fn lower_symbol_resolved_trees(
         type_reference_exposure:
             Some(crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation),
         admits_contract_policy_operators: false,
+        local_types: Default::default(),
         pending_blocks: Vec::new(),
         block_captures: Vec::new(),
     };
@@ -1752,110 +1753,111 @@ impl<'completed> TypingCohort<'completed> {
         ordinal >= self.typed_machines || self.completes(symbol)
     }
 
-    pub(crate) fn declaration_keys(&self, program: &TypedTrees) -> Vec<(u32, u32)> {
-        let mut keys = Vec::new();
-        keys.extend(
+    pub(crate) fn declarations(
+        &self,
+        program: &TypedTrees,
+    ) -> crate::source_state::references::DeclarationSelection {
+        let mut symbols = Vec::new();
+        symbols.extend(
             program
                 .type_aliases()
                 .iter()
                 .skip(self.type_aliases)
-                .map(|item| symbol_key(item.symbol)),
+                .map(|item| item.symbol),
         );
-        keys.extend(
+        symbols.extend(
             program
                 .data_definitions()
                 .iter()
                 .skip(self.data_definitions)
-                .map(|item| symbol_key(item.symbol)),
+                .map(|item| item.symbol),
         );
-        keys.extend(
+        symbols.extend(
             program
                 .traits()
                 .iter()
                 .skip(self.traits)
-                .map(|item| symbol_key(item.symbol)),
+                .map(|item| item.symbol),
         );
-        keys.extend(
+        symbols.extend(
             program
                 .conformances()
                 .iter()
                 .skip(self.conformances)
-                .map(|item| symbol_key(item.symbol)),
+                .map(|item| item.symbol),
         );
-        keys.extend(
+        symbols.extend(
             program
                 .propositions()
                 .iter()
                 .skip(self.propositions)
-                .map(|item| symbol_key(item.symbol)),
+                .map(|item| item.symbol),
         );
-        keys.extend(
+        symbols.extend(
             program
                 .mathematical_definitions()
                 .iter()
                 .skip(self.mathematical_definitions)
-                .map(|item| symbol_key(item.symbol)),
+                .map(|item| item.symbol),
         );
-        keys.extend(
+        symbols.extend(
             program
                 .measures()
                 .iter()
                 .skip(self.measures)
-                .map(|item| symbol_key(item.symbol)),
+                .map(|item| item.symbol),
         );
-        keys.extend(
+        symbols.extend(
             program
                 .const_declarations()
                 .iter()
                 .skip(self.const_declarations)
-                .map(|item| symbol_key(item.symbol)),
+                .map(|item| item.symbol),
         );
-        keys.extend(
+        symbols.extend(
             program
                 .operators()
                 .iter()
                 .skip(self.operators)
-                .map(|item| symbol_key(item.symbol)),
+                .map(|item| item.symbol),
         );
-        keys.extend(
+        symbols.extend(
             program
                 .machine_token_bindings()
                 .iter()
                 .skip(self.typed_machine_token_bindings)
-                .map(|item| symbol_key(item.symbol)),
+                .map(|item| item.symbol),
         );
-        keys.extend(
+        symbols.extend(
             program
                 .domain_definitions()
                 .iter()
                 .skip(self.domain_definitions)
                 .flat_map(|domain| {
-                    std::iter::once(symbol_key(domain.symbol)).chain(
+                    std::iter::once(domain.symbol).chain(
                         program
                             .domain_operators(domain)
                             .iter()
-                            .map(|operator| symbol_key(operator.symbol)),
+                            .map(|operator| operator.symbol),
                     )
                 }),
         );
-        keys.extend(
+        symbols.extend(
             program
                 .wire_schemas()
                 .iter()
                 .skip(self.wire_schemas)
-                .map(|item| symbol_key(item.symbol)),
+                .map(|item| item.symbol),
         );
-        keys.extend(
+        symbols.extend(
             program
                 .machines()
                 .iter()
                 .skip(self.typed_machines)
-                .map(|item| symbol_key(item.symbol)),
+                .map(|item| item.symbol),
         );
-        keys.extend(self.completed_keys.iter().copied());
-        keys.sort_unstable();
-        keys.dedup();
-        keys
+        symbols.extend(self.completed_machines.iter().copied());
+        crate::source_state::references::DeclarationSelection::from_symbols(symbols)
     }
 
     pub(crate) fn completing(mut self, machines: &'completed [SymbolHandle]) -> Self {
@@ -2114,9 +2116,7 @@ pub(crate) fn close_typed_cohort(
             cohort,
         );
     if applied_signatures_walk_program {
-        lowerer
-            .typed_trees
-            .prepare_applied_callable_signatures()
+        crate::declarations::applied_callable_signatures::prepare(&mut lowerer.typed_trees)
             .map_err(|message| Diagnostic::error(message.to_owned()))?;
     }
     // Infer unannotated constants whose initializer type is already known
@@ -2427,6 +2427,8 @@ pub(crate) struct Lowerer<'source> {
     /// the machine's parameters; no other proof fact has that owner, so every
     /// other fact still rejects the suffix.
     pub(crate) admits_contract_policy_operators: bool,
+    /// The enclosing state’s published parameter and local types.
+    pub(crate) local_types: crate::expressions::statement::LocalTypes,
     /// Blocks an expression lowering produced whose statements the enclosing
     /// statement's lowering still owes (`statement::complete_blocks`).
     pub(crate) pending_blocks: Vec<PendingBlock>,
@@ -2508,15 +2510,9 @@ impl Lowerer<'_> {
         &mut self,
         machine: &crate::source_resolved::machine::Machine,
     ) -> Result<(), Diagnostic> {
-        let typed_machine = self
-            .with_type_reference_exposure(Some(machine.interface_exposure), |lowerer| {
-                lower_machine(lowerer, machine)
-            })?;
-        if let Some(view) = lower_token_binding_view(self, machine, &typed_machine)? {
-            self.typed_trees.push_machine_token_binding(view);
-        }
-        self.typed_trees.push_machine(typed_machine);
-        Ok(())
+        self.with_type_reference_exposure(Some(machine.interface_exposure), |lowerer| {
+            lower_machine(lowerer, machine)
+        })
     }
 
     fn lower_trait_declaration(

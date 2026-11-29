@@ -7,12 +7,12 @@
 //   * `trait Service<Policy satisfies Decider> { }` —
 //     satisfies-bounded trait parameter.
 //   * `RegistrarDecider satisfies Decider { machine pick(..) {
-//     Registrar::pick(..) } }` — a named implementation (a map,
+//     registrar_pick(..) } }` — a named implementation (a map,
 //     named apart from the data) filling a trait member from an
 //     existing machine.
 //   * `HostService satisfies Service<RegistrarDecider> { }` —
 //     the implementation used as the bounded argument.
-//   * `Registrar::pick(6)` — one intended implementation is
+//   * `registrar_pick(6)` — one intended implementation is
 //     called directly; `Decider::pick(6)` names no evidence.
 //
 // Compile-checked only: no standard-library dependency, no
@@ -22,13 +22,12 @@ trait Decider {
     machine pick(value: u64) -> u64;
 }
 
-data Registrar {}
 
 RegistrarDecider satisfies Decider {
-    machine pick(value: u64) -> u64 { Registrar::pick(value) }
+    machine pick(value: u64) -> u64 { registrar_pick(value) }
 }
 
-machine Registrar::pick(value: u64) -> u64 { value }
+machine registrar_pick(value: u64) -> u64 { value }
 
 trait Service<Policy satisfies Decider> { }
 
@@ -36,19 +35,19 @@ HostService satisfies Service<RegistrarDecider> { }
 
 data Main { hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
-    let picked: u64 = Registrar::pick(6);
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
+    let picked: u64 = registrar_pick(6);
     transition picked == 6 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

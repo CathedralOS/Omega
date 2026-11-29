@@ -158,6 +158,7 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
                 callee: machine(),
                 call_plan: target.functions[0].graph.call_plan.clone(),
                 arguments: Vec::new(),
+                claim_transfers: Vec::new(),
                 requirement_obligations: Vec::new(),
             },
         });
@@ -576,6 +577,66 @@ fn selection_honors_the_stored_call_plan_without_recomputing_it() {
 }
 
 #[test]
+fn cleanup_passes_its_owned_claim_to_the_selected_call() {
+    let shape = calling_conventions::ValueShape::for_integer(u64_type()).unwrap();
+    let call_plan = calling_conventions::evaluate_call_plan(
+        CallingPolicy::native_for_target(HOST()),
+        &CallSignature {
+            parameters: vec![shape],
+            result: None,
+        },
+    )
+    .unwrap();
+    let placement = call_plan.parameters[0].clone();
+    let argument = target_operations::TargetStructuralArgument {
+        opened_referent: None,
+        place: place(1),
+        access: StructuralAccess::Owned,
+        path: Vec::new(),
+        root_structural_type: ty(1),
+        structural_type: ty(1),
+        shape,
+        source_byte_offset: 0,
+        fixed_array_length: None,
+        element_stride: None,
+        indices: Vec::new(),
+        source: placement.clone().into(),
+        destination: placement,
+    };
+    let transfer = terminal_psi::ClaimTransfer {
+        claim: semantic_vocabulary::ClaimId::new(3).unwrap(),
+        argument_index: 0,
+        path: Vec::new(),
+    };
+    let owner = target_operations::CallSiteOwner::CleanupAction {
+        edge: edge(1),
+        action_ordinal: 0,
+    };
+    let cleanup = TargetUnitOperation::CleanupCall {
+        owner,
+        callee: machine(),
+        call_plan,
+        arguments: vec![argument],
+        claim_transfers: vec![transfer.clone()],
+        requirement_obligations: Vec::new(),
+    };
+    let block = block(1, vec![cleanup], return_unit(1));
+    let exit = crate::preparation::legalization_control::project(
+        machine(),
+        &block,
+        &[],
+        &[],
+        fixture_types(),
+    )
+    .unwrap();
+    let mut calls = exit.cleanup_calls();
+    let (actual_owner, call) = calls.next().expect("selected cleanup call");
+    assert_eq!(*actual_owner, owner);
+    assert_eq!(call.claim_transfers, [transfer]);
+    assert!(calls.next().is_none());
+}
+
+#[test]
 fn scalar_parameter_projection_uses_retained_abi_without_a_source_function() {
     let plan = plan(
         TerminalIdentityTableBuilder::default(),
@@ -650,7 +711,7 @@ fn retained_call_descriptor_origins_do_not_need_old_bodies_but_audit_does() {
             1,
             vec![
                 AbstractOperation::CallStructural {
-                    opened_referents: Vec::new(),
+                    opening: None,
                     psi_operation: op(1),
                     suspension_crossing: None,
                     callee: callee.into(),

@@ -690,6 +690,10 @@ pub(crate) mod capabilities {
                             None
                         }
                         OperationKind::RegisterAccess {
+                            service: Some(_),
+                            event: terminal_psi::RegisterAccessEvent::PortWrite { .. },
+                        } => None,
+                        OperationKind::RegisterAccess {
                             event:
                                 terminal_psi::RegisterAccessEvent::Read {
                                     register: terminal_psi::SystemRegister::Rflags,
@@ -3049,6 +3053,9 @@ pub(crate) mod execution {
     pub struct TerminalExecution<'artifact> {
         pub(crate) float_evaluation: crate::float_result_policy::FloatEvaluation,
         pub(crate) issued_layout_target: Option<Box<crate::layout_target::IssuedLayoutTarget>>,
+        /// Concrete reference types at the checked call's exact argument storage homes.
+        /// Used only while preparing that call, before the callee starts.
+        pub(crate) opened_call_references: RuntimeRows<StructuralRuntimePlace, StructuralTypeId>,
         pub(crate) call_observations: Option<Box<crate::call_observations::CallObservations>>,
         pub(crate) scalar_applications: Option<psi_scalar_applications::ScalarApplicationValues>,
         pub(crate) scalar_entry_checks: Option<psi_scalar_applications::ScalarEntryChecks>,
@@ -3097,6 +3104,9 @@ pub(crate) mod execution {
             RuntimeRows<StructuralRuntimePlace, StructuralByteArrayStorage>,
         pub(crate) array_initialization: ArrayInitialization,
         pub(crate) structural_cases: RuntimeRows<StructuralRuntimePlace, StructuralCaseContents>,
+        /// Concrete record storage installed at an authenticated package field.
+        pub(crate) package_owner_storage:
+            RuntimeRows<StructuralRuntimePlace, semantic_vocabulary::StructuralTypeId>,
         pub(crate) structural_host_atoms:
             RuntimeRows<StructuralRuntimePlace, HostStructuralPayload>,
         pub(crate) component_byte_arrays:
@@ -3260,6 +3270,7 @@ pub(crate) mod execution {
         },
         Structural {
             result: StructuralOperationResult,
+            opened_owner: Option<semantic_vocabulary::CallableContractId>,
             claim_origin: ResultClaimOrigin,
             expected_reference_backings: Vec<Vec<crate::storage::reference::ReferenceBacking>>,
             preserved_projected_qualifications: Vec<terminal_psi::StructuralPathQualification>,
@@ -3567,6 +3578,7 @@ pub(crate) mod execution {
                 structural_byte_storage: RuntimeRows::new(account.as_ref()),
                 array_initialization: ArrayInitialization::new(account.as_ref()),
                 structural_cases: RuntimeRows::new(account.as_ref()),
+                package_owner_storage: RuntimeRows::new(account.as_ref()),
                 structural_host_atoms: RuntimeRows::new(account.as_ref()),
                 component_byte_arrays: RuntimeRows::new(account.as_ref()),
                 component_lent_host_atoms: RuntimeRows::new(account.as_ref()),
@@ -3583,6 +3595,7 @@ pub(crate) mod execution {
                 access_view_occurrences,
                 current_machine,
                 current,
+                opened_call_references: RuntimeRows::new(account.as_ref()),
                 next_operation: 0,
                 entry_results: None,
                 scalar_applications: None,
@@ -4252,7 +4265,8 @@ pub(crate) mod execution {
                                         OperationKind::BoundaryCall { .. } => {
                                             self.execute_boundary_call(operation, handler, meter, components)?
                                         }
-                                        OperationKind::PortWrite { .. } => {
+                                        OperationKind::PortWrite { .. }
+                                        | OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::PortWrite { .. }, .. } => {
                                             self.execute_port_write(operation, handler)?
                                         }
                                         OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::MemoryFence { kind }, .. } => {

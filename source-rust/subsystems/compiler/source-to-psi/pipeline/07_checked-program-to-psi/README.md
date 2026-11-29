@@ -10,6 +10,11 @@ rows and source-record correspondence to that code owner.
 Its structural reading refuses unserved selection, query, native-formation and
 filesystem constructs before publication loses their meaning.
 
+For a call to a const-generic trait member, the entered body can be a
+specialization of the selected implementation. Publication checks the exact body
+named by the call and follows its recorded specialization back to the
+implementation and entry selected by the conformance.
+
 This factory does not supply missing source preparation or Build evaluation.
 Nonempty stage 04 preparation and other unserved authority requests still
 refuse with `no product route yet`. Publishing a separately served typed
@@ -45,6 +50,8 @@ and issues the checked source site together with its executable. Receipt account
 execution, admission and arguments using this [published invocation](../../representations/published-source-invocation/invocation.rs).
 
 Selection checking and publication use the same source occurrences from the accepted judgment.
+For a numeric cast, publication matches the sealed Core operation against both
+carriers on the typed cast before recording the invocation.
 The factory groups folded calls by emitted machine while preserving their order within each machine.
 It also orders machine selections by operation so publication can look up the exact source expression.
 

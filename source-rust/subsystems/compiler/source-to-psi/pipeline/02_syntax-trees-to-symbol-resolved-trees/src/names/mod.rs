@@ -33,14 +33,14 @@ pub(crate) mod member_namespaces;
 pub(crate) mod public_interfaces;
 mod repeated_locals;
 
-mod private_nested_calls;
 mod propositions;
+mod qualified_calls;
 pub(crate) mod recursive_tail_calls;
 pub(crate) mod requirement_namespaces;
 mod scopes;
 pub(crate) use scopes::{owned_conformance_namespace, owned_conformance_realization};
 mod paths;
-pub(crate) use paths::constant_owner_path;
+pub(crate) use paths::qualified_declaration_owners;
 mod statements;
 pub(crate) mod target_machine_families;
 pub(crate) mod target_siblings;
@@ -198,18 +198,25 @@ fn assign_program_symbols(
         diagnostics.push(error);
         return diagnostics;
     }
-    let callable_openings = match runtime_callable_types::CallableOpenings::of(program, runtime_callable_contracts) {
-        Ok(openings) => openings,
-        Err(errors) => { diagnostics.extend(errors); return diagnostics; }
-    };
-    if let Err(errors) =
-        runtime_callable_types::assign_signatures(program, symbols, runtime_callable_contracts, &callable_openings)
-    {
+    let mut callable_openings =
+        match runtime_callable_types::CallableOpenings::of(program, runtime_callable_contracts) {
+            Ok(openings) => openings,
+            Err(errors) => {
+                diagnostics.extend(errors);
+                return diagnostics;
+            }
+        };
+    assign_generic_application_origin_symbols(program, symbols, generic_origin_frontier);
+    assign_type_reference_symbols(program, symbols, &mut callable_openings);
+    if let Err(errors) = runtime_callable_types::assign_signatures(
+        program,
+        symbols,
+        runtime_callable_contracts,
+        &callable_openings,
+    ) {
         diagnostics.extend(errors);
         return diagnostics;
     }
-    assign_generic_application_origin_symbols(program, symbols, generic_origin_frontier);
-    assign_type_reference_symbols(program, symbols);
     type_references::assign_declaration_type_value_expression_symbols(program, symbols);
     propositions::assign_proposition_expression_symbols(program, symbols);
     mathematical::assign_mathematical_expression_symbols(program, symbols);
@@ -269,9 +276,14 @@ pub(crate) fn spelled_integers(syntax: &syntax_trees::SyntaxTrees) -> SpelledInt
     let mut family_heads = false;
     for (_, node) in syntax.type_references.iter_type_references() {
         match node {
-            TypeReferenceNode::Named(name) => spelled(
-                numerics::integer_carrier::FixedInteger::from_decimal_spelling(name.as_str(syntax)),
-            ),
+            TypeReferenceNode::Named(name) => {
+                family_heads |= matches!(name.as_str(syntax), "u" | "i");
+                spelled(
+                    numerics::integer_carrier::FixedInteger::from_decimal_spelling(
+                        name.as_str(syntax),
+                    ),
+                );
+            }
             TypeReferenceNode::Generic { base_name, .. } => {
                 family_heads |= matches!(base_name.as_str(syntax), "u" | "i");
             }
@@ -286,6 +298,10 @@ pub(crate) fn spelled_integers(syntax: &syntax_trees::SyntaxTrees) -> SpelledInt
                         .landing()
                         .and_then(|landing| match landing.landed_type {
                             numeric_literals::LandedIntegerType::Fixed(carrier) => Some(carrier),
+                            numeric_literals::LandedIntegerType::Unbounded(_) => {
+                                family_heads = true;
+                                None
+                            }
                             numeric_literals::LandedIntegerType::Addr => None,
                         }),
                 );
@@ -585,7 +601,7 @@ pub(crate) fn assign_body_symbols(
         &lowerer.pending_outcome_specific_contracts,
     )
     .map_err(|diagnostic| vec![diagnostic])?;
-    private_nested_calls::reject_private_nested_calls(&lowerer.symbol_resolved_trees)?;
+    qualified_calls::validate(&lowerer.symbol_resolved_trees)?;
     lowerer.symbol_resolved_trees.generic_binding_overlaps =
         repeated_locals::check_bindings(&lowerer.symbol_resolved_trees)?;
     Ok(())

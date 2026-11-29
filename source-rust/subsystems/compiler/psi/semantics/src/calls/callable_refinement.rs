@@ -271,19 +271,18 @@ fn callable_result_refinements(
             .result
             .structural()
             .ok_or_else(|| refuse(Some(body.id), "runtime value has no structural body result"))?;
-        let contents =
-            analysis
-                .result_contents(body.id)
-                .ok_or_else(|| match analysis.flow(body.id) {
-                    Err(error) => CallableResultRefinementError {
-                        machine: Some(body.id),
-                        detail: error.in_module(module),
-                    },
-                    Ok(_) => refuse(
-                        Some(body.id),
-                        "runtime value has no complete actual result origins",
-                    ),
-                })?;
+        let contents = analysis.result_contents(module, body.id).ok_or_else(|| {
+            match analysis.flow(body.id) {
+                Err(error) => CallableResultRefinementError {
+                    machine: Some(body.id),
+                    detail: error.in_module(module),
+                },
+                Ok(_) => refuse(
+                    Some(body.id),
+                    "runtime value has no complete actual result origins",
+                ),
+            }
+        })?;
         declared
             .validate_actual_result(&body.structural_parameters, result, &contents)
             .map_err(|detail| refuse(Some(body.id), detail))?;
@@ -461,13 +460,7 @@ pub fn contract_refinement_goals(
         _ => return Err("refinement result formal has another role"),
     }
     crate::membership_facts::input_membership_refinement(module, required, selected)?;
-    crate::membership_facts::normal_membership_refinement(
-        module,
-        required.result,
-        &required.proof.membership_ensures,
-        selected.result,
-        &selected.proof.membership_ensures,
-    )?;
+    crate::membership_facts::normal_membership_refinement(module, required, selected)?;
     let required_owner = required.evidence_owner;
     let selected_owner = selected.evidence_owner;
     let required_lanes = module

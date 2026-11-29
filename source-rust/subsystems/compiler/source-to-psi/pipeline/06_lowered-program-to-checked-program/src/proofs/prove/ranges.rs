@@ -48,8 +48,8 @@ divisor (`multiple_remainder_bound`), another provisional rule
 use std::cmp::Ordering;
 
 use proof_admission::{
-    IntegerAffineBoundConversionError, IntegerAffineWitness, IntegerCastChainWitness,
-    PrimitiveJudgment, ProofRule, check_integer_affine_bound_conversion,
+    CheckedIntegerAffineForm, IntegerAffineBoundConversionError, IntegerAffineWitness,
+    IntegerCastChainWitness, PrimitiveJudgment, ProofRule, check_integer_affine_bound_conversion,
     check_integer_affine_witness, check_integer_cast_bound_conversion,
     check_integer_cast_chain_witness, integer_affine_wrapping_evidence, map_integer_affine_bound,
 };
@@ -65,8 +65,10 @@ use super::{Bound, Direction, ProofNode, Prover, Unproven, node, primitive};
 fn chain_operands(expression: &ScalarTerm) -> Vec<(&ScalarTerm, &ScalarTerm)> {
     match expression {
         ScalarTerm::ExactIntegerDivide { left, right, .. }
-        | ScalarTerm::ExactIntegerRemainder { left, right, .. } => vec![(left, right)],
-        ScalarTerm::WrappingIntegerSubtract { left, right, .. }
+        | ScalarTerm::WrappingIntegerDivide { left, right, .. }
+        | ScalarTerm::ExactIntegerRemainder { left, right, .. }
+        | ScalarTerm::WrappingIntegerRemainder { left, right, .. }
+        | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
         | ScalarTerm::SaturatingIntegerSubtract { left, right, .. } => vec![(left, right)],
         ScalarTerm::WrappingIntegerAdd { left, right, .. }
         | ScalarTerm::SaturatingIntegerAdd { left, right, .. }
@@ -112,6 +114,109 @@ struct OffsetRoom {
 }
 
 impl Prover<'_> {
+    /// The kernel identifies the headroom each wrapping step needs. Use the
+    /// same guard proofs for bounds against constants and against the input.
+    fn affine_image_with_guards(
+        &mut self,
+        form: &CheckedIntegerAffineForm,
+        root_bound: ProofNode,
+    ) -> Option<(Proposition, ProofNode)> {
+        match map_integer_affine_bound(form, &root_bound.conclusion) {
+            Ok(image) => Some((image, root_bound)),
+            Err(IntegerAffineBoundConversionError::WrappingEvidenceMissing) => {
+                let guards = integer_affine_wrapping_evidence(form, &root_bound.conclusion).ok()?;
+                let mut proofs = vec![root_bound];
+                for guard in guards {
+                    proofs.push(self.prove(&guard).ok()?);
+                }
+                let premises =
+                    Proposition::Conjunction(proofs.iter().map(|p| p.conclusion.clone()).collect());
+                let image = map_integer_affine_bound(form, &premises).ok()?;
+                Some((
+                    image,
+                    node(premises, ProofRule::ConjunctionIntroduction(proofs)),
+                ))
+            }
+            Err(_) => None,
+        }
+    }
+
+    /// A nonzero constant offset orders a wrapped result against its own
+    /// input only when the checked affine step proves no wrap occurred.
+    pub(super) fn relative_wrapping_order(
+        &mut self,
+        root: &ScalarTerm,
+        target: &ScalarTerm,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        if !matches!(root, ScalarTerm::Value { .. }) {
+            return None;
+        }
+        let (definition, expression) = if let ScalarTerm::Value { id, .. } = target {
+            let (axiom, expression) = self.value_definition(*id)?;
+            (Some(axiom), expression)
+        } else {
+            (None, target)
+        };
+        let (left, right) = match expression {
+            ScalarTerm::WrappingIntegerAdd { left, right, .. }
+            | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
+                if left.as_ref() == root =>
+            {
+                (left, right)
+            }
+            ScalarTerm::WrappingIntegerAdd { left, right, .. } if right.as_ref() == root => {
+                (right, left)
+            }
+            _ => return None,
+        };
+        let witness = self.step_witness(left, right, target, definition)?;
+        let form = check_integer_affine_witness(self.context, self.axioms, &witness).ok()?;
+        let equal = self.reflexive(Proposition::Equal(root.clone(), root.clone()))?;
+        let base = node(
+            Proposition::LessOrEqual(root.clone(), root.clone()),
+            ProofRule::IntegerOrderWeakening {
+                relation: Box::new(equal),
+            },
+        );
+        let (image, root_bound) = self.affine_image_with_guards(&form, base)?;
+        let proof = node(
+            image.clone(),
+            ProofRule::IntegerAffineBound {
+                root_bound: Box::new(root_bound),
+                witness,
+            },
+        );
+        if &image == goal {
+            return Some(proof);
+        }
+        let weak = super::weaken(proof).ok()?;
+        (&weak.conclusion == goal).then_some(weak)
+    }
+
+    fn step_witness(
+        &self,
+        root: &ScalarTerm,
+        sibling: &ScalarTerm,
+        target: &ScalarTerm,
+        definition: Option<usize>,
+    ) -> Option<IntegerAffineWitness> {
+        let mut witness = IntegerAffineWitness {
+            root: root.clone(),
+            target: target.clone(),
+            definition_axioms: Vec::new(),
+            literal_axioms: Vec::new(),
+        };
+        if let Some(axiom) = definition {
+            witness.definition_axioms.push(axiom);
+            witness.literal_axioms.push(match sibling {
+                semantic_vocabulary::scalar_integer_literal!() => None,
+                _ => Some(self.landing(sibling, axiom)?),
+            });
+        }
+        Some(witness)
+    }
+
     /// The earlier axiom that fixes `term` to a literal, which a chain step
     /// cites as the landing of its literal operand.
     pub(super) fn landing(&self, term: &ScalarTerm, before: usize) -> Option<usize> {
@@ -142,18 +247,8 @@ impl Prover<'_> {
             if !matches!(root, ScalarTerm::Value { .. }) {
                 continue;
             }
-            let landing = match sibling {
-                ScalarTerm::Integer { .. } => None,
-                _ => match self.landing(sibling, axiom) {
-                    Some(landing) => Some(landing),
-                    None => continue,
-                },
-            };
-            let witness = IntegerAffineWitness {
-                root: root.clone(),
-                target: subject.clone(),
-                definition_axioms: vec![axiom],
-                literal_axioms: vec![landing],
+            let Some(witness) = self.step_witness(root, sibling, subject, Some(axiom)) else {
+                continue;
             };
             let Ok(form) = check_integer_affine_witness(self.context, self.axioms, &witness) else {
                 continue;
@@ -162,39 +257,10 @@ impl Prover<'_> {
                 let Ok(root_bound) = self.evidence(root, root_direction) else {
                     continue;
                 };
-                let (image, root_bound) =
-                    match map_integer_affine_bound(&form, &root_bound.conclusion) {
-                        Ok(image) => (image, root_bound),
-                        Err(IntegerAffineBoundConversionError::WrappingEvidenceMissing) => {
-                            // A wrapping endpoint can need headroom on its other side.
-                            // Prove precisely the guards the kernel requests.
-                            let Ok(guards) =
-                                integer_affine_wrapping_evidence(&form, &root_bound.conclusion)
-                            else {
-                                continue;
-                            };
-                            let guard_proofs = guards.iter().map(|guard| self.prove(guard));
-                            let Ok(proofs) = std::iter::once(Ok(root_bound))
-                                .chain(guard_proofs)
-                                .collect::<Result<Vec<_>, _>>()
-                            else {
-                                continue;
-                            };
-                            let premises = Proposition::Conjunction(
-                                proofs
-                                    .iter()
-                                    .map(|proof| proof.conclusion.clone())
-                                    .collect(),
-                            );
-                            let Ok(image) = map_integer_affine_bound(&form, &premises) else {
-                                continue;
-                            };
-                            let root_bound =
-                                node(premises, ProofRule::ConjunctionIntroduction(proofs));
-                            (image, root_bound)
-                        }
-                        Err(_) => continue,
-                    };
+                let Some((image, root_bound)) = self.affine_image_with_guards(&form, root_bound)
+                else {
+                    continue;
+                };
                 let literal = match (&image, direction) {
                     (Proposition::LessOrEqual(left, right), Direction::Upper)
                         if left == subject =>
@@ -757,7 +823,8 @@ impl Prover<'_> {
             let endpoint = match direction {
                 Direction::Lower => IntegerMathTerm::carrier_minimum(source_type),
                 Direction::Upper => IntegerMathTerm::carrier_maximum(source_type),
-            };
+            }
+            .ok_or("the declared integer type has no endpoint in this direction")?;
             let goal = match direction {
                 Direction::Lower => Proposition::IntegerMathLessOrEqual(endpoint, term.clone()),
                 Direction::Upper => Proposition::IntegerMathLessOrEqual(term.clone(), endpoint),
@@ -955,7 +1022,10 @@ impl Prover<'_> {
             && let Some(index) = self.find_axiom_before(divisor, upper_axiom)
             && matches!(
                 self.axioms.get(index),
-                Some(Proposition::Equal(_, ScalarTerm::Integer { .. }))
+                Some(Proposition::Equal(
+                    _,
+                    semantic_vocabulary::scalar_integer_literal!()
+                ))
             )
             && !std::mem::replace(&mut seen[index], true)
         {
@@ -974,7 +1044,7 @@ impl Prover<'_> {
                     let expandable = matches!(
                         rhs,
                         ScalarTerm::Value { .. }
-                            | ScalarTerm::Integer { .. }
+                            | semantic_vocabulary::scalar_integer_literal!()
                             | ScalarTerm::IntegerWiden { .. }
                             | ScalarTerm::IntegerExactCast { .. }
                             | ScalarTerm::ExactIntegerAdd { .. }

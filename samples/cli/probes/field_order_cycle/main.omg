@@ -17,7 +17,7 @@
 data Pair requires left <= right, { left: u64; right: u64; }
 data Storage { pair: Pair; }
 
-machine Storage::walk(storage: @mutable Storage, choose_left: bool) {
+machine walk(storage: @mutable Storage, choose_left: bool) {
     transition choose_left {
         true -> seed_left(storage),
         false -> seed_right(storage)
@@ -43,19 +43,19 @@ machine Storage::walk(storage: @mutable Storage, choose_left: bool) {
 
 data Main { storage: Storage; hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
-    Storage::walk(@mutable main.storage, true);
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
+    walk(@mutable main.storage, true);
     transition main.storage.pair.left == 2 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

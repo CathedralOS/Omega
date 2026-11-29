@@ -178,7 +178,15 @@ fn advance<'m>(
                         call.structural_arguments,
                     )
                 } else if let Some(call) = op.kind.callable_invocation() {
-                    let callee = computed.selected_at(module, boundary, frame, op.id, &call)?;
+                    let callee = match computed.selected_at(module, boundary, frame, op.id, &call) {
+                        Some(computed::Dispatch::Machine(id)) => id,
+                        Some(computed::Dispatch::Fork(count)) => {
+                            return Some(Advance::Fork((0..count).collect::<Vec<_>>().into()));
+                        }
+                        // The unknown call may obscure the inputs to a later wait.
+                        // Include this site when checking the unfinished path.
+                        None => return Some(Advance::OpaqueReturn),
+                    };
                     (
                         Some(SelectedCall::Local(callee)),
                         call.arguments,

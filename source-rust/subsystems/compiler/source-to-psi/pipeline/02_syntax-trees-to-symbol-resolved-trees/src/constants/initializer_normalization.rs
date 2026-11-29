@@ -478,6 +478,9 @@ mod resolved_payload {
                     numeric_literals::LandedIntegerType::Fixed(carrier)
                 }
                 BuiltinTypeAtom::Address => numeric_literals::LandedIntegerType::Addr,
+                BuiltinTypeAtom::UnboundedInteger(sign) => {
+                    numeric_literals::LandedIntegerType::Unbounded(sign)
+                }
                 _ => {
                     return Err(
                         "materialized initializer has an unsupported builtin carrier".into(),
@@ -496,7 +499,7 @@ mod resolved_payload {
             let value = literal
                 .value_bignum()
                 .ok_or("materialized initializer integer exceeds canonical storage")?;
-            if !integer_type.value_carrier().admits(&value) {
+            if !integer_type.admits(&value) {
                 return Err(format!(
                     "materialized const value `{value}` does not fit `{integer_type}`"
                 ));

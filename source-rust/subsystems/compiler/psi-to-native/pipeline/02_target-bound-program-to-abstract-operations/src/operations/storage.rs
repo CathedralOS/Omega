@@ -449,6 +449,7 @@ pub(crate) mod borrowed_windows {
         operation: &Operation,
         machine: &TerminalMachine,
         structural_types: &[StructuralTypeDeclaration],
+        packages: &terminal_semantics::packages::CheckedPackageSites,
     ) -> Result<AbstractOperation, LoweringError> {
         match &operation.kind {
             OperationKind::MoveStructuralField {
@@ -466,6 +467,7 @@ pub(crate) mod borrowed_windows {
                 operation,
                 machine,
                 structural_types,
+                packages.stored_type(machine.id, operation.id),
                 *destination,
                 *disposition,
                 path,
@@ -570,6 +572,7 @@ pub(crate) mod borrowed_windows {
         operation: &Operation,
         machine: &TerminalMachine,
         structural_types: &[StructuralTypeDeclaration],
+        opened_value_type: Option<StructuralTypeId>,
         destination: PlaceId,
         disposition: terminal_psi::StructuralStoreDisposition,
         path: &[StructuralPathSegment],
@@ -625,10 +628,13 @@ pub(crate) mod borrowed_windows {
         let Some(source) = source_signature(machine, value.place) else {
             return Err(invalid("stored value has no declared source signature"));
         };
-        if source.structural_type != projection.structural_type {
+        let opened_value_type =
+            opened_value_type.filter(|opened| *opened != projection.structural_type);
+        let expected = opened_value_type.unwrap_or(projection.structural_type);
+        if source.structural_type != expected {
             return Err(invalid(&format!(
                 "stored carrier {:?} differs from window carrier {:?}",
-                source.structural_type, projection.structural_type,
+                source.structural_type, expected,
             )));
         }
         if !required
@@ -661,6 +667,7 @@ pub(crate) mod borrowed_windows {
             path: path.to_vec(),
             field,
             value: value.clone(),
+            opened_value_type,
         })
     }
 
@@ -1308,6 +1315,7 @@ pub(crate) mod structural_leaf_copy {
         machine: &TerminalMachine,
         module: &terminal_psi::TerminalModule,
         structural_types: &[StructuralTypeDeclaration],
+        packages: &terminal_semantics::packages::CheckedPackageSites,
         source: PlaceId,
         path: StructuralCopyPath,
     ) -> Result<AbstractOperation, LoweringError> {
@@ -1365,6 +1373,21 @@ pub(crate) mod structural_leaf_copy {
         }
         .ok_or_else(|| invalid("copy path does not select a readable declared leaf"))?;
         let expected_type = result.structural_type;
+        let package_storage_type =
+            if let Some(field) = packages.projected_field(machine.id, operation.id) {
+                if packages
+                    .field_type(machine.id, operation.id, field)
+                    .and_then(terminal_psi::StructuralFieldType::as_structural)
+                    != Some(expected_type)
+                {
+                    return Err(invalid(
+                        "copy result differs from its checked package projection",
+                    ));
+                }
+                (selected_type != expected_type).then_some(selected_type)
+            } else {
+                None
+            };
         let occurrence_access = match &path {
             StructuralCopyPath::Ordinary(path) if path.is_empty() => {
                 Some(signature.descriptor_access(structural_types))
@@ -1372,6 +1395,7 @@ pub(crate) mod structural_leaf_copy {
             _ => None,
         };
         if selected_type != expected_type
+            && package_storage_type.is_none()
             && !terminal_semantics::shared_descriptor_copy_matches(
                 structural_types.iter(),
                 selected_type,
@@ -1410,6 +1434,7 @@ pub(crate) mod structural_leaf_copy {
             result: result.clone(),
             source,
             path,
+            package_storage_type,
         })
     }
 
@@ -1485,6 +1510,7 @@ pub(crate) mod structural_scalar_fields {
         machine: &TerminalMachine,
         structural_types: &[StructuralTypeDeclaration],
         module: &terminal_psi::TerminalModule,
+        packages: &terminal_semantics::packages::CheckedPackageSites,
         value_types: &BTreeMap<semantic_vocabulary::ValueId, ScalarType>,
     ) -> Result<AbstractOperation, LoweringError> {
         match &operation.kind {
@@ -1499,6 +1525,7 @@ pub(crate) mod structural_scalar_fields {
                 machine,
                 structural_types,
                 module,
+                packages,
                 value_types,
                 *destination,
                 path,
@@ -1575,6 +1602,7 @@ pub(crate) mod structural_scalar_fields {
         machine: &TerminalMachine,
         structural_types: &[StructuralTypeDeclaration],
         module: &terminal_psi::TerminalModule,
+        packages: &terminal_semantics::packages::CheckedPackageSites,
         value_types: &BTreeMap<semantic_vocabulary::ValueId, ScalarType>,
         destination: PlaceId,
         path: &[StructuralPathSegment],
@@ -1686,9 +1714,14 @@ pub(crate) mod structural_scalar_fields {
             field,
         )
         .ok_or_else(|| invalid("selected path has no exact field declaration"))?;
+        let opened_callable = opened_store_contract(
+            &declaration.field_type,
+            packages.stored_field_type(machine.id, operation.id),
+            scalar_type,
+        )
+        .map_err(invalid)?;
         if terminal_semantics::scalar_field_requires_evidence(&declaration.field_type)
             != range_obligation.is_some()
-            || declaration.field_type.scalar_type() != Some(scalar_type)
         {
             return Err(invalid(
                 "stored scalar type or receiving obligation differs from the field",
@@ -1699,9 +1732,29 @@ pub(crate) mod structural_scalar_fields {
             destination,
             path: path.to_vec(),
             field,
+            opened_callable,
             value: AbstractResult { value, scalar_type },
             range_obligation,
         })
+    }
+
+    fn opened_store_contract(
+        declared: &StructuralFieldType,
+        checked: Option<&StructuralFieldType>,
+        value: ScalarType,
+    ) -> Result<Option<semantic_vocabulary::CallableContractId>, &'static str> {
+        match checked {
+            None if declared.scalar_type() == Some(value) => Ok(None),
+            Some(StructuralFieldType::Scalar(ScalarType::Callable(opened)))
+                if matches!(
+                    declared,
+                    StructuralFieldType::Scalar(ScalarType::Callable(_))
+                ) && value == ScalarType::Callable(*opened) =>
+            {
+                Ok(Some(*opened))
+            }
+            _ => Err("stored scalar type or receiving obligation differs from the field"),
+        }
     }
 
     pub(crate) fn owned_storage_destination(
@@ -1894,5 +1947,42 @@ pub(crate) mod structural_scalar_fields {
             .filter(|declaration| declaration.id == structural_type);
         let declaration = matching.next()?;
         matching.next().is_none().then_some(declaration)
+    }
+
+    #[cfg(test)]
+    mod package_store_tests {
+        use super::*;
+        use semantic_vocabulary::CallableContractId;
+
+        #[test]
+        fn only_the_checked_store_can_change_the_declared_callback_contract() {
+            let public = CallableContractId::new(1).unwrap();
+            let opened = CallableContractId::new(2).unwrap();
+            let crossed = CallableContractId::new(3).unwrap();
+            let field = StructuralFieldType::Scalar(ScalarType::Callable(public));
+            let receipt = StructuralFieldType::Scalar(ScalarType::Callable(opened));
+
+            assert_eq!(
+                opened_store_contract(&field, None, ScalarType::Callable(public)),
+                Ok(None)
+            );
+            assert!(opened_store_contract(&field, None, ScalarType::Callable(opened)).is_err());
+            assert_eq!(
+                opened_store_contract(&field, Some(&receipt), ScalarType::Callable(opened)),
+                Ok(Some(opened))
+            );
+            assert!(
+                opened_store_contract(&field, Some(&receipt), ScalarType::Callable(crossed))
+                    .is_err()
+            );
+            assert!(
+                opened_store_contract(
+                    &StructuralFieldType::Scalar(ScalarType::Boolean),
+                    Some(&receipt),
+                    ScalarType::Callable(opened)
+                )
+                .is_err()
+            );
+        }
     }
 }

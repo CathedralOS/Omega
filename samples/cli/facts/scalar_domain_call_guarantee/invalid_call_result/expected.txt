@@ -1,1 +1,2 @@
-cannot prove scalar result domain
+cannot prove the value of this cast is in the domain it adds
+domain `i64::Nonnegative` requires `self >= 0`

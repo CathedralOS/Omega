@@ -10,7 +10,10 @@ machine main() crashes Trap {
     let offset_left: u32 in |units|::u32::Offset = 4u32 as + |units|::u32::Offset;
     let offset_right: u32 in |units|::u32::Offset = 9u32 as + |units|::u32::Offset;
     let offset: u32 in |units|::u32::Offset = offset_left + offset_right;
-    transition (distance as - |units|::u32::Distance) == 7u32 && (span as - |units|::u32::Span) == 21u32 && (offset as - |units|::u32::Offset) == 33u32 {
+    let first: |units|::Ticket in |units|::Ticket::Stamped = |units|::stamp(|units|::Ticket { number: 4 });
+    let second: |units|::Ticket in |units|::Ticket::Stamped = |units|::stamp(|units|::Ticket { number: 7 });
+    let merged: i32 = first + second;
+    transition (distance as - |units|::u32::Distance) == 7u32 && (span as - |units|::u32::Span) == 21u32 && (offset as - |units|::u32::Offset) == 33u32 && merged == 7 {
         true -> done(),
         false -> wrong()
     }

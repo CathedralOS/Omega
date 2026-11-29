@@ -49,6 +49,8 @@ use terminal_psi::{
     Operation, OperationKind, RecordFieldValue, StructuralAccess, StructuralTypeShape,
 };
 
+mod package_fields;
+
 use super::{Backing, Lineage, Shape, Storage, StorageAddresses, index};
 use crate::refusal;
 use terminal_check_tables::RefusalReason;
@@ -77,6 +79,9 @@ pub(super) enum Stored {
     /// exclusively. Only this call may supply the returned leaf identities;
     /// an earlier snapshot never names the contents after it.
     Established,
+    /// Elements behind an incoming view may have changed. The descriptor
+    /// itself, including its stored length, keeps its reaching value.
+    ViewPayload,
     /// A call may write through contents whose backing cannot be enumerated.
     /// This invalidates possible aliases; it establishes no replacement value.
     UnknownPayloadWrite {
@@ -225,11 +230,12 @@ impl<'a> Storage<'a> {
         value_types: &IdTable<ValueId, ScalarType>,
     ) -> Checked<Vec<Logged>> {
         let mut log = Vec::new();
+        let package_sites = std::cell::OnceCell::new();
         for block in &self.lowered.blocks {
             for (position, operation) in block.operations.iter().enumerate() {
-                for (lineage, stored) in
-                    self.stored_by(references, tables, operation, value_types)?
-                {
+                let mut writes = self.stored_by(references, tables, operation, value_types)?;
+                self.package_field_moves(operation, &package_sites, &mut writes)?;
+                for (lineage, stored) in writes {
                     log.push(Logged {
                         destination: lineage.clone(),
                         backing: Backing::direct(lineage),
@@ -668,6 +674,13 @@ impl<'a> Storage<'a> {
             | OperationKind::ByteSequencePredicate { .. } => self.observed_byte_views(operation)?,
             // A fence orders observations without replacing any stored value.
             OperationKind::AtomicFence { .. } => {}
+            // A completed port output changes the external device. It takes
+            // scalar operands and writes no Omega storage place.
+            OperationKind::PortWrite { .. }
+            | OperationKind::RegisterAccess {
+                service: Some(_),
+                event: terminal_psi::RegisterAccessEvent::PortWrite { .. },
+            } if matches!(operation.result, terminal_psi::OperationResult::Unit) => {}
             // The operations that only observe storage.
             OperationKind::PrimitiveScalarRead { .. }
             | OperationKind::StorageAddress { .. }
@@ -730,6 +743,7 @@ impl<'a> Storage<'a> {
                         })?;
                     for &value in actuals {
                         let origin = terminal_semantics::storage::native_borrows::address_origin(
+                            self.module,
                             self.lowered,
                             value,
                         );

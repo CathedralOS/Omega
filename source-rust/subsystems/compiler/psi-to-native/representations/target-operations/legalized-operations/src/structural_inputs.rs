@@ -500,7 +500,13 @@ pub mod structural_reference_input {
                             *referent,
                             position + 1,
                             scalar_descriptor,
-                            if scalar_descriptor { 16 } else { 8 },
+                            if scalar_descriptor
+                                || declarations.storage_inputs().is_package_witness(*referent)
+                            {
+                                runtime_abi::ScalarReferenceLayout::NATIVE.byte_size
+                            } else {
+                                8
+                            },
                         )
                     }
                     (
@@ -611,11 +617,14 @@ pub mod structural_reference_input {
         scalar: ScalarType,
         declarations: &NativeGeometry<'_>,
     ) -> Option<PrimitiveAccessGeometry> {
-        if destination.multiplicity() == terminal_psi::StructuralMultiplicity::Linear
-            || (path.is_empty()
-                && destination.multiplicity() != terminal_psi::StructuralMultiplicity::Unrestricted)
-            || matches!(scalar, ScalarType::Integer(integer) if integer.is_address())
-        {
+        let owns_claims = matches!(destination,
+            operation_operands::structural_stores::StructuralScalarStoreDestination::OwnedResult { result, .. }
+                if !result.qualification_establishments.is_empty() || !result.claims.is_empty());
+        if !terminal_semantics::primitive_store_preserves_custody(
+            destination.multiplicity(),
+            owns_claims,
+            path,
+        ) {
             return None;
         }
         match destination {
@@ -629,13 +638,7 @@ pub mod structural_reference_input {
                     return None;
                 }
             }
-            operation_operands::structural_stores::StructuralScalarStoreDestination::OwnedResult {
-                result, ..
-            } => {
-                if !result.qualification_establishments.is_empty() || !result.claims.is_empty() {
-                    return None;
-                }
-            }
+            operation_operands::structural_stores::StructuralScalarStoreDestination::OwnedResult { .. } => {}
             operation_operands::structural_stores::StructuralScalarStoreDestination::OwnedBlockParameter {
                 parameter,
                 ..
@@ -1769,6 +1772,17 @@ pub mod structural_reference_input {
         let expected = expected.and_then(|identity| find_structural_type(declarations, identity));
         let geometry =
             reference_geometry(initial_root, initial_path, declarations, |root, path| {
+                // The address of a whole opaque referent crosses the ABI without
+                // assigning any size or field offsets to its hidden representation.
+                if path.is_empty()
+                    && expected.is_some_and(|expected| expected.id == root)
+                    && matches!(
+                        find_structural_type(declarations, root)?.shape,
+                        StructuralTypeShape::Opaque
+                    )
+                {
+                    return Some((root, 0, Vec::new()));
+                }
                 runtime_projection_with_leaf_type(
                     root,
                     path,

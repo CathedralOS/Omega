@@ -1699,9 +1699,7 @@ pub(crate) mod const_arguments {
                     };
                     let primitive = match carrier {
                         Carrier::Integer(landed) => {
-                            crate::source_state::types::PrimitiveType::Integer(
-                                landed.value_carrier(),
-                            )
+                            crate::source_state::types::PrimitiveType::from_landed_integer(landed)
                         }
                         Carrier::Boolean => crate::source_state::types::PrimitiveType::Bool,
                     };
@@ -1887,7 +1885,7 @@ pub(crate) mod const_arguments {
                         ..Default::default()
                     };
                     match program.prepare_callable_scalar_argument(
-                        crate::source_state::types::PrimitiveType::Integer(landed.value_carrier()),
+                        crate::source_state::types::PrimitiveType::from_landed_integer(*landed),
                         &argument,
                     ) {
                         Ok(ExpressionNode::Integer(value)) => Ok(Some(
@@ -4336,37 +4334,48 @@ pub(crate) fn lower_type_reference_into_table(
     lowerer: &mut Lowerer,
     type_reference: &resolved::types::TypeReference,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
-    let first = lowerer
-        .typed_trees
-        .type_reference_table
-        .type_reference_count();
-    let reference = lower_type_reference_into_trees_with_exposure(
+    lower_declared_type(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
-        type_reference,
+        lowerer.source_owner,
         lowerer.type_reference_exposure,
-    )?;
-    retain_new_type_owners(lowerer, first)?;
+        type_reference,
+    )
+}
+
+pub(crate) fn lower_declared_type(
+    source: &resolved::SymbolResolvedTrees,
+    target: &mut typed::TypedTrees,
+    owner: symbols::SymbolHandle,
+    exposure: Option<AuthoredDeclarationSelectionExposure>,
+    reference: &resolved::types::TypeReference,
+) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
+    let first = target.type_reference_table.type_reference_count();
+    let reference =
+        lower_type_reference_into_trees_with_exposure(source, target, reference, exposure)?;
+    retain_new_type_owners(target, owner, first)?;
     Ok(reference)
 }
 
 /// A declared type keeps its lexical owner when another reader later uses it.
 /// Supplied arguments already retain their own owners and must keep them.
-fn retain_new_type_owners(lowerer: &mut Lowerer, first: usize) -> Result<(), Diagnostic> {
-    if !lowerer.source_owner.is_valid() {
+fn retain_new_type_owners(
+    target: &mut typed::TypedTrees,
+    owner: symbols::SymbolHandle,
+    first: usize,
+) -> Result<(), Diagnostic> {
+    if !owner.is_valid() {
         return Ok(());
     }
-    let references = lowerer
-        .typed_trees
+    let references = target
         .type_reference_table
         .type_reference_rows_from(first)
         .map(|(reference, _)| reference)
         .collect::<Vec<_>>();
     for reference in references {
-        lowerer
-            .typed_trees
+        target
             .type_reference_table
-            .retain_operand_lifetime_owner(reference, lowerer.source_owner)
+            .retain_operand_lifetime_owner(reference, owner)
             .map_err(Diagnostic::error)?;
     }
     Ok(())
@@ -4410,7 +4419,7 @@ pub(crate) fn lower_type_reference_handle_from_table(
         type_reference,
         Some(AuthoredDeclarationSelectionExposure::PrivateImplementation),
     )?;
-    retain_new_type_owners(lowerer, first)?;
+    retain_new_type_owners(&mut lowerer.typed_trees, lowerer.source_owner, first)?;
     Ok(reference)
 }
 
@@ -4528,6 +4537,79 @@ pub(crate) fn retain_type_reference_selection(
         })
 }
 
+/// A closed trait used as a value has one ordinary field per named requirement.
+/// Retain the requirement's own symbol and callable type so projections cannot
+/// substitute a different route with the same signature. Declarations needing
+/// other evidence have no storage shape until that evidence can be represented.
+fn retain_operation_record(
+    source: &resolved::SymbolResolvedTrees,
+    typed: &mut typed::TypedTrees,
+    symbol: SymbolHandle,
+) {
+    if !source.symbols.symbols().nodes().is_valid(symbol)
+        || source.symbols.get(symbol).kind != symbols::SymbolKind::Trait
+        || typed.data_definition_by_symbol(symbol).is_some()
+    {
+        return;
+    }
+    let Some(owner) = source.roots.trait_definition(symbol) else {
+        return;
+    };
+    if !owner.lifetime_parameters.is_empty()
+        || !owner.type_parameters.is_empty()
+        || !owner.conformance_bounds.is_empty()
+        || !owner.requires.is_empty()
+        || owner.refines.is_some()
+        || !owner.refinement_clauses.is_empty()
+        || owner.machines.is_empty()
+        || source
+            .symbols
+            .child_handles(symbol)
+            .into_iter()
+            .flatten()
+            .any(|field| source.symbols.get(field).kind == symbols::SymbolKind::Field)
+    {
+        return;
+    }
+    let operations = source.trait_machine_signatures(owner.machines);
+    if operations.iter().any(|op| {
+        !op.symbol.is_valid()
+            || source.symbols.get(op.symbol).parent != symbol
+            || !op.lifetime_parameters.is_empty()
+            || !op.type_parameters.is_empty()
+            || !op.conformance_bounds.is_empty()
+    }) {
+        return;
+    }
+    let mut record = typed::data::DataDefinition {
+        symbol,
+        name: crate::lowerer::name::lower_name(&owner.name),
+        is_public: owner.is_public,
+        ..Default::default()
+    };
+    for operation in operations {
+        let tables = &mut typed.tables;
+        let contract = tables.runtime_callable_lowering.requirement(
+            &mut tables.runtime_callable_contracts,
+            operation.symbol,
+            symbol,
+        );
+        let type_reference = typed
+            .type_reference_table
+            .insert(typed::types::TypeReferenceNode::Callable { contract });
+        typed.push_data_member(
+            &mut record,
+            typed::data::DataMember::Field(typed::data::DataField {
+                symbol: operation.symbol,
+                name: crate::lowerer::name::lower_name(&operation.name),
+                type_reference,
+                ..Default::default()
+            }),
+        );
+    }
+    typed.push_data_definition(record);
+}
+
 pub(crate) fn lower_named_type_reference(
     source_trees: &resolved::SymbolResolvedTrees,
     typed_trees: &mut typed::TypedTrees,
@@ -4578,6 +4660,7 @@ pub(crate) fn lower_named_type_reference(
                 symbol,
                 name: crate::lowerer::name::lower_name(name),
             });
+    retain_operation_record(source_trees, typed_trees, symbol);
     if source_trees.const_declaration(symbol).is_some() {
         typed_trees
             .type_reference_table

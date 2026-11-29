@@ -47,7 +47,8 @@ by the kernel. When some arrival cannot be proved, the inferred facts are
 discarded and the join is reported in `MachineDischarge::weakened_joins`.
 The original declared predicate, if any, stays mandatory and its arrivals are
 checked again. A join that dominates one of its arrivals needs an induction
-hypothesis. This inference skips it. A dispatch arm's payload parameters are
+hypothesis. A ranked recursive head may take the input expression of a return
+equality as a candidate, checked on entry and on every backedge. A dispatch arm's payload parameters are
 bound by `DispatchBinding` rows, and lowering mints no arrival for them.
 
 Nothing here reads a name or text: values are compared by identity.
@@ -263,18 +264,12 @@ fn available_place(
         .is_some_and(|formal| formal.place == place && formal.position == position)
 }
 
-/// A join can name an integer result or a scalar snapshot established on a
-/// call's normal return when that operation dominates the join. For example,
-/// a guard after a callback can describe the exact contents it returned even
-/// if one arm of `&&` never reads them. Later reads still have to find their
-/// reaching value independently.
-///
-/// Only integers are admitted, because they carry the bounds a guard
-/// establishes. A dominating Boolean result adds no bound, only another
-/// alternative per arrival: `left == right && count == 2` over byte views
-/// then left a predicate whose case split exhausted the prover's bounded
-/// disjunction search (`byte_view_elements.rs`). Leaving a value out only
-/// weakens the predicate.
+/// An arrival may name a dominating integer, the case at an established
+/// storage boundary, or a Boolean returned by an external operation. A
+/// second call can return a different Boolean, so its own identity matters.
+/// Expand computed Boolean comparisons into facts about their operands.
+/// Keeping those intermediate results too introduces redundant alternatives
+/// when the prover splits a join over a byte-view comparison.
 fn available_value(
     lowered: &TerminalMachine,
     tables: &MachineTables,
@@ -295,19 +290,42 @@ fn available_value(
         .map(|row| (row.origin, row.scalar_type))
     {
         Some((ValueOrigin::MachineParameter { .. }, _)) => true,
-        Some((ValueOrigin::StorageContent { place, after: None }, _)) => {
-            match crate::places::content_root_kind(lowered, tables, place) {
-                Some(StructuralPlaceKind::Parameter { .. }) => true,
-                Some(StructuralPlaceKind::BlockParameter { block: owner, .. }) => {
-                    owner == block || dominates(ProgramPoint::BlockEntry(owner))
-                }
-                _ => false,
+        Some((
+            ValueOrigin::StorageContent { place, after: None }
+            | ValueOrigin::StorageCase {
+                place, after: None, ..
+            },
+            _,
+        )) => match crate::places::content_root_kind(lowered, tables, place) {
+            Some(StructuralPlaceKind::Parameter { .. }) => true,
+            Some(StructuralPlaceKind::BlockParameter { block: owner, .. }) => {
+                owner == block || dominates(ProgramPoint::BlockEntry(owner))
             }
+            _ => false,
+        },
+        Some((ValueOrigin::Operation(operation), ScalarType::Boolean)) => {
+            let point = ProgramPoint::AfterOperation(operation);
+            dominates(point)
+                && dominating_bindings
+                    .and_then(|graph| graph.locate(point).ok())
+                    .and_then(|(owner, after)| {
+                        crate::arrivals::block(lowered, owner)?
+                            .operations
+                            .get(after.checked_sub(1)?)
+                    })
+                    .is_some_and(|operation| operation.kind.external_reach().is_some())
         }
         Some((ValueOrigin::BlockParameter { block: owner, .. }, _)) => {
             owner == block || dominates(ProgramPoint::BlockEntry(owner))
         }
-        Some((ValueOrigin::Operation(operation), ScalarType::Integer(_)))
+        Some((
+            ValueOrigin::StorageCase {
+                after: Some(operation),
+                ..
+            },
+            ScalarType::Boolean,
+        ))
+        | Some((ValueOrigin::Operation(operation), ScalarType::Integer(_)))
         | Some((
             ValueOrigin::StorageContent {
                 after: Some(operation),
@@ -345,6 +363,55 @@ pub(crate) fn connective(mut parts: Vec<Proposition>, conjunction: bool) -> Prop
             }
         }
     }
+}
+
+/// State what every arrival proves before the alternatives. The prover can
+/// then use a common fact without splitting on how control reached the block.
+fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
+    let arms = match connective(arrivals, false) {
+        Proposition::Disjunction(arms) if arms.len() >= 2 => arms,
+        predicate => return predicate,
+    };
+    fn conjuncts<'a>(predicate: &'a Proposition, leaves: &mut Vec<&'a Proposition>) {
+        match predicate {
+            Proposition::Conjunction(parts) => {
+                for part in parts {
+                    conjuncts(part, leaves);
+                }
+            }
+            leaf => leaves.push(leaf),
+        }
+    }
+
+    fn residual(predicate: Proposition, common: &[Proposition]) -> Proposition {
+        match predicate {
+            Proposition::Conjunction(parts) => connective(
+                parts.into_iter().map(|p| residual(p, common)).collect(),
+                true,
+            ),
+            leaf if common.binary_search(&leaf).is_ok() => Proposition::Truth,
+            leaf => leaf,
+        }
+    }
+
+    let mut shared = Vec::new();
+    conjuncts(&arms[0], &mut shared);
+    shared.sort_unstable();
+    shared.dedup();
+    let mut leaves = Vec::new();
+    for arm in &arms[1..] {
+        leaves.clear();
+        conjuncts(arm, &mut leaves);
+        leaves.sort_unstable();
+        shared.retain(|leaf| leaves.binary_search(leaf).is_ok());
+        if shared.is_empty() {
+            return Proposition::Disjunction(arms);
+        }
+    }
+    let mut common: Vec<_> = shared.into_iter().cloned().collect();
+    let alternatives = arms.into_iter().map(|arm| residual(arm, &common)).collect();
+    common.push(connective(alternatives, false));
+    connective(common, true)
 }
 
 /// Forget atoms whose values cannot cross this boundary. Both connectives
@@ -434,6 +501,7 @@ pub(crate) fn infer<'a>(
             snapshots[position].push((value, row.scalar_type));
         }
     }
+    let mut arrivals = Vec::new();
     for &block in graph.reverse_postorder()? {
         let join = &lowered.blocks[usize::try_from(block.get() - 1).expect("dense block position")];
         let snapshots = &snapshots[usize::try_from(block.get() - 1).expect("dense block position")];
@@ -443,22 +511,19 @@ pub(crate) fn infer<'a>(
         }
         let entry = ProgramPoint::BlockEntry(join.id);
         let declared = predicate_row(tables, join.id);
-        // Acyclic arrivals can retain dominating values beside the checked
-        // declaration, including when a qualification edge declares Truth.
-        // At a declared cyclic head only the inductive telescope is available.
-        let dominating_bindings =
-            (declared.is_none() || !graph.in_cycle(join.id)?).then_some(graph);
-        let mut disjuncts = Vec::new();
+        arrivals.clear();
         // A block entered by a cycle, or by an edge that passes no arguments
         // (a dispatch arm, whose parameters the payload binds through
         // `Justification::DispatchBinding`), gets no inferred predicate.
         let mut skip = false;
+        let mut backedge = false;
         for (edge, row) in tables.edges.iter() {
             if row.destination != Destination::Block(join.id) {
                 continue;
             }
             let at_edge = ProgramPoint::Edge(edge);
             if graph.dominates(entry, at_edge)? {
+                backedge = true;
                 skip = true;
                 break;
             }
@@ -466,9 +531,27 @@ pub(crate) fn infer<'a>(
                 skip = true;
                 break;
             };
-            let bounds = argument_bounds(
-                id, tables, graph, context, join, at_edge, arguments, activity,
-            );
+            arrivals.push((edge, arguments));
+        }
+        // A block with a single forward arrival binds the value supplied
+        // on that edge, even inside a larger loop. A back edge to the
+        // destination itself was excluded above. Keep the inductive
+        // telescope for cyclic joins with several incoming alternatives.
+        let dominating_bindings =
+            (declared.is_none() || arrivals.len() == 1 || !graph.in_cycle(join.id)?)
+                .then_some(graph);
+        let mut disjuncts = Vec::new();
+        for &(edge, arguments) in &arrivals {
+            let at_edge = ProgramPoint::Edge(edge);
+            // A later backedge or dispatch arm discards the whole predicate.
+            // Keep validating the preceding arrivals even in that case.
+            let bounds = if skip {
+                Vec::new()
+            } else {
+                argument_bounds(
+                    id, tables, graph, context, join, at_edge, arguments, activity,
+                )
+            };
             let mut snapshot_bindings = Vec::new();
             if !snapshots.is_empty() {
                 let concerns = Construct::Edge(edge);
@@ -521,18 +604,24 @@ pub(crate) fn infer<'a>(
                 bounds,
             )?);
         }
-        if skip || disjuncts.is_empty() {
-            continue;
-        }
-        // Qualifications are conclusions at the destination, never premises
-        // on the edges that introduce them. The same arrival obligation
-        // substitutes these templates onto each actual and proves them there.
-        let predicate = connective(
-            std::iter::once(connective(disjuncts, false))
-                .chain(byte_predicates)
-                .collect(),
-            true,
-        );
+        let predicate = if skip || disjuncts.is_empty() {
+            if !backedge {
+                continue;
+            }
+            let Some(candidate) = recurrence_input_invariant(lowered, tables, join) else {
+                continue;
+            };
+            candidate
+        } else {
+            // Qualifications are conclusions at the destination. The arrival
+            // obligation checks them on their actual incoming values.
+            connective(
+                std::iter::once(joined_predicate(disjuncts))
+                    .chain(byte_predicates)
+                    .collect(),
+                true,
+            )
+        };
         if predicate != Proposition::Truth {
             if let Some(row) = declared {
                 let previous = tables
@@ -560,6 +649,83 @@ pub(crate) fn infer<'a>(
         }
     }
     Ok(())
+}
+
+/// A tail call can change each input while preserving the expression on the
+/// input side of a return guarantee. Propose that equality on the recursive
+/// head. Its initial binding and every recursive arrival must prove it.
+fn recurrence_input_invariant(
+    machine: &TerminalMachine,
+    tables: &MachineTables,
+    head: &terminal_psi::Block,
+) -> Option<Proposition> {
+    machine.ranked_scc.as_ref()?;
+    let terminal_psi::Terminator::Jump {
+        target, arguments, ..
+    } = &machine.block(&machine.entry)?.terminator
+    else {
+        return None;
+    };
+    if *target != head.id || arguments.len() != head.parameters.len() {
+        return None;
+    }
+    // A dispatch payload is bound by its own evidence. It cannot establish
+    // a predicate on a scalar telescope using ordinary arrival substitution.
+    if tables.edges.iter().any(|(edge, row)| {
+        row.destination == Destination::Block(head.id)
+            && arrival(machine, edge)
+                .is_none_or(|(_, actual)| actual.len() != head.parameters.len())
+    }) {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    for clause in &machine.ensures {
+        let Proposition::Equal(left, right) = &clause.proposition else {
+            continue;
+        };
+        for side in [left, right] {
+            if side.scalar_type().as_integer().is_none() {
+                continue;
+            }
+            let mut pending = vec![side];
+            let mut closed = true;
+            while let Some(term) = pending.pop() {
+                match term {
+                    ScalarTerm::Value { .. } | semantic_vocabulary::scalar_integer_literal!() => {}
+                    ScalarTerm::WrappingIntegerAdd { left, right, .. }
+                    | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
+                    | ScalarTerm::WrappingIntegerMultiply { left, right, .. }
+                    | ScalarTerm::ExactIntegerAdd { left, right, .. }
+                    | ScalarTerm::ExactIntegerSubtract { left, right, .. }
+                    | ScalarTerm::ExactIntegerMultiply { left, right, .. } => {
+                        pending.push(left);
+                        pending.push(right);
+                    }
+                    _ => {
+                        closed = false;
+                        break;
+                    }
+                }
+            }
+            if !closed {
+                continue;
+            }
+            let mut current = side.clone();
+            let mut bound = true;
+            current.remap_value_ids(|v| {
+                if let Some(pos) = arguments.iter().position(|a| *a == v) {
+                    head.parameters[pos].id
+                } else {
+                    bound = false;
+                    v
+                }
+            });
+            if bound && current != *side {
+                candidates.push(Proposition::Equal(current, side.clone()));
+            }
+        }
+    }
+    (!candidates.is_empty()).then(|| connective(candidates, true))
 }
 
 /// The literal range of each integer argument an arrival passes, stated on
@@ -1083,9 +1249,30 @@ pub(crate) fn check<'a>(
                 machine.ranking_bindings,
             )
             .and_then(|goal| {
+                let mut certify = |goal| {
+                    crate::decide(
+                        machine.context,
+                        machine.graph,
+                        tables,
+                        machine.id,
+                        obligation,
+                        point,
+                        goal,
+                        machine.unreached,
+                        activity,
+                    )
+                    .map(Discharged::Certificate)
+                };
                 if let Proposition::DeclarationIdentity(clause) = &goal
                     && !clause.is_float_meaning()
                 {
+                    if clause.integer_subjects().is_some() {
+                        match certify(goal.clone()) {
+                            Err(refusal)
+                                if matches!(refusal.reason, RefusalReason::Unproved(_)) => {}
+                            verdict => return verdict,
+                        }
+                    }
                     return crate::equality::discharge(
                         machine.module,
                         machine.lowered,
@@ -1101,18 +1288,7 @@ pub(crate) fn check<'a>(
                     )
                     .map(Discharged::Identity);
                 }
-                crate::decide(
-                    machine.context,
-                    machine.graph,
-                    tables,
-                    machine.id,
-                    obligation,
-                    point,
-                    goal,
-                    machine.unreached,
-                    activity,
-                )
-                .map(Discharged::Certificate)
+                certify(goal)
             });
             let refuse = |detail: &str| {
                 refusal(
@@ -1170,6 +1346,33 @@ pub(crate) fn check<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn join_factors_nested_conjuncts_and_keeps_alternatives_intact() {
+        use Proposition::{Conjunction as And, Disjunction as Or, Implication};
+        let atom = |n| Proposition::Atom(semantic_vocabulary::PropositionId::new(n).unwrap());
+        let either = Or(vec![atom(1), atom(2)]);
+        let implies = Implication {
+            premise: Box::new(atom(3)),
+            conclusion: Box::new(atom(4)),
+        };
+        let common = vec![either.clone(), implies.clone()];
+        let prefix = connective(common.clone(), true);
+        let left = And(vec![either.clone(), And(vec![implies.clone(), atom(5)])]);
+        let right = And(vec![implies, either, atom(6)]);
+        let mut expected = common;
+        expected.push(Or(vec![atom(5), atom(6)]));
+        assert_eq!(
+            joined_predicate(vec![left.clone(), right.clone()]),
+            connective(expected, true)
+        );
+        assert_eq!(joined_predicate(vec![left, right, prefix.clone()]), prefix);
+        let disjoint = vec![Or(vec![atom(1), atom(2)]), And(vec![atom(1), atom(3)])];
+        assert_eq!(
+            joined_predicate(disjoint.clone()),
+            connective(disjoint, false)
+        );
+    }
 
     #[test]
     fn retained_connectives_store_their_distinct_operands() {

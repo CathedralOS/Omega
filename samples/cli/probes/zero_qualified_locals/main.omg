@@ -33,8 +33,8 @@ data Main { hits: i32 in Wrapping; }
 
 machine zero_is_empty<T>() ensures zero_value::<Choice<T>>() in Choice::Empty { }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 1;
+machine exercise(main: @mutable Main) {
+    main.hits = (1i32) as +Wrapping;
     let counter: Counter in Counter::ReadyAlias;
     let observed: i32 = counter.code;
     let zero_ratio: ZeroRatio;
@@ -46,5 +46,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

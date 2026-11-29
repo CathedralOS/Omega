@@ -436,6 +436,9 @@ fn closed_shape(
     };
     let carrier = match selection.builtin_type(syntax, type_name)? {
         BuiltinTypeAtom::Integer(carrier) => Carrier::Integer(LandedIntegerType::Fixed(carrier)),
+        BuiltinTypeAtom::UnboundedInteger(sign) => {
+            Carrier::Integer(LandedIntegerType::Unbounded(sign))
+        }
         BuiltinTypeAtom::Bool => Carrier::Boolean,
         _ => return None,
     };

@@ -357,6 +357,111 @@ fn a_guard_over_the_fields_of_a_formal_reaches_its_arm() {
 
 const PAIR: &str = "data Pair [copy] requires right <= 3, left <= 2 { left: u64; right: u64; }\n";
 
+#[test]
+fn a_write_only_input_predicate_is_proved_at_the_call_and_can_expire() {
+    let source = "data Cell { value: u32; }
+        domain Cell::Before requires self.value == 0;
+        machine overwrite(cell: @write Cell) requires cell in Before { cell.value = 73; }
+        machine root() { let mutable cell: Cell = Cell { value: 0 }; overwrite(@write cell); }";
+    assert_eq!(verdict(source, &["root"]), "accepted");
+    let bad_input = source.replace("Cell { value: 0 }", "Cell { value: 9 }");
+    let wrong = judged(&bad_input, &["root"]);
+    assert!(
+        matches!(wrong.as_slice(), [Ok(RouteVerdict::Rejected {unproved, ..})] if !unproved.is_empty()),
+        "{wrong:?}"
+    );
+    let bad_return = source.replace(
+        "requires cell in Before {",
+        "requires cell in Before ensures cell in Before {",
+    );
+    let wrong = judged(&bad_return, &["root"]);
+    assert!(
+        matches!(wrong.as_slice(), [Ok(RouteVerdict::Rejected {unproved, ..})] if !unproved.is_empty()),
+        "{wrong:?}"
+    );
+}
+
+#[test]
+fn a_write_only_store_restores_a_predicate_helper_over_its_field() {
+    let source = "machine bounded(n: i32) -> bool { n <= 60 }
+        data Counter requires bounded(self.value) == true { value: i32; }
+        machine root(counter: @write Counter, n: i32) requires n <= 60 { counter.value = n; }";
+    assert_eq!(verdict(source, &["root"]), "accepted");
+    let broken = source.replace("counter.value = n", "counter.value = 61");
+    let wrong = judged(&broken, &["root"]);
+    assert!(
+        matches!(wrong.as_slice(), [Ok(RouteVerdict::Rejected {unproved, ..})] if !unproved.is_empty()),
+        "{wrong:?}"
+    );
+}
+
+#[test]
+fn write_only_reborrows_keep_the_parent_access_limit() {
+    let source = |outer: &str, inner: &str, lend: &str| {
+        format!(
+            "machine child(input: {inner}u64) {{}}
+machine root(input: {outer}u64) {{ child({lend}$input); }}"
+        )
+    };
+    for outer in ["@mutable ", "@write "] {
+        let input = source(outer, "@write ", "@write ");
+        assert_eq!(verdict(&input, &["root"]), "accepted", "{input}");
+    }
+    for (outer, inner, lend) in [
+        ("@", "@write ", "@write "),
+        ("@write ", "@", "@"),
+        ("@write ", "@mutable ", "@mutable "),
+    ] {
+        let input = source(outer, inner, lend);
+        let rejection = verdict(&input, &["root"]);
+        assert!(
+            rejection.contains("ExclusiveOfShared")
+                || rejection.contains("grants write-only access only"),
+            "{input}: {rejection}"
+        );
+    }
+}
+
+#[test]
+fn a_lowered_field_read_requires_readable_storage() {
+    use super::build_purpose::{frontier_of, package, roster, symbol};
+    let typed = frontier_of(
+        "machine product_entry() {}",
+        "data Item [copy] { value: u64; } machine build_entry(input: @mutable Item) -> u64 { input.value }",
+    );
+    let mut program = crate::lowering::elaborate_for(
+        &typed,
+        roster(
+            &[symbol(&typed, "build_entry")],
+            &[Some(package())],
+            source_provenance::DependencyScope::Build,
+        ),
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .unwrap();
+    let machine = program
+        .module
+        .machines
+        .iter_mut()
+        .find(|machine| {
+            machine.operations().any(|op| {
+                matches!(
+                    op.kind,
+                    terminal_psi::OperationKind::ScalarStructuralField { .. }
+                        | terminal_psi::OperationKind::PrimitiveScalarRead { .. }
+                )
+            })
+        })
+        .expect("field read lowers to a storage observation");
+    machine.structural_parameters[0].access = terminal_psi::StructuralAccess::WriteOnlyBorrow;
+    let verdict = judge(Ok(program));
+    assert!(
+        matches!(&verdict, Ok(RouteVerdict::Rejected {violations, ..})
+        if violations.iter().any(|v| v.statement.contains("read stored contents through write-only"))),
+        "{verdict:?}"
+    );
+}
+
 /// A valid incoming value keeps its default-domain obligations when lent.
 /// Shared reads and exclusive writes use the same storage predicates; a
 /// temporary invalid state must be restored before normal loan handback.
@@ -378,9 +483,30 @@ fn data_with_requires_is_lent_and_restored_at_loan_handback() {
     );
     assert_eq!(
         verdict(&root("@write ", "0u64"), &["root"]),
-        "parameter write-only reference parameter while reading the signature of `root`",
-        "a readable established input is not an uninitialized write-only loan"
+        "accepted",
+        "a write-only loan starts with an established referent"
     );
+    assert_eq!(
+        verdict(&root("@write ", "pair.left = 2; 0u64"), &["root"]),
+        "accepted",
+        "the replacement proves the field's bound without loading the old value"
+    );
+    let coupled = "data Pair [copy] requires left <= 2 && right <= 3 { left: u64; right: u64; }
+        machine root(pair: @write Pair, x: u64) requires x <= 2 {
+            pair.left = 3; pair.left = x;
+        }";
+    assert_eq!(verdict(coupled, &["root"]), "accepted");
+    let changed = coupled.replace("pair.left = 3;", "pair.right = 4;");
+    let rejected = judged(&changed, &["root"]);
+    assert!(
+        matches!(rejected.as_slice(), [Ok(RouteVerdict::Rejected {unproved, ..})]
+        if unproved.iter().any(|failure| matches!(failure.kind,
+            terminal_check_tables::obligations::ObligationKind::DataDomain { .. }
+        ) && failure.consumed.is_some())),
+        "{rejected:?}"
+    );
+    let observed = verdict(&root("@write ", "pair.left"), &["root"]);
+    assert!(observed.contains("write-only"), "{observed}");
     let crash = format!(
         "{PAIR}machine root(pair: @mutable Pair) -> u64 crashes Trap {{ pair.left = 3; crash Trap; }}"
     );

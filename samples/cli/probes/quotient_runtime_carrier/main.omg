@@ -91,7 +91,7 @@ machine computed_result() -> i32 in Trapping crashes Trap {
 
 data Main { }
 
-machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit crashes Trap {
+machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit crashes Trap {
     let local: EquivalenceClass = Representative { value: 11 } as EquivalenceClass;
     let field: Holder = Holder { item: Representative { value: 13 } as EquivalenceClass };
     let local_result: i32 = observe(admitted(local));
@@ -110,5 +110,5 @@ machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit cras
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit crashes Trap {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

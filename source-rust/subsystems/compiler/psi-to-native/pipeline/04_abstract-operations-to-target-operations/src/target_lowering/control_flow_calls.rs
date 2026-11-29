@@ -38,6 +38,7 @@ pub(crate) mod borrowed_calls {
             declaration.structural_type,
         )
         .then(|| TargetStructuralArgument {
+            opened_referent: None,
             place: argument.place,
             access: argument.access,
             path: Vec::new(),
@@ -158,6 +159,7 @@ pub(crate) mod borrowed_calls {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
             return Ok(TargetStructuralArgument {
+                opened_referent: None,
                 place: argument.place,
                 access: argument.access,
                 path: argument.path.clone(),
@@ -286,6 +288,7 @@ pub(crate) mod borrowed_calls {
             types,
         )?;
         Ok(TargetStructuralArgument {
+            opened_referent: None,
             place: argument.place,
             access: argument.access,
             path: argument.path.clone(),
@@ -400,6 +403,7 @@ pub(crate) mod borrowed_calls {
             types,
         )?;
         Ok(TargetStructuralArgument {
+            opened_referent: None,
             place: argument.place,
             access: argument.access,
             path: argument.path.clone(),
@@ -777,6 +781,7 @@ pub(crate) mod byte_arguments {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
         Ok(Some(TargetStructuralArgument {
+            opened_referent: None,
             place: argument.place,
             access: argument.access,
             path: argument.path.clone(),
@@ -1084,7 +1089,7 @@ pub(crate) mod calls {
         diagnostic_owner: MachineId,
         scalar_arguments: &'a [ValueId],
         structural_arguments: &'a [StructuralArgument],
-        opened_referents: &'a [(usize, semantic_vocabulary::StructuralTypeId)],
+        opened_arguments: &'a [(usize, semantic_vocabulary::StructuralTypeId)],
         claim_transfers: &'a [ClaimTransfer],
         requirement_obligations: &'a [ObligationId],
         crash_continuations: &'a [CrashRouteBucket],
@@ -1112,7 +1117,7 @@ pub(crate) mod calls {
                 callee,
                 arguments,
                 structural_arguments,
-                opened_referents,
+                opening,
                 claim_transfers,
                 result,
                 requirement_obligations,
@@ -1125,7 +1130,9 @@ pub(crate) mod calls {
                     diagnostic_owner: callee.machine().unwrap_or(function.machine),
                     scalar_arguments: arguments,
                     structural_arguments,
-                    opened_referents,
+                    opened_arguments: opening
+                        .as_ref()
+                        .map_or(&[], |call| call.stored_arguments.as_slice()),
                     claim_transfers,
                     requirement_obligations,
                     crash_continuations,
@@ -1154,7 +1161,7 @@ pub(crate) mod calls {
                     diagnostic_owner: *callee,
                     scalar_arguments: arguments,
                     structural_arguments: &[],
-                    opened_referents: &[],
+                    opened_arguments: &[],
                     claim_transfers: &[],
                     requirement_obligations,
                     crash_continuations,
@@ -1284,14 +1291,21 @@ pub(crate) mod calls {
             .map(|(position, ((argument, declaration), destination))| {
                 let mut declaration =
                     declaration.ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-                if let Some((_, stored)) =
-                    call.opened_referents.iter().find(|(i, _)| *i == position)
-                {
-                    // The source projects the stored package field; the destination ABI
-                    // was selected using the corresponding opened callable parameter.
+                let opened = call.opened_arguments.iter().find(|(i, _)| *i == position);
+                let opened_referent = opened
+                    .filter(|_| declaration.access != StructuralAccess::Owned)
+                    .map(|_| declaration.structural_type);
+                if let Some((_, stored)) = opened {
+                    if declaration.access == StructuralAccess::Owned
+                        && declaration.structural_type != *stored
+                    {
+                        return Err(LoweringError::unsupported_control_flow(function.machine));
+                    }
+                    // An owned carrier keeps its normal move. Only a borrowed
+                    // field needs a separate opened referent in the target ABI.
                     declaration.structural_type = *stored;
                 }
-                structural_argument(
+                let mut target = structural_argument(
                     argument,
                     &declaration,
                     destination,
@@ -1302,9 +1316,11 @@ pub(crate) mod calls {
                     parameters_by_place,
                     live,
                     operations,
-                )
+                )?;
+                target.opened_referent = opened_referent;
+                Ok(target)
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, LoweringError>>()?;
         let result = land_result(
             contract,
             &call,
@@ -1934,7 +1950,7 @@ pub(crate) mod calls {
                     || parameter.position != 0
                     || parameter.structural_type != cleanup.structural_type
                     || parameter.access != StructuralAccess::Owned
-                    || !cleanup.claim_transfers.is_empty()
+                    || parameter.multiplicity != declaration.multiplicity
                 {
                     return Err(LoweringError::unsupported_control_flow(function.machine));
                 }
@@ -1971,6 +1987,7 @@ pub(crate) mod calls {
                     callee: cleanup.cleanup_machine,
                     call_plan: signature.call_plan.into_call_plan(),
                     arguments,
+                    claim_transfers: cleanup.claim_transfers.clone(),
                     requirement_obligations: cleanup.requirement_obligations.clone(),
                 });
             }
@@ -2103,6 +2120,7 @@ pub(crate) mod owned_arguments {
                 )
             };
         Ok(TargetStructuralArgument {
+            opened_referent: None,
             place: argument.place,
             access: argument.access,
             path: argument.path.clone(),
@@ -2177,7 +2195,7 @@ pub(crate) mod selected_boundary_calls {
         let resolved = match (result, &candidate.result) {
             (abstract_operations::AbstractBoundaryResult::Unit, AbstractFunctionResult::Unit) => {
                 AbstractOperation::CallStructural {
-                    opened_referents: Vec::new(),
+                    opening: None,
                     psi_operation: *psi_operation,
                     suspension_crossing: *suspension_crossing,
                     callee: callee.into(),
@@ -2196,7 +2214,7 @@ pub(crate) mod selected_boundary_calls {
                 && result.multiplicity == candidate_result.multiplicity =>
             {
                 AbstractOperation::CallStructural {
-                    opened_referents: Vec::new(),
+                    opening: None,
                     psi_operation: *psi_operation,
                     suspension_crossing: *suspension_crossing,
                     result: AbstractStructuralCallResult::Structural {
@@ -2228,7 +2246,7 @@ pub(crate) mod selected_boundary_calls {
                     }
                 } else {
                     AbstractOperation::CallStructural {
-                        opened_referents: Vec::new(),
+                        opening: None,
                         psi_operation: *psi_operation,
                         suspension_crossing: *suspension_crossing,
                         result: AbstractStructuralCallResult::Scalar(*result),

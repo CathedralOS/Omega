@@ -210,39 +210,19 @@ impl<'t> Program<'t> {
                     clauses,
                 )
             };
-        let mut clauses = clauses
+        let clauses = clauses
             .into_iter()
             .map(|(clause, _)| clause)
             .collect::<Vec<_>>();
         if nominal {
-            let admitted_subject = match (&subject, scope.result) {
+            // An ensures names either the result or the same formal storage at
+            // normal completion. Match each by its local identity before the
+            // service surface assigns portable parameter positions.
+            let result_subject = match (&subject, scope.result) {
                 (
                     crate::body::RuntimeMembershipSubject::Scalar(ScalarTerm::Value { id, .. }),
                     ResultTerm::Named(result, ..),
                 ) => *id == result,
-                (
-                    crate::body::RuntimeMembershipSubject::Scalar(
-                        ScalarTerm::BooleanField { root, .. }
-                        | ScalarTerm::IntegerField { root, .. }
-                        | ScalarTerm::IeeeFloatField { root, .. },
-                    ),
-                    ResultTerm::Structural(result, _),
-                ) => *root == result,
-                (
-                    crate::body::RuntimeMembershipSubject::Structural { root, .. },
-                    ResultTerm::Structural(result, _),
-                ) => *root == result,
-                (
-                    crate::body::RuntimeMembershipSubject::Scalar(ScalarTerm::Value {
-                        id: value,
-                        ..
-                    }),
-                    ResultTerm::Absent(_),
-                ) => scope
-                    .slots
-                    .iter()
-                    .zip(scope.values)
-                    .any(|(slot, formal)| !slot.erased && *formal == Some(*value)),
                 (
                     crate::body::RuntimeMembershipSubject::Structural { root, .. }
                     | crate::body::RuntimeMembershipSubject::Scalar(
@@ -250,7 +230,24 @@ impl<'t> Program<'t> {
                         | ScalarTerm::IntegerField { root, .. }
                         | ScalarTerm::IeeeFloatField { root, .. },
                     ),
-                    ResultTerm::Absent(_),
+                    ResultTerm::Structural(result, _),
+                ) => *root == result,
+                _ => false,
+            };
+            let formal_subject = match &subject {
+                crate::body::RuntimeMembershipSubject::Scalar(ScalarTerm::Value {
+                    id: value,
+                    ..
+                }) => scope
+                    .slots
+                    .iter()
+                    .zip(scope.values)
+                    .any(|(slot, formal)| !slot.erased && *formal == Some(*value)),
+                crate::body::RuntimeMembershipSubject::Structural { root, .. }
+                | crate::body::RuntimeMembershipSubject::Scalar(
+                    ScalarTerm::BooleanField { root, .. }
+                    | ScalarTerm::IntegerField { root, .. }
+                    | ScalarTerm::IeeeFloatField { root, .. },
                 ) => scope.slots.iter().enumerate().any(|(index, slot)| {
                     !slot.erased
                         && (slot.borrowed.is_some()
@@ -260,9 +257,9 @@ impl<'t> Program<'t> {
                 }),
                 _ => false,
             };
-            if !admitted_subject {
+            if !result_subject && !formal_subject {
                 return Err(unavailable(
-                    "routed membership must name a declared input in requires or the normal result in ensures",
+                    "routed membership must name a declared input or the normal result",
                 ));
             }
         }
@@ -270,15 +267,7 @@ impl<'t> Program<'t> {
         if clauses.is_empty() {
             return Ok((fact, None));
         }
-        let proposition = if clauses.len() == 1 {
-            clauses.pop().expect("one predicate clause")
-        } else {
-            Proposition::Conjunction(crate::canonical::clauses(
-                clauses,
-                crate::canonical::Repeated::Merge,
-                id,
-            )?)
-        };
+        let proposition = crate::canonical::conjunction(clauses, id)?;
         let mut text = self.clause_text(scope.slots, membership.value);
         text.push_text(" in ");
         let name = typed
@@ -310,33 +299,107 @@ impl<'t> Program<'t> {
         qualification: Qualification,
     ) -> Checked<Vec<Predicate<'t>>> {
         let mut predicates = Vec::new();
+        let mut visiting = Vec::new();
+        let mut expanded = Vec::new();
         for domain in qualification.domains.members() {
-            let definition = self.domain_theory(id, domain)?;
-            if !has_predicates(definition) {
-                continue;
-            }
-            let facts = super::span(
-                |span| self.typed.proof_facts.span(span),
-                definition.facts,
+            self.collect_predicates(
                 id,
-                "domain requires span",
+                domain,
+                false,
+                &mut visiting,
+                &mut expanded,
+                &mut predicates,
             )?;
-            let parent = crate::source_state::domain::refinement_parent(self.typed, definition);
-            for fact in facts {
-                if matches!(fact, ProofFact::Membership(member) if parent == Some(member)) {
-                    continue;
-                }
-                let expression = self.fact(id, fact)?;
-                if !self.states_nothing(id, expression, false)? {
-                    predicates.push(Predicate {
-                        instance: domain,
-                        domain: definition,
-                        expression,
-                    });
-                }
-            }
         }
         Ok(predicates)
+    }
+
+    fn collect_predicates(
+        &self,
+        id: MachineId,
+        domain: crate::body::DomainInstance,
+        nested: bool,
+        visiting: &mut Vec<crate::body::DomainInstance>,
+        expanded: &mut Vec<(crate::body::DomainInstance, bool)>,
+        predicates: &mut Vec<Predicate<'t>>,
+    ) -> Checked<()> {
+        if expanded.contains(&(domain, nested)) {
+            return Ok(());
+        }
+        if visiting.contains(&domain) {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("recursive subject membership in a domain predicate"),
+            ));
+        }
+        let definition = self.domain_theory(id, domain)?;
+        if !has_predicates(definition) {
+            return Ok(());
+        }
+        let facts = super::span(
+            |span| self.typed.proof_facts.span(span),
+            definition.facts,
+            id,
+            "domain requires span",
+        )?;
+        let parent = crate::source_state::domain::refinement_parent(self.typed, definition);
+        visiting.push(domain);
+        for fact in facts {
+            if let ProofFact::Membership(member) = fact
+                && crate::source_state::domain::domain_subject_reference(
+                    self.typed,
+                    definition,
+                    member.value,
+                )
+            {
+                // A written refinement already carries its parent in the type.
+                // A predicate `self in D` must prove D's complete theory on the
+                // same value, including any parent of that tested domain.
+                if !nested && parent == Some(member) {
+                    continue;
+                }
+                let required = crate::body::DomainInstance {
+                    declaration: member.domain_symbol,
+                    identity: member.semantic_domain,
+                };
+                let theory = self.domain_theory(id, required)?;
+                if theory.requires_result_membership() || !theory.has_complete_predicate_theory() {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Contract(
+                            "subject membership needs its published domain evidence",
+                        ),
+                    ));
+                }
+                let subject = self
+                    .typed
+                    .package_qualified_type_identity(definition.target_type);
+                if self.typed.type_identity_text(subject).is_none()
+                    || subject
+                        != self
+                            .typed
+                            .package_qualified_type_identity(theory.target_type)
+                {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Contract("subject membership requires the same declared carrier"),
+                    ));
+                }
+                self.collect_predicates(id, required, true, visiting, expanded, predicates)?;
+                continue;
+            }
+            let expression = self.fact(id, fact)?;
+            if !self.states_nothing(id, expression, false)? {
+                predicates.push(Predicate {
+                    instance: domain,
+                    domain: definition,
+                    expression,
+                });
+            }
+        }
+        visiting.pop();
+        expanded.push((domain, nested));
+        Ok(())
     }
 
     /// The predicates of `qualification` about one scalar value, `subject`,

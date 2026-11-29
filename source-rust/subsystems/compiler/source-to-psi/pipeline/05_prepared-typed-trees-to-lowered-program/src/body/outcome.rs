@@ -483,7 +483,12 @@ impl<'b> Walk<'b> {
                         return Ok(normal);
                     }
                 }
-                Statement::Store {
+                Statement::PortWrite {
+                    port: destination,
+                    byte: value,
+                    ..
+                }
+                | Statement::Store {
                     destination, value, ..
                 } => {
                     if !self.expression(machine, destination)? {
@@ -499,7 +504,8 @@ impl<'b> Walk<'b> {
                     }
                 }
                 // These bindings evaluate no value and reach no call.
-                Statement::AssemblyAdjacent { .. }
+                Statement::AssemblyRegister { .. }
+                | Statement::AssemblyAdjacent { .. }
                 | Statement::Declare { .. }
                 | Statement::Witness { .. }
                 | Statement::CaptureReference { .. } => {}

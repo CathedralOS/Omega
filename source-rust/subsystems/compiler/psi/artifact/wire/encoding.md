@@ -622,6 +622,11 @@ carrier fit and resource budgets before allocating or decoding wide payloads.
 This decision assigns no numeric wire tag; exact encoding work belongs to the
 same implementation outcome as wide arithmetic.
 
+A proof over a plain computational integer retains its original `i` or `u`
+type. A literal in its compact range uses the existing integer-value field.
+Larger literals carry every magnitude limb in scalar term 45. Both encodings
+denote exact values and require no runtime layout to verify the proof.
+
 Row fields are read in the order given. `u8`, `u16`, `u32`, `u64`, `u128`, and
 `i128` are fixed-width little-endian; `bool` is a `u8` restricted to 0 or 1.
 `id` is a nonzero `u64` stable identity; `count` and `index` are `u32`.
@@ -633,7 +638,7 @@ byte limit. Any tag value absent from a closed-sum table rejects.
 | --- | --- |
 | optional identity | `u8`: 0 absent; 1 + `id` |
 | scalar type | `u8`: 1 Boolean; 2 + integer type; 3 + IEEE float format; 4 + callable contract id |
-| integer type | `u8` kind (1 signed, 2 unsigned, 3 address-unsigned) + `u16` bit width |
+| integer type | `u8` kind (1 signed, 2 unsigned, 3 address-unsigned) + `u16` bit width; 4 unbounded signed or 5 unbounded unsigned carry no width |
 | integer value | `u8`: 1 + `i128`; 2 + `u128` |
 | IEEE float value | `u8`: 1 + `u32` bits; 2 + `u64` bits |
 | IEEE float format | `u8`: 1 binary32; 2 binary64 |
@@ -693,6 +698,8 @@ The closed `u8` spaces behind the scalar field forms:
 | 1 | Signed | `u16` bit width |
 | 2 | Unsigned | `u16` bit width |
 | 3 | Address | `u16` bit width |
+| 4 | Unbounded signed | None |
+| 5 | Unbounded unsigned | None |
 
 <!-- integer-value-tags -->
 | Tag | Integer value | Fields after the tag |
@@ -816,6 +823,7 @@ A scalar term is a [term table](#term-tables) of scalar rows. Each row is a
 | 42 | EntryBooleanField | root place id + counted canonical path segments |
 | 43 | EntryIntegerField | root place id + counted canonical path segments + integer type |
 | 44 | EntryIeeeFloatField | root place id + counted canonical path segments + IEEE format |
+| 45 | WideInteger | unbounded integer type + negative flag + counted little-endian `u64` magnitude limbs. Reject redundant high zeros, negative unsigned values and values with a compact encoding |
 
 An entry field observation names an invocation input and requests that
 input's entry contents. It cannot name a local or a result. The ordinary
@@ -1094,7 +1102,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 37 | EstablishTrivialAffineLocal | place id |
 | 38 | BooleanStructuralField | source place id + scalar field carrier path + field id |
 | 39 | CallStructuralScalar | callee machine id + counted value ids + scalar term list + proof term list + counted structural arguments + counted claim transfers + obligation id list + crash routes |
-| 40 | EstablishByteSequenceLiteral | destination place id + counted bytes |
+| 40 | EstablishByteSequenceLiteral | destination place id + counted bytes + counted qualification domain ids |
 | 41 | CallStructural | callee machine id + counted structural arguments + counted claim transfers + obligation id list + crash routes + counted selected evidence bindings |
 | 42 | EstablishScalarCase | case id + counted fields (field id + value id + optional obligation id) |
 | 43 | WriteOnlyPrimitiveStore | destination place id + value id; root-only form |
@@ -1531,7 +1539,9 @@ Older markers are rejected before their payload is read.
 A schema holds its public record storage ID and a counted list of abstract
 storage type IDs in hidden-parameter order. Schemas are sorted by record ID.
 An opening holds a machine ID, public record ID, structural argument for the
-subject, and counted fresh witness type IDs in the same parameter order.
+subject, and counted witness type IDs in the same parameter order. Independent
+openings have fresh IDs. A separate opening of a copied value can retain the
+complete tuple when replay establishes the live copy at its uses.
 Opening indices are zero-based. A site holds a machine ID, operation ID and
 event. Sites are sorted by the machine and operation pair. The catalog forms
 part of the program fingerprint.
@@ -1860,6 +1870,11 @@ equivalence to the IEEE predicate. The marker supplies no target execution
 authority: settlement retains the exact target-table realization and its ISA
 and floating-control obligations, and receiving checks these against the
 authenticated boundary and canonical method schema.
+Tag 12 names the issued layout target snapshot. Tag 13 carries an owned
+activation operation byte (0: park; all other values reject). Publication
+and reply handles are created by checked source, not by a wire operation. A park is a
+checked specialization of core's `activation.omg` park, not an installable host
+import. Its owned request and result share the same closed reply type.
 Other tags reject. Earlier formats reject at the header, before any table is
 decoded. Marker 275 retained the structural qualification rows and marker 273's
 machine-contract account of public result lifetimes. It refused formats 271,
@@ -2729,18 +2744,19 @@ by boundary machine id, then provider identity, then selecting declaration, then
 candidate machine id.
 
 Machine proof contracts and boundary declarations encode separate counted
-lists for input and normal-result domain memberships. An input row names one
-formal or a projection of it. A result row names the normal result or a
-projection of it. Both lists use the same row encoding: a scalar term and
+lists for entry and normal-return domain memberships. An entry row names one
+formal or a projection of it. A normal-return row names the result, a formal,
+or a projection of either. Both lists use the same row encoding: a scalar term and
 scalar domain, or a structural root, canonical path, content version and
 structural domain. Each list is strictly increasing. The declared types and
 overload keys stay the same. Predicates remain ordinary requirements or
 guarantees, and checked bodies must establish the promised facts after cleanup.
 
 Each service method encodes its membership list in public parameter order,
-followed by normal-result memberships. A row starts with a one-byte subject tag:
-`1` for the normal result, or `2` followed by a little-endian `u32` input
-ordinal. Next come the counted path and the canonical domain application
+followed by result memberships and then normal-return input memberships. A row
+starts with a one-byte subject tag. Tag `1` selects the normal result. Tags `2`
+and `3` select an input on entry and on normal return, respectively. Both input
+tags carry a little-endian `u32` ordinal. Next come the counted path and the canonical domain application
 identity. Field and case steps retain named or numbered member identities;
 fixed indices retain their exact integer. Receivers validate the input ordinal
 or result presence against the signature. Native checks compare the complete
@@ -3519,3 +3535,33 @@ template commitment and 32-byte capture-application commitment. The separate
 closed-reach capture payload must be present exactly when this declaration
 receipt requires it, and all three coordinates must agree. Every emitted checked
 specialization retains a closed-reach application, even with no call markers.
+
+## Static observation profile
+
+The inspection codec writes the profile as a separate file bound to the saved
+module. Its header contains the literal bytes of
+`omega.terminal.observation-profile.v2`, a little-endian `u16` schema version
+(2), the module's `u16` vocabulary marker, and its 32-byte semantic fingerprint.
+Six consecutive groups each start with a `u32` row count. The tags below are
+one byte at the start of each row. Site coordinates are three `u64` IDs in
+machine, block, and operation or edge order.
+
+| Group in wire order | Tag | Payload after the tag |
+| --- | --- | --- |
+| Entry (one row) | 1 | Entry machine, scalar and structural input schemas, result schema |
+| Crash edge | 2 | Edge coordinates, cause (1 Trap, 2 Abort) |
+| Boundary crash | 4 | Operation coordinates, boundary ID and identity text, canonical crash-route bucket |
+| Trapping operation | 5 | Operation coordinates, cause, failure denotation |
+| Ordinary event | 3 | Operation coordinates, event kind (1 boundary call, 2 port write), boundary or service ID and identity text, argument schemas, result schema |
+| External termination | 6 | Edge coordinates, public requirement ID and identity text, completion kind (1 process exit), argument schemas |
+
+Public identity text uses the declaration wire's length-prefixed UTF-8 encoding.
+Argument schemas use one counted list in declaration parameter order. Each input
+has a one-byte kind tag (1 scalar, 2 structural) followed by its value schema.
+Each value schema starts with comparison tag 1. A scalar then carries its
+declaration type. A structural value carries its type ID, multiplicity, access,
+counted root qualification IDs and a zero projected-qualification count.
+Result tags are 1 for unit, 2 for a scalar schema and 3 for a structural schema.
+The receiver derives each row from the module and compares the complete
+encoding, including empty group counts and the end of input.
+[Failure denotations and comparison rules](../../../../../../wiki/spec/terminal-psi/observations.md)

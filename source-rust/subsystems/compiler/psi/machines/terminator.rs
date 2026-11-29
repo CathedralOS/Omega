@@ -103,11 +103,8 @@ impl Terminator {
             }
         }
         match self {
-            Self::Jump {
-                structural_arguments,
-                ..
-            }
-            | Self::InvokeNoNormal {
+            Self::Jump { .. } | Self::Conditional { .. } => {}
+            Self::InvokeNoNormal {
                 structural_arguments,
                 ..
             }
@@ -121,20 +118,6 @@ impl Terminator {
                         .filter(|arg| include(arg))
                         .map(argument),
                 );
-            }
-            Self::Conditional {
-                when_true,
-                when_false,
-                ..
-            } => {
-                for edge in [when_true, when_false] {
-                    projections.extend(
-                        edge.structural_arguments
-                            .iter()
-                            .filter(|arg| include(arg))
-                            .map(argument),
-                    );
-                }
             }
             Self::StructuralCase { source, path, .. }
             | Self::EliminateEmpty { source, path, .. } => {
@@ -152,6 +135,14 @@ impl Terminator {
                 });
             }
             Self::Return { .. } | Self::ReturnUnit { .. } | Self::Crash { .. } => {}
+        }
+        for edge in self.successors() {
+            projections.extend(
+                edge.structural_arguments
+                    .iter()
+                    .filter(|arg| include(arg))
+                    .map(argument),
+            );
         }
         for (_, actions) in self.cleanup_rosters() {
             for action in actions {

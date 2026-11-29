@@ -15,8 +15,8 @@
 //! the pattern alone and is refused. `expected.txt` beside the twin holds
 //! the refusal and the line and column it must point at.
 
-#[path = "support/project.rs"]
-mod project;
+#[path = "support/program.rs"]
+mod program;
 mod support;
 
 /// The forms, each a directory under `run` and under `fail`.
@@ -34,52 +34,54 @@ mod support;
 /// - `field_subject`: `let (_, high) = outer.inner;` and
 ///   `let { low, high as _ } = outer.inner;`, whose subject is a field that
 ///   holds a record. The twin decomposes the scalar field `outer.tag`.
-const FORMS: [&str; 5] = [
+/// - `computed_subject`: a call changes its input while returning a record.
+///   Both fields come from the same invocation. Its twin requests a third field.
+/// - `applied_head`: a pattern names the same applied record as its subject.
+///   Its twin names the same record with a different field type.
+/// - `const_head`: the const argument distinguishes records with identical fields.
+/// - `lifetime_head`: the pattern must name the lifetime of its own subject.
+/// - `record_decisions`: a field test, a guard, and a fallback select distinct
+///   results in both dispatch forms. Removing the fallback leaves a coverage gap.
+/// - `guarded_case`: a guard can fall through to another arm for the same
+///   case. Dropping that arm leaves some payload values uncovered.
+/// - `inferred_subject`: positional fields come from the instantiated result
+///   of a call, including a transition with inferred type arguments.
+const FORMS: [&str; 12] = [
     "positional_binding",
     "positional_rest",
     "positional_arm",
     "headed_binding",
     "field_subject",
+    "computed_subject",
+    "applied_head",
+    "const_head",
+    "lifetime_head",
+    "record_decisions",
+    "guarded_case",
+    "inferred_subject",
 ];
 
-fn invoke(arguments: &[&str], tier: &str, form: &str) -> (bool, String) {
-    let project = support::repository_root()
+fn pattern_fixture(tier: &str, form: &str) -> std::path::PathBuf {
+    support::repository_root()
         .join("source-rust/application/tests/fixtures/patterns")
         .join(tier)
-        .join(form);
-    let output = project::observe(&project, &[arguments, &["main.omg"][..]].concat());
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    let _ = std::fs::remove_dir_all(project.join("build"));
-    let _ = std::fs::remove_file(project.join("omega.lock"));
-    (output.status.success(), report)
+        .join(form)
 }
 
 #[test]
 fn each_pattern_form_binds_the_fields_it_selects_when_interpreted_and_built() {
     for form in FORMS {
-        for command in ["run", "build"] {
-            let (success, report) = invoke(&[command], "run", form);
-            assert!(success, "{form}: {report}");
-        }
+        program::assert_fixture_silent_return(&pattern_fixture("run", form));
     }
 }
 
 #[test]
 fn each_twin_is_refused_at_its_pattern() {
     for form in FORMS {
-        let expected = std::fs::read_to_string(
-            support::repository_root()
-                .join("source-rust/application/tests/fixtures/patterns/fail")
-                .join(form)
-                .join("expected.txt"),
-        )
-        .unwrap();
-        let (success, report) = invoke(&["--check"], "fail", form);
-        assert!(!success, "{form}: {report}");
+        let fixture = pattern_fixture("fail", form);
+        let expected = std::fs::read_to_string(fixture.join("expected.txt")).unwrap();
+        let (output, report) = program::check_fixture(&fixture);
+        assert!(!output.status.success(), "{form}: {report}");
         assert!(
             !report.contains("Psi exit"),
             "{form}: a refused program must not run: {report}"
@@ -91,4 +93,76 @@ fn each_twin_is_refused_at_its_pattern() {
             );
         }
     }
+}
+
+const MULTI_SUBJECT: &str = include_str!("fixtures/patterns/run/multi_subject_transition/main.omg");
+
+#[test]
+fn transition_rows_test_captured_subjects_and_pass_only_selected_payloads() {
+    program::assert_silent_return(MULTI_SUBJECT);
+}
+
+#[test]
+fn a_case_in_one_column_cannot_cover_the_other_column() {
+    let arm = "(Choice::Item { value }, Choice::Empty) -> answer(value),";
+    assert_eq!(MULTI_SUBJECT.matches(arm).count(), 1);
+    let uncovered = MULTI_SUBJECT.replace(arm, "");
+    let (output, report) = program::invoke(&uncovered, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("transition pattern matrix in `choose::entry` is not exhaustive"),
+        "{report}"
+    );
+}
+
+#[test]
+fn selecting_one_subject_cannot_establish_another_subjects_payload() {
+    let arm = "(Choice::Item { value }, Choice::Empty) -> answer(value)";
+    assert_eq!(MULTI_SUBJECT.matches(arm).count(), 1);
+    let unproved = MULTI_SUBJECT.replace(
+        arm,
+        "(Choice::Item { value }, Choice::Empty) -> answer(right.value)",
+    );
+    let (output, report) = program::invoke(&unproved, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove selected case for payload access"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_final_value_pattern_still_uses_its_own_subject_type() {
+    let program = |second, argument| {
+        format!(
+            r#"machine choose(flag: bool, other: {second}) {{
+    transition (flag, other) {{
+        (true, _) -> {{}},
+        (false, _) -> {{}},
+        (_, true) -> {{}},
+    }}
+}}
+machine main() {{ choose(true, {argument}); }}
+"#
+        )
+    };
+    let (valid, report) = program::invoke(&program("bool", "false"), &["--check"]);
+    assert!(valid.status.success(), "{report}");
+    let (invalid, report) = program::invoke(&program("u64", "0u64"), &["--check"]);
+    assert!(!invalid.status.success(), "{report}");
+    assert!(
+        report.contains("built-in equality cannot compare u64 with bool")
+            && report.contains("main.omg:5:13"),
+        "{report}"
+    );
+}
+
+#[test]
+fn record_domain_patterns_test_membership_in_both_dispatch_forms() {
+    let source = include_str!("fixtures/patterns/run/record_domain/main.omg");
+    program::assert_silent_return(source);
+    let wrong_carrier = source.replace("Header::Selected ->", "Other::Selected ->");
+    let (output, report) = program::invoke(&wrong_carrier, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(report.contains("requires carrier `Other`"), "{report}");
 }

@@ -105,6 +105,21 @@ fn retains_warmups_abba_pairs_and_refuses_overwrite() {
         String::from_utf8_lossy(&validated.stderr)
     );
     let journal_before = std::fs::read(directory.path().join("result/journal.jsonl")).unwrap();
+    let chart_path = directory.path().join("comparison.html");
+    let chart = || {
+        Command::new(env!("CARGO_BIN_EXE_omega-bench"))
+            .arg("chart")
+            .arg(directory.path().join("result"))
+            .arg(&chart_path)
+            .output()
+            .unwrap()
+    };
+    assert!(chart().status.success());
+    let rendered = std::fs::read_to_string(&chart_path).unwrap();
+    assert_eq!(rendered.matches("<tr><th scope=row>").count(), 4);
+    assert!(rendered.contains("Process elapsed time"));
+    assert!(rendered.contains("Process CPU time"));
+    assert!(!chart().status.success());
     assert!(!execute(directory.path(), &plan).status.success());
     assert_eq!(
         journal_before,
@@ -127,6 +142,12 @@ fn failures_remain_observations_and_never_produce_a_report() {
         let events = events(directory.path());
         assert_eq!(events.last().unwrap()["event"], "failed");
         let reason = events.last().unwrap()["reason"].as_str().unwrap();
+        if failure == "wrong-exit" {
+            assert!(
+                reason.contains(directory.path().to_str().unwrap()),
+                "{reason}"
+            );
+        }
         assert!(
             reason.contains(match failure {
                 "stall" => "TimedOut",
@@ -168,6 +189,7 @@ fn reported_work_checks_the_computation_and_uses_its_explicit_metric() {
     let directory = TestDirectory::new();
     let mut plan = plan(directory.path());
     let work_units = 10000_u64;
+    plan["name"] = json!("reported <work> & cycles");
     let checksum = (0..work_units).fold(17_u64, |accumulator, value| {
         accumulator.wrapping_add(value.wrapping_mul(value))
     });
@@ -186,6 +208,18 @@ fn reported_work_checks_the_computation_and_uses_its_explicit_metric() {
     )
     .unwrap();
     assert_eq!(report["metric"], "reported_work_ns_per_unit");
+    let chart = directory.path().join("reported.html");
+    let status = Command::new(env!("CARGO_BIN_EXE_omega-bench"))
+        .arg("chart")
+        .arg(directory.path().join("result"))
+        .arg(&chart)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let html = std::fs::read_to_string(chart).unwrap();
+    assert!(html.contains("reported &lt;work&gt; &amp; cycles"));
+    assert!(html.contains("Candidate (ns/unit)"));
+    assert_eq!(html.matches("<tr><th scope=row>").count(), 6);
     assert_eq!(report["comparison"]["pairs"], 2);
     let other = TestDirectory::new();
     plan["measurement"]["checksum"] = json!("wrong");
@@ -242,6 +276,10 @@ fn compiler_samples_check_native_output_and_retain_every_stage_table() {
     )
     .unwrap();
     plan["measurement"]["candidate_source"] = json!("candidate.txt");
+    plan["measurement"]["cold_client_root"] = json!(".");
+    plan["measurement"]["stage_timings"] = json!(false);
+    plan["baseline"]["arguments"] = json!(["build"]);
+    plan["candidate"]["arguments"] = json!(["build"]);
     plan["inputs"]
         .as_array_mut()
         .unwrap()
@@ -263,8 +301,65 @@ fn compiler_samples_check_native_output_and_retain_every_stage_table() {
         "{}",
         String::from_utf8_lossy(&validation.stderr)
     );
+    let staged: Vec<_> = events(copies.path())
+        .into_iter()
+        .filter(|event| event["event"] == "sample")
+        .map(|event| {
+            let observations = event["sample"]["observations"].as_array().unwrap();
+            let source = PathBuf::from(
+                observations[0]["arguments"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap()
+                    .as_str()
+                    .unwrap(),
+            );
+            for child in observations {
+                assert_eq!(
+                    Path::new(child["working_directory"].as_str().unwrap()),
+                    source.parent().unwrap()
+                );
+            }
+            source
+        })
+        .collect();
+    let unique: std::collections::BTreeSet<_> =
+        staged.iter().map(|p| p.parent().unwrap()).collect();
+    assert_eq!(unique.len(), staged.len());
+    for path in &staged {
+        assert_eq!(std::fs::read(path).unwrap(), b"frozen input");
+        let project = path.parent().unwrap();
+        assert!(project.join("library").is_dir());
+        assert!(project.parent().unwrap().join("cache").is_dir());
+    }
+    let profile_dir = copies.path().join("stages");
+    let profile = Command::new(env!("CARGO_BIN_EXE_omega-bench"))
+        .arg("profile")
+        .arg(copies.path().join("plan.json"))
+        .args(["candidate", "stages"])
+        .arg(&profile_dir)
+        .output()
+        .unwrap();
+    assert!(
+        profile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&profile.stderr)
+    );
+    let recorded: Value =
+        serde_json::from_slice(&std::fs::read(profile_dir.join("profile.json")).unwrap()).unwrap();
+    assert_eq!(recorded["timeline"]["covered_ms"], 1.25);
+    assert_eq!(recorded["timeline"]["unattributed_ms"], 0.75);
+    assert_eq!(recorded["chart"], "stages.html");
+    let chart = std::fs::read_to_string(profile_dir.join("stages.html")).unwrap();
+    assert!(chart.contains("compile_native"));
+    assert!(chart.contains("Unassigned"));
+    assert!(chart.contains("0.750 ms unassigned"));
     std::fs::write(directory.path().join("candidate.txt"), "different source").unwrap();
     let original = events(copies.path());
+    for event in original.iter().filter(|event| event["event"] == "sample") {
+        assert_eq!(event["sample"]["compiler_stage_ms"], json!({}));
+    }
     for (file, replacement, expected) in [
         ("input.txt", None, "missing compiler source identity"),
         (
@@ -586,10 +681,18 @@ fn historical_comparisons_refuse_a_changed_workload_and_never_pair_separate_runs
 
     let different_settings = TestDirectory::new();
     let mut changed_environment = plan.clone();
-    changed_environment["candidate"]["environment"] = json!({"OMEGA_LIBRARY_ROOT": "other-library"});
-    assert!(execute(different_settings.path(), &changed_environment).status.success());
+    changed_environment["candidate"]["environment"] =
+        json!({"OMEGA_LIBRARY_ROOT": "other-library"});
+    assert!(
+        execute(different_settings.path(), &changed_environment)
+            .status
+            .success()
+    );
     let changed = history(different_settings.path());
-    assert!(!changed.status.success(), "history accepted a changed process environment");
+    assert!(
+        !changed.status.success(),
+        "history accepted a changed process environment"
+    );
     assert!(String::from_utf8_lossy(&changed.stderr).contains("settings changed"));
 
     std::fs::write(first.path().join("input.txt"), "different workload bytes").unwrap();
@@ -639,7 +742,7 @@ fn profile_refuses_an_unknown_backend_before_running_the_subject() {
     assert_eq!(result.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&result.stderr)
-            .contains("wpr, perf-stat, perf-record or selected-bodies")
+            .contains("wpr, perf-stat, perf-record, selected-bodies or stages")
     );
     assert!(!directory.path().join("profile").exists());
 }
@@ -654,25 +757,31 @@ fn validation_binds_native_execution_to_the_published_compiler_artifact() {
     plan["measurement"] = json!({"kind":"compiler","source":"input.txt","library_root":directory.path().join("library"),"target":if cfg!(windows){"windows_x86_64"}else if cfg!(target_os="macos"){if cfg!(target_arch="aarch64"){"macos_arm64"}else{"macos_x86_64"}}else if cfg!(target_arch="aarch64"){"linux_arm64"}else{"linux_x86_64"},"expected":{"exit_code":0,"stdout":"native ok\n","stderr":""},"require_identical_artifacts":true});
     std::fs::create_dir(directory.path().join("library")).unwrap();
     assert!(execute(directory.path(), &plan).status.success());
-    let mut journal = events(directory.path());
-    let sample = journal
-        .iter_mut()
-        .find(|event| event["event"] == "sample")
+    let recorded = events(directory.path());
+    for (field, expected) in [
+        ("program", "native execution"),
+        ("working_directory", "working directory"),
+    ] {
+        let mut journal = recorded.clone();
+        let sample = journal
+            .iter_mut()
+            .find(|event| event["event"] == "sample")
+            .unwrap();
+        sample["sample"]["observations"][1][field] = json!("unrelated");
+        std::fs::write(
+            directory.path().join("result/journal.jsonl"),
+            journal
+                .iter()
+                .map(|event| serde_json::to_string(event).unwrap() + "\n")
+                .collect::<String>(),
+        )
         .unwrap();
-    sample["sample"]["observations"][1]["program"] = json!("unrelated-program");
-    std::fs::write(
-        directory.path().join("result/journal.jsonl"),
-        journal
-            .iter()
-            .map(|event| serde_json::to_string(event).unwrap() + "\n")
-            .collect::<String>(),
-    )
-    .unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_omega-bench"))
-        .arg("validate")
-        .arg(directory.path().join("result"))
-        .output()
-        .unwrap();
-    assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("native execution"));
+        let result = Command::new(env!("CARGO_BIN_EXE_omega-bench"))
+            .arg("validate")
+            .arg(directory.path().join("result"))
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains(expected));
+    }
 }

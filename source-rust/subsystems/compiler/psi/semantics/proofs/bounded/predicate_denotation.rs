@@ -239,7 +239,7 @@ mod value_equalities {
                 | ScalarTerm::Value { .. }
                 | semantic_vocabulary::scalar_term_predicate_quint_pattern!(..)
                 | ScalarTerm::Boolean(_)
-                | ScalarTerm::Integer { .. }
+                | semantic_vocabulary::scalar_integer_literal!()
                 | ScalarTerm::IeeeFloatLiteral(_) => {}
             }
             Ok(transported)
@@ -573,22 +573,17 @@ fn normalize(
     }
 }
 
-fn closed_integer_relation(proposition: &Proposition) -> Option<Proposition> {
+/// The denotation of a comparison between two integer literals on one closed carrier.
+pub fn closed_integer_relation(proposition: &Proposition) -> Option<Proposition> {
     let (left, right) = match proposition {
         semantic_vocabulary::ordered_comparison_operands!(left, right) => (left, right),
         _ => return None,
     };
-    if !matches!(
-        (left, right),
-        (ScalarTerm::Integer { .. }, ScalarTerm::Integer { .. })
-    ) {
+    let literal =
+        |term: &ScalarTerm| matches!(term, semantic_vocabulary::scalar_integer_literal!());
+    if !literal(left) || !literal(right) {
         return None;
     }
-    // Two literals of one closed carrier compare by value, a fixed integer's
-    // or an address's alike: no address model changes the order of two
-    // address literals. This closes `0 < 0` where an address's lower bound
-    // meets `n < 0` (integer_certificates.md, "Elementary certificate rules").
-    left.scalar_type().as_integer()?.bits()?;
     let ordering = crate::kernel::compare_integer_literals(left, right)?;
     let holds = match proposition {
         Proposition::Equal(..) => ordering.is_eq(),

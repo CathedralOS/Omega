@@ -1786,8 +1786,6 @@ impl DeclaredExpressionTypes {
         if let ExpressionNode::Call(call) = table.expression(expression)
             && call.selects_only_nominal_route()
             && !call.receiver.is_valid()
-            && call.machine_arguments.is_empty()
-            && call.evidence_arguments.is_empty()
             && program
                 .symbols
                 .symbols()
@@ -1816,9 +1814,11 @@ impl DeclaredExpressionTypes {
                         .trait_machine_signature(call.target_symbol)
                         .map(|(_, signature)| signature.return_type)
                 })?;
-            return program
-                .type_reference_table
-                .contains_type_reference(result)
+            // A static selection cannot change a result with no free
+            // parameters. A dependent result still needs its applied type.
+            return (program.type_reference_table.contains_type_reference(result)
+                && (call.carries_only_positional_arguments()
+                    || crate::source_state::domain::index_argument_is_closed(program, result)))
                 .then_some(result);
         }
         match table.expression(expression) {

@@ -6,6 +6,7 @@ Start at [resolver.rs](src/resolver.rs). A spelling such as `kit::pick` becomes 
 | --- | --- |
 | Which targets admit a machine’s inline assembly? | [Assembly preparation](src/declarations/assembly/mod.rs) intersects the instruction catalog targets for each body. The resolved machine keeps that requirement when place instructions become ordinary assignments. |
 | Where does a transition block acquire branches? | [Dispatch preparation](src/declarations/dispatches.rs) saves each runtime subject once and lowers the ordered arms. A complete Boolean pattern table can end with an unconditional branch. |
+| What does a domain head test? | A qualified path retains its carrier and domain declarations. [Match resolution](src/names/expressions.rs) and [transition resolution](src/names/statements.rs) attach the same membership test to the saved subject before evaluating field tests or an authored guard. |
 | Why does this resolved body contain an extra local? | [Statement lowering](src/lowering/statement.rs) saves evaluations that source order requires to run once. Typing derives the type of each compiler-created temporary from the expression it stores. |
 | Who can supply this bodyless machine? | [Machine supply](src/lowering/machine_supply.rs) authenticates compiler-provided signatures. [Machine token bindings](src/selections/machine_token_bindings.rs) checks the resolved operand shapes for token-bearing declarations. |
 | What runs, and in what order? | [Resolve declarations](src/resolver.rs), then [complete the requested machine bodies](src/deferred_bodies.rs). An appended source forest follows the same two operations. |
@@ -14,11 +15,22 @@ Start at [resolver.rs](src/resolver.rs). A spelling such as `kit::pick` becomes 
 | Which declarations come from the toolchain library? | The [bundled declaration catalog](../../representations/source-files/bundled-declarations/src/lib.rs) supplies exact library bytes to the resolver after source admission establishes ownership. |
 | Which names are visible at this use? | [Lexical scopes](src/names/scopes.rs), [qualified paths](src/names/paths.rs), and [name resolution](src/names/lookup.rs) query the [source symbol table](../../representations/symbol-resolved-trees/symbol-table/source_symbols.rs) against the captured package and file. |
 | How do an alias, generic, or trait default become ordinary declarations? | [Declaration preparation](src/declarations/mod.rs) rewrites the parsed forest before assigning symbols. |
-| Where do mnemonics acquire targets, clobbers and flag effects? | [Assembly preparation](src/declarations/assembly/mod.rs) reads authored instructions and builds the block graph consumed by [statement lowering](src/lowering/statement/assembly.rs). |
+| Where do mnemonics acquire targets, clobbers and flag effects? | [Assembly preparation](src/declarations/assembly/mod.rs) reads authored instructions and builds the block graph consumed by [statement lowering](src/lowering/statement/assembly.rs). Packed integer instructions pass each written input to a shared parameter, so the same instruction can read an owned array or an existing reference to one. |
 | Where does a syntax node become a resolved node? | [Lowering](src/lowering/mod.rs) dispatches by item, expression, statement, or type reference. |
 | Which call or operator did an expression select? | [Selections](src/selections/mod.rs), including [operator homes](src/selections/domain_operator_homes.rs) and [authored selections](src/selections/authored_selections.rs). |
 | Where does a constant initializer go? | [Constants](src/constants/mod.rs) owns the initializer, dependencies and substitution across phases. |
 | A build generated another source file. How does it see existing declarations? | [Generated source](src/generated_source.rs) extends the retained base and joins the new selections to its existing identities. |
+
+When a product names an imported proof declaration, the resolver follows
+the parameter types and the definition to find the machine bodies typing
+will need. A stored condition can be the only reference to one of those
+bodies. For a quotient the resolver follows its relation and selected
+equivalence conformance. [Declaration dependencies](src/constants/initializer_dependencies.rs)
+
+A mathematical binder such as `A: |proof|::Type<u>` names a type in the
+rest of its telescope and in the definition body. Resolution determines this
+from the selected core universe sort. A scalar value binder still occupies
+only the value role.
 
 ## Porting the pass to Omega
 
@@ -42,3 +54,7 @@ The [harness](benchmarks/resolver_timing.rs) times one resolver operation per wo
 
 See the paired results for the [resolver reorganization](../../../../../../../../wiki/drafts/measurements/psi_resolver_layout.md) and [assigning service reaches to machines](../../../../../../../../wiki/drafts/measurements/psi_service_reach.md).
 The [paired measurements](../../../../../wiki/drafts/measurements/psi_resolver_layout.md) record what the layout change cost on these inputs.
+
+Generated addition and subtraction on 32-bit assembly registers carry wrapping
+arithmetic on the operation. This records the instruction's fixed overflow
+behavior without introducing a source operator declaration.

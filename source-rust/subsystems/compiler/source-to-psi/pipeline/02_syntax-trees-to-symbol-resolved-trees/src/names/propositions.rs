@@ -300,7 +300,12 @@ fn assign_expression_symbols_in_role(
                 local_type_parameters,
                 call.arguments,
             );
-            let normalized = normalize_expression_module_call(symbols, expressions, expression);
+            let normalized = normalize_expression_module_call(
+                symbols,
+                local_type_parameters,
+                expressions,
+                expression,
+            );
             let target_symbol = if let Some(target) = normalized {
                 target
             } else if call.receiver.is_valid() {

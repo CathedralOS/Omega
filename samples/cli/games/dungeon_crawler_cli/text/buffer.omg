@@ -26,7 +26,7 @@ ensures buffer in Ascii
     requires start <= 128, index < 128, index < bytes.length, start + index < 128
     ensures buffer in Ascii
     {
-        (@mutable buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
+        (buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
     machine done() {}
@@ -73,7 +73,7 @@ ensures buffer in Ascii
     requires start <= 8, index < 8, index < bytes.length, start + index < 8
     ensures buffer in Ascii
     {
-        (@mutable buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
+        (buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
     machine done() {}
@@ -114,7 +114,7 @@ ensures buffer in Ascii
     requires start <= 16, index < 16, index < bytes.length, start + index < 16
     ensures buffer in Ascii
     {
-        (@mutable buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
+        (buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
     machine done() {}
@@ -155,7 +155,7 @@ ensures buffer in Ascii
     requires start <= 24, index < 24, index < bytes.length, start + index < 24
     ensures buffer in Ascii
     {
-        (@mutable buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
+        (buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
     machine done() {}
@@ -195,7 +195,7 @@ ensures buffer in Ascii
     requires start <= 64, index < 64, index < bytes.length, start + index < 64
     ensures buffer in Ascii
     {
-        (@mutable buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
+        (buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
     machine done() {}

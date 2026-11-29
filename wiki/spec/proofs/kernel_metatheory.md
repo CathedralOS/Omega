@@ -529,6 +529,8 @@ such law is declared once per carrier.
 | Division | `QuotientUpperNegative`, `QuotientLowerNegative` | `k ≤ −1 → m ≤ a · k → a ≤ m / k`; `k ≤ −1 → a · k ≤ m → m / k ≤ a` |
 | Division | `DivisorCaseSplit` | every `d` satisfies one of `d ≤ −2`, `d = −1`, `d = 0`, `1 ≤ d` |
 | Casts | `CastIdentity` | `cast(x) = x`, declared once per widening or exact cast between two named fixed carriers |
+| Integer comparison | `IntegerComparison` | For `x, y : T`, evidence that builtin `equals_T(x,y)` returns true gives `Id T x y`, and conversely. Each direction names the same computational integer type and operation. |
+| Integer representation | `IntegerValueRoundTrip` | Reading the mathematical value of an integer represented in its original computational type returns that integer. Fixed-width types require both range bounds. Plain `u` requires nonnegativity, and every mathematical integer belongs to plain `i`. |
 
 Three of these were added for data indexed by values: `DistributeAdd` in
 pull request #5554, and `ZeroRight` and `ZeroLeft` in pull request #5587.
@@ -562,10 +564,9 @@ evidence shows that one ordinary model, the integers, satisfies every law at
 every tested value. It is not a derivation: each row stays provisional until
 the core checks a proof of it.
 
-What the kernel does *not* discharge: faithfulness of the encoding to a
-*source* declaration — positivity, nominal identity and statement fidelity
-are elaboration-side obligations owned by `PROOF-CONTRACT-MIGRATION`. The
-kernel's guarantee ends at the checked declaration graph.
+The source compiler must check positivity and preserve nominal identity and the
+stated proposition when it translates a declaration. The kernel checks the
+declaration graph it receives.
 
 ## Reference rule correspondence
 

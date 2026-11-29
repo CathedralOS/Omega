@@ -27,27 +27,13 @@ mod alias_constructors {
         payload_free: bool,
     ) -> Option<AliasConstructor> {
         let selection = selection?;
-        let (carrier, case) = if selection.type_alias_source(syntax, authored).is_some() {
-            (authored.clone(), None)
-        } else {
-            let (prefix, case) = authored.as_str(syntax).rsplit_once("::")?;
-            let mut span = authored.source_span();
-            span.span.end = span.span.start + prefix.len();
-            (
-                Identifier::new(prefix, span),
-                Some(Identifier::new(case, authored.trailing_span(case.len()))),
-            )
-        };
-        let declaration = selection.type_alias_source(syntax, &carrier)?;
-        let mut origins = syntax
-            .type_references
-            .type_alias_applications(expected)
-            .filter(|origin| origin.declaration == declaration);
-        origins.next()?;
-        if origins.next().is_some() {
-            return None;
-        }
-        drop(origins);
+        let crate::resolution::declarations::constructor_aliases::SelectedAlias {
+            carrier,
+            case,
+            declaration,
+        } = crate::resolution::declarations::constructor_aliases::selected(
+            syntax, selection, expected, authored,
+        )?;
         let template = syntax.root_item(instance.template).as_data()?;
         if let Some(case) = &case {
             let mut variants = syntax
@@ -981,6 +967,15 @@ mod expressions {
             if let StatementNode::LocalData(local) = syntax.statements.statement(statement) {
                 inputs.push(local.type_reference);
             }
+            if let StatementNode::Transition(transition) = syntax.statements.statement(statement) {
+                inputs.extend(
+                    syntax
+                        .statements
+                        .transition_patterns(transition.patterns)
+                        .iter()
+                        .map(|row| row.pattern.application_type),
+                );
+            }
             let first = expressions.handles.len();
             collect_statement_expression_handles(syntax, statement, &mut expressions);
             for expression in &expressions.handles[first..] {
@@ -1445,24 +1440,20 @@ mod patterns {
                         {
                             continue;
                         }
-                        if let Some(expected) = subject_annotation(
+                        let expected = subject_annotation(
                             syntax,
                             retained.subject,
                             &local_types,
                             &statements,
                             &mut Vec::new(),
-                        ) {
-                            let application = relabel_pattern_head(
-                                syntax,
-                                instances,
-                                selection,
-                                expected,
-                                retained.pattern.head,
-                            );
-                            if application.is_valid() {
-                                retained.pattern.application_type = application;
-                            }
-                        }
+                        );
+                        relabel_pattern(
+                            syntax,
+                            instances,
+                            selection,
+                            expected,
+                            &mut retained.pattern,
+                        );
                         *syntax.statements.transition_pattern_mut(
                             transition.patterns.handle_at(ordinal as u32),
                         ) = retained;
@@ -1478,30 +1469,27 @@ mod patterns {
             for expression in reachable.iter().copied() {
                 if let ExpressionNode::Match(dispatch) =
                     syntax.expressions.expression(expression).clone()
-                    && let Some(expected) = subject_annotation(
+                {
+                    let expected = subject_annotation(
                         syntax,
                         dispatch.subject,
                         &local_types,
                         &statements,
                         &mut Vec::new(),
-                    )
-                {
+                    );
                     let mut arms = syntax.expressions.match_arms(dispatch.arms).to_vec();
+                    let mut changed_application = false;
                     for arm in &mut arms {
                         if let syntax_trees::expression::MatchPattern::Destructure(pattern) =
                             &mut arm.pattern
                         {
-                            let application = relabel_pattern_head(
-                                syntax,
-                                instances,
-                                selection,
-                                expected,
-                                pattern.head,
-                            );
-                            if application.is_valid() {
-                                pattern.application_type = application;
-                            }
+                            let authored = pattern.application_type;
+                            relabel_pattern(syntax, instances, selection, expected, pattern);
+                            changed_application |= authored != pattern.application_type;
                         }
+                    }
+                    if !changed_application {
+                        continue;
                     }
                     let arms = syntax.expressions.insert_match_arms(arms);
                     syntax.expressions.replace_expression(
@@ -1692,29 +1680,40 @@ mod patterns {
         result
     }
 
-    fn relabel_pattern_head(
+    fn relabel_pattern(
         syntax: &mut SyntaxTrees,
         instances: &[Instantiation],
         selection: Option<&declaration_selection::ConstantSelection>,
-        expected: TypeReferenceHandle,
-        head: syntax_trees::expression::ExpressionHandle,
-    ) -> TypeReferenceHandle {
+        subject: Option<TypeReferenceHandle>,
+        pattern: &mut syntax_trees::expression::TableDestructurePattern,
+    ) {
+        let expected = if pattern.application_type.is_valid() {
+            pattern.application_type
+        } else if let Some(subject) = subject {
+            subject
+        } else {
+            return;
+        };
+        let head = pattern.head;
+        if !head.is_valid() {
+            return;
+        }
         let ExpressionNode::Name {
             members: path,
             application: path_application,
         } = syntax.expressions.expression(head)
         else {
-            return Default::default();
+            return;
         };
         if path_application.is_some() {
-            return Default::default();
+            return;
         }
         let original_path = path.to_owned();
         let Some(name) = constructor_path_name(syntax, original_path) else {
-            return Default::default();
+            return;
         };
         let Some(instance) = expected_instance(syntax, instances, selection, expected) else {
-            return Default::default();
+            return;
         };
         let alias =
             super::alias_constructors::select(syntax, selection, expected, instance, &name, false);
@@ -1722,15 +1721,15 @@ mod patterns {
             (alias.carrier, alias.case, alias.application)
         } else {
             let Some((owner, case)) = selected_constructor(syntax, selection, &name) else {
-                return Default::default();
+                return;
             };
             if owner != instance.template {
-                return Default::default();
+                return;
             }
             let Some(carrier) =
                 closed_constructor_carrier(syntax, selection, instance, &name, case.is_some())
             else {
-                return Default::default();
+                return;
             };
             (carrier, case, Default::default())
         };
@@ -1752,7 +1751,9 @@ mod patterns {
                 application: None,
             },
         );
-        application
+        if !pattern.application_type.is_valid() && application.is_valid() {
+            pattern.application_type = application;
+        }
     }
 }
 

@@ -1,0 +1,12 @@
+data Frame<T> {
+    data Pair<U> [copy] { left: T; right: U; }
+    data Two<U> = Pair<U>;
+}
+data Forward<X> = Frame<X>::Two<bool>;
+machine value(x: @Forward<u32>) -> bool { x.right }
+machine main() crashes Trap {
+    let c: Frame<u32>::Two<bool> = Frame::<u32>::Two::<bool> { left: 7u32, right: true };
+    transition value(@c) && c.left == 7u32 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

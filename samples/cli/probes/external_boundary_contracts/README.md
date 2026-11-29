@@ -1,11 +1,9 @@
 # External boundary contracts
 
-Calls libc `abs` through three requirements of one public boundary trait,
-each bound to `_abs` by a `Build::bind_native` row in `build.omg`. The program exits
-0 only when all three results match, including a field/local operand and
-state forwarding.
+Three requirements on one public trait bind directly to libc `abs`. Each requires an operand greater than the minimum signed 32-bit integer. The calls exercise a value read from a field, a literal, and a value forwarded to another state. The program exits 0 when the three results are 41, 39 and 37.
 
-`omega run main.omg` must prepare package review and execute on macOS ARM64.
-Each call carries its requirement's `requires value > -2147483648` contract;
-no per-symbol realization machine stands between caller and binding. It does
-not claim a Terminal interpreter implementation of libc.
+The Build supplies libc bindings for Linux x86-64 and macOS ARM64. Run the sample on either host with the sample gate.
+
+```sh
+mbx xtask sample-gate --filter samples/cli/probes/external_boundary_contracts
+```

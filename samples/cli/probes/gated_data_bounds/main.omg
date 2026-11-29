@@ -1,3 +1,4 @@
+// Expected exit: 0
 // gated_data_bounds: gated (dependent) data as sample code — the first
 // sample declaring `data ... where` field bounds, where literal
 // construction IS the gate.
@@ -13,8 +14,6 @@
 //
 // The machine constructs a 50-health player and a 3-level gauge, wounds
 // the player to 20, reads both, and accepts on 20 + 3 == 23.
-// Compile-checked only: no standard-library dependency, no ProcessExit
-// provider.
 data Player
 requires
     health >= 1,
@@ -44,15 +43,16 @@ machine wound(player: @mutable Player) {
     machine done() {}
 }
 
-machine gated_data_bounds() {
+machine gated_data_bounds() crashes Trap {
     let mutable champion: Player = Player { health: 50 };
     let gauge: Gauge = Gauge { level: 3 };
     wound(@mutable champion);
     let strength: i32 = champion.health;
     transition strength == 20 && gauge.level == 3 {
-        true -> done(70),
-        _ -> done(71)
+        true -> passed(),
+        _ -> failed()
     }
 
-    machine done(code: i32) {}
+    machine passed() {}
+    machine failed() { crash Trap; }
 }

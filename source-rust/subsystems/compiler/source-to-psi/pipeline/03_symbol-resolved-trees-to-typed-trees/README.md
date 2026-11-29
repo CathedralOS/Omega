@@ -13,7 +13,9 @@ The remaining source is grouped by the work it owns:
 - [`declarations/`](src/declarations/) lowers declaration families, their contracts,
   signatures, constructors and constant initializers.
 - [`expressions/`](src/expressions/) lowers expression meanings and selects calls,
-  operators, products and operand owners.
+  operators, products and operand owners. When structural equality compares
+  a field through an authored operation, a synthesized equality law can call
+  the matching theorem from that operation's selected implementation.
 - [`patterns/`](src/patterns/) resolves data patterns, case equality and exhaustiveness.
 - [`statements/`](src/statements/) lowers statements and their retained assignments.
 - [`types/`](src/types/) lowers type references and handles qualification, borrow
@@ -37,6 +39,11 @@ The remaining source is grouped by the work it owns:
   [source continuation tests](../../driver/resolve_and_type/tests.rs)
   check their exact pairings.
 
+An uninvoked data application used as an expression, such as
+`Ledger::<u32>`, becomes a `TypeExpression` carrying its complete type
+reference. A member selection such as `Ledger::<u32>::balance` retains the
+selected member and its owning application. [Expression lowering](src/expressions/expression_lowering.rs)
+
 ## Data patterns
 
 A positional pattern, `(first, _, ..)`, names no field, and a final `..` in
@@ -48,12 +55,20 @@ remaining field of a `let` pattern. The read of a positional binding becomes
 an ordinary member with that field's symbol and name. A `let` pattern that
 names a record, `let Pair { .. } = pair;`, is checked against the subject's
 own record. Preparation and lowering then receive the same named roster and
-field reads that `let { first as _, second } = pair;` gives them. A pattern
-whose subject has no record declared at that point is refused at the pattern.
+field reads that `let { first as _, second } = pair;` gives them. Local
+bindings and dispatch patterns use [expression result types](src/expressions/result_types.rs)
+to select the record of a computed subject. A call contributes its return type
+with the supplied or inferred static arguments. A scalar or sum still has no
+record fields to place.
 [tests/positional_patterns.rs](tests/positional_patterns.rs) asserts the
 selected fields and the refusals.
 
 ## One typing route
+
+Typing resolves a written binary operator at its source token. Atomic fetch
+operations retain their selected cell member and its operand together on the
+typed event, so lowering can emit the exact fetch without reconstructing a
+binary expression over the observed result.
 
 Every appended declaration kind uses the ordinary
 `type_resolved_cohort` and `close_typed_cohort`: data, domains, machines,
@@ -66,7 +81,8 @@ resolution, typing, proof, ownership or realization code.
 Within a cohort, [expression meanings](src/expressions/expression_meanings.rs) prepares
 domain casts and selected operator calls from operands outward. A cast can
 give an operator its operand type, and an operator can give an enclosing cast
-its result type. The selected call keeps its static arguments and the
+its result type. A value cast retains its declared operand type so publication can
+identify an exact numeric conversion after specialization. The selected call keeps its static arguments and the
 author's declaration choice; typing adds no checking evidence. Closed type
 and const applications go to ordinary specialization; the lowered-form checker
 refuses unsupported domain applications.
@@ -91,7 +107,7 @@ declarations. Each then checks that its walk reached every call created since
 the cohort began, and walks the whole program if it did not. Two passes still
 walk the whole program because typed trees has no cohort form of them: static
 argument contexts when a cohort machine has a statement call that needs one,
-and `prepare_applied_callable_signatures` when the cohort adds a declaration,
+and [applied callable signature preparation](src/declarations/applied_callable_signatures.rs) when the cohort adds a declaration,
 scope or application that could need an applied signature. Either may rewrite
 retained declarations, so the second runtime call binding then walks the whole
 program too.

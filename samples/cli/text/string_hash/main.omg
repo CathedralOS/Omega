@@ -1,3 +1,4 @@
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
@@ -16,17 +17,14 @@ use {system}/console.omg;
 
 domain [u8]::Utf8
 requires
-    valid_utf8(self);
+    |bytes|::valid_utf8(@self[..]);
 domain [u8; 5]::Utf8
 requires
-    valid_utf8(self);
-
-data Main {
-}
+    |bytes|::valid_utf8(@self[..]);
 
 // Only the borrowed input, position and rolling hash survive an iteration.
 machine hash_text(text: @[u8; 5] in Utf8) -> u32 in Wrapping {
-    transition { _ -> step(text, 0, 2166136261) }
+    transition { _ -> step(text, 0, 2166136261u32 as +Wrapping) }
 
     // Loop over the string's bytes, bounded by its runtime length.
     machine step(text: @[u8; 5] in Utf8, position: i32,
@@ -42,9 +40,9 @@ machine hash_text(text: @[u8; 5] in Utf8) -> u32 in Wrapping {
     // Fold the current byte into the hash (FNV-1a: xor then multiply).
     machine mix(text: @[u8; 5] in Utf8, position: i32,
               hash: u32 in Wrapping) -> u32 in Wrapping
-    requires position >= 0
+    requires position >= 0 && position < text.length
     {
-        let byte: u8 = text[position];
+        let byte: u8 = (text as -Utf8)[position];
         let widened: u32 in Wrapping = |numeric_conversion|::widen_u8_to_u32(byte) as u32 +Wrapping;
         let mixed: u32 in Wrapping = hash ^ widened;
         let next_hash: u32 in Wrapping = mixed * 16777619;
@@ -63,9 +61,9 @@ machine hash_text(text: @[u8; 5] in Utf8) -> u32 in Wrapping {
     }
 }
 
-machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("string_hash: FNV-1a hashes the bytes of the string omega");
-    let text: [u8; 5] in Utf8 = "omega";
+    let text: [u8; 5] in Utf8 = "omega" as +Utf8;
     let hash: u32 in Wrapping = hash_text(@text);
     let digest: u32 in Wrapping = hash & 255;
     let output: i32 = |numeric_conversion|::narrow_u32_to_i32_trapping(digest as u32);
@@ -76,8 +74,6 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
     |process_exit|::ProcessExit::exit_process(output);
 }
 
-// The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    block main();
 }

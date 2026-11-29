@@ -170,7 +170,10 @@ fn denote_bounded_certificate_with_machine_parameters(
     let term = elab.node(proof)?;
     if proof.conclusion != *goal {
         return Err(BoundedDenotationError::Certificate(
-            ProofError::CertificateConclusionMismatch,
+            ProofError::CertificateConclusionMismatch(crate::StatementMismatch::between(
+                goal,
+                &proof.conclusion,
+            )),
         ));
     }
     Ok(elab.finish(term))
@@ -304,6 +307,9 @@ enum RelOp {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum IntegerOperation {
+    TypedValue(IntegerType),
+    TypedEqual(IntegerType),
+    MathematicalValue(IntegerType),
     Unary(UnaryOp, IntegerType),
     Bitwise(BitwiseOp, IntegerType),
     Shift(ShiftOp, IntegerType, IntegerType),
@@ -316,14 +322,14 @@ impl IntegerOperation {
         Self::Arith(ArithPolicy::Exact, ArithKind::Div, ty)
     }
     const fn arity(self) -> usize {
-        if matches!(self, Self::Unary(..)) {
+        if matches!(
+            self,
+            Self::Unary(..) | Self::TypedValue(_) | Self::MathematicalValue(_)
+        ) {
             1
         } else {
             2
         }
-    }
-    const fn returns_boolean(self) -> bool {
-        matches!(self, Self::Rel(..))
     }
 
     fn from_scalar_term(term: &ScalarTerm) -> Option<(Self, &ScalarTerm, Option<&ScalarTerm>)> {
@@ -454,6 +460,11 @@ impl IntegerOperation {
 /// case-split laws elaborated into the mathematical core signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum CoreLaw {
+    IntegerValueRoundTrip(IntegerType),
+    IntegerComparison {
+        ty: IntegerType,
+        comparison_first: bool,
+    },
     EqToLe,
     LtToLe,
     LeTrans,
@@ -579,6 +590,28 @@ enum IntegerRelation {
     Equality { left: TermHandle, right: TermHandle },
     LessThan { left: TermHandle, right: TermHandle },
     LessOrEqual { left: TermHandle, right: TermHandle },
+}
+
+fn round_trip_endpoints(
+    ty: IntegerType,
+) -> Result<[Option<IntegerValue>; 2], BoundedDenotationError> {
+    if ty.is_address()
+        || matches!(
+            ty.width(),
+            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+        )
+    {
+        return Err(BoundedDenotationError::Unsupported(
+            "unresolved computational integer bounds",
+        ));
+    }
+    Ok([ty.minimum_value(), ty.maximum_value()])
+}
+
+fn magnitude_bits(value: &BigInt) -> impl Iterator<Item = bool> + '_ {
+    (0..value.bit_length())
+        .rev()
+        .map(|bit| value.magnitude_words()[bit / 64] & (1u64 << (bit % 64)) != 0)
 }
 
 fn fixed_magnitude(value: &BigInt) -> Option<(bool, u128)> {
@@ -970,6 +1003,7 @@ struct DenotationTables {
     closed_math_values: Vec<Option<BigInt>>,
     scalar_integer_terms: BTreeMap<ScalarTerm, u32>,
     integer_operations: BTreeMap<IntegerOperation, u32>,
+
     carrier_bounds: BTreeMap<(ScalarTerm, bool), u32>,
     rule_axioms: BTreeMap<(Vec<Proposition>, Proposition), u32>,
     constants: Vec<Option<TermHandle>>,
@@ -1326,6 +1360,54 @@ impl Denotation {
         use CoreLaw as L;
         let int = self.integer_constant()?;
         match law {
+            L::IntegerValueRoundTrip(ty) => {
+                let x = self.var(0);
+                let typed =
+                    self.apply_integer_operation(IntegerOperation::TypedValue(ty), x, None)?;
+                let numeric = self.apply_integer_operation(
+                    IntegerOperation::MathematicalValue(ty),
+                    typed,
+                    None,
+                )?;
+                let mut result = self.id(int, numeric, x);
+                // Only representable mathematical integers round-trip through T.
+                let endpoints = round_trip_endpoints(ty)?;
+                for (lower, endpoint) in [(false, endpoints[1]), (true, endpoints[0])] {
+                    let Some(endpoint) = endpoint else {
+                        continue;
+                    };
+                    let (negative, magnitude) = integer_parts(endpoint);
+                    let endpoint = self.binary_term(negative, magnitude)?;
+                    let bound = if lower {
+                        self.order_term(false, endpoint, x)?
+                    } else {
+                        self.order_term(false, x, endpoint)?
+                    };
+                    result = shift(&mut self.arena, result, 0, 1);
+                    result = self.pi(bound, result);
+                }
+                return Ok(self.pi(int, result));
+            }
+            L::IntegerComparison {
+                ty,
+                comparison_first,
+            } => {
+                let (x, y) = (self.var(1), self.var(0));
+                let carrier = self.carrier(ScalarType::Integer(ty))?;
+                let identity = self.id(carrier, x, y);
+                let compared =
+                    self.apply_integer_operation(IntegerOperation::TypedEqual(ty), x, Some(y))?;
+                let truth = self.id(self.two, compared, self.two_one);
+                let (premise, conclusion) = if comparison_first {
+                    (truth, identity)
+                } else {
+                    (identity, truth)
+                };
+                let conclusion = shift(&mut self.arena, conclusion, 0, 1);
+                let implication = self.pi(premise, conclusion);
+                let at_y = self.pi(carrier, implication);
+                return Ok(self.pi(carrier, at_y));
+            }
             L::LtIrrefl => {
                 let lt = self.integer_less_than()?;
                 let (lth, x, empty) = (
@@ -1765,12 +1847,17 @@ impl Denotation {
             |s| &mut s.tables.integer_operations,
             op,
             |s| {
-                let mut ty = if op.returns_boolean() {
-                    s.two
-                } else {
-                    s.integer_constant()?
+                let mut ty = match op {
+                    IntegerOperation::Rel(..) | IntegerOperation::TypedEqual(_) => s.two,
+                    IntegerOperation::TypedValue(ty) => s.carrier(ScalarType::Integer(ty))?,
+                    _ => s.integer_constant()?,
                 };
-                let dom = s.integer_constant()?;
+                let dom = match op {
+                    IntegerOperation::TypedEqual(ty) | IntegerOperation::MathematicalValue(ty) => {
+                        s.carrier(ScalarType::Integer(ty))?
+                    }
+                    _ => s.integer_constant()?,
+                };
                 for _ in 0..op.arity() {
                     ty = s.pi(dom, ty);
                 }
@@ -1790,6 +1877,196 @@ impl Denotation {
         Ok(match r {
             Some(r) => self.arena.apply_binary(f, l, r),
             None => self.app(f, l),
+        })
+    }
+
+    /// Integer theorem parameters bind their exact mathematical values. Map
+    /// those same terms into the original computational type so abstracting a
+    /// parameter also abstracts every occurrence of it in an identity.
+    fn typed_integer_value(
+        &mut self,
+        ty: IntegerType,
+        subject: &ScalarTerm,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let value = self.fixed_scalar_term(subject)?;
+        self.apply_integer_operation(IntegerOperation::TypedValue(ty), value, None)
+    }
+
+    /// Apply one function to both ends of a proved identity by identity elimination.
+    fn map_integer_identity(
+        &mut self,
+        op: IntegerOperation,
+        domain: TermHandle,
+        codomain: TermHandle,
+        left: TermHandle,
+        right: TermHandle,
+        proof: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let image = self.apply_integer_operation(op, left, None)?;
+        let endpoint = self.var(1);
+        let other = self.apply_integer_operation(op, endpoint, None)?;
+        let body = self.id(codomain, image, other);
+        let base = self.refl(codomain, image);
+        Ok(self.id_elim(domain, left, right, proof, base, body))
+    }
+
+    /// A theorem binds its integer inputs together with their carrier bounds.
+    /// A literal supplies those bounds by computation. Only those bounds
+    /// license recovering the exact integer after conversion to a finite type.
+    fn integer_round_trip(
+        &mut self,
+        ty: IntegerType,
+        subject: &ScalarTerm,
+        value: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let mut arguments = vec![value];
+        for (index, endpoint) in round_trip_endpoints(ty)?.into_iter().enumerate() {
+            let Some(endpoint) = endpoint else {
+                continue;
+            };
+            let lower = index == 0;
+            let evidence = match subject {
+                ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. } => {
+                    self.carrier_bound(subject, lower, &ty)?.1
+                }
+                ScalarTerm::WideInteger { value, .. }
+                    if lower && !value.is_negative() && endpoint == ty.zero() =>
+                {
+                    self.positive_wide_lower_bound(value)?
+                }
+                literal @ ScalarTerm::Integer { .. }
+                    if let Some((_, exact)) = literal.integer_value() =>
+                {
+                    let proof = if lower {
+                        self.integer_le_numeral(endpoint, exact)?
+                    } else {
+                        self.integer_le_numeral(exact, endpoint)?
+                    };
+                    let Some(proof) = proof else {
+                        return Ok(None);
+                    };
+                    proof
+                }
+                _ => return Ok(None),
+            };
+            arguments.push(evidence);
+        }
+        self.law(CoreLaw::IntegerValueRoundTrip(ty), &arguments)
+            .map(Some)
+    }
+
+    /// Source predicates can spell a true comparison as an equality of exact
+    /// numeric values. Construct the conversion over the same variables so
+    /// that closing a theorem does not leave a subject-specific rule assumption.
+    fn numeric_comparison_evidence(
+        &mut self,
+        premise: &Proposition,
+        goal: &Proposition,
+        evidence: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        let (comparison, numeric, comparison_first) =
+            if let Some(cmp) = equality_rules::true_integer_comparison(premise) {
+                (cmp, goal, true)
+            } else if let Some(cmp) = equality_rules::true_integer_comparison(goal) {
+                (cmp, premise, false)
+            } else {
+                return Ok(None);
+            };
+        let (ty, left, right, truth_on_left) = comparison;
+        let Proposition::Equal(x, y) = numeric else {
+            return Ok(None);
+        };
+        if x != left
+            || y != right
+            || ty.is_address()
+            || [x, y]
+                .iter()
+                .any(|t| t.scalar_type() != ScalarType::Integer(ty))
+        {
+            return Ok(None);
+        }
+        let (x, y) = (self.fixed_scalar_term(x)?, self.fixed_scalar_term(y)?);
+        let int = self.integer_constant()?;
+        let carrier = self.carrier(ScalarType::Integer(ty))?;
+        let encode = IntegerOperation::TypedValue(ty);
+        let bridge = equality_rules::IntegerComparisonBridge {
+            ty,
+            left,
+            right,
+            comparison_first,
+            truth_on_left,
+        };
+        // Numeric equality orders its operands canonically. The comparison
+        // keeps the order written by the caller.
+        let numeric_identity = self.denote(numeric)?;
+        let comparison_order = self.id(int, x, y);
+        if !comparison_first {
+            let Some(evidence) =
+                self.oriented_evidence(numeric_identity, comparison_order, evidence)?
+            else {
+                return Ok(None);
+            };
+            let typed = self.map_integer_identity(encode, int, carrier, x, y, evidence)?;
+            return self.integer_comparison_evidence(bridge, typed).map(Some);
+        }
+        let (Some(round_x), Some(round_y)) = (
+            self.integer_round_trip(ty, left, x)?,
+            self.integer_round_trip(ty, right, y)?,
+        ) else {
+            return Ok(None);
+        };
+        let typed = self.integer_comparison_evidence(bridge, evidence)?;
+        let (tx, ty_y) = (
+            self.apply_integer_operation(encode, x, None)?,
+            self.apply_integer_operation(encode, y, None)?,
+        );
+        let decode = IntegerOperation::MathematicalValue(ty);
+        let exact = self.map_integer_identity(decode, carrier, int, tx, ty_y, typed)?;
+        let (dx, dy) = (
+            self.apply_integer_operation(decode, tx, None)?,
+            self.apply_integer_operation(decode, ty_y, None)?,
+        );
+        let x_to_dx = self.symmetry(int, dx, x, round_x);
+        let x_to_dy = self.transitivity(int, x, dx, dy, x_to_dx, exact);
+        let numeric_proof = self.transitivity(int, x, dy, y, x_to_dy, round_y);
+        self.oriented_evidence(comparison_order, numeric_identity, numeric_proof)
+    }
+
+    /// Instantiate the receiving verifier's equality law at the two original
+    /// operands. The signature declaration binds both subjects, so a theorem
+    /// over parameters retains no assumption about particular operand values.
+    fn integer_comparison_evidence(
+        &mut self,
+        bridge: equality_rules::IntegerComparisonBridge<'_>,
+        evidence: TermHandle,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let equality_rules::IntegerComparisonBridge {
+            ty,
+            left,
+            right,
+            comparison_first,
+            truth_on_left,
+        } = bridge;
+        let operation = IntegerOperation::TypedEqual(ty);
+        let left = self.typed_integer_value(ty, left)?;
+        let right = self.typed_integer_value(ty, right)?;
+        let compared = self.apply_integer_operation(operation, left, Some(right))?;
+        let evidence = if comparison_first && truth_on_left {
+            self.symmetry(self.two, self.two_one, compared, evidence)
+        } else {
+            evidence
+        };
+        let applied = self.law(
+            CoreLaw::IntegerComparison {
+                ty,
+                comparison_first,
+            },
+            &[left, right, evidence],
+        )?;
+        Ok(if !comparison_first && truth_on_left {
+            self.symmetry(self.two, compared, self.two_one, applied)
+        } else {
+            applied
         })
     }
 
@@ -1815,6 +2092,17 @@ impl Denotation {
             } => (IntegerOperation::Rel(RelOp::Le, *t), l, r),
             _ => return Ok(None),
         };
+        if let IntegerOperation::Rel(RelOp::Eq, ty) = op
+            && !ty.is_address()
+            && l.scalar_type() == ScalarType::Integer(ty)
+            && r.scalar_type() == ScalarType::Integer(ty)
+        {
+            let left = self.typed_integer_value(ty, l)?;
+            let right = self.typed_integer_value(ty, r)?;
+            return self
+                .apply_integer_operation(IntegerOperation::TypedEqual(ty), left, Some(right))
+                .map(Some);
+        }
         let (lt, rt) = (self.fixed_scalar_term(l)?, self.fixed_scalar_term(r)?);
         self.apply_integer_operation(op, lt, Some(rt)).map(Some)
     }
@@ -1853,10 +2141,15 @@ impl Denotation {
         if let Some(&p) = self.tables.math_terms.get(&key) {
             return Ok(self.constant(p));
         }
+        // A computational literal can be cited in an unsigned range proof,
+        // which needs its binary constructors. Larger results of closed
+        // mathematical evaluation already carry their exact value in the
+        // key; an equality between them can close by reflexivity in constant
+        // signature space.
         if let MathTermKey::Closed(v) = &key
-            && let Some((neg, mag)) = fixed_magnitude(v)
+            && closed_predicates::PredicateBudget::admits_literal_bits(v.bit_length())
         {
-            let p = self.binary_integer(neg, mag)?;
+            let p = self.binary_digits(v.is_negative(), magnitude_bits(v))?;
             self.record_closed_math_value(p, v.clone());
             self.tables.math_terms.insert(key, p);
             return Ok(self.constant(p));
@@ -1886,6 +2179,9 @@ impl Denotation {
                 self.math_term(&IntegerMathTerm::literal(v))?
             } else {
                 match cur {
+                    ScalarTerm::WideInteger { value, .. } => {
+                        self.math_literal(value.as_ref().clone())?
+                    }
                     ScalarTerm::Value {
                         id,
                         scalar_type: ScalarType::Integer(src),
@@ -1951,7 +2247,7 @@ impl Denotation {
         }
     }
 
-    fn fixed_scalar_relation(
+    fn integer_scalar_relation(
         &mut self,
         prop: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
@@ -1959,8 +2255,12 @@ impl Denotation {
             semantic_vocabulary::ordered_comparison_operands!(l, r) => (l, r),
             _ => return Ok(None),
         };
-        let is_fixed = |t: &ScalarTerm| matches!(t.scalar_type(), ScalarType::Integer(i) if i.carrier() == IntegerCarrier::Fixed && !i.is_address());
-        if !is_fixed(l) || !is_fixed(r) {
+        let numeric = |term: &ScalarTerm| {
+            term.scalar_type()
+                .as_integer()
+                .is_some_and(|integer| !integer.is_address())
+        };
+        if !numeric(l) || !numeric(r) {
             return Ok(None);
         }
         let (lt, rt) = (self.fixed_scalar_term(l)?, self.fixed_scalar_term(r)?);
@@ -1983,7 +2283,7 @@ impl Denotation {
             Proposition::Equal(..) | Proposition::LessThan(..) | Proposition::LessOrEqual(..) => {
                 if let Some(lifted) = lift_fixed_integer_relation(prop) {
                     self.denote(&lifted)?
-                } else if let Some(d) = self.fixed_scalar_relation(prop)? {
+                } else if let Some(d) = self.integer_scalar_relation(prop)? {
                     d
                 } else if let Proposition::Equal(l, r) = prop {
                     let (ty, lt, rt) = (
@@ -2015,6 +2315,7 @@ impl Denotation {
             Proposition::Conjunction(_)
             | Proposition::Disjunction(_)
             | Proposition::Implication { .. } => unreachable!(),
+
             Proposition::ContentConservation(c) => {
                 let (ty, l, r) = (
                     self.content_carrier(c.algebra())?,
@@ -2024,7 +2325,14 @@ impl Denotation {
                 self.id(ty, l, r)
             }
             atomic => {
-                if let Some(test) = self.data_case_test(atomic)? {
+                if let Proposition::DeclarationIdentity(identity) = atomic
+                    && let Some((ty, left, right)) = identity.integer_subjects()
+                {
+                    let carrier = self.carrier(ScalarType::Integer(ty))?;
+                    let left = self.typed_integer_value(ty, left)?;
+                    let right = self.typed_integer_value(ty, right)?;
+                    self.id(carrier, left, right)
+                } else if let Some(test) = self.data_case_test(atomic)? {
                     test
                 } else if let Some(identity) = self.data_identity(atomic)? {
                     identity
@@ -2101,7 +2409,7 @@ impl Denotation {
             ity.maximum_value()
         }
         .ok_or(BoundedDenotationError::Unsupported(
-            "a carrier bound of an integer whose width is a parameter",
+            "the requested integer endpoint is not a known literal",
         ))?;
         let ep = ScalarTerm::integer(*ity, v).expect("carrier endpoint is representable");
         let p = self.interned_keyed(
@@ -2167,16 +2475,31 @@ impl Denotation {
         Ok(p)
     }
     fn binary_integer(&mut self, neg: bool, mag: u128) -> Result<u32, BoundedDenotationError> {
+        self.binary_digits(
+            neg,
+            (0..(u128::BITS - mag.leading_zeros()))
+                .rev()
+                .map(|bit| mag & (1u128 << bit) != 0),
+        )
+    }
+    fn binary_digits(
+        &mut self,
+        negative: bool,
+        bits: impl Iterator<Item = bool>,
+    ) -> Result<u32, BoundedDenotationError> {
         let mut p = self.numeral_zero()?;
-        for bit in (0..(u128::BITS - mag.leading_zeros())).rev() {
-            let c = if mag & (1_u128 << bit) == 0 {
-                NumeralCtor::Double
-            } else {
-                NumeralCtor::Odd
-            };
-            p = self.numeral_prefix(c, p)?;
+        let zero = p;
+        for bit in bits {
+            p = self.numeral_prefix(
+                if bit {
+                    NumeralCtor::Odd
+                } else {
+                    NumeralCtor::Double
+                },
+                p,
+            )?;
         }
-        if neg && mag != 0 {
+        if negative && p != zero {
             p = self.numeral_prefix(NumeralCtor::Negate, p)?;
         }
         Ok(p)
@@ -2338,6 +2661,48 @@ impl Denotation {
         }
         let m1 = self.binary_term(true, 1)?;
         self.rewrite_zero_prefix(NumeralCtor::Negate, CoreLaw::NegateZero, false, m1, ev)
+    }
+
+    /// Each binary prefix already denotes its exact integer. Starting with
+    /// the leading one, use 0 < 1 < 2*p and 2*p < 2*p+1 to establish
+    /// positivity of the longer prefix without converting it to a host word.
+    fn positive_wide_lower_bound(
+        &mut self,
+        value: &BigInt,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let zero = self.binary_term(false, 0)?;
+        let one = self.binary_integer(false, 1)?;
+        let one_term = self.constant(one);
+        let zero_lt_one = self.positive_order(0, 1)?;
+        let mut prefix = one;
+        let mut positive = zero_lt_one;
+        for bit in magnitude_bits(value).skip(1) {
+            let previous = self.constant(prefix);
+            let even = self.numeral_prefix(NumeralCtor::Double, prefix)?;
+            let doubled = self.constant(even);
+            let one_lt_even = self.law(CoreLaw::OddBeforeNextEven, &[zero, previous, positive])?;
+            positive = self.ord_trans(
+                true,
+                true,
+                zero,
+                one_term,
+                doubled,
+                zero_lt_one,
+                one_lt_even,
+            )?;
+            if bit {
+                let odd = self.numeral_prefix(NumeralCtor::Odd, prefix)?;
+                let next = self.constant(odd);
+                let even_lt_odd = self.law(CoreLaw::EvenBeforeOdd, &[previous])?;
+                positive =
+                    self.ord_trans(true, true, zero, doubled, next, positive, even_lt_odd)?;
+                prefix = odd;
+            } else {
+                prefix = even;
+            }
+        }
+        let upper = self.constant(prefix);
+        self.le_of_lt(zero, upper, positive)
     }
 
     fn positive_order(&mut self, lo: u128, hi: u128) -> Result<TermHandle, BoundedDenotationError> {
@@ -3408,8 +3773,34 @@ impl Denotation {
             1 if self.arena.structurally_equal(rl, gl) => (false, rr, gr, rl),
             _ => return Ok(None),
         };
-        let Some(eq) = self.directed_equality(s, t, old, new, eev) else {
-            return Ok(None);
+        let eq = if let Some(eq) = self.directed_equality(s, t, old, new, eev) {
+            eq
+        } else {
+            let (Some((op, a, b)), Some((next_op, c, d))) =
+                (self.source_binary(old)?, self.source_binary(new)?)
+            else {
+                return Ok(None);
+            };
+            if op != next_op || op != self.binary_op_position(BinaryOp::Mul)? {
+                return Ok(None);
+            }
+            let int = self.integer_constant()?;
+            let head = self.constant(op);
+            let (left, right) = if self.arena.structurally_equal(a, c) {
+                let Some(right) = self.directed_equality(s, t, b, d, eev) else {
+                    return Ok(None);
+                };
+                (self.refl(int, a), right)
+            } else if self.arena.structurally_equal(b, d) {
+                let Some(left) = self.directed_equality(s, t, a, c, eev) else {
+                    return Ok(None);
+                };
+                (left, self.refl(int, b))
+            } else {
+                return Ok(None);
+            };
+            self.source_binary_congruence(int, head, old, a, b, c, left, d, right)?
+                .1
         };
         self.ord_subst(strict, left_side, old, new, other, eq, rev)
             .map(Some)
@@ -7278,7 +7669,8 @@ impl<'a> Elaboration<'a> {
                 };
                 if !propositions_match(ax, &proof.conclusion) {
                     return Err(cert_err!(ProofError::SemanticAxiomConclusionMismatch(
-                        *index
+                        *index,
+                        crate::StatementMismatch::between(&proof.conclusion, ax)
                     )));
                 }
                 Self::same_denotation(&mut self.denotation, ax, &proof.conclusion)?;
@@ -7421,17 +7813,28 @@ impl<'a> Elaboration<'a> {
             }
             ProofRule::PredicateDenotation { premise } => {
                 let ev = ops.take(premise);
-                equality_rules::predicate_denotation_relation(
+                if let Some(bridge) = equality_rules::predicate_denotation_relation(
                     self.context,
                     &premise.conclusion,
                     &proof.conclusion,
                 )
-                .map_err(BoundedDenotationError::Certificate)?;
+                .map_err(BoundedDenotationError::Certificate)?
+                {
+                    self.rules.insert(AcceptedProofRule::PredicateDenotation);
+                    return self.denotation.integer_comparison_evidence(bridge, ev);
+                }
                 let (pt, gt) = (
                     self.denotation.denote(&premise.conclusion)?,
                     self.denotation.denote(&proof.conclusion)?,
                 );
-                let d = self.denotation.oriented_evidence(pt, gt, ev)?;
+                let d = match self.denotation.numeric_comparison_evidence(
+                    &premise.conclusion,
+                    &proof.conclusion,
+                    ev,
+                )? {
+                    Some(evidence) => Some(evidence),
+                    None => self.denotation.oriented_evidence(pt, gt, ev)?,
+                };
                 self.finish_or_instance(
                     AcceptedProofRule::PredicateDenotation,
                     d,
@@ -7659,7 +8062,7 @@ impl<'a> Elaboration<'a> {
                 endpoint,
             } => {
                 let (re, ee) = (ops.take(relation), ops.take(equality));
-                integer_order_rules::endpoint_substitution(
+                let substitution = integer_order_rules::endpoint_substitution(
                     &relation.conclusion,
                     &equality.conclusion,
                     *endpoint,
@@ -7674,6 +8077,15 @@ impl<'a> Elaboration<'a> {
                 let d = self
                     .denotation
                     .order_substitution_evidence(rt, re, et, ee, *endpoint, gt)?;
+                if matches!(
+                    substitution,
+                    integer_order_rules::Substitution::ProductFactor
+                ) && d.is_none()
+                {
+                    return Err(BoundedDenotationError::Unsupported(
+                        "integer multiplication congruence",
+                    ));
+                }
                 self.finish_or_instance(
                     AcceptedProofRule::IntegerOrderSubstitution,
                     d,
@@ -7924,7 +8336,10 @@ impl<'a> Elaboration<'a> {
             return Err(cert_err!(ProofError::UnknownAssumption(idx)));
         };
         if !propositions_match(a, concl) {
-            return Err(cert_err!(ProofError::AssumptionConclusionMismatch(idx)));
+            return Err(cert_err!(ProofError::AssumptionConclusionMismatch(
+                idx,
+                crate::StatementMismatch::between(concl, a)
+            )));
         }
         Self::same_denotation(&mut self.denotation, a, concl)?;
         self.rules.insert(AcceptedProofRule::Assumption);
@@ -8332,6 +8747,38 @@ mod tests {
     // ------------------------------------------------------------------------
     // 1. Core closures, contracts, equality/order/disjunction/semantic axioms
     // ------------------------------------------------------------------------
+
+    #[test]
+    fn product_substitution_changes_only_the_factor_with_evidence() {
+        let ty = u64_ty();
+        let ctx = ctx_int(&[1, 2, 3], ty);
+        let x = mvar(1, ty);
+        let y = mvar(2, ty);
+        let z = mvar(3, ty);
+        let mul = |left, right| IntegerMathTerm::Multiply(Box::new(left), Box::new(right));
+        let original = mul(x.clone(), z.clone());
+        let relation = Proposition::IntegerMathLessOrEqual(original.clone(), original.clone());
+        let equality = meq(x.clone(), y.clone());
+        let assumptions = [equality.clone()];
+        let prove = |product| {
+            let goal = Proposition::IntegerMathLessOrEqual(original.clone(), product);
+            node(
+                goal,
+                ProofRule::IntegerOrderSubstitution {
+                    relation: Box::new(prim(
+                        PrimitiveJudgment::ClosedIntegerRelation,
+                        relation.clone(),
+                    )),
+                    equality: Box::new(assume(0, equality.clone())),
+                    endpoint: 1,
+                },
+            )
+        };
+        let changed = prove(mul(y.clone(), z));
+        verify_and_forge(&ctx, &changed.conclusion, &assumptions, &[], &changed);
+        let wrong = prove(mul(y.clone(), y));
+        expect_err(&ctx, &wrong.conclusion, &assumptions, &[], &wrong);
+    }
 
     #[test]
     fn exact_closures_contracts_equality_order_and_primitive_decisions() {

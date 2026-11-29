@@ -81,20 +81,24 @@ impl From<Vec<Diagnostic>> for SavedProgramError {
     }
 }
 
+pub(crate) struct TargetPublication {
+    pub profile: TargetProfile,
+    pub executable: Result<PathBuf, SavedProgramError>,
+}
+
 pub(crate) fn publish(
     program: AuthorizedTerminalArtifact,
     root: &Path,
     requested_directory: Option<&Path>,
     profiles: &[TargetProfile],
-    per_target: bool,
-) -> Result<Vec<PathBuf>, SavedProgramError> {
+) -> Result<Vec<TargetPublication>, SavedProgramError> {
     let packages = configured_host_packages()?;
     let base = output_directory::base(root, requested_directory);
     // Hold every target's lease until the entire invocation has finished publishing.
     let directories: Vec<_> = profiles
         .iter()
         .map(|profile| {
-            let path = if per_target {
+            let path = if profiles.len() > 1 {
                 base.join(profile.target_name())
             } else {
                 base.clone()
@@ -102,27 +106,51 @@ pub(crate) fn publish(
             output_directory::acquire(&path, root)
         })
         .collect();
-    let mut paths = Vec::with_capacity(profiles.len());
-    for (&profile, directory) in profiles.iter().zip(&directories) {
-        let directory = directory
-            .as_ref()
-            .map_err(|error| SavedProgramError::Output(error.to_string()))?;
-        let product = prepare(
-            program.clone().into(),
-            profile,
-            packages.as_ref(),
-            &[],
-            ExecutionProduct::Native,
-        )?;
-        let published = product
-            .publish(root, directory.directory())
-            .map_err(SavedProgramError::Output)?;
-        let path = published.checked_native_executable_path().ok_or_else(|| {
+    Ok(profiles
+        .iter()
+        .zip(&directories)
+        .map(|(&profile, directory)| {
+            let executable = match directory {
+                Ok(directory) => publish_executable(
+                    &program,
+                    profile,
+                    packages.as_ref(),
+                    root,
+                    directory.directory(),
+                ),
+                Err(error) => Err(SavedProgramError::Output(error.to_string())),
+            };
+            TargetPublication {
+                profile,
+                executable,
+            }
+        })
+        .collect())
+}
+
+fn publish_executable(
+    program: &AuthorizedTerminalArtifact,
+    profile: TargetProfile,
+    packages: Option<&ReviewedHostPackages>,
+    root: &Path,
+    directory: &Path,
+) -> Result<PathBuf, SavedProgramError> {
+    let product = prepare(
+        program.clone().into(),
+        profile,
+        packages,
+        &[],
+        ExecutionProduct::Native,
+    )?;
+    let published = product
+        .publish(root, directory)
+        .map_err(SavedProgramError::Output)?;
+    published
+        .checked_native_executable_path()
+        .map(Path::to_owned)
+        .ok_or_else(|| {
             SavedProgramError::Output("saved Psi compilation produced no executable".into())
-        })?;
-        paths.push(path.to_owned());
-    }
-    Ok(paths)
+        })
 }
 
 /// The caller requests an executable for publication or a runtime product for interpretation.

@@ -6,7 +6,7 @@
 //! edge schedule; a checker reconstructs it from the same unsealed operations.
 
 mod claims;
-pub use claims::{ClaimLocation, ClaimsPlan, publish_contract_claims};
+pub use claims::{ClaimLocation, ClaimsPlan, publish_callable_claims, publish_contract_claims};
 mod fences;
 
 pub use fences::CallFence;
@@ -445,6 +445,29 @@ enum Decomposition {
     QualifiedRoot,
 }
 
+/// A qualification below a reference belongs to its backing. A consuming
+/// pattern partitions only the wrapper's owned components. The ordinary
+/// loan and handback checks still apply to its reference fields.
+fn owned_qualification_region(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    root: semantic_vocabulary::StructuralTypeId,
+    path: &[terminal_psi::StructuralPathSegment],
+) -> Option<Option<Vec<Segment>>> {
+    if let Some(at) = path
+        .iter()
+        .position(|step| *step == terminal_psi::StructuralPathSegment::Referent)
+        && let Some((_, descriptor)) =
+            crate::canonical_static_projection(types.iter(), root, &path[..at])
+        && matches!(
+            descriptor.shape,
+            terminal_psi::StructuralTypeShape::Reference { .. }
+        )
+    {
+        return None;
+    }
+    Some(crate::canonical_inline_region(types.iter(), root, path))
+}
+
 impl Decomposition {
     /// Keep the whole restriction when a projection cannot be resolved to an
     /// inline storage region (for example, membership of every array element).
@@ -658,18 +681,6 @@ fn index(raw: u64) -> Result<usize, Error> {
         .ok()
         .and_then(|raw| raw.checked_sub(1))
         .ok_or(Error::malformed("zero or oversized dense identity"))
-}
-
-fn storage_root(used: terminal_psi::StructuralStorageUse<'_>) -> Option<PlaceId> {
-    use terminal_psi::StructuralStorageUse;
-    match used {
-        StructuralStorageUse::Place(root)
-        | StructuralStorageUse::Canonical { root, .. }
-        | StructuralStorageUse::ObservedField { root, .. } => Some(root),
-        StructuralStorageUse::Projection(projection) => Some(projection.root),
-        StructuralStorageUse::Element { descriptor, .. } => Some(descriptor.root),
-        StructuralStorageUse::Type(_) => None,
-    }
 }
 
 // Cleanup is output of this analysis, never an observation that keeps its
@@ -956,7 +967,7 @@ fn live_entries(
                 .kind
                 .storage_uses()
                 .into_iter()
-                .filter_map(|(storage, _)| storage_root(storage))
+                .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
             {
                 observe(before, used)?;
             }
@@ -1151,7 +1162,7 @@ pub fn borrowed_address_liveness(
                 .kind
                 .storage_uses()
                 .into_iter()
-                .filter_map(|(storage, _)| storage_root(storage))
+                .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
             {
                 retain(place, position);
             }
@@ -1980,12 +1991,11 @@ fn walk(
             protect(parameter.place, None)?;
         } else {
             for row in &parameter.projected_qualifications {
-                let path = crate::canonical_inline_region(
-                    types.iter(),
-                    parameter.structural_type,
-                    &row.path,
-                );
-                protect(parameter.place, path)?;
+                if let Some(path) =
+                    owned_qualification_region(types, parameter.structural_type, &row.path)
+                {
+                    protect(parameter.place, path)?;
+                }
             }
         }
         let required = machine
@@ -2042,12 +2052,11 @@ fn walk(
                 protect(result.place, None)?;
             } else {
                 for row in &result.projected_qualifications {
-                    let path = crate::canonical_inline_region(
-                        types.iter(),
-                        result.structural_type,
-                        &row.path,
-                    );
-                    protect(result.place, path)?;
+                    if let Some(path) =
+                        owned_qualification_region(types, result.structural_type, &row.path)
+                    {
+                        protect(result.place, path)?;
+                    }
                 }
             }
             if !(result.is_affine_plain() || result.is_unrestricted_plain())
@@ -2971,7 +2980,13 @@ impl<'a> Analysis<'a> {
         for unknown in inventory.unknown_contents {
             let mut carrier = path.to_vec();
             carrier.extend(unknown.path);
-            let carrier = self.canonical(source, &carrier)?;
+            // Reading a selected opaque value requires its containing array
+            // to be intact. This check cannot move or restore an element.
+            let carrier = crate::canonical_inline_region(self.types.iter(), root_type, &carrier)
+                .or_else(|| runtime_array_region(self.types, root_type, &carrier))
+                .ok_or(Error::unsupported(
+                    "opaque value has no inline restoration region",
+                ))?;
             // Hidden references cannot be opened through this carrier. Keep
             // the entire value established when handing it on; a whole move
             // does not claim that its referents were individually released.
@@ -3885,11 +3900,8 @@ impl<'a> Analysis<'a> {
                 self.vacate(state, *source, &region)?;
             }
             kind if kind.constructor_arguments().next().is_some() => {
-                // Every constructor transfers its actual owned children. The
-                // same roster covers records, cases and fixed/stored arrays;
-                // their moved homes must not also receive edge cleanup.
                 for argument in kind.constructor_arguments() {
-                    self.argument(state, argument, site, true)?;
+                    self.stored_argument(state, argument, site)?;
                 }
             }
             Op::StoreStructuralField {
@@ -3909,7 +3921,7 @@ impl<'a> Analysis<'a> {
                         disposition, value, ..
                     } = &operation.kind
                     {
-                        self.argument(state, value, site, true)?;
+                        self.stored_argument(state, value, site)?;
                         Some(*disposition)
                     } else {
                         // Storing a shared byte view copies its descriptor.
@@ -4778,6 +4790,7 @@ impl<'a> Analysis<'a> {
                         references,
                         root,
                         path,
+                        None,
                     )
                     .ok_or_else(unresolved)?;
                     return Ok(WindowBacking::Alternatives(homes));
@@ -5005,6 +5018,20 @@ impl<'a> Analysis<'a> {
             }
         }
         Ok(())
+    }
+
+    /// An unrestricted child remains available after construction or field
+    /// replacement. Track its home until cleanup retires its own references.
+    fn stored_argument(
+        &mut self,
+        state: &mut State,
+        argument: &StructuralArgument,
+        site: Site,
+    ) -> Result<(), Error> {
+        let transfer = self.root(argument.place)?.is_some_and(|root| {
+            root.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
+        });
+        self.argument(state, argument, site, transfer)
     }
 
     fn argument(

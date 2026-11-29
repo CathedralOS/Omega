@@ -15,7 +15,7 @@ use crate::token_input::cursor::{Input, ParseResult};
 use crate::transitions::blocks::parse_transition_block_handles;
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::expression::{BinaryOperator, ExpressionNode, TableBinaryExpression};
+use syntax_trees::expression::{BinaryOperator, ExpressionNode};
 use syntax_trees::statement::{
     StatementHandle, StatementNode, TableAssignment, TableTransition, TransitionExit,
     TransitionGuardNode, TransitionTargetHandle, TransitionTargetNode,
@@ -131,6 +131,7 @@ fn parse_statement_handle<'tokens, 'source>(
                     guard: TransitionGuardNode::Always,
                     proof_selectors: HandleSpan::empty(),
                     exit: TransitionExit::Crash(cause),
+                    subject_count: 0,
                     ends_dispatch: true,
                     source_span,
                 })),
@@ -195,18 +196,17 @@ fn parse_statement_handle<'tokens, 'source>(
         }
         let read_target = copy_compound_assignment_target(syntax_trees, expression)
             .ok_or_else(|| input.error_here("compound assignment target must be a place"))?;
+        let operator_span = input.current_source_span();
         let input = input.take_punctuation(punctuation, label)?;
         let (right, input) = parse_expression_handle(syntax_trees, input)?;
-        let value =
-            syntax_trees
-                .expressions
-                .insert(ExpressionNode::Binary(TableBinaryExpression {
-                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
-                    negation: false,
-                    left: read_target,
-                    operator,
-                    right,
-                }));
+        let value = crate::expressions::operators::insert_binary_expression(
+            syntax_trees,
+            read_target,
+            operator,
+            numerics::arithmetic::ArithmeticDomain::Exact,
+            right,
+            operator_span,
+        );
         return finish_semicolon_statement(
             syntax_trees,
             StatementNode::Assignment(TableAssignment {
@@ -232,6 +232,7 @@ fn parse_statement_handle<'tokens, 'source>(
                     guard: TransitionGuardNode::Always,
                     proof_selectors: HandleSpan::empty(),
                     exit: TransitionExit::Ordinary,
+                    subject_count: 0,
                     ends_dispatch: true,
                     source_span,
                 })),

@@ -1,7 +1,5 @@
 # Address/count interval partition
 
-Current owning task: **PROOF-KERNEL-CORE**.
-
 The fact is that an address base and a count length partition into disjoint
 intervals with exactly the original content. The operation is a checked split,
 with the requested count bounded by the input length and the input endpoint

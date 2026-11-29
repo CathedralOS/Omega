@@ -4,11 +4,14 @@ mod program;
 mod support;
 
 mod block_valued_arms;
+mod copied_readers;
 mod incoming_reference_match;
 mod inlined_multiple_returns;
 mod inlined_scalar_arguments;
+mod nested_package_alias;
 mod parenthesized_guard;
 mod record_callback_loop;
+mod some_reader;
 mod straight_line_loop_value;
 mod unit_callable_alias;
 

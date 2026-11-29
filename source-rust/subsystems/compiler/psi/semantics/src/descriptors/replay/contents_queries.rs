@@ -1,4 +1,4 @@
-use super::engine::{DescriptorReadDepth, Origin, State, Value};
+use super::engine::{DescriptorReadDepth, Origin, State, StorageResolution, Value};
 use super::*;
 
 impl Replay<'_> {
@@ -370,6 +370,12 @@ impl Replay<'_> {
         if state.contents_path_invalidated(query) {
             return None;
         }
+        if self.slot_kind.tracks_references()
+            && !state.contents_invalidated
+            && let Some(origin) = self.initialized_native_reference(machine, state, query, depth)
+        {
+            return Some(BTreeSet::from([Origin::Backing(origin)]));
+        }
         let mut origins = BTreeSet::new();
         for target in self.contents_targets_with_depth(machine, state, query, depth)? {
             match target {
@@ -395,6 +401,41 @@ impl Replay<'_> {
         Some(origins)
     }
 
+    fn initialized_native_reference(
+        &self,
+        machine: &DescriptorMachine,
+        state: &State,
+        query: &DescriptorContentsQuery,
+        depth: &DescriptorReadDepth<'_>,
+    ) -> Option<DescriptorCallOrigin> {
+        let location = query.exact_location()?;
+        if self.location_capture(machine, &location, depth).is_some() {
+            return None;
+        }
+        let (_, endpoint) = self.resolved_location(machine, state, &location, depth)?;
+        if !matches!(
+            self.type_index.find(endpoint?)?.shape,
+            StructuralTypeShape::Reference { access: StructuralAccess::SharedBorrow, .. }
+        ) {
+            return None;
+        }
+        let StorageResolution::Projected(mut origin) =
+            self.resolve_storage_with_depth(machine, state, &location, depth)?
+        else {
+            return None;
+        };
+        let DescriptorCallOrigin::NativeAddress { projection, .. } = &mut origin else {
+            return None;
+        };
+        // A valid native cell contains a shared reference whose backing lies
+        // one pointer read beyond the address used to borrow the cell.
+        if projection.is_native_enclosing_storage() || projection.captured_address_path().is_err() {
+            return None;
+        }
+        *projection = projection.then(&Projection::new(&[StructuralPathSegment::Referent]));
+        Some(origin)
+    }
+
     fn read_value_packet(
         &self,
         machine: &DescriptorMachine,
@@ -409,24 +450,17 @@ impl Replay<'_> {
         if state.contents_path_invalidated(query) {
             return None;
         }
-        self.validate_query(machine, state, query, depth)?;
-        let mut carrier = query.clone();
-        carrier.steps.pop()?;
         let mut origins = BTreeSet::new();
-        for target in self.contents_targets_with_depth(machine, state, &carrier, depth)? {
+        for target in self.contents_targets_with_depth(machine, state, query, depth)? {
             match target {
                 DescriptorPayloadTarget::Storage {
-                    mut location,
+                    location,
                     completed,
                 } => {
-                    location.path.push(DescriptorPathSegment::UnknownContents);
                     let captured = self.target_state(machine, state, completed, depth)?;
                     origins.extend(self.read_with_depth(machine, captured, &location, depth)?);
                 }
-                DescriptorPayloadTarget::Incoming(mut incoming) => {
-                    incoming.steps.push(DescriptorContentsStep::Address(
-                        DescriptorPathSegment::UnknownContents,
-                    ));
+                DescriptorPayloadTarget::Incoming(incoming) => {
                     origins.extend(self.read_incoming_contents(machine, state, &incoming, depth)?);
                 }
             }
@@ -549,6 +583,30 @@ impl Replay<'_> {
             return None;
         }
         self.validate_query(machine, state, query, depth)?;
+        // The packet records loans inside the selected value. Resolve the
+        // carrier's address before attaching its packet to that storage.
+        let packet = DescriptorPathSegment::UnknownContents;
+        if query.steps.last() == Some(&DescriptorContentsStep::Address(packet)) {
+            let mut carrier = query.clone();
+            carrier.steps.pop()?;
+            let targets = self.contents_targets_with_depth(machine, state, &carrier, depth)?;
+            return Some(
+                targets
+                    .into_iter()
+                    .map(|mut target| {
+                        match &mut target {
+                            DescriptorPayloadTarget::Storage { location, .. } => {
+                                location.path.push(packet)
+                            }
+                            DescriptorPayloadTarget::Incoming(input) => {
+                                input.steps.push(DescriptorContentsStep::Address(packet))
+                            }
+                        }
+                        target
+                    })
+                    .collect(),
+            );
+        }
         if self.contents_address_hidden(machine, state, query) {
             return None;
         }

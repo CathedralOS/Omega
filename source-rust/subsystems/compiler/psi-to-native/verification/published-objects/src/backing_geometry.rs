@@ -282,7 +282,11 @@ mod incoming_calls {
                     },
                     structural_type: StructuralTypeId::new(1).unwrap(),
                     cleanup_machine: MachineId::new(2).unwrap(),
-                    claim_transfers: Vec::new(),
+                    claim_transfers: vec![terminal_psi::ClaimTransfer {
+                        claim: semantic_vocabulary::ClaimId::new(place).unwrap(),
+                        argument_index: 0,
+                        path: Vec::new(),
+                    }],
                     requirement_obligations: vec![ObligationId::new(requirement).unwrap()],
                 };
                 let first = cleanup(5, 7);
@@ -334,6 +338,7 @@ mod incoming_calls {
                             locations: Vec::new(),
                         };
                         let target = TargetStructuralArgument {
+                            opened_referent: None,
                             place: expected.subject.place,
                             access: StructuralAccess::Owned,
                             path: Vec::new(),
@@ -351,13 +356,22 @@ mod incoming_calls {
                             site,
                             expected.cleanup_machine,
                             std::slice::from_ref(&target),
+                            &expected.claim_transfers,
                             &expected.requirement_obligations
                         ));
                         assert!(!super::super::cleanup_source_matches(
                             site,
                             expected.cleanup_machine,
                             std::slice::from_ref(&target),
+                            &expected.claim_transfers,
                             &[ObligationId::new(99).unwrap()]
+                        ));
+                        assert!(!super::super::cleanup_source_matches(
+                            site,
+                            expected.cleanup_machine,
+                            std::slice::from_ref(&target),
+                            &[],
+                            &expected.requirement_obligations
                         ));
                         let mut changed = target.clone();
                         changed.place = PlaceId::new(99).unwrap();
@@ -365,12 +379,14 @@ mod incoming_calls {
                             site,
                             expected.cleanup_machine,
                             &[changed],
+                            &expected.claim_transfers,
                             &expected.requirement_obligations
                         ));
                         assert!(!super::super::cleanup_source_matches(
                             site,
                             MachineId::new(9).unwrap(),
                             &[target],
+                            &expected.claim_transfers,
                             &expected.requirement_obligations
                         ));
                     }
@@ -506,6 +522,7 @@ mod incoming_calls {
                             owner,
                             callee,
                             arguments,
+                            claim_transfers,
                             requirement_obligations,
                             ..
                         } => {
@@ -528,6 +545,7 @@ mod incoming_calls {
                                     site,
                                     *callee,
                                     arguments,
+                                    claim_transfers,
                                     requirement_obligations,
                                 ) {
                                     return Err(
@@ -682,6 +700,7 @@ mod incoming_calls {
         site: &SourceSite<'_>,
         callee: MachineId,
         arguments: &[target_operations::TargetStructuralArgument],
+        claims: &[terminal_psi::ClaimTransfer],
         requirements: &[semantic_vocabulary::ObligationId],
     ) -> bool {
         let Some(cleanup) = site.cleanup else {
@@ -690,7 +709,7 @@ mod incoming_calls {
         matches!(site.target, SourceCallTarget::Machine(machine) if machine == callee)
             && cleanup.cleanup_machine == callee
             && cleanup.subject.access == terminal_psi::StructuralAccess::Owned
-            && cleanup.claim_transfers.is_empty()
+            && cleanup.claim_transfers == claims
             && cleanup.requirement_obligations == requirements
             && arguments.len() == 1
             && arguments.iter().all(|actual| {

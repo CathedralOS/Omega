@@ -5,7 +5,7 @@
 //     projects it: `@write pair.right` addresses the right Cell directly,
 //     a write-only borrow of a field-of-field.
 //   * The projected `@write cell` forwards through two relay states and
-//     lands in `Cell::replace(cell: @write Cell, ...)` — each hop keeps
+//     lands in `replace(cell: @write Cell, ...)` — each hop keeps
 //     the write-only capability; reads of the borrowed cell never occur.
 //   * `main.pair.left` is written directly through `main` — the mutable
 //     entry carrier — and left untouched by the projection.
@@ -16,7 +16,7 @@ data Cell [copy] { padding: i64; value: i64; }
 data Pair [copy] { left: Cell; right: Cell; }
 data Main { pair: Pair; }
 
-machine Cell::replace(cell: @write Cell, value: i64) {
+machine replace(cell: @write Cell, value: i64) {
     cell.value = value;
 }
 
@@ -28,11 +28,11 @@ machine forward(pair: @mutable Pair, value: i64) {
     }
 
     machine store(cell: @write Cell, value: i64) {
-        Cell::replace(@write cell, value);
+        replace(@write cell, value);
     }
 }
 
-machine Main::main(main: @mutable Main) crashes Trap {
+machine exercise(main: @mutable Main) crashes Trap {
     main.pair.left.padding = 11;
     main.pair.left.value = 17;
     main.pair.right.padding = 23;
@@ -50,5 +50,5 @@ machine Main::main(main: @mutable Main) crashes Trap {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() crashes Trap {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

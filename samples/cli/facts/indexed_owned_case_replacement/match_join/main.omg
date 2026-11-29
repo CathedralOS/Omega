@@ -14,7 +14,7 @@ requires position < 4096 {
     requires position < 4096 {
         transition frames[position] {
             Frame::Empty -> 99,
-            Frame::Ready { value } -> (value - 1)
+            Frame::Ready { value } -> ((value as -PositiveSmall) - 1)
         }
     }
 }
@@ -23,7 +23,7 @@ machine run(payload: u64 in PositiveSmall) -> u64 {
     replace(@mutable frames, 3, payload)
 }
 machine witness(select: bool) -> u64 {
-    let payload: u64 in PositiveSmall = match select { true -> 3, false -> 3 };
+    let payload: u64 in PositiveSmall = (match select { true -> 3u64, false -> 3u64 }) as +PositiveSmall;
     run(payload)
 }
 machine main() crashes Trap {

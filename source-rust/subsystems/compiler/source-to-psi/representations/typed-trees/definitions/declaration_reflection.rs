@@ -29,7 +29,6 @@ pub mod reflection {
             typed: &TypedTrees,
             call: crate::source_state::references::StaticArgumentCall<'_>,
         ) -> crate::source_state::references::StaticArgumentRole {
-            use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
             let target = match call {
                 crate::source_state::references::StaticArgumentCall::Expression(_, call) => {
                     call.target_symbol
@@ -38,24 +37,37 @@ pub mod reflection {
                     call.target_symbol
                 }
             };
-            let declaration = typed
-                .machine_by_symbol(target)
-                .or_else(|| typed.machine_holding_state(target));
-            if declaration.is_some_and(|declaration| {
-                matches!(
-                    typed.core_vocabulary(declaration.symbol),
-                    Some(CoreVocabulary::Reflection(
-                        ReflectionDeclaration::Schema
-                            | ReflectionDeclaration::Callable
-                            | ReflectionDeclaration::Field
-                            | ReflectionDeclaration::Parameter
-                    ))
-                )
-            }) {
+            if selected_declaration_query(typed, target).is_some() {
                 crate::source_state::references::StaticArgumentRole::DeclarationDescription
             } else {
                 crate::source_state::references::StaticArgumentRole::ValueDependency
             }
+        }
+
+        /// Only the bundled declarations can take a type or declaration as an operand.
+        pub fn selected_declaration_query(
+            typed: &TypedTrees,
+            target: SymbolHandle,
+        ) -> Option<(
+            SymbolHandle,
+            language_core::core_vocabulary::ReflectionDeclaration,
+        )> {
+            use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+            let declaration = typed
+                .machine_by_symbol(target)
+                .or_else(|| typed.machine_holding_state(target))?
+                .symbol;
+            let CoreVocabulary::Reflection(
+                query @ (ReflectionDeclaration::Schema
+                | ReflectionDeclaration::Fields
+                | ReflectionDeclaration::Callable
+                | ReflectionDeclaration::Field
+                | ReflectionDeclaration::Parameter),
+            ) = typed.core_vocabulary(declaration)?
+            else {
+                return None;
+            };
+            Some((declaration, query))
         }
 
         /// Describe the original query's author and visibility. Consumers of
@@ -362,13 +374,7 @@ pub mod reflection {
             declaring_type: Option<TypeReferenceHandle>,
             scope: DescriptionAuthor<'_>,
         ) -> Result<semantic_vocabulary::FieldInfoDescription, String> {
-            use crate::source_state::expression::StaticMachineArgument;
-            use crate::source_state::reflection::SchemaNode;
-            use crate::source_state::type_identity::{
-                IndexIdentityArgument, portable_applied_index_identity,
-            };
             let symbols = typed.symbols.symbols().nodes();
-            let author = scope.machine;
             let parent = typed.symbols.get(selected).parent;
             if !symbols.is_valid(parent) {
                 return Err(String::from("a field query lost its declaring owner"));
@@ -399,31 +405,6 @@ pub mod reflection {
                     .unique_data_definition_by_symbol(owner)
                     .ok_or_else(|| String::from("a field query has no unique declaring data"))?,
             };
-            let mut occurrences = 0;
-            for member in typed.data_members(data) {
-                match member {
-                    crate::source_state::data::DataMember::Field(field)
-                        if parent == owner && field.symbol == selected =>
-                    {
-                        occurrences += 1
-                    }
-                    crate::source_state::data::DataMember::Variant(case)
-                        if case.symbol == parent =>
-                    {
-                        occurrences += typed
-                            .data_payload_fields(case)
-                            .iter()
-                            .filter(|field| field.symbol == selected)
-                            .count();
-                    }
-                    _ => {}
-                }
-            }
-            if occurrences != 1 {
-                return Err(String::from(
-                    "a field query is not its declaring owner's exact field row",
-                ));
-            }
             if data.generic_instance.is_none()
                 && (!typed.data_type_parameters(data).is_empty()
                     || !data.lifetime_parameters.is_empty())
@@ -441,10 +422,11 @@ pub mod reflection {
                 None => construct_semantic_schema_graph(typed, owner, authority),
             }?;
             let member = exact_symbol_identity(typed, selected)?.0;
-            let mut described = graph.nodes().iter().filter_map(|node| match node {
-                SchemaNode::Field(field) if field.member_identity == member => Some(field),
-                _ => None,
-            });
+            let mut described = graph
+                .governed_fields()?
+                .into_iter()
+                .map(|(_, field)| field)
+                .filter(|field| field.member_identity == member);
             let field = described
                 .next()
                 .ok_or_else(|| String::from("field query lost its exact schema member"))?;
@@ -461,33 +443,26 @@ pub mod reflection {
             } else {
                 Vec::new()
             };
-            let owner_application = match &graph.declaration().application_identity {
-                Some(identity) => identity.clone(),
-                None => portable_applied_index_identity(
-                    typed,
-                    IndexIdentityArgument::StaticArgument(&StaticMachineArgument {
-                        symbol: owner,
-                        ..Default::default()
-                    }),
-                    author,
-                    &[],
-                )
-                .and_then(|identity| typed.type_identity_text(identity))
-                .ok_or_else(|| String::from("field query lost its complete owner type identity"))?,
-            };
-            let revision = declaration_source_revision(typed, owner)?;
+            let owner_application = graph
+                .declaration()
+                .application_identity
+                .as_deref()
+                .ok_or_else(|| String::from("field query lost its complete owner type identity"))?;
+            if graph.source_revision().is_empty() {
+                return Err("a field query lost its immutable source revision".into());
+            }
             Ok(semantic_vocabulary::FieldInfoDescription {
                 member_identity: field.member_identity.as_bytes().to_vec(),
                 case_identity,
                 owner_identity: graph.declaration().owner_identity.as_bytes().to_vec(),
-                owner_application: owner_application.into_bytes(),
+                owner_application: owner_application.as_bytes().to_vec(),
                 name: field.name.as_bytes().to_vec(),
                 qualified_type: field.qualified_type.as_bytes().to_vec(),
                 declaration_position: u64::from(field.declaration_position),
                 has_stable_number: field.stable_number.is_some(),
                 is_erased: field.erased,
                 stable_number: field.stable_number.unwrap_or(0),
-                source_revision: revision,
+                source_revision: graph.source_revision().to_vec(),
             })
         }
 
@@ -675,25 +650,35 @@ pub mod reflection {
                 if selected.symbol != machine.symbol && selected.symbol != entry.symbol {
                     return Err("a callable description cannot select a continuation state".into());
                 }
-                if !selected.type_reference.is_valid()
-                    || !typed
-                        .type_reference_table
-                        .contains_type_reference(selected.type_reference)
+                // A bare generic name describes the family. All other
+                // selections must have the exact prepared application.
+                if !(selected.is_bare_declaration()
+                    && !typed.machine_type_parameters(machine).is_empty())
                 {
-                    return Err(
-                        "a callable description requires its prepared declaration application"
-                            .into(),
-                    );
-                }
-                let declaration = match typed.type_reference_node(selected.type_reference) {
-                    TypeReferenceNode::Named { symbol, .. } => *symbol,
-                    TypeReferenceNode::Generic { base_symbol, .. } => *base_symbol,
-                    _ => return Err("a callable description lost its selected declaration".into()),
-                };
-                if declaration != machine.symbol {
-                    return Err(
-                        "a callable description has another declaration's application".into(),
-                    );
+                    if !selected.type_reference.is_valid()
+                        || !typed
+                            .type_reference_table
+                            .contains_type_reference(selected.type_reference)
+                    {
+                        return Err(
+                            "a callable description requires its prepared declaration application"
+                                .into(),
+                        );
+                    }
+                    let declaration = match typed.type_reference_node(selected.type_reference) {
+                        TypeReferenceNode::Named { symbol, .. } => *symbol,
+                        TypeReferenceNode::Generic { base_symbol, .. } => *base_symbol,
+                        _ => {
+                            return Err(
+                                "a callable description lost its selected declaration".into()
+                            );
+                        }
+                    };
+                    if declaration != machine.symbol {
+                        return Err(
+                            "a callable description has another declaration's application".into(),
+                        );
+                    }
                 }
                 let identity = crate::source_state::type_identity::portable_applied_index_identity(
                     typed,
@@ -1327,6 +1312,7 @@ pub mod reflection {
                     ],
                     root,
                     authority,
+                    schema_subject_revision(typed, subject)?,
                 );
             }
             let data = typed
@@ -1360,10 +1346,34 @@ pub mod reflection {
                     ));
                 }
             }
-            let application_identity = reference
-                .or(data.generic_instance)
-                .map(|reference| schema_type_identity(typed, reference, data.symbol))
-                .transpose()?;
+            let application_identity = if let Some(reference) = reference.or(data.generic_instance)
+            {
+                Some(schema_type_identity(typed, reference, subject)?)
+            } else if identity_is_hermetic
+                && typed.data_type_parameters(data).is_empty()
+                && data.lifetime_parameters.is_empty()
+            {
+                use crate::source_state::expression::StaticMachineArgument;
+                use crate::source_state::type_identity::{
+                    IndexIdentityArgument, portable_applied_index_identity,
+                };
+                let operand = StaticMachineArgument {
+                    symbol: subject,
+                    ..Default::default()
+                };
+                Some(
+                    portable_applied_index_identity(
+                        typed,
+                        IndexIdentityArgument::StaticArgument(&operand),
+                        subject,
+                        &[],
+                    )
+                    .and_then(|identity| typed.type_identity_text(identity))
+                    .ok_or("schema lost its complete owner type identity")?,
+                )
+            } else {
+                None
+            };
 
             let mut nodes = vec![SchemaNode::Invalid, SchemaNode::Invalid];
             let root = SchemaNodeHandle::from_index(1);
@@ -1453,7 +1463,15 @@ pub mod reflection {
                 members: member_handles,
                 retired_identities: sorted(data.retired_identities.clone()),
             });
-            SemanticSchemaGraph::from_nodes(nodes, root, authority)
+            // A generated declaration can lack an authored source. Preserve
+            // that distinction when retaining the schema.
+            let revision = typed
+                .symbols
+                .symbol_provenance_source_span(subject)
+                .map(|_| declaration_source_revision(typed, subject))
+                .transpose()?
+                .unwrap_or_default();
+            SemanticSchemaGraph::from_nodes(nodes, root, authority, revision)
         }
 
         #[allow(clippy::too_many_arguments)]

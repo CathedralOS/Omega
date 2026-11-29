@@ -1152,7 +1152,7 @@ impl<'t> Program<'t> {
         };
         let mut first_element = None;
         if let Some(ty @ ValueType::Record(record, _, _)) = place.result {
-            if let Some((referent, _)) = self.reference_referent(id, ty)? {
+            if !reference && let Some((referent, _)) = self.reference_referent(id, ty)? {
                 reference = true;
                 place = Expression {
                     call_context: None,
@@ -1808,10 +1808,19 @@ impl<'t> Program<'t> {
         let machine = self.machine_symbol(callee)?;
         // The requirement's clauses name rows of the selected body's
         // implementation, such as the `equals` a law is about.
-        let conformance = self
-            .typed
-            .owned_conformance_realization(machine)
-            .map(|(conformance, _)| conformance.symbol);
+        let implementation = self.typed.owned_conformance_realization(machine);
+        let conformance = implementation.map(|(conformance, _)| conformance.symbol);
+        let evidence_comparison = implementation.is_some_and(|(conformance, row)| {
+            use language_core::sealed_intrinsics::SealedIntrinsic::{
+                EqualityEvidence, EqualityProtocol,
+            };
+            self.typed
+                .symbols
+                .sealed_intrinsic(conformance.trait_symbol)
+                == Some(EqualityEvidence)
+                && self.typed.symbols.sealed_intrinsic(row.declaring_trait)
+                    == Some(EqualityProtocol)
+        });
         let outer = std::mem::replace(&mut self.witness_conformance, conformance);
         let required = self.requirement_signature(
             id,
@@ -1823,7 +1832,12 @@ impl<'t> Program<'t> {
             },
         );
         self.witness_conformance = outer;
-        let (required, _) = required?;
+        let (mut required, _) = required?;
+        if evidence_comparison {
+            required.termination = crate::body::Termination::Promised;
+            required.reaches = crate::Ceiling::Authored(Vec::new());
+            required.crashes = crate::body::CrashCeiling::DeclaredNone;
+        }
         let supplied = self
             .signatures
             .get(callee)
@@ -1857,22 +1871,26 @@ impl<'t> Program<'t> {
         else {
             return unserved("selected call lost its complete implementation operand identity");
         };
-        let envelope = self.signature_envelope(id, required_source)?;
-        let required_contract = self.declaration_signatures.push(required);
-        if self.declaration_envelopes.push(envelope) != required_contract {
-            return unserved("selected contract lost its complete envelope coordinate");
+        let mut envelope = self.signature_envelope(id, required_source)?;
+        if evidence_comparison {
+            // The equality evidence bound promises its inherited comparison is
+            // total. Carry that guarantee into the selected public call header.
+            envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            };
         }
-        if self.declaration_sources.push(required_source) != required_contract
-            || self.declaration_selections.push(Some((
-                id,
-                callee,
-                dispatch.clone(),
+        let required_contract = self.declarations.push(super::DeclarationContract {
+            signature: required,
+            source: required_source,
+            envelope,
+            selection: Some(super::DeclarationSelection {
+                caller: id,
+                body: callee,
+                dispatch: dispatch.clone(),
                 operand,
-                operand_owner,
-            ))) != required_contract
-        {
-            return unserved("selected contract lost its declaration coordinate");
-        }
+                owner: operand_owner,
+            }),
+        });
         let read = self.call_of(
             id,
             slots,
@@ -3017,8 +3035,24 @@ impl<'t> Program<'t> {
         } else {
             None
         };
+        let typed = self.typed;
+        let owner = self.machine_symbol(id)?;
+        let evidence = receiver
+            .filter(|receiver| {
+                typed.symbols.get(*receiver).kind == symbols::SymbolKind::ConformanceParameter
+            })
+            .map(|supplier| {
+                typed
+                    .evidence_bound_requirement(owner, supplier, target)
+                    .map_err(|why| super::unavailable(id, why))?
+                    .map(|required| (supplier, required))
+                    .ok_or_else(|| unserved("call is outside its evidence bound"))
+            })
+            .transpose()?;
         let requirement = if let Some((_, _, signature)) = &record {
             signature
+        } else if let Some((_, required)) = &evidence {
+            required.signature
         } else {
             match self.typed.evidence_requirement_declaration(target) {
                 Ok(Some(requirement)) => requirement,
@@ -3081,6 +3115,25 @@ impl<'t> Program<'t> {
         )?;
         let callee = if let Some((receiver, position, _)) = record.as_ref() {
             self.record_requirement(*receiver, *position, requirement, &value_arguments)?
+        } else if let Some((supplier, required)) = evidence {
+            // The law's type parameters and its sibling comparison belong to
+            // this application of this evidence binder.
+            let mut supplied = Vec::new();
+            for parameter in typed.trait_type_parameters(required.application.declaration) {
+                if parameter.kind == crate::source_state::data::TypeParameterKind::Type {
+                    let reference = required
+                        .application
+                        .parameter_argument(typed, parameter.symbol);
+                    supplied.push((parameter.symbol, self.value_type(id, reference)?));
+                }
+            }
+            let enclosing = self.scope.len();
+            self.scope.extend(supplied);
+            let previous = self.clause_supplier.replace(supplier);
+            let callee = self.binder_requirement(target, requirement, &value_arguments);
+            self.clause_supplier = previous;
+            self.scope.truncate(enclosing);
+            callee?
         } else if self
             .typed
             .retained_static_machine_contract(target)
@@ -3090,14 +3143,8 @@ impl<'t> Program<'t> {
         } else {
             self.requirement(requirement, &value_arguments)?
         };
-        let owner = self.machine_symbol(id)?;
-        let parameters = self.typed.declaration_type_parameters(owner);
-        let mut parameter = record.as_ref().map_or(target, |(receiver, _, _)| *receiver);
-        while parameter.is_valid()
-            && !parameters
-                .iter()
-                .any(|declared| declared.symbol == parameter)
-        {
+        let mut parameter = receiver.unwrap_or(target);
+        while parameter.is_valid() && self.static_parameter_position(owner, parameter).is_none() {
             parameter = self.typed.symbols.get(parameter).parent;
         }
         let position = parameter
@@ -3676,7 +3723,9 @@ impl<'t> Program<'t> {
         required_contract: Option<semantic_vocabulary::ContractId>,
     ) -> Checked<&Signature> {
         if let Some(required) = required_contract {
-            let Some(Some((caller, body, ..))) = self.declaration_selections.get(required) else {
+            let contract =
+                terminal_check_tables::row(&self.declarations, required, id, Construct::Machine)?;
+            let Some(super::DeclarationSelection { caller, body, .. }) = &contract.selection else {
                 return Err(refuse_at(
                     id,
                     Unserved::Call("selected call has no exact public declaration association"),
@@ -3688,12 +3737,7 @@ impl<'t> Program<'t> {
                     Unserved::Call("selected call changes its public contract body or caller"),
                 ));
             }
-            return terminal_check_tables::row(
-                &self.declaration_signatures,
-                required,
-                id,
-                Construct::Machine,
-            );
+            return Ok(&contract.signature);
         }
         match callee {
             CallTarget::Machine(machine) => {
@@ -3810,9 +3854,9 @@ impl<'t> Program<'t> {
     ) -> Checked<Expression> {
         let free = if let Some(required) = required_contract {
             let signature = self
-                .declaration_sources
+                .declarations
                 .get(required)
-                .copied()
+                .map(|contract| contract.source)
                 .ok_or_else(|| {
                     refuse_at(
                         id,
@@ -4260,14 +4304,23 @@ impl<'t> Program<'t> {
         }
         // Evaluate the supplied value once. A reference descriptor carries
         // the permission to cross into its backing, whether it came from a
-        // binding, a field or another helper call. An ordinary owned value
-        // still needs an explicit borrow of its place.
+        // binding, a field or another helper call. A shared parameter can
+        // also lend an owned place of the declared referent type.
         let (operand, access, explicit) = match node {
             ExpressionNode::Borrow(borrow) => {
                 (beneath.unwrap_or(borrow.target), borrow.access, true)
             }
             _ => (argument, formal.access, false),
         };
+        if explicit {
+            self.require_borrow_layers(id, argument, expected, source)?;
+        }
+        // A nested borrowed parameter lends a slot whose contents are themselves
+        // a reference. Forwarding an existing loan crosses its outer layer once.
+        let forwards_slot = !explicit
+            && formal.referent == crate::body::BorrowedReferent::Value
+            && self.reference_referent(id, expected)?.is_some()
+            && !matches!(self.node(id, operand)?, ExpressionNode::Cast(cast) if cast.form.is_recast());
         // A recast forms its written reference presentation over the same
         // captured storage. Its source still runs once and keeps its type.
         let (mut place, presentation) = match self.node(id, operand)? {
@@ -4315,23 +4368,30 @@ impl<'t> Program<'t> {
                     Some(presentation),
                 )
             }
-            _ => (
-                self.place(
+            _ if forwards_slot => {
+                let place = self.referenced_place(id, slots, operand, source)?.ok_or_else(||
+                    crate::reject(id, source, "a borrowed parameter needs an existing reference or an explicit loan of a place"))?;
+                (place, None)
+            }
+            _ => {
+                let retain_descriptor = if explicit {
+                    self.reference_referent(id, expected)?.is_some()
+                } else {
+                    formal.access == ReferenceAccess::Shared && self.is_borrowed_view(expected)
+                };
+                let place = self.place(
                     id,
                     slots,
                     operand,
-                    (!explicit
-                        && formal.access == ReferenceAccess::Shared
-                        && self.is_borrowed_view(expected))
-                    .then_some(expected),
+                    retain_descriptor.then_some(expected),
                     if access == ReferenceAccess::Shared {
                         Access::Borrow
                     } else {
                         Access::Write
                     },
-                )?,
-                None,
-            ),
+                )?;
+                (place, None)
+            }
         };
         // A write-only loan cannot supply observation to its callee, even
         // when the caller's own source place holds stronger access.
@@ -4404,8 +4464,12 @@ impl<'t> Program<'t> {
                 self.typed.expression_table.display_name(argument),
             ));
         }
+        // An explicit borrow can lend the reference slot itself. Keep that
+        // layer when the formal's referent is the stored reference type.
         if let Some(value_type) = place.result
             && let Some((referent, _)) = self.reference_referent(id, value_type)?
+            && !forwards_slot
+            && (!explicit || !self.same_type(Some(value_type), expected))
         {
             place = Expression {
                 call_context: None,
@@ -4451,17 +4515,38 @@ impl<'t> Program<'t> {
         if !crossed {
             if let Some(slot) = slot {
                 let lender = &slots[slot];
-                if !explicit && lender.borrowed.is_none() {
+                if !explicit
+                    && lender.borrowed.is_none()
+                    && !(formal.access == ReferenceAccess::Shared
+                        && formal.referent == crate::body::BorrowedReferent::Value
+                        && self.same_type(place.result, expected))
+                {
                     return unserved("argument for a borrowed formal that is not a borrow");
                 }
-                if access == ReferenceAccess::Mutable
-                    && lender.borrowed.is_none()
-                    && !lender.assignable
-                {
+                if access.is_exclusive() && lender.borrowed.is_none() && !lender.assignable {
                     return unserved("exclusive loan of an immutable binding");
                 }
             } else if !(explicit && matches!(root.kind, ExpressionKind::OwnedTemporary { .. })) {
-                return unserved("borrow of a value that is not a place");
+                // A reference produced here (including the inner @ in @@x) has
+                // its own descriptor. Borrowing that complete value gives it
+                // an invocation-owned home, with the normal temporary lifetime.
+                if !explicit
+                    || !std::ptr::eq(root, &place)
+                    || self.reference_referent(id, expected)?.is_none()
+                    || !self.same_type(place.result, expected)
+                {
+                    return unserved("borrow of a value that is not a place");
+                }
+                place = Expression {
+                    call_context: None,
+                    source: place.source,
+                    result: place.result,
+                    kind: ExpressionKind::OwnedTemporary {
+                        occurrence: operand,
+                        value: Box::new(place),
+                        scalar_home: None,
+                    },
+                };
             }
         }
         let lender_text = self.typed.expression_table.display_name(argument);

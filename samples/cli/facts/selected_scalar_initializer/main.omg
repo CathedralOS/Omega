@@ -1,9 +1,9 @@
 // Expected exit: 0
 domain i32::Selected requires self == 1 || self == 38;
 machine main() crashes Trap {
-    let items: [i32 in Selected; 2] = [1, 38];
+    let items: [i32 in Selected; 2] = [1i32 as +Selected, 38i32 as +Selected];
     let observed: i32 in Selected = items[1];
-    transition observed == 38 && items[0] == 1 {
+    transition (observed as -Selected) == 38 && (items[0] as -Selected) == 1 {
         true -> done(),
         _ -> bad()
     }

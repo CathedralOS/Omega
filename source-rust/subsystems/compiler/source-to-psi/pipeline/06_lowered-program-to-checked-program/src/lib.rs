@@ -733,6 +733,13 @@ pub(crate) fn finish_discharge<'m>(
         inferred_results,
     } = prepared;
     let module = view.module;
+    analyses.package_sites().map_err(|detail| Refusal {
+        reason: RefusalReason::ForeignIdentity,
+        site: terminal_check_tables::RefusalSite::Program,
+        source_span: None,
+        detail: detail.to_owned(),
+        obligation: None,
+    })?;
     let formed = formation::FormedModule::new(
         module,
         view.nominal_calls,
@@ -1222,9 +1229,33 @@ fn check_prepared_machine(
             ranking_bindings,
         )
         .and_then(|goal| {
+            let mut certify = |goal| {
+                decide_indexed(
+                    context,
+                    graph,
+                    tables,
+                    &mut knowledge,
+                    id,
+                    obligation,
+                    row.created_at,
+                    goal,
+                    unreached,
+                    activity,
+                )
+                .map(Discharged::Certificate)
+            };
             if let Proposition::DeclarationIdentity(clause) = &goal
                 && !clause.is_float_meaning()
             {
+                // Arithmetic can certify the same-type comparison directly. An
+                // enclosing record's identity or a cited law can also prove
+                // these operands identical through the mathematical signature.
+                if clause.integer_subjects().is_some() {
+                    match certify(goal.clone()) {
+                        Err(refusal) if matches!(refusal.reason, RefusalReason::Unproved(_)) => {}
+                        verdict => return verdict,
+                    }
+                }
                 return match row.kind {
                     ObligationKind::NormalGuarantee { exit, .. } => {
                         let mut at_exit = storage.at_return(
@@ -1358,19 +1389,7 @@ fn check_prepared_machine(
                 },
                 _ => Vec::new(),
             };
-            let decided = decide_indexed(
-                context,
-                graph,
-                tables,
-                &mut knowledge,
-                id,
-                obligation,
-                row.created_at,
-                goal,
-                unreached,
-                activity,
-            )
-            .map(Discharged::Certificate);
+            let decided = certify(goal);
             match decided {
                 Err(unproved)
                     if matches!(unproved.reason, RefusalReason::Unproved(_))
@@ -2237,7 +2256,7 @@ fn with_prepared_machine<'r, Outcome>(
         formed.schemas,
     )?;
     let (context, ranking_bindings, result) = {
-        let own_index;
+        let independent;
         let (mut references, type_index) = match shared {
             Some((analyses, summaries)) => {
                 let mut references = analyses.analysis(
@@ -2253,15 +2272,20 @@ fn with_prepared_machine<'r, Outcome>(
                 (references, analyses.types())
             }
             None => {
-                own_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-                    &module.types.structural_types,
-                );
+                independent = terminal_semantics::ModuleAnalyses::new(module).map_err(|error| {
+                    refusal(
+                        RefusalReason::Unsupported,
+                        id,
+                        Construct::Machine,
+                        &error.in_module(module),
+                    )
+                })?;
                 (
-                    terminal_semantics::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
-                        &module.types.structural_types,
-                        reference_graph.view(),
+                    independent.analysis(
+                        terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                        &reference_graph,
                     ),
-                    &own_index,
+                    independent.types(),
                 )
             }
         };
@@ -2649,8 +2673,7 @@ fn storage_conjuncts(
 /// that another caller never reads and so has no value for.
 ///
 /// Only `Unbound::Unproved` parts are dropped. A clause form this route does
-/// not serve, or a refused name, still refuses. Premises keep `substitute`:
-/// dropping a part there would assume more than the clause says.
+/// not serve, or a refused name, still refuses.
 pub(crate) fn substitute_goal(
     clause: &Proposition,
     bindings: &mut dyn Bindings<Error = Unbound>,
@@ -2664,7 +2687,7 @@ pub(crate) fn substitute_goal(
                 Proposition::Conjunction(_) | Proposition::Disjunction(_)
             ) =>
         {
-            goal_from_observed_parts(clause, bindings)
+            from_observed_parts(clause, bindings, Observation::Goal)
         }
         // An erased actual can make a previously scalar equality mention
         // a declaration application. Use the same typed form as authored
@@ -2681,14 +2704,46 @@ pub(crate) fn substitute_goal(
     }
 }
 
-fn goal_from_observed_parts(
+/// A read may name one leaf of a value whose type constrains several.
+/// Observing fewer conjuncts weakens a premise. Each still follows from
+/// the original clause; every alternative of a disjunction remains necessary.
+pub(crate) fn substitute_observed_premise(
     clause: &Proposition,
     bindings: &mut dyn Bindings<Error = Unbound>,
+) -> Result<Proposition, Unbound> {
+    match substitute(clause, bindings) {
+        Err(Unbound::Unproved(_))
+            if matches!(
+                clause,
+                Proposition::Conjunction(_) | Proposition::Disjunction(_)
+            ) =>
+        {
+            from_observed_parts(clause, bindings, Observation::Premise)
+        }
+        result => result,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Observation {
+    Goal,
+    Premise,
+}
+
+fn from_observed_parts(
+    clause: &Proposition,
+    bindings: &mut dyn Bindings<Error = Unbound>,
+    observation: Observation,
 ) -> Result<Proposition, Unbound> {
     let (parts, conjunction) = match clause {
         Proposition::Conjunction(parts) => (parts, true),
         Proposition::Disjunction(parts) => (parts, false),
-        _ => return substitute_sufficient_clause(clause, bindings),
+        _ => {
+            return match observation {
+                Observation::Goal => substitute_sufficient_clause(clause, bindings),
+                Observation::Premise => substitute(clause, bindings),
+            };
+        }
     };
     let (deciding, unit) = if conjunction {
         (Proposition::Falsehood, Proposition::Truth)
@@ -2698,11 +2753,10 @@ fn goal_from_observed_parts(
     let mut kept = Vec::with_capacity(parts.len());
     let mut unstated = None;
     for part in parts {
-        match goal_from_observed_parts(part, bindings) {
+        match from_observed_parts(part, bindings, observation) {
             Ok(part) if part == deciding => return Ok(deciding),
             Ok(part) if part == unit => {}
             Ok(part) => kept.push(part),
-            // A conjunct is owed whatever the others say.
             Err(Unbound::Unproved(detail)) => {
                 unstated = unstated.or(Some(Unbound::Unproved(detail)))
             }
@@ -2710,7 +2764,7 @@ fn goal_from_observed_parts(
         }
     }
     if let Some(unbound) = unstated
-        && (conjunction || kept.is_empty())
+        && (matches!(observation, Observation::Goal) == conjunction || kept.is_empty())
     {
         return Err(unbound);
     }
@@ -2800,6 +2854,12 @@ impl Bindings for ErasedTerms<'_> {
     type Error = Unbound;
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Unbound> {
         self.runtime.whole_input(root)
+    }
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Unbound> {
+        self.runtime.identity_input(subject)
     }
     fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
         self.runtime.validate_float_meaning_source(source)
@@ -4044,8 +4104,30 @@ fn search_certificate(
             UnprovedCause::GoalStepsExhausted {
                 limit: prover.step_limit(),
             }
+        } else if prover.establishes_opposite_boolean(goal) {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                "the established Boolean value is the opposite of the required value".to_owned(),
+            );
         } else if prover.has_rules_for(goal) && !prover.beyond_rules(goal, unreached) {
             UnprovedCause::NoDerivation
+        } else if prover.has_input_counterexample(goal, unreached) {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                "an input allowed by the stated premises violates this obligation".to_owned(),
+            );
+        } else if prover.proves_modular_offset(goal) {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                "the two sides differ by a proved nonzero offset at the declared integer width"
+                    .to_owned(),
+            );
         } else {
             UnprovedCause::NoRuleForGoalForm
         };
@@ -4225,7 +4307,7 @@ fn verify_certificate(
             id,
             obligation,
             UnprovedCause::KernelRefused,
-            format!("kernel {error:?}"),
+            format!("kernel {error}"),
         )
     })
 }

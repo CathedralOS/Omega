@@ -39,10 +39,14 @@ The standard distribution ships the ordinary packages in this directory.
 Build source selects them by declared package name. See
 [selecting a bundled package](../../wiki/spec/packages/toolchain.md#selecting-a-bundled-package).
 
-The specified import for the numeric laws is
-`use {omega}/language/core/foundation.omg as proof;`. The resolver and
-library migration is tracked under `PROOF-KERNEL-CORE` in [TASKS.md](../../TASKS.md).
+Import the mathematical foundation with
+`use {omega}/language/core/foundation.omg as proof;`.
 [Mathematical declarations](../../wiki/spec/proofs/mathematical_bindings.md#importing-the-mathematical-foundation)
+
+The specification gives core one `Real` type. A regular rational sequence may
+store a state whose type belongs to `Type<0>`. A proof that samples data from
+a higher universe can store its function from natural numbers to rationals.
+[Cauchy sequences and the Real quotient](../../wiki/spec/proofs/quotients.md#cauchy-sequences-and-the-real-quotient)
 
 ## Core integer and float APIs
 
@@ -100,7 +104,17 @@ and old/replacement backing. Automatic reclamation must satisfy the ordinary
 infallible, terminating, nonblocking and nonsuspending cleanup contract;
 otherwise release is explicit.
 
-Import `{allocation}/bump/bump.omg` to call `|bump|::open(backing)`.
+Use `capacity_for::<T>(bytes)` from `{system}/vec.omg` to plan backing for
+ordinary native elements. It counts whole array elements, including native
+padding. Zero-byte elements have a logical limit of 2⁶⁴ − 1. Given a borrowed
+`Vec<T>`, `length` reads its live element count and `capacity` counts whole cells
+across its live and spare backing.
+
+For the bump strategy alone, select the bundled package `allocation_bump` and
+import `{allocation_bump}/bump/bump.omg` to call `|bump|::open(backing)`.
+The full `allocation` package keeps its public `{allocation}/bump/bump.omg`
+records and operations. Each package owns its `Bump` type. Both accept the same
+core extent type as backing.
 Import `{allocation}/vec/vec.omg` to call `|vec|::open(backing, capacity)`
 for the concrete `u32` vector. Both require an extent carrying the core
 `Granted` and `Vacant` domains. The vector takes four bytes per cell and

@@ -1,6 +1,6 @@
 // A call result that returns the standing field still discharges
 // `arr[current(main) + 1]`. `current` ensures the where bound, and
-// `use` indexes the result with no guard.
+// `read_index` indexes the result with no guard.
 //
 // Reject control: k <= 4 allows index + 1 == 5 out of bounds for length 5.
 
@@ -17,16 +17,18 @@ ensures 0 <= result && result <= 4
     main.k
 }
 
-machine use(main: @Main) -> i32 in Wrapping {
+machine read_index(main: @Main) -> i32 in Wrapping
+requires true
+{
     main.arr[current(main) + 1]
 }
 
-machine Main::main(main: @mutable Main) {
+machine check_index(main: @mutable Main) {
     main.k = 2;
-    main.r = use(main);
+    main.r = read_index(main);
     transition { _ -> successor(main) }
     machine successor(main: @mutable Main) {
-        main.r = use(main);
+        main.r = read_index(main);
         main.hits = main.r;
     }
 }
@@ -34,5 +36,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    check_index(@mutable entry_storage);
 }

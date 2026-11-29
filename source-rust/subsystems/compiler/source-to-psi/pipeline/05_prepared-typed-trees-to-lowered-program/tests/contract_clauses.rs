@@ -261,6 +261,83 @@ fn equality_and_disequality_keep_their_own_meaning() {
     );
 }
 
+#[test]
+fn a_boolean_equality_compares_its_short_circuit_operands() {
+    let theorem = "machine and_comm(x: bool, y: bool) ensures (x && y) == (y && x) {}";
+    let program = Program::of(theorem);
+    let lowered = program.lower();
+    let machine = lowered.machine("and_comm");
+    let Proposition::Implication {
+        premise,
+        conclusion,
+    } = &machine.contract.ensures[0].proposition
+    else {
+        panic!("the normalized contract must retain the conjunction it compares");
+    };
+    assert_eq!(premise, conclusion);
+    let Proposition::Conjunction(inputs) = premise.as_ref() else {
+        panic!("the theorem compares conjunctions");
+    };
+    let expected = formals(machine)
+        .into_iter()
+        .map(|id| ("==", Term::Value(id), Term::Boolean(true)))
+        .collect::<Vec<_>>();
+    assert_eq!(inputs.iter().map(comparison).collect::<Vec<_>>(), expected);
+    program.judged(|_| {}).accepted();
+
+    let wrong = Program::of(&theorem.replace("(y && x)", "(y || x)"))
+        .judged(|_| {})
+        .rejected();
+    assert!(
+        matches!(wrong.unproved.as_slice(), [detail] if detail.contains("cannot prove ensures contract") && detail.contains("and_comm")),
+        "{wrong:?}"
+    );
+}
+
+#[test]
+fn repeated_disjuncts_preserve_the_boolean_equality() {
+    let source = "machine or_self(x: bool, y: bool) ensures (x || (x || y)) == (x || y) {}";
+    Program::of(source).judged(|_| {}).accepted();
+    let false_equality = source.replace("== (x || y)", "== y");
+    let failure = Program::of(&false_equality).judged(|_| {}).rejected();
+    assert!(
+        matches!(failure.unproved.as_slice(), [detail] if detail.contains("cannot prove ensures contract") && detail.contains("or_self")),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn merging_disjuncts_still_checks_the_later_call_precondition() {
+    let source = "machine positive(x: @i32) -> bool requires $x > 0i32 { $x > 0i32 }
+        machine check(x: @i32) ensures ($x > 0i32 || positive(x)) == ($x > 0i32) {}";
+    let Err(refusal) = Program::try_of(&[("product/main.omg", source)]) else {
+        panic!("the first alternative cannot establish a call precondition in the second");
+    };
+    assert!(
+        refusal
+            .message
+            .contains("called machine in a clause has an unproved precondition"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn comparing_a_conjunction_still_checks_a_guarded_call_in_source_order() {
+    let guarded = "machine big(x: @i32) -> bool requires $x > 0i32 { $x > 10i32 }
+        machine same(x: @i32) ensures ($x > 0i32 && big(x)) == ($x > 0i32 && big(x)) {}";
+    Program::of(guarded).judged(|_| {}).accepted();
+    let swapped = guarded.replacen("($x > 0i32 && big(x))", "(big(x) && $x > 0i32)", 1);
+    let Err(refusal) = Program::try_of(&[("product/main.omg", &swapped)]) else {
+        panic!("the right conjunct cannot justify the call on its left");
+    };
+    assert!(
+        refusal
+            .message
+            .contains("called machine in a clause has an unproved precondition"),
+        "{refusal:?}"
+    );
+}
+
 fn guarded_by(body: &str) -> Program {
     Program::of(&format!(
         "machine predicate() -> bool reaches none crashes none terminates {{ {body} }} \
@@ -430,4 +507,42 @@ fn a_conformance_member_brings_the_route_of_the_machine_it_selects() {
         ["CrashCoverage { site: Operation(OperationId(1)), cause: Trap }"],
         "{routed:?}"
     );
+}
+
+#[test]
+fn a_record_layout_invariant_uses_the_element_type_of_each_borrow() {
+    let declarations = "data Buffer<T> requires self.bytes == size_of::<[T; 1]>() { bytes: u64; }";
+    let both = format!(
+        "{declarations}
+        machine carry(words: @Buffer<u64>, bytes: @Buffer<u8>) -> bool
+        ensures result == true {{
+            words.bytes == size_of::<[u64; 1]>() && bytes.bytes == size_of::<[u8; 1]>()
+        }}"
+    );
+    Program::of(&both).judged(|_| {}).accepted();
+
+    let incorrect = format!(
+        "{declarations}
+        machine carry(words: @Buffer<u64>) -> u64
+        ensures result == size_of::<[u8; 1]>() {{ words.bytes }}"
+    );
+    let rejection = Program::of(&incorrect).judged(|_| {}).rejected();
+    assert!(!rejection.unproved.is_empty(), "{rejection:?}");
+}
+
+#[test]
+fn a_negated_integer_order_supplies_the_reverse_bound() {
+    let program = Program::of(
+        "machine inclusive(value: u8) -> u8 requires !(value > 5u8) { 5u8 - value }
+         machine strict(value: u8) -> u8 requires !(value >= 5u8) { 4u8 - value }",
+    );
+    let lowered = program.lower();
+    for (machine, order) in [("inclusive", "<="), ("strict", "<")] {
+        let body = lowered.machine(machine);
+        let (op, left, right) = comparison(&body.contract.requires[0]);
+        assert_eq!(op, order);
+        assert_eq!(left, Term::Value(formals(body)[0]));
+        assert_eq!(right, Term::Integer(IntegerValue::Unsigned(5)));
+    }
+    program.judged(|_| {}).accepted();
 }

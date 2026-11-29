@@ -35,6 +35,7 @@ pub use terminal_wire::*;
 
 mod canonical_artifact;
 mod closed_module;
+mod observation;
 pub use closed_module::ClosedTerminalModule;
 pub mod entry_receipt;
 pub(crate) use canonical_artifact::execution_code;

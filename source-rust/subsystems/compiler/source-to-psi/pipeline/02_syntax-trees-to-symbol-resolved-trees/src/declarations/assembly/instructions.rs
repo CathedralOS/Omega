@@ -10,8 +10,7 @@ use language_core::inline_assembly::{
 use source_text::SourceSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
-    ExpressionHandle, ExpressionNode, StaticMachineArgument, TableBorrowExpression,
-    TableCallExpression,
+    ExpressionHandle, ExpressionNode, StaticMachineArgument, TableCallExpression,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::statement::{
@@ -426,17 +425,12 @@ pub(super) fn prepare_instruction(
                         target: result,
                         value,
                     }));
-            let arithmetic = producer.map(|producer| {
-                let ExpressionNode::Cast(cast) = syntax_trees.expressions.expression(value) else {
-                    unreachable!("arithmetic construction returns a policy erasure")
-                };
-                Arithmetic {
-                    left,
-                    right: source,
-                    result,
-                    primitive: cast.value,
-                    producer,
-                }
+            let arithmetic = producer.map(|producer| Arithmetic {
+                left,
+                right: source,
+                result,
+                primitive: value,
+                producer,
             });
             Ok(PreparedInstruction {
                 statement,
@@ -488,6 +482,7 @@ pub(super) fn prepare_instruction(
                         guard: TransitionGuardNode::Always,
                         proof_selectors: HandleSpan::empty(),
                         exit: TransitionExit::Ordinary,
+                        subject_count: 0,
                         ends_dispatch: true,
                         source_span: Default::default(),
                     })),
@@ -736,18 +731,8 @@ pub(super) fn prepare_instruction(
                     immediate,
                 )?);
             }
-            let borrowed: Vec<_> = inputs
-                .into_iter()
-                .map(|target| {
-                    syntax_trees
-                        .expressions
-                        .insert(ExpressionNode::Borrow(TableBorrowExpression {
-                            target,
-                            access: language_core::ReferenceAccess::Shared,
-                        }))
-                })
-                .collect();
-            let arguments = syntax_trees.expressions.insert_expression_handles(borrowed);
+            // The shared formals lend owned arrays and forward existing references.
+            let arguments = syntax_trees.expressions.insert_expression_handles(inputs);
             // The parser imported the contracts under this alias for every file
             // that spells a packed instruction.
             let target = Identifier::new(

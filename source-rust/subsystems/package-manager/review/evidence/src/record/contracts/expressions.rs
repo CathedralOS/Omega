@@ -66,6 +66,7 @@ pub enum PackageReviewContractBinaryOperator {
 pub enum PackageReviewContractUnaryOperator {
     BitwiseNot,
     LogicalNot,
+    Dereference,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -210,6 +211,10 @@ impl PackageReviewContractCallTarget {}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackageReviewContractExpression {
+    Constant {
+        declared_type: PackageReviewTypeIdentity,
+        meaning: Box<super::PackageReviewConstMeaning>,
+    },
     LayoutQuery {
         kind: PackageReviewLayoutQueryKind,
         operand: PackageReviewTypeIdentity,

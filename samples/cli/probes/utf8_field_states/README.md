@@ -1,9 +1,3 @@
-# utf8_field_states
+# UTF-8 field across states
 
-A byte-sequence domain field operates across states: `label` fills from a
-string literal `"abc"` in `fill`, takes an indexed byte write
-`main.label[0] = 66` in `stamp`, and reads back `main.label[0] as i32`
-in `done`.
-
-Compile-checked only: no standard-library dependency and
-no `Main::exit` — run a check target, not native.
+The first state writes `abc`. The next state replaces its first byte with `B`, and the last state reads it back. The field requires both ASCII and UTF-8, so an ASCII byte replacement preserves the entire sequence. The program traps if the read returns a different byte.

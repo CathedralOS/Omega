@@ -210,7 +210,9 @@ pub fn accept_certificate_over_data(
     let mut acceptance = AcceptanceBuilder::default();
     check_node(context, &[], &[], &BTreeSet::new(), proof, &mut acceptance)?;
     if &proof.conclusion != goal {
-        return Err(ProofError::CertificateConclusionMismatch);
+        return Err(ProofError::CertificateConclusionMismatch(
+            crate::StatementMismatch::between(goal, &proof.conclusion),
+        ));
     }
     let denoted = verify_bounded_certificate_over_data(
         context,
@@ -259,7 +261,9 @@ pub fn accept_certificate_with_machine_parameters(
         &mut acceptance,
     )?;
     if &proof.conclusion != goal {
-        return Err(ProofError::CertificateConclusionMismatch);
+        return Err(ProofError::CertificateConclusionMismatch(
+            crate::StatementMismatch::between(goal, &proof.conclusion),
+        ));
     }
     let mathematical_core = re_decide_in_mathematical_core(
         context,
@@ -356,19 +360,80 @@ pub(crate) mod equality_rules {
             .ok_or(ProofError::EqualityConclusionMismatch)
     }
 
-    pub(crate) fn predicate_denotation_relation(
+    /// A true builtin comparison gives identity at its original integer type.
+    /// The same evidence conversion runs in reverse. The caller has checked
+    /// both propositions against the receiving machine's value context.
+    fn same_integer_identity<'a>(
+        comparison: &Proposition,
+        identity: &'a Proposition,
+        comparison_first: bool,
+    ) -> Option<IntegerComparisonBridge<'a>> {
+        let Proposition::DeclarationIdentity(identity) = identity else {
+            return None;
+        };
+        let (scalar_type, left, right, truth_on_left) = true_integer_comparison(comparison)?;
+        let (ty, x, y) = identity.integer_subjects()?;
+        (ty == scalar_type && x == left && y == right).then_some(IntegerComparisonBridge {
+            ty,
+            left: x,
+            right: y,
+            comparison_first,
+            truth_on_left,
+        })
+    }
+
+    pub(crate) fn true_integer_comparison(
+        comparison: &Proposition,
+    ) -> Option<(
+        semantic_vocabulary::IntegerType,
+        &semantic_vocabulary::ScalarTerm,
+        &semantic_vocabulary::ScalarTerm,
+        bool,
+    )> {
+        use semantic_vocabulary::ScalarTerm;
+        let Proposition::Equal(lhs, rhs) = comparison else {
+            return None;
+        };
+        let (comparison, truth_on_left) = match (lhs, rhs) {
+            (ScalarTerm::Boolean(true), comparison) => (comparison, true),
+            (comparison, ScalarTerm::Boolean(true)) => (comparison, false),
+            _ => return None,
+        };
+        let ScalarTerm::IntegerEqual {
+            scalar_type,
+            left,
+            right,
+        } = comparison
+        else {
+            return None;
+        };
+        Some((*scalar_type, left, right, truth_on_left))
+    }
+
+    pub(crate) struct IntegerComparisonBridge<'a> {
+        pub ty: semantic_vocabulary::IntegerType,
+        pub left: &'a semantic_vocabulary::ScalarTerm,
+        pub right: &'a semantic_vocabulary::ScalarTerm,
+        pub comparison_first: bool,
+        pub truth_on_left: bool,
+    }
+
+    pub(crate) fn predicate_denotation_relation<'a>(
         context: &PropositionContext,
-        premise: &Proposition,
-        conclusion: &Proposition,
-    ) -> Result<(), ProofError> {
+        premise: &'a Proposition,
+        conclusion: &'a Proposition,
+    ) -> Result<Option<IntegerComparisonBridge<'a>>, ProofError> {
         let original = crate::check_predicate_denotations(context, premise, &[], &[])
             .map_err(|error| ProofError::PredicateDenotation(Box::new(error)))?;
         let converted = crate::check_predicate_denotations(context, conclusion, &[], &[])
             .map_err(|error| ProofError::PredicateDenotation(Box::new(error)))?;
-        if original.goal() != converted.goal() {
-            return Err(ProofError::RuleConclusionMismatch("predicate denotation"));
+        if original.goal() == converted.goal() {
+            return Ok(None);
         }
-        Ok(())
+        same_integer_identity(premise, conclusion, true)
+            .or_else(|| same_integer_identity(conclusion, premise, false))
+            .map(Some)
+            .ok_or(ProofError::RuleConclusionMismatch("predicate denotation"))
     }
 
     pub(super) fn check_predicate_denotation(
@@ -1624,6 +1689,12 @@ pub(crate) mod integer_order_rules {
             *endpoint,
             &proof.conclusion,
         )
+        .map(|_| ())
+    }
+
+    pub(crate) enum Substitution {
+        Endpoint,
+        ProductFactor,
     }
 
     pub(crate) fn endpoint_substitution(
@@ -1631,13 +1702,14 @@ pub(crate) mod integer_order_rules {
         equality: &Proposition,
         endpoint: usize,
         conclusion: &Proposition,
-    ) -> Result<(), ProofError> {
+    ) -> Result<Substitution, ProofError> {
         fn check_endpoints<T: PartialEq>(
             relation: (bool, &T, &T),
             equality: (&T, &T),
             endpoint: usize,
             conclusion: (bool, &T, &T),
-        ) -> Result<(), ProofError> {
+            substitutes: impl Fn(&T, &T, &T, &T) -> bool,
+        ) -> Result<Substitution, ProofError> {
             let (relation_strict, relation_left, relation_right) = relation;
             let (conclusion_strict, conclusion_left, conclusion_right) = conclusion;
             if relation_strict != conclusion_strict {
@@ -1658,10 +1730,15 @@ pub(crate) mod integer_order_rules {
                 }
                 endpoint => return Err(ProofError::UnknownIntegerOrderEndpoint(endpoint)),
             };
-            ((equality.0 == old_endpoint && equality.1 == new_endpoint)
-                || (equality.1 == old_endpoint && equality.0 == new_endpoint))
-                .then_some(())
-                .ok_or(ProofError::IntegerOrderSubstitutionMismatch)
+            if (old_endpoint == equality.0 && new_endpoint == equality.1)
+                || (old_endpoint == equality.1 && new_endpoint == equality.0)
+            {
+                return Ok(Substitution::Endpoint);
+            }
+            (substitutes(old_endpoint, new_endpoint, equality.0, equality.1)
+                || substitutes(old_endpoint, new_endpoint, equality.1, equality.0))
+            .then_some(Substitution::ProductFactor)
+            .ok_or(ProofError::IntegerOrderSubstitutionMismatch)
         }
 
         if let Some(relation) = mathematical_order(relation) {
@@ -1674,7 +1751,21 @@ pub(crate) mod integer_order_rules {
             let conclusion = mathematical_order(lifted.as_ref().unwrap_or(conclusion)).ok_or(
                 ProofError::RuleConclusionMismatch("integer order substitution"),
             )?;
-            return check_endpoints(relation, (left, right), endpoint, conclusion);
+            // Substituting equal factors preserves a product for every integer,
+            // including zero and negative factors. The other factor must agree.
+            return check_endpoints(
+                relation,
+                (left, right),
+                endpoint,
+                conclusion,
+                |old, new, from, to| match (old, new) {
+                    (IntegerMathTerm::Multiply(a, b), IntegerMathTerm::Multiply(c, d)) => {
+                        (a == c && b.as_ref() == from && d.as_ref() == to)
+                            || (b == d && a.as_ref() == from && c.as_ref() == to)
+                    }
+                    _ => false,
+                },
+            );
         }
         let relation = scalar_order(relation).ok_or(ProofError::RulePremiseMismatch(
             "integer order substitution relation",
@@ -1689,7 +1780,13 @@ pub(crate) mod integer_order_rules {
         let conclusion = scalar_order(&normalized_conclusion).ok_or(
             ProofError::RuleConclusionMismatch("integer order substitution"),
         )?;
-        check_endpoints(relation, (left, right), endpoint, conclusion)
+        check_endpoints(
+            relation,
+            (left, right),
+            endpoint,
+            conclusion,
+            |_, _, _, _| false,
+        )
     }
 
     pub(crate) fn math_order_translation(
@@ -2044,7 +2141,10 @@ mod propositional_rules {
             .get(*index)
             .ok_or(ProofError::UnknownSemanticAxiom(*index))?;
         if !propositions_match_under_integer_math_normalization(axiom, &proof.conclusion) {
-            return Err(ProofError::SemanticAxiomConclusionMismatch(*index));
+            return Err(ProofError::SemanticAxiomConclusionMismatch(
+                *index,
+                crate::StatementMismatch::between(&proof.conclusion, axiom),
+            ));
         }
         acceptance.record_semantic_axiom(*index, axiom);
         Ok(())
@@ -2061,7 +2161,10 @@ mod propositional_rules {
             .get(*index)
             .ok_or(ProofError::UnknownAssumption(*index))?;
         if !propositions_match_under_integer_math_normalization(assumption, &proof.conclusion) {
-            return Err(ProofError::AssumptionConclusionMismatch(*index));
+            return Err(ProofError::AssumptionConclusionMismatch(
+                *index,
+                crate::StatementMismatch::between(&proof.conclusion, assumption),
+            ));
         }
         acceptance.record_assumption(*index, assumption);
         Ok(())
@@ -2402,18 +2505,21 @@ pub(crate) mod power_of_two_order {
                 };
                 bound(&order(
                     value.clone(),
-                    IntegerMathTerm::carrier_maximum(carrier),
+                    IntegerMathTerm::carrier_maximum(carrier).unwrap(),
                 ))
                 .unwrap();
                 bound(&order(
-                    IntegerMathTerm::carrier_minimum(carrier),
+                    IntegerMathTerm::carrier_minimum(carrier).unwrap(),
                     value.clone(),
                 ))
                 .unwrap();
                 for wrong in [
                     order(value.clone(), power(binder())),
                     order(value.clone(), number(1)),
-                    order(IntegerMathTerm::carrier_maximum(carrier), value.clone()),
+                    order(
+                        IntegerMathTerm::carrier_maximum(carrier).unwrap(),
+                        value.clone(),
+                    ),
                 ] {
                     assert!(bound(&wrong).is_err(), "{wrong:?}");
                 }
@@ -3345,9 +3451,9 @@ pub enum ProofError {
     MalformedProposition(semantic_vocabulary::PropositionError),
     PrimitiveJudgment(KernelError),
     UnknownSemanticAxiom(usize),
-    SemanticAxiomConclusionMismatch(usize),
+    SemanticAxiomConclusionMismatch(usize, Box<crate::StatementMismatch>),
     UnknownAssumption(usize),
-    AssumptionConclusionMismatch(usize),
+    AssumptionConclusionMismatch(usize, Box<crate::StatementMismatch>),
     UnknownConjunct(usize),
     UnknownDisjunct(usize),
     ConjunctionArityMismatch,
@@ -3377,13 +3483,34 @@ pub enum ProofError {
     IntegerCorrelatedForbiddenRootRequirementBoundary,
     IntegerCorrelatedForbiddenRootWitness(IntegerCorrelatedForbiddenRootWitnessError),
     IntegerCorrelatedForbiddenRootConversion(IntegerCorrelatedForbiddenRootConversionError),
-    CertificateConclusionMismatch,
+    CertificateConclusionMismatch(Box<crate::StatementMismatch>),
     RuleConclusionMismatch(&'static str),
     RulePremiseMismatch(&'static str),
     MathematicalCore(Box<BoundedDenotationError>),
 }
 
-crate::debug_display!(ProofError);
+impl std::fmt::Display for ProofError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CertificateConclusionMismatch(detail) => write!(
+                f,
+                "requested {}; certificate proves {}",
+                detail.required, detail.supplied
+            ),
+            Self::AssumptionConclusionMismatch(index, detail) => write!(
+                f,
+                "assumption {index}: proof requires {}; supplied {}",
+                detail.required, detail.supplied
+            ),
+            Self::SemanticAxiomConclusionMismatch(index, detail) => write!(
+                f,
+                "semantic axiom {index}: proof requires {}; supplied {}",
+                detail.required, detail.supplied
+            ),
+            _ => write!(f, "{self:?}"),
+        }
+    }
+}
 
 impl std::error::Error for ProofError {}
 
@@ -3530,10 +3657,10 @@ mod disjunction_elimination {
             unreachable!()
         };
         branches.swap(0, 1);
-        assert_eq!(
+        assert!(matches!(
             check(&assumptions, &swapped),
-            Err(ProofError::AssumptionConclusionMismatch(3))
-        );
+            Err(ProofError::AssumptionConclusionMismatch(3, _))
+        ));
 
         let mut leaked = proof.clone();
         let ProofRule::DisjunctionElimination { branches, .. } = &mut leaked.rule else {
@@ -3792,12 +3919,12 @@ mod tests {
         body.conclusion = Proposition::Atom(PropositionId::new(1).unwrap());
         assert!(matches!(
             accept_certificate(&context, &goal, &[], &[], &proof),
-            Err(ProofError::AssumptionConclusionMismatch(0))
+            Err(ProofError::AssumptionConclusionMismatch(0, _))
         ));
         assert!(matches!(
             crate::denote_bounded_certificate(&context, &goal, &[], &[], &proof),
             Err(crate::BoundedDenotationError::Certificate(
-                ProofError::AssumptionConclusionMismatch(0)
+                ProofError::AssumptionConclusionMismatch(0, _)
             ))
         ));
     }
@@ -4689,7 +4816,7 @@ mod tests {
         )
         .expect("exact cited premise");
         assert_eq!(accepted.assumptions, vec![recorded_premise(0, &cited)]);
-        assert_eq!(
+        assert!(matches!(
             accept_certificate(
                 &PropositionContext::default(),
                 &cited,
@@ -4697,8 +4824,8 @@ mod tests {
                 &[],
                 &proof,
             ),
-            Err(ProofError::AssumptionConclusionMismatch(0))
-        );
+            Err(ProofError::AssumptionConclusionMismatch(0, _))
+        ));
     }
 
     #[test]
@@ -5021,7 +5148,7 @@ mod tests {
                 assert_eq!(receipt.declarations, 0);
                 assert_eq!(receipt.assumption_closure, 0);
             } else {
-                assert!(matches!(result, Err(ProofError::AssumptionConclusionMismatch(0))), "a changed leaf cannot cite the old complete premise");
+                assert!(matches!(result, Err(ProofError::AssumptionConclusionMismatch(0, _))), "a changed leaf cannot cite the old complete premise");
             }
             assert_eq!(bounded_verification_entries(), (before.0 + 1, before.1 + usize::from(valid)), "public admission and denotation execute on the default-stack caller");
             eprintln!("complete current-thread admission returned valid={valid}");
@@ -5096,7 +5223,7 @@ mod tests {
                 assert_eq!(receipt.declarations, 0);
                 assert_eq!(receipt.assumption_closure, 0);
             } else {
-                assert!(matches!(result, Err(ProofError::AssumptionConclusionMismatch(0))));
+                assert!(matches!(result, Err(ProofError::AssumptionConclusionMismatch(0, _))));
             }
             assert_eq!(bounded_verification_entries(), (before.0 + 1, before.1 + usize::from(valid)));
             eprintln!("complete scalar admission returned depth={depth} valid={valid}");
@@ -5177,7 +5304,7 @@ mod tests {
                     eprintln!("complete open-integer admission depth={depth} {receipt:?}");
                 } else {
                     assert!(
-                        matches!(result, Err(ProofError::AssumptionConclusionMismatch(0))),
+                        matches!(result, Err(ProofError::AssumptionConclusionMismatch(0, _))),
                         "a changed deepest leaf cannot cite the original complete premise"
                     );
                 }

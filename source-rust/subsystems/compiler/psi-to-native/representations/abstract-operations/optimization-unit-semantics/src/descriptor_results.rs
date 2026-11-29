@@ -325,6 +325,7 @@ pub(crate) mod scalar_expressions {
                     destination: parameter(destination, 0, StructuralAccess::MutableBorrow).into(),
                     path: Vec::new(),
                     field: None,
+                    opened_value_type: None,
                     value: StructuralArgument {
                         place: PlaceId::new(source).unwrap(),
                         path: Vec::new(),
@@ -656,7 +657,7 @@ pub(crate) mod scalar_expressions {
                             access: StructuralAccess::Owned,
                         },
                     ],
-                    opened_referents: Default::default(),
+                    opening: None,
                     claim_transfers: Vec::new(),
                     result: AbstractStructuralCallResult::Unit,
                     requirement_obligations: Vec::new(),
@@ -855,6 +856,57 @@ pub(crate) mod scalar_expressions {
         edge: &'function OptimizationEdge,
     }
 
+    fn storage_home(
+        function: &PsiOptimizationFunction,
+        place: semantic_vocabulary::PlaceId,
+        at: terminal_semantics::storage::native_borrows::Position,
+    ) -> terminal_semantics::storage::native_borrows::StorageHome<'_> {
+        use terminal_semantics::storage::native_borrows::StorageHome;
+        if let Some((ordinal, parameter)) = function
+            .structural_parameters
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.place == place)
+        {
+            return StorageHome::Formal(ordinal, parameter.access, parameter.structural_type);
+        }
+        if let Some(previous) = at.1.checked_sub(1)
+            && let Some(node) = function
+                .block(at.0)
+                .and_then(|b| b.nodes.get(previous as usize))
+            && let O::EstablishReference {
+                result,
+                source,
+                storage: None,
+                ..
+            } = &node.operation
+            && result.place == place
+        {
+            return StorageHome::FreshReference(source, (at.0, previous));
+        }
+        function
+            .block_nodes()
+            .find_map(|node| match &node.operation {
+                O::EstablishPrimitiveLocal { result, .. }
+                | O::EstablishStructuralLocal { result, .. }
+                | O::EstablishZeroedStructural { result, .. }
+                | O::EstablishRecord { result, .. }
+                | O::EstablishCase { result, .. }
+                | O::EstablishScalarArray { result, .. }
+                | O::EstablishStructuralArray { result, .. }
+                | O::CallStructural {
+                    result: abstract_operations::AbstractStructuralCallResult::Structural { result, .. },
+                    ..
+                }
+                    if result.place == place =>
+                {
+                    Some(StorageHome::Local(result.structural_type))
+                }
+                _ => None,
+            })
+            .unwrap_or(StorageHome::Other)
+    }
+
     pub(crate) struct ScalarExpressions<'function> {
         entry: BlockId,
         formals: Vec<ValueId>,
@@ -952,71 +1004,122 @@ pub(crate) mod scalar_expressions {
 
         pub(super) fn native_address(
             &self,
+            functions: &[&PsiOptimizationFunction],
+            shapes: &[terminal_psi::StructuralTypeDeclaration],
             value: ValueId,
         ) -> terminal_semantics::storage::native_borrows::NativeAddressOrigin<
             terminal_psi::StructuralArgument,
         > {
-            use terminal_semantics::storage::native_borrows::{AddressDefinition, trace_address};
-            trace_address(value, |value| {
-                if let Some(definition) = self.definitions.get(&value) {
-                    return match &definition.node.operation {
-                        O::ObserveStorageLocation {
-                            query: terminal_psi::StorageLocationQuery::Address,
-                            source,
-                            path,
-                            ..
-                        } => {
-                            let (block, index) = definition.position;
-                            let Ok(index) = u32::try_from(index) else {
-                                return AddressDefinition::Opaque;
-                            };
-                            AddressDefinition::Storage(
-                                terminal_psi::StructuralArgument {
-                                    place: *source,
-                                    path: path.clone(),
-                                    access: terminal_psi::StructuralAccess::SharedBorrow,
-                                },
-                                (block, index),
-                            )
-                        }
-                        O::ScalarRepresentationView { operand, .. }
-                        | O::IntegerWiden { operand, .. }
-                        | O::IntegerExactCast { operand, .. } => {
-                            AddressDefinition::Forward(*operand)
-                        }
-                        O::IntegerArithmetic {
-                            arithmetic,
-                            left,
-                            right,
-                            ..
-                        } if matches!(
-                            arithmetic.operator(),
-                            abstract_operations::IntegerArithmeticOperator::Add
-                                | abstract_operations::IntegerArithmeticOperator::Subtract
-                        ) =>
-                        {
-                            AddressDefinition::Adjust(*left, *right)
-                        }
-                        _ => AddressDefinition::Opaque,
-                    };
-                }
-                if self.is_formal(value) {
-                    return AddressDefinition::Parameter;
-                }
-                let Some(owner) = self.owners.get(&value) else {
-                    return AddressDefinition::Opaque;
-                };
-                AddressDefinition::Incoming(
-                    self.incoming
-                        .get(owner)
-                        .into_iter()
-                        .flatten()
-                        .map(|incoming| {
-                            incoming.edge.binding(value).map(|binding| binding.argument)
+            use terminal_semantics::storage::native_borrows::{
+                AddressReturnBody, ReturnedStorage, trace_address,
+            };
+            trace_address(
+                value,
+                |v| self.address_definition(v),
+                |id| {
+                    let mut matching = functions
+                        .iter()
+                        .copied()
+                        .filter(|function| function.machine == id);
+                    let callee = matching.next()?;
+                    if matching.next().is_some() {
+                        return None;
+                    }
+                    let results = callee
+                        .block_nodes()
+                        .filter_map(|node| match &node.operation {
+                            O::Return { value, .. } => Some(*value),
+                            _ => None,
                         })
-                        .collect(),
-                )
-            })
+                        .collect();
+                    let expressions = ScalarExpressions::new(callee);
+                    Some(AddressReturnBody::new(
+                        callee.parameters.iter().map(|p| p.value).collect(),
+                        results,
+                        |v| expressions.address_definition(v),
+                        |source, at| {
+                            ReturnedStorage::classify(shapes, source, at, |place, cut| {
+                                storage_home(callee, place, cut)
+                            })
+                        },
+                    ))
+                },
+            )
+        }
+
+        fn address_definition(
+            &self,
+            value: ValueId,
+        ) -> terminal_semantics::storage::native_borrows::AddressDefinition<
+            terminal_psi::StructuralArgument,
+        > {
+            use terminal_semantics::storage::native_borrows::{AddressCall, AddressDefinition};
+            if let Some(definition) = self.definitions.get(&value) {
+                if let Some(call) = definition.node.operation.module_invocation() {
+                    let (block, index) = definition.position;
+                    let Ok(index) = u32::try_from(index) else {
+                        return AddressDefinition::Opaque;
+                    };
+                    return AddressDefinition::Call(AddressCall {
+                        callee: call.callee,
+                        scalars: call.arguments.to_vec(),
+                        storage: call.structural_arguments.to_vec(),
+                        at: (block, index),
+                    });
+                }
+                return match &definition.node.operation {
+                    O::ObserveStorageLocation {
+                        query: terminal_psi::StorageLocationQuery::Address,
+                        source,
+                        path,
+                        ..
+                    } => {
+                        let (block, index) = definition.position;
+                        let Ok(index) = u32::try_from(index) else {
+                            return AddressDefinition::Opaque;
+                        };
+                        AddressDefinition::Storage(
+                            terminal_psi::StructuralArgument {
+                                place: *source,
+                                path: path.clone(),
+                                access: terminal_psi::StructuralAccess::SharedBorrow,
+                            },
+                            (block, index),
+                        )
+                    }
+                    O::ScalarRepresentationView { operand, .. }
+                    | O::IntegerWiden { operand, .. }
+                    | O::IntegerExactCast { operand, .. } => AddressDefinition::Forward(*operand),
+                    O::IntegerArithmetic {
+                        arithmetic,
+                        left,
+                        right,
+                        ..
+                    } if matches!(
+                        arithmetic.operator(),
+                        abstract_operations::IntegerArithmeticOperator::Add
+                            | abstract_operations::IntegerArithmeticOperator::Subtract
+                    ) =>
+                    {
+                        AddressDefinition::Adjust(*left, *right)
+                    }
+                    _ => AddressDefinition::Opaque,
+                };
+            }
+            if self.is_formal(value) {
+                return AddressDefinition::Parameter;
+            }
+            let Some(owner) = self.owners.get(&value) else {
+                return AddressDefinition::Opaque;
+            };
+            AddressDefinition::Incoming(
+                self.incoming
+                    .get(owner)
+                    .into_iter()
+                    .flatten()
+                    .map(|incoming| incoming.edge.binding(value).map(|binding| binding.argument))
+                    .collect(),
+            )
         }
 
         pub(crate) fn literal(&self, value: ValueId) -> Option<T> {
@@ -1578,22 +1681,6 @@ fn adapt(
                     .payload_scalar_postconditions
                     .insert(position, guarantees);
             }
-            if let O::StructuralScalarFieldStore {
-                destination,
-                path,
-                field,
-                value,
-                ..
-            } = operation
-                && let Some(value) = scalar_expressions.expression(value.value)
-                && let Some(destination) = location(&graph, destination.place(), path, Some(*field))
-            {
-                graph
-                    .scalar_payload_writes
-                    .entry(position)
-                    .or_default()
-                    .push((destination, value));
-            }
             let result = operation.structural_result().map(|(_, result)| result);
             let bind_address_arguments =
                 |graph: &DescriptorMachine,
@@ -1614,7 +1701,7 @@ fn adapt(
                             .iter()
                             .map(|formal| formal.value)
                             .zip(actuals.iter().copied()),
-                        |actual| scalar_expressions.native_address(actual),
+                        |actual| scalar_expressions.native_address(functions, types, actual),
                         track_native_address_effects,
                     )
                 };
@@ -1690,6 +1777,40 @@ fn adapt(
                 .collect(),
                 ..Default::default()
             };
+            // A saved callback retains its machine even when it has no scalar
+            // expression. Record every stored value at its exact location.
+            let mut record_scalar =
+                |graph: &mut DescriptorMachine, destination: DescriptorLocation, source| {
+                    step.scalar_value_stores.push((destination.clone(), source));
+                    if let Some(value) = scalar_expressions.expression(source) {
+                        graph
+                            .scalar_payload_writes
+                            .entry(position)
+                            .or_default()
+                            .push((destination, value));
+                    }
+                };
+            let field_store = match operation {
+                O::StructuralScalarFieldStore {
+                    destination,
+                    path,
+                    field,
+                    value,
+                    ..
+                } => Some((destination.place(), path, Some(*field), value.value)),
+                O::WriteOnlyPrimitiveStore {
+                    destination,
+                    path,
+                    value,
+                    ..
+                } => Some((destination.place(), path, None, value.value)),
+                _ => None,
+            };
+            if let Some((root, path, field, value)) = field_store
+                && let Some(destination) = location(&graph, root, path, field)
+            {
+                record_scalar(&mut graph, destination, value);
+            }
             if let Some(result) = result {
                 graph.payload_producers.insert(position, result.place);
                 let index = graph
@@ -1927,7 +2048,10 @@ fn adapt(
                     address,
                     ..
                 } if slot_kind.tracks_references() => {
-                    let origin = scalar_expressions.native_address(*address);
+                    let origin = scalar_expressions.native_address(functions, types, *address);
+                    if origin.expired {
+                        return None;
+                    }
                     graph.native_address_borrow(
                         types,
                         position,
@@ -2130,6 +2254,7 @@ fn adapt(
                             },
                             result.structural_type,
                             true,
+                            selector,
                         )?,
                     );
                     if let Some(source) = location(&graph, source.place(), path, *field) {
@@ -2173,6 +2298,7 @@ fn adapt(
                             },
                             value_type,
                             false,
+                            selector,
                         )?,
                     );
                     if let (Some(destination), Some(source)) = (
@@ -2203,6 +2329,7 @@ fn adapt(
                             *graph.place_types.get(&destination.place())?,
                             path,
                             *field,
+                            graph.contents_transfers.get(&position)?,
                         )?);
                         step.may_escape = true;
                     }
@@ -2235,26 +2362,14 @@ fn adapt(
                     )?;
                 }
                 O::EstablishPrimitiveLocal { result, value, .. } => {
-                    if let Some(value) = scalar_expressions.expression(value.value) {
-                        let destination = location(&graph, result.place, &[], None)?;
-                        graph
-                            .scalar_payload_writes
-                            .entry(position)
-                            .or_default()
-                            .push((destination, value));
-                    }
+                    let destination = location(&graph, result.place, &[], None)?;
+                    record_scalar(&mut graph, destination, value.value);
                 }
                 O::PrimitiveLocalStore {
                     destination, value, ..
                 } => {
-                    if let Some(value) = scalar_expressions.expression(value.value) {
-                        let destination = location(&graph, *destination, &[], None)?;
-                        graph
-                            .scalar_payload_writes
-                            .entry(position)
-                            .or_default()
-                            .push((destination, value));
-                    }
+                    let target = location(&graph, *destination, &[], None)?;
+                    record_scalar(&mut graph, target, value.value);
                 }
                 O::EstablishScalarArray {
                     result, elements, ..
@@ -2265,14 +2380,8 @@ fn adapt(
                             result.structural_type,
                             u64::try_from(ordinal).ok()?,
                         )?;
-                        if let Some(value) = scalar_expressions.expression(*value) {
-                            let destination = location(&graph, result.place, &path, None)?;
-                            graph
-                                .scalar_payload_writes
-                                .entry(position)
-                                .or_default()
-                                .push((destination, value));
-                        }
+                        let destination = location(&graph, result.place, &path, None)?;
+                        record_scalar(&mut graph, destination, *value);
                     }
                 }
                 // An owned element sequence keeps its roster in read-only image storage,
@@ -2361,14 +2470,8 @@ fn adapt(
                             }
                             _ => location(&graph, result.place, &[], Some(field.field))?,
                         };
-                        if let terminal_psi::RecordFieldValue::Scalar { value, .. } = &field.value
-                            && let Some(value) = scalar_expressions.expression(*value)
-                        {
-                            graph
-                                .scalar_payload_writes
-                                .entry(position)
-                                .or_default()
-                                .push((destination.clone(), value));
+                        if let terminal_psi::RecordFieldValue::Scalar { value, .. } = &field.value {
+                            record_scalar(&mut graph, destination.clone(), *value);
                         }
                         if let terminal_psi::RecordFieldValue::Structural(source) = &field.value {
                             if let Some(source) = location(&graph, source.place, &source.path, None)
@@ -2840,7 +2943,10 @@ fn adapt(
                             .subject
                             .path
                             .contains(&StructuralPathSegment::Referent)
-                        || !cleanup.claim_transfers.is_empty()
+                        || cleanup
+                            .claim_transfers
+                            .iter()
+                            .any(|transfer| transfer.argument_index != 0)
                     {
                         return None;
                     }
@@ -3224,70 +3330,18 @@ fn selected_effects_machine(
                     SelectedTable(*table),
                 ));
             }
+            let machines = selector_graph?;
+            let machine = kernel::descriptor_machine(machines, function.machine)?;
             let sources = kernel::unchanged_stored_scalar_sources(
                 types,
-                selector_graph?,
+                machines,
                 function.machine,
                 value,
-                |(block, index)| {
-                    let Some(node) = function
-                        .blocks
-                        .iter()
-                        .find(|row| row.id == block)
-                        .and_then(|block| block.nodes.get(index as usize))
-                    else {
-                        return Vec::new();
-                    };
-                    let Some(graph) = selector_graph
-                        .and_then(|graph| graph.iter().find(|row| row.id == function.machine))
-                    else {
-                        return Vec::new();
-                    };
-                    let Some(projected) = operation(function, node) else {
-                        return Vec::new();
-                    };
-                    let mut writes = Vec::new();
-                    let mut write = |root, path: &[StructuralPathSegment], field, actual| {
-                        if let Some(location) = graph
-                            .place_types
-                            .get(&root)
-                            .and_then(|ty| descriptor_location(types, root, *ty, path, field))
-                        {
-                            writes.push((location, actual));
-                        }
-                    };
-                    match projected.as_ref() {
-                        O::EstablishPrimitiveLocal { result, value, .. } => {
-                            write(result.place, &[], None, value.value)
-                        }
-                        O::PrimitiveLocalStore {
-                            destination, value, ..
-                        } => write(*destination, &[], None, value.value),
-                        O::WriteOnlyPrimitiveStore {
-                            destination,
-                            path,
-                            value,
-                            ..
-                        } => write(destination.place(), path, None, value.value),
-                        O::StructuralScalarFieldStore {
-                            destination,
-                            path,
-                            field,
-                            value,
-                            ..
-                        } => write(destination.place(), path, Some(*field), value.value),
-                        O::EstablishRecord { result, fields, .. } => {
-                            for field in fields {
-                                if let terminal_psi::RecordFieldValue::Scalar { value, .. } =
-                                    &field.value
-                                {
-                                    write(result.place, &[], Some(field.field), *value);
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                    writes
+                |at| {
+                    machine
+                        .flow
+                        .get(&at)
+                        .map_or_else(Vec::new, |step| step.scalar_value_stores.clone())
                 },
             )?;
             return Some(terminal_semantics::UnchangedScalarOrigin::Incoming(sources));

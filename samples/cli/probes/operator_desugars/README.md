@@ -1,6 +1,6 @@
 # Operator Desugars
 
-Depend-free compile-scope probe: the ordinary operator surface — the first
+The ordinary operator surface — the first
 sample exercising compound assignment, bitwise, shift, and unary
 operators in one program.
 
@@ -13,11 +13,9 @@ operators in one program.
 
 The machine walks v through the compound chain to 2, checks the bitwise
 results (8, 14, 6), the negation (-10), and the shift (512).
-Compile-checked only (no system dependency, no ProcessExit provider):
+
+The program exits 0 when its checks pass and traps on a wrong result.
 
 ```sh
-mbx run -p omega -- --check samples/cli/probes/operator_desugars/main.omg
-mbx run -p omega -- packages update --project samples/cli/probes/operator_desugars
+mbx xtask sample-gate --filter samples/cli/probes/operator_desugars
 ```
-
-Both green on Linux x86-64; `omega.lock` publishes locally, ignored.
