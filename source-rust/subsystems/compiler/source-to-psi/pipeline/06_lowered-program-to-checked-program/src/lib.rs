@@ -3513,7 +3513,7 @@ pub(crate) fn decide_indexed_cached(
     slot: usize,
     activity: &mut ProofSearchActivity,
 ) -> Checked<Evidence> {
-    if !activity.has_full_search_allowance() || goal == Proposition::Truth {
+    if goal == Proposition::Truth {
         return decide_indexed(
             context, graph, tables, knowledge, id, obligation, point, goal, unreached, activity,
         );

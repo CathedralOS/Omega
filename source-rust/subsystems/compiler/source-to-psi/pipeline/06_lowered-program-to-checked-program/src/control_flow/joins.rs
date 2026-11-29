@@ -1547,10 +1547,7 @@ pub(crate) fn check<'a>(
     // Keep the producer's original predicates separate from inferred facts.
     // An inference can be discarded; a failed declared claim still rejects.
     let prior_len = tables.knowledge.contract_and_join_rows().map(<[_]>::len);
-    let reuse = machine.formed_body_facts
-        && prior_len.is_some()
-        && machine.plan.has_work()
-        && activity.has_full_search_allowance();
+    let reuse = machine.formed_body_facts && prior_len.is_some() && machine.plan.has_work();
     let restored = if reuse {
         let checked = machine.plan.checked.lock().expect("join facts");
         checked.as_ref().and_then(|facts| {
@@ -1756,7 +1753,6 @@ pub(crate) fn check<'a>(
                 && decided.is_none()
                 && all_proved
                 && weakened.is_empty()
-                && activity.has_full_search_allowance()
                 && let Some(rows) = tables.knowledge.contract_and_join_rows()
             {
                 let (prior, added) = rows.split_at(prior_len.expect("shared body"));
