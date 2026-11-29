@@ -765,6 +765,11 @@ member for those arguments, and its selection records the literals
 from its declaration and those literals; dispatch carries the exact
 requirement and selected realization, not a second prepared signature.
 
+A closed trait requirement owns the operators in its substituted clauses.
+Selection capture visits those clauses when the current check reads that
+signature. Traversing a trait can also encounter requirements instantiated for
+other checks.
+
 **A type parameter** of the generic check form's entry is rigid: a formal
 or result of type `T` has `ValueType::Rigid`, which is neither a scalar nor a
 record, so every operator, comparison, field and literal rule refuses it.
