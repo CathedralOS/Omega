@@ -1,11 +1,10 @@
 use semantic_vocabulary::{
-    AuthoredFieldStorage, ScalarApplicationId, ScalarType, StructuralTypeId,
-    TargetCarrierLayout,
+    AuthoredFieldStorage, ScalarApplicationId, ScalarType, StructuralTypeId, TargetCarrierLayout,
 };
 use terminal_psi::{
-    LayoutApplicationId, StructuralFieldDeclaration, StructuralFieldType,
-    StructuralPathSegment, StructuralRecordStorage, StructuralTypeDeclaration,
-    StructuralTypeShape, TargetLayoutRealization,
+    LayoutApplicationId, StructuralFieldDeclaration, StructuralFieldType, StructuralPathSegment,
+    StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+    TargetLayoutRealization,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -371,9 +370,7 @@ pub fn schema_field_layout_source(
             | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. }) => {
                 return Ok(TargetLayoutFieldLayoutSource::Scalar);
             }
-            StructuralTypeShape::FixedArray { element, length }
-                if length.literal().is_some() =>
-            {
+            StructuralTypeShape::FixedArray { element, length } if length.literal().is_some() => {
                 identity = *element;
             }
             StructuralTypeShape::Record {
@@ -470,10 +467,7 @@ where
         Ok(dependencies)
     }
 
-    pub fn layout(
-        &mut self,
-        root: StructuralTypeId,
-    ) -> Result<(u64, u64), StorageGeometryError> {
+    pub fn layout(&mut self, root: StructuralTypeId) -> Result<(u64, u64), StorageGeometryError> {
         geometry(
             self.types.clone(),
             root,
@@ -703,20 +697,18 @@ where
         };
         if region.byte_length != width
             || target_align == 0
-            || !region.alignment_at(source_align).is_some_and(|alignment| alignment.is_multiple_of(target_align))
+            || !region
+                .alignment_at(source_align)
+                .is_some_and(|alignment| alignment.is_multiple_of(target_align))
         {
             return false;
         }
         let tip = crate::runtime_structural_path_tip(self.types.clone(), source, path)
             .map(|row| row.id)
-            .or_else(|| {
-                crate::primitive_projection_declaration(self.types.clone(), source, path)
-            });
+            .or_else(|| crate::primitive_projection_declaration(self.types.clone(), source, path));
         // The checked root and byte offset establish this address's
         // alignment even when the selected field has a lower minimum.
-        tip.is_some_and(|tip| {
-            self.source_representation_compatible(tip, reference, stored, true)
-        })
+        tip.is_some_and(|tip| self.source_representation_compatible(tip, reference, stored, true))
     }
 
     pub(crate) fn region_source_compatible(
@@ -757,7 +749,9 @@ where
             return false;
         };
         target_align != 0
-            && region.alignment_at(source_align).is_some_and(|alignment| alignment.is_multiple_of(target_align))
+            && region
+                .alignment_at(source_align)
+                .is_some_and(|alignment| alignment.is_multiple_of(target_align))
             && region.byte_length == target_size
             && region
                 .byte_offset
@@ -918,8 +912,7 @@ fn geometry<'types>(
     let result = (|| match shape {
         StructuralTypeShape::Reference { .. } => {
             let carriers = carriers.ok_or(StorageGeometryError::MissingCarrierLayout)?;
-            carrier_geometry(carriers.pointer_byte_size, carriers.pointer_byte_alignment)
-                .map(Some)
+            carrier_geometry(carriers.pointer_byte_size, carriers.pointer_byte_alignment).map(Some)
         }
         StructuralTypeShape::ByteSequence(carrier) => {
             byte_sequence_geometry(*carrier, carriers).map(Some)
@@ -996,8 +989,7 @@ fn geometry<'types>(
                 terminal_psi::ArrayExtent::Literal(length) => Some(*length),
                 terminal_psi::ArrayExtent::Application(application) => extents(*application)?,
             };
-            let element =
-                geometry(types.clone(), *element, active, carriers, records, extents)?;
+            let element = geometry(types.clone(), *element, active, carriers, records, extents)?;
             let (Some(length), Some((size, alignment))) = (length, element) else {
                 return Ok(None);
             };
@@ -1343,8 +1335,7 @@ where
             let view_size = match stored_scalar {
                 Some(scalar) => scalar_geometry(*scalar)?.0,
                 None => {
-                    selected_storage_layout(types.clone(), view.id, records, carriers, extents)?
-                        .0
+                    selected_storage_layout(types.clone(), view.id, records, carriers, extents)?.0
                 }
             };
             if source_size != view_size {
@@ -1387,8 +1378,7 @@ where
                 .ok()??;
                 let (field, offset) = match segment {
                     StructuralPathSegment::Field(identity) => {
-                        let (ordinal, field) =
-                            terminal_psi::live_field_entry(common, *identity)?;
+                        let (ordinal, field) = terminal_psi::live_field_entry(common, *identity)?;
                         (field, *layout.common_field_offsets.get(ordinal)?)
                     }
                     StructuralPathSegment::Case(case) => {
@@ -1449,8 +1439,7 @@ where
                     },
                     StructuralRecordStorage::Packed => {
                         let mut offset = 0;
-                        for candidate in
-                            fields.iter().filter(|field| !field.relevance.is_erased())
+                        for candidate in fields.iter().filter(|field| !field.relevance.is_erased())
                         {
                             let (size, alignment) = field_geometry(
                                 types.clone(),
@@ -1489,13 +1478,8 @@ where
                 },
                 StructuralPathSegment::FixedIndex(index),
             ) if index < length => {
-                let (size, alignment) = selected_storage_layout(
-                    types.clone(),
-                    *element,
-                    records,
-                    carriers,
-                    extents,
-                )?;
+                let (size, alignment) =
+                    selected_storage_layout(types.clone(), *element, records, carriers, extents)?;
                 let stride = repeated_stride.take().unwrap_or(align(size, alignment)?);
                 byte_offset = byte_offset.checked_add(index.checked_mul(stride)?)?;
                 carrier = *element;
@@ -1508,13 +1492,8 @@ where
                 },
                 StructuralPathSegment::FixedRange { start, end },
             ) if start <= end && end <= length => {
-                let (size, alignment) = selected_storage_layout(
-                    types.clone(),
-                    *element,
-                    records,
-                    carriers,
-                    extents,
-                )?;
+                let (size, alignment) =
+                    selected_storage_layout(types.clone(), *element, records, carriers, extents)?;
                 let stride = repeated_stride.take().unwrap_or(align(size, alignment)?);
                 if stride < size {
                     return None;

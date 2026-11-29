@@ -9326,6 +9326,14 @@ impl<'p> Converter<'p, '_> {
             .get(machine)
             .is_some_and(|signature| signature.result.is_some());
         match &expression.kind {
+            ExpressionKind::Block { statements, value } => {
+                let statements = statements.iter().collect::<Vec<_>>();
+                self.citations(law, machine, &statements, scope, script)?;
+                if let Some(value) = value {
+                    self.cite_within(law, machine, value, scope, script, nested)?;
+                }
+                Ok(())
+            }
             ExpressionKind::Call {
                 callee: CallTarget::Machine(_),
                 arguments,

@@ -2,9 +2,7 @@ use super::child_types;
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{StructuralCaseId, StructuralTypeId};
 use std::collections::BTreeSet;
-use terminal_psi::{
-    StructuralPathSegment as Path, StructuralTypeDeclaration, StructuralTypeShape,
-};
+use terminal_psi::{StructuralPathSegment as Path, StructuralTypeDeclaration, StructuralTypeShape};
 
 pub fn validate_complete_claim_frontier<'a>(
     possible: &ClaimTypes<'_>,
@@ -209,8 +207,7 @@ fn visit(
             (StructuralTypeShape::Record { fields, .. }, Path::Field(_))
             | (StructuralTypeShape::Mixed { fields, .. }, Path::Field(_)) => fields,
             (
-                StructuralTypeShape::Sum { cases }
-                | StructuralTypeShape::Mixed { cases, .. },
+                StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. },
                 Path::Case(case),
             ) => {
                 let active = exactly_one(cases.iter(), |case| selected(path, case.id))
@@ -234,10 +231,7 @@ fn visit(
                 path.truncate(path.len() - 2);
                 return Ok(count);
             }
-            (
-                StructuralTypeShape::FixedArray { element, length },
-                Path::FixedIndex(index),
-            ) => {
+            (StructuralTypeShape::FixedArray { element, length }, Path::FixedIndex(index)) => {
                 if length.literal().is_none_or(|length| *index >= length) {
                     return Err("complete value region has no exact array element");
                 }
@@ -271,15 +265,13 @@ fn visit(
         let mut count = 0;
         path.push(Path::FixedIndex(0));
         for index in 0..length {
-            *path.last_mut().expect("array path has its current index") =
-                Path::FixedIndex(index);
+            *path.last_mut().expect("array path has its current index") = Path::FixedIndex(index);
             count += visit(possible, *element, path, &[], held, selected)?;
         }
         path.pop();
         return Ok(count);
     }
-    let fields = |fields: &[terminal_psi::StructuralFieldDeclaration],
-                  path: &mut Vec<Path>| {
+    let fields = |fields: &[terminal_psi::StructuralFieldDeclaration], path: &mut Vec<Path>| {
         let mut count = 0;
         for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
             if let Some(child) = field.field_type.as_structural() {

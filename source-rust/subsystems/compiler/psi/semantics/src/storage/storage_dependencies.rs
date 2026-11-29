@@ -18,8 +18,7 @@ pub fn inline_storage_extent_dependencies(
         let declaration = declarations
             .get(&subject)
             .ok_or_else(|| format!("inline storage has no declaration for {subject:?}"))?;
-        if let terminal_psi::StructuralTypeShape::FixedArray { element, length } =
-            declaration.shape
+        if let terminal_psi::StructuralTypeShape::FixedArray { element, length } = declaration.shape
         {
             if let terminal_psi::ArrayExtent::Application(application) = length {
                 applications.insert(application);
@@ -102,9 +101,7 @@ pub fn storage_operand_dependencies(
                 roots.insert(carrier);
             }
             let observed = match declarations.get(&carrier).map(|row| &row.shape) {
-                Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) => {
-                    *referent
-                }
+                Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) => *referent,
                 _ => carrier,
             };
             canonical_storage_dependencies(
@@ -143,9 +140,7 @@ pub fn storage_operand_dependencies(
                 true,
             )
             .ok_or_else(|| {
-                format!(
-                    "malformed element storage projection below {descriptor_type:?}: {path:?}"
-                )
+                format!("malformed element storage projection below {descriptor_type:?}: {path:?}")
             })?;
         }
     }

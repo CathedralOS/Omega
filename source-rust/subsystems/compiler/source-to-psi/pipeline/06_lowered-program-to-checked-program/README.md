@@ -267,8 +267,9 @@ conversion steps of a 65,536 budget for associativity, 1,660 and 1,659 for the
 two distributivity laws, 1,105 for commutativity. The largest law of
 `core/nat.omg` takes 5,628.
 
-For a finite sum applied to the theorem's type parameters, the checker
-proves each constructor case under its payload binders. A function binder
+For a sum applied to the theorem's type parameters, the checker proves each
+constructor case under its payload binders. A recursive citation on a
+constructor field supplies the induction hypothesis at that exact field. A function binder
 in a goal introduces an arbitrary function of its declared type. The kernel
 checks the resulting case analysis and function abstractions at the theorem's
 declared universe levels. Its producer certificate retains those levels for

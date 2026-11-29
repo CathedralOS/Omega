@@ -30,7 +30,6 @@ mod expression_bindings {
     use super::{
         Diagnostic, SyntaxTrees, TypeAliasDefinition, TypeParameterKind, TypeReferenceHandle,
     };
-    use crate::resolution::declarations::declaration_selection::ConstantSelection;
     use crate::resolution::declarations::generic_data::{
         collect_expression_handles, visit_expression_type_inputs,
     };
@@ -50,7 +49,6 @@ mod expression_bindings {
 
     pub(super) fn bind_const_expression(
         templates: &SyntaxTrees,
-        selection: &ConstantSelection<'_>,
         root: ExpressionHandle,
         alias: &TypeAliasDefinition,
         arguments: &[TypeReferenceHandle],
@@ -68,89 +66,73 @@ mod expression_bindings {
             visit_expression_type_inputs(templates, expression, &mut |reference| {
                 children.push(reference)
             });
-            match templates.expressions.expression(expression) {
+            let node = templates.expressions.expression(expression);
+            let path = match node {
                 ExpressionNode::Name {
-                    members: path,
-                    application: path_application,
-                } if path_application.is_none() => {
-                    let [name] = templates
-                        .expressions
-                        .identifier_path_members(path.to_owned())
+                    members,
+                    application: None,
+                } => *members,
+                ExpressionNode::Call(call)
+                    if call.target_is_static
+                        && call.callee.is_valid()
+                        && call.machine_arguments.is_empty()
+                        && call.evidence_arguments.is_empty() =>
+                {
+                    let ExpressionNode::Name {
+                        members,
+                        application: None,
+                    } = templates.expressions.expression(call.callee)
                     else {
                         bindings.unresolved.push(expression);
                         continue;
                     };
-                    let shadowed = proofs.get(&expression).is_some_and(|bindings| {
-                        bindings
-                            .iter()
-                            .any(|binding| binding.as_str() == name.as_str(templates))
-                    });
-                    if callable_scope.is_some_and(|(inputs, scope)| {
-                        shadowed
-                            || name.as_str(templates) == "result"
-                            || inputs.hides_value(scope, name.as_str(templates))
-                    }) {
-                        continue;
-                    }
-                    let bound_parameter = parameters.iter().any(|parameter| {
-                        parameter.name.as_str(templates) == name.as_str(templates)
-                    });
-                    let parameter = (!shadowed)
-                        .then(|| {
-                            parameters.iter().position(|parameter| {
-                                matches!(&parameter.kind, TypeParameterKind::Const { .. })
-                                    && parameter.name.as_str(templates) == name.as_str(templates)
-                            })
-                        })
-                        .flatten();
-                    if let Some(position) = parameter {
-                        bindings.uses.push((expression, arguments[position]));
-                    } else if !shadowed
-                        && !bound_parameter
-                        && declaration_constant(templates, selection, expression)
-                    {
-                        bindings
-                            .declaration_references
-                            .push(templates.expressions.source_span(expression));
-                    } else {
-                        bindings.unresolved.push(expression);
-                    }
+                    *members
                 }
                 ExpressionNode::Name { .. } | ExpressionNode::Call(_) => {
-                    bindings.unresolved.push(expression)
+                    bindings.unresolved.push(expression);
+                    continue;
                 }
-                _ => {}
+                _ => continue,
+            };
+            let members = templates.expressions.identifier_path_members(path);
+            let Some(head) = members.first() else {
+                bindings.unresolved.push(expression);
+                continue;
+            };
+            let name = head.as_str(templates);
+            let proof = proofs
+                .get(&expression)
+                .is_some_and(|bindings| bindings.iter().any(|binding| binding.as_str() == name));
+            if callable_scope.is_some_and(|(inputs, scope)| {
+                proof || name == "result" || inputs.hides_value(scope, name)
+            }) {
+                continue;
+            }
+            if let Some(position) = parameters
+                .iter()
+                .position(|parameter| parameter.name.as_str(templates) == name)
+            {
+                if !proof
+                    && members.len() == 1
+                    && matches!(node, ExpressionNode::Name { .. })
+                    && matches!(parameters[position].kind, TypeParameterKind::Const { .. })
+                {
+                    bindings.uses.push((expression, arguments[position]));
+                } else {
+                    bindings.unresolved.push(expression);
+                }
+            } else if proof {
+                bindings.unresolved.push(expression);
+            } else {
+                // The call or name was written in the alias. Selecting it in that
+                // source scope leaves ordinary resolution and evaluation in charge
+                // of visibility, argument contracts and whether it denotes a value.
+                bindings
+                    .declaration_references
+                    .push(templates.expressions.source_span(expression));
             }
         }
         children
-    }
-
-    fn declaration_constant(
-        syntax: &SyntaxTrees,
-        selection: &ConstantSelection<'_>,
-        expression: ExpressionHandle,
-    ) -> bool {
-        let ExpressionNode::Name {
-            members: path,
-            application: path_application,
-        } = syntax.expressions.expression(expression)
-        else {
-            return false;
-        };
-        if path_application.is_some() {
-            return false;
-        }
-        let name = syntax
-            .expressions
-            .identifier_path_members(path.to_owned())
-            .iter()
-            .map(|member| member.as_str(syntax))
-            .collect::<Vec<_>>()
-            .join("::");
-        selection.selects_const(
-            syntax,
-            &Identifier::new(name, syntax.expressions.source_span(expression)),
-        )
     }
 
     pub(super) fn supplied_expressions(
@@ -1061,7 +1043,6 @@ impl Expansion<'_, '_> {
         let mut expressions = expression_bindings::ExpressionBindings::default();
         bind_type_occurrences(
             forest,
-            self.selection,
             alias.authored_expansion,
             alias,
             arguments,
@@ -1187,7 +1168,6 @@ fn definition_reference_spans(
 
 fn bind_type_occurrences(
     templates: &SyntaxTrees,
-    selection: &ConstantSelection<'_>,
     reference: TypeReferenceHandle,
     alias: &TypeAliasDefinition,
     arguments: &[TypeReferenceHandle],
@@ -1202,7 +1182,6 @@ fn bind_type_occurrences(
     for application in templates.type_references.type_alias_applications(reference) {
         bind_type_occurrences(
             templates,
-            selection,
             application.application,
             alias,
             arguments,
@@ -1321,7 +1300,6 @@ fn bind_type_occurrences(
         TypeReferenceNode::ConstExpression(expression) => {
             expression_bindings::bind_const_expression(
                 templates,
-                selection,
                 *expression,
                 alias,
                 arguments,
@@ -1384,7 +1362,6 @@ fn bind_type_occurrences(
                 let prior_unresolved = expressions.unresolved.len();
                 let references = expression_bindings::bind_const_expression(
                     templates,
-                    selection,
                     expression,
                     alias,
                     arguments,
@@ -1403,7 +1380,6 @@ fn bind_type_occurrences(
             for (scope, child) in children {
                 bind_type_occurrences(
                     templates,
-                    selection,
                     child,
                     alias,
                     arguments,
@@ -1424,7 +1400,6 @@ fn bind_type_occurrences(
     for child in children {
         bind_type_occurrences(
             templates,
-            selection,
             child,
             alias,
             arguments,

@@ -217,6 +217,12 @@ mod children {
                     .span_or_empty(binders),
                 _ => &[],
             };
+            let declarations = resolved_declarations(program);
+            let local_arrows = crate::resolution::names::mathematical::local_arrow_binders(
+                definition,
+                &declarations.mathematical_parameters,
+                &declarations.mathematical_types,
+            );
             builder.insert_children(
                 definition_symbol,
                 type_parameter_seeds(
@@ -235,7 +241,17 @@ mod children {
                         .map(|parameter| {
                             symbol_seed(SymbolKind::Parameter, &parameter.name, has_sources)
                         }),
-                ),
+                )
+                .chain(local_arrows.iter().map(|handle| {
+                    let crate::source_resolved::mathematical::MathematicalType::Arrow {
+                        binder: Some((name, _)),
+                        ..
+                    } = declarations.mathematical_types.get(*handle)
+                    else {
+                        unreachable!()
+                    };
+                    symbol_seed(SymbolKind::Local, name, has_sources)
+                })),
             );
         }
     }

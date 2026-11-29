@@ -2,6 +2,8 @@
 
 Start at [resolver.rs](src/resolver.rs). A spelling such as `kit::pick` becomes a reference to a specific declaration. The source compiler can index declarations now and request a machine's implementation later.
 
+Each dependent arrow declares a local symbol whose scope is its codomain. Mathematical application arguments and result types see the symbols bound earlier in their telescope.
+
 | If you want to know… | Start here |
 | --- | --- |
 | Which targets admit a machine’s inline assembly? | [Assembly preparation](src/declarations/assembly/mod.rs) intersects the instruction catalog targets for each body. The resolved machine keeps that requirement when place instructions become ordinary assignments. |

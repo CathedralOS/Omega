@@ -4,8 +4,8 @@
 
 pub mod conservation;
 
-use service_surface::ServiceSurface;
 use semantic_vocabulary::PackageKeyIdentity;
+use service_surface::ServiceSurface;
 use terminal_psi::{TerminalIdentityIndex, TerminalModule};
 
 pub struct CheckedProviderRow<'a> {
@@ -36,7 +36,8 @@ pub fn selected_candidate_positions(
     for row in query.rows {
         let requirement = row.requirement;
         let matching = module
-            .interfaces.provider_candidates
+            .interfaces
+            .provider_candidates
             .iter()
             .enumerate()
             .filter(|(_, candidate)| {
@@ -97,7 +98,8 @@ pub fn selected_candidate_positions(
             .find(|method| query.surface.identity_text(method.requirement_identity) == requirement)
             .ok_or("selected provider row lost its exact requirement declaration")?;
         for obligations in module
-            .interfaces.provider_instance_requirements
+            .interfaces
+            .provider_instance_requirements
             .iter()
             .filter(|obligations| {
                 obligations.package == method.requirement_owner_package_identity

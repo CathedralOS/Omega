@@ -422,12 +422,14 @@ fn with_source_inputs<'command>(
 #[derive(Clone, Copy)]
 struct SampleCompiler<'a> {
     path: &'a Path,
+    library: &'a Path,
     workers: Option<usize>,
 }
 
 impl SampleCompiler<'_> {
     fn command(self) -> Command {
         let mut command = Command::new(self.path);
+        command.env("OMEGA_LIBRARY_ROOT", self.library);
         if let Some(workers) = self.workers {
             command.env("RAYON_NUM_THREADS", workers.to_string());
         }
@@ -728,6 +730,7 @@ impl GateMode {
 
 pub fn verify_sample(
     cli: &Path,
+    library: &Path,
     project: &SampleProject,
     target: &str,
     evidence: &Path,
@@ -735,6 +738,7 @@ pub fn verify_sample(
     verify_sample_in_mode(
         SampleCompiler {
             path: cli,
+            library,
             workers: None,
         },
         project,
@@ -1099,8 +1103,10 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .ok()
         .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
         .map_or(share, |limit| share.min(limit.get()));
+    let library = repo.join("source/library");
     let cli = SampleCompiler {
         path: &producer.cli,
+        library: &library,
         workers: Some(workers),
     };
     println!("sample-gate: {jobs} concurrent sample(s), {workers} compiler worker(s) per sample");
@@ -1230,6 +1236,7 @@ mod tests {
             let reason = settle_review(
                 SampleCompiler {
                     path: &cli,
+                    library: &directory,
                     workers: None,
                 },
                 &project,
@@ -1595,9 +1602,11 @@ mod tests {
         )
         .unwrap();
         let cli = directory.join("compiler");
+        let library = directory.join("producer-library");
         fs::write(
             &cli,
             r#"#!/bin/sh
+[ "$OMEGA_LIBRARY_ROOT" = "${0%/*}/producer-library" ] || exit 90
 main=no
 build=no
 previous=''
@@ -1670,13 +1679,20 @@ esac
         .unwrap();
         let project = project_at(&directory, &directory).unwrap();
         assert!(
-            verify_sample(&cli, &project, host_target(), &directory.join("evidence"))
-                .unwrap()
-                .starts_with("pass")
+            verify_sample(
+                &cli,
+                &library,
+                &project,
+                host_target(),
+                &directory.join("evidence")
+            )
+            .unwrap()
+            .starts_with("pass")
         );
         fs::write(directory.join("omit-file"), []).unwrap();
         let missing = verify_sample(
             &cli,
+            &library,
             &project,
             host_target(),
             &directory.join("one-missing"),
@@ -1692,13 +1708,25 @@ esac
         );
         fs::remove_file(directory.join("omit-file")).unwrap();
         fs::write(directory.join("diverge"), []).unwrap();
-        let mismatch =
-            verify_sample(&cli, &project, host_target(), &directory.join("mismatch")).unwrap_err();
+        let mismatch = verify_sample(
+            &cli,
+            &library,
+            &project,
+            host_target(),
+            &directory.join("mismatch"),
+        )
+        .unwrap_err();
         assert!(mismatch.contains("stderr differs at byte"), "{mismatch}");
         fs::remove_file(directory.join("diverge")).unwrap();
         fs::write(directory.join("expected_stdout.txt"), [0xfe]).unwrap();
-        let wrong =
-            verify_sample(&cli, &project, host_target(), &directory.join("wrong")).unwrap_err();
+        let wrong = verify_sample(
+            &cli,
+            &library,
+            &project,
+            host_target(),
+            &directory.join("wrong"),
+        )
+        .unwrap_err();
         for fragment in [
             "native expectation: expected stdout differs at byte 0",
             "Psi expectation: expected stdout differs at byte 0",
@@ -1717,6 +1745,7 @@ esac
         assert!(
             verify_sample(
                 &cli,
+                &library,
                 &standalone,
                 host_target(),
                 &directory.join("standalone")
@@ -1737,8 +1766,14 @@ esac
                 fs::write(directory.join("expected.txt"), text).unwrap();
                 sample = project_at(&directory, &directory).unwrap();
             }
-            let error = verify_sample(&cli, &sample, host_target(), &directory.join("evidence"))
-                .unwrap_err();
+            let error = verify_sample(
+                &cli,
+                &directory,
+                &sample,
+                host_target(),
+                &directory.join("evidence"),
+            )
+            .unwrap_err();
             assert!(
                 error.contains("requires diagnostic expectations"),
                 "{error}"
@@ -1752,8 +1787,14 @@ esac
         ] {
             fs::write(directory.join("sample.json"), meta).unwrap();
             sample = project_at(&directory, &directory).unwrap();
-            let error = verify_sample(&cli, &sample, host_target(), &directory.join("evidence"))
-                .unwrap_err();
+            let error = verify_sample(
+                &cli,
+                &directory,
+                &sample,
+                host_target(),
+                &directory.join("evidence"),
+            )
+            .unwrap_err();
             assert!(error.contains("diagnostic expectations"), "{error}");
         }
         assert!(!directory.join("evidence").exists());
@@ -1803,7 +1844,13 @@ esac
             )
             .unwrap();
             fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
-            let result = verify_sample(&cli, &sample, host_target(), &directory.join(name));
+            let result = verify_sample(
+                &cli,
+                &directory,
+                &sample,
+                host_target(),
+                &directory.join(name),
+            );
             if let Some(fragment) = expected {
                 let error = result.unwrap_err();
                 assert!(error.contains(fragment), "{error}");
@@ -1820,7 +1867,14 @@ esac
         )
         .unwrap();
         assert_eq!(
-            verify_sample(&cli, &sample, host_target(), &directory.join("casefold")).unwrap(),
+            verify_sample(
+                &cli,
+                &directory,
+                &sample,
+                host_target(),
+                &directory.join("casefold")
+            )
+            .unwrap(),
             "rejected"
         );
         fs::remove_dir_all(directory).unwrap();

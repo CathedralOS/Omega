@@ -217,3 +217,138 @@ fn a_projected_field_keeps_its_bound_identity_carrier() {
         "{verdicts:?}"
     );
 }
+
+#[test]
+fn boolean_observations_preserve_the_two_carrier_universes() {
+    let source = include_str!(
+        "../../tests/fixtures/named_mathematical_definitions/pass/sum_boolean/main.omg"
+    );
+    verified_law(source, "is_left_inl", 2);
+    verified_law(source, "is_left_swap", 2);
+    for (name, original, replacement) in [
+        (
+            "is_left_inl",
+            "(inl::<A, B>(a)), true",
+            "(inl::<A, B>(a)), false",
+        ),
+        (
+            "is_left_swap",
+            ", is_right::<A, B>(s));",
+            ", is_left::<A, B>(s));",
+        ),
+    ] {
+        let false_goal = source.replace(original, replacement);
+        let verdicts = judged(&false_goal, &[]);
+        assert!(
+            verdicts.iter().any(|part| matches!(part,
+                RouteVerdict::UnprovedLaws(laws) if laws.iter().any(|law| law.machine == name))),
+            "{verdicts:?}"
+        );
+    }
+}
+
+#[test]
+fn a_recursive_mathematical_map_computes_on_cons() {
+    let source =
+        include_str!("../../tests/fixtures/named_mathematical_definitions/pass/list_map/main.omg");
+    verified_law(source, "map_cons", 2);
+
+    let false_law = source.replace("cons::<B>(f(a), map::<A, B>(f, xs))", "map::<A, B>(f, xs)");
+    let verdicts = judged(&false_law, &[]);
+    assert!(
+        verdicts
+            .iter()
+            .any(|part| matches!(part, RouteVerdict::UnprovedLaws(laws)
+        if laws.iter().any(|law| law.machine == "map_cons"))),
+        "{verdicts:?}"
+    );
+
+    let definition = source.split_once("let cons").unwrap().0;
+    for (call, reason) in [
+        ("map::<A, B>(f, xs)", "recursive field"),
+        ("map::<u, v, A, A>(f, tail)", "original parameters"),
+        ("map::<v, u, A, B>(f, tail)", "changes its universes"),
+    ] {
+        let wrong = definition.replace("map::<A, B>(f, tail)", call);
+        let verdicts = judged(&wrong, &[]);
+        assert!(
+            verdicts
+                .iter()
+                .any(|part| matches!(part, RouteVerdict::FallBack(refusal)
+            if refusal.detail.contains(reason))),
+            "{verdicts:?}"
+        );
+    }
+}
+
+#[test]
+fn induction_uses_the_named_law_at_its_recursive_child() {
+    let source =
+        include_str!("../../tests/fixtures/named_mathematical_definitions/pass/list_map/main.omg");
+    verified_law(source, "map_id", 1);
+    verified_law(source, "map_map", 3);
+    let uncited = source.replace("map_id::<u, A>(tail);", "");
+    let verdicts = judged(&uncited, &[]);
+    assert!(
+        verdicts
+            .iter()
+            .any(|part| matches!(part, RouteVerdict::UnprovedLaws(laws)
+        if laws.iter().any(|law| law.machine == "map_id" && law.statement.contains("Cons")))),
+        "{verdicts:?}"
+    );
+
+    for (call, reason) in [
+        (
+            "map_map::<u, v, w, A, B, C>(xs)",
+            "not a field of the dispatched case",
+        ),
+        (
+            "map_map::<v, u, w, A, B, C>(tail)",
+            "changes its universe or carrier arguments",
+        ),
+        (
+            "map_map::<u, v, w, B, A, C>(tail)",
+            "changes its universe or carrier arguments",
+        ),
+    ] {
+        let wrong = source.replace("map_map::<u, v, w, A, B, C>(tail)", call);
+        let verdicts = judged(&wrong, &[]);
+        assert!(
+            verdicts
+                .iter()
+                .any(|part| matches!(part, RouteVerdict::FallBack(refusal)
+            if refusal.detail.contains(reason))),
+            "{verdicts:?}"
+        );
+    }
+}
+
+#[test]
+fn a_strict_result_fold_uses_the_proof_at_its_recursive_child() {
+    let source = include_str!(
+        "../../tests/fixtures/named_mathematical_definitions/pass/strict_fold/main.omg"
+    );
+    verified_law(source, "fold_cons", 2);
+
+    // Proof irrelevance concerns the two proofs of P. It cannot identify
+    // arbitrary observations of those proofs with a chosen data value.
+    let false_law = source.replace(
+        "observe(step(head, fold::<A, P>(base, step, tail)))",
+        "head",
+    );
+    let verdicts = judged(&false_law, &[]);
+    let law = super::seq_laws::unproved(&verdicts);
+    assert_eq!(law.machine, "fold_cons");
+    assert!(law.detail.contains("no available equality"));
+
+    // Boxing cannot turn a value at an unrelated type into evidence of P.
+    let invalid = source.replace("step(head, fold::<A, P>(base, step, tail))\n", "head\n");
+    let verdicts = judged(&invalid, &[]);
+    let law = super::seq_laws::unproved(&verdicts);
+    assert_eq!(law.machine, "fold");
+    assert_eq!(
+        law.cause,
+        terminal_check_tables::UnprovedCause::KernelRefused
+    );
+    assert!(law.detail.contains("TypeMismatch"));
+}

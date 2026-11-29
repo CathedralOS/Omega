@@ -11,6 +11,8 @@ what it supports is refused. To check a source program without running its
 Build, see
 [Running the checker on a source program](../06_lowered-program-to-checked-program/README.md#running-the-checker-on-a-source-program).
 
+A mathematical proof parameter may take dependent arguments. Lowering binds the resolved arrow symbol while reading the codomain and applies a relation to the authored terms in order. The kernel checks each premise against that relation at those exact arguments.
+
 A conformance witness can call a mutable helper whose body also belongs to the
 Product root. When the helper has fixed entry conditions and ordinary
 loan-free writable storage, lowering can keep its body in the root alone.
@@ -32,16 +34,27 @@ mathematical signature. The kernel checks the definition even if no caller
 uses it. Applying the first arguments of a function leaves a term of the
 remaining function type. The reader preserves nested maxima and successors in
 universe sorts. When multiple arguments instantiate the same level, the kernel
-checks each against the level inferred from the first. [Named mathematical definitions](../../../../../../wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)
+checks each against the level inferred from the first. An `Identity` observing a value of an inductive
+or bound carrier uses these same kernel terms even when the observation
+returns `bool`. The bare `bool` argument of `Identity` denotes the Boolean
+type used by the observation's result and its literals. [Named mathematical definitions](../../../../../../wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)
 
 A mathematical function can construct a generic sum and match its cases.
 Stage 05 uses the same inductive declaration for open type parameters and
 closed types. Each constructor takes those types in declaration order. A
 match supplies one branch per case and binds its declared payload fields.
 The kernel checks the branch results at the function's declared type.
+For each recursive field the branch also binds the result of recursion on
+that field. A named definition matching a parameter can use that result when
+it calls itself on the field at the same universe, type and remaining arguments.
 Recursion follows the fields of the original data declaration. Instantiating
 a payload with the same sum at a smaller type argument, as in
 `Option<Option<T>>`, preserves each layer’s constructor and payload type.
+
+When a match returns a proof of a strict proposition, its constructor branches
+produce boxed proofs at the proposition's declared level. A recursive branch
+opens the boxed hypothesis to obtain the proof for its child. The match opens
+the final box to return the original strict result. [Strict elimination](../../../../../../wiki/spec/proofs/inductive_profile.md#primitive-rules)
 
 A theorem can inspect an erased sum to prove that two inductive values are
 equal or to prove a proposition about arbitrary mathematical functions.
@@ -433,7 +446,8 @@ A closed clause application publishes the supplier, public requirement and
 realization selected during typing. A symbolic use requests the same conformance
 record as an ordinary selected call. The module therefore carries the
 implementation's checked signature even if the operation appears only in an
-`Identity`.
+`Identity`. Lowering also infers its write frame so a receiver can check that
+the operation leaves all arguments unchanged, including scalar inputs.
 
 A clause that names a selected row's operation also records, for the
 machine, what any call of that row returns: the operation applied to the

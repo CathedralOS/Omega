@@ -7,8 +7,7 @@ pub struct StructuralWindowProjection {
 }
 
 pub fn structural_window_origins<'parameters>(
-    parameters: impl Iterator<Item = &'parameters terminal_psi::StructuralParameterDeclaration>
-    + Clone,
+    parameters: impl Iterator<Item = &'parameters terminal_psi::StructuralParameterDeclaration> + Clone,
     origins: impl IntoIterator<Item = PlaceId>,
     required_access: terminal_psi::StructuralAccess,
     mut live_storage: impl FnMut(PlaceId) -> bool,

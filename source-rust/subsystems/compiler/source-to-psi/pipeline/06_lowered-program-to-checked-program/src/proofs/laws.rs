@@ -633,6 +633,14 @@ impl Cited<'_> {
                         .map_or(&[][..], |law| law.premises.as_slice());
                     (constant(self.arena, cited), premises, arguments.clone())
                 }
+                Evidence::Hypothesis { field, at: None }
+                    if matches!(self.law.proof, LawProof::AppliedCases { .. })
+                        && arguments.is_empty() =>
+                {
+                    let proof =
+                        (self.hypothesis)(field).ok_or(Uncited::Search(SearchError::NoProof))?;
+                    (proof, &[][..], Vec::new())
+                }
                 Evidence::Hypothesis { field, at } => {
                     // The law at a field: the field in the dispatched
                     // formal's place, the citation's arguments in the others'.
@@ -2586,7 +2594,7 @@ fn prove_law(
                         goal: case.goal,
                         names: case.operands.clone(),
                         evidence: Vec::new(),
-                        hypotheses: Vec::new(),
+                        hypotheses: case.hypotheses.clone(),
                         companions: Vec::new(),
                     },
                     &case.script,

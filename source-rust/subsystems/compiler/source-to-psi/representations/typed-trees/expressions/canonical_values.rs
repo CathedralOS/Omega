@@ -66,11 +66,8 @@ pub(crate) fn materialize(
     value: &DecodedCanonicalConstValue,
 ) -> Option<ExpressionNode> {
     let (base, domains) = declared_domain_qualifications(program, declared_type)?;
-    if domains.is_empty() {
-        return materialize_carrier(program, declared_type, value);
-    }
     let domains = domains.into_iter().cloned().collect::<Vec<_>>();
-    let mut node = materialize_carrier(program, base, value)?;
+    let mut node = materialize_carrier(program, base, declared_type, value)?;
     let mut input_type = base;
     for (position, domain) in domains.iter().enumerate() {
         // Each entry adds one domain; `target_type` carries the input type
@@ -172,7 +169,8 @@ fn materialize_static_callable(
 
 fn materialize_carrier(
     program: &mut TypedTrees,
-    declared_type: TypeReferenceHandle,
+    carrier: TypeReferenceHandle,
+    snapshot_type: TypeReferenceHandle,
     value: &DecodedCanonicalConstValue,
 ) -> Option<ExpressionNode> {
     match value {
@@ -180,10 +178,10 @@ fn materialize_carrier(
             declaration,
             application: None,
             requirement: None,
-        } => materialize_static_callable(program, declared_type, declaration),
+        } => materialize_static_callable(program, carrier, declaration),
         DecodedCanonicalConstValue::StaticCallable { .. } => None,
         DecodedCanonicalConstValue::Float { format, bits } => {
-            (float_format(program, declared_type)? == *format).then_some(())?;
+            (float_format(program, carrier)? == *format).then_some(())?;
             Some(ExpressionNode::Float(FloatLiteral::from_bits(
                 *format, *bits,
             )?))
@@ -192,28 +190,29 @@ fn materialize_carrier(
             integer_type,
             value,
         } => {
-            let primitive = program.primitive_type_reference(declared_type)?;
+            let primitive = program.primitive_type_reference(carrier)?;
             if Some(*integer_type) != primitive.landed_landing() {
                 return None;
             }
             let literal = IntegerLiteral::from_integer(value.clone());
-            integer_value(program, declared_type, literal)
+            integer_value(program, carrier, literal)
         }
-        DecodedCanonicalConstValue::Boolean(value) => {
-            (program.primitive_type_reference(declared_type) == Some(PrimitiveType::Bool))
-                .then_some(ExpressionNode::Boolean(*value))
-        }
+        DecodedCanonicalConstValue::Boolean(value) => (program.primitive_type_reference(carrier)
+            == Some(PrimitiveType::Bool))
+        .then_some(ExpressionNode::Boolean(*value)),
         DecodedCanonicalConstValue::Array { type_name, values } => {
-            if *type_name != program.display_type_reference(declared_type) {
+            // The snapshot names the qualified array even while its elements
+            // are constructed on the underlying carrier.
+            if *type_name != program.display_type_reference(snapshot_type) {
                 return None;
             }
-            let declared_type = program.unwrapped_type_reference(declared_type)?;
+            let carrier = program.unwrapped_type_reference(carrier)?;
             let TypeReferenceNode::FixedArray { element_type, .. } =
-                program.type_reference_node(declared_type).clone()
+                program.type_reference_node(carrier).clone()
             else {
                 return None;
             };
-            let length = program.closed_fixed_array_length(declared_type)?;
+            let length = program.closed_fixed_array_length(carrier)?;
             if length != values.len() {
                 return None;
             }
@@ -227,13 +226,13 @@ fn materialize_carrier(
             ))
         }
         DecodedCanonicalConstValue::Record { type_name, fields } => {
-            record(program, declared_type, type_name, None, fields)
+            record(program, carrier, type_name, None, fields)
         }
         DecodedCanonicalConstValue::Variant {
             type_name,
             case_name,
             fields,
-        } => record(program, declared_type, type_name, Some(case_name), fields),
+        } => record(program, carrier, type_name, Some(case_name), fields),
     }
 }
 
@@ -365,36 +364,32 @@ type ToolchainSources = std::cell::OnceCell<Result<Vec<(source_text::SourceId, [
 
 fn matches_materialized(
     program: &TypedTrees,
-    carrier: TypeReferenceHandle,
-    expression: crate::source_state::expression::ExpressionHandle,
+    declared_type: TypeReferenceHandle,
+    mut expression: crate::source_state::expression::ExpressionHandle,
     value: &DecodedCanonicalConstValue,
     sources: &ToolchainSources,
 ) -> bool {
-    if !program.expression_table.expression_is_valid(expression) {
-        return false;
-    }
-    let Some((base, domains)) = declared_domain_qualifications(program, carrier) else {
+    let Some((carrier, domains)) = declared_domain_qualifications(program, declared_type) else {
         return false;
     };
-    if !domains.is_empty() {
-        let mut expression = expression;
-        for (position, domain) in domains.iter().enumerate().rev() {
-            if !program.expression_table.expression_is_valid(expression) {
-                return false;
-            }
-            let ExpressionNode::Cast(cast) = program.expression_table.expression(expression) else {
-                return false;
-            };
-            if cast.form != added(position == 0)
-                || cast.semantic_domain_symbol != domain.symbol
-                || cast.semantic_domain_id != domain.semantic_id
-                || (position + 1 == domains.len() && cast.result_type != carrier)
-            {
-                return false;
-            }
-            expression = cast.value;
+    for (position, domain) in domains.iter().enumerate().rev() {
+        if !program.expression_table.expression_is_valid(expression) {
+            return false;
         }
-        return matches_materialized(program, base, expression, value, sources);
+        let ExpressionNode::Cast(cast) = program.expression_table.expression(expression) else {
+            return false;
+        };
+        if cast.form != added(position == 0)
+            || cast.semantic_domain_symbol != domain.symbol
+            || cast.semantic_domain_id != domain.semantic_id
+            || (position + 1 == domains.len() && cast.result_type != declared_type)
+        {
+            return false;
+        }
+        expression = cast.value;
+    }
+    if !program.expression_table.expression_is_valid(expression) {
+        return false;
     }
     match (program.expression_table.expression(expression), value) {
         (
@@ -454,7 +449,7 @@ fn matches_materialized(
                 return false;
             };
             let expressions = program.expression_table.expression_handles(*actual);
-            *type_name == program.display_type_reference(carrier)
+            *type_name == program.display_type_reference(declared_type)
                 && program.closed_fixed_array_length(underlying) == Some(values.len())
                 && expressions.len() == values.len()
                 && expressions.iter().zip(values).all(|(expression, value)| {

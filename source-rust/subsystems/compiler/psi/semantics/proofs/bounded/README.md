@@ -29,6 +29,18 @@ identical to itself, while other NaN payloads or signs and the two zeros are
 not ([float equality and source identity](../../../../../../../wiki/spec/terminal-psi/mathematical_values.md#float-equality-and-source-identity)).
 IEEE comparison and `FloatMeaning` identity keep their own rules.
 
+For fixed-width bitwise equality the primitive checker evaluates the bits of
+each distinct operand at zero and one. Literal masks retain every position.
+The checker refuses when the number of assignments times the instructions per
+assignment exceeds its budget. A mixed wrapping expression can use the
+ring identity `~x = -1 - x` at the same width.
+
+A saved theorem binds its scalar inputs and their carrier bounds. For an open
+word equality, the receiver first checks the bounded derivation, then forms
+the decision over those same inputs and applies it at the theorem parameters.
+The mathematical kernel still refuses a retained assumption about a particular
+input when the enclosing theorem promises the result for every input.
+
 One evaluator per invocation shares limits across operands and repeated
 comparisons: 8,192 visited nodes, depth 128, 65,536 result bits,
 262,144 cumulative allocation-limb units, and 1,048,576 estimated limb-work

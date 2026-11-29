@@ -241,8 +241,7 @@ pub fn structural_read_type_with_crossings<'a>(
                 let Target::Declaration(root) = target else {
                     return None;
                 };
-                let StructuralTypeShape::Reference { referent, access } =
-                    declaration(root)?.shape
+                let StructuralTypeShape::Reference { referent, access } = declaration(root)?.shape
                 else {
                     return None;
                 };
@@ -259,13 +258,12 @@ pub fn structural_read_type_with_crossings<'a>(
                 let Target::Declaration(root) = target else {
                     return None;
                 };
-                let (StructuralTypeShape::Sum { cases }
-                | StructuralTypeShape::Mixed { cases, .. }) = &declaration(root)?.shape
+                let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
+                    &declaration(root)?.shape
                 else {
                     return None;
                 };
-                case_fields =
-                    Some(&exactly_one(cases.iter(), |case| case.id == *identity)?.fields);
+                case_fields = Some(&exactly_one(cases.iter(), |case| case.id == *identity)?.fields);
             }
             ScalarReadProjection::Static(Static::Field(identity)) => {
                 let Target::Declaration(root) = target else {

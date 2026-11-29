@@ -1194,11 +1194,21 @@ mod traversal {
                         self.assign_expression_table_symbols(call.receiver);
                     }
                     self.assign_expression_span_symbols(call.arguments);
+                    let declaration;
+                    let (machine, parameters, state) = if self
+                        .declaration_references
+                        .contains(&self.expression_table.source_span(expression))
+                    {
+                        declaration = self.machine.declaration_scope(SymbolHandle::invalid(), &[]);
+                        (&declaration, &[][..], SymbolHandle::invalid())
+                    } else {
+                        (self.machine, self.parameters, self.state_symbol)
+                    };
                     assign_call_symbol(
                         self.symbols,
-                        self.machine,
-                        self.parameters,
-                        self.state_symbol,
+                        machine,
+                        parameters,
+                        state,
                         self.expression_table,
                         self.child_type_references,
                         call.receiver,

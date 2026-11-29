@@ -320,19 +320,35 @@ fn delegation_frontier(
                         && op.result.as_structural().is_some_and(|value| {
                             module.structural_type(value.structural_type).is_some()
                                 && !contains_borrows(module, value.structural_type)
-                        }) => return None,
+                        }) =>
+                {
+                    return None;
+                }
                 _ => {}
             }
             let uses = operation_uses(op);
-            locations.iter().any(|location| uses.contains(&Name::Root(location.root))).then_some(at)
+            locations
+                .iter()
+                .any(|location| uses.contains(&Name::Root(location.root)))
+                .then_some(at)
         });
         let end = block.operations.len() as u32;
-        let edge_delegates = || lifetime.surviving.get(&(block.id, end)).is_some_and(|locations| {
-            block.terminator.successor_block_arguments().into_iter().flatten().any(|arg| {
-                arg.access != StructuralAccess::Owned
-                    && locations.iter().any(|location| location.root == arg.place)
-            })
-        });
+        let edge_delegates = || {
+            lifetime
+                .surviving
+                .get(&(block.id, end))
+                .is_some_and(|locations| {
+                    block
+                        .terminator
+                        .successor_block_arguments()
+                        .into_iter()
+                        .flatten()
+                        .any(|arg| {
+                            arg.access != StructuralAccess::Owned
+                                && locations.iter().any(|location| location.root == arg.place)
+                        })
+                })
+        };
         if let Some(at) = first.or_else(|| edge_delegates().then_some(end)) {
             origins.push((block.id, at));
             successors.extend(block.terminator.successor_targets());
@@ -501,7 +517,12 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
             {
                 continue;
             }
-            if !formation.direct || formation.delegated_from.binary_search_by_key(&at.0, |(block, _)| *block).is_ok_and(|row| formation.delegated_from[row].1 <= at.1) {
+            if !formation.direct
+                || formation
+                    .delegated_from
+                    .binary_search_by_key(&at.0, |(block, _)| *block)
+                    .is_ok_and(|row| formation.delegated_from[row].1 <= at.1)
+            {
                 continue;
             }
             loans.push((formation, carrier));
@@ -633,7 +654,11 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
             });
         }
         rows.sort_by(|left, right| {
-            (&left.place, left.storage, left.value_type).cmp(&(&right.place, right.storage, right.value_type))
+            (&left.place, left.storage, left.value_type).cmp(&(
+                &right.place,
+                right.storage,
+                right.value_type,
+            ))
         });
         let live_value_count = u32::try_from(rows.len())
             .map_err(|_| "a suspension frontier holds more rows than a plan can count")?;

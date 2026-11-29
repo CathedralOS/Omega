@@ -180,9 +180,7 @@ impl State {
                     constants
                         .iter()
                         .filter(|other| literal <= **other)
-                        .map(|other| {
-                            (Term::Unsigned(*other), already_strict || literal < *other)
-                        }),
+                        .map(|other| (Term::Unsigned(*other), already_strict || literal < *other)),
                 );
             }
             pending.extend(
@@ -196,9 +194,8 @@ impl State {
     }
 
     fn kill(&mut self, values: &[ValueId]) {
-        self.relations.retain(|relation| {
-            !relation.left.mentions(values) && !relation.right.mentions(values)
-        });
+        self.relations
+            .retain(|relation| !relation.left.mentions(values) && !relation.right.mentions(values));
         self.comparisons.retain(|(value, relation)| {
             !values.contains(value)
                 && !relation.left.mentions(values)
@@ -216,8 +213,7 @@ impl State {
         self.types.retain(|value| other.types.contains(value));
         self.literals.retain(|value| other.literals.contains(value));
         self.storage.retain_mut(|(place, value)| {
-            let Some((_, incoming)) = other.storage.iter().find(|(other, _)| other == place)
-            else {
+            let Some((_, incoming)) = other.storage.iter().find(|(other, _)| other == place) else {
                 return false;
             };
             if value != incoming {
@@ -231,8 +227,7 @@ impl State {
         self.types.contains(&(
             value,
             ScalarType::Integer(
-                IntegerType::new(IntegerSign::Unsigned, 64)
-                    .expect("u64 is a valid integer type"),
+                IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a valid integer type"),
             ),
         ))
     }
@@ -468,11 +463,7 @@ pub struct ScalarOrdering {
 }
 
 impl ScalarOrdering {
-    pub fn new(
-        steps: Vec<Step>,
-        entry: Position,
-        parameters: Vec<(ValueId, ScalarType)>,
-    ) -> Self {
+    pub fn new(steps: Vec<Step>, entry: Position, parameters: Vec<(ValueId, ScalarType)>) -> Self {
         Self::with_contracts(steps, entry, parameters, &[], Vec::new())
     }
 

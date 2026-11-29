@@ -2307,6 +2307,54 @@ impl<'t> Program<'t> {
         }
         self.direct_selection(id, call.target, call.selection, call.binding)?;
         let caller = self.machine_symbol(id)?;
+        if target == caller
+            && self.mathematical
+            && self
+                .typed
+                .machine_by_symbol(target)
+                .is_some_and(|machine| self.named_law_clause(machine).is_some())
+        {
+            // A recursive citation at the same universe and carrier tuple
+            // uses the open theorem. These binders have no scalar operands.
+            let prepared = self.application_bindings(
+                id,
+                caller,
+                target,
+                call.application,
+                call.authored_arguments,
+            )?;
+            let typed = self.typed;
+            let exact = |reference| {
+                typed
+                    .static_operand_from_type_reference(reference)
+                    .ok()
+                    .filter(|value| value.is_bare_declaration())
+                    .map(|value| value.symbol)
+            };
+            use crate::source_state::static_applications::StaticMachineBindingValue as Binding;
+            if !prepared.parameters.iter().all(|parameter| {
+                prepared
+                    .bindings
+                    .get(&parameter.symbol)
+                    .is_some_and(|binding| match binding.value {
+                        Binding::Type(reference) | Binding::Const(reference) => {
+                            exact(reference) == Some(parameter.symbol)
+                        }
+                        Binding::RuntimeValue { subject, .. } => subject == parameter.symbol,
+                        _ => false,
+                    })
+            }) {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Call(
+                        "recursive theorem citation changes its universe or carrier arguments",
+                    ),
+                ));
+            }
+            return self
+                .call_of(id, slots, (id.into(), None), call.arguments, source, None)
+                .map(Some);
+        }
         let arguments = self.application_arguments(
             id,
             caller,
@@ -3970,7 +4018,28 @@ impl<'t> Program<'t> {
             // The argument for an erased formal is a term, not a
             // computation; the argument for a borrowed formal is a loan of
             // a place.
-            read.push(if *erased {
+            // A proof-only theorem's record subjects already name mathematical
+            // values. Resolve a constructor field through its typed receiver.
+            let proof_subject = *erased
+                && self.mathematical
+                && formal.scalar().is_none()
+                && self
+                    .typed
+                    .machine_by_symbol(self.machine_symbol(id)?)
+                    .is_some_and(|machine| self.in_named_law(machine))
+                && match self.node(id, *argument)? {
+                    ExpressionNode::Name(_) => true,
+                    ExpressionNode::Member(member) => {
+                        member.case_variant.is_some()
+                            && member.selection.field_symbol().is_valid()
+                            && matches!(
+                                self.node(id, member.receiver)?,
+                                ExpressionNode::Name(_) | ExpressionNode::SavedSubject(_)
+                            )
+                    }
+                    _ => false,
+                };
+            read.push(if *erased && !proof_subject {
                 self.erased_term(id, slots, *argument, formal.scalar())?
             } else if let Some(borrowed) = borrowed {
                 let (mut lent, lender) = self.lent(id, slots, *argument, borrowed, *formal)?;

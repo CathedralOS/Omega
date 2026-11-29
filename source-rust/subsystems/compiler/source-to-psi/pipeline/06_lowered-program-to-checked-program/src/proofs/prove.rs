@@ -2043,8 +2043,13 @@ impl<'a> Prover<'a> {
 
     fn prove_goal(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
         let direct = self.prove_direct(goal);
+        // A disjunct can contain a negation. Proving it introduces a premise
+        // whose alternatives may each contradict the facts on this path.
+        let refutes_local_premise = matches!(goal, Proposition::Falsehood)
+            && !self.assumptions.local.is_empty()
+            && !self.refuting;
         if direct.is_ok()
-            || !self.case_split
+            || (!self.case_split && !refutes_local_premise)
             || !matches!(
                 goal,
                 // A split may establish an integer relation even when direct
@@ -2068,6 +2073,18 @@ impl<'a> Prover<'a> {
             ) && !covered(goal, &|_| false, &|_| false)
         {
             return direct;
+        }
+        if !self.case_split {
+            return self
+                .unreachable_with_scope(goal, true)
+                .or_else(|| self.split_with_scope(goal, true))
+                .ok_or(if self.case_combinations_exhausted {
+                    "the bounded disjunction search was exhausted"
+                } else if self.steps_exhausted {
+                    STEPS_EXHAUSTED
+                } else {
+                    direct.err().unwrap_or("no proof")
+                });
         }
         if self.assumptions.local.is_empty()
             && self
@@ -2102,7 +2119,19 @@ impl<'a> Prover<'a> {
     /// positive cycle among the valid integer orders (`inconsistent_orders`). This
     /// search is tried last, so a reachable point pays for it only when its
     /// goal is otherwise unproved.
+    fn is_local_fact(&self, fact: &Fact<'_>) -> bool {
+        fact.derives_from_assumption_at_or_after(&self.facts, self.assumptions.original.len())
+    }
+
     fn unreachable(&mut self, goal: &Proposition) -> Option<ProofNode> {
+        self.unreachable_with_scope(goal, false)
+    }
+
+    fn unreachable_with_scope(
+        &mut self,
+        goal: &Proposition,
+        local_only: bool,
+    ) -> Option<ProofNode> {
         if std::mem::replace(&mut self.refuting, true) {
             return None;
         }
@@ -2110,23 +2139,41 @@ impl<'a> Prover<'a> {
         {
             self.activity.contradiction_searches += 1;
         }
-        let absurd = self.contradiction(goal);
+        let absurd = self.contradiction(goal, local_only);
         self.refuting = false;
         absurd
     }
 
-    fn contradiction(&mut self, goal: &Proposition) -> Option<ProofNode> {
-        if let Some(absurd) = self
-            .refute_closed_relation(goal)
-            .or_else(|| self.refute_ieee_relations(goal))
-        {
+    fn contradiction(&mut self, goal: &Proposition, local_only: bool) -> Option<ProofNode> {
+        if let Some(absurd) = self.refute_closed_relation(goal, local_only).or_else(|| {
+            (!local_only)
+                .then(|| self.refute_ieee_relations(goal))
+                .flatten()
+        }) {
             return Some(absurd);
         }
         // Facts stay fixed during this search. Build a candidate's proof
         // only after its opposite succeeds; a failed search cannot use it.
         // Keep orders, literal equalities and guards in the same order.
+        let mut local_has_order = false;
         for index in 0..self.facts.len() {
             let fact = &self.facts[index];
+            if local_only && !self.is_local_fact(fact) {
+                continue;
+            }
+            if local_only
+                && matches!(
+                    fact.proposition(),
+                    Proposition::LessOrEqual(..)
+                        | Proposition::LessThan(..)
+                        | Proposition::Equal(..)
+                        | Proposition::IntegerMathLessOrEqual(..)
+                        | Proposition::IntegerMathLessThan(..)
+                        | Proposition::IntegerMathEqual(..)
+                )
+            {
+                local_has_order = true;
+            }
             if fact.axiom.is_some() || order_with_closed_endpoint(fact.proposition()).is_none() {
                 continue;
             }
@@ -2143,6 +2190,9 @@ impl<'a> Prover<'a> {
         // contradict another bound, so try each before the next equality.
         for index in 0..self.facts.len() {
             let fact = &self.facts[index];
+            if local_only && !self.is_local_fact(fact) {
+                continue;
+            }
             if fact.axiom.is_some()
                 || !matches!(fact.proposition(), Proposition::Equal(left, right)
                     if left.integer_value().is_some() != right.integer_value().is_some())
@@ -2175,6 +2225,9 @@ impl<'a> Prover<'a> {
         }
         for index in 0..self.facts.len() {
             let fact = &self.facts[index];
+            if local_only && !self.is_local_fact(fact) {
+                continue;
+            }
             if fact.axiom.is_some() || !is_branch_fact(fact.proposition()) {
                 continue;
             }
@@ -2187,15 +2240,25 @@ impl<'a> Prover<'a> {
                 return Some(refuted);
             }
         }
+        if local_only && !local_has_order {
+            return None;
+        }
         self.inconsistent_orders(goal)
     }
 
     /// A closed false scalar or mathematical assumption makes a path unreachable.
     /// Retain its exact value equations in the proof; the kernel independently
     /// evaluates the negated comparison and checks the transport back.
-    fn refute_closed_relation(&mut self, goal: &Proposition) -> Option<ProofNode> {
+    fn refute_closed_relation(
+        &mut self,
+        goal: &Proposition,
+        local_only: bool,
+    ) -> Option<ProofNode> {
         for index in 0..self.facts.len() {
             if self.facts[index].axiom.is_some() {
+                continue;
+            }
+            if local_only && !self.is_local_fact(&self.facts[index]) {
                 continue;
             }
             // Substitution can leave an impossible literal comparison as the
@@ -2354,7 +2417,11 @@ impl<'a> Prover<'a> {
     /// order proves the goal: what an arm assumes only adds premises. The
     /// exception is running out of combinations, which is reported as such.
     fn split(&mut self, goal: &Proposition) -> Option<ProofNode> {
-        let index = self.split_candidate(goal)?;
+        self.split_with_scope(goal, false)
+    }
+
+    fn split_with_scope(&mut self, goal: &Proposition, local_only: bool) -> Option<ProofNode> {
+        let index = self.split_candidate(goal, local_only)?;
         let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
             unreachable!("a split candidate is a disjunctive fact");
         };
@@ -2460,7 +2527,7 @@ impl<'a> Prover<'a> {
     }
 
     /// The disjunctive fact `split` cuts for `goal`, if any.
-    fn split_candidate(&mut self, goal: &Proposition) -> Option<usize> {
+    fn split_candidate(&mut self, goal: &Proposition, local_only: bool) -> Option<usize> {
         let mut connected_values: Option<Vec<ValueId>> = None;
         // `None` for `Falsehood`: every disjunction is a candidate.
         let subjects = (!matches!(goal, Proposition::Falsehood)).then(|| {
@@ -2476,6 +2543,9 @@ impl<'a> Prover<'a> {
             let Proposition::Disjunction(parts) = fact.proposition() else {
                 continue;
             };
+            if local_only && !self.is_local_fact(fact) {
+                continue;
+            }
             let origin = fact.disjunction_origin(&self.facts);
             // An active cut supplies no new information.
             if self.active_cuts.iter().any(|active| {

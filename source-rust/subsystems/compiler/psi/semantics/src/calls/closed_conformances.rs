@@ -197,11 +197,8 @@ pub fn hosted_primitive_requirement(
         || boundary.scalar_parameters != canonical.scalar_parameters
         || boundary.scalar_parameters
             != [semantic_vocabulary::ScalarType::Integer(
-                semantic_vocabulary::IntegerType::new(
-                    semantic_vocabulary::IntegerSign::Signed,
-                    32,
-                )
-                .map_err(|_| "invalid i32 type")?,
+                semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 32)
+                    .map_err(|_| "invalid i32 type")?,
             )]
         || !boundary.structural_parameters.is_empty()
         || boundary.parameter_order != canonical.parameter_order
@@ -220,8 +217,7 @@ pub fn hosted_primitive_requirement(
         || boundary.scalar_domain_requirements != canonical.scalar_domain_requirements
         || boundary.reference_outputs != canonical.reference_outputs
         || boundary.content_guarantees != canonical.content_guarantees
-        || boundary.program_local_root_introductions
-            != canonical.program_local_root_introductions
+        || boundary.program_local_root_introductions != canonical.program_local_root_introductions
         || canonical.owning_service.is_none_or(|service| {
             canonical.fixed_service_reach != [service]
                 || canonical.published_service_ceiling != [service]
@@ -247,7 +243,8 @@ pub fn hosted_primitive_requirement(
     let BoundaryMachineResult::Structural(result) = &boundary.result else {
         return Err("hosted primitive has no declared empty result");
     };
-    let contracts = crate::inhabitation::TerminalContracts::new(module.types.structural_types.iter());
+    let contracts =
+        crate::inhabitation::TerminalContracts::new(module.types.structural_types.iter());
     let inhabitation = crate::inhabitation::Inhabitation::prepare(&contracts)
         .map_err(|_| "hosted primitive has malformed type contracts")?;
     if inhabitation.status(result.structural_type) != crate::inhabitation::Status::ProvedEmpty {
@@ -375,9 +372,7 @@ fn callable_result(
             .result
         {
             TerminalMachineResult::Unit => Ok(ResultClass::Unit),
-            TerminalMachineResult::Scalar(result) => {
-                Ok(ResultClass::Scalar(result.scalar_type))
-            }
+            TerminalMachineResult::Scalar(result) => Ok(ResultClass::Scalar(result.scalar_type)),
             TerminalMachineResult::Structural(result) => {
                 Ok(ResultClass::Structural(result.structural_type))
             }
@@ -388,9 +383,7 @@ fn callable_result(
             .result
         {
             BoundaryMachineResult::Unit => Ok(ResultClass::Unit),
-            BoundaryMachineResult::Scalar(result) => {
-                Ok(ResultClass::Scalar(result.scalar_type))
-            }
+            BoundaryMachineResult::Scalar(result) => Ok(ResultClass::Scalar(result.scalar_type)),
             BoundaryMachineResult::Structural(result) => {
                 Ok(ResultClass::Structural(result.structural_type))
             }
@@ -545,9 +538,7 @@ pub(crate) fn definition_types(
         {
             Ok(types)
         }
-        _ => Err(
-            "conformance schema classification contradicts its retained telescope or roster",
-        ),
+        _ => Err("conformance schema classification contradicts its retained telescope or roster"),
     }
 }
 
@@ -651,7 +642,8 @@ pub fn dispatch_applications(
     module: &TerminalModule,
 ) -> Vec<&terminal_psi::ClosedConformanceApplication> {
     let mut applications = module
-        .proofs.closed_conformance_applications
+        .proofs
+        .closed_conformance_applications
         .iter()
         .collect::<Vec<_>>();
     applications.sort_unstable_by_key(|application| application_key(application));
@@ -1052,8 +1044,7 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                     "static conformance method tuple differs from its independent telescope",
                 );
             }
-            for (kind, argument) in schema.parameter_kinds.iter().zip(&applied.method_arguments)
-            {
+            for (kind, argument) in schema.parameter_kinds.iter().zip(&applied.method_arguments) {
                 let (actual, argument_identity) = match argument {
                     ClosedReachArgument::Type(identity) => (1, *identity),
                     ClosedReachArgument::Const(identity) => (2, *identity),
@@ -1062,9 +1053,7 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                 };
                 identity(module, argument_identity)?;
                 if actual != *kind && !(actual == 2 && *kind == 3) {
-                    return Err(
-                        "static conformance method argument has the wrong binder category",
-                    );
+                    return Err("static conformance method argument has the wrong binder category");
                 }
             }
             if let Some(tuples) = &schema.finite_tuples {
@@ -1076,9 +1065,7 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                         _ => None,
                     })
                     .collect::<Option<Vec<_>>>()
-                    .ok_or(
-                        "finite conformance method application contains a non-value argument",
-                    )?;
+                    .ok_or("finite conformance method application contains a non-value argument")?;
                 if !tuples.contains(&values) {
                     return Err(
                         "static conformance method tuple is outside its original finite roster",
@@ -1106,9 +1093,7 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                 .count()
                 != 1
             {
-                return Err(
-                    "static conformance application has no unique callable registry entry",
-                );
+                return Err("static conformance application has no unique callable registry entry");
             }
             match applied.callable {
                 TargetMachineCallable::Boundary(boundary) => {
@@ -1122,25 +1107,20 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                         );
                     }
                 }
-                TargetMachineCallable::Machine(machine)
-                    if !applied.method_arguments.is_empty() =>
-                {
+                TargetMachineCallable::Machine(machine) if !applied.method_arguments.is_empty() => {
                     let machine = module
                         .machine(machine)
                         .ok_or("static conformance application target is absent")?;
                     let invocation = machine.closed_reach_application.as_ref().ok_or(
                         "static conformance method tuple has no independent retained invocation",
                     )?;
-                    if Some(invocation.specialization_commitment)
-                        != applied.application_commitment
+                    if Some(invocation.specialization_commitment) != applied.application_commitment
                         || invocation.telescope.len() != applied.method_arguments.len()
                         || !applied
                             .method_arguments
                             .iter()
                             .zip(&invocation.telescope)
-                            .all(|(expected, actual)| {
-                                argument_matches(module, expected, actual)
-                            })
+                            .all(|(expected, actual)| argument_matches(module, expected, actual))
                     {
                         return Err(
                             "static conformance method tuple differs from its retained executable invocation",
@@ -1150,10 +1130,8 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                 TargetMachineCallable::Machine(_) => {}
             }
         }
-        if terminal_psi::closed_conformance_application_commitment(
-            &module.identities,
-            application,
-        ) != application.commitment
+        if terminal_psi::closed_conformance_application_commitment(&module.identities, application)
+            != application.commitment
             || terminal_psi::closed_conformance_application_report_fingerprint(
                 &module.identities,
                 application,
@@ -1170,7 +1148,8 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
     // the slice so a demanded ambiguous application still refuses.
     let applications = dispatch_applications(module);
     let mut proof_calls = module
-        .proofs.proof_output_calls
+        .proofs
+        .proof_output_calls
         .iter()
         .filter_map(|call| {
             call.runtime_call
@@ -1201,18 +1180,19 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                 .machine(invocation.inputs.callee)
                 .ok_or("selected public contract lost its executable body")?;
             let public_envelope = module
-                .execution.callables
+                .execution
+                .callables
                 .declaration_envelope(required)
                 .ok_or("selected public contract has no complete operational envelope")?;
             let body_envelope = module
-                .execution.callables
+                .execution
+                .callables
                 .machine_envelope(body.id)
                 .ok_or("selected public contract has no complete selected-body envelope")?;
             if (contract.declared_service_reach.is_none()
                 && contract.published_service_ceiling != body.published_service_ceiling)
                 || (contract.declared_synchronous_entries.is_none()
-                    && contract.published_synchronous_entries
-                        != body.published_synchronous_entries)
+                    && contract.published_synchronous_entries != body.published_synchronous_entries)
                 || (contract.declared_crash_routes.is_none()
                     && contract.crash_routes != body.crash_routes)
             {
@@ -1221,9 +1201,7 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
             if contract.declared_synchronous_entries.is_none()
                 && public_envelope.invocations != body_envelope.invocations
             {
-                return Err(
-                    "deferred public invocations differ from their exact implementation",
-                );
+                return Err("deferred public invocations differ from their exact implementation");
             }
             let dispatch = contract
                 .selected_application
@@ -1249,9 +1227,7 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                     != terminal_psi::EvidenceCallableTarget::Machine(invocation.inputs.callee)
                     || proof.static_requirement_dispatch.as_ref() != Some(dispatch)
                 {
-                    return Err(
-                        "selected proof call differs from its operation's public contract",
-                    );
+                    return Err("selected proof call differs from its operation's public contract");
                 }
             }
             let declaration = contract
@@ -1283,14 +1259,12 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                     if specialization.capture.is_some()
                         || specialization.template != schema.requirement_declaration
                         || specialization.template_entry != schema.requirement_declaration
-                        || specialization.template_callable
-                            != schema.public_requirement_identity
+                        || specialization.template_callable != schema.public_requirement_identity
                     {
                         return Err("selected public member has another source template");
                     }
                     let mut methods = application.static_applications.iter().filter(|method| {
-                        method.public_requirement_identity
-                            == dispatch.public_requirement_identity
+                        method.public_requirement_identity == dispatch.public_requirement_identity
                             && method.realization_identity == dispatch.realization_identity
                             && method.source_callable_identity
                                 == dispatch.realization_callable_identity
@@ -1301,9 +1275,7 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                         .next()
                         .ok_or("selected public member lost its exact method application")?;
                     if methods.next().is_some() {
-                        return Err(
-                            "selected public member has no unique complete method tuple",
-                        );
+                        return Err("selected public member has no unique complete method tuple");
                     }
                     let arguments = method.method_arguments.iter().map(|argument| {
                         use application_identity::conformance_identity::MachineOperandSelectionIdentity;
@@ -1321,9 +1293,7 @@ pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'sta
                         identity(module, specialization.template_callable)?, &arguments,
                     )?;
                     if commitment != specialization.commitment {
-                        return Err(
-                            "selected public member differs from the invoked method tuple",
-                        );
+                        return Err("selected public member differs from the invoked method tuple");
                     }
                 }
             }

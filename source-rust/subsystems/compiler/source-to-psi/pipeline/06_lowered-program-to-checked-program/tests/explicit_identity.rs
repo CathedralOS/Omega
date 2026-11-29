@@ -1336,6 +1336,26 @@ fn a_received_identity_names_the_selected_operation() {
     };
     let same_body = program.position("Same::evaluate");
     let inverse_body = program.position("Inverse::evaluate");
+    let mut no_frame = received.module().clone();
+    assert_eq!(
+        no_frame.machines[same_body]
+            .contract
+            .published_writes
+            .take(),
+        Some(Vec::new())
+    );
+    reject(
+        no_frame,
+        "selected clause operation must be unconditionally pure and total",
+    );
+    let mut may_block = received.module().clone();
+    let operation = &mut may_block.machines[same_body].contract;
+    operation.declared_blocking = Some(true);
+    operation.published_may_block = true;
+    reject(
+        may_block,
+        "selected clause operation must be unconditionally pure and total",
+    );
     let same_callable =
         terminal_psi::TargetMachineCallable::Machine(received.module().machines[same_body].id);
     let inverse_callable =

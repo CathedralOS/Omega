@@ -171,10 +171,7 @@ pub(crate) struct RuntimeEvidenceInputs<'input> {
     pub graph: &'input [DescriptorMachine],
 }
 impl RuntimeEvidenceInputs<'_> {
-    pub fn callable(
-        &self,
-        owner: EvidenceCallableOwner,
-    ) -> Option<RuntimeEvidenceCallable<'_>> {
+    pub fn callable(&self, owner: EvidenceCallableOwner) -> Option<RuntimeEvidenceCallable<'_>> {
         match owner {
             EvidenceCallableOwner::Machine(machine) => {
                 self.machine(machine).map(RuntimeEvidenceCallable::Machine)

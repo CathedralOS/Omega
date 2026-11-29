@@ -19,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 // Baselines measured on `main` (2026-11-29) on cold
 // `public_values/build.omg --target linux_x86_64`:
-//   kernel_verifications   = 22_258
+//   kernel_verifications   = 20_359
 //   join_prepares          =  3_139
 //   join_plan_discards     =  1_357
 //   result_summary_evals   =  1_640
@@ -28,7 +28,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const BUDGETS: [(&str, u64, &str); 6] = [
     (
         "kernel_verifications",
-        26_000,
+        23_500,
         "proof-search or cyclic-join fact blowup in Stage 06",
     ),
     (

@@ -35,6 +35,7 @@ pub use membership_facts::{
 };
 pub use module_analyses::{
     DescriptorRowFamily, DescriptorRowView, DescriptorRows, MachineSlots, ModuleAnalyses,
+    ReusableModuleAnalyses,
 };
 pub mod normal_completion;
 pub mod numeric_primitives;
