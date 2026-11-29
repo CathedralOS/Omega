@@ -1952,44 +1952,85 @@ impl<'a> Prover<'a> {
             }
         }
         candidates.truncate(INTERVAL_CANDIDATES);
+        candidates.sort_by(|a, b| integer.compare(*a, *b).unwrap_or(Ordering::Equal));
         let models = if candidates.is_empty() || !self.assumptions.local.is_empty() {
             [None, None]
         } else {
             self.validated_endpoint_values(value, &subject, integer, minimum, maximum)
         };
 
-        let narrows = |candidate: IntegerValue, known: Option<IntegerValue>, wanted: Ordering| {
-            known.is_none_or(|known| integer.compare(candidate, known) == Some(wanted))
-        };
-        for candidate in candidates {
-            let Ok(literal) = ScalarTerm::integer(integer, candidate) else {
-                continue;
+        // `c <= subject` is monotone in `c`: if the weakest (smallest) candidate
+        // cannot be proved, no stronger candidate can either; otherwise binary
+        // search finds the tightest provable lower bound in O(log K) probes.
+        if try_lower {
+            let lower_candidates: Vec<IntegerValue> = candidates
+                .iter()
+                .copied()
+                .filter(|&candidate| {
+                    integer.compare(candidate, minimum) != Some(Ordering::Equal)
+                        && !models
+                            .iter()
+                            .flatten()
+                            .any(|v| integer.compare(*v, candidate) == Some(Ordering::Less))
+                })
+                .collect();
+            let mut prove_lower = |candidate: IntegerValue| -> bool {
+                ScalarTerm::integer(integer, candidate).is_ok_and(|literal| {
+                    self.prove(&Proposition::LessOrEqual(literal, subject.clone()))
+                        .is_ok()
+                })
             };
-            if try_lower
-                && !models
-                    .iter()
-                    .flatten()
-                    .any(|v| integer.compare(*v, candidate) == Some(Ordering::Less))
-                && narrows(candidate, lower, Ordering::Greater)
-                && integer.compare(candidate, minimum) != Some(Ordering::Equal)
-                && self
-                    .prove(&Proposition::LessOrEqual(literal.clone(), subject.clone()))
-                    .is_ok()
+            if let Some(&weakest) = lower_candidates.first()
+                && prove_lower(weakest)
             {
-                lower = Some(candidate);
+                let mut lo = 0usize;
+                let mut hi = lower_candidates.len();
+                while lo + 1 < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    if prove_lower(lower_candidates[mid]) {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                lower = Some(lower_candidates[lo]);
             }
-            if try_upper
-                && !models
-                    .iter()
-                    .flatten()
-                    .any(|v| integer.compare(*v, candidate) == Some(Ordering::Greater))
-                && narrows(candidate, upper, Ordering::Less)
-                && integer.compare(candidate, maximum) != Some(Ordering::Equal)
-                && self
-                    .prove(&Proposition::LessOrEqual(subject.clone(), literal))
-                    .is_ok()
+        }
+
+        // `subject <= c` is monotone in `c`: test the weakest (largest) candidate
+        // first, then binary search for the tightest provable upper bound.
+        if try_upper {
+            let upper_candidates: Vec<IntegerValue> = candidates
+                .iter()
+                .copied()
+                .filter(|&candidate| {
+                    integer.compare(candidate, maximum) != Some(Ordering::Equal)
+                        && !models
+                            .iter()
+                            .flatten()
+                            .any(|v| integer.compare(*v, candidate) == Some(Ordering::Greater))
+                })
+                .collect();
+            let mut prove_upper = |candidate: IntegerValue| -> bool {
+                ScalarTerm::integer(integer, candidate).is_ok_and(|literal| {
+                    self.prove(&Proposition::LessOrEqual(subject.clone(), literal))
+                        .is_ok()
+                })
+            };
+            if let Some(&weakest) = upper_candidates.last()
+                && prove_upper(weakest)
             {
-                upper = Some(candidate);
+                let mut lo = 0usize;
+                let mut hi = upper_candidates.len() - 1;
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    if prove_upper(upper_candidates[mid]) {
+                        hi = mid;
+                    } else {
+                        lo = mid + 1;
+                    }
+                }
+                upper = Some(upper_candidates[hi]);
             }
         }
         (lower, upper)

@@ -1608,23 +1608,33 @@ pub(crate) fn check<'a>(
         let mut knowledge = None;
         let changes = &weakened[changed_since..];
         let mut failed = Vec::new();
+        let mut will_weaken: Vec<BlockId> = Vec::new();
         for (slot, &(index, obligation, edge, point)) in machine.plan.obligations.iter().enumerate()
         {
-            if !changes.is_empty() {
+            if !changes.is_empty() || !will_weaken.is_empty() {
                 let (target, _, _) = machine
                     .storage
                     .arrival(edge, Construct::Obligation(obligation))?;
-                let mut affected = changes.contains(&target);
-                for &block in changes {
-                    if affected {
-                        break;
-                    }
-                    affected = machine
-                        .graph
-                        .dominates(ProgramPoint::BlockEntry(block), point)?;
-                }
-                if !affected {
+                // Another arrival to `target` already failed and will weaken
+                // `target`'s predicate before the next wave re-checks all of
+                // its arrivals, so proving more arrivals to `target` now is
+                // discarded work.
+                if will_weaken.contains(&target) {
                     continue;
+                }
+                if !changes.is_empty() {
+                    let mut affected = changes.contains(&target);
+                    for &block in changes {
+                        if affected {
+                            break;
+                        }
+                        affected = machine
+                            .graph
+                            .dominates(ProgramPoint::BlockEntry(block), point)?;
+                    }
+                    if !affected {
+                        continue;
+                    }
                 }
             }
             let kind = ObligationKind::ArrivalInvariant { edge };
@@ -1701,6 +1711,18 @@ pub(crate) fn check<'a>(
                 if let Some(row) = predicate_row(tables, target)
                     && !failed.contains(&(target, row))
                 {
+                    let required = declared
+                        .iter()
+                        .find(|(block, _)| *block == target)
+                        .map_or(&Proposition::Truth, |(_, predicate)| predicate);
+                    if tables
+                        .knowledge
+                        .get(row)
+                        .and_then(|entry| tables.propositions.get(entry.proposition))
+                        .is_some_and(|current| current != *required)
+                    {
+                        will_weaken.push(target);
+                    }
                     failed.push((target, row));
                 }
             }
