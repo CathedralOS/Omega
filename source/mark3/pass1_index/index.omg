@@ -914,14 +914,69 @@ machine const_suffix_ok(src: @[u8], t_s: u64, t_l: u64, suf_kind: u8) -> bool {
     }
 }
 
+data EffectClauseData [copy] {
+    op_flags: u8;     // EFF_* bitmask
+    crashes_mask: u8; // CRASH_TRAP | CRASH_ABORT
+    reaches_s: u64;   // Raw span after `reaches`
+    reaches_l: u64;
+    invokes_s: u64;   // Raw span after `invokes`
+    invokes_l: u64;
+}
+
+machine empty_eff_data() -> EffectClauseData {
+    EffectClauseData { op_flags: 0, crashes_mask: 0, reaches_s: 0, reaches_l: 0, invokes_s: 0, invokes_l: 0 }
+}
+
+machine is_ctx_clause_ident(src: @[u8], ts: @|lex|::TokenStream, cur: u64) -> u8 {
+    transition cur < 4096 && ts.tokens[cur].kind == |lex|::TOK_IDENT && (ts.tokens[cur].len == 10 || ts.tokens[cur].len == 7) {
+        true -> chk_id(src, ts, cur),
+        _ -> 0
+    }
+    machine chk_id(src: @[u8], ts: @|lex|::TokenStream, cur: u64) -> u8
+    requires cur < 4096 {
+        let s_term: [u8; 10] = "terminates";
+        let s_cln: [u8; 7] = "cleanup";
+        let ts_s: u64 = ts.tokens[cur].start;
+        let ts_l: u64 = ts.tokens[cur].len;
+        transition {
+            ts_l == 10 && span_eq_lit(src, ts_s, ts_l, @s_term[..]) -> 1,
+            ts_l == 7 && span_eq_lit(src, ts_s, ts_l, @s_cln[..]) -> 2,
+            _ -> 0
+        }
+    }
+}
+
+machine is_header_clause_kw(k: u16) -> bool {
+    k == |lex|::TOK_REQUIRES || k == |lex|::TOK_ENSURES
+        || k == |lex|::TOK_REACHES || k == |lex|::TOK_CRASHES
+        || k == |lex|::TOK_SUSPENDS || k == |lex|::TOK_BLOCKS
+        || k == |lex|::TOK_INVOKES || k == |lex|::TOK_SATISFIES
+}
+
+machine record_decl_effects(prog: @mutable |arena|::ProgramArena, did: u64, eff: EffectClauseData) {
+    transition eff.op_flags != 0 && did > 0 && did < 512 {
+        true -> do_rec(prog, did, eff),
+        _ -> {}
+    }
+    machine do_rec(prog: @mutable |arena|::ProgramArena, did: u64, eff: EffectClauseData)
+    requires did < 512 {
+        prog.effects.dirty = 1;
+        prog.effects.decl_op_flags[did] = eff.op_flags;
+        prog.effects.decl_crashes[did] = eff.crashes_mask;
+        prog.effects.reaches_start[did] = eff.reaches_s;
+        prog.effects.reaches_len[did] = eff.reaches_l;
+        prog.effects.invokes_start[did] = eff.invokes_s;
+        prog.effects.invokes_len[did] = eff.invokes_l;
+    }
+}
+
 data ContractScanResult [copy] {
     next_tok: u64; // 0 = error
     first_req: u64;
     req_count: u64;
     first_contract: u64;
     contract_count: u64;
-    has_reaches: u8;
-    has_crashes: u8;
+    eff: EffectClauseData;
     sat_edge_start: u64;
     sat_edge_len: u64;
 }
@@ -938,8 +993,7 @@ machine find_contract_end_ex(ts: @|lex|::TokenStream, start_i: u64, allow_semi: 
     machine step(ts: @|lex|::TokenStream, cur: u64, depth: u64, allow_semi: bool) -> u64
     requires cur < 4095 {
         let k: u16 = ts.tokens[cur].kind;
-        let is_clause_kw: bool = k == |lex|::TOK_REQUIRES || k == |lex|::TOK_ENSURES
-            || k == |lex|::TOK_REACHES || k == |lex|::TOK_CRASHES || k == |lex|::TOK_SATISFIES;
+        let is_clause_kw: bool = is_header_clause_kw(k);
         transition {
             depth == 0 && (k == |lex|::TOK_COMMA || k == |lex|::TOK_LBRACE || is_clause_kw) -> cur,
             depth == 0 && k == |lex|::TOK_SEMI && allow_semi -> cur,
@@ -1127,46 +1181,75 @@ machine scan_one_contract_clause(src: @[u8], ts: @|lex|::TokenStream, i: u64, ki
 }
 
 // Skip a `reaches <expr>` / `crashes <expr>` / `satisfies <Trait::op>` clause body up to the next clause keyword, '{', or ';' (strictly 2-state).
-machine skip_effect_clause(ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool) -> u64 {
-    walk(ts, start_i, 0, allow_semi)
-    machine walk(ts: @|lex|::TokenStream, cur: u64, depth: u64, allow_semi: bool) -> u64 {
+machine skip_effect_clause(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool) -> u64 {
+    walk(src, ts, start_i, 0, allow_semi)
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, cur: u64, depth: u64, allow_semi: bool) -> u64 {
         transition cur <= ts.count && cur < 4095 {
-            true -> step(ts, cur, depth, allow_semi),
+            true -> step(src, ts, cur, depth, allow_semi),
             _ -> 0
         }
     }
-    machine step(ts: @|lex|::TokenStream, cur: u64, depth: u64, allow_semi: bool) -> u64
+    machine step(src: @[u8], ts: @|lex|::TokenStream, cur: u64, depth: u64, allow_semi: bool) -> u64
     requires cur < 4095 {
         let k: u16 = ts.tokens[cur].kind;
-        let is_stop: bool = k == |lex|::TOK_LBRACE || k == |lex|::TOK_REQUIRES || k == |lex|::TOK_ENSURES
-            || k == |lex|::TOK_REACHES || k == |lex|::TOK_CRASHES || k == |lex|::TOK_SATISFIES;
+        let is_stop: bool = k == |lex|::TOK_LBRACE || is_header_clause_kw(k) || (depth == 0 && is_ctx_clause_ident(src, ts, cur) != 0);
         transition {
             depth == 0 && is_stop -> cur,
             depth == 0 && k == |lex|::TOK_SEMI && allow_semi -> cur,
             depth == 0 && k == |lex|::TOK_SEMI -> 0,
-            (k == |lex|::TOK_LT || k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET) && depth < 16 -> walk(ts, cur + 1, depth + 1, allow_semi),
-            (k == |lex|::TOK_GT || k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET) && depth > 0 -> walk(ts, cur + 1, depth - 1, allow_semi),
-            k == |lex|::TOK_SHR && depth >= 2 -> walk(ts, cur + 1, depth - 2, allow_semi),
+            (k == |lex|::TOK_LT || k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET) && depth < 16 -> walk(src, ts, cur + 1, depth + 1, allow_semi),
+            (k == |lex|::TOK_GT || k == |lex|::TOK_RPAREN || k == |lex|::TOK_RBRACKET) && depth > 0 -> walk(src, ts, cur + 1, depth - 1, allow_semi),
+            k == |lex|::TOK_SHR && depth >= 2 -> walk(src, ts, cur + 1, depth - 2, allow_semi),
             k == |lex|::TOK_EOF -> 0,
-            _ -> walk(ts, cur + 1, depth, allow_semi)
+            _ -> walk(src, ts, cur + 1, depth, allow_semi)
+        }
+    }
+}
+
+// Parse closed `crashes` cause tokens (`none` | `Trap` | `Abort` separated by `+`/`,`); returns 255 on error.
+machine parse_crashes_tokens(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, end_i: u64) -> u8 {
+    transition start_i < end_i && end_i <= 4095 {
+        true -> walk(src, ts, start_i, end_i, 0, false),
+        _ -> 255
+    }
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, cur: u64, end_i: u64, mask: u8, has_item: bool) -> u8 {
+        transition cur < end_i && cur < 4095 {
+            true -> step(src, ts, cur, end_i, mask, has_item),
+            _ -> match has_item { true -> mask, _ -> 255 }
+        }
+    }
+    machine step(src: @[u8], ts: @|lex|::TokenStream, cur: u64, end_i: u64, mask: u8, has_item: bool) -> u8
+    requires cur < 4095 {
+        let k: u16 = ts.tokens[cur].kind;
+        let s: u64 = ts.tokens[cur].start;
+        let l: u64 = ts.tokens[cur].len;
+        let s_none: [u8; 4] = "none";
+        let s_trap: [u8; 4] = "Trap";
+        let s_abort: [u8; 5] = "Abort";
+        transition {
+            k == |lex|::TOK_PLUS || k == |lex|::TOK_COMMA -> walk(src, ts, cur + 1, end_i, mask, has_item),
+            k == |lex|::TOK_IDENT && span_eq_lit(src, s, l, @s_none[..]) -> walk(src, ts, cur + 1, end_i, mask, true),
+            k == |lex|::TOK_IDENT && span_eq_lit(src, s, l, @s_trap[..]) -> walk(src, ts, cur + 1, end_i, mask | |arena|::CRASH_TRAP, true),
+            k == |lex|::TOK_IDENT && span_eq_lit(src, s, l, @s_abort[..]) -> walk(src, ts, cur + 1, end_i, mask | |arena|::CRASH_ABORT, true),
+            _ -> 255
         }
     }
 }
 
 data EffClauseRes [copy] {
     next_tok: u64;
-    se_s: u64;
-    se_l: u64;
+    span_s: u64;
+    span_l: u64;
 }
 
-machine scan_one_eff_clause(ts: @|lex|::TokenStream, start_i: u64, is_sat: bool, allow_semi: bool) -> EffClauseRes {
-    let end_i: u64 = skip_effect_clause(ts, start_i, allow_semi);
+machine scan_one_eff_clause(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool) -> EffClauseRes {
+    let end_i: u64 = skip_effect_clause(src, ts, start_i, allow_semi);
     let s0: u64 = tok_start(ts, start_i);
     let e0: u64 = match end_i > start_i { true -> tok_end(ts, end_i - 1), _ -> s0 };
     EffClauseRes {
         next_tok: match end_i > start_i { true -> end_i, _ -> 0 },
-        se_s: match is_sat { true -> s0, _ -> 0 },
-        se_l: match is_sat && e0 >= s0 { true -> e0 - s0, _ -> 0 }
+        span_s: match end_i > start_i { true -> s0, _ -> 0 },
+        span_l: match end_i > start_i && e0 >= s0 { true -> e0 - s0, _ -> 0 }
     }
 }
 
@@ -1176,8 +1259,7 @@ data ContractStepRes [copy] {
     add_req: u64;
     add_con: u64;
     add_grp: u64;
-    hr: u8;
-    hc: u8;
+    eff: EffectClauseData;
     se_s: u64;
     se_l: u64;
 }
@@ -1195,70 +1277,103 @@ machine step_contract_token(
     fgp: u64,
     gpc: u64,
     grp: u64,
-    hr: u8,
-    hc: u8,
+    eff: EffectClauseData,
     se_s: u64,
     se_l: u64,
     prog: @mutable |arena|::ProgramArena
 ) -> ContractStepRes
 requires cur < 4092 {
+    let ctx_k: u8 = match cur_kind == |arena|::CONTRACT_NONE { true -> is_ctx_clause_ident(src, ts, cur), _ -> 0 };
     transition {
-        k == |lex|::TOK_REQUIRES -> ContractStepRes { next_tok: cur + 1, next_kind: |arena|::CONTRACT_REQUIRES, add_req: 0, add_con: 0, add_grp: 0, hr: hr, hc: hc, se_s: se_s, se_l: se_l },
-        k == |lex|::TOK_ENSURES  -> ContractStepRes { next_tok: cur + 1, next_kind: |arena|::CONTRACT_ENSURES, add_req: 0, add_con: 0, add_grp: 0, hr: hr, hc: hc, se_s: se_s, se_l: se_l },
-        k == |lex|::TOK_COMMA && cur_kind != |arena|::CONTRACT_NONE -> ContractStepRes { next_tok: cur + 1, next_kind: cur_kind, add_req: 0, add_con: 0, add_grp: 0, hr: hr, hc: hc, se_s: se_s, se_l: se_l },
-        k == |lex|::TOK_REACHES -> do_eff(ts, cur + 1, allow_semi, 1, hc, se_s, se_l, false),
-        k == |lex|::TOK_CRASHES -> do_eff(ts, cur + 1, allow_semi, hr, 1, se_s, se_l, false),
-        k == |lex|::TOK_SATISFIES && se_l == 0 -> do_eff(ts, cur + 1, allow_semi, hr, hc, se_s, se_l, true),
-        cur_kind != |arena|::CONTRACT_NONE -> do_expr(src, ts, cur, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, hr, hc, se_s, se_l, prog),
-        _ -> ContractStepRes { next_tok: 0, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, hr: hr, hc: hc, se_s: se_s, se_l: se_l }
+        k == |lex|::TOK_REQUIRES -> ContractStepRes { next_tok: cur + 1, next_kind: |arena|::CONTRACT_REQUIRES, add_req: 0, add_con: 0, add_grp: 0, eff: eff, se_s: se_s, se_l: se_l },
+        k == |lex|::TOK_ENSURES  -> ContractStepRes { next_tok: cur + 1, next_kind: |arena|::CONTRACT_ENSURES, add_req: 0, add_con: 0, add_grp: 0, eff: eff, se_s: se_s, se_l: se_l },
+        k == |lex|::TOK_COMMA && cur_kind != |arena|::CONTRACT_NONE -> ContractStepRes { next_tok: cur + 1, next_kind: cur_kind, add_req: 0, add_con: 0, add_grp: 0, eff: eff, se_s: se_s, se_l: se_l },
+        k == |lex|::TOK_REACHES -> do_reaches(src, ts, cur + 1, allow_semi, eff, se_s, se_l),
+        k == |lex|::TOK_CRASHES -> do_crashes(src, ts, cur + 1, allow_semi, eff, se_s, se_l),
+        k == |lex|::TOK_SUSPENDS -> do_bool_eff(ts, cur + 1, |arena|::EFF_HAS_SUSPENDS, |arena|::EFF_SUSPENDS, eff, se_s, se_l),
+        k == |lex|::TOK_BLOCKS   -> do_bool_eff(ts, cur + 1, |arena|::EFF_HAS_BLOCKS, |arena|::EFF_BLOCKS, eff, se_s, se_l),
+        k == |lex|::TOK_INVOKES  -> do_invokes(src, ts, cur + 1, allow_semi, eff, se_s, se_l),
+        k == |lex|::TOK_SATISFIES && se_l == 0 -> do_sat(src, ts, cur + 1, allow_semi, eff),
+        ctx_k == 1 -> ContractStepRes { next_tok: cur + 1, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: eff, se_s: se_s, se_l: se_l },
+        ctx_k == 2 -> ContractStepRes { next_tok: cur + 1, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: EffectClauseData { op_flags: eff.op_flags | |arena|::EFF_IS_CLEANUP, crashes_mask: eff.crashes_mask, reaches_s: eff.reaches_s, reaches_l: eff.reaches_l, invokes_s: eff.invokes_s, invokes_l: eff.invokes_l }, se_s: se_s, se_l: se_l },
+        cur_kind != |arena|::CONTRACT_NONE -> do_expr(src, ts, cur, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, eff, se_s, se_l, prog),
+        _ -> ContractStepRes { next_tok: 0, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: eff, se_s: se_s, se_l: se_l }
     }
 
-    machine do_eff(ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool, hr: u8, hc: u8, se_s: u64, se_l: u64, is_sat: bool) -> ContractStepRes {
-        let eff: EffClauseRes = scan_one_eff_clause(ts, start_i, is_sat, allow_semi);
-        transition is_sat {
-            true -> ContractStepRes { next_tok: eff.next_tok, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, hr: hr, hc: hc, se_s: eff.se_s, se_l: eff.se_l },
-            _ -> ContractStepRes { next_tok: eff.next_tok, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, hr: hr, hc: hc, se_s: se_s, se_l: se_l }
-        }
+    machine do_reaches(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool, eff: EffectClauseData, se_s: u64, se_l: u64) -> ContractStepRes {
+        let r: EffClauseRes = scan_one_eff_clause(src, ts, start_i, allow_semi);
+        let ne: EffectClauseData = EffectClauseData { op_flags: eff.op_flags | |arena|::EFF_HAS_REACHES, crashes_mask: eff.crashes_mask, reaches_s: r.span_s, reaches_l: r.span_l, invokes_s: eff.invokes_s, invokes_l: eff.invokes_l };
+        ContractStepRes { next_tok: r.next_tok, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: ne, se_s: se_s, se_l: se_l }
     }
 
-    machine do_expr(src: @[u8], ts: @|lex|::TokenStream, cur: u64, cur_kind: u8, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, grp: u64, hr: u8, hc: u8, se_s: u64, se_l: u64, prog: @mutable |arena|::ProgramArena) -> ContractStepRes {
+    machine do_crashes(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool, eff: EffectClauseData, se_s: u64, se_l: u64) -> ContractStepRes {
+        let end_i: u64 = skip_effect_clause(src, ts, start_i, allow_semi);
+        let cm: u8 = parse_crashes_tokens(src, ts, start_i, end_i);
+        let nt: u64 = match end_i > start_i && cm != 255 { true -> end_i, _ -> 0 };
+        let ne: EffectClauseData = EffectClauseData { op_flags: eff.op_flags | |arena|::EFF_HAS_CRASHES, crashes_mask: match cm != 255 { true -> eff.crashes_mask | cm, _ -> eff.crashes_mask }, reaches_s: eff.reaches_s, reaches_l: eff.reaches_l, invokes_s: eff.invokes_s, invokes_l: eff.invokes_l };
+        ContractStepRes { next_tok: nt, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: ne, se_s: se_s, se_l: se_l }
+    }
+
+    machine do_bool_eff(ts: @|lex|::TokenStream, next_i: u64, has_bit: u8, val_bit: u8, eff: EffectClauseData, se_s: u64, se_l: u64) -> ContractStepRes
+    requires next_i < 4093 {
+        let nk: u16 = tok_kind(ts, next_i);
+        let is_f: bool = nk == |lex|::TOK_FALSE;
+        let is_t: bool = nk == |lex|::TOK_TRUE;
+        let nf: u8 = match is_f { true -> (eff.op_flags | has_bit) & (~val_bit), _ -> eff.op_flags | has_bit | val_bit };
+        let adv: u64 = match is_f || is_t { true -> next_i + 1, _ -> next_i };
+        let ne: EffectClauseData = EffectClauseData { op_flags: nf, crashes_mask: eff.crashes_mask, reaches_s: eff.reaches_s, reaches_l: eff.reaches_l, invokes_s: eff.invokes_s, invokes_l: eff.invokes_l };
+        ContractStepRes { next_tok: adv, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: ne, se_s: se_s, se_l: se_l }
+    }
+
+    machine do_invokes(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool, eff: EffectClauseData, se_s: u64, se_l: u64) -> ContractStepRes {
+        let r: EffClauseRes = scan_one_eff_clause(src, ts, start_i, allow_semi);
+        let ne: EffectClauseData = EffectClauseData { op_flags: eff.op_flags | |arena|::EFF_HAS_INVOKES, crashes_mask: eff.crashes_mask, reaches_s: eff.reaches_s, reaches_l: eff.reaches_l, invokes_s: r.span_s, invokes_l: r.span_l };
+        ContractStepRes { next_tok: r.next_tok, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: ne, se_s: se_s, se_l: se_l }
+    }
+
+    machine do_sat(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, allow_semi: bool, eff: EffectClauseData) -> ContractStepRes {
+        let r: EffClauseRes = scan_one_eff_clause(src, ts, start_i, allow_semi);
+        ContractStepRes { next_tok: r.next_tok, next_kind: 0, add_req: 0, add_con: 0, add_grp: 0, eff: eff, se_s: r.span_s, se_l: r.span_l }
+    }
+
+    machine do_expr(src: @[u8], ts: @|lex|::TokenStream, cur: u64, cur_kind: u8, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, grp: u64, eff: EffectClauseData, se_s: u64, se_l: u64, prog: @mutable |arena|::ProgramArena) -> ContractStepRes {
         let oc: OneClauseRes = scan_one_contract_clause(src, ts, cur, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, prog);
         let ag: u64 = match oc.added_req > 0 && oc.added_contract == 0 { true -> 1, _ -> 0 };
-        ContractStepRes { next_tok: oc.next_tok, next_kind: cur_kind, add_req: oc.added_req, add_con: oc.added_contract, add_grp: ag, hr: hr, hc: hc, se_s: se_s, se_l: se_l }
+        ContractStepRes { next_tok: oc.next_tok, next_kind: cur_kind, add_req: oc.added_req, add_con: oc.added_contract, add_grp: ag, eff: eff, se_s: se_s, se_l: se_l }
     }
 }
 
-// Scan optional `requires`/`ensures`/`reaches`/`crashes`/`satisfies` clauses before `{` or `;` (strictly 2-state loop, 1 back-edge).
+// Scan optional `requires`/`ensures`/`reaches`/`crashes`/`suspends`/`blocks`/`invokes`/`satisfies` clauses before `{` or `;` (strictly 2-state loop).
 machine scan_contracts_ex(src: @[u8], ts: @|lex|::TokenStream, i: u64, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> ContractScanResult {
     let k: u16 = tok_kind(ts, i);
     let fr: u64 = match prog.req_count < 255 { true -> prog.req_count + 1, _ -> 0 };
     let fc: u64 = match prog.contract_count < 127 { true -> prog.contract_count + 1, _ -> 0 };
-    let is_cl: bool = k == |lex|::TOK_REQUIRES || k == |lex|::TOK_ENSURES || k == |lex|::TOK_REACHES || k == |lex|::TOK_CRASHES || k == |lex|::TOK_SATISFIES;
+    let is_cl: bool = is_header_clause_kw(k) || is_ctx_clause_ident(src, ts, i) != 0;
     transition is_cl && i < 4091 && fc > 0 {
-        true -> walk(src, ts, i, 0, allow_semi, first_p, p_cnt, fgp, gpc, fr, 0, fc, 0, 0, 0, 0, 0, 0, prog),
-        _ -> ContractScanResult { next_tok: i, first_req: 0, req_count: 0, first_contract: 0, contract_count: 0, has_reaches: 0, has_crashes: 0, sat_edge_start: 0, sat_edge_len: 0 }
+        true -> walk(src, ts, i, 0, allow_semi, first_p, p_cnt, fgp, gpc, fr, 0, fc, 0, 0, empty_eff_data(), 0, 0, prog),
+        _ -> ContractScanResult { next_tok: i, first_req: 0, req_count: 0, first_contract: 0, contract_count: 0, eff: empty_eff_data(), sat_edge_start: 0, sat_edge_len: 0 }
     }
 
-    machine walk(src: @[u8], ts: @|lex|::TokenStream, cur: u64, cur_kind: u8, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, fr: u64, rc: u64, fc: u64, cc: u64, grp: u64, hr: u8, hc: u8, se_s: u64, se_l: u64, prog: @mutable |arena|::ProgramArena) -> ContractScanResult {
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, cur: u64, cur_kind: u8, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, fr: u64, rc: u64, fc: u64, cc: u64, grp: u64, eff: EffectClauseData, se_s: u64, se_l: u64, prog: @mutable |arena|::ProgramArena) -> ContractScanResult {
         let k: u16 = tok_kind(ts, cur);
         transition {
             k == |lex|::TOK_LBRACE || (allow_semi && k == |lex|::TOK_SEMI)
-                -> ContractScanResult { next_tok: cur, first_req: match rc > 0 { true -> fr, _ -> 0 }, req_count: rc, first_contract: match cc > 0 { true -> fc, _ -> 0 }, contract_count: cc, has_reaches: hr, has_crashes: hc, sat_edge_start: se_s, sat_edge_len: se_l },
-            cc < 32 && rc < 32 && grp < 8 && cur < 4092 -> step(src, ts, cur, k, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, fr, rc, fc, cc, grp, hr, hc, se_s, se_l, prog),
+                -> ContractScanResult { next_tok: cur, first_req: match rc > 0 { true -> fr, _ -> 0 }, req_count: rc, first_contract: match cc > 0 { true -> fc, _ -> 0 }, contract_count: cc, eff: eff, sat_edge_start: se_s, sat_edge_len: se_l },
+            cc < 32 && rc < 32 && grp < 8 && cur < 4092 -> step(src, ts, cur, k, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, fr, rc, fc, cc, grp, eff, se_s, se_l, prog),
             _ -> err_cs(prog, tok_start(ts, cur))
         }
     }
 
     machine err_cs(prog: @mutable |arena|::ProgramArena, pos: u64) -> ContractScanResult {
         _ = |arena|::fail_program(prog, pos);
-        ContractScanResult { next_tok: 0, first_req: 0, req_count: 0, first_contract: 0, contract_count: 0, has_reaches: 0, has_crashes: 0, sat_edge_start: 0, sat_edge_len: 0 }
+        ContractScanResult { next_tok: 0, first_req: 0, req_count: 0, first_contract: 0, contract_count: 0, eff: empty_eff_data(), sat_edge_start: 0, sat_edge_len: 0 }
     }
 
-    machine step(src: @[u8], ts: @|lex|::TokenStream, cur: u64, k: u16, cur_kind: u8, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, fr: u64, rc: u64, fc: u64, cc: u64, grp: u64, hr: u8, hc: u8, se_s: u64, se_l: u64, prog: @mutable |arena|::ProgramArena) -> ContractScanResult
+    machine step(src: @[u8], ts: @|lex|::TokenStream, cur: u64, k: u16, cur_kind: u8, allow_semi: bool, first_p: u64, p_cnt: u64, fgp: u64, gpc: u64, fr: u64, rc: u64, fc: u64, cc: u64, grp: u64, eff: EffectClauseData, se_s: u64, se_l: u64, prog: @mutable |arena|::ProgramArena) -> ContractScanResult
     requires cc < 32, rc < 32, grp < 8, cur < 4092 {
-        let r: ContractStepRes = step_contract_token(src, ts, cur, k, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, hr, hc, se_s, se_l, prog);
+        let r: ContractStepRes = step_contract_token(src, ts, cur, k, cur_kind, allow_semi, first_p, p_cnt, fgp, gpc, grp, eff, se_s, se_l, prog);
         transition r.next_tok > cur && r.add_req <= 16 && r.add_con <= 1 && r.add_grp <= 1 {
-            true -> walk(src, ts, r.next_tok, r.next_kind, allow_semi, first_p, p_cnt, fgp, gpc, fr, rc + r.add_req, fc, cc + r.add_con, grp + r.add_grp, r.hr, r.hc, r.se_s, r.se_l, prog),
+            true -> walk(src, ts, r.next_tok, r.next_kind, allow_semi, first_p, p_cnt, fgp, gpc, fr, rc + r.add_req, fc, cc + r.add_con, grp + r.add_grp, r.eff, r.se_s, r.se_l, prog),
             _ -> err_cs(prog, tok_start(ts, cur))
         }
     }
@@ -1355,8 +1470,8 @@ requires m_idx < 4093 {
     machine ret_scan(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, cur: u64, depth: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires start_i < 4095 {
         let k: u16 = tok_kind(ts, cur);
-        let is_stop: bool = k == |lex|::TOK_LBRACE || k == |lex|::TOK_SEMI || k == |lex|::TOK_REQUIRES || k == |lex|::TOK_ENSURES
-            || k == |lex|::TOK_REACHES || k == |lex|::TOK_CRASHES || k == |lex|::TOK_SATISFIES || k == |lex|::TOK_EOF;
+        let is_stop: bool = k == |lex|::TOK_LBRACE || k == |lex|::TOK_SEMI || is_header_clause_kw(k) || k == |lex|::TOK_EOF
+            || (depth == 0 && is_ctx_clause_ident(src, ts, cur) != 0);
         transition {
             depth == 0 && is_stop && cur > start_i -> ret_span(src, ts, start_i, cur, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
             (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth < 16 && cur < 4095 -> ret_scan(src, ts, start_i, cur + 1, depth + 1, name_idx, flags, first_p, p_cnt, flt, ltc, fgp, gpc, prog),
@@ -1379,7 +1494,7 @@ requires m_idx < 4093 {
 
     machine after_ret(src: @[u8], ts: @|lex|::TokenStream, i: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         transition i < 4095 && tok_kind(ts, i) == |lex|::TOK_LBRACE {
-            true -> do_skip(ts, i, name_idx, flags, first_p, p_cnt, r_s, r_l, 0, 0, 0, 0, 0, 0, flt, ltc, fgp, gpc, prog),
+            true -> do_skip(ts, i, name_idx, flags, first_p, p_cnt, r_s, r_l, 0, 0, 0, 0, 0, 0, empty_eff_data(), flt, ltc, fgp, gpc, prog),
             _ -> scan_cs(src, ts, i, name_idx, flags, first_p, p_cnt, r_s, r_l, flt, ltc, fgp, gpc, prog)
         }
     }
@@ -1387,37 +1502,37 @@ requires m_idx < 4093 {
     machine scan_cs(src: @[u8], ts: @|lex|::TokenStream, i: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let cs_res: ContractScanResult = scan_contracts_ex(src, ts, i, false, first_p, p_cnt, fgp, gpc, prog);
         transition cs_res.next_tok > 0 {
-            true -> body_header(ts, cs_res.next_tok, name_idx, flags, first_p, p_cnt, r_s, r_l, cs_res.first_req, cs_res.req_count, cs_res.first_contract, cs_res.contract_count, cs_res.sat_edge_start, cs_res.sat_edge_len, flt, ltc, fgp, gpc, prog),
+            true -> body_header(ts, cs_res.next_tok, name_idx, flags, first_p, p_cnt, r_s, r_l, cs_res.first_req, cs_res.req_count, cs_res.first_contract, cs_res.contract_count, cs_res.sat_edge_start, cs_res.sat_edge_len, cs_res.eff, flt, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
 
-    machine body_header(ts: @|lex|::TokenStream, lb_idx: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+    machine body_header(ts: @|lex|::TokenStream, lb_idx: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         transition lb_idx < 4095 && tok_kind(ts, lb_idx) == |lex|::TOK_LBRACE {
-            true -> do_skip(ts, lb_idx, name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, flt, ltc, fgp, gpc, prog),
+            true -> do_skip(ts, lb_idx, name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, flt, ltc, fgp, gpc, prog),
             _ -> fail_zero(prog, tok_start(ts, lb_idx))
         }
     }
 
-    machine do_skip(ts: @|lex|::TokenStream, lb_idx: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    machine do_skip(ts: @|lex|::TokenStream, lb_idx: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires lb_idx < 4095 {
         let next_i: u64 = skip_braced_body(ts, lb_idx, prog);
         transition next_i > 1 {
-            true -> finish_m(ts, next_i, tok_start(ts, lb_idx), tok_end(ts, next_i - 1), name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, flt, ltc, fgp, gpc, prog),
+            true -> finish_m(ts, next_i, tok_start(ts, lb_idx), tok_end(ts, next_i - 1), name_idx, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, flt, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
 
-    machine finish_m(ts: @|lex|::TokenStream, next_i: u64, b_s: u64, b_e: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+    machine finish_m(ts: @|lex|::TokenStream, next_i: u64, b_s: u64, b_e: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let n_s: u64 = tok_start(ts, name_idx);
         let n_e: u64 = tok_end(ts, name_idx);
         transition n_e >= n_s && b_e >= b_s {
-            true -> push_m(next_i, flags | |arena|::FLAG_HAS_BODY, n_s, n_e - n_s, b_s, b_e - b_s, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, flt, ltc, fgp, gpc, prog),
+            true -> push_m(next_i, flags | |arena|::FLAG_HAS_BODY, n_s, n_e - n_s, b_s, b_e - b_s, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, se_s, se_l, eff, flt, ltc, fgp, gpc, prog),
             _ -> fail_zero(prog, n_s)
         }
     }
 
-    machine push_m(next_i: u64, flags: u8, n_s: u64, n_l: u64, b_s: u64, b_l: u64, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+    machine push_m(next_i: u64, flags: u8, n_s: u64, n_l: u64, b_s: u64, b_l: u64, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, se_s: u64, se_l: u64, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let d: |arena|::Decl = |arena|::Decl {
             kind: |arena|::DECL_MACHINE, flags: flags, copy_kind: |arena|::COPY_AFFINE, ret_lifetime_origin: 0,
             file_id: 0, parent_decl: 0,
@@ -1436,7 +1551,13 @@ requires m_idx < 4093 {
             align: 0,
             const_val: 0
         };
-        transition |arena|::push_decl(prog, d, n_s) {
+        let pushed: bool = |arena|::push_decl(prog, d, n_s);
+        let did: u64 = prog.decl_count;
+        match pushed {
+            true -> record_decl_effects(prog, did, eff),
+            _ -> {}
+        };
+        transition pushed {
             true -> next_i,
             _ -> 0
         }
@@ -1564,25 +1685,25 @@ machine scan_param_list(ts: @|lex|::TokenStream, start_i: u64, prog: @mutable |a
 }
 
 // Standalone 2-state helper to find end token of `-> RetType` span (replaces 15-param loop in scan_trait_op).
-machine find_ret_end(ts: @|lex|::TokenStream, start_i: u64) -> u64 {
-    walk(ts, start_i, 0)
-    machine walk(ts: @|lex|::TokenStream, cur: u64, depth: u64) -> u64 {
+machine find_ret_end(src: @[u8], ts: @|lex|::TokenStream, start_i: u64) -> u64 {
+    walk(src, ts, start_i, 0)
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, cur: u64, depth: u64) -> u64 {
         transition cur <= ts.count && cur < 4095 {
-            true -> step(ts, cur, depth),
+            true -> step(src, ts, cur, depth),
             _ -> 0
         }
     }
-    machine step(ts: @|lex|::TokenStream, cur: u64, depth: u64) -> u64
+    machine step(src: @[u8], ts: @|lex|::TokenStream, cur: u64, depth: u64) -> u64
     requires cur < 4095 {
         let k: u16 = ts.tokens[cur].kind;
-        let is_stop: bool = k == |lex|::TOK_LBRACE || k == |lex|::TOK_SEMI || k == |lex|::TOK_REQUIRES || k == |lex|::TOK_ENSURES
-            || k == |lex|::TOK_REACHES || k == |lex|::TOK_CRASHES || k == |lex|::TOK_SATISFIES || k == |lex|::TOK_EOF;
+        let is_stop: bool = k == |lex|::TOK_LBRACE || k == |lex|::TOK_SEMI || is_header_clause_kw(k) || k == |lex|::TOK_EOF
+            || (depth == 0 && is_ctx_clause_ident(src, ts, cur) != 0);
         transition {
             depth == 0 && is_stop -> cur,
-            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth < 16 -> walk(ts, cur + 1, depth + 1),
-            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET) && depth > 0 -> walk(ts, cur + 1, depth - 1),
-            k == |lex|::TOK_SHR && depth >= 2 -> walk(ts, cur + 1, depth - 2),
-            !is_stop -> walk(ts, cur + 1, depth),
+            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth < 16 -> walk(src, ts, cur + 1, depth + 1),
+            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET) && depth > 0 -> walk(src, ts, cur + 1, depth - 1),
+            k == |lex|::TOK_SHR && depth >= 2 -> walk(src, ts, cur + 1, depth - 2),
+            !is_stop -> walk(src, ts, cur + 1, depth),
             _ -> 0
         }
     }
@@ -1625,7 +1746,7 @@ requires m_idx < 4093 {
 
     machine do_ret(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires start_i < 4095 {
-        let end_i: u64 = find_ret_end(ts, start_i);
+        let end_i: u64 = find_ret_end(src, ts, start_i);
         let r_s: u64 = tok_start(ts, start_i);
         let r_e: u64 = match end_i > start_i { true -> tok_end(ts, end_i - 1), _ -> r_s };
         transition end_i > start_i && r_e >= r_s {
@@ -1637,10 +1758,12 @@ requires m_idx < 4093 {
     machine after_ret(src: @[u8], ts: @|lex|::TokenStream, i: u64, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let cs_res: ContractScanResult = scan_contracts_ex(src, ts, i, true, first_p, p_cnt, fgp, gpc, prog);
         let n_s: u64 = tok_start(ts, name_idx);
+        let has_r: u8 = match (cs_res.eff.op_flags & |arena|::EFF_HAS_REACHES) != 0 { true -> 1, _ -> 0 };
+        let has_c: u8 = match (cs_res.eff.op_flags & |arena|::EFF_HAS_CRASHES) != 0 { true -> 1, _ -> 0 };
         transition {
             cs_res.next_tok == 0 -> 0,
-            is_boundary != 0 && (cs_res.has_reaches == 0 || cs_res.has_crashes == 0) -> fail_open(prog, n_s),
-            true -> body_or_semi(ts, cs_res.next_tok, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_l, cs_res.first_req, cs_res.req_count, cs_res.first_contract, cs_res.contract_count, cs_res.has_reaches, cs_res.has_crashes, flt, ltc, fgp, gpc, prog)
+            is_boundary != 0 && (has_r == 0 || has_c == 0) -> fail_open(prog, n_s),
+            true -> body_or_semi(ts, cs_res.next_tok, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_l, cs_res.first_req, cs_res.req_count, cs_res.first_contract, cs_res.contract_count, has_r, has_c, cs_res.eff, flt, ltc, fgp, gpc, prog)
         }
     }
 
@@ -1649,27 +1772,27 @@ requires m_idx < 4093 {
         0
     }
 
-    machine body_or_semi(ts: @|lex|::TokenStream, i: u64, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, hr: u8, hc: u8, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+    machine body_or_semi(ts: @|lex|::TokenStream, i: u64, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, hr: u8, hc: u8, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let k: u16 = tok_kind(ts, i);
         transition {
-            k == |lex|::TOK_SEMI && i < 4095 -> emit_op(ts, i + 1, 0, 0, 0, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, hr, hc, flt, ltc, fgp, gpc, prog),
-            k == |lex|::TOK_LBRACE && i < 4095 -> skip_def(ts, i, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, hr, hc, flt, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_SEMI && i < 4095 -> emit_op(ts, i + 1, 0, 0, 0, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, hr, hc, eff, flt, ltc, fgp, gpc, prog),
+            k == |lex|::TOK_LBRACE && i < 4095 -> skip_def(ts, i, name_idx, trait_did, is_boundary, flags, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, hr, hc, eff, flt, ltc, fgp, gpc, prog),
             _ -> fail_zero(prog, tok_start(ts, i))
         }
     }
 
-    machine skip_def(ts: @|lex|::TokenStream, lb_idx: u64, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, hr: u8, hc: u8, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    machine skip_def(ts: @|lex|::TokenStream, lb_idx: u64, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, hr: u8, hc: u8, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires lb_idx < 4095 {
         let next_i: u64 = skip_braced_body(ts, lb_idx, prog);
         let b_s: u64 = tok_start(ts, lb_idx);
         let b_e: u64 = match next_i > 1 { true -> tok_end(ts, next_i - 1), _ -> b_s };
         transition next_i > 1 && b_e >= b_s {
-            true -> emit_op(ts, next_i, b_s, b_e - b_s, 1, name_idx, trait_did, is_boundary, flags | |arena|::FLAG_HAS_BODY | |arena|::FLAG_HAS_DEFAULT, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, hr, hc, flt, ltc, fgp, gpc, prog),
+            true -> emit_op(ts, next_i, b_s, b_e - b_s, 1, name_idx, trait_did, is_boundary, flags | |arena|::FLAG_HAS_BODY | |arena|::FLAG_HAS_DEFAULT, first_p, p_cnt, r_s, r_l, fr, rc, fc, cc, hr, hc, eff, flt, ltc, fgp, gpc, prog),
             _ -> 0
         }
     }
 
-    machine emit_op(ts: @|lex|::TokenStream, next_i: u64, b_s: u64, b_l: u64, has_def: u8, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, hr: u8, hc: u8, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+    machine emit_op(ts: @|lex|::TokenStream, next_i: u64, b_s: u64, b_l: u64, has_def: u8, name_idx: u64, trait_did: u64, is_boundary: u8, flags: u8, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, fc: u64, cc: u64, hr: u8, hc: u8, eff: EffectClauseData, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let n_s: u64 = tok_start(ts, name_idx);
         let n_e: u64 = tok_end(ts, name_idx);
         let n_l: u64 = match n_e >= n_s { true -> n_e - n_s, _ -> 0 };
@@ -1691,6 +1814,10 @@ requires m_idx < 4093 {
         };
         let pushed: bool = |arena|::push_decl(prog, d, n_s);
         let sig_did: u64 = prog.decl_count;
+        match pushed {
+            true -> record_decl_effects(prog, sig_did, eff),
+            _ -> {}
+        };
         let op: |arena|::TraitOp = |arena|::TraitOp {
             owner_trait: trait_did, sig_decl: sig_did, is_boundary: is_boundary, has_default: has_def, has_reaches: hr, has_crashes: hc
         };
@@ -1737,9 +1864,33 @@ requires trait_idx < 4093 {
         let fo0: u64 = match prog.trait_op_count < 255 { true -> prog.trait_op_count + 1, _ -> 0 };
         let pushed: bool = gp_res.next_tok > 0 && fp0 > 0 && fo0 > 0 && |arena|::push_decl(prog, d, n_s);
         let tdid: u64 = prog.decl_count;
-        transition pushed && tdid < 512 {
+        let bnd_ok: bool = !pushed || is_boundary == 0 || assign_boundary_bit(src, prog, tdid, n_s, n_l);
+        transition pushed && bnd_ok && tdid < 512 {
             true -> check_colon(src, ts, gp_res.next_tok, tdid, is_boundary, fp0, 0, fo0, 0, prog),
             _ -> 0
+        }
+    }
+
+    machine assign_boundary_bit(src: @[u8], prog: @mutable |arena|::ProgramArena, tdid: u64, n_s: u64, n_l: u64) -> bool {
+        let s_pe: [u8; 11] = "ProcessExit";
+        let is_pe: bool = span_eq_lit(src, n_s, n_l, @s_pe[..]);
+        let nb: u8 = prog.effects.next_boundary_bit;
+        transition {
+            tdid == 0 || tdid >= 512 -> false,
+            is_pe -> set_bit(prog, tdid, |arena|::BOUNDARY_BIT_PROCESS_EXIT, |arena|::REACH_BIT_PROCESS_EXIT, false),
+            nb >= 2 && nb <= |arena|::MAX_BOUNDARY_BITS -> set_bit(prog, tdid, nb, |arena|::bit_u64(nb), true),
+            _ -> |arena|::fail_program(prog, n_s)
+        }
+        machine set_bit(prog: @mutable |arena|::ProgramArena, tdid: u64, bit: u8, mask: u64, inc: bool) -> bool
+        requires tdid < 512 {
+            prog.effects.dirty = 1;
+            prog.effects.boundary_bit[tdid] = bit;
+            prog.effects.boundary_parent_mask[tdid] = mask;
+            match inc && prog.effects.next_boundary_bit <= |arena|::MAX_BOUNDARY_BITS {
+                true -> { prog.effects.next_boundary_bit = prog.effects.next_boundary_bit + 1; },
+                _ -> {}
+            };
+            true
         }
     }
 
@@ -3090,8 +3241,29 @@ machine check_op_conformance(
         let r_ens: u64 = count_ensures(prog, rd.first_contract, rd.contract_count);
         let i_ens: u64 = count_ensures(prog, id.first_contract, id.contract_count);
         transition reqs_ok && i_ens >= r_ens {
-            true -> true,
+            true -> check_effects_refine(prog, req_did, impl_did, id.name_start),
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_CONTRACT_MISMATCH, id.name_start)
+        }
+    }
+
+    machine check_effects_refine(prog: @mutable |arena|::ProgramArena, req_did: u64, impl_did: u64, pos: u64) -> bool
+    requires req_did < 512, impl_did < 512 {
+        let rf: u8 = prog.effects.decl_op_flags[req_did];
+        let inf: u8 = prog.effects.decl_op_flags[impl_did];
+        let rr: u64 = prog.effects.decl_reaches[req_did];
+        let ir: u64 = prog.effects.decl_reaches[impl_did];
+        let rc: u8 = prog.effects.decl_crashes[req_did];
+        let ic: u8 = prog.effects.decl_crashes[impl_did];
+        let ri: u64 = prog.effects.decl_invokes[req_did];
+        let ii: u64 = prog.effects.decl_invokes[impl_did];
+        let r_ok: bool = (rf & |arena|::EFF_HAS_REACHES) == 0 || ((ir & (~rr)) == 0);
+        let c_ok: bool = (rf & |arena|::EFF_HAS_CRASHES) == 0 || ((ic & (~rc)) == 0);
+        let op_m: u8 = |arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS;
+        let o_ok: bool = ((inf & op_m) & (~(rf & op_m))) == 0;
+        let i_ok: bool = (ii & (~ri)) == 0;
+        transition r_ok && c_ok && o_ok && i_ok {
+            true -> true,
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_EFFECT_TRAIT_REFINE, pos)
         }
     }
 
@@ -3508,6 +3680,241 @@ machine validate_conformances(src: @[u8], prog: @mutable |arena|::ProgramArena) 
     }
 }
 
+// --- M8 Post-scan boundary-parent closure and `reaches`/`invokes` resolution (strict 2-state loops) ---
+
+machine is_ident_byte(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
+}
+
+data EffNameRes [copy] {
+    ok: bool;
+    add_mask: u64;
+}
+
+machine resolve_one_eff_name(src: @[u8], prog: @mutable |arena|::ProgramArena, ns: u64, nl: u64, mode: u8) -> EffNameRes {
+    let s_none: [u8; 4] = "none";
+    let s_pe: [u8; 11] = "ProcessExit";
+    let is_none: bool = nl > 0 && span_eq_lit(src, ns, nl, @s_none[..]);
+    let is_pe: bool = mode == 0 && nl > 0 && span_eq_lit(src, ns, nl, @s_pe[..]);
+    transition {
+        nl == 0 -> fail_n(prog, ns),
+        is_none -> EffNameRes { ok: true, add_mask: 0 },
+        is_pe -> EffNameRes { ok: true, add_mask: |arena|::REACH_BIT_PROCESS_EXIT },
+        mode == 0 -> res_bnd(src, prog, ns, nl),
+        _ -> res_inv(src, prog, ns, nl)
+    }
+    machine fail_n(prog: @mutable |arena|::ProgramArena, pos: u64) -> EffNameRes {
+        _ = |arena|::fail_program(prog, pos);
+        EffNameRes { ok: false, add_mask: 0 }
+    }
+    machine res_bnd(src: @[u8], prog: @mutable |arena|::ProgramArena, ns: u64, nl: u64) -> EffNameRes {
+        let bdid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, ns, nl);
+        transition bdid > 0 && bdid < 512 {
+            true -> read_bm(prog, bdid),
+            _ -> fail_n(prog, ns)
+        }
+    }
+    machine read_bm(prog: @|arena|::ProgramArena, bdid: u64) -> EffNameRes
+    requires bdid < 512 {
+        EffNameRes { ok: true, add_mask: prog.effects.boundary_parent_mask[bdid] }
+    }
+    machine res_inv(src: @[u8], prog: @mutable |arena|::ProgramArena, ns: u64, nl: u64) -> EffNameRes {
+        let bit: u8 = |arena|::intern_invoke_bit(src, @mutable prog.effects, ns, nl);
+        transition bit > 0 {
+            true -> EffNameRes { ok: true, add_mask: |arena|::bit_u64(bit) },
+            _ -> fail_n(prog, ns)
+        }
+    }
+}
+
+// Parse `+`-separated names in src[s..s+l]; mode 0 = reaches (DECL_BOUNDARY), mode 1 = invokes (strict 2-state loop).
+machine parse_effect_name_list(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, s: u64, l: u64, mode: u8) -> bool
+requires did < 512 {
+    transition l > 0 && s <= src.length && l <= src.length - s {
+        true -> walk(src, prog, did, s, s + l, 0, false, mode),
+        _ -> |arena|::fail_program(prog, s)
+    }
+
+    machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, cur: u64, end: u64, mask: u64, has_any: bool, mode: u8) -> bool
+    requires did < 512, end <= src.length {
+        let p: u64 = skip_sep(src, cur, end);
+        transition p < end {
+            true -> step_name(src, prog, did, p, end, mask, mode),
+            _ -> commit(prog, did, mask, has_any, mode, end)
+        }
+    }
+
+    machine skip_sep(src: @[u8], cur: u64, end: u64) -> u64
+    requires end <= src.length {
+        walk_s(src, cur, end)
+        machine walk_s(src: @[u8], i: u64, end: u64) -> u64
+        requires end <= src.length {
+            transition i < end {
+                true -> step_s(src, i, end),
+                _ -> i
+            }
+        }
+        machine step_s(src: @[u8], i: u64, end: u64) -> u64
+        requires i < end, end <= src.length {
+            let b: u8 = src[i];
+            transition b == 32 || b == 9 || b == 10 || b == 13 || b == 43 || b == 44 {
+                true -> walk_s(src, i + 1, end),
+                _ -> i
+            }
+        }
+    }
+
+    machine scan_id_end(src: @[u8], cur: u64, end: u64) -> u64
+    requires end <= src.length {
+        walk_i(src, cur, end)
+        machine walk_i(src: @[u8], i: u64, end: u64) -> u64
+        requires end <= src.length {
+            transition i < end {
+                true -> step_i(src, i, end),
+                _ -> i
+            }
+        }
+        machine step_i(src: @[u8], i: u64, end: u64) -> u64
+        requires i < end, end <= src.length {
+            transition is_ident_byte(src[i]) {
+                true -> walk_i(src, i + 1, end),
+                _ -> i
+            }
+        }
+    }
+
+    machine skip_opt_gargs(src: @[u8], cur: u64, end: u64) -> u64
+    requires end <= src.length {
+        transition cur < end && src[cur] == 60 {
+            true -> walk_g(src, cur + 1, end, 1),
+            _ -> cur
+        }
+        machine walk_g(src: @[u8], i: u64, end: u64, dep: u64) -> u64
+        requires end <= src.length {
+            transition i < end && dep > 0 {
+                true -> step_g(src, i, end, dep),
+                _ -> i
+            }
+        }
+        machine step_g(src: @[u8], i: u64, end: u64, dep: u64) -> u64
+        requires i < end, end <= src.length, dep > 0 {
+            let b: u8 = src[i];
+            let nd: u64 = match b == 60 && dep < 16 { true -> dep + 1, _ -> match b == 62 { true -> dep - 1, _ -> dep } };
+            walk_g(src, i + 1, end, nd)
+        }
+    }
+
+    machine step_name(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, p: u64, end: u64, mask: u64, mode: u8) -> bool
+    requires did < 512, p < end, end <= src.length {
+        let id_e: u64 = scan_id_end(src, p, end);
+        let next_p: u64 = skip_opt_gargs(src, id_e, end);
+        let id_l: u64 = match id_e >= p { true -> id_e - p, _ -> 0 };
+        let r: EffNameRes = resolve_one_eff_name(src, prog, p, id_l, mode);
+        transition r.ok && next_p > p {
+            true -> walk(src, prog, did, next_p, end, mask | r.add_mask, true, mode),
+            _ -> false
+        }
+    }
+
+    machine commit(prog: @mutable |arena|::ProgramArena, did: u64, mask: u64, has_any: bool, mode: u8, err_p: u64) -> bool
+    requires did < 512 {
+        transition has_any {
+            true -> write_m(prog, did, mask, mode),
+            _ -> |arena|::fail_program(prog, err_p)
+        }
+    }
+
+    machine write_m(prog: @mutable |arena|::ProgramArena, did: u64, mask: u64, mode: u8) -> bool
+    requires did < 512 {
+        match mode == 0 {
+            true -> { prog.effects.decl_reaches[did] = mask; },
+            _ -> { prog.effects.decl_invokes[did] = mask; }
+        };
+        true
+    }
+}
+
+machine close_boundary_parents(prog: @mutable |arena|::ProgramArena) {
+    match prog.trait_parent_count > 0 {
+        true -> outer(prog, 0),
+        _ -> {}
+    };
+
+    machine outer(prog: @mutable |arena|::ProgramArena, pass: u64) {
+        transition pass < 8 {
+            true -> step_pass(prog, pass),
+            _ -> {}
+        }
+    }
+    machine step_pass(prog: @mutable |arena|::ProgramArena, pass: u64)
+    requires pass < 8 {
+        let changed: bool = inner(prog, 1, false);
+        transition changed {
+            true -> outer(prog, pass + 1),
+            _ -> {}
+        }
+    }
+    machine inner(prog: @mutable |arena|::ProgramArena, i: u64, ch: bool) -> bool {
+        transition i <= prog.trait_parent_count && i < 128 {
+            true -> step_tp(prog, i, ch),
+            _ -> ch
+        }
+    }
+    machine step_tp(prog: @mutable |arena|::ProgramArena, i: u64, ch: bool) -> bool
+    requires i < 128 {
+        let tp: |arena|::TraitParent = prog.trait_parents[i];
+        let c: u64 = tp.child_trait;
+        let p: u64 = tp.parent_trait;
+        let updated: bool = c > 0 && c < 512 && p > 0 && p < 512 && merge_bm(prog, c, p);
+        inner(prog, i + 1, ch || updated)
+    }
+    machine merge_bm(prog: @mutable |arena|::ProgramArena, c: u64, p: u64) -> bool
+    requires c < 512, p < 512 {
+        let both_b: bool = prog.decls[c].kind == |arena|::DECL_BOUNDARY && prog.decls[p].kind == |arena|::DECL_BOUNDARY;
+        let old_m: u64 = prog.effects.boundary_parent_mask[c];
+        let new_m: u64 = old_m | prog.effects.boundary_parent_mask[p];
+        match both_b && new_m != old_m {
+            true -> { prog.effects.boundary_parent_mask[c] = new_m; },
+            _ -> {}
+        };
+        both_b && new_m != old_m
+    }
+}
+
+machine resolve_effects(src: @[u8], prog: @mutable |arena|::ProgramArena) -> bool {
+    transition prog.effects.dirty == 0 {
+        true -> true,
+        _ -> run_res(src, prog)
+    }
+    machine run_res(src: @[u8], prog: @mutable |arena|::ProgramArena) -> bool {
+        close_boundary_parents(prog);
+        walk_d(src, prog, 1)
+    }
+
+    machine walk_d(src: @[u8], prog: @mutable |arena|::ProgramArena, i: u64) -> bool {
+        transition i <= prog.decl_count && i < 512 {
+            true -> step_d(src, prog, i),
+            _ -> true
+        }
+    }
+    machine step_d(src: @[u8], prog: @mutable |arena|::ProgramArena, i: u64) -> bool
+    requires i < 512 {
+        let fl: u8 = prog.effects.decl_op_flags[i];
+        let rs: u64 = prog.effects.reaches_start[i];
+        let rl: u64 = prog.effects.reaches_len[i];
+        let is0: u64 = prog.effects.invokes_start[i];
+        let il0: u64 = prog.effects.invokes_len[i];
+        let ok_r: bool = (fl & |arena|::EFF_HAS_REACHES) == 0
+            || parse_effect_name_list(src, prog, i, rs, rl, 0);
+        let ok_i: bool = ok_r && ((fl & |arena|::EFF_HAS_INVOKES) == 0
+            || parse_effect_name_list(src, prog, i, is0, il0, 1));
+        transition ok_i {
+            true -> walk_d(src, prog, i + 1),
+            _ -> false
+        }
+    }
+}
+
 // --- Entry points ---
 
 public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_start: u64, src_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
@@ -3528,6 +3935,37 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
     }
 
     machine run_chunks(src: @[u8], fid: u64, start: u64, end: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
+    requires end <= src.length, old_imp < 128, old_decl < 512 {
+        transition start <= end && end - start <= 4000 {
+            true -> run_whole(src, fid, start, end, old_imp, old_decl, ts, prog),
+            _ -> run_chunked(src, fid, start, end, old_imp, old_decl, ts, prog)
+        }
+    }
+
+    machine run_whole(src: @[u8], fid: u64, start: u64, end: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
+    requires start <= end, end <= src.length, old_imp < 128, old_decl < 512 {
+        let lex_ok: bool = |lex|::lex_slice(@src[start .. end], ts);
+        transition lex_ok {
+            true -> index_whole(src, fid, start, old_imp, old_decl, ts, prog),
+            _ -> fail_lex(ts, prog)
+        }
+    }
+
+    machine index_whole(src: @[u8], fid: u64, start: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
+    requires old_imp < 128, old_decl < 512 {
+        match start > 0 {
+            true -> shift_tokens(ts, start),
+            _ -> {}
+        };
+        let ok: bool = loop_items(src, ts, 1, prog);
+        |lex|::reset_tokens(ts);
+        transition ok {
+            true -> mark_ok(src, prog, fid, old_imp, old_decl),
+            _ -> false
+        }
+    }
+
+    machine run_chunked(src: @[u8], fid: u64, start: u64, end: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
     requires end <= src.length, old_imp < 128, old_decl < 512 {
         transition chunk_loop(src, start, end, ts, prog) {
             true -> mark_ok(src, prog, fid, old_imp, old_decl),
@@ -3600,6 +4038,7 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
         transition index_new_decls(src, prog, old_decl + 1)
             && resolve_layouts(src, prog)
             && resolve_trait_refs(src, prog)
+            && resolve_effects(src, prog)
             && validate_conformances(src, prog)
         {
             true -> set_ok(prog),

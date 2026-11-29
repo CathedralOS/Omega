@@ -944,11 +944,134 @@ machine test_check_m7_inheritance_boundaries_and_encapsulation(
     ok_t2 && ok5n && ok6n && ok6nc && ok7n && ok8n && ok9n
 }
 
+machine test_check_m8_reaches_and_crashes(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    let mutable prov: |arena|::ProviderTable;
+
+    // T1 + T2 + T3 + T4 Positive: boundary-parent closure (`NetSend: Net`), `reaches none` (`Rd::tot`), slot name != op reach (`WC::now` -> `TO`), `crashes Trap` + private inference.
+    let g34_p: [u8; 663] = "boundary trait Net{} boundary trait NetSend:Net{machine send()->u64 reaches NetSend crashes none;} S satisfies NetSend{machine send()->u64{1}} boundary trait Rd{machine tot()->u64 reaches none crashes none;} R satisfies Rd{machine tot()->u64{7}} boundary trait TO{} boundary trait WC{machine now()->u64 reaches TO crashes none;} W satisfies WC{machine now()->u64{9}} public machine may_trap()->Never crashes Trap{crash(Trap);} machine priv_trap()->Never{crash(Trap);} machine f()->u64 reaches NetSend{NetSend::send()} machine pure()->u64 reaches none{Rd::tot()} machine clk()->u64 reaches TO{WC::now()} machine main()->u64 reaches Net+NetSend+TO{f()^pure()^clk()}";
+    |arena|::reset_providers(@mutable prov, 1);
+    let ok_p: bool = |index|::scan_file(@g34_p[..], ts, prog)
+        && |arena|::bind_provider(@mutable prov, 2, 0, 1, |arena|::PROV_CHECKED, 4)
+        && |arena|::bind_provider(@mutable prov, 6, 0, 1, |arena|::PROV_CHECKED, 8)
+        && |arena|::bind_provider(@mutable prov, 11, 0, 1, |arena|::PROV_CHECKED, 13)
+        && compile_and_check_indexed_prov(@g34_p[..], @prov, ts, prog, mono, ir, cs) && cs.ok;
+
+    // T1 Negative: `reaches NetOnly` calling `File::w()` (`reaches FileWrite`) -> CHK_EFFECT_REACHES!
+    let t1_n: [u8; 206] = "machine main()->u64 reaches NetOnly{File::w()} boundary trait NetOnly{} boundary trait FileWrite{} boundary trait File{machine w()->u64 reaches FileWrite crashes none;} F satisfies File{machine w()->u64{1}}";
+    |arena|::reset_providers(@mutable prov, 1);
+    let ok1n: bool = |index|::scan_file(@t1_n[..], ts, prog)
+        && |arena|::bind_provider(@mutable prov, 4, 0, 1, |arena|::PROV_CHECKED, 6)
+        && !compile_and_check_indexed_prov(@t1_n[..], @prov, ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_EFFECT_REACHES;
+
+    // T2 Negative: `reaches none` calling `Con::w(65)` (`reaches StdOut`) -> CHK_EFFECT_REACHES!
+    let t2_n: [u8; 179] = "machine main()->u64 reaches none{Con::w(65)} boundary trait StdOut{} boundary trait Con{machine w(b:u8)->u64 reaches StdOut crashes none;} C satisfies Con{machine w(b:u8)->u64{1}}";
+    |arena|::reset_providers(@mutable prov, 1);
+    let ok2n: bool = |index|::scan_file(@t2_n[..], ts, prog)
+        && |arena|::bind_provider(@mutable prov, 3, 0, 1, |arena|::PROV_CHECKED, 5)
+        && !compile_and_check_indexed_prov(@t2_n[..], @prov, ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_EFFECT_REACHES;
+
+    // T3 Negative: slot name (`WallClock`) != op reach (`TimeObs`) -> CHK_EFFECT_REACHES!
+    let t3_n: [u8; 200] = "machine main()->u64 reaches WallClock{WallClock::now()} boundary trait TimeObs{} boundary trait WallClock{machine now()->u64 reaches TimeObs crashes none;} W satisfies WallClock{machine now()->u64{9}}";
+    |arena|::reset_providers(@mutable prov, 1);
+    let ok3n: bool = |index|::scan_file(@t3_n[..], ts, prog)
+        && |arena|::bind_provider(@mutable prov, 3, 0, 1, |arena|::PROV_CHECKED, 5)
+        && !compile_and_check_indexed_prov(@t3_n[..], @prov, ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_EFFECT_REACHES;
+
+    // T4 Negative: public default `crashes none` rejects `crash(Trap)` -> CHK_EFFECT_CRASHES!
+    let t4_n: [u8; 41] = "public machine bad()->Never{crash(Trap);}";
+    let ok4n: bool = !compile_and_check_mono(@t4_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_EFFECT_CRASHES;
+
+    ok_p && ok1n && ok2n && ok3n && ok4n
+}
+
+machine test_check_m8_suspends_blocks_and_invokes(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    // T5 + T6 + T7 Positive: `suspend park_op()`, `suspend block wait_op()`, and `invokes Cb` propagation.
+    let g35_p: [u8; 320] = "trait H{machine on_tick()->u64;} M satisfies H{machine on_tick()->u64{7}} machine run<const Cb:H>()->u64 invokes Cb{Cb::on_tick()} machine park_op()->u64 suspends{1} machine wait_op()->u64 suspends blocks{2} machine main()->u64 suspends blocks invokes Cb{let x:u64=suspend park_op();suspend block wait_op();x^run::<M>()}";
+    let ok_p: bool = compile_and_check_mono(@g35_p[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // T5 Negative 1: missing `suspend` ack -> CHK_ACK_MISSING!
+    let t5_n1: [u8; 74] = "machine main()->u64 suspends{park_op()} machine park_op()->u64 suspends{1}";
+    let ok5n1: bool = !compile_and_check_mono(@t5_n1[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_ACK_MISSING;
+
+    // T5 Negative 2: nested `1 + suspend park_op()` -> CHK_ACK_MISSING!
+    let t5_n2: [u8; 84] = "machine main()->u64 suspends{1+suspend park_op()} machine park_op()->u64 suspends{1}";
+    let ok5n2: bool = !compile_and_check_mono(@t5_n2[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_ACK_MISSING;
+
+    // T5 Negative 3: public caller omitting `suspends` -> CHK_EFFECT_SUSPENDS!
+    let t5_n3: [u8; 80] = "public machine main()->u64{suspend park_op()} machine park_op()->u64 suspends{1}";
+    let ok5n3: bool = !compile_and_check_mono(@t5_n3[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_EFFECT_SUSPENDS;
+
+    // T6 Negative 1: reversed `block suspend` -> CHK_ACK_MISSING!
+    let t6_n1: [u8; 104] = "machine main()->u64 suspends blocks{block suspend wait_op();0} machine wait_op()->u64 suspends blocks{1}";
+    let ok6n1: bool = !compile_and_check_mono(@t6_n1[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_ACK_MISSING;
+
+    // T6 Negative 2: public caller omitting `blocks` -> CHK_EFFECT_BLOCKS!
+    let t6_n2: [u8; 74] = "public machine main()->u64{block blk_op()} machine blk_op()->u64 blocks{1}";
+    let ok6n2: bool = !compile_and_check_mono(@t6_n2[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_EFFECT_BLOCKS;
+
+    // T7 Negative: `invokes none` calling `run::<M>()` (`invokes Cb`) -> CHK_EFFECT_INVOKES!
+    let t7_n: [u8; 175] = "machine main()->u64 invokes none{run::<M>()} trait H{machine on_tick()->u64;} M satisfies H{machine on_tick()->u64{7}} machine run<const Cb:H>()->u64 invokes Cb{Cb::on_tick()}";
+    let ok7n: bool = !compile_and_check_mono(@t7_n[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_EFFECT_INVOKES;
+
+    ok_p && ok5n1 && ok5n2 && ok5n3 && ok6n1 && ok6n2 && ok7n
+}
+
+machine test_check_m8_process_exit_and_trait_refine(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    // T8 + T9 Positive: `satisfies` effect refinement + conditional `ProcessExit::exit_process(7)` cleanly abandoning [linear] Tok on exit branch.
+    let g36_p: [u8; 388] = "boundary trait Out{} boundary trait T{machine w()->u64 reaches Out crashes Trap;} Ok satisfies T{machine w()->u64 reaches none crashes none{0}} data Tok [linear]{id:u64;} machine helper(t:Tok,bail:bool)->u64 reaches ProcessExit crashes none{transition bail{true->ProcessExit::exit_process(7),_->move t.id}} machine main()->u64 reaches ProcessExit{let t:Tok=Tok{id:5};helper(move t,false)}";
+    let ok_p: bool = compile_and_check_mono(@g36_p[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // T8 Negative 1: `reaches none` calling `ProcessExit::exit_process(1)` -> CHK_EFFECT_REACHES!
+    let t8_n1: [u8; 64] = "machine main()->Never reaches none{ProcessExit::exit_process(1)}";
+    let ok8n1: bool = !compile_and_check_mono(@t8_n1[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_EFFECT_REACHES;
+
+    // T8 Negative 2: `ProcessExit::exit_process(1)` inside `cleanup` -> CHK_CRASH_LINEAR_LEAK!
+    let t8_n2: [u8; 79] = "machine main()->Never reaches ProcessExit cleanup{ProcessExit::exit_process(1)}";
+    let ok8n2: bool = !compile_and_check_mono(@t8_n2[..], ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_CRASH_LINEAR_LEAK;
+
+    // T9 Negative 1: impl widens `reaches` (`Out` > `none`) -> CHK_EFFECT_TRAIT_REFINE!
+    let t9_n1: [u8; 167] = "boundary trait Out{} boundary trait T{machine w()->u64 reaches none crashes none;} Bad satisfies T{machine w()->u64 reaches Out crashes none{0}} machine main()->u64{0}";
+    let ok9n1: bool = !compile_and_check_mono(@t9_n1[..], ts, prog, mono, ir, cs) && prog.err_kind == |chk|::CHK_EFFECT_TRAIT_REFINE;
+
+    // T9 Negative 2: impl widens `blocks` -> CHK_EFFECT_TRAIT_REFINE!
+    let t9_n2: [u8; 154] = "boundary trait T{machine w()->u64 reaches none crashes none;} Bad satisfies T{machine w()->u64 reaches none crashes none blocks{0}} machine main()->u64{0}";
+    let ok9n2: bool = !compile_and_check_mono(@t9_n2[..], ts, prog, mono, ir, cs) && prog.err_kind == |chk|::CHK_EFFECT_TRAIT_REFINE;
+
+    ok_p && ok8n1 && ok8n2 && ok9n1 && ok9n2
+}
+
+machine run_m8_effects(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    transition {
+        !test_check_m8_reaches_and_crashes(ts, prog, mono, ir, cs) -> 34,
+        !test_check_m8_suspends_blocks_and_invokes(ts, prog, mono, ir, cs) -> 35,
+        !test_check_m8_process_exit_and_trait_refine(ts, prog, mono, ir, cs) -> 36,
+        _ -> 0
+    }
+}
+
 machine run_m7_traits_and_boundaries(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
     transition {
         !test_check_m7_traits_satisfies_and_dispatch(ts, prog, mono, ir, cs) -> 32,
         !test_check_m7_inheritance_boundaries_and_encapsulation(ts, prog, mono, ir, cs) -> 33,
-        _ -> 0
+        _ -> run_m8_effects(ts, prog, mono, ir, cs)
     }
 }
 

@@ -750,6 +750,10 @@ requires template_id < 512 {
         };
         let pushed: bool = |arena|::push_decl(prog, new_d, td.name_start);
         let new_did: u64 = prog.decl_count;
+        match pushed {
+            true -> |arena|::copy_decl_effects(prog, template_id, new_did),
+            _ -> {}
+        };
         transition pushed && new_did < 512 && new_mid < 128 {
             true -> write_mono(src, prog, mono, template_id, new_did, new_mid, subst, depth),
             _ -> AllocMonoRes { new_did: 0, new_mid: 0, ok: false }
@@ -2203,6 +2207,10 @@ public machine instantiate_decl(
         };
         let pushed: bool = |arena|::push_decl(prog, cd, cd0.name_start);
         let new_cid: u64 = prog.decl_count;
+        match pushed {
+            true -> |arena|::copy_decl_effects(prog, child_tid, new_cid),
+            _ -> {}
+        };
         transition pushed && new_cid < 512 && cmid < 128 {
             true -> finish_ch(src, prog, mono, template_id, new_outer, child_tid, new_cid, cmid, subst, depth, lim),
             _ -> false

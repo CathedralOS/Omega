@@ -1970,6 +1970,7 @@ data PathCallTarget [copy] {
     callee_id: u64;
     contract_id: u64;
     allow_bnd: bool;
+    invoke_bit: u8;
 }
 
 // Standalone acyclic resolver for `Base::op(...)` / `R::op(...)` — kept outside the `lower_expr` SCC!
@@ -1992,22 +1993,29 @@ machine resolve_path_call(
     let bnd_did: u64 = match gidx == 0 && sat_did == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_BOUNDARY, false, base_s, base_l), _ -> 0 };
     let tr_did: u64 = match gidx == 0 && sat_did == 0 && bnd_did == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_TRAIT, false, base_s, base_l), _ -> 0 };
     transition {
-        gidx > 0 && gidx <= 4 -> from_gparam(src, prog, mono, prov, @cur_s, gidx - 1, op_s, op_l, slot_arg_hash, pos),
+        gidx > 0 && gidx <= 4 -> from_gparam(src, prog, mono, prov, @cur_s, gidx - 1, base_s, base_l, op_s, op_l, slot_arg_hash, pos),
         sat_did > 0 && sat_did < 512 -> from_concrete_sat(src, prog, mono, sat_did, op_s, op_l, pos),
         bnd_did > 0 && bnd_did < 512 -> from_boundary_slot(src, prog, mono, prov, bnd_did, op_s, op_l, slot_arg_hash, pos),
         tr_did > 0 && cur_did > 0 && cur_did < 512 -> read_def_sat(src, prog, mono, cur_did, op_s, op_l),
-        _ -> PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false }
+        _ -> PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false, invoke_bit: 0 }
     }
 
-    machine from_gparam(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, cur_s: @|mono|::TypeSubst, k: u64, op_s: u64, op_l: u64, slot_arg_hash: u64, pos: u64) -> PathCallTarget
+    machine from_gparam(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, cur_s: @|mono|::TypeSubst, k: u64, base_s: u64, base_l: u64, op_s: u64, op_l: u64, slot_arg_hash: u64, pos: u64) -> PathCallTarget
     requires k < 4 {
         let sk: u8 = cur_s.arg_kinds[k];
         let did: u64 = cur_s.arg_consts[k];
         transition {
             sk == |arena|::GPARAM_BOUNDARY && did > 0 && did < 512 -> from_boundary_slot(src, prog, mono, prov, did, op_s, op_l, slot_arg_hash, pos),
-            sk == |arena|::GPARAM_TRAIT_IMPL && did > 0 && did < 512 -> dispatch_sat(src, prog, mono, did, op_s, op_l, 0, false),
-            _ -> PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false }
+            sk == |arena|::GPARAM_TRAIT_IMPL && did > 0 && did < 512 -> dispatch_gparam_sat(src, prog, mono, did, base_s, base_l, op_s, op_l),
+            _ -> PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false, invoke_bit: 0 }
         }
+    }
+
+    machine dispatch_gparam_sat(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, sat_did: u64, base_s: u64, base_l: u64, op_s: u64, op_l: u64) -> PathCallTarget
+    requires sat_did < 512 {
+        let ib: u8 = |arena|::intern_invoke_bit(src, @mutable prog.effects, base_s, base_l);
+        let t: PathCallTarget = dispatch_sat(src, prog, mono, sat_did, op_s, op_l, 0, false);
+        PathCallTarget { kind: t.kind, callee_id: t.callee_id, contract_id: t.contract_id, allow_bnd: t.allow_bnd, invoke_bit: ib }
     }
 
     machine from_concrete_sat(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, sat_did: u64, op_s: u64, op_l: u64, pos: u64) -> PathCallTarget
@@ -2027,12 +2035,12 @@ machine resolve_path_call(
 
     machine fail_direct(mono: @mutable |mono|::MonoTable, pos: u64) -> PathCallTarget {
         _ = |mono|::fail_mono(mono, |arena|::CHK_BOUNDARY_DIRECT_CALL, pos);
-        PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false }
+        PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false, invoke_bit: 0 }
     }
 
     machine fail_unbound(mono: @mutable |mono|::MonoTable, pos: u64) -> PathCallTarget {
         _ = |mono|::fail_mono(mono, |arena|::CHK_BOUNDARY_UNBOUND, pos);
-        PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false }
+        PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false, invoke_bit: 0 }
     }
 
     machine read_def_sat(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, cur_did: u64, op_s: u64, op_l: u64) -> PathCallTarget
@@ -2040,7 +2048,7 @@ machine resolve_path_call(
         let sat_did: u64 = prog.decls[cur_did].const_val;
         transition sat_did > 0 && sat_did < 512 {
             true -> dispatch_sat(src, prog, mono, sat_did, op_s, op_l, 0, true),
-            _ -> PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false }
+            _ -> PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false, invoke_bit: 0 }
         }
     }
 
@@ -2049,14 +2057,14 @@ machine resolve_path_call(
         let req_did: u64 = find_boundary_req_op(src, prog, slot_did, op_s, op_l);
         let pl: |arena|::ProviderLookupRes = |arena|::lookup_provider(prov, slot_did, slot_arg_hash);
         transition {
-            req_did == 0 -> PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false },
+            req_did == 0 -> PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false, invoke_bit: 0 },
             !pl.found || pl.ambiguous -> fail_unbound(mono, pos),
             pl.prov_kind == |arena|::PROV_CHECKED && pl.prov_decl > 0 && pl.prov_decl < 512
                 -> dispatch_sat(src, prog, mono, pl.prov_decl, op_s, op_l, req_did, true),
             pl.prov_kind == |arena|::PROV_NATIVE && pl.prov_decl >= 1 && pl.prov_decl <= 5
-                -> PathCallTarget { kind: 2, callee_id: pl.prov_decl, contract_id: req_did, allow_bnd: true },
+                -> PathCallTarget { kind: 2, callee_id: pl.prov_decl, contract_id: req_did, allow_bnd: true, invoke_bit: 0 },
             pl.prov_kind == |arena|::PROV_NATIVE && pl.prov_decl > 0 && pl.prov_decl < 512
-                -> PathCallTarget { kind: 1, callee_id: pl.prov_decl, contract_id: req_did, allow_bnd: true },
+                -> PathCallTarget { kind: 1, callee_id: pl.prov_decl, contract_id: req_did, allow_bnd: true, invoke_bit: 0 },
             _ -> fail_unbound(mono, pos)
         }
     }
@@ -2066,7 +2074,7 @@ machine resolve_path_call(
         let r_slot: u64 = find_sat_row_for_op(src, prog, sat_did, op_s, op_l);
         transition r_slot > 0 && r_slot < 256 {
             true -> call_row(src, prog, mono, r_slot, sat_did, contract_id, allow_bnd),
-            _ -> PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false }
+            _ -> PathCallTarget { kind: 0, callee_id: 0, contract_id: 0, allow_bnd: false, invoke_bit: 0 }
         }
     }
 
@@ -2079,7 +2087,48 @@ machine resolve_path_call(
             true -> |mono|::instantiate_default_op(src, prog, mono, row.impl_decl, sat_did, next_d),
             _ -> row.impl_decl
         };
-        PathCallTarget { kind: 1, callee_id: callee_id, contract_id: contract_id, allow_bnd: allow_bnd }
+        PathCallTarget { kind: 1, callee_id: callee_id, contract_id: contract_id, allow_bnd: allow_bnd, invoke_bit: 0 }
+    }
+}
+
+machine lower_process_exit_call(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    arg_i: u64,
+    pos: u64,
+    base: u64,
+    ir: @mutable |fir|::FlatIR
+) -> ExprResult {
+    let code: ExprResult = lower_arg_expr(src, ts, arg_i, base, |fir|::TY_I32, ir);
+    transition code.val_id > 0 && code.next_tok < 4095 && tok_kind(ts, code.next_tok) == |lex|::TOK_RPAREN {
+        true -> emit_pe(code.val_id, code.next_tok + 1, pos, ir),
+        _ -> err_expr(ir, pos)
+    }
+    machine emit_pe(code_v: u64, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let iid: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PROCESS_EXIT, type_id: |fir|::TY_NEVER, dst: 0, arg0: code_v, arg1: 0, imm: 0, src_tok: pos }, pos);
+        let dummy: u64 = match iid > 0 {
+            true -> |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_NEVER, def_inst: iid, src_tok: pos }, pos),
+            _ -> 0
+        };
+        transition dummy > 0 {
+            true -> ExprResult { val_id: dummy, type_id: |fir|::TY_NEVER, next_tok: next_i },
+            _ -> err_expr(ir, pos)
+        }
+    }
+}
+
+machine stamp_inst_invoke(ir: @mutable |fir|::FlatIR, vid: u64, inv_bit: u8) {
+    transition inv_bit > 0 && vid > 0 && vid < 512 {
+        true -> do_stamp(ir, vid, inv_bit),
+        _ -> {}
+    }
+    machine do_stamp(ir: @mutable |fir|::FlatIR, vid: u64, inv_bit: u8)
+    requires vid < 512 {
+        let iid: u64 = ir.vals[vid].def_inst;
+        match iid > 0 && iid < 512 {
+            true -> { ir.inst_invoke_bit[iid] = inv_bit; },
+            _ -> {}
+        };
     }
 }
 
@@ -2100,11 +2149,25 @@ machine lower_path_call(
     expected_ty: u16,
     ir: @mutable |fir|::FlatIR
 ) -> ExprResult {
-    let tgt: PathCallTarget = resolve_path_call(src, prog, mono, prov, ir.decl_id, base_s, base_l, op_s, op_l, slot_arg_hash, pos);
-    transition {
-        tgt.kind == 1 -> lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, tgt.callee_id, tgt.contract_id, tgt.allow_bnd, pos, base, expected_ty, ir),
-        tgt.kind == 2 && arg_i < 4096 -> lower_io_call(src, ts, arg_i, tgt.callee_id, pos, base, expected_ty, ir),
-        _ -> err_expr(ir, pos)
+    let s_pe: [u8; 11] = "ProcessExit";
+    let s_ep: [u8; 12] = "exit_process";
+    let is_pe: bool = span_eq(src, base_s, base_l, @s_pe[..]) && span_eq(src, op_s, op_l, @s_ep[..]);
+    transition is_pe {
+        true -> lower_process_exit_call(src, ts, arg_i, pos, base, ir),
+        _ -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir)
+    }
+    machine lower_normal(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, base_s: u64, base_l: u64, op_s: u64, op_l: u64, arg_i: u64, slot_arg_hash: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let tgt: PathCallTarget = resolve_path_call(src, prog, mono, prov, ir.decl_id, base_s, base_l, op_s, op_l, slot_arg_hash, pos);
+        transition {
+            tgt.kind == 1 -> do_call1(src, prog, mono, prov, ts, arg_i, tgt, pos, base, expected_ty, ir),
+            tgt.kind == 2 && arg_i < 4096 -> lower_io_call(src, ts, arg_i, tgt.callee_id, pos, base, expected_ty, ir),
+            _ -> err_expr(ir, pos)
+        }
+    }
+    machine do_call1(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, arg_i: u64, tgt: PathCallTarget, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let res: ExprResult = lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, tgt.callee_id, tgt.contract_id, tgt.allow_bnd, pos, base, expected_ty, ir);
+        stamp_inst_invoke(ir, res.val_id, tgt.invoke_bit);
+        res
     }
 }
 
@@ -2668,6 +2731,88 @@ requires i < 4088 {
     }
 }
 
+data AckPrefixRes [copy] {
+    ok: bool;
+    ack_flags: u8;
+    next_tok: u64;
+}
+
+machine parse_ack_prefix(ts: @|lex|::TokenStream, i: u64, allow_suspend: bool, pos: u64, ir: @mutable |fir|::FlatIR) -> AckPrefixRes {
+    let k0: u16 = tok_kind(ts, i);
+    let k1: u16 = match i < 4094 { true -> tok_kind(ts, i + 1), _ -> |lex|::TOK_EOF };
+    let k2: u16 = match i < 4093 { true -> tok_kind(ts, i + 2), _ -> |lex|::TOK_EOF };
+    transition {
+        k0 == |lex|::TOK_SUSPEND && !allow_suspend -> fail_ack(ir, pos),
+        k0 == |lex|::TOK_SUSPEND && k1 == |lex|::TOK_SUSPEND -> fail_ack(ir, pos),
+        k0 == |lex|::TOK_SUSPEND && k1 == |lex|::TOK_BLOCK && (k2 == |lex|::TOK_SUSPEND || k2 == |lex|::TOK_BLOCK) -> fail_ack(ir, pos),
+        k0 == |lex|::TOK_SUSPEND && k1 == |lex|::TOK_BLOCK && i < 4093 -> AckPrefixRes { ok: true, ack_flags: |fir|::INST_ACK_SUSPEND | |fir|::INST_ACK_BLOCK, next_tok: i + 2 },
+        k0 == |lex|::TOK_SUSPEND && i < 4094 -> AckPrefixRes { ok: true, ack_flags: |fir|::INST_ACK_SUSPEND, next_tok: i + 1 },
+        k0 == |lex|::TOK_BLOCK && (k1 == |lex|::TOK_SUSPEND || k1 == |lex|::TOK_BLOCK) -> fail_ack(ir, pos),
+        k0 == |lex|::TOK_BLOCK && i < 4094 -> AckPrefixRes { ok: true, ack_flags: |fir|::INST_ACK_BLOCK, next_tok: i + 1 },
+        _ -> AckPrefixRes { ok: true, ack_flags: 0, next_tok: i }
+    }
+    machine fail_ack(ir: @mutable |fir|::FlatIR, pos: u64) -> AckPrefixRes {
+        _ = |fir|::fail_ir_kind(ir, |arena|::CHK_ACK_MISSING, pos);
+        AckPrefixRes { ok: false, ack_flags: 0, next_tok: 0 }
+    }
+}
+
+machine stamp_call_ack(ir: @mutable |fir|::FlatIR, vid: u64, ack_flags: u8) {
+    transition ack_flags != 0 && vid > 0 && vid < 512 {
+        true -> do_s(ir, vid, ack_flags),
+        _ -> {}
+    }
+    machine do_s(ir: @mutable |fir|::FlatIR, vid: u64, ack_flags: u8)
+    requires vid < 512 {
+        let iid: u64 = ir.vals[vid].def_inst;
+        match iid > 0 && iid < 512 {
+            true -> { ir.inst_flags[iid] = ir.inst_flags[iid] | ack_flags; },
+            _ -> {}
+        };
+    }
+}
+
+machine is_infix_op_tok(k: u16) -> bool {
+    k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS || k == |lex|::TOK_STAR || k == |lex|::TOK_SLASH || k == |lex|::TOK_PERCENT
+        || k == |lex|::TOK_AMP || k == |lex|::TOK_PIPE || k == |lex|::TOK_CARET || k == |lex|::TOK_SHL || k == |lex|::TOK_SHR
+        || k == |lex|::TOK_EQ2 || k == |lex|::TOK_NEQ || k == |lex|::TOK_LT || k == |lex|::TOK_LE || k == |lex|::TOK_GT || k == |lex|::TOK_GE
+        || k == |lex|::TOK_AMP2 || k == |lex|::TOK_PIPE2 || k == |lex|::TOK_AS
+}
+
+machine lower_crash_expr(src: @[u8], ts: @|lex|::TokenStream, i: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+requires i < 4091 {
+    let pos: u64 = tok_abs_start(ts, i, base);
+    let ok_syn: bool = tok_kind(ts, i + 1) == |lex|::TOK_LPAREN
+        && tok_kind(ts, i + 2) == |lex|::TOK_IDENT
+        && tok_kind(ts, i + 3) == |lex|::TOK_RPAREN;
+    let c_s: u64 = tok_abs_start(ts, i + 2, base);
+    let c_l: u64 = tok_len(ts, i + 2);
+    let s_trap: [u8; 4] = "Trap";
+    let s_abort: [u8; 5] = "Abort";
+    let cause: u64 = match span_eq(src, c_s, c_l, @s_trap[..]) {
+        true -> |arena|::CRASH_TRAP as u64,
+        _ -> match span_eq(src, c_s, c_l, @s_abort[..]) {
+            true -> |arena|::CRASH_ABORT as u64,
+            _ -> 0
+        }
+    };
+    transition ok_syn && cause > 0 {
+        true -> emit_c(cause, i + 4, pos, ir),
+        _ -> err_expr(ir, pos)
+    }
+    machine emit_c(cause: u64, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let iid: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CRASH, type_id: |fir|::TY_NEVER, dst: 0, arg0: cause, arg1: 0, imm: 0, src_tok: pos }, pos);
+        let dummy: u64 = match iid > 0 {
+            true -> |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_NEVER, def_inst: iid, src_tok: pos }, pos),
+            _ -> 0
+        };
+        transition dummy > 0 {
+            true -> ExprResult { val_id: dummy, type_id: |fir|::TY_NEVER, next_tok: next_i },
+            _ -> err_expr(ir, pos)
+        }
+    }
+}
+
 // Standalone acyclic atom lowerer (no parens/match/prefix; postfix `as` handled here).
 machine lower_simple_atom(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
     let has_cast: bool = i < 4093 && tok_kind(ts, i + 1) == |lex|::TOK_AS;
@@ -2679,6 +2824,9 @@ machine lower_simple_atom(src: @[u8], prog: @mutable |arena|::ProgramArena, mono
     }
     machine dispatch_atom(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
         transition {
+            tok_kind(ts, i) == |lex|::TOK_CRASH && i < 4091 -> lower_crash_expr(src, ts, i, base, ir),
+            tok_kind(ts, i) == |lex|::TOK_SUSPEND -> reject_nested_suspend(ts, i, base, ir),
+            tok_kind(ts, i) == |lex|::TOK_BLOCK && i < 4094 -> lower_block_atom(src, prog, mono, prov, ts, i, base, expected_ty, ir),
             tok_kind(ts, i) == |lex|::TOK_AT && i < 4090 -> lower_borrow_expr(src, prog, ts, i, base, expected_ty, ir),
             tok_kind(ts, i) == |lex|::TOK_STRING && expected_ty == |fir|::TY_SLICE && i < 4095 -> lower_slice_arg(src, ts, i, |fir|::TY_U8, false, base, ir),
             tok_kind(ts, i) == |lex|::TOK_MOVE && i < 4092 && tok_kind(ts, i + 1) == |lex|::TOK_IDENT && tok_kind(ts, i + 2) == |lex|::TOK_DOT && tok_kind(ts, i + 3) == |lex|::TOK_IDENT
@@ -2694,6 +2842,33 @@ machine lower_simple_atom(src: @[u8], prog: @mutable |arena|::ProgramArena, mono
             tok_kind(ts, i) == |lex|::TOK_IDENT && lookup_place(src, ir, tok_abs_start(ts, i, base), tok_len(ts, i)) == 0 -> lower_const_ref(src, prog, mono, i, tok_abs_start(ts, i, base), tok_len(ts, i), expected_ty, ir),
             _ -> lower_leaf(src, ts, i, base, expected_ty, ir)
         }
+    }
+    machine reject_nested_suspend(ts: @|lex|::TokenStream, i: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let pos: u64 = tok_abs_start(ts, i, base);
+        _ = |fir|::fail_ir_kind(ir, |arena|::CHK_ACK_MISSING, pos);
+        ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+    }
+    machine lower_block_atom(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let pos: u64 = tok_abs_start(ts, i, base);
+        let ap: AckPrefixRes = parse_ack_prefix(ts, i, false, pos, ir);
+        transition ap.ok {
+            true -> do_blk(src, prog, mono, prov, ts, ap.next_tok, ap.ack_flags, base, expected_ty, ir),
+            _ -> ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+        }
+    }
+    machine do_blk(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, next_i: u64, ack_f: u8, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let res: ExprResult = match tok_kind(ts, next_i) == |lex|::TOK_IDENT && next_i < 4088 && tok_kind(ts, next_i + 1) == |lex|::TOK_COLON2 && tok_kind(ts, next_i + 2) == |lex|::TOK_LT {
+            true -> lower_turbofish_atom(src, prog, mono, prov, ts, next_i, base, expected_ty, ir),
+            _ -> match tok_kind(ts, next_i) == |lex|::TOK_IDENT && next_i < 4091 && tok_kind(ts, next_i + 1) == |lex|::TOK_COLON2 && tok_kind(ts, next_i + 2) == |lex|::TOK_IDENT && tok_kind(ts, next_i + 3) == |lex|::TOK_LPAREN {
+                true -> lower_path_call(src, prog, mono, prov, ts, tok_abs_start(ts, next_i, base), tok_len(ts, next_i), tok_abs_start(ts, next_i + 2, base), tok_len(ts, next_i + 2), next_i + 4, 0, tok_abs_start(ts, next_i, base), base, expected_ty, ir),
+                _ -> match tok_kind(ts, next_i) == |lex|::TOK_IDENT && next_i < 4094 && tok_kind(ts, next_i + 1) == |lex|::TOK_LPAREN {
+                    true -> lower_call(src, prog, mono, prov, ts, next_i, base, expected_ty, ir),
+                    _ -> err_expr(ir, tok_abs_start(ts, next_i, base))
+                }
+            }
+        };
+        stamp_call_ack(ir, res.val_id, ack_f);
+        res
     }
 }
 
@@ -3653,6 +3828,36 @@ machine lower_expr(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @muta
     }
 }
 
+// Top-level expression lowerer for positions that legally permit `suspend` (`let` RHS, transition subject, terminal expr).
+machine lower_expr_top(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+    let k: u16 = tok_kind(ts, i);
+    transition k == |lex|::TOK_SUSPEND || k == |lex|::TOK_BLOCK {
+        true -> do_ack_expr(src, prog, mono, prov, ts, i, base, expected_ty, ir),
+        _ -> lower_expr(src, prog, mono, prov, ts, i, base, expected_ty, ir)
+    }
+    machine do_ack_expr(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let pos: u64 = tok_abs_start(ts, i, base);
+        let ap: AckPrefixRes = parse_ack_prefix(ts, i, true, pos, ir);
+        transition ap.ok {
+            true -> run_call(src, prog, mono, prov, ts, ap.next_tok, ap.ack_flags, pos, base, expected_ty, ir),
+            _ -> ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+        }
+    }
+    machine run_call(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, next_i: u64, ack_f: u8, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let res: ExprResult = lower_simple_atom(src, prog, mono, prov, ts, next_i, base, expected_ty, ir);
+        let bad_nest: bool = res.val_id > 0 && (ack_f & |fir|::INST_ACK_SUSPEND) != 0 && is_infix_op_tok(tok_kind(ts, res.next_tok));
+        stamp_call_ack(ir, res.val_id, ack_f);
+        transition bad_nest {
+            true -> fail_nest(ir, pos),
+            _ -> res
+        }
+    }
+    machine fail_nest(ir: @mutable |fir|::FlatIR, pos: u64) -> ExprResult {
+        _ = |fir|::fail_ir_kind(ir, |arena|::CHK_ACK_MISSING, pos);
+        ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+    }
+}
+
 // Standalone acyclic helper for one guarded arm `<guard> -> <expr>,` in multi-arm transition.
 machine lower_one_guard_arm(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 {
     let cond: ExprResult = lower_expr(src, prog, mono, prov, ts, cur, base, |fir|::TY_BOOL, ir);
@@ -3775,7 +3980,7 @@ requires tr_idx < 4089 {
 
     machine lower_subject_transition(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, tr_idx: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool
     requires tr_idx < 4089 {
-        let cond: ExprResult = lower_expr(src, prog, mono, prov, ts, tr_idx + 1, base, |fir|::TY_BOOL, ir);
+        let cond: ExprResult = lower_expr_top(src, prog, mono, prov, ts, tr_idx + 1, base, |fir|::TY_BOOL, ir);
         transition cond.val_id > 0 && cond.next_tok < 4089
             && tok_kind(ts, cond.next_tok) == |lex|::TOK_LBRACE
             && tok_kind(ts, cond.next_tok + 1) == |lex|::TOK_TRUE
@@ -3817,7 +4022,7 @@ requires tr_idx < 4089 {
     }
     machine eval_arm1(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, br_id: u64, arm1_i: u64, rty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool {
         let exp_ty: u16 = match rty == |fir|::TY_NEVER { true -> |fir|::TY_NONE, _ -> rty };
-        let a1: ExprResult = lower_expr(src, prog, mono, prov, ts, arm1_i, base, exp_ty, ir);
+        let a1: ExprResult = lower_expr_top(src, prog, mono, prov, ts, arm1_i, base, exp_ty, ir);
         transition a1.val_id > 0 {
             true -> check_arm1_end(src, prog, mono, prov, ts, br_id, a1.val_id, a1.next_tok, rty, a1.type_id, pos, base, ir),
             _ -> |fir|::fail_ir(ir, pos)
@@ -3862,7 +4067,7 @@ requires tr_idx < 4089 {
     }
     machine eval_arm2(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, arm2_i: u64, rty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool {
         let exp_ty: u16 = match rty == |fir|::TY_NEVER { true -> |fir|::TY_NONE, _ -> rty };
-        let a2: ExprResult = lower_expr(src, prog, mono, prov, ts, arm2_i, base, exp_ty, ir);
+        let a2: ExprResult = lower_expr_top(src, prog, mono, prov, ts, arm2_i, base, exp_ty, ir);
         transition a2.val_id > 0 {
             true -> check_arm2_end(src, prog, ts, a2.val_id, a2.next_tok, rty, a2.type_id, pos, ir),
             _ -> |fir|::fail_ir(ir, pos)
@@ -4400,7 +4605,7 @@ requires let_idx < 4084 {
     }
 
     machine init_record_expr(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, expr_i: u64, pid: u64, n_pos: u64, ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> u64 {
-        let rhs: ExprResult = lower_expr(src, prog, mono, prov, ts, expr_i, base, ty, ir);
+        let rhs: ExprResult = lower_expr_top(src, prog, mono, prov, ts, expr_i, base, ty, ir);
         transition rhs.val_id > 0 && rhs.next_tok < 4095 && tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI {
             true -> emit_store(rhs.next_tok + 1, pid, rhs.val_id, ty, n_pos, ir),
             _ -> fail_zero(ir, n_pos)
@@ -4408,7 +4613,7 @@ requires let_idx < 4084 {
     }
 
     machine init_local(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, expr_i: u64, n_pos: u64, n_len: u64, mut_flag: u8, ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> u64 {
-        let rhs: ExprResult = lower_expr(src, prog, mono, prov, ts, expr_i, base, ty, ir);
+        let rhs: ExprResult = lower_expr_top(src, prog, mono, prov, ts, expr_i, base, ty, ir);
         transition rhs.val_id > 0 && rhs.next_tok < 4095 && tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI {
             true -> push_local(src, rhs.next_tok + 1, n_pos, n_len, mut_flag, ty, rhs.val_id, ir),
             _ -> fail_zero(ir, n_pos)
@@ -4753,11 +4958,45 @@ public machine lower_machine_mono_prov(
                 -> do_field_assign(src, prog, mono, prov, ts, i, base, ir),
             k == |lex|::TOK_IDENT && i < 4090 && tok_kind(ts, i + 1) == |lex|::TOK_LBRACKET && tok_kind(ts, i + 3) == |lex|::TOK_RBRACKET && tok_kind(ts, i + 4) == |lex|::TOK_EQ
                 -> do_index_assign(src, prog, mono, prov, ts, i, base, ir),
+            k == |lex|::TOK_CRASH && i < 4091
+                -> do_crash_stmt(src, ts, i, pos, base, ir),
+            (k == |lex|::TOK_SUSPEND || k == |lex|::TOK_BLOCK) && i < 4092
+                -> do_ack_stmt(src, prog, mono, prov, ts, i, pos, base, ir),
             k == |lex|::TOK_IDENT && i < 4091 && tok_kind(ts, i + 1) == |lex|::TOK_COLON2 && tok_kind(ts, i + 2) == |lex|::TOK_IDENT && tok_kind(ts, i + 3) == |lex|::TOK_LPAREN && is_stmt_call(ts, i + 2)
                 -> do_void_call(src, prog, mono, prov, ts, i, base, ir),
             k == |lex|::TOK_IDENT && i < 4094 && tok_kind(ts, i + 1) == |lex|::TOK_LPAREN && is_stmt_call(ts, i)
                 -> do_void_call(src, prog, mono, prov, ts, i, base, ir),
             _ -> finish_result_expr(src, prog, mono, prov, ts, i, base, ir)
+        }
+    }
+
+    machine do_crash_stmt(src: @[u8], ts: @|lex|::TokenStream, i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool
+    requires i < 4091 {
+        let res: ExprResult = lower_crash_expr(src, ts, i, base, ir);
+        let after_semi: u64 = match res.next_tok < 4095 && tok_kind(ts, res.next_tok) == |lex|::TOK_SEMI {
+            true -> res.next_tok + 1,
+            _ -> res.next_tok
+        };
+        let end_k: u16 = tok_kind(ts, after_semi);
+        let at_end: bool = (after_semi == ts.count && end_k == |lex|::TOK_RBRACE) || end_k == |lex|::TOK_MACHINE;
+        let last_i: u64 = ir.inst_count;
+        transition res.val_id > 0 && at_end {
+            true -> |fir|::close_block(ir, last_i, pos),
+            _ -> |fir|::fail_ir(ir, pos)
+        }
+    }
+
+    machine do_ack_stmt(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool {
+        let rty: u16 = ir.ret_type;
+        let exp_ty: u16 = match rty == |fir|::TY_NEVER { true -> |fir|::TY_NONE, _ -> |fir|::TY_NONE };
+        let res: ExprResult = lower_expr_top(src, prog, mono, prov, ts, i, base, exp_ty, ir);
+        let nk: u16 = tok_kind(ts, res.next_tok);
+        let at_end: bool = (res.next_tok == ts.count && nk == |lex|::TOK_RBRACE) || nk == |lex|::TOK_MACHINE;
+        transition {
+            res.val_id == 0 -> false,
+            nk == |lex|::TOK_SEMI && res.next_tok < 4095 -> step_stmt(src, prog, mono, prov, ts, res.next_tok + 1, i, base, ir),
+            at_end && (rty == |fir|::TY_NEVER || res.type_id == rty || res.type_id == |fir|::TY_NEVER) -> emit_ret(src, prog, res.val_id, res.type_id, pos, ir),
+            _ -> |fir|::fail_ir(ir, pos)
         }
     }
 
@@ -4798,8 +5037,18 @@ public machine lower_machine_mono_prov(
             _ -> lower_call(src, prog, mono, prov, ts, i, base, |fir|::TY_NONE, ir)
         };
         transition res.val_id > 0 && res.next_tok < 4095 && tok_kind(ts, res.next_tok) == |lex|::TOK_SEMI {
-            true -> step_stmt(src, prog, mono, prov, ts, res.next_tok + 1, i, base, ir),
+            true -> after_void(src, prog, mono, prov, ts, res.next_tok + 1, i, res.type_id, pos, base, ir),
             _ -> false
+        }
+    }
+
+    machine after_void(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, next_i: u64, prev_i: u64, res_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool {
+        let nk: u16 = tok_kind(ts, next_i);
+        let at_end: bool = (next_i == ts.count && nk == |lex|::TOK_RBRACE) || nk == |lex|::TOK_MACHINE;
+        let last_i: u64 = ir.inst_count;
+        transition res_ty == |fir|::TY_NEVER && at_end {
+            true -> |fir|::close_block(ir, last_i, pos),
+            _ -> step_stmt(src, prog, mono, prov, ts, next_i, prev_i, base, ir)
         }
     }
 
@@ -4850,7 +5099,7 @@ public machine lower_machine_mono_prov(
     machine finish_result_expr(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, i: u64, base: u64, ir: @mutable |fir|::FlatIR) -> bool {
         let rty: u16 = ir.ret_type;
         let exp_ty: u16 = match rty == |fir|::TY_NEVER { true -> |fir|::TY_NONE, _ -> rty };
-        let res: ExprResult = lower_expr(src, prog, mono, prov, ts, i, base, exp_ty, ir);
+        let res: ExprResult = lower_expr_top(src, prog, mono, prov, ts, i, base, exp_ty, ir);
         let pos: u64 = tok_abs_start(ts, i, base);
         let end_k: u16 = tok_kind(ts, res.next_tok);
         transition res.val_id > 0 && ((res.next_tok == ts.count && end_k == |lex|::TOK_RBRACE) || end_k == |lex|::TOK_MACHINE) {

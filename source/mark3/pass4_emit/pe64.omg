@@ -293,18 +293,45 @@ machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off
             _ -> {}
         };
         copy_code(img, out, 0);
+        match out.has_iat_fixup != 0 {
+            true -> patch_iat_fixups(img, out, 0),
+            _ -> {}
+        };
         true
+    }
+    machine patch_iat_fixups(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64) {
+        transition i < out.fixup_count && i < 2048 {
+            true -> step_iat(img, out, i),
+            _ -> {}
+        }
+    }
+    machine step_iat(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires i < 2048 {
+        let f: |emit|::Fixup = out.fixups[i];
+        let p: u64 = f.patch_pos as u64;
+        maybe_patch_iat(img, f.kind, p);
+        transition { _ -> patch_iat_fixups(img, out, i + 1) }
+    }
+    machine maybe_patch_iat(img: @mutable Pe64Image, kind: u8, p: u64) {
+        transition kind == |emit|::FIXUP_IAT_EXIT_PROCESS && p <= 65192 {
+            true -> do_patch_iat(img, p),
+            _ -> {}
+        }
+    }
+    machine do_patch_iat(img: @mutable Pe64Image, p: u64)
+    requires p <= 65192 {
+        put_u32(img, 848 + p, (65284 - p) as u32);
     }
     machine copy_code(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
     requires out.len <= 65200 {
         transition {
-            i <= 65192 && i + 8 <= out.len -> step8(img, out, i),
+            i <= 65184 && i + 16 <= out.len -> step16(img, out, i),
             i < out.len && i < 65200 -> step(img, out, i),
             _ -> {}
         }
     }
-    machine step8(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 65200, i <= 65192 {
+    machine step16(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires out.len <= 65200, i <= 65184 {
         img.bytes[848 + i] = out.bytes[i];
         img.bytes[848 + i + 1] = out.bytes[i + 1];
         img.bytes[848 + i + 2] = out.bytes[i + 2];
@@ -313,7 +340,15 @@ machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off
         img.bytes[848 + i + 5] = out.bytes[i + 5];
         img.bytes[848 + i + 6] = out.bytes[i + 6];
         img.bytes[848 + i + 7] = out.bytes[i + 7];
-        transition { _ -> copy_code(img, out, i + 8) }
+        img.bytes[848 + i + 8] = out.bytes[i + 8];
+        img.bytes[848 + i + 9] = out.bytes[i + 9];
+        img.bytes[848 + i + 10] = out.bytes[i + 10];
+        img.bytes[848 + i + 11] = out.bytes[i + 11];
+        img.bytes[848 + i + 12] = out.bytes[i + 12];
+        img.bytes[848 + i + 13] = out.bytes[i + 13];
+        img.bytes[848 + i + 14] = out.bytes[i + 14];
+        img.bytes[848 + i + 15] = out.bytes[i + 15];
+        transition { _ -> copy_code(img, out, i + 16) }
     }
     machine step(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
     requires out.len <= 65200, i < 65200 {
@@ -325,18 +360,22 @@ machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off
 machine zero_pe64_code(img: @mutable Pe64Image, start_i: u64, end_i: u64) {
     walk(img, start_i, end_i);
     machine walk(img: @mutable Pe64Image, i: u64, end_i: u64) {
-        transition i < end_i && i <= 66032 {
-            true -> step16(img, i, end_i),
+        transition i < end_i && i <= 66016 {
+            true -> step32(img, i, end_i),
             _ -> {}
         }
     }
-    machine step16(img: @mutable Pe64Image, i: u64, end_i: u64)
-    requires i <= 66032 {
+    machine step32(img: @mutable Pe64Image, i: u64, end_i: u64)
+    requires i <= 66016 {
         img.bytes[i] = 0; img.bytes[i + 1] = 0; img.bytes[i + 2] = 0; img.bytes[i + 3] = 0;
         img.bytes[i + 4] = 0; img.bytes[i + 5] = 0; img.bytes[i + 6] = 0; img.bytes[i + 7] = 0;
         img.bytes[i + 8] = 0; img.bytes[i + 9] = 0; img.bytes[i + 10] = 0; img.bytes[i + 11] = 0;
         img.bytes[i + 12] = 0; img.bytes[i + 13] = 0; img.bytes[i + 14] = 0; img.bytes[i + 15] = 0;
-        transition { _ -> walk(img, i + 16, end_i) }
+        img.bytes[i + 16] = 0; img.bytes[i + 17] = 0; img.bytes[i + 18] = 0; img.bytes[i + 19] = 0;
+        img.bytes[i + 20] = 0; img.bytes[i + 21] = 0; img.bytes[i + 22] = 0; img.bytes[i + 23] = 0;
+        img.bytes[i + 24] = 0; img.bytes[i + 25] = 0; img.bytes[i + 26] = 0; img.bytes[i + 27] = 0;
+        img.bytes[i + 28] = 0; img.bytes[i + 29] = 0; img.bytes[i + 30] = 0; img.bytes[i + 31] = 0;
+        transition { _ -> walk(img, i + 32, end_i) }
     }
 }
 

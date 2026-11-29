@@ -646,6 +646,7 @@ public machine run_all(
         && run_m5_ownership_and_lifetimes(ts, prog, mono, ir, cs, out, img)
         && run_m6_generics_and_mono(ts, prog, mono, ir, cs, out, img)
         && run_m7_traits_and_boundaries(ts, prog, mono, ir, cs, out, img)
+        && run_m8_effects_and_process_exit(ts, prog, mono, ir, cs, out, img)
 }
 
 machine test_pe64_m5_affine_copy_linear(
@@ -803,6 +804,37 @@ machine run_m7_traits_and_boundaries(
     img: @mutable |pe64|::Pe64Image
 ) -> bool {
     test_pe64_m7_traits_satisfies_and_boundaries(ts, prog, mono, ir, cs, out, img)
+}
+
+machine test_pe64_m8_effects_crash_and_process_exit(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    let pos: [u8; 398] = "data Tok [linear]{id:u64;} machine wait_op()->u64 suspends blocks{1} public machine may_trap()->Never crashes Trap{crash(Trap);} machine helper(t:Tok,bail:bool)->u64 reaches ProcessExit crashes none{transition bail{true->ProcessExit::exit_process(7),_->move t.id}} machine main()->u8 reaches ProcessExit suspends blocks{suspend block wait_op();let t:Tok=Tok{id:42};(helper(move t,false)&255) as u8}";
+    let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
+        && img.ok && img.len == 66560;
+
+    let neg: [u8; 63] = "public machine bad()->Never{crash(Trap);} machine main()->u8{0}";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64_mono(@neg[..], ts, prog, mono, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
+machine run_m8_effects_and_process_exit(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    test_pe64_m8_effects_crash_and_process_exit(ts, prog, mono, ir, cs, out, img)
 }
 
 machine run_m4_abi_and_scaling(

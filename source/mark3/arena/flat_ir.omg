@@ -71,6 +71,8 @@ public const TY_UINT_BASE: u16 = 1000;  // Width-indexed unsigned `u<N>` / `uN` 
 public const TY_SINT_BASE: u16 = 1100;  // Width-indexed signed `i<N>` / `iN` (N not in {8,16,32,64}): 1100 + N.
 
 public const INST_ERASED: u8 = 1; // Proof-only instruction (checked in Pass 3, skipped in Pass 4).
+public const INST_ACK_SUSPEND: u8 = 2; // Call site written with `suspend`.
+public const INST_ACK_BLOCK: u8 = 4;   // Call site written with `block`.
 
 public machine is_data_type(ty: u16) -> bool {
     ty > TY_DATA_BASE && ty < TY_UINT_BASE
@@ -216,6 +218,8 @@ public const OP_REBORROW: u8 = 53;        // dst = ValId, arg0 = parent borrow P
 public const OP_DEREF_READ: u8 = 54;      // dst = ValId, arg0 = borrow PlaceId (`$r`)
 public const OP_DEREF_WRITE: u8 = 55;     // dst = borrow PlaceId, arg0 = ValId (`$r = v`)
 public const OP_DEREF_MOVE_FIELD: u8 = 56; // dst = ValId, arg0 = @mutable borrow PlaceId, imm = field_idx (opens restoration window)
+public const OP_CRASH: u8 = 57;            // arg0 = CRASH_TRAP (1) | CRASH_ABORT (2), arg1 = guard ValId (0 if unconditional)
+public const OP_PROCESS_EXIT: u8 = 58;     // arg0 = exit_code ValId (TY_I32)
 
 public const FIELD_WHOLE: u64 = 18446744073709551615;
 public const ACCESS_SHARED: u64 = 1;
@@ -279,8 +283,9 @@ public data FlatIR {
     vals: [Val; 512];     // :IrSentinelZero — live entries 1..=val_count.
     val_count: u64;       // Always <= 511.
     insts: [Inst; 512];   // :IrSentinelZero — live entries 1..=inst_count.
-    inst_flags: [u8; 512]; // Parallel INST_* flags (INST_ERASED = 1 skipped in Pass 4).
+    inst_flags: [u8; 512]; // Parallel INST_* flags (INST_ERASED = 1, INST_ACK_SUSPEND = 2, INST_ACK_BLOCK = 4).
     inst_contract: [u64; 512]; // Parallel boundary contract DeclId for OP_CALL (0 = use callee DeclId).
+    inst_invoke_bit: [u8; 512]; // Parallel 1-based callback invoke bit (1..63, 0 = none).
     inst_count: u64;      // Always <= 511.
     erased_mode: u8;      // When INST_ERASED, push_inst stamps inst_flags[next] = INST_ERASED.
     has_borrow: u8;       // 1 if any borrow/reborrow/slice op was pushed (O(1) NLL gate in Pass 3).
@@ -298,6 +303,7 @@ public data FlatIR {
 
     // Status & diagnostics:
     err_pos: u64; // Source byte offset of first lowering error when ok == false.
+    err_kind: u8; // Optional CHK_* code for Pass 2 semantic refusals (e.g. CHK_ACK_MISSING).
     ok: bool;     // True only if the entire machine lowered cleanly.
 }
 
@@ -413,6 +419,7 @@ public machine reset_flat_ir(ir: @mutable FlatIR) {
     ir.decl_id = 0;
     ir.ret_type = TY_NONE;
     ir.err_pos = 0;
+    ir.err_kind = 0;
     ir.ok = false;
     clear_dirty(ir, 0, dbc);
 
@@ -432,6 +439,13 @@ public machine reset_flat_ir(ir: @mutable FlatIR) {
 
 public machine fail_ir(ir: @mutable FlatIR, pos: u64) -> bool {
     ir.ok = false;
+    ir.err_pos = pos;
+    false
+}
+
+public machine fail_ir_kind(ir: @mutable FlatIR, kind: u8, pos: u64) -> bool {
+    ir.ok = false;
+    ir.err_kind = kind;
     ir.err_pos = pos;
     false
 }
@@ -522,6 +536,7 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
         ir.insts[next] = ins;
         ir.inst_flags[next] = ir.erased_mode;
         ir.inst_contract[next] = 0;
+        ir.inst_invoke_bit[next] = 0;
         ir.inst_count = next;
         let op: u8 = ins.op;
         match op == OP_BORROW || op == OP_BORROW_FIELD || op == OP_REBORROW || op == OP_MAKE_SLICE || op == OP_MAKE_SUBSLICE {

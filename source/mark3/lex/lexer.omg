@@ -71,6 +71,12 @@ public const TOK_BOUNDARY: u16 = 29;
 public const TOK_MATCH: u16 = 30;
 public const TOK_WRITE: u16 = 31;
 public const TOK_MOVE: u16 = 32;
+public const TOK_SUSPENDS: u16 = 33; // `suspends` (clause)
+public const TOK_BLOCKS: u16 = 34;   // `blocks`   (clause)
+public const TOK_INVOKES: u16 = 35;  // `invokes`  (clause)
+public const TOK_SUSPEND: u16 = 36;  // `suspend`  (call-site ack)
+public const TOK_BLOCK: u16 = 37;    // `block`    (call-site ack)
+public const TOK_CRASH: u16 = 38;    // `crash`    (explicit crash op)
 
 public const TOK_LBRACE: u16 = 40;    // {
 public const TOK_RBRACE: u16 = 41;    // }
@@ -391,9 +397,9 @@ machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16 {
             len == 3 && start + 3 <= src.length -> kw3(src, start, b0, b1),
             len == 4 && start + 4 <= src.length -> kw4(src, start, b0, b1),
             len == 5 -> kw5(src, start, len, b0),
-            len == 6 && b0 == 112 -> kw6(src, start, len),
+            len == 6 && (b0 == 112 || b0 == 98) -> kw6(src, start, len, b0),
             len == 7 -> kw7(src, start, len, b0, b1),
-            len == 8 && (b0 == 114 || b0 == 98) -> kw8(src, start, len, b0),
+            len == 8 && (b0 == 114 || b0 == 98 || b0 == 115) -> kw8(src, start, len, b0),
             len == 9 && b0 == 115 -> kw9(src, start, len),
             len == 10 && b0 == 116 -> kw10(src, start, len),
             _ -> TOK_IDENT
@@ -433,18 +439,27 @@ machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16 {
         let k_const: [u8; 5] = "const";
         let k_match: [u8; 5] = "match";
         let k_write: [u8; 5] = "write";
+        let k_block: [u8; 5] = "block";
+        let k_crash: [u8; 5] = "crash";
         transition {
             b0 == 102 && span_eq(src, start, len, @k_false[..]) -> TOK_FALSE,
             b0 == 116 && span_eq(src, start, len, @k_trait[..]) -> TOK_TRAIT,
             b0 == 99  && span_eq(src, start, len, @k_const[..]) -> TOK_CONST,
+            b0 == 99  && span_eq(src, start, len, @k_crash[..]) -> TOK_CRASH,
             b0 == 109 && span_eq(src, start, len, @k_match[..]) -> TOK_MATCH,
             b0 == 119 && span_eq(src, start, len, @k_write[..]) -> TOK_WRITE,
+            b0 == 98  && span_eq(src, start, len, @k_block[..]) -> TOK_BLOCK,
             _ -> TOK_IDENT
         }
     }
-    machine kw6(src: @[u8], start: u64, len: u64) -> u16 {
+    machine kw6(src: @[u8], start: u64, len: u64, b0: u8) -> u16 {
         let k_public: [u8; 6] = "public";
-        match span_eq(src, start, len, @k_public[..]) { true -> TOK_PUBLIC, _ -> TOK_IDENT }
+        let k_blocks: [u8; 6] = "blocks";
+        transition {
+            b0 == 112 && span_eq(src, start, len, @k_public[..]) -> TOK_PUBLIC,
+            b0 == 98  && span_eq(src, start, len, @k_blocks[..]) -> TOK_BLOCKS,
+            _ -> TOK_IDENT
+        }
     }
     machine kw7(src: @[u8], start: u64, len: u64, b0: u8, b1: u8) -> u16 {
         let k_machine: [u8; 7] = "machine";
@@ -452,21 +467,27 @@ machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16 {
         let k_ensures: [u8; 7] = "ensures";
         let k_reaches: [u8; 7] = "reaches";
         let k_crashes: [u8; 7] = "crashes";
+        let k_invokes: [u8; 7] = "invokes";
+        let k_suspend: [u8; 7] = "suspend";
         transition {
             b0 == 109 && b1 == 97  && span_eq(src, start, len, @k_machine[..]) -> TOK_MACHINE,
             b0 == 109 && b1 == 117 && span_eq(src, start, len, @k_mutable[..]) -> TOK_MUTABLE,
             b0 == 101 && span_eq(src, start, len, @k_ensures[..]) -> TOK_ENSURES,
             b0 == 114 && span_eq(src, start, len, @k_reaches[..]) -> TOK_REACHES,
             b0 == 99  && span_eq(src, start, len, @k_crashes[..]) -> TOK_CRASHES,
+            b0 == 105 && span_eq(src, start, len, @k_invokes[..]) -> TOK_INVOKES,
+            b0 == 115 && span_eq(src, start, len, @k_suspend[..]) -> TOK_SUSPEND,
             _ -> TOK_IDENT
         }
     }
     machine kw8(src: @[u8], start: u64, len: u64, b0: u8) -> u16 {
         let k_requires: [u8; 8] = "requires";
         let k_boundary: [u8; 8] = "boundary";
+        let k_suspends: [u8; 8] = "suspends";
         transition {
             b0 == 114 && span_eq(src, start, len, @k_requires[..]) -> TOK_REQUIRES,
             b0 == 98  && span_eq(src, start, len, @k_boundary[..]) -> TOK_BOUNDARY,
+            b0 == 115 && span_eq(src, start, len, @k_suspends[..]) -> TOK_SUSPENDS,
             _ -> TOK_IDENT
         }
     }

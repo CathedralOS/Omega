@@ -103,6 +103,33 @@ public const CHK_TRAIT_IMPL_MISMATCH: u8 = 37;
 public const CHK_BOUNDARY_OPEN_CONTRACT: u8 = 38;
 public const CHK_BOUNDARY_UNBOUND: u8 = 39;
 public const CHK_BOUNDARY_DIRECT_CALL: u8 = 40;
+public const CHK_EFFECT_REACHES: u8 = 41;
+public const CHK_EFFECT_CRASHES: u8 = 42;
+public const CHK_EFFECT_SUSPENDS: u8 = 43;
+public const CHK_EFFECT_BLOCKS: u8 = 44;
+public const CHK_EFFECT_INVOKES: u8 = 45;
+public const CHK_ACK_MISSING: u8 = 46;
+public const CHK_CRASH_LINEAR_LEAK: u8 = 47;
+public const CHK_EFFECT_TRAIT_REFINE: u8 = 48;
+
+// --- M8 Effect & Crash bitmasks ---
+
+public const CRASH_NONE: u8 = 0;
+public const CRASH_TRAP: u8 = 1;  // bit 0
+public const CRASH_ABORT: u8 = 2; // bit 1
+
+public const EFF_SUSPENDS: u8 = 1;     // May park activation
+public const EFF_BLOCKS: u8 = 2;       // May block worker
+public const EFF_HAS_REACHES: u8 = 4;  // Explicit `reaches` clause written
+public const EFF_HAS_CRASHES: u8 = 8;  // Explicit `crashes` clause written
+public const EFF_HAS_INVOKES: u8 = 16; // Explicit `invokes` clause written
+public const EFF_HAS_SUSPENDS: u8 = 32;// Explicit `suspends` / `suspends false`
+public const EFF_HAS_BLOCKS: u8 = 64;  // Explicit `blocks` / `blocks false`
+public const EFF_IS_CLEANUP: u8 = 128; // Automatic cleanup body (forbids crash/exit/suspend/block)
+
+public const BOUNDARY_BIT_PROCESS_EXIT: u8 = 1;
+public const REACH_BIT_PROCESS_EXIT: u64 = 1; // 1u64 << (1 - 1)
+public const MAX_BOUNDARY_BITS: u8 = 63;
 
 // --- Interned Type[] table kinds & flags (Blueprint 2: D9) ---
 
@@ -295,6 +322,37 @@ public const MAX_TRAIT_PARENTS: u64 = 128;
 public const MAX_SAT_ROWS: u64 = 256;
 public const DECL_BUCKET_CAP: u64 = 1024;
 
+public data EffectTable {
+    // Boundary service identity (for DECL_BOUNDARY):
+    boundary_bit: [u8; 512];         // 0 = not boundary; 1 = ProcessExit; 2..=63 = user/core boundary
+    boundary_parent_mask: [u64; 512];// Bitmask of self + transitive DECL_BOUNDARY parents
+    next_boundary_bit: u8;           // Starts at 2 (slot 1 reserved for ProcessExit)
+    dirty: u8;                       // 1 if any effect/boundary slot was written (O(1) skip in reset/resolve)
+
+    // Interned callback/entry names for `invokes` (indices 0..62 -> bits 0..62):
+    invoke_name_start: [u64; 64];
+    invoke_name_len: [u64; 64];
+    invoke_name_count: u8;
+
+    // Raw authored spans for post-scan resolution:
+    reaches_start: [u64; 512];
+    reaches_len: [u64; 512];
+    invokes_start: [u64; 512];
+    invokes_len: [u64; 512];
+
+    // Authored ceilings (immutable once Pass 1 finishes):
+    decl_reaches: [u64; 512];
+    decl_crashes: [u8; 512];
+    decl_invokes: [u64; 512];
+    decl_op_flags: [u8; 512];
+
+    // Derived summaries (computed in Pass 3):
+    derived_reaches: [u64; 512];
+    derived_crashes: [u8; 512];
+    derived_invokes: [u64; 512];
+    derived_op_flags: [u8; 512];
+}
+
 public data ProgramArena {
     // Populated by Pass 1, read-only afterward:
     files: [SourceFile; 32];   // :ProgramSentinelZero — live entries 1..=file_count.
@@ -328,6 +386,7 @@ public data ProgramArena {
     trait_parent_count: u64;   // Always <= 127.
     sat_rows: [SatisfiesRow; 256]; // :ProgramSentinelZero — live entries 1..=sat_row_count.
     sat_row_count: u64;        // Always <= 255.
+    effects: EffectTable;      // Flat 1D SoA M8 effect table (O(active) reset).
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
@@ -596,8 +655,121 @@ public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16
     }
 }
 
+public machine reset_effects(eff: @mutable EffectTable, prev_decls: u64) {
+    let was_dirty: u8 = eff.dirty;
+    eff.next_boundary_bit = 2;
+    eff.invoke_name_count = 0;
+    eff.dirty = 0;
+    match was_dirty != 0 {
+        true -> clear_eff(eff, 1, prev_decls),
+        _ -> {}
+    };
+
+    machine clear_eff(eff: @mutable EffectTable, i: u64, lim: u64) {
+        transition i <= lim && i < 512 {
+            true -> step_e(eff, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_e(eff: @mutable EffectTable, i: u64, lim: u64)
+    requires i < 512 {
+        eff.boundary_bit[i] = 0;
+        eff.boundary_parent_mask[i] = 0;
+        eff.decl_reaches[i] = 0;
+        eff.decl_crashes[i] = 0;
+        eff.decl_invokes[i] = 0;
+        eff.decl_op_flags[i] = 0;
+        eff.derived_reaches[i] = 0;
+        eff.derived_crashes[i] = 0;
+        eff.derived_invokes[i] = 0;
+        eff.derived_op_flags[i] = 0;
+        transition { _ -> clear_eff(eff, i + 1, lim) }
+    }
+}
+
+public machine copy_decl_effects(prog: @mutable ProgramArena, src_did: u64, dst_did: u64) {
+    transition src_did > 0 && src_did < 512 && dst_did > 0 && dst_did < 512 {
+        true -> do_copy(prog, src_did, dst_did),
+        _ -> {}
+    }
+    machine do_copy(prog: @mutable ProgramArena, src_did: u64, dst_did: u64)
+    requires src_did < 512, dst_did < 512 {
+        prog.effects.reaches_start[dst_did] = prog.effects.reaches_start[src_did];
+        prog.effects.reaches_len[dst_did] = prog.effects.reaches_len[src_did];
+        prog.effects.invokes_start[dst_did] = prog.effects.invokes_start[src_did];
+        prog.effects.invokes_len[dst_did] = prog.effects.invokes_len[src_did];
+        prog.effects.decl_reaches[dst_did] = prog.effects.decl_reaches[src_did];
+        prog.effects.decl_crashes[dst_did] = prog.effects.decl_crashes[src_did];
+        prog.effects.decl_invokes[dst_did] = prog.effects.decl_invokes[src_did];
+        prog.effects.decl_op_flags[dst_did] = prog.effects.decl_op_flags[src_did];
+    }
+}
+
+public machine intern_invoke_bit(src: @[u8], eff: @mutable EffectTable, ns: u64, nl: u64) -> u8 {
+    transition nl > 0 {
+        true -> walk(src, eff, ns, nl, 0),
+        _ -> 0
+    }
+    machine walk(src: @[u8], eff: @mutable EffectTable, ns: u64, nl: u64, i: u64) -> u8 {
+        let cnt: u64 = eff.invoke_name_count as u64;
+        transition i < cnt && i < 63 {
+            true -> step(src, eff, ns, nl, i),
+            _ -> append(eff, ns, nl, cnt)
+        }
+    }
+    machine step(src: @[u8], eff: @mutable EffectTable, ns: u64, nl: u64, i: u64) -> u8
+    requires i < 63 {
+        transition spans_equal_arena(src, eff.invoke_name_start[i], eff.invoke_name_len[i], ns, nl) {
+            true -> ((i + 1) as u8),
+            _ -> walk(src, eff, ns, nl, i + 1)
+        }
+    }
+    machine append(eff: @mutable EffectTable, ns: u64, nl: u64, cnt: u64) -> u8 {
+        transition cnt < 63 {
+            true -> write_n(eff, ns, nl, cnt),
+            _ -> 0
+        }
+    }
+    machine write_n(eff: @mutable EffectTable, ns: u64, nl: u64, cnt: u64) -> u8
+    requires cnt < 63 {
+        eff.invoke_name_start[cnt] = ns;
+        eff.invoke_name_len[cnt] = nl;
+        eff.invoke_name_count = (cnt + 1) as u8;
+        (cnt + 1) as u8
+    }
+}
+
+public machine lookup_invoke_bit(src: @[u8], eff: @EffectTable, ns: u64, nl: u64) -> u8 {
+    transition nl > 0 {
+        true -> walk(src, eff, ns, nl, 0),
+        _ -> 0
+    }
+    machine walk(src: @[u8], eff: @EffectTable, ns: u64, nl: u64, i: u64) -> u8 {
+        let cnt: u64 = eff.invoke_name_count as u64;
+        transition i < cnt && i < 63 {
+            true -> step(src, eff, ns, nl, i),
+            _ -> 0
+        }
+    }
+    machine step(src: @[u8], eff: @EffectTable, ns: u64, nl: u64, i: u64) -> u8
+    requires i < 63 {
+        transition spans_equal_arena(src, eff.invoke_name_start[i], eff.invoke_name_len[i], ns, nl) {
+            true -> ((i + 1) as u8),
+            _ -> walk(src, eff, ns, nl, i + 1)
+        }
+    }
+}
+
+public machine bit_u64(bit_1based: u8) -> u64 {
+    transition bit_1based >= 1 && bit_1based <= 63 {
+        true -> (1u64 << ((bit_1based - 1) as u64)),
+        _ -> 0
+    }
+}
+
 public machine reset_program(prog: @mutable ProgramArena) {
     let dbc: u64 = prog.dirty_bucket_count;
+    let prev_decls: u64 = prog.decl_count;
     prog.file_count = 0;
     prog.import_count = 0;
     prog.decl_count = 0;
@@ -619,6 +791,7 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.err_pos = 0;
     prog.err_kind = 0;
     prog.ok = false;
+    reset_effects(@mutable prog.effects, prev_decls);
     clear_dirty(prog, 0, dbc);
 
     machine clear_dirty(prog: @mutable ProgramArena, i: u64, lim: u64) {

@@ -49,6 +49,7 @@ public const MAX_FIXUPS: u64 = 2048;
 
 public const FIXUP_BLOCK: u8 = 1; // Intra-machine jump to BlockId.
 public const FIXUP_CALL: u8 = 2;  // Inter-machine call to DeclId.
+public const FIXUP_IAT_EXIT_PROCESS: u8 = 3; // Win64 PE64 IAT ExitProcess call rel32.
 
 public data Fixup [copy] {
     kind: u8;       // FIXUP_BLOCK or FIXUP_CALL.
@@ -65,6 +66,7 @@ public data OutputBuffer {
     dirty_decl_max: u64;       // High-water DeclId for O(active) reset_output.
     fixups: [Fixup; 2048];     // Pending branch & call fixups.
     fixup_count: u64;          // Always <= 2048.
+    has_iat_fixup: u8;         // 1 if any FIXUP_IAT_EXIT_PROCESS was emitted.
     ok: bool;                  // True only if emission + fixup patching succeeded.
 }
 
@@ -72,6 +74,7 @@ public machine reset_output(out: @mutable OutputBuffer) {
     let lim: u64 = out.dirty_decl_max;
     out.len = 0;
     out.fixup_count = 0;
+    out.has_iat_fixup = 0;
     out.dirty_decl_max = 0;
     out.ok = false;
     clear_decls(out, 0, lim);
@@ -101,7 +104,7 @@ public machine lifecycle_example() -> bool {
     _ = |fir|::push_inst(@mutable ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U8, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_block(@mutable ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
     ir.ok = true;
-    let chk_ok: bool = |chk|::check_machine(@prog, @ir, @mutable cs);
+    let chk_ok: bool = |chk|::check_machine(@mutable prog, @ir, @mutable cs);
     let emit_ok: bool = chk_ok && emit_x64(@prog, @ir, @cs, ABI_WIN64, @mutable out);
     emit_ok && out.ok && out.len > 0 && out.bytes[0] == 85 // 0x55 = push rbp
 }
@@ -1033,9 +1036,42 @@ machine emit_case_payload(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u6
     }
 }
 
-// OP_UNREACHABLE: 0F 0B (ud2).
+// OP_UNREACHABLE / OP_CRASH: 0F 0B (ud2).
 machine emit_unreachable(out: @mutable OutputBuffer) -> bool {
     push_u8(out, 15) && push_u8(out, 11)
+}
+
+// OP_PROCESS_EXIT: Win64 IAT ExitProcess(ecx=code) + ud2, or Linux SysV64 SYS_exit_group(edi=code, eax=231) + ud2.
+machine emit_process_exit(out: @mutable OutputBuffer, vb: u64, code_v: u64, abi: u8) -> bool {
+    transition vb <= 8192 && code_v > 0 && code_v <= 512 {
+        true -> do_pe(out, val_off(vb, code_v), abi),
+        _ -> false
+    }
+    machine do_pe(out: @mutable OutputBuffer, coff: u64, abi: u8) -> bool {
+        transition abi == ABI_WIN64 {
+            true -> do_win64(out, coff),
+            _ -> do_sysv64(out, coff)
+        }
+    }
+    machine do_win64(out: @mutable OutputBuffer, coff: u64) -> bool {
+        // mov rax, [rbp - coff]; mov ecx, eax; and rsp, -16; sub rsp, 32; call [rip+rel32]; ud2
+        let ok1: bool = emit_rbp_byte(out, 139, coff)
+            && push_u8(out, 137) && push_u8(out, 193)
+            && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 228) && push_u8(out, 240)
+            && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 236) && push_u8(out, 32)
+            && push_u8(out, 255) && push_u8(out, 21);
+        let p_iat: u64 = out.len;
+        out.has_iat_fixup = 1;
+        ok1 && push_u32_le(out, 0) && push_fixup(out, FIXUP_IAT_EXIT_PROCESS, p_iat, 0) && emit_unreachable(out)
+    }
+    machine do_sysv64(out: @mutable OutputBuffer, coff: u64) -> bool {
+        // mov rax, [rbp - coff]; mov edi, eax; mov eax, 231; syscall; ud2
+        emit_rbp_byte(out, 139, coff)
+            && push_u8(out, 137) && push_u8(out, 199)
+            && push_u8(out, 184) && push_u32_le(out, 231)
+            && push_u8(out, 15) && push_u8(out, 5)
+            && emit_unreachable(out)
+    }
 }
 
 // Bare ALU binop (0x03 ADD, 0x2B SUB, 0x23 AND, 0x0B OR, 0x33 XOR) — zero overflow/underflow branch!
@@ -1998,6 +2034,8 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
             ins.op == |fir|::OP_GET_TAG            -> emit_get_tag(ir, out, vb, ins.dst, ins.arg0, ins.imm),
             ins.op == |fir|::OP_CASE_PAYLOAD       -> emit_case_payload(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
             ins.op == |fir|::OP_UNREACHABLE        -> emit_unreachable(out),
+            ins.op == |fir|::OP_CRASH              -> emit_unreachable(out),
+            ins.op == |fir|::OP_PROCESS_EXIT       -> emit_process_exit(out, vb, ins.arg0, abi),
             ins.op == |fir|::OP_ASSUME             -> true,
             ins.op == |fir|::OP_ASSERT_REQ         -> true,
             ins.op == |fir|::OP_ASSERT_ENS         -> true,

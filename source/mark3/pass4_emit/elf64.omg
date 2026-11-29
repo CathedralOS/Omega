@@ -277,7 +277,7 @@ public machine lifecycle_example() -> bool {
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let ok: bool = |index|::scan_file(@src[..], @mutable ts, @mutable prog)
         && |lower|::lower_machine(@src[..], @mutable prog, 1, @mutable ts, @mutable ir)
-        && |chk|::check_machine(@prog, @ir, @mutable cs)
+        && |chk|::check_machine(@mutable prog, @ir, @mutable cs)
         && |emit|::emit_x64(@prog, @ir, @cs, |emit|::ABI_SYSV64, @mutable out)
         && emit_elf64(@out, 1, @mutable img);
     ok && img.ok && img.len == 212 && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[132] == 15 && img.bytes[133] == 5

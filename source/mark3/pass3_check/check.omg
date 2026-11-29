@@ -84,6 +84,14 @@ public const CHK_TRAIT_IMPL_MISMATCH: u8 = 37;
 public const CHK_BOUNDARY_OPEN_CONTRACT: u8 = 38;
 public const CHK_BOUNDARY_UNBOUND: u8 = 39;
 public const CHK_BOUNDARY_DIRECT_CALL: u8 = 40;
+public const CHK_EFFECT_REACHES: u8 = 41;
+public const CHK_EFFECT_CRASHES: u8 = 42;
+public const CHK_EFFECT_SUSPENDS: u8 = 43;
+public const CHK_EFFECT_BLOCKS: u8 = 44;
+public const CHK_EFFECT_INVOKES: u8 = 45;
+public const CHK_ACK_MISSING: u8 = 46;
+public const CHK_CRASH_LINEAR_LEAK: u8 = 47;
+public const CHK_EFFECT_TRAIT_REFINE: u8 = 48;
 
 public const PSTATE_UNINIT: u8 = 0;
 public const PSTATE_INIT: u8 = 1;
@@ -152,6 +160,17 @@ public data CheckState {
     slice_len_val: [u64; 128];
     blk_dead: u8; // 1 if current path is statically unreachable (Never / empty mask / empty interval).
 
+    // M8 active machine effect ceilings & derived summaries:
+    ceil_reaches: u64;
+    ceil_invokes: u64;
+    ceil_crashes: u8;
+    ceil_op_flags: u8;
+    infer_flags: u8; // bit 0=reaches, 1=crashes, 2=suspends, 3=blocks, 4=invokes
+    derived_reaches: u64;
+    derived_invokes: u64;
+    derived_crashes: u8;
+    derived_op_flags: u8;
+
     // High-water marks for O(active) reset_check_state:
     dirty_places: u64;
     dirty_vals: u64;
@@ -177,6 +196,15 @@ public machine reset_check_state(cs: @mutable CheckState) {
     cs.rel_le_count = 0;
     cs.sum_count = 0;
     cs.blk_dead = 0;
+    cs.ceil_reaches = 0;
+    cs.ceil_invokes = 0;
+    cs.ceil_crashes = 0;
+    cs.ceil_op_flags = 0;
+    cs.infer_flags = 0;
+    cs.derived_reaches = 0;
+    cs.derived_invokes = 0;
+    cs.derived_crashes = 0;
+    cs.derived_op_flags = 0;
     cs.dirty_places = 0;
     cs.dirty_vals = 0;
     cs.dirty_loans = 0;
@@ -257,7 +285,7 @@ public machine lifecycle_example() -> bool {
     _ = |fir|::push_inst(@mutable ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U8, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |fir|::push_block(@mutable ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
     ir.ok = true;
-    check_machine(@prog, @ir, @mutable cs) && cs.ok && cs.val_lo[1] == 42 && cs.val_hi[1] == 42
+    check_machine(@mutable prog, @ir, @mutable cs) && cs.ok && cs.val_lo[1] == 42 && cs.val_hi[1] == 42
 }
 
 // --- Sign-magnitude signed interval helpers (exact range [-2^63, 2^64 - 1]) ---
@@ -723,7 +751,7 @@ machine compute_nll_uses(ir: @|fir|::FlatIR, uses: @mutable NllUses) {
             op == |fir|::OP_MAKE_CASE -> bump_call_arg_uses(ir, ins.arg0, ins.arg1, idx, uses),
             op == |fir|::OP_RETURN || op == |fir|::OP_BRANCH || op == |fir|::OP_NEG_TRAP || op == |fir|::OP_BIT_NOT
                 || op == |fir|::OP_LOG_NOT || op == |fir|::OP_CAST || op == |fir|::OP_ASSUME
-                || op == |fir|::OP_ASSERT_REQ || op == |fir|::OP_ASSERT_ENS
+                || op == |fir|::OP_ASSERT_REQ || op == |fir|::OP_ASSERT_ENS || op == |fir|::OP_PROCESS_EXIT
                 -> bump_val_use(uses, ins.arg0, idx),
             op == |fir|::OP_SELECT -> {
                 bump_val_use(uses, ins.arg0, idx);
@@ -2363,8 +2391,58 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
             && (argc == 0 || (first_a > 0 && first_a + argc <= ir.call_arg_count + 1))
             && check_call_args_loop(ir, first_a, argc, cs);
         transition args_ok && fr <= 256 && rc <= 256 && fr + rc <= 256 {
-            true -> run_reqs(prog, ir, first_a, argc, fr, fr + rc, ins, idx, cs),
+            true -> check_eff_and_reqs(prog, ir, eff_cid, first_a, argc, fr, fr + rc, ins, idx, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+
+    machine check_eff_and_reqs(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, eff_cid: u64, first_a: u64, argc: u64, r_start: u64, r_end: u64, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool
+    requires eff_cid < 512 {
+        let fast_skip: bool = prog.effects.dirty == 0 && (idx >= 512 || ir.inst_invoke_bit[idx] == 0);
+        let ecode: u8 = match fast_skip {
+            true -> CHK_OK,
+            _ -> check_call_effects(prog, ir, eff_cid, idx, cs)
+        };
+        transition ecode == CHK_OK {
+            true -> run_reqs(prog, ir, first_a, argc, r_start, r_end, ins, idx, cs),
+            _ -> reject(cs, ecode, idx, ins.src_tok)
+        }
+    }
+
+    machine check_call_effects(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, eff_cid: u64, idx: u64, cs: @mutable CheckState) -> u8
+    requires eff_cid < 512 {
+        let cf: u8 = prog.effects.decl_op_flags[eff_cid];
+        let c_reach: u64 = match (cf & |arena|::EFF_HAS_REACHES) != 0 { true -> prog.effects.decl_reaches[eff_cid], _ -> prog.effects.derived_reaches[eff_cid] };
+        let c_crash: u8 = match (cf & |arena|::EFF_HAS_CRASHES) != 0 { true -> prog.effects.decl_crashes[eff_cid], _ -> prog.effects.derived_crashes[eff_cid] };
+        let c_susp: u8 = match (cf & |arena|::EFF_HAS_SUSPENDS) != 0 { true -> (cf & |arena|::EFF_SUSPENDS), _ -> (prog.effects.derived_op_flags[eff_cid] & |arena|::EFF_SUSPENDS) };
+        let c_blk: u8 = match (cf & |arena|::EFF_HAS_BLOCKS) != 0 { true -> (cf & |arena|::EFF_BLOCKS), _ -> (prog.effects.derived_op_flags[eff_cid] & |arena|::EFF_BLOCKS) };
+        let c_inv: u64 = match (cf & |arena|::EFF_HAS_INVOKES) != 0 { true -> prog.effects.decl_invokes[eff_cid], _ -> prog.effects.derived_invokes[eff_cid] };
+        let ib: u8 = match idx < 512 { true -> ir.inst_invoke_bit[idx], _ -> 0 };
+        let step_inv: u64 = c_inv | |arena|::bit_u64(ib);
+        let iflags: u8 = match idx < 512 { true -> ir.inst_flags[idx], _ -> 0 };
+        let inf: u8 = cs.infer_flags;
+        let is_cln: bool = (cs.ceil_op_flags & |arena|::EFF_IS_CLEANUP) != 0;
+        let bad_r: bool = (inf & 1) == 0 && (c_reach & (~cs.ceil_reaches)) != 0;
+        let bad_c: bool = (inf & 2) == 0 && (c_crash & (~cs.ceil_crashes)) != 0;
+        let bad_ack_s: bool = c_susp != 0 && (iflags & |fir|::INST_ACK_SUSPEND) == 0;
+        let bad_ack_b: bool = c_blk != 0 && (iflags & |fir|::INST_ACK_BLOCK) == 0;
+        let bad_cln: bool = is_cln && (c_susp != 0 || c_blk != 0);
+        let bad_s: bool = c_susp != 0 && (inf & 4) == 0 && (cs.ceil_op_flags & |arena|::EFF_SUSPENDS) == 0;
+        let bad_b: bool = c_blk != 0 && (inf & 8) == 0 && (cs.ceil_op_flags & |arena|::EFF_BLOCKS) == 0;
+        let bad_i: bool = (inf & 16) == 0 && (step_inv & (~cs.ceil_invokes)) != 0;
+        cs.derived_reaches = cs.derived_reaches | c_reach;
+        cs.derived_crashes = cs.derived_crashes | c_crash;
+        cs.derived_op_flags = cs.derived_op_flags | c_susp | c_blk;
+        cs.derived_invokes = cs.derived_invokes | step_inv;
+        transition {
+            bad_r -> CHK_EFFECT_REACHES,
+            bad_c -> CHK_EFFECT_CRASHES,
+            bad_ack_s || bad_ack_b -> CHK_ACK_MISSING,
+            bad_cln -> CHK_CRASH_LINEAR_LEAK,
+            bad_s -> CHK_EFFECT_SUSPENDS,
+            bad_b -> CHK_EFFECT_BLOCKS,
+            bad_i -> CHK_EFFECT_INVOKES,
+            _ -> CHK_OK
         }
     }
 
@@ -3289,6 +3367,50 @@ data CfgStates {
     sum_count: [u64; 32];           // blk_id
 }
 
+machine check_crash_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let cause_bit: u8 = match ins.arg0 == 1 {
+        true -> |arena|::CRASH_TRAP,
+        _ -> match ins.arg0 == 2 { true -> |arena|::CRASH_ABORT, _ -> 0 }
+    };
+    let valid: bool = cause_bit != 0;
+    let is_cln: bool = (cs.ceil_op_flags & |arena|::EFF_IS_CLEANUP) != 0;
+    let bad_c: bool = (cs.infer_flags & 2) == 0 && (cause_bit & (~cs.ceil_crashes)) != 0;
+    transition {
+        is_cln -> reject(cs, CHK_CRASH_LINEAR_LEAK, idx, ins.src_tok),
+        !valid -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+        bad_c -> reject(cs, CHK_EFFECT_CRASHES, idx, ins.src_tok),
+        _ -> commit_crash(cause_bit, cs)
+    }
+    machine commit_crash(cause_bit: u8, cs: @mutable CheckState) -> bool {
+        cs.derived_crashes = cs.derived_crashes | cause_bit;
+        cs.blk_dead = 1;
+        true
+    }
+}
+
+machine check_process_exit_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let is_cln: bool = (cs.ceil_op_flags & |arena|::EFF_IS_CLEANUP) != 0;
+    let bad_r: bool = (cs.infer_flags & 1) == 0 && (|arena|::REACH_BIT_PROCESS_EXIT & (~cs.ceil_reaches)) != 0;
+    transition {
+        is_cln -> reject(cs, CHK_CRASH_LINEAR_LEAK, idx, ins.src_tok),
+        ins.arg0 == 0 || ins.arg0 >= 512 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+        bad_r -> reject(cs, CHK_EFFECT_REACHES, idx, ins.src_tok),
+        _ -> check_code(ir, ins.arg0, idx, ins.src_tok, cs)
+    }
+    machine check_code(ir: @|fir|::FlatIR, cv: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
+    requires cv < 512 {
+        transition ir.vals[cv].type_id == |fir|::TY_I32 && cs.val_known[cv] == 1 {
+            true -> commit_exit(cs),
+            _ -> reject(cs, CHK_BAD_IR, idx, pos)
+        }
+    }
+    machine commit_exit(cs: @mutable CheckState) -> bool {
+        cs.derived_reaches = cs.derived_reaches | |arena|::REACH_BIT_PROCESS_EXIT;
+        cs.blk_dead = 1;
+        true
+    }
+}
+
 // Standalone acyclic single-instruction checker dispatch (keeps check_linear_block 2-state).
 machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition {
@@ -3344,6 +3466,8 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         ins.op == |fir|::OP_ASSUME             -> check_assume_inst(ir, ins, idx, cs),
         ins.op == |fir|::OP_ASSERT_REQ         -> check_assert_inst(ins, idx, CHK_CALL_PRECOND, cs),
         ins.op == |fir|::OP_ASSERT_ENS         -> check_assert_inst(ins, idx, CHK_POSTCOND, cs),
+        ins.op == |fir|::OP_CRASH              -> check_crash_inst(ins, idx, cs),
+        ins.op == |fir|::OP_PROCESS_EXIT       -> check_process_exit_inst(ir, ins, idx, cs),
         ins.op == |fir|::OP_RETURN             -> check_return_inst(prog, ir, ins, idx, cs),
         _                                      -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
@@ -3947,34 +4071,104 @@ machine run_cfg_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @
     }
 }
 
+// --- M8 effect ceiling seeding & derived summary commit ---
+
+machine seed_effect_ceilings(prog: @|arena|::ProgramArena, decl_id: u64, cs: @mutable CheckState) {
+    transition decl_id > 0 && decl_id < 512 {
+        true -> do_seed(prog, decl_id, cs),
+        _ -> set_all_infer(cs)
+    }
+    machine set_all_infer(cs: @mutable CheckState) {
+        cs.infer_flags = 31;
+    }
+    machine do_seed(prog: @|arena|::ProgramArena, d: u64, cs: @mutable CheckState)
+    requires d < 512 {
+        let is_pub: bool = (prog.decls[d].flags & |arena|::FLAG_PUBLIC) != 0;
+        transition prog.effects.dirty == 0 {
+            true -> fast_seed(is_pub, cs),
+            _ -> full_seed(prog, d, is_pub, cs)
+        }
+    }
+    machine fast_seed(is_pub: bool, cs: @mutable CheckState) {
+        cs.infer_flags = match is_pub { true -> 17, _ -> 31 };
+    }
+    machine full_seed(prog: @|arena|::ProgramArena, d: u64, is_pub: bool, cs: @mutable CheckState)
+    requires d < 512 {
+        let fl: u8 = prog.effects.decl_op_flags[d];
+        let has_r: bool = (fl & |arena|::EFF_HAS_REACHES) != 0;
+        let has_c: bool = (fl & |arena|::EFF_HAS_CRASHES) != 0;
+        let has_i: bool = (fl & |arena|::EFF_HAS_INVOKES) != 0;
+        let has_s: bool = (fl & |arena|::EFF_HAS_SUSPENDS) != 0;
+        let has_b: bool = (fl & |arena|::EFF_HAS_BLOCKS) != 0;
+        let inf_r: u8 = match has_r { true -> 0, _ -> 1 };
+        let inf_c: u8 = match has_c || is_pub { true -> 0, _ -> 2 };
+        let inf_s: u8 = match has_s || is_pub { true -> 0, _ -> 4 };
+        let inf_b: u8 = match has_b || is_pub { true -> 0, _ -> 8 };
+        let inf_i: u8 = match has_i { true -> 0, _ -> 16 };
+        cs.ceil_reaches = match has_r { true -> prog.effects.decl_reaches[d], _ -> 0 };
+        cs.ceil_crashes = match has_c { true -> prog.effects.decl_crashes[d], _ -> 0 };
+        cs.ceil_invokes = match has_i { true -> prog.effects.decl_invokes[d], _ -> 0 };
+        cs.ceil_op_flags = fl & (|arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS | |arena|::EFF_IS_CLEANUP);
+        cs.infer_flags = inf_r | inf_c | inf_s | inf_b | inf_i;
+    }
+}
+
+machine commit_derived_effects(prog: @mutable |arena|::ProgramArena, decl_id: u64, cs: @CheckState) {
+    transition decl_id > 0 && decl_id < 512 {
+        true -> do_commit(prog, decl_id, cs),
+        _ -> {}
+    }
+    machine do_commit(prog: @mutable |arena|::ProgramArena, d: u64, cs: @CheckState)
+    requires d < 512 {
+        let any_d: bool = cs.derived_reaches != 0 || cs.derived_crashes != 0 || cs.derived_invokes != 0 || cs.derived_op_flags != 0;
+        match any_d {
+            true -> {
+                prog.effects.dirty = 1;
+                prog.effects.derived_reaches[d] = cs.derived_reaches;
+                prog.effects.derived_crashes[d] = cs.derived_crashes;
+                prog.effects.derived_invokes[d] = cs.derived_invokes;
+                prog.effects.derived_op_flags[d] = cs.derived_op_flags;
+            },
+            _ -> {}
+        };
+    }
+}
+
 // --- Entry point ---
 
-public machine check_machine(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool {
+machine run_single_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, cs: @mutable CheckState) -> bool {
+    seed_places(prog, ir, cs);
+    let res: BlockOutcome = check_linear_block(prog, ir, uses, 1, cs);
+    transition res.ok && (res.term_kind == TERM_FALLTHROUGH || res.term_kind == TERM_UNREACHABLE) {
+        true -> mark_ok(cs),
+        _ -> match !res.ok { true -> false, _ -> reject(cs, CHK_BAD_IR, 0, 0) }
+    }
+    machine mark_ok(cs: @mutable CheckState) -> bool {
+        cs.ok = true;
+        true
+    }
+}
+
+public machine check_machine(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool {
     reset_check_state(cs);
     cs.dirty_places = ir_max_p(ir);
     cs.dirty_vals = ir.val_count;
+    seed_effect_ceilings(prog, ir.decl_id, cs);
     let mutable uses: NllUses;
     match ir.has_borrow != 0 {
         true -> compute_nll_uses(ir, @mutable uses),
         _ -> {}
     };
-    transition {
-        !ir.ok || ir.block_count == 0 || ir.block_count >= 32 -> reject(cs, CHK_BAD_IR, 0, ir.err_pos),
-        ir.block_count == 1 -> run_single(prog, ir, @uses, cs),
-        _ -> run_cfg_blocks(prog, ir, @uses, cs)
-    }
-
-    machine run_single(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, uses: @NllUses, cs: @mutable CheckState) -> bool {
-        seed_places(prog, ir, cs);
-        let res: BlockOutcome = check_linear_block(prog, ir, uses, 1, cs);
-        transition res.ok && (res.term_kind == TERM_FALLTHROUGH || res.term_kind == TERM_UNREACHABLE) {
-            true -> mark_ok(cs),
-            _ -> match !res.ok { true -> false, _ -> reject(cs, CHK_BAD_IR, 0, 0) }
+    let ok: bool = match !ir.ok || ir.block_count == 0 || ir.block_count >= 32 {
+        true -> reject(cs, CHK_BAD_IR, 0, ir.err_pos),
+        _ -> match ir.block_count == 1 {
+            true -> run_single_block(prog, ir, @uses, cs),
+            _ -> run_cfg_blocks(prog, ir, @uses, cs)
         }
-    }
-
-    machine mark_ok(cs: @mutable CheckState) -> bool {
-        cs.ok = true;
-        true
-    }
+    };
+    match ok {
+        true -> commit_derived_effects(prog, ir.decl_id, cs),
+        _ -> {}
+    };
+    ok
 }
