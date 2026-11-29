@@ -17,7 +17,7 @@ machine score(first: bool, second: bool) -> u32 {
     let selected: u32 = match (marked_flag(@mutable outer, first).flag, marked_flag(@mutable inner, second).flag) {
         (Flag::On, Flag::On) -> 11u32,
         (Flag::Off, _) -> 13u32,
-        _ -> 17u32,
+        (_, Flag::Off) -> 17u32,
     };
     transition outer.retired && inner.retired { true -> selected, false -> 0u32 }
 }

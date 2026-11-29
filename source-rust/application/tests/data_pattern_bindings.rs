@@ -184,7 +184,15 @@ fn dispatch_in_a_value_and_a_transition_evaluates_the_same_subjects_once() {
 
 #[test]
 fn each_computed_subject_releases_its_owner_after_the_selected_value() {
-    program::assert_silent_return(include_str!(
-        "fixtures/patterns/run/computed_case_subjects/main.omg"
-    ));
+    const SOURCE: &str = include_str!("fixtures/patterns/run/computed_case_subjects/main.omg");
+    program::assert_silent_return(SOURCE);
+    let remaining = "(_, Flag::Off) -> 17u32,";
+    assert_eq!(SOURCE.matches(remaining).count(), 1);
+    let uncovered = SOURCE.replace(remaining, "(Flag::Off, Flag::Off) -> 17u32,");
+    let (output, report) = program::invoke(&uncovered, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove the last guard covers every remaining arrival"),
+        "{report}"
+    );
 }
