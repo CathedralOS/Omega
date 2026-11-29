@@ -1,6 +1,6 @@
 /*
 Canonical `PSITERM\0` semantic-module entry points (`encode_module`, `decode_module`,
-`semantic_fingerprint`, `terminal_psi_identity`), format marker (`FORMAT_MARKER = 313`), canonical
+`semantic_fingerprint`, `terminal_psi_identity`), format marker (`FORMAT_MARKER = 314`), canonical
 ordering validators (`canonical_order`), dynamic descriptor-result admission, and machine/provider
 wire sections.
 */
@@ -3571,6 +3571,8 @@ mod routed_scalar_tests {
             template_commitment: [0; 32],
             suspension_dependency: false.into(),
             blocking_dependency: false.into(),
+            crash_dependencies: [false.into(), false.into()],
+            termination_dependency: true.into(),
             specialization_commitment: commitment,
             parameter_kinds: vec![1],
             telescope: vec![ClosedReachParameter::Const {
@@ -3586,6 +3588,8 @@ mod routed_scalar_tests {
             application.parameters(),
             &application.suspension_dependency,
             &application.blocking_dependency,
+            &application.crash_dependencies,
+            &application.termination_dependency,
             |_| None,
         )
         .unwrap();
@@ -3710,11 +3714,15 @@ mod routed_scalar_tests {
                 [],
                 &false.into(),
                 &false.into(),
+                &[false.into(), false.into()],
+                &true.into(),
                 |_| None,
             )
             .unwrap(),
             suspension_dependency: false.into(),
             blocking_dependency: false.into(),
+            crash_dependencies: [false.into(), false.into()],
+            termination_dependency: true.into(),
             specialization_commitment: commitment,
             parameter_kinds: Vec::new(),
             telescope: Vec::new(),
@@ -3793,10 +3801,12 @@ mod routed_scalar_tests {
                     upper_bound: Some(Vec::new()),
                     upper_bound_may_suspend: true,
                     upper_bound_may_block: false,
-                    upper_bound_crashes_none: false,
+                    upper_bound_crashes: [true, true],
+                    upper_bound_terminates: false,
                     selected_may_suspend: false,
                     selected_may_block: false,
-                    selected_may_crash: false,
+                    selected_crashes: [false, false],
+                    selected_terminates: false,
                     selected_identity: TerminalIdentityIndex(2),
                     selected_contract_commitment: [3; 32],
                     selected_reach: Vec::new(),
@@ -3813,6 +3823,8 @@ mod routed_scalar_tests {
                 application.parameters(),
                 &application.suspension_dependency,
                 &application.blocking_dependency,
+                &application.crash_dependencies,
+                &application.termination_dependency,
                 |_| None,
             )
             .unwrap();
@@ -3821,12 +3833,11 @@ mod routed_scalar_tests {
             decode_module(&encode_module(&module).unwrap()).unwrap(),
             module
         );
-        // effects.md: a binder's `crashes none` admits only crash-free
-        // selections, so a selected callee that publishes a crash route,
-        // authored or inferred, is refused. The bound is committed, so a
-        // record cannot drop it without changing its template commitment.
+        // effects.md: a binder's crash bounds admit only selections within
+        // each allowed cause (`[false, false]` is `crashes none`), and the
+        // bounds are committed so dropping one changes the template commitment.
         {
-            let crash_bound = |bound: bool, crashes: bool, recommit: bool| {
+            let crash_bound = |bounds: [bool; 2], crashes: [bool; 2], recommit: bool| {
                 let mut changed = module.clone();
                 let application = changed.machines[0]
                     .closed_reach_application
@@ -3837,8 +3848,8 @@ mod routed_scalar_tests {
                 else {
                     panic!("the telescope holds one machine binder");
                 };
-                binding.upper_bound_crashes_none = bound;
-                binding.selected_may_crash = crashes;
+                binding.upper_bound_crashes = bounds;
+                binding.selected_crashes = crashes;
                 if recommit {
                     application.template_commitment =
                         terminal_psi::closed_reach_template_commitment(
@@ -3846,25 +3857,39 @@ mod routed_scalar_tests {
                             application.parameters(),
                             &application.suspension_dependency,
                             &application.blocking_dependency,
+                            &application.crash_dependencies,
+                            &application.termination_dependency,
                             |_| None,
                         )
                         .unwrap();
                 }
                 changed
             };
-            let crash_free = crash_bound(true, false, true);
+            let crash_free = crash_bound([false, false], [false, false], true);
             assert_eq!(
                 decode_module(&encode_module(&crash_free).unwrap()).unwrap(),
                 crash_free
             );
             assert_eq!(
-                decode_module(&encode_raw(&crash_bound(true, true, true)).unwrap()),
+                decode_module(
+                    &encode_raw(&crash_bound([false, false], [true, false], true)).unwrap()
+                ),
                 Err(crate::CodecError::MalformedStructuralFoundation(
-                    "selected callback may crash, and its requirement declares `crashes none`",
+                    "selected callback crash routes exceed its requirement bound",
                 ))
             );
             assert_eq!(
-                decode_module(&encode_raw(&crash_bound(true, false, false)).unwrap()),
+                decode_module(
+                    &encode_raw(&crash_bound([true, false], [false, true], true)).unwrap()
+                ),
+                Err(crate::CodecError::MalformedStructuralFoundation(
+                    "selected callback crash routes exceed its requirement bound",
+                ))
+            );
+            assert_eq!(
+                decode_module(
+                    &encode_raw(&crash_bound([false, false], [false, false], false)).unwrap()
+                ),
                 Err(crate::CodecError::MalformedStructuralFoundation(
                     "closed callback contract differs from its committed bounds or dependencies",
                 ))
@@ -3886,6 +3911,8 @@ mod routed_scalar_tests {
                 capture_telescope.iter().chain(&application.telescope),
                 &application.suspension_dependency,
                 &application.blocking_dependency,
+                &application.crash_dependencies,
+                &application.termination_dependency,
                 |_| None,
             )
             .unwrap();
@@ -3895,6 +3922,8 @@ mod routed_scalar_tests {
                 template_commitment: capture_commitment,
                 suspension_dependency: application.suspension_dependency.clone(),
                 blocking_dependency: application.blocking_dependency.clone(),
+                crash_dependencies: application.crash_dependencies.clone(),
+                termination_dependency: application.termination_dependency.clone(),
                 specialization_commitment: [6; 32],
                 parameter_kinds: vec![0],
                 telescope: capture_telescope,
@@ -3904,6 +3933,8 @@ mod routed_scalar_tests {
                 application.parameters(),
                 &application.suspension_dependency,
                 &application.blocking_dependency,
+                &application.crash_dependencies,
+                &application.termination_dependency,
                 |_| None,
             )
             .unwrap();
@@ -4153,7 +4184,7 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // at the FloatMeaning carrier and retires proposition tag 19.
 // Marker 295 retires byte-sequence equality proposition tag 12, which only
 // an uncalled producer wrote.
-pub(crate) const FORMAT_MARKER: u16 = 313;
+pub(crate) const FORMAT_MARKER: u16 = 314;
 
 pub(crate) const FINGERPRINT_DOMAIN: &[u8] = b"psi-terminal-semantic-fingerprint\0";
 

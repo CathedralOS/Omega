@@ -55,6 +55,13 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 314 extends each closed reach application and capture operational
+contract payload with per-cause crash dependencies (`Trap`, `Abort`) and a
+termination divergence dependency, each encoded as a boolean dependency term,
+and replaces each machine binding's single crash flags with per-cause
+upper-bound and selected crash flags (`[Trap, Abort]`) plus upper-bound and
+selected termination flags. Earlier markers reject before reading the payload.
+
 Marker 313 appends a counted list of forwarded callback calls to each closed
 reach application, after its direct call rows. Each forwarded call encodes its
 call site (`0` operation id, `1` edge id), the specialized callee machine id,
@@ -2262,7 +2269,7 @@ when present, by the call application.
 
 | Closed reach row | Fields |
 | --- | --- |
-| machine binding | `bool` nominal-requirement presence + requirement string when present + counted requirement declaration kinds + counted argument identity indices + upper-bound service ceiling + `bool` upper-bound suspension + `bool` upper-bound blocking + `bool` selected suspension + `bool` selected blocking + selected identity index + 32-byte selected contract commitment + selected-reach service ceiling + optional callee machine identity + `bool` schema presence + schema template identity index and 32-byte schema template commitment when present |
+| machine binding | `bool` nominal-requirement presence + requirement string when present + counted requirement declaration kinds + counted argument identity indices + upper-bound service ceiling + `bool` upper-bound suspension + `bool` upper-bound blocking + `bool` upper-bound trap + `bool` upper-bound abort + `bool` upper-bound terminates + `bool` selected suspension + `bool` selected blocking + `bool` selected trap + `bool` selected abort + `bool` selected terminates + selected identity index + 32-byte selected contract commitment + selected-reach service ceiling + optional callee machine identity + `bool` schema presence + schema template identity index and 32-byte schema template commitment when present |
 | call application | callee machine id + 32-byte specialization commitment + counted reach arguments |
 | forwarded call | call site (`0` operation id, `1` edge id) + specialized callee machine id + counted `(u32 callee_binder, u32 caller_binder)` pairs |
 
@@ -2307,7 +2314,8 @@ an absent dependency from a previously published interface.
 ### Generic operational contracts
 
 Invocation and capture receipts encode a 32-byte base template commitment,
-then a suspension dependency and a blocking dependency. Each dependency
+then a suspension dependency, a blocking dependency, two per-cause crash
+dependencies (`Trap`, `Abort`), and a termination divergence dependency. Each dependency
 encodes its fixed Boolean and a counted list of strictly increasing `u32`
 machine-binder positions. A true fixed contribution requires an empty list.
 The `omega.machine-template.v5` commitment binds the base template identity,
@@ -3483,7 +3491,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 313 | yes |
+| semantic module | `PSITERM\0` | 314 | yes |
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |

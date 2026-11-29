@@ -141,6 +141,65 @@ pub(super) fn termination(
     }
 }
 
+/// Extract per-cause crash permissions (`[Trap, Abort]`) and termination promise
+/// from a static callback requirement signature.
+/// - `crashes none` -> `[false, false]`
+/// - explicit `crashes Cause` clause(s) -> `[has_trap, has_abort]`
+/// - omitted `crashes` (deferred) -> `[true, true]`
+pub(crate) fn static_callback_boolean_bounds(
+    typed: &TypedTrees,
+    signature: &StateSignature,
+) -> ([bool; 2], bool) {
+    let mut authored_trap = false;
+    let mut authored_abort = false;
+    let mut has_crash_clause = false;
+    for contract in typed.signature_contracts.span_or_empty(signature.contracts) {
+        if let crate::source_state::signature::SignatureContractKind::Crashes { cause, .. } =
+            &contract.kind
+        {
+            has_crash_clause = true;
+            match cause {
+                crate::source_state::signature::CrashCause::Trap => authored_trap = true,
+                crate::source_state::signature::CrashCause::Abort => authored_abort = true,
+            }
+        }
+    }
+    let crashes = if signature.declares_no_crash_route {
+        [false, false]
+    } else if has_crash_clause {
+        [authored_trap, authored_abort]
+    } else {
+        [true, true]
+    };
+    let terminates = matches!(
+        signature.termination_guarantee,
+        TerminationGuarantee::Terminates { .. }
+    );
+    (crashes, terminates)
+}
+
+/// Whether `symbol` or an enclosing machine whose nested state it is authored `terminates`.
+pub(crate) fn enclosing_authored_terminates(
+    typed: &TypedTrees,
+    mut symbol: symbols::SymbolHandle,
+) -> bool {
+    loop {
+        if typed.machine_by_symbol(symbol).is_some_and(|machine| {
+            matches!(
+                machine.termination_plan.interface,
+                TerminationInterface::Published(TerminationGuarantee::Terminates { .. })
+            )
+        }) {
+            return true;
+        }
+        let parent = typed.symbols.get(symbol).parent;
+        if !parent.is_valid() || typed.symbols.get(parent).kind != symbols::SymbolKind::Machine {
+            return false;
+        }
+        symbol = parent;
+    }
+}
+
 impl Program<'_> {
     pub(super) fn signature_envelope(
         &self,
@@ -177,6 +236,129 @@ impl Program<'_> {
             suspension: policy.suspends,
             blocking: policy.blocks,
         })
+    }
+
+    /// Compute which closed callback specializations authored `terminates`
+    /// (directly or via their enclosing generic) and which must downgrade to
+    /// no guarantee because an invoked or forwarded callback does not publish
+    /// `terminates`.
+    fn callback_termination_downgrades<'a>(
+        &self,
+        calls: &IdTable<MachineId, CallCollector<'a>>,
+    ) -> (
+        IdTable<MachineId, bool>,
+        IdTable<MachineId, bool>,
+        IdTable<MachineId, bool>,
+    ) {
+        let has_binder_instance = self.symbols.map(|_id, symbol| {
+            let Ok(Some(instance)) = self.typed.machine_instantiation(*symbol) else {
+                return false;
+            };
+            !self
+                .typed
+                .expression_table
+                .static_machine_application_bindings(instance.binding_application())
+                .is_empty()
+        });
+        let authored_terminates = self.symbols.map(|id, symbol| {
+            let direct = if let Some(machine) = self.typed.machine_by_symbol(*symbol) {
+                matches!(
+                    machine.termination_plan.interface,
+                    TerminationInterface::Published(TerminationGuarantee::Terminates { .. })
+                )
+            } else {
+                self.callables
+                    .envelopes
+                    .get(id)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|envelope| {
+                        matches!(
+                            envelope.termination,
+                            TerminalCallableTermination::Terminates { .. }
+                        )
+                    })
+            };
+            direct
+                || (has_binder_instance.get(id) == Some(&true)
+                    && enclosing_authored_terminates(self.typed, *symbol))
+        });
+        let mut downgraded = self.symbols.map(|_, _| false);
+        loop {
+            let mut changed = false;
+            for (id, uses) in calls.iter() {
+                if downgraded.get(id) == Some(&true) {
+                    continue;
+                }
+                if has_binder_instance.get(id) != Some(&true) {
+                    continue;
+                }
+                let mut silent_binder = false;
+                for invocation in &uses.sites {
+                    let CallTarget::Machine(callee) = invocation.target else {
+                        continue;
+                    };
+                    if invocation.static_binding.is_some() {
+                        if authored_terminates.get(*callee) != Some(&true)
+                            || downgraded.get(*callee) == Some(&true)
+                        {
+                            silent_binder = true;
+                            break;
+                        }
+                    } else if !invocation.forwarded_binders.is_empty()
+                        && downgraded.get(*callee) == Some(&true)
+                    {
+                        silent_binder = true;
+                        break;
+                    }
+                }
+                if silent_binder {
+                    *downgraded.get_mut(id).expect("downgraded termination row") = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        (has_binder_instance, authored_terminates, downgraded)
+    }
+
+    /// Settle `Signature::termination` on closed callback specializations
+    /// before call-component cycle checks run, so a silent or divergent
+    /// callback downgrades a premised specialization to no guarantee instead
+    /// of being rejected as an unranked `terminates` cycle.
+    pub(crate) fn settle_callback_termination_signatures(
+        &mut self,
+        bodies: &IdTable<MachineId, Body>,
+    ) -> Checked<()> {
+        let mut calls = IdTable::default();
+        for (id, _) in self.symbols.iter() {
+            let signature = self
+                .signatures
+                .get(id)
+                .ok_or_else(|| unavailable(id, "callable has no retained signature"))?;
+            let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
+            calls.push(CallCollector::for_body(id, signature, body, &self.records)?);
+        }
+        let (has_binder_instance, authored_terminates, downgraded) =
+            self.callback_termination_downgrades(&calls);
+        for (id, is_downgraded) in downgraded.iter() {
+            if *is_downgraded && authored_terminates.get(id) == Some(&true) {
+                self.signatures
+                    .get_mut(id)
+                    .ok_or_else(|| unavailable(id, "downgraded termination lost its signature"))?
+                    .termination = crate::body::Termination::Silent;
+            } else if !*is_downgraded
+                && authored_terminates.get(id) == Some(&true)
+                && has_binder_instance.get(id) == Some(&true)
+            {
+                self.signatures
+                    .get_mut(id)
+                    .ok_or_else(|| unavailable(id, "nested termination lost its signature"))?
+                    .termination = crate::body::Termination::Promised;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn finish_operational_envelopes(
@@ -286,9 +468,10 @@ impl Program<'_> {
         }
         // A closed specialization pays the selected worker's public bounds when
         // its body invokes or forwards a machine binder whose requirement allows
-        // that axis. Keep the original authored ceiling in `declared_envelope_policies`
-        // for the generic template and its checker.
-        let binder_bounds: IdTable<MachineId, Vec<(u32, [bool; 2])>> =
+        // that axis (`[suspends, blocks, trap, abort]`). Keep the original
+        // authored ceiling in `declared_envelope_policies` for the generic
+        // template and its checker.
+        let binder_bounds: IdTable<MachineId, Vec<(u32, [bool; 4])>> =
             self.symbols.map(|_id, symbol| {
                 let Ok(Some(instance)) = self.typed.machine_instantiation(*symbol) else {
                     return Vec::new();
@@ -305,9 +488,10 @@ impl Program<'_> {
                             .typed
                             .retained_static_machine_contract(binding.parameter)?
                             .signature();
+                        let (crashes, _) = static_callback_boolean_bounds(self.typed, bound);
                         Some((
                             u32::try_from(position).ok()?,
-                            [bound.suspends, bound.blocks],
+                            [bound.suspends, bound.blocks, crashes[0], crashes[1]],
                         ))
                     })
                     .collect()
@@ -318,12 +502,12 @@ impl Program<'_> {
                 .and_then(|rows| rows.iter().find(|&&(pos, _)| pos == position))
                 .is_some_and(|&(_, flags)| flags[axis])
         };
-        let mut binder_depends: IdTable<MachineId, [Vec<u32>; 2]> =
-            self.symbols.map(|_, _| [Vec::new(), Vec::new()]);
+        let mut binder_depends: IdTable<MachineId, [Vec<u32>; 4]> =
+            self.symbols.map(|_, _| std::array::from_fn(|_| Vec::new()));
         for (id, uses) in calls.iter() {
             for call in &uses.sites {
                 if let Some(position) = call.static_binding {
-                    for axis in 0..2 {
+                    for axis in 0..4 {
                         if allows(id, position, axis) {
                             let row = &mut binder_depends.get_mut(id).expect("machine row")[axis];
                             if !row.contains(&position) {
@@ -365,6 +549,8 @@ impl Program<'_> {
                 break;
             }
         }
+        self.binder_crash_relaxations =
+            binder_depends.map(|_, depends| [!depends[2].is_empty(), !depends[3].is_empty()]);
         for (id, depends) in binder_depends.iter() {
             if depends[0].is_empty() && depends[1].is_empty() {
                 continue;
@@ -609,16 +795,84 @@ impl Program<'_> {
         // validates acknowledgements, source positions and suspension evidence
         // on the actual emitted calls.
         // A private body's progress belongs to this checked closure. Its
-        // ranked cycles still owe their comparisons; a silent exported or
-        // selected requirement cannot borrow that private evidence.
+        // ranked cycles still owe their comparisons; a silent exported,
+        // generic, or selected requirement cannot borrow that private evidence.
+        let has_own_callback_binder = |id: MachineId, symbol: symbols::SymbolHandle| -> bool {
+            let parent = self.typed.symbols.get(symbol).parent;
+            let nested_in_machine = parent.is_valid()
+                && self.typed.symbols.get(parent).kind == symbols::SymbolKind::Machine;
+            if nested_in_machine {
+                return false;
+            }
+            binder_bounds.get(id).is_some_and(|rows| !rows.is_empty())
+                || self
+                    .static_reach_parameters
+                    .iter()
+                    .any(|row| row.owner == id)
+        };
         let private = self.symbols.map(|id, symbol| {
             !self.requirements.contains(&id)
+                && !has_own_callback_binder(id, *symbol)
                 && self
                     .typed
                     .machine_by_symbol(*symbol)
                     .is_some_and(|machine| !machine.is_public && machine.body_is_present)
         });
+        // A generic check form authoring `terminates` may invoke a silent
+        // static callback requirement (recording a binder premise), or a
+        // generic helper that itself authors `terminates`.
+        let is_binder_termination_premise = |caller: MachineId, invocation: &Use<'_>| -> bool {
+            let CallTarget::Machine(callee) = invocation.target else {
+                return false;
+            };
+            if invocation.required_contract.is_some() {
+                return false;
+            }
+            self.static_reach_parameters
+                .iter()
+                .any(|row| row.owner == caller && row.requirement == *callee)
+                || (self.requirements.contains(callee)
+                    && self
+                        .static_reach_parameters
+                        .iter()
+                        .any(|row| row.requirement == *callee))
+        };
+        // A closed specialization authoring `terminates` discharges its binder
+        // premises when every invoked/forwarded callback publishes `terminates`;
+        // a silent selection keeps the specialization admissible with no
+        // guarantee (termination.md).
+        let (has_binder_instance, authored_terminates, downgraded_termination) =
+            self.callback_termination_downgrades(&calls);
+        for (id, downgraded) in downgraded_termination.iter() {
+            if *downgraded && authored_terminates.get(id) == Some(&true) {
+                published
+                    .get_mut(id)
+                    .ok_or_else(|| unavailable(id, "downgraded termination subject has no row"))?
+                    .termination = TerminalCallableTermination::NotGuaranteed;
+                self.signatures
+                    .get_mut(id)
+                    .ok_or_else(|| unavailable(id, "downgraded termination lost its signature"))?
+                    .termination = crate::body::Termination::Silent;
+            } else if !*downgraded
+                && authored_terminates.get(id) == Some(&true)
+                && has_binder_instance.get(id) == Some(&true)
+            {
+                published
+                    .get_mut(id)
+                    .ok_or_else(|| unavailable(id, "nested termination subject has no row"))?
+                    .termination = TerminalCallableTermination::Terminates {
+                    premises: Vec::new(),
+                };
+                self.signatures
+                    .get_mut(id)
+                    .ok_or_else(|| unavailable(id, "nested termination lost its signature"))?
+                    .termination = crate::body::Termination::Promised;
+            }
+        }
         let mut local_termination = policies.map(|id, policy| {
+            if downgraded_termination.get(id) == Some(&true) {
+                return false;
+            }
             matches!(
                 policy.termination,
                 TerminalCallableTermination::Terminates { .. }
@@ -634,10 +888,10 @@ impl Program<'_> {
                     .get(id)
                     .ok_or_else(|| unavailable(id, "progress subject has no invocation row"))?;
                 if local_termination.get(id) != Some(&true)
-                    || !uses
-                        .sites
-                        .iter()
-                        .all(|invocation| call_terminates(self, invocation, &local_termination))
+                    || !uses.sites.iter().all(|invocation| {
+                        call_terminates(self, invocation, &local_termination)
+                            || is_binder_termination_premise(id, invocation)
+                    })
                 {
                     complete = false;
                     break;
@@ -679,7 +933,10 @@ impl Program<'_> {
                 .ok_or_else(|| unavailable(id, "termination subject has no invocations"))?
                 .sites
                 .iter()
-                .any(|invocation| !call_terminates(self, invocation, &local_termination))
+                .any(|invocation| {
+                    !call_terminates(self, invocation, &local_termination)
+                        && !is_binder_termination_premise(id, invocation)
+                })
             {
                 return Err(unavailable(
                     id,

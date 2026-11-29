@@ -93,6 +93,7 @@ impl<'t> Program<'t> {
         &mut self,
         bodies: &arena::IdTable<MachineId, Body>,
     ) -> Checked<crate::components::Components> {
+        self.settle_callback_termination_signatures(bodies)?;
         crate::prepare_call_components(
             bodies,
             &mut self.signatures,

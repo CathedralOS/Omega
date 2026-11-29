@@ -230,12 +230,25 @@ impl Lowering<'_> {
                 })
             }
         }?;
-        // Every invocation keeps the header's authored crash ceiling. A
-        // private body outcome supplies routes only when that ceiling is open,
-        // independently of whether this call has a routed public requirement.
+        // Every invocation keeps the header's authored crash ceiling, except
+        // that a direct call to a closed callback specialization uses its
+        // binder-relaxed published causes. A private body outcome supplies
+        // routes only when that ceiling is open, independently of whether this
+        // call has a routed public requirement.
         let signature = self.target_signature(target, required_contract)?;
         if let Some(routes) = signature.declared_crash_routes() {
-            outcome.crash_routes = routes.to_vec();
+            outcome.crash_routes = match (required_contract, target) {
+                (None, CallTarget::Machine(machine)) => {
+                    self.signatures
+                        .relax_crash_routes(*machine, routes, |cause| {
+                            outcome
+                                .crash_routes
+                                .iter()
+                                .any(|bucket| bucket.cause == cause)
+                        })
+                }
+                _ => routes.to_vec(),
+            };
         }
         if required_contract.is_some() {
             // A routed public requirement keeps its own continuation and

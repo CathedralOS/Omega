@@ -37,7 +37,8 @@ pub struct StaticReachApplication {
 pub type StaticReachTerm = crate::ContractDependency<Vec<ServiceId>, Vec<MachineId>>;
 
 /// Requirement IDs name exact callback projections for boolean operational axes
-/// (suspension and blocking). `concrete == true` absorbs all projections.
+/// (suspension, blocking, per-cause crashes, and divergence/termination).
+/// `concrete == true` absorbs all projections.
 pub type StaticOperationalTerm = crate::ContractDependency<bool, Vec<MachineId>>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,4 +47,10 @@ pub struct StaticReachSummary {
     pub term: StaticReachTerm,
     pub suspension: StaticOperationalTerm,
     pub blocking: StaticOperationalTerm,
+    /// Per-cause crash dependency terms indexed by `[Trap, Abort]`.
+    pub crashes: [StaticOperationalTerm; 2],
+    /// Divergence dependency term (`concrete == true` means `NotGuaranteed`;
+    /// `concrete == false` with `parameters` means `Terminates` conditioned on
+    /// every listed binder publishing `Terminates`).
+    pub termination: StaticOperationalTerm,
 }

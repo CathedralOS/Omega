@@ -282,6 +282,9 @@ pub(crate) struct Program<'t> {
     /// These checking headers never enter the executable callable catalog.
     pub(crate) checking_envelopes:
         IdTable<MachineId, Option<crate::callables::static_contracts::StaticSourceEnvelope>>,
+    /// Per-cause `[Trap, Abort]` crash ceilings authored on a closed
+    /// specialization that may narrow when its selected callbacks are crash-free.
+    pub(crate) binder_crash_relaxations: IdTable<MachineId, [bool; 2]>,
     /// Contracts and exact code selections named by the read program. A
     /// selection retains code without adding an invocation to its call graph.
     pub callables: crate::callables::CallableNamespace,
@@ -679,6 +682,7 @@ impl<'t> Program<'t> {
             theorem_parameter_sources: Vec::new(),
             declared_envelope_policies: IdTable::default(),
             checking_envelopes: IdTable::default(),
+            binder_crash_relaxations: IdTable::default(),
             callables: crate::callables::CallableNamespace::default(),
             boundaries: crate::declare::boundaries::BoundaryNamespace::default(),
             external_providers:
@@ -1265,6 +1269,7 @@ mod tests {
                 machines: &program.signatures,
                 declarations: &program.declarations,
                 declaration_aliases: None,
+                binder_crash_relaxations: None,
                 boundaries: &program.boundaries,
             },
             &program.records,

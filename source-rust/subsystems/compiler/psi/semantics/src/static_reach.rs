@@ -1,14 +1,15 @@
 //! Compose service reach from checked calls and exact static substitutions.
 //! An open callback contributes a projection, never an empty service row.
 
-use semantic_vocabulary::{InvocationSite, MachineId, ServiceId};
+use semantic_vocabulary::{CrashCause, InvocationSite, MachineId, ServiceId, Termination};
 use std::fmt;
 use terminal_psi::static_reach::{
     StaticOperationalTerm, StaticReachApplication, StaticReachArgument, StaticReachParameter,
     StaticReachSummary, StaticReachTerm,
 };
 use terminal_psi::{
-    ContractDependency, TerminalModule, UnoptimizedBehaviorOperation, UnoptimizedMachineBehavior,
+    ContractDependency, OperationKind, TerminalCallableTermination, TerminalModule, Terminator,
+    UnoptimizedBehaviorOperation, UnoptimizedMachineBehavior,
 };
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -74,7 +75,8 @@ impl std::error::Error for DerivationError {}
 enum Contribution<'a> {
     Fixed {
         reach: Vec<ServiceId>,
-        operational: [bool; 2],
+        /// `[may_suspend, may_block, may_trap, may_abort, may_diverge]`
+        operational: [bool; 5],
     },
     Call {
         callee: usize,
@@ -84,6 +86,69 @@ enum Contribution<'a> {
     OperationalCall {
         callee: usize,
     },
+}
+
+pub fn crash_flags(routes: &[terminal_psi::CrashRouteBucket]) -> [bool; 2] {
+    [
+        routes.iter().any(|route| route.cause == CrashCause::Trap),
+        routes.iter().any(|route| route.cause == CrashCause::Abort),
+    ]
+}
+
+pub fn direct_machine_crashes(machine: &terminal_psi::TerminalMachine) -> [bool; 2] {
+    let mut flags = [false; 2];
+    for block in &machine.blocks {
+        for operation in &block.operations {
+            if matches!(operation.kind, OperationKind::TrappingInteger { .. }) {
+                flags[0] = true;
+            }
+        }
+        if let Terminator::Crash { cause, .. } = &block.terminator {
+            match cause {
+                CrashCause::Trap => flags[0] = true,
+                CrashCause::Abort => flags[1] = true,
+            }
+        }
+    }
+    flags
+}
+
+fn declared_boolean_bounds(
+    module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    has_static_parameters: bool,
+) -> [Option<bool>; 5] {
+    let crash_bounds = match &machine.contract.declared_crash_routes {
+        Some(routes) => {
+            let flags = crash_flags(routes);
+            [Some(flags[0]), Some(flags[1])]
+        }
+        None => [None, None],
+    };
+    let local_terminates = !has_static_parameters
+        && module
+            .execution
+            .callables
+            .machine_envelope(machine.id)
+            .is_some_and(|envelope| {
+                matches!(
+                    &envelope.termination,
+                    TerminalCallableTermination::Terminates { premises } if premises.is_empty()
+                )
+            });
+    let diverge_bound =
+        if machine.contract.termination == Termination::Terminates || local_terminates {
+            None
+        } else {
+            Some(true)
+        };
+    [
+        machine.contract.declared_suspension,
+        machine.contract.declared_blocking,
+        crash_bounds[0],
+        crash_bounds[1],
+        diverge_bound,
+    ]
 }
 
 fn union<T: Ord + Clone>(target: &mut Vec<T>, source: &[T]) {
@@ -267,16 +332,27 @@ fn direct_service_reach(
 fn direct_operational(
     module: &TerminalModule,
     machine: &terminal_psi::TerminalMachine,
-) -> Result<[bool; 2]> {
-    let mut flags = [false; 2];
+) -> Result<[bool; 5]> {
+    let own_crashes = direct_machine_crashes(machine);
+    let mut flags = [false, false, own_crashes[0], own_crashes[1], false];
     for invocation in machine.boundary_invocations() {
         let envelope = module
             .execution
             .callables
             .boundary_envelope(invocation.boundary)
             .ok_or("static reach call has no exact boundary operational contract")?;
+        let boundary = module
+            .boundary_machine(invocation.boundary)
+            .ok_or("static reach call has no exact boundary contract")?;
+        let crashes = crash_flags(&boundary.crash_routes);
         flags[0] |= envelope.suspends;
         flags[1] |= envelope.blocks;
+        flags[2] |= crashes[0];
+        flags[3] |= crashes[1];
+        flags[4] |= !matches!(
+            envelope.termination,
+            TerminalCallableTermination::Terminates { .. }
+        );
     }
     for invocation in machine.callable_invocations() {
         let contract = module
@@ -284,8 +360,15 @@ fn direct_operational(
             .callables
             .contract(invocation.inputs.contract)
             .ok_or("static reach call has no exact runtime callable contract")?;
+        let crashes = crash_flags(&contract.proof.crash_routes);
         flags[0] |= contract.envelope.suspends;
         flags[1] |= contract.envelope.blocks;
+        flags[2] |= crashes[0];
+        flags[3] |= crashes[1];
+        flags[4] |= !matches!(
+            contract.envelope.termination,
+            TerminalCallableTermination::Terminates { .. }
+        );
     }
     Ok(flags)
 }
@@ -338,7 +421,7 @@ pub fn derive<'bounds>(
         )?;
     }
     let mut rows = Vec::with_capacity(machines.len());
-    let mut operational_rows: Vec<[StaticOperationalTerm; 2]> = Vec::with_capacity(machines.len());
+    let mut operational_rows: Vec<[StaticOperationalTerm; 5]> = Vec::with_capacity(machines.len());
     let mut fixed = Vec::with_capacity(machines.len());
     let mut operational_fixed = Vec::with_capacity(machines.len());
     for machine in &module.machines {
@@ -370,18 +453,32 @@ pub fn derive<'bounds>(
                     parameters: Vec::new(),
                 })
         };
+        let crashes = crash_flags(&machine.crash_routes);
+        let may_diverge = machine.contract.termination != Termination::Terminates;
         let operational = if is_projection {
             [
                 ContractDependency::parameter(machine.id, machine.published_may_suspend),
                 ContractDependency::parameter(machine.id, machine.published_may_block),
+                ContractDependency::parameter(machine.id, crashes[0]),
+                ContractDependency::parameter(machine.id, crashes[1]),
+                ContractDependency::parameter(machine.id, may_diverge),
             ]
         } else if machine.blocks.is_empty() {
             [
                 machine.published_may_suspend.into(),
                 machine.published_may_block.into(),
+                crashes[0].into(),
+                crashes[1].into(),
+                may_diverge.into(),
             ]
         } else {
-            [false.into(), false.into()]
+            [
+                false.into(),
+                false.into(),
+                false.into(),
+                false.into(),
+                may_diverge.into(),
+            ]
         };
         fixed.push(machine.blocks.is_empty() || machine.declared_service_reach.is_some());
         operational_fixed.push(machine.blocks.is_empty());
@@ -435,9 +532,16 @@ pub fn derive<'bounds>(
                     .declaration_contract(contract)
                     .filter(|header| selected_realization(header) == Some(invocation.inputs.callee))
                     .ok_or("static reach call has no exact public contract")?;
+                let crashes = crash_flags(&header.crash_routes);
                 calls.push(Contribution::Fixed {
                     reach: header.published_service_ceiling.clone(),
-                    operational: [header.published_may_suspend, header.published_may_block],
+                    operational: [
+                        header.published_may_suspend,
+                        header.published_may_block,
+                        crashes[0],
+                        crashes[1],
+                        header.termination != Termination::Terminates,
+                    ],
                 });
             } else {
                 let arguments = if let Some(index) = application {
@@ -474,7 +578,7 @@ pub fn derive<'bounds>(
         }
         let direct = direct_service_reach(module, machine)?;
         let direct_ops = direct_operational(module, machine)?;
-        if !direct.is_empty() || direct_ops[0] || direct_ops[1] {
+        if !direct.is_empty() || direct_ops.iter().any(|&flag| flag) {
             calls.push(Contribution::Fixed {
                 reach: direct,
                 operational: direct_ops,
@@ -490,8 +594,8 @@ pub fn derive<'bounds>(
         callers.dedup();
     }
     let propagate = |rows: &mut [Option<StaticReachTerm>],
-                     operational_rows: &mut [[StaticOperationalTerm; 2]],
-                     conservative: &[bool; 2],
+                     operational_rows: &mut [[StaticOperationalTerm; 5]],
+                     conservative: &[bool; 5],
                      initial_pending: Vec<usize>|
      -> Result<()> {
         let mut pending = initial_pending;
@@ -534,18 +638,16 @@ pub fn derive<'bounds>(
                 }
             }
             if !operational_fixed[caller] {
-                let mut next_ops = [
-                    StaticOperationalTerm::default(),
-                    StaticOperationalTerm::default(),
-                ];
-                let declared = [
-                    module.machines[caller].contract.declared_suspension,
-                    module.machines[caller].contract.declared_blocking,
-                ];
+                let mut next_ops: [StaticOperationalTerm; 5] = Default::default();
+                let has_params = parameters
+                    .iter()
+                    .any(|row| row.owner == module.machines[caller].id);
+                let declared =
+                    declared_boolean_bounds(module, &module.machines[caller], has_params);
                 for contribution in &contributions[caller] {
                     match contribution {
                         Contribution::Fixed { operational, .. } => {
-                            for axis in 0..2 {
+                            for axis in 0..5 {
                                 if operational[axis] {
                                     next_ops[axis] = true.into();
                                 }
@@ -556,7 +658,7 @@ pub fn derive<'bounds>(
                             arguments,
                             reach_only: false,
                         } => {
-                            for axis in 0..2 {
+                            for axis in 0..5 {
                                 let substituted = substitute_operational(
                                     &operational_rows[*callee][axis],
                                     arguments,
@@ -573,16 +675,23 @@ pub fn derive<'bounds>(
                             reach_only: true, ..
                         } => {}
                         Contribution::OperationalCall { callee } => {
-                            for axis in 0..2 {
+                            for axis in 0..5 {
                                 next_ops[axis].join(&operational_rows[*callee][axis]);
                             }
                         }
                     }
                 }
-                // A declared ceiling without any callback dependency remains
-                // conservative (`true`), per effects.md.
-                for axis in 0..2 {
-                    if conservative[axis]
+                // An authored empty crash ceiling (`declared == Some(false)`)
+                // excludes that cause (disproved in stage 06). An authored
+                // non-empty ceiling (`suspends`, `blocks`, `crashes Cause`)
+                // without any callback dependency stays conservative (`true`),
+                // and omitting `terminates` always publishes `NoGuarantee` (`true`).
+                for axis in 0..5 {
+                    if (axis == 2 || axis == 3) && declared[axis] == Some(false) {
+                        next_ops[axis] = false.into();
+                    } else if axis == 4 && declared[4] == Some(true) {
+                        next_ops[4] = true.into();
+                    } else if conservative[axis]
                         && declared[axis] == Some(true)
                         && !next_ops[axis].possible()
                     {
@@ -608,24 +717,22 @@ pub fn derive<'bounds>(
     propagate(
         &mut rows,
         &mut operational_rows,
-        &[false, false],
+        &[false; 5],
         (0..machines.len()).collect(),
     )?;
     // Apply conservative authored ceilings after the body-derived fixed point
     // settles so wrappers that genuinely forward a binder keep their binder
-    // term, while bodies with an authored `suspends`/`blocks` and no binder
-    // dependency publish `true` and propagate it to their callers.
+    // term, while bodies with an authored `suspends`/`blocks`/`crashes Cause`
+    // and no binder dependency publish `true` and propagate it to their callers.
     let mut conservative_seeds = Vec::new();
     for (index, machine) in module.machines.iter().enumerate() {
         if operational_fixed[index] {
             continue;
         }
-        let declared = [
-            machine.contract.declared_suspension,
-            machine.contract.declared_blocking,
-        ];
-        if (declared[0] == Some(true) && !operational_rows[index][0].possible())
-            || (declared[1] == Some(true) && !operational_rows[index][1].possible())
+        let has_params = parameters.iter().any(|row| row.owner == machine.id);
+        let declared = declared_boolean_bounds(module, machine, has_params);
+        if (0..4)
+            .any(|axis| declared[axis] == Some(true) && !operational_rows[index][axis].possible())
         {
             conservative_seeds.push(index);
         }
@@ -634,7 +741,7 @@ pub fn derive<'bounds>(
         propagate(
             &mut rows,
             &mut operational_rows,
-            &[true, true],
+            &[true, true, true, true, false],
             conservative_seeds,
         )?;
     }
@@ -642,14 +749,18 @@ pub fn derive<'bounds>(
         .into_iter()
         .zip(rows)
         .zip(operational_rows)
-        .filter_map(|((machine, term), [suspension, blocking])| {
-            term.map(|term| StaticReachSummary {
-                machine,
-                term,
-                suspension,
-                blocking,
-            })
-        })
+        .filter_map(
+            |((machine, term), [suspension, blocking, trap, abort, termination])| {
+                term.map(|term| StaticReachSummary {
+                    machine,
+                    term,
+                    suspension,
+                    blocking,
+                    crashes: [trap, abort],
+                    termination,
+                })
+            },
+        )
         .collect())
 }
 
@@ -697,8 +808,52 @@ pub fn applied_operational(
     ])
 }
 
+/// Substitute one call's per-cause crash dependencies (`[Trap, Abort]`).
+pub fn applied_crashes(
+    summaries: &[StaticReachSummary],
+    application: &StaticReachApplication,
+) -> Result<[StaticOperationalTerm; 2]> {
+    let trap = |id| {
+        summaries
+            .binary_search_by_key(&id, |row| row.machine)
+            .ok()
+            .map(|position| &summaries[position].crashes[0])
+    };
+    let abort = |id| {
+        summaries
+            .binary_search_by_key(&id, |row| row.machine)
+            .ok()
+            .map(|position| &summaries[position].crashes[1])
+    };
+    let callee_trap = trap(application.callee)
+        .ok_or("static application has no published generic crash contract")?;
+    let callee_abort = abort(application.callee)
+        .ok_or("static application has no published generic crash contract")?;
+    Ok([
+        substitute_operational(callee_trap, &application.arguments, trap)?,
+        substitute_operational(callee_abort, &application.arguments, abort)?,
+    ])
+}
+
+/// Substitute one call's termination divergence dependency.
+pub fn applied_termination(
+    summaries: &[StaticReachSummary],
+    application: &StaticReachApplication,
+) -> Result<StaticOperationalTerm> {
+    let termination = |id| {
+        summaries
+            .binary_search_by_key(&id, |row| row.machine)
+            .ok()
+            .map(|position| &summaries[position].termination)
+    };
+    let callee = termination(application.callee)
+        .ok_or("static application has no published generic termination contract")?;
+    substitute_operational(callee, &application.arguments, termination)
+}
+
 /// Commit portable parameter/member identities rather than allocation-local
 /// machine IDs. Reordering calls cannot change this normalized interface.
+#[allow(clippy::too_many_arguments)]
 pub fn template_commitment<'identity>(
     base: [u8; 32],
     fixed: &[ServiceId],
@@ -706,9 +861,16 @@ pub fn template_commitment<'identity>(
     invocations: &[terminal_psi::TerminalCallableInvocation],
     suspension: &ContractDependency<bool, Vec<u32>>,
     blocking: &ContractDependency<bool, Vec<u32>>,
+    crashes: &[ContractDependency<bool, Vec<u32>>; 2],
+    termination: &ContractDependency<bool, Vec<u32>>,
     service_identity: impl Fn(ServiceId) -> Option<&'identity str>,
 ) -> Result<[u8; 32]> {
-    if !suspension.is_normalized() || !blocking.is_normalized() {
+    if !suspension.is_normalized()
+        || !blocking.is_normalized()
+        || !crashes[0].is_normalized()
+        || !crashes[1].is_normalized()
+        || !termination.is_normalized()
+    {
         return Err("generic operational dependency is not normalized");
     }
     let mut services = fixed
@@ -728,7 +890,7 @@ pub fn template_commitment<'identity>(
     projections.sort_unstable();
     projections.dedup();
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-        b"omega.generic-callable-reach-contract.v2\0",
+        b"omega.generic-callable-reach-contract.v3\0",
     );
     digest.raw(&base);
     digest.len(services.len());
@@ -782,7 +944,7 @@ pub fn template_commitment<'identity>(
         digest.raw(&parameter.to_le_bytes());
         digest.bytes(identity.as_bytes());
     }
-    for term in [suspension, blocking] {
+    for term in [suspension, blocking, &crashes[0], &crashes[1], termination] {
         digest.byte(u8::from(term.concrete));
         digest.len(term.parameters.len());
         for parameter in &term.parameters {

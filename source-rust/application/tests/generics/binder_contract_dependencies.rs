@@ -107,6 +107,8 @@ machine main() reaches none crashes Trap {{
         application.parameters(),
         &application.suspension_dependency,
         &application.blocking_dependency,
+        &application.crash_dependencies,
+        &application.termination_dependency,
         |service| {
             module
                 .interfaces
@@ -429,4 +431,530 @@ machine main() suspends reaches none crashes none {
     let (output, report) = program::observations::run(&scratch_fail, &["--check"], &["main.omg"]);
     assert!(!output.status.success(), "{report}");
     assert!(report.contains("suspend acknowledgement"), "{report}");
+}
+
+const CRASH_PRELUDE: &str = r#"
+data OpenStep = machine(value: u32) -> u32 reaches none;
+data TrapStep = machine(value: u32) -> u32 reaches none crashes Trap;
+data SafeStep = machine(value: u32) -> u32 reaches none crashes none;
+
+public machine crash_apply<const Action: OpenStep>(value: u32) -> u32
+reaches none crashes Trap crashes Abort {
+    Action(value)
+}
+
+public machine crash_forward<const Selected: OpenStep>(value: u32) -> u32
+reaches none crashes Trap crashes Abort {
+    crash_apply::<Selected>(value)
+}
+
+public machine crash_compose<const First: OpenStep, const Second: OpenStep>(value: u32) -> u32
+reaches none crashes Trap crashes Abort {
+    let mid: u32 = First(value);
+    Second(mid)
+}
+
+public machine crash_choose<const Left: OpenStep, const Right: OpenStep>(
+    pick_left: bool,
+    value: u32
+) -> u32
+reaches none crashes Trap crashes Abort {
+    transition pick_left {
+        true -> run_left(value),
+        false -> run_right(value)
+    }
+    machine run_left(v: u32) -> u32 { Left(v) }
+    machine run_right(v: u32) -> u32 { Right(v) }
+}
+
+machine open_private<const Action: OpenStep>(value: u32) -> u32 {
+    Action(value)
+}
+
+public machine crash_idle<const Unused: TrapStep>(value: u32) -> u32
+reaches none crashes Trap {
+    value
+}
+
+machine safe(value: u32) -> u32 reaches none crashes none { value }
+machine trapper(value: u32) -> u32 reaches none crashes Trap {
+    transition value == 0u32 { true -> bad(), false -> ok(value) }
+    machine bad() -> u32 crashes Trap { crash Trap; }
+    machine ok(v: u32) -> u32 crashes none { v }
+}
+machine aborter(value: u32) -> u32 reaches none crashes Abort {
+    transition value == 0u32 { true -> bad(), false -> ok(value) }
+    machine bad() -> u32 crashes Abort { crash Abort; }
+    machine ok(v: u32) -> u32 crashes none { v }
+}
+"#;
+
+#[test]
+fn crash_dependencies_specialize_through_forward_compose_and_choose_and_refuse_tampering() {
+    // Safe callback specializes public `crashes Trap crashes Abort` wrappers
+    // and private inferred wrappers over deferred `OpenStep` to crash-free.
+    let safe_program = format!(
+        r#"{CRASH_PRELUDE}
+machine checked_safe() -> u32 reaches none crashes none {{
+    let a: u32 = crash_forward::<safe>(1u32);
+    let b: u32 = crash_compose::<safe, safe>(a);
+    let c: u32 = crash_choose::<safe, safe>(true, b);
+    open_private::<safe>(c)
+}}
+machine main() reaches none crashes Trap {{
+    let out: u32 = checked_safe();
+    transition out == 1u32 {{ true -> done(), false -> wrong() }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#
+    );
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "forwarded-crash-effects",
+        false,
+    )
+    .unwrap();
+    let path = directory.path().join("crash.psi");
+    let (output, report) = program::invoke(&safe_program, &["--emit-psi", path.to_str().unwrap()]);
+    assert!(output.status.success(), "{report}");
+    let saved =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap())
+            .unwrap();
+    let module = saved.semantic_module();
+    let forwarded_owners = module
+        .machines
+        .iter()
+        .filter(|machine| {
+            machine
+                .closed_reach_application
+                .as_ref()
+                .is_some_and(|application| {
+                    !application.forwarded_calls.is_empty()
+                        && application.crash_dependencies[0].parameters == [0]
+                        && application.crash_dependencies[1].parameters == [0]
+                        && !application.crash_dependencies[0].concrete
+                        && !application.crash_dependencies[1].concrete
+                        && application.telescope.len() == 1
+                })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        forwarded_owners.len(),
+        1,
+        "crash_forward<safe> owns both per-cause crash dependencies"
+    );
+    assert!(forwarded_owners[0].crash_routes.is_empty());
+
+    // Tampering `crash_dependencies[0]` must be caught by body validation.
+    let mut tampered = module.clone();
+    let owner = tampered
+        .machines
+        .iter_mut()
+        .find(|machine| machine.id == forwarded_owners[0].id)
+        .unwrap();
+    let application = owner.closed_reach_application.as_mut().unwrap();
+    application.crash_dependencies[0].parameters.clear();
+    application.template_commitment = terminal_psi::closed_reach_template_commitment(
+        application.template_base_commitment,
+        application.parameters(),
+        &application.suspension_dependency,
+        &application.blocking_dependency,
+        &application.crash_dependencies,
+        &application.termination_dependency,
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(
+        terminal_semantics::closed_reach::validate_closed_reach_applications(&tampered),
+        Err("closed callback dependency omits an operational effect of its body"),
+    );
+
+    program::assert_silent_return(&safe_program);
+
+    // Per-cause specialization: `trapper` publishes `Trap` only (admitted by
+    // `crashes Trap`, rejected by `crashes none` and by `crashes Abort`).
+    let trap_ok = format!(
+        r#"{CRASH_PRELUDE}
+machine main() reaches none crashes Trap {{
+    let a: u32 = crash_forward::<trapper>(1u32);
+    let b: u32 = crash_compose::<safe, trapper>(a);
+    let c: u32 = crash_choose::<safe, trapper>(true, b);
+    let d: u32 = open_private::<trapper>(c);
+}}
+"#
+    );
+    let (output, report) = program::invoke(&trap_ok, &["--check"]);
+    assert!(output.status.success(), "{report}");
+
+    for (label, caller_clause, call_expr) in [
+        (
+            "forward trapper in crashes none",
+            "crashes none",
+            "crash_forward::<trapper>(1u32)",
+        ),
+        (
+            "forward trapper in crashes Abort",
+            "crashes Abort",
+            "crash_forward::<trapper>(1u32)",
+        ),
+        (
+            "forward aborter in crashes Trap",
+            "crashes Trap",
+            "crash_forward::<aborter>(1u32)",
+        ),
+        (
+            "compose trapper in crashes none",
+            "crashes none",
+            "crash_compose::<safe, trapper>(1u32)",
+        ),
+        (
+            "choose trapper in crashes none",
+            "crashes none",
+            "crash_choose::<safe, trapper>(true, 1u32)",
+        ),
+        (
+            "private open trapper in crashes none",
+            "crashes none",
+            "open_private::<trapper>(1u32)",
+        ),
+        (
+            "conservative authored crash_idle in crashes none",
+            "crashes none",
+            "crash_idle::<safe>(1u32)",
+        ),
+    ] {
+        let negative = format!(
+            r#"{CRASH_PRELUDE}
+machine main() reaches none {caller_clause} {{
+    let out: u32 = {call_expr};
+}}
+"#
+        );
+        let (output, report) = program::invoke(&negative, &["--check"]);
+        assert!(!output.status.success(), "{label}: {report}");
+    }
+
+    // Public wrapper omitting `crashes` (= `crashes none`) cannot call an
+    // omitted-crash (deferred) requirement.
+    let public_omits_crash = format!(
+        r#"{CRASH_PRELUDE}
+public machine bad_public<const Action: OpenStep>(value: u32) -> u32 reaches none {{
+    Action(value)
+}}
+machine main() reaches none crashes none {{
+    let out: u32 = bad_public::<safe>(1u32);
+}}
+"#
+    );
+    let (output, report) = program::invoke(&public_omits_crash, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // `crashes none` requirement rejects a trapping callback.
+    let safe_bound_rejected = format!(
+        r#"{CRASH_PRELUDE}
+machine needs_safe<const Action: SafeStep>(value: u32) -> u32 reaches none crashes none {{
+    Action(value)
+}}
+machine main() reaches none crashes Trap {{
+    let out: u32 = needs_safe::<trapper>(1u32);
+}}
+"#
+    );
+    let (output, report) = program::invoke(&safe_bound_rejected, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // `crashes Trap` requirement rejects an aborting callback.
+    let trap_bound_rejects_abort = format!(
+        r#"{CRASH_PRELUDE}
+machine needs_trap<const Action: TrapStep>(value: u32) -> u32 reaches none crashes Trap {{
+    Action(value)
+}}
+machine main() reaches none crashes Trap crashes Abort {{
+    let out: u32 = needs_trap::<aborter>(1u32);
+}}
+"#
+    );
+    let (output, report) = program::invoke(&trap_bound_rejects_abort, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+}
+
+#[test]
+fn guarded_crash_composition_uses_requirement_guarantee_not_selected_body() {
+    let positive_requirement = r#"
+data PositiveStep = machine(value: u32) -> u32 ensures result > 0u32 reaches none crashes none;
+data NonZeroStep = machine(value: u32) -> u32 reaches none crashes Trap value == 0u32;
+
+machine compose_checked<const F: PositiveStep, const G: NonZeroStep>(value: u32) -> u32
+reaches none crashes none {
+    let mid: u32 = F(value);
+    G(mid)
+}
+
+machine plus_one(value: u32) -> u32 ensures result > 0u32 reaches none crashes none {
+    transition value < 100u32 { true -> small(value), false -> cap() }
+    machine small(v: u32) -> u32 requires v < 100u32 ensures result > 0u32 crashes none { v + 1u32 }
+    machine cap() -> u32 ensures result > 0u32 crashes none { 1u32 }
+}
+machine guard_zero(value: u32) -> u32 reaches none crashes Trap value == 0u32 {
+    transition value == 0u32 { true -> bad(), false -> ok(value) }
+    machine bad() -> u32 crashes Trap { crash Trap; }
+    machine ok(v: u32) -> u32 crashes none { v }
+}
+machine main() reaches none crashes Trap {
+    let out: u32 = compose_checked::<plus_one, guard_zero>(4u32);
+    transition out == 5u32 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(positive_requirement);
+
+    // Negative twin: when `F`'s requirement omits `ensures result > 0u32`,
+    // `plus_one`'s stronger published guarantee must NOT discharge `compose_checked`.
+    let weak_requirement = positive_requirement.replace(
+        "data PositiveStep = machine(value: u32) -> u32 ensures result > 0u32 reaches none crashes none;",
+        "data PositiveStep = machine(value: u32) -> u32 reaches none crashes none;",
+    );
+    let (output, report) = program::invoke(&weak_requirement, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+}
+
+const TERMINATION_PRELUDE: &str = r#"
+data SilentStep = machine(value: u32) -> u32 reaches none crashes none;
+data TermStep = machine(value: u32) -> u32 reaches none crashes none terminates;
+
+public machine term_apply<const Action: SilentStep>(value: u32) -> u32
+reaches none crashes none terminates {
+    Action(value)
+}
+
+public machine term_forward<const Selected: SilentStep>(value: u32) -> u32
+reaches none crashes none terminates {
+    term_apply::<Selected>(value)
+}
+
+public machine term_compose<const First: SilentStep, const Second: SilentStep>(value: u32) -> u32
+reaches none crashes none terminates {
+    let mid: u32 = First(value);
+    Second(mid)
+}
+
+public machine term_choose<const Left: SilentStep, const Right: SilentStep>(
+    pick_left: bool,
+    value: u32
+) -> u32
+reaches none crashes none terminates {
+    transition pick_left {
+        true -> run_left(value),
+        false -> run_right(value)
+    }
+    machine run_left(v: u32) -> u32 { Left(v) }
+    machine run_right(v: u32) -> u32 { Right(v) }
+}
+
+machine omits_term<const Action: SilentStep>(value: u32) -> u32 reaches none crashes none {
+    Action(value)
+}
+
+machine promising(value: u32) -> u32 reaches none crashes none terminates { value }
+machine silent_acyclic(value: u32) -> u32 reaches none crashes none { value }
+machine divergent(value: u32) -> u32 reaches none crashes none {
+    transition { _ -> divergent(value) }
+}
+"#;
+
+#[test]
+fn termination_premises_propagate_through_forward_compose_and_choose_and_refuse_tampering() {
+    // Promising callbacks discharge the binder premise across apply, forward,
+    // compose, and choose, satisfying a `terminates` caller and running cleanly.
+    let promising_program = format!(
+        r#"{TERMINATION_PRELUDE}
+machine checked_terminates() -> u32 reaches none crashes none terminates {{
+    let a: u32 = term_forward::<promising>(2u32);
+    let b: u32 = term_compose::<promising, promising>(a);
+    term_choose::<promising, promising>(true, b)
+}}
+machine main() reaches none crashes Trap {{
+    let out: u32 = checked_terminates();
+    transition out == 2u32 {{ true -> done(), false -> wrong() }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#
+    );
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "forwarded-termination-effects",
+        false,
+    )
+    .unwrap();
+    let path = directory.path().join("term.psi");
+    let (output, report) =
+        program::invoke(&promising_program, &["--emit-psi", path.to_str().unwrap()]);
+    assert!(output.status.success(), "{report}");
+    let saved =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap())
+            .unwrap();
+    let module = saved.semantic_module();
+    let forwarded_owners = module
+        .machines
+        .iter()
+        .filter(|machine| {
+            machine
+                .closed_reach_application
+                .as_ref()
+                .is_some_and(|application| {
+                    !application.forwarded_calls.is_empty()
+                        && application.termination_dependency.parameters == [0]
+                        && !application.termination_dependency.concrete
+                        && application.telescope.len() == 1
+                })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        forwarded_owners.len(),
+        1,
+        "term_forward<promising> retains its termination binder premise"
+    );
+    assert_eq!(
+        forwarded_owners[0].contract.termination,
+        semantic_vocabulary::Termination::Terminates
+    );
+    let premised_commitment = forwarded_owners[0]
+        .closed_reach_application
+        .as_ref()
+        .unwrap()
+        .template_commitment;
+
+    // Tampering `termination_dependency` (clearing the binder premise) is caught.
+    let mut tampered = module.clone();
+    let owner = tampered
+        .machines
+        .iter_mut()
+        .find(|machine| machine.id == forwarded_owners[0].id)
+        .unwrap();
+    let application = owner.closed_reach_application.as_mut().unwrap();
+    application.termination_dependency.parameters.clear();
+    application.template_commitment = terminal_psi::closed_reach_template_commitment(
+        application.template_base_commitment,
+        application.parameters(),
+        &application.suspension_dependency,
+        &application.blocking_dependency,
+        &application.crash_dependencies,
+        &application.termination_dependency,
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(
+        terminal_semantics::closed_reach::validate_closed_reach_applications(&tampered),
+        Err("closed callback dependency omits an operational effect of its body"),
+    );
+
+    // Changing the body to remove the binder premise changes the published
+    // template commitment even with an identical `terminates` header.
+    let idle_program = promising_program.replace("term_apply::<Selected>(value)", "value");
+    let idle_path = directory.path().join("term_idle.psi");
+    let (output, report) =
+        program::invoke(&idle_program, &["--emit-psi", idle_path.to_str().unwrap()]);
+    assert!(output.status.success(), "{report}");
+    let idle_saved =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&std::fs::read(idle_path).unwrap())
+            .unwrap();
+    let idle_commitment = idle_saved
+        .semantic_module()
+        .machines
+        .iter()
+        .find_map(|machine| {
+            let app = machine.closed_reach_application.as_ref()?;
+            (app.telescope.len() == 1
+                && app.forwarded_calls.is_empty()
+                && app.calls.is_empty()
+                && !app.termination_dependency.concrete
+                && app.termination_dependency.parameters.is_empty())
+            .then_some(app.template_commitment)
+        })
+        .expect("idle term_forward specialization");
+    assert_ne!(
+        premised_commitment, idle_commitment,
+        "removing a termination binder premise must change the template commitment"
+    );
+
+    program::assert_silent_return(&promising_program);
+
+    // Silent selections (both acyclic-without-`terminates` and divergent) remain
+    // admissible when the caller does not require `terminates`.
+    let silent_admissible = format!(
+        r#"{TERMINATION_PRELUDE}
+machine main() reaches none crashes none {{
+    let a: u32 = term_forward::<silent_acyclic>(1u32);
+    let b: u32 = term_compose::<promising, silent_acyclic>(a);
+    let c: u32 = term_choose::<promising, silent_acyclic>(true, b);
+    let d: u32 = term_forward::<divergent>(c);
+}}
+"#
+    );
+    let (output, report) = program::invoke(&silent_admissible, &["--check"]);
+    assert!(output.status.success(), "{report}");
+
+    // A caller requiring `terminates` rejects every silent/downgraded application
+    // and also rejects a generic that omitted `terminates` even with `promising`.
+    for (label, call_expr) in [
+        (
+            "forward silent_acyclic",
+            "term_forward::<silent_acyclic>(1u32)",
+        ),
+        ("forward divergent", "term_forward::<divergent>(1u32)"),
+        (
+            "compose silent",
+            "term_compose::<promising, silent_acyclic>(1u32)",
+        ),
+        (
+            "choose silent",
+            "term_choose::<promising, silent_acyclic>(true, 1u32)",
+        ),
+        (
+            "generic omitting terminates",
+            "omits_term::<promising>(1u32)",
+        ),
+    ] {
+        let rejected = format!(
+            r#"{TERMINATION_PRELUDE}
+machine main() reaches none crashes none terminates {{
+    let out: u32 = {call_expr};
+}}
+"#
+        );
+        let (output, report) = program::invoke(&rejected, &["--check"]);
+        assert!(!output.status.success(), "{label}: {report}");
+    }
+
+    // A requirement authoring `terminates` rejects a silent callback selection.
+    let strict_req_rejected = format!(
+        r#"{TERMINATION_PRELUDE}
+machine needs_term<const Action: TermStep>(value: u32) -> u32
+reaches none crashes none terminates {{
+    Action(value)
+}}
+machine main() reaches none crashes none {{
+    let out: u32 = needs_term::<silent_acyclic>(1u32);
+}}
+"#
+    );
+    let (output, report) = program::invoke(&strict_req_rejected, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // A generic authoring `terminates` cannot call a fixed non-terminating helper.
+    let fixed_divergent = format!(
+        r#"{TERMINATION_PRELUDE}
+machine bad_term<const Action: SilentStep>(value: u32) -> u32
+reaches none crashes none terminates {{
+    let d: u32 = divergent(value);
+    Action(d)
+}}
+machine main() reaches none crashes none {{
+    let out: u32 = bad_term::<promising>(1u32);
+}}
+"#
+    );
+    let (output, report) = program::invoke(&fixed_divergent, &["--check"]);
+    assert!(!output.status.success(), "{report}");
 }

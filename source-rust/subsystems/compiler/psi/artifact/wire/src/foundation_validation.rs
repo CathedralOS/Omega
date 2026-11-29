@@ -3794,10 +3794,8 @@ pub(crate) mod machine_foundations {
                     &scalar_index,
                 )
                 .map_err(|error| {
-                        super::operation_foundation_error(
-                            module, machine, block.id, operation, error,
-                        )
-                    })?;
+                    super::operation_foundation_error(module, machine, block.id, operation, error)
+                })?;
                 previous = Some(operation);
             }
         }
@@ -10400,12 +10398,9 @@ pub(crate) mod target_layouts {
                         return malformed("layout schema argument has stale field correspondence");
                     }
                     let geometry = if let Some(scalar) = source.field_type.scalar_type() {
-                        terminal_semantics::scalar_field_storage_geometry(
-                            scalar,
-                            Some(carriers),
-                        )
-                        .ok()
-                        .map(|(size, align)| (size, align, TargetLayoutSchemaFieldKind::Scalar))
+                        terminal_semantics::scalar_field_storage_geometry(scalar, Some(carriers))
+                            .ok()
+                            .map(|(size, align)| (size, align, TargetLayoutSchemaFieldKind::Scalar))
                     } else if let Some(terminal_psi::ByteSequenceCarrier::BoundedOwned {
                         capacity,
                     }) = source.field_type.byte_sequence_carrier()
@@ -12197,14 +12192,12 @@ fn validate_callable_contracts(
                 .declared_synchronous_entries
                 .as_ref()
                 .is_some_and(|row| row != &contract.published_synchronous_entries)
-            || contract
-                .declared_crash_routes
-                .as_ref()
-                .is_some_and(|row| row != &contract.crash_routes)
-            || suspension
-                .is_some_and(|allowed| allowed != contract.published_may_suspend)
-            || blocking
-                .is_some_and(|allowed| allowed != contract.published_may_block)
+            || !terminal_semantics::calls::operational_dependencies::declared_crash_routes_match(
+                contract,
+                application,
+            )
+            || suspension.is_some_and(|allowed| allowed != contract.published_may_suspend)
+            || blocking.is_some_and(|allowed| allowed != contract.published_may_block)
         {
             return malformed("authored callable effects differ from their published promises");
         }
@@ -12391,9 +12384,9 @@ pub(crate) fn validate_structural_foundation(
         analyses,
     )
     .map_err(|error| CodecError::MalformedCallableResult {
-            machine: error.machine,
-            reason: error.detail,
-        })?;
+        machine: error.machine,
+        reason: error.detail,
+    })?;
     terminal_semantics::nominal_cleanup::validate_selections(module)
         .map_err(CodecError::MalformedStructuralFoundation)?;
     terminal_semantics::nominal_cleanup::validate_normal_returns(module)

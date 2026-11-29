@@ -330,6 +330,7 @@ fn callable_header(
             machines: signatures,
             declarations: &declarations,
             declaration_aliases: None,
+            binder_crash_relaxations: None,
             boundaries,
         },
         outcomes,

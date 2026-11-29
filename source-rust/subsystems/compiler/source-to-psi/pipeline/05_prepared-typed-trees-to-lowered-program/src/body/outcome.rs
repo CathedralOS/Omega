@@ -101,6 +101,7 @@ pub struct Outcome {
 /// Source body summaries are restricted to `local_bodies`; all other rows
 /// retain a possible normal return while their actual bodies are still walked
 /// for service, crash and operational contributions.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn outcomes(
     bodies: &IdTable<MachineId, Body>,
     signatures: Signatures<'_>,
@@ -240,6 +241,7 @@ struct Walk<'b> {
 }
 
 impl<'b> Walk<'b> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         bodies: &IdTable<MachineId, Body>,
         signatures: Signatures<'b>,
@@ -413,10 +415,18 @@ impl<'b> Walk<'b> {
     ) -> Checked<Vec<CrashRouteBucket>> {
         let signature = self.signatures.get(machine.into(), machine)?;
         Ok(match &signature.crashes {
-            CrashCeiling::Authored(routes) => routes.clone(),
+            CrashCeiling::Authored(routes) => {
+                self.signatures
+                    .relax_crash_routes(machine, routes, |cause| causes.contains(&cause))
+            }
             // A requirement that defers its crash routes to the selected
-            // member publishes none in the generic form (`lower_generic`).
-            CrashCeiling::Inferred if self.requirements.contains(&machine) => Vec::new(),
+            // member admits either cause in the generic check form, so a
+            // `crashes none` (or public omitted-crashes) caller must not treat
+            // it as crash-free without declaring the corresponding ceiling.
+            CrashCeiling::Inferred if self.requirements.contains(&machine) => canonical::routes([
+                (CrashCause::Trap, CrashRouteGuard::Truth),
+                (CrashCause::Abort, CrashRouteGuard::Truth),
+            ]),
             CrashCeiling::Inferred => {
                 canonical::routes(causes.iter().map(|cause| (*cause, CrashRouteGuard::Truth)))
             }
@@ -904,12 +914,17 @@ impl<'b> Walk<'b> {
                     };
                     joins.push((axis, row, open));
                 }
-                // A written public ceiling governs this call even if its
-                // selected implementation promises less. Only an omitted
-                // ceiling is closed from that exact body's outcome.
-                let published = match signature.declared_crash_routes() {
-                    Some(routes) => routes.to_vec(),
-                    None => self.published(*callee, &causes)?,
+                // A routed public requirement's written ceiling governs this
+                // call even if its selected implementation promises less. Direct
+                // calls use the callee's published routes (which already apply
+                // binder crash relaxation on closed callback specializations).
+                let published = if required_contract.is_some() {
+                    match signature.declared_crash_routes() {
+                        Some(routes) => routes.to_vec(),
+                        None => self.published(*callee, &causes)?,
+                    }
+                } else {
+                    self.published(*callee, &causes)?
                 };
                 self.causes
                     .extend(published.iter().map(|bucket| bucket.cause));

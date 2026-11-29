@@ -76,27 +76,32 @@ pub(crate) fn validate_machine_application_arguments(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_operational_contract<'identity>(
     base: [u8; 32],
     commitment: [u8; 32],
     parameters: &[&ClosedReachParameter],
     suspension: &terminal_psi::ContractDependency<bool, Vec<u32>>,
     blocking: &terminal_psi::ContractDependency<bool, Vec<u32>>,
+    crashes: &[terminal_psi::ContractDependency<bool, Vec<u32>>; 2],
+    termination: &terminal_psi::ContractDependency<bool, Vec<u32>>,
     service_identity: impl Fn(semantic_vocabulary::ServiceId) -> Option<&'identity str>,
-) -> Result<(bool, bool), &'static str> {
+) -> Result<[bool; 5], &'static str> {
     if base == [0; 32]
         || terminal_psi::closed_reach_template_commitment(
             base,
             parameters.iter().copied(),
             suspension,
             blocking,
+            crashes,
+            termination,
             service_identity,
         )? != commitment
     {
         return Err("closed callback contract differs from its committed bounds or dependencies");
     }
     let evaluate = |term: &terminal_psi::ContractDependency<bool, Vec<u32>>,
-                    suspension_axis: bool|
+                    axis: usize|
      -> Result<bool, &'static str> {
         term.evaluate(|parameter| {
             let Some(ClosedReachParameter::Machine(binding)) =
@@ -104,14 +109,22 @@ fn validate_operational_contract<'identity>(
             else {
                 return Err("closed callback dependency is outside its exact machine telescope");
             };
-            Ok(if suspension_axis {
-                binding.selected_may_suspend
-            } else {
-                binding.selected_may_block
+            Ok(match axis {
+                0 => binding.selected_may_suspend,
+                1 => binding.selected_may_block,
+                2 => binding.selected_crashes[0],
+                3 => binding.selected_crashes[1],
+                _ => !binding.selected_terminates,
             })
         })
     };
-    Ok((evaluate(suspension, true)?, evaluate(blocking, false)?))
+    Ok([
+        evaluate(suspension, 0)?,
+        evaluate(blocking, 1)?,
+        evaluate(&crashes[0], 2)?,
+        evaluate(&crashes[1], 3)?,
+        evaluate(termination, 4)?,
+    ])
 }
 
 pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(), &'static str> {
@@ -249,20 +262,28 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             }
         }
         let parameters = application.parameters().collect::<Vec<_>>();
-        let (may_suspend, may_block) = validate_operational_contract(
-            application.template_base_commitment,
-            application.template_commitment,
-            &parameters,
-            &application.suspension_dependency,
-            &application.blocking_dependency,
-            service_identity,
-        )?;
+        let [may_suspend, may_block, may_trap, may_abort, may_diverge] =
+            validate_operational_contract(
+                application.template_base_commitment,
+                application.template_commitment,
+                &parameters,
+                &application.suspension_dependency,
+                &application.blocking_dependency,
+                &application.crash_dependencies,
+                &application.termination_dependency,
+                service_identity,
+            )?;
         let published = machine
             .declaration
             .as_ref()
             .ok_or("closed callback application lost its checked public declaration")?;
+        let published_crashes = crate::static_reach::crash_flags(&machine.crash_routes);
+        let published_may_diverge =
+            machine.contract.termination != semantic_vocabulary::Termination::Terminates;
         if may_suspend != published.published_may_suspend
             || may_block != published.published_may_block
+            || [may_trap, may_abort] != published_crashes
+            || may_diverge != published_may_diverge
         {
             return Err(
                 "closed callback substitution differs from its published operational contract",
@@ -284,6 +305,8 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 &parameters,
                 &capture.suspension_dependency,
                 &capture.blocking_dependency,
+                &capture.crash_dependencies,
+                &capture.termination_dependency,
                 service_identity,
             )?;
         }
@@ -328,12 +351,17 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                             "selected callback operational contract exceeds its requirement bound",
                         );
                     }
-                    // effects.md: `crashes none` on a callback binder
-                    // admits only crash-free selections, inferred routes
-                    // included.
-                    if binding.selected_may_crash && binding.upper_bound_crashes_none {
+                    // effects.md: per-cause crash bounds admit only selections
+                    // whose published crash routes stay within each permitted
+                    // cause (`[false, false]` is `crashes none`).
+                    if (binding.selected_crashes[0] && !binding.upper_bound_crashes[0])
+                        || (binding.selected_crashes[1] && !binding.upper_bound_crashes[1])
+                    {
+                        return Err("selected callback crash routes exceed its requirement bound");
+                    }
+                    if !binding.selected_terminates && binding.upper_bound_terminates {
                         return Err(
-                            "selected callback may crash, and its requirement declares `crashes none`",
+                            "selected callback omits `terminates`, and its requirement promises termination",
                         );
                     }
                     row(&binding.selected_reach)?;
@@ -363,7 +391,11 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                                 declaration.published_may_suspend != binding.selected_may_suspend
                                     || declaration.published_may_block != binding.selected_may_block
                             })
-                            || callee.crash_routes.is_empty() == binding.selected_may_crash
+                            || crate::static_reach::crash_flags(&callee.crash_routes)
+                                != binding.selected_crashes
+                            || (callee.contract.termination
+                                == semantic_vocabulary::Termination::Terminates)
+                                != binding.selected_terminates
                         {
                             return Err(
                                 "closed reach selection differs from its retained callee contract",

@@ -692,10 +692,39 @@ pub(crate) struct Signatures<'a> {
         &'a IdTable<semantic_vocabulary::ContractId, crate::read::DeclarationContract<'a>>,
     pub declaration_aliases:
         Option<&'a IdTable<semantic_vocabulary::ContractId, semantic_vocabulary::ContractId>>,
+    pub binder_crash_relaxations: Option<&'a IdTable<MachineId, [bool; 2]>>,
     pub boundaries: &'a crate::declare::boundaries::BoundaryNamespace,
 }
 
 impl<'a> Signatures<'a> {
+    /// Filter authored crash routes on a closed callback specialization: a
+    /// cause that depends on a static callback binder is omitted when the
+    /// specialized body reaches no route for that cause.
+    pub fn relax_crash_routes(
+        self,
+        machine: MachineId,
+        routes: &[CrashRouteBucket],
+        reached_cause: impl Fn(CrashCause) -> bool,
+    ) -> Vec<CrashRouteBucket> {
+        let Some(relax) = self
+            .binder_crash_relaxations
+            .and_then(|table| table.get(machine))
+        else {
+            return routes.to_vec();
+        };
+        routes
+            .iter()
+            .filter(|bucket| {
+                let axis = match bucket.cause {
+                    CrashCause::Trap => 0,
+                    CrashCause::Abort => 1,
+                };
+                !relax[axis] || reached_cause(bucket.cause)
+            })
+            .cloned()
+            .collect()
+    }
+
     pub fn canonical_contract(
         self,
         required: Option<semantic_vocabulary::ContractId>,
