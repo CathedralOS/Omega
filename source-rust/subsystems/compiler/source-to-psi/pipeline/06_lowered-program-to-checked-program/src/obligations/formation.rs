@@ -149,7 +149,8 @@ pub fn prepare_replay<'source>(
     })?;
     // A record formal, result or field in a domain is a contract of the
     // lowered form, judged here before anything is inferred from it.
-    terminal_semantics::structural_qualifications::validate_shape_with_memberships(&memberships)
+    use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships;
+    validate_generic_shape_with_memberships(&memberships, &elaboration.static_reach_parameters)
         .map_err(|error| {
             use terminal_semantics::structural_qualifications::QualificationViolation;
             if let Some(violation) = error.violation {
