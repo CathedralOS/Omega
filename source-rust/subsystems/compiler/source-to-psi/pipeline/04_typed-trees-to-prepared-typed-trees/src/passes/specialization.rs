@@ -517,7 +517,7 @@ fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
             }
         }
         // A clause names the closed application of a machine generic over
-        // types it is about, as a body does
+        // types or scalar constants, as a body does
         // (`ensures |proof|::Identity::<Nat>(count::<u64>(nil), zero)`). A
         // clause applying a machine generic over machines keeps naming the
         // template, which the mathematical signature reads as one term.
@@ -539,8 +539,8 @@ fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
     sites
 }
 
-/// The calls under `root`, a clause, that apply a machine generic over
-/// types only.
+/// Prepare computational type and scalar arguments. An abstract operation
+/// supplied by a machine or evidence binder stays in the mathematical signature.
 fn clause_sites(program: &TypedTrees, root: ExpressionHandle, sites: &mut Vec<Site>) {
     program.subtree_for_each(root, SubtreeEdges::default(), |handle, node| {
         if let ExpressionNode::Call(call) = node
@@ -549,9 +549,19 @@ fn clause_sites(program: &TypedTrees, root: ExpressionHandle, sites: &mut Vec<Si
         {
             let parameters = program.machine_type_parameters(machine);
             if !parameters.is_empty()
-                && parameters
-                    .iter()
-                    .all(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
+                && parameters.iter().all(|parameter| match parameter.kind {
+                    TypeParameterKind::Type => true,
+                    TypeParameterKind::Const { type_reference } => matches!(
+                        program
+                            .type_reference_table
+                            .primitive_type(type_reference, &program.symbols),
+                        Some(
+                            crate::source_state::types::PrimitiveType::Bool
+                                | crate::source_state::types::PrimitiveType::Integer(_)
+                        )
+                    ),
+                    _ => false,
+                })
             {
                 sites.push(Site::Expression(handle));
             }
