@@ -406,14 +406,13 @@ impl ReplayScope<'_> {
 
     pub(crate) fn summarize(
         &mut self,
-        machine: MachineId,
-        summary: Proposition,
-        exits: &[(semantic_vocabulary::EdgeId, ValueId)],
-        activity: &mut crate::ProofSearchActivity,
+        proposal: crate::result_summaries::ResultProposal,
     ) -> Checked<()> {
         // This publisher also forms the complete replacement before use.
         self.discard_contract_facts();
-        crate::result_summaries::publish(self.elaboration, machine, summary, exits, activity)?;
+        let machine = proposal.machine;
+        self.discard_joins(machine);
+        crate::result_summaries::publish(self.elaboration, proposal)?;
         if self
             .elaboration
             .module

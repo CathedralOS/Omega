@@ -871,39 +871,49 @@ pub(crate) struct CalleeSummary {
     pub envelope: publication::reach::SourceEnvelope,
     pub crash_routes: Vec<terminal_psi::CrashRouteBucket>,
     pub completes_normally: bool,
+    pub fixed_inputs_and_full_write_ceiling: bool,
 }
 
 #[derive(Default)]
-pub(crate) struct CalleeSummaries(arena::HandleKeyMap<SymbolHandle, Option<CalleeSummary>>);
+pub(crate) struct CalleeSummaries {
+    rows: arena::HandleKeyMap<SymbolHandle, Option<CalleeSummary>>,
+    mutable_stubs: Option<std::sync::atomic::AtomicBool>,
+}
 
 impl CalleeSummaries {
-    pub(crate) fn insert(&mut self, symbol: SymbolHandle, summary: CalleeSummary) {
-        match self.0.get_mut(&symbol) {
+    pub(crate) fn insert(&mut self, symbol: SymbolHandle, mut summary: CalleeSummary) {
+        match self.rows.get_mut(&symbol) {
             Some(slot @ Some(_)) => {
-                if slot.as_ref() != Some(&summary) {
+                // Different input precision restricts mutable stubbing only.
+                let known = slot.as_mut().expect("matched summary");
+                known.fixed_inputs_and_full_write_ceiling &=
+                    summary.fixed_inputs_and_full_write_ceiling;
+                summary.fixed_inputs_and_full_write_ceiling =
+                    known.fixed_inputs_and_full_write_ceiling;
+                if *known != summary {
                     *slot = None;
                 }
             }
             Some(None) => {}
             None => {
-                self.0.insert(symbol, Some(summary));
+                self.rows.insert(symbol, Some(summary));
             }
         }
     }
 
     pub(crate) fn merge(&mut self, other: Self) {
-        for (symbol, entry) in other.0 {
+        for (symbol, entry) in other.rows {
             match entry {
                 Some(summary) => self.insert(symbol, summary),
                 None => {
-                    self.0.insert(symbol, None);
+                    self.rows.insert(symbol, None);
                 }
             }
         }
     }
 
     pub(crate) fn get(&self, symbol: SymbolHandle) -> Option<&CalleeSummary> {
-        self.0.get(&symbol).and_then(Option::as_ref)
+        self.rows.get(&symbol).and_then(Option::as_ref)
     }
 }
 
@@ -2191,7 +2201,7 @@ fn lower_program_with_parallel<'source>(
         }
         Ok(lowered)
     };
-    let lowered_machines: Vec<Checked<lower::Lowered>> = if parallel && bodies.len() >= 2 {
+    let lowered_machines: Vec<Checked<lower::Lowered>> = if parallel && bodies.len() >= 32 {
         use rayon::prelude::*;
         (0..bodies.len())
             .into_par_iter()

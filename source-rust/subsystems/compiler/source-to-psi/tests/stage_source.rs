@@ -72,6 +72,33 @@ fn product<'a>(
 }
 
 #[test]
+fn a_mutable_callee_must_establish_the_result_promised_by_its_witness() {
+    let package = PackageKeyIdentity::from_digest([0x61; 32]).unwrap();
+    let source = "public data Pair { first: u8; second: u8; }
+        trait Fill { machine fill(pair: @mutable Pair) -> u8 ensures result == 2u8; }
+        public machine update(pair: @mutable Pair) -> u8 ensures result == VALUE {
+            $pair = Pair { first: 1u8, second: 2u8 };
+            VALUE
+        }
+        Impl satisfies Fill {
+            machine fill(pair: @mutable Pair) -> u8 { update(@mutable $pair) }
+        }
+        machine main() {}";
+    let build = |value| {
+        let (files, root) = captured(package, &source.replace("VALUE", value));
+        compile(product(files, root, package, &[]).unwrap(), None)
+    };
+    build("2u8").expect("the helper establishes the conformance guarantee");
+    let errors = build("1u8").expect_err("the helper proves a different result");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("guarantee") || error.message.contains("ensures")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn importing_a_constrained_trait_only_needs_the_clients_dependency_edge() {
     let client = PackageKeyIdentity::from_digest([0x66; 32]).unwrap();
     let library = PackageKeyIdentity::from_digest([0x67; 32]).unwrap();
