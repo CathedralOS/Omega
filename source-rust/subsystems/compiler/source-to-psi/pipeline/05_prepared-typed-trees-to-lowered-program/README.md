@@ -23,6 +23,12 @@ mathematical signature. The kernel checks the definition even if no caller
 uses it. Applying the first arguments of a function leaves a term of the
 remaining function type. [Named mathematical definitions](../../../../../../wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)
 
+A mathematical function can construct a generic sum and match its cases.
+Stage 05 uses the same inductive declaration for open type parameters and
+closed types. Each constructor takes those types in declaration order. A
+match supplies one branch per case and binds its declared payload fields.
+The kernel checks the branch results at the function's declared type.
+
 Data that contains itself by value has no storage, so a machine over it never
 runs. Such declarations take a second route: [mathematics.rs](src/mathematics.rs)
 reads them with the same reader, in a reader of its own so none of them is
