@@ -387,18 +387,11 @@ mod tests {
     }
 }
 
-/// The native encoder alone can issue a new image with this origin.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FixedActivationEncoderOrigin(());
-
 /// Emit the call issued by physical planning. Each public entry calls only its
 /// own action and optional, statically selected worker in this text section.
 pub fn encode_call<Origin>(
     plan: &bound_framed_machine::entries::BoundFixedActivationCall<Origin>,
-) -> Result<
-    machine_code::fixed_activation::EncodedFixedActivationCall<FixedActivationEncoderOrigin>,
-    AdapterEncodingError,
-> {
+) -> Result<encoded_body::entries::IssuedFixedActivationCall, AdapterEncodingError> {
     use physical_recipes::fixed_activation::FixedActivationAction as Action;
     let call = plan.parts().call();
     let fixed = call
@@ -484,7 +477,7 @@ pub fn encode_call<Origin>(
     };
     Ok(
         machine_code::fixed_activation::EncodedFixedActivationCall::from_encoder(
-            FixedActivationEncoderOrigin(()),
+            encoded_body::entries::encoding_origin(encoded_body_issuer::ENCODER),
             call.physical_identity,
             std::sync::Arc::clone(&call.frame),
             call.binding.clone(),

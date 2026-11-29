@@ -77,7 +77,7 @@ rows so it can independently check the placed bytes. [Placement](pipeline/13_res
 | 07 register allocation | 16,292 | `AllocatedBody`; optional `RetainedAllocation` for replay | 08 reads the body; `FixedFrameCorrespondence` reads replay evidence |
 | 08 post-allocation machine | 2,119 | `MachineBody`; optional `RetainedPostAllocationMachine` for replay | 09 reads the body; `FixedFrameCorrespondence` reads replay evidence |
 | 09 frame and installation binding | 10,630 | `FramedNativeBody`, `PreparedFunctionBody`, then `BoundFunctionBody` | driver entry planning and handler measurement, then 11 |
-| 11 encoding | 23,475 | `EncodedMachineProgram` | 12 and validator replay |
+| 11 encoding | 23,475 | `EncodedFunctionBody` and issued entry records | 12 and validator replay |
 | 12 layout | 4,396 | `ResolvedFunctionLayout` | 13 |
 | 13 function placement | 10,004 | `FunctionPlacement` | 14 only |
 | 14 relocation-free object | 5,776 | `PublishedFunctionObject` | 15 |

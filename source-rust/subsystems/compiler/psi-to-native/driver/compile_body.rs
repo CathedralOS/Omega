@@ -255,7 +255,7 @@ pub(crate) fn prepare_physical_body(
 
 pub(crate) struct EncodedBody {
     fixed_activations: Vec<placement::IssuedFixedActivationCall>,
-    program: native_encoding::StagedOptimizedSelectedFormEncoding<
+    program: native_encoding::EncodedFunctionBody<
         machine_code::layout::EncodedBodyPublication<installation_binding::BoundBodyPublication>,
     >,
     originals: Option<PhysicalPlanningOriginals>,

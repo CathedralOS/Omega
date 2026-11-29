@@ -1,11 +1,9 @@
 //! Resolve the layout of each declared entry field before the object assigns its relocation.
 use diagnostics::Diagnostic;
+use encoded_body::entries::{EncodedHostedProgramEntry, EncodedPhysicalEntry};
 use machine_code::{
     hosted_entry::{EncodedHostedEntry, EntryFixupKind, EntrySymbol},
     import_code::EncodedImportProgram,
-};
-use native_encoding::{
-    hosted_program::EncodedHostedProgramEntry, physical_entry::EncodedPhysicalEntry,
 };
 use physical_recipes::physical_stack_switch::StackSwitch;
 use target::Architecture;
