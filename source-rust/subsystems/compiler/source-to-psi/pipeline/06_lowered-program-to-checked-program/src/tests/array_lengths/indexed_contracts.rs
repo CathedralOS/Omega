@@ -99,6 +99,122 @@ fn a_guarded_view_element_supplies_only_its_own_call_observation() {
 }
 
 #[test]
+fn separate_literal_instructions_select_the_same_view_cell() {
+    for carrier in ["u8", "u32"] {
+        let source = format!(
+            "machine take(view: @[{carrier}], i: u64) -> {carrier}
+             requires i < view.length
+             requires view[i] == 47{carrier}
+             {{ view[i] }}
+             machine entry(input: @mutable [{carrier}]) -> {carrier}
+             requires 1u64 < input.length {{
+                 let mutable view: @mutable [{carrier}] = @mutable input[0u64..];
+                 match 1u64 < view.length {{
+                     true -> match view[0u64] == 47{carrier} {{
+                         true -> {{ take(view, 0u64) }}, false -> 0{carrier},
+                     }}, false -> 0{carrier},
+                 }}
+             }}"
+        );
+        for (body, expected) in [
+            (source.clone(), true),
+            (
+                source.replace("take(view, 0u64)", "take(view, 1u64)"),
+                false,
+            ),
+            (
+                source.replace(
+                    "take(view, 0u64)",
+                    &format!("view[0u64] = 0{carrier}; take(view, 0u64)"),
+                ),
+                false,
+            ),
+        ] {
+            let verdict = judge(Ok(concrete_array_form(&body))).unwrap();
+            if expected {
+                assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+            } else {
+                assert!(
+                    matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|failure| matches!(failure.kind, ObligationKind::CallRequirement { .. }))),
+                    "{verdict:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_constant_subscript_in_a_clause_requires_its_own_observed_cell() {
+    for carrier in ["u8", "u32"] {
+        let source = format!(
+            "machine take(view: @[{carrier}]) -> {carrier}
+             requires 0u64 < view.length
+             requires view[0u64] == 47{carrier}
+             {{ view[0u64] }}
+             machine entry(view: @[{carrier}]) -> {carrier} {{
+                 match 1u64 < view.length {{
+                     true -> match view[0u64] == 47{carrier} {{
+                         true -> take(view), false -> 0{carrier},
+                     }}, false -> 0{carrier},
+                 }}
+             }}"
+        );
+        let verdict = judge(Ok(concrete_array_form(&source))).unwrap();
+        assert!(
+            matches!(verdict, RouteVerdict::Accepted(_)),
+            "{carrier}: {verdict:?}"
+        );
+        let wrong_cell = source.replace("match view[0u64]", "match view[1u64]");
+        let verdict = judge(Ok(concrete_array_form(&wrong_cell))).unwrap();
+        assert!(
+            matches!(&verdict, RouteVerdict::Rejected { unproved, .. }
+            if unproved.iter().any(|failure| matches!(failure.kind, ObligationKind::CallRequirement { .. }) && failure.statement.contains("view[0]"))),
+            "{carrier}: {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn equivalent_checked_selectors_locate_the_observed_cell() {
+    for carrier in ["u8", "u32"] {
+        let source = format!(
+            "machine take(view: @[{carrier}], j: u64) -> {carrier}
+             requires j < view.length
+             requires view[j] == 47{carrier}
+             {{ view[j] }}
+             machine entry(view: @mutable [{carrier}], i: u64) -> {carrier} {{
+                 match i +% 1u64 < view.length && i +% 2u64 < view.length {{
+                     true -> match view[i +% 1u64] == 47{carrier} {{
+                         true -> {{ take(view, i +% 1u64) }}, false -> 0{carrier},
+                     }}, false -> 0{carrier},
+                 }}
+             }}"
+        );
+        let verdict = judge(Ok(concrete_array_form(&source))).unwrap();
+        assert!(
+            matches!(verdict, RouteVerdict::Accepted(_)),
+            "{carrier}: {verdict:?}"
+        );
+        for changed in [
+            source.replace("take(view, i +% 1u64)", "take(view, i +% 2u64)"),
+            source.replace(
+                "take(view, i +% 1u64)",
+                &format!(
+                    "let slot: u64 = i +% 1u64; view[slot] = 0{carrier}; take(view, i +% 1u64)"
+                ),
+            ),
+        ] {
+            let verdict = judge(Ok(concrete_array_form(&changed))).unwrap();
+            assert!(
+                matches!(&verdict, RouteVerdict::Rejected { unproved, .. } | RouteVerdict::Incomplete(unproved)
+                if unproved.iter().any(|failure| matches!(failure.kind, ObligationKind::CallRequirement { .. }) && failure.statement.contains("view[j]"))),
+                "{carrier}: {verdict:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_normal_return_must_match_the_cell_at_completion() {
     for carrier in ["u8", "u32"] {
         let source = format!(

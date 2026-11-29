@@ -25,8 +25,10 @@ machine main() crashes Trap {
 "#;
 
 #[test]
-fn a_guarded_byte_meets_the_callee_requirement() {
-    program::assert_silent_return(SOURCE);
+fn a_guarded_slice_element_meets_the_callee_requirement() {
+    for carrier in ["u8", "u32"] {
+        program::assert_silent_return(&SOURCE.replace("u8", carrier));
+    }
 }
 
 #[test]

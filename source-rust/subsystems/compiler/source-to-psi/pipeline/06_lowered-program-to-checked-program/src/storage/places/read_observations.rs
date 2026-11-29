@@ -1,8 +1,8 @@
 //! The scalar value yielded by a read can name its storage cell until an
 //! overlapping write or a change in its captured selector.
 use super::{
-    Backing, BlockId, Construct, DescriptorAnalysis, Lineage, ObservedRead, ProgramPoint, Storage,
-    index, overlap,
+    Backing, BlockId, Construct, DescriptorAnalysis, Lineage, MachineTables, ObservedRead,
+    ProgramPoint, Storage, index, overlap,
 };
 use terminal_check_tables::{Checked, RefusalReason};
 use terminal_psi::{
@@ -10,7 +10,26 @@ use terminal_psi::{
 };
 
 impl<'a> Storage<'a> {
-    pub(super) fn record_reads(&mut self, references: &mut DescriptorAnalysis<'a>) -> Checked<()> {
+    pub(super) fn observations_of(
+        &self,
+        block: BlockId,
+        tables: &MachineTables,
+        leaf: &Lineage,
+    ) -> Option<&[ObservedRead]> {
+        let reads = &self.observations[index(block.get())].reads;
+        if reads.is_empty() {
+            return None;
+        }
+        reads
+            .get(&self.observation_key(tables, leaf))
+            .map(Vec::as_slice)
+    }
+
+    pub(super) fn record_reads(
+        &mut self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+    ) -> Checked<()> {
         for block in &self.lowered.blocks {
             for (before, operation) in block.operations.iter().enumerate() {
                 let (leaf, descriptor) = if let Some(leaf) = self.read_leaf(operation)? {
@@ -60,9 +79,10 @@ impl<'a> Storage<'a> {
                         self.foreign(concerns, "a storage observation has no scalar result")
                     })?
                     .id;
+                let key = self.observation_key(tables, &leaf.place);
                 self.observations[index(block.id.get())]
                     .reads
-                    .entry(leaf.place)
+                    .entry(key)
                     .or_default()
                     .push(ObservedRead {
                         payloads,
