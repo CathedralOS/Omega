@@ -41,7 +41,44 @@ pub struct PublishedProduct<'a> {
     publication: source_compiler::PublishedProductSource,
 }
 
+/// The source-issued provider demand for one target, kept with its originating Build.
+pub struct PublishedDeployment<'a> {
+    stage: Arc<ProductStage<'a>>,
+    profile: TargetProfile,
+    publication: Result<source_compiler::PublishedTargetProgram, Vec<Diagnostic>>,
+}
+
+impl<'a> PublishedDeployment<'a> {
+    pub fn stage(&self) -> &ProductStage<'a> {
+        &self.stage
+    }
+
+    pub fn with_program<R>(
+        self,
+        assumptions: Vec<InstallationEnvironmentAssumption>,
+        consume: impl FnOnce(Program<'_>) -> R,
+    ) -> Result<R, Vec<Diagnostic>> {
+        let program = self
+            .stage
+            .published_program(self.profile, self.publication?, assumptions)?;
+        Ok(consume(program))
+    }
+}
+
 impl<'a> PublishedProduct<'a> {
+    /// Issue each requested deployment before releasing the shared source judgment.
+    pub fn into_deployments(self, profiles: &[TargetProfile]) -> Vec<PublishedDeployment<'a>> {
+        let stage = Arc::new(self.stage);
+        profiles
+            .iter()
+            .map(|&profile| PublishedDeployment {
+                stage: Arc::clone(&stage),
+                profile,
+                publication: self.publication.for_target(profile.target_name()),
+            })
+            .collect()
+    }
+
     pub fn stage(&self) -> &ProductStage<'a> {
         &self.stage
     }
