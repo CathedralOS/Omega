@@ -521,6 +521,7 @@ fn summarize<'module>(
     result_beyond: &mut bool,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<Option<ResultProposal>> {
+    artifacts::compile_timings::counters::record_result_summary_eval();
     let elaboration = scope.source();
     let module = &elaboration.module;
     let lowered = terminal_machine(&module.machines, id, id)?;

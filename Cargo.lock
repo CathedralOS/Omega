@@ -1234,6 +1234,7 @@ version = "0.1.0"
 dependencies = [
  "application-identity",
  "arena",
+ "artifacts",
  "bignum",
  "build-model",
  "bundled-declarations",
@@ -2085,6 +2086,7 @@ version = "0.1.0"
 dependencies = [
  "application-identity",
  "arena",
+ "artifacts",
  "bignum",
  "diagnostics",
  "language-core",

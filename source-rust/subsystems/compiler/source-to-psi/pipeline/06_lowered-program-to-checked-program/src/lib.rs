@@ -4475,6 +4475,7 @@ fn verify_certificate(
     axioms: &[Proposition],
     certificate: &CertificateEnvelope,
 ) -> Checked<AcceptedFact> {
+    artifacts::compile_timings::counters::record_kernel_verification();
     verify_obligation(
         context,
         &Obligation {
