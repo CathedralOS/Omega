@@ -291,6 +291,7 @@ impl Definitions {
                     SignatureEntryKind::Data { .. }
                     | SignatureEntryKind::Record { .. }
                     | SignatureEntryKind::Boolean
+                    | SignatureEntryKind::TypeParameter { .. }
                     | SignatureEntryKind::FunctionType
                     | SignatureEntryKind::Encoding { .. }
                     | SignatureEntryKind::Scheme
@@ -3641,6 +3642,9 @@ impl<'a> Declarations<'a> {
                     self.input(input.root(), input.path(), value.carrier, binders)?
                 }
                 ClauseOperand::Scalar(term) => self.scalar(term, binders)?,
+                ClauseOperand::MathematicalApplication { .. } => {
+                    return Err("mathematical machine outside its signature");
+                }
                 ClauseOperand::Application {
                     declaration,
                     arguments,

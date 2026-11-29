@@ -126,6 +126,29 @@ machine build_entry() crashes Trap {{ main(); }}
 }
 
 #[test]
+fn a_row_join_keeps_each_captured_boolean_call_result() {
+    let source = r#"
+machine take(bit: @mutable bool) -> bool {
+    let saved: bool = $bit;
+    $bit = false;
+    saved
+}
+machine build_entry(bit: @mutable bool) -> u64 {
+    transition (take(bit), take(bit)) {
+        (true, true) -> answer(1u64),
+        (true, false) if $bit -> answer(1u64),
+        (true, false) -> answer(2u64),
+        (false, true) -> answer(3u64),
+        (false, false) -> answer(4u64),
+    }
+    machine answer(value: u64) -> u64 { value }
+}
+"#;
+    let result = judge_build(source).unwrap();
+    assert!(matches!(result, RouteVerdict::Accepted(_)), "{result:?}");
+}
+
+#[test]
 fn a_guard_over_a_dominating_call_result_crosses_the_join() {
     // `s` is defined before the branch, so every arrival at the `&&` join
     // sees the same `s`. Before the join's scope admitted dominating values

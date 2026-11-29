@@ -198,16 +198,17 @@ pub(crate) mod source_occurrences {
                         self.begin_declaration_output();
                         previous_owner = Some(owner);
                     }
-                    if crate::source_state::reflection::construction::declaration_query_argument_role(
-                        self,
-                        crate::source_state::references::StaticArgumentCall::Statement(&call),
-                    ) == crate::source_state::references::StaticArgumentRole::DeclarationDescription
+                    if let Some((_, query)) =
+                        crate::source_state::reflection::construction::selected_declaration_query(
+                            self,
+                            call.target_symbol,
+                        )
                     {
                         let arguments = self
                             .statement_table
                             .expression_handles(call.arguments)
                             .to_vec();
-                        self.retain_description_operand_sources(&arguments, owner)?;
+                        self.retain_description_operand_sources(&arguments, owner, query)?;
                     }
                     let original_arguments = call.machine_arguments.clone();
                     self.retain_static_operand_sources(&mut call.machine_arguments, owner)?;
@@ -276,18 +277,17 @@ pub(crate) mod source_occurrences {
                 let Some(mut call) = self.expression_table.call_node(expression).cloned() else {
                     return Ok(());
                 };
-                if crate::source_state::reflection::construction::declaration_query_argument_role(
-                    self,
-                    crate::source_state::references::StaticArgumentCall::Expression(
-                        expression, &call,
-                    ),
-                ) == crate::source_state::references::StaticArgumentRole::DeclarationDescription
+                if let Some((_, query)) =
+                    crate::source_state::reflection::construction::selected_declaration_query(
+                        self,
+                        call.target_symbol,
+                    )
                 {
                     let arguments = self
                         .expression_table
                         .expression_handles(call.arguments)
                         .to_vec();
-                    self.retain_description_operand_sources(&arguments, owner)?;
+                    self.retain_description_operand_sources(&arguments, owner, query)?;
                 }
                 let original_arguments = call.machine_arguments.clone();
                 self.retain_static_operand_sources(&mut call.machine_arguments, owner)?;
@@ -391,8 +391,40 @@ pub(crate) mod source_occurrences {
                 &mut self,
                 arguments: &[crate::source_state::expression::ExpressionHandle],
                 owner: SymbolHandle,
+                query: language_core::core_vocabulary::ReflectionDeclaration,
             ) -> Result<(), &'static str> {
                 for expression in arguments {
+                    // Preserve a type used as a declaration operand in the same
+                    // type-reference arena as a written type application. Generic
+                    // substitution can then close the operand before lowering.
+                    if query == language_core::core_vocabulary::ReflectionDeclaration::Fields
+                        && let Ok(mut selected) =
+                            self.declaration_operand_from_expression(*expression)
+                        && self.symbols.symbols().nodes().is_valid(selected.symbol)
+                        && (self.symbols.builtin_type_atom(selected.symbol).is_some()
+                            || matches!(
+                                self.symbols.get(selected.symbol).kind,
+                                symbols::SymbolKind::Data
+                                    | symbols::SymbolKind::TypeAlias
+                                    | symbols::SymbolKind::TypeParameter
+                            ))
+                        && selected
+                            .application
+                            .as_ref()
+                            .is_none_or(|application| !application.member.is_valid())
+                    {
+                        if selected.path.is_empty() {
+                            selected.path =
+                                Box::from([crate::source_state::name::Identifier::generated(
+                                    self.symbols.name(selected.symbol),
+                                )]);
+                        }
+                        let reference =
+                            self.static_operand_type_reference_in_scope(&selected, owner)?;
+                        *self.expression_table.expression_mut(*expression) =
+                            ExpressionNode::TypeExpression(reference);
+                        continue;
+                    }
                     if let Ok(mut selected) = self.declaration_operand_from_expression(*expression)
                         && self.symbols.symbols().nodes().is_valid(selected.symbol)
                         && matches!(
@@ -1418,6 +1450,27 @@ pub trait TypedReferences: Extend<SymbolHandle> {
     /// for this transition after resolving its static type conditions.
     fn statement_expression(&mut self, _: StatementRootRole) -> bool {
         true
+    }
+    fn described_type(
+        &mut self,
+        program: &TypedTrees,
+        reference: TypeReferenceHandle,
+        _: SymbolHandle,
+    ) where
+        Self: Sized,
+    {
+        visit_type_reference(program, self, reference);
+    }
+
+    fn call_operand(
+        &mut self,
+        program: &TypedTrees,
+        _: StaticArgumentCall<'_>,
+        operand: ExpressionHandle,
+    ) where
+        Self: Sized,
+    {
+        visit_expression(program, self, operand);
     }
     fn call_arguments(&mut self, _: &TypedTrees, _: StaticArgumentCall<'_>) -> bool {
         true
@@ -2508,8 +2561,10 @@ pub fn selected_storage_type_references(
 #[derive(Default)]
 struct ComputationDependencies {
     rows: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
+    descriptions_only: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
     owner: SymbolHandle,
     current: ReferenceCollector,
+    described_types: Vec<TypeReferenceHandle>,
 }
 
 impl ComputationDependencies {
@@ -2517,6 +2572,16 @@ impl ComputationDependencies {
         let references = std::mem::take(&mut self.current);
         if !self.owner.is_valid() {
             return;
+        }
+        self.described_types.clear();
+        let mut described: Vec<_> = references
+            .descriptor_symbols
+            .difference(&references.symbols)
+            .copied()
+            .collect();
+        if !described.is_empty() {
+            described.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+            self.descriptions_only.push((self.owner, described));
         }
         let mut dependencies: Vec<_> = references
             .symbols
@@ -2536,6 +2601,64 @@ impl Extend<SymbolHandle> for ComputationDependencies {
 }
 
 impl TypedReferences for ComputationDependencies {
+    fn described_type(
+        &mut self,
+        program: &TypedTrees,
+        reference: TypeReferenceHandle,
+        declaration: SymbolHandle,
+    ) {
+        if !reference.is_valid() {
+            return;
+        }
+        // A type head can occur both as a declaration operand and as a real
+        // dependency in the same body. Visiting the former cannot consume
+        // the latter's ordinary type-reference visit.
+        let head = match program.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Named { symbol, .. } => Some(*symbol),
+            TypeReferenceNode::Generic { base_symbol, .. } => Some(*base_symbol),
+            _ => None,
+        };
+        if head == Some(declaration) {
+            if let Err(index) = self
+                .described_types
+                .binary_search_by_key(&(reference.arena_index(), reference.generation()), |item| {
+                    (item.arena_index(), item.generation())
+                })
+            {
+                self.described_types.insert(index, reference);
+                visit_type_reference_with_described_head(program, self, reference, head);
+            }
+        } else {
+            visit_type_reference(program, self, reference);
+        }
+    }
+    fn call_operand(
+        &mut self,
+        program: &TypedTrees,
+        call: StaticArgumentCall<'_>,
+        operand: ExpressionHandle,
+    ) {
+        if crate::source_state::reflection::construction::declaration_query_argument_role(
+            program, call,
+        ) == StaticArgumentRole::DeclarationDescription
+            && let Ok(selected) = program.declaration_operand_from_expression(operand)
+        {
+            // The path supplies declaration authority. Any computation in its
+            // applied arguments still goes through the ordinary type visitor.
+            if let Some(path) = program.expression_table.name_path_node(operand) {
+                for &symbol in program
+                    .expression_table
+                    .name_path_member_symbols(path.member_symbols)
+                {
+                    self.declaration_description_dependency(symbol);
+                }
+                self.declaration_description_dependency(path.head_symbol);
+            }
+            visit_described_argument(program, self, &selected);
+        } else {
+            visit_expression(program, self, operand);
+        }
+    }
     fn derived_declaration_references(&self) -> bool {
         false
     }
@@ -2576,6 +2699,7 @@ impl TypedReferences for ComputationDependencies {
 /// evaluating the owner again.
 pub struct ComputationDependencyRows {
     rows: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
+    descriptions_only: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
 }
 
 impl ComputationDependencyRows {
@@ -2585,7 +2709,23 @@ impl ComputationDependencyRows {
         declarations.finish();
         let mut rows = declarations.rows;
         rows.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
-        Self { rows }
+        let mut descriptions_only = declarations.descriptions_only;
+        descriptions_only
+            .sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+        Self {
+            rows,
+            descriptions_only,
+        }
+    }
+
+    /// Runtime and compile-time computations do not execute a declaration just by describing it.
+    pub fn described_dependencies(&self, owner: SymbolHandle) -> &[SymbolHandle] {
+        self.descriptions_only
+            .binary_search_by_key(&(owner.arena_index(), owner.generation()), |(symbol, _)| {
+                (symbol.arena_index(), symbol.generation())
+            })
+            .map(|i| self.descriptions_only[i].1.as_slice())
+            .unwrap_or(&[])
     }
 
     /// One row per visited declaration, sorted by declaration.
@@ -3865,7 +4005,25 @@ pub fn visit_type_reference(
     retained: &mut impl TypedReferences,
     type_reference: TypeReferenceHandle,
 ) {
-    if !type_reference.is_valid() || !retained.type_reference(type_reference) {
+    visit_type_reference_with_described_head(program, retained, type_reference, None);
+}
+
+fn visit_type_reference_with_described_head<R: TypedReferences>(
+    program: &TypedTrees,
+    retained: &mut R,
+    type_reference: TypeReferenceHandle,
+    described: Option<SymbolHandle>,
+) {
+    let name = |retained: &mut R, symbol| {
+        if described == Some(symbol) {
+            retained.declaration_description_dependency(symbol);
+        } else {
+            visit_type_name(program, retained, type_reference, symbol);
+        }
+    };
+    if !type_reference.is_valid()
+        || (described.is_none() && !retained.type_reference(type_reference))
+    {
         return;
     }
     let extent_argument = program
@@ -3953,7 +4111,7 @@ pub fn visit_type_reference(
             lifetime_arguments,
             ..
         } => {
-            visit_type_name(program, retained, type_reference, *base_symbol);
+            name(retained, *base_symbol);
             let arguments = program.type_reference_handles(*arguments);
             // A universe level may use the same syntax node as a computed
             // type. Only its edge from the exact sort makes it a level.
@@ -3992,7 +4150,7 @@ pub fn visit_type_reference(
                     )
                     .is_some()) => {}
         TypeReferenceNode::Named { symbol, .. } => {
-            visit_type_name(program, retained, type_reference, *symbol);
+            name(retained, *symbol);
         }
         TypeReferenceNode::Unit => {}
     }
@@ -4191,6 +4349,24 @@ fn visit_name_path(
     path: &TableNamePath,
 ) {
     let absent = SymbolHandle::invalid();
+    // An applied declaration path stores its head and member coordinates in
+    // the static application. Its plain name slots can all be absent.
+    if path.reserved_result_of == absent
+        && path.head_symbol == absent
+        && path.symbol == absent
+        && program
+            .expression_table
+            .name_path_member_symbols(path.member_symbols)
+            .iter()
+            .all(|member| *member == absent)
+        && let Some(argument) = program
+            .expression_table
+            .static_member(path.static_application)
+        && program.symbols.symbols().nodes().is_valid(argument.symbol)
+    {
+        visit_described_argument(program, retained, argument);
+        return;
+    }
     if path.reserved_result_of != absent {
         // A reserved result is identified by its contract owner. Its ordinary
         // name slots are absent; every coordinate actually present still counts.
@@ -4239,7 +4415,7 @@ fn visit_described_argument(
     if argument.symbol != SymbolHandle::invalid() {
         retained.declaration_description_dependency(argument.symbol);
     }
-    visit_type_reference(program, retained, argument.type_reference);
+    retained.described_type(program, argument.type_reference, argument.symbol);
     if let Some(application) = &argument.application {
         for nested in &application.arguments {
             // The kernel reads the expression inside a strict type former. Its
@@ -4406,8 +4582,12 @@ fn visit_call_expression(
     {
         visit_static_argument(program, retained, operand);
     }
-    for argument in program.expression_table.expression_handles(call.arguments) {
-        visit_expression(program, retained, *argument);
+    for &argument in program.expression_table.expression_handles(call.arguments) {
+        retained.call_operand(
+            program,
+            StaticArgumentCall::Expression(expression, call),
+            argument,
+        );
     }
 }
 
@@ -4434,7 +4614,12 @@ fn visit_statement(
     }
     for (role, expression) in program.tables.expression_roots(statement) {
         if retained.statement_expression(role) {
-            visit_expression(program, retained, expression);
+            if let (StatementRootRole::CallArgument, StatementNode::Call(call)) = (role, statement)
+            {
+                retained.call_operand(program, StaticArgumentCall::Statement(call), expression);
+            } else {
+                visit_expression(program, retained, expression);
+            }
         }
     }
     match statement {

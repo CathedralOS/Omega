@@ -652,6 +652,76 @@ impl SubjectBinding {
     }
 }
 
+/// A normal-return guarantee can name the result or the same argument after
+/// the call. Its retained ID selects the subject before any ID substitution.
+fn is_result_subject(result: &SubjectBinding, row: &RuntimeDomainMembership) -> bool {
+    match (result, row) {
+        (
+            SubjectBinding::Scalar { formal, .. },
+            RuntimeDomainMembership::Scalar {
+                subject: ScalarTerm::Value { id, .. },
+                ..
+            },
+        ) => formal == id,
+        (
+            SubjectBinding::Structural { formal, .. },
+            RuntimeDomainMembership::Structural { root, .. }
+            | RuntimeDomainMembership::Scalar {
+                subject:
+                    ScalarTerm::BooleanField { root, .. }
+                    | ScalarTerm::IntegerField { root, .. }
+                    | ScalarTerm::IeeeFloatField { root, .. },
+                ..
+            },
+        ) => formal == root,
+        _ => false,
+    }
+}
+
+struct NormalSubjects<'a> {
+    values: &'a [ValueDeclaration],
+    places: &'a [StructuralParameterDeclaration],
+    result: SubjectBinding,
+}
+
+impl NormalSubjects<'_> {
+    fn binding(
+        &self,
+        module: &TerminalModule,
+        row: &RuntimeDomainMembership,
+        args: Option<inputs::Arguments<'_>>,
+    ) -> Judged<SubjectBinding> {
+        if is_result_subject(&self.result, row) {
+            Ok(self.result.clone())
+        } else {
+            inputs::formal_binding(module, self.values, self.places, row, args)
+                .map(|(_, _, binding)| binding)
+        }
+    }
+
+    fn validate<'a>(
+        &self,
+        module: &TerminalModule,
+        machine: Option<MachineId>,
+        rows: &[RuntimeDomainMembership],
+        clauses: impl Clone + Iterator<Item = &'a semantic_vocabulary::Proposition>,
+    ) -> Judged<()> {
+        validate_roster(machine, rows)?;
+        for row in rows {
+            let binding = self.binding(module, row, None)?;
+            binding.membership(module, machine, row)?;
+            validate_predicates(
+                module,
+                machine,
+                &binding,
+                std::slice::from_ref(row),
+                clauses.clone(),
+            )?;
+        }
+        Ok(())
+    }
+}
+
 fn scalar_declarations(module: &TerminalModule, values: &[ValueDeclaration]) -> Judged<Vec<Fact>> {
     let mut facts = Vec::new();
     for value in values {
@@ -736,12 +806,38 @@ fn parameter_declarations(
     Ok(facts)
 }
 
-fn call_contract<'m>(
-    module: &'m TerminalModule,
+fn call_contract(
+    module: &TerminalModule,
     machine: &TerminalMachine,
     declared: Option<terminal_psi::ModuleInvocationInputs<'_, TargetMachineCallable>>,
     callable: Option<terminal_psi::CallableInvocationInputs<'_>>,
-) -> Judged<Option<(Vec<Fact>, SubjectBinding, &'m [RuntimeDomainMembership])>> {
+    actual_result: Option<SubjectBinding>,
+) -> Judged<Option<(Vec<Fact>, Vec<Fact>)>> {
+    let produce = |values: &[ValueDeclaration],
+                   places: &[StructuralParameterDeclaration],
+                   formal: SubjectBinding,
+                   rows: &[RuntimeDomainMembership],
+                   args: Option<inputs::Arguments<'_>>|
+     -> Judged<Vec<Fact>> {
+        let Some(actual) = &actual_result else {
+            return Ok(Vec::new());
+        };
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let subjects = NormalSubjects {
+            values,
+            places,
+            result: bind_result(Some(machine.id), formal, actual)?,
+        };
+        rows.iter()
+            .map(|row| {
+                subjects
+                    .binding(module, row, args)?
+                    .membership(module, Some(machine.id), row)
+            })
+            .collect()
+    };
     let header = if let Some(call) = declared {
         let arguments = Some(inputs::Arguments {
             machine,
@@ -760,8 +856,13 @@ fn call_contract<'m>(
                     })?;
                 (
                     inputs::of_contract(module, header, arguments)?,
-                    result_binding(&header.result),
-                    header.membership_ensures.as_slice(),
+                    produce(
+                        &header.parameters,
+                        &header.structural_parameters,
+                        result_binding(&header.result),
+                        &header.membership_ensures,
+                        arguments,
+                    )?,
                 )
             }
             TargetMachineCallable::Boundary(callee) => {
@@ -770,8 +871,20 @@ fn call_contract<'m>(
                 })?;
                 (
                     inputs::of_boundary(module, boundary, arguments)?,
-                    boundary_binding(Some(machine.id), boundary)?,
-                    boundary.membership_ensures.as_slice(),
+                    if boundary.membership_ensures.is_empty() || actual_result.is_none() {
+                        Vec::new()
+                    } else {
+                        let values = boundary.scalar_contract_parameters().ok_or_else(|| {
+                            unavailable(machine.id, "normal membership lost its boundary formals")
+                        })?;
+                        produce(
+                            &values,
+                            &boundary.structural_parameters,
+                            boundary_binding(Some(machine.id), boundary)?,
+                            &boundary.membership_ensures,
+                            arguments,
+                        )?
+                    },
                 )
             }
         }
@@ -793,8 +906,13 @@ fn call_contract<'m>(
         });
         (
             inputs::of_contract(module, &contract.proof, arguments)?,
-            result_binding(&contract.proof_result),
-            contract.proof.membership_ensures.as_slice(),
+            produce(
+                &contract.proof.parameters,
+                &contract.proof.structural_parameters,
+                result_binding(&contract.proof_result),
+                &contract.proof.membership_ensures,
+                arguments,
+            )?,
         )
     } else {
         return Ok(None);
@@ -807,18 +925,6 @@ fn operation_call(
     machine: &TerminalMachine,
     operation: &Operation,
 ) -> Judged<(Vec<Fact>, Vec<Fact>)> {
-    let Some((required, formal, rows)) = call_contract(
-        module,
-        machine,
-        operation.declared_invocation(),
-        operation.kind.callable_invocation(),
-    )?
-    else {
-        return Ok(Default::default());
-    };
-    if rows.is_empty() {
-        return Ok((required, Vec::new()));
-    }
     let actual = match &operation.result {
         OperationResult::Unit => SubjectBinding::Unit,
         OperationResult::Scalar(value) => SubjectBinding::Scalar {
@@ -832,12 +938,14 @@ fn operation_call(
             actual: DescriptorLocation::whole(value.place),
         },
     };
-    let binding = bind_result(Some(machine.id), formal, &actual)?;
-    let produced = rows
-        .iter()
-        .map(|row| binding.membership(module, Some(machine.id), row))
-        .collect::<Judged<_>>()?;
-    Ok((required, produced))
+    Ok(call_contract(
+        module,
+        machine,
+        operation.declared_invocation(),
+        operation.kind.callable_invocation(),
+        Some(actual),
+    )?
+    .unwrap_or_default())
 }
 
 #[derive(Default)]
@@ -935,9 +1043,50 @@ fn bind_result(
     })
 }
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum ReturnPromise {
+    Result(Fact),
+    Input(Fact),
+}
+
+fn selected_normal_input(
+    module: &TerminalModule,
+    subjects: &NormalSubjects<'_>,
+    row: &RuntimeDomainMembership,
+    selected_values: &[ValueDeclaration],
+    selected_places: &[StructuralParameterDeclaration],
+) -> Judged<SubjectBinding> {
+    let (_, index, source) =
+        inputs::formal_binding(module, subjects.values, subjects.places, row, None)?;
+    let actual = match &source {
+        SubjectBinding::Scalar { .. } => {
+            let formal = selected_values
+                .get(index)
+                .ok_or_else(|| unavailable(None, "normal input has no selected scalar formal"))?;
+            SubjectBinding::Scalar {
+                formal: formal.id,
+                carrier: formal.scalar_type,
+                actual: formal.id,
+            }
+        }
+        SubjectBinding::Structural { .. } => {
+            let formal = selected_places.get(index).ok_or_else(|| {
+                unavailable(None, "normal input has no selected structural formal")
+            })?;
+            SubjectBinding::Structural {
+                formal: formal.place,
+                carrier: formal.structural_type,
+                actual: DescriptorLocation::whole(formal.place),
+            }
+        }
+        SubjectBinding::Unit => return Err(unavailable(None, "normal input names a unit result")),
+    };
+    bind_result(None, source, &actual)
+}
+
 /// Join each published promise to its checked body once. A provider's normal
 /// guarantees are owed even when its implementation omits an explicit clause.
-fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, Fact)>> {
+fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, ReturnPromise)>> {
     // Pure predicates are still ordinary postconditions. Retain their header
     // rows, but do not invent an additional issuer obligation for their bodies.
     let predicates = module
@@ -958,15 +1107,34 @@ fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, Fact)>> {
         .collect::<BTreeSet<_>>();
     let mut promises = Vec::new();
     let mut append = |machine: &TerminalMachine,
-                      binding: SubjectBinding,
+                      subjects: NormalSubjects<'_>,
                       rows: &[RuntimeDomainMembership]|
      -> Judged<()> {
         for row in rows {
+            let result = is_result_subject(&subjects.result, row);
+            let binding = if result {
+                subjects.result.clone()
+            } else {
+                selected_normal_input(
+                    module,
+                    &subjects,
+                    row,
+                    &machine.parameters,
+                    &machine.structural_parameters,
+                )?
+            };
             let fact = binding.membership(module, Some(machine.id), row)?;
             // Cases, indices and dereferences still owe formation evidence;
             // their conditional field types cannot establish that themselves.
             if fact.needs_projection_evidence() || !predicates.contains(&fact.domain) {
-                promises.push((machine.id, fact));
+                promises.push((
+                    machine.id,
+                    if result {
+                        ReturnPromise::Result(fact)
+                    } else {
+                        ReturnPromise::Input(fact)
+                    },
+                ));
             }
         }
         Ok(())
@@ -974,7 +1142,11 @@ fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, Fact)>> {
     for machine in &module.machines {
         append(
             machine,
-            result_binding(&machine.result),
+            NormalSubjects {
+                values: &machine.parameters,
+                places: &machine.structural_parameters,
+                result: result_binding(&machine.result),
+            },
             &machine.contract.membership_ensures,
         )?;
     }
@@ -998,7 +1170,15 @@ fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, Fact)>> {
             result_binding(&header.result),
             &result_binding(&machine.result),
         )?;
-        append(machine, binding, &header.membership_ensures)?;
+        append(
+            machine,
+            NormalSubjects {
+                values: &header.parameters,
+                places: &header.structural_parameters,
+                result: binding,
+            },
+            &header.membership_ensures,
+        )?;
     }
     for candidate in &module.interfaces.provider_candidates {
         let boundary = module.boundary_machine(candidate.boundary).ok_or_else(|| {
@@ -1040,7 +1220,18 @@ fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, Fact)>> {
             boundary_binding(Some(machine.id), boundary)?,
             &result_binding(&machine.result),
         )?;
-        append(machine, binding, &boundary.membership_ensures)?;
+        let scalar = boundary.scalar_contract_parameters().ok_or_else(|| {
+            unavailable(machine.id, "normal membership lost its boundary formals")
+        })?;
+        append(
+            machine,
+            NormalSubjects {
+                values: &scalar,
+                places: &boundary.structural_parameters,
+                result: binding,
+            },
+            &boundary.membership_ensures,
+        )?;
     }
     for descriptor in &module.execution.callables.descriptors {
         let contract = module
@@ -1066,7 +1257,15 @@ fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, Fact)>> {
             result_binding(&contract.proof_result),
             &result_binding(&machine.result),
         )?;
-        append(machine, binding, &contract.proof.membership_ensures)?;
+        append(
+            machine,
+            NormalSubjects {
+                values: &contract.proof.parameters,
+                places: &contract.proof.structural_parameters,
+                result: binding,
+            },
+            &contract.proof.membership_ensures,
+        )?;
     }
     promises.sort();
     promises.dedup();
@@ -1074,6 +1273,69 @@ fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, Fact)>> {
 }
 
 pub(crate) fn normal_membership_refinement(
+    module: &TerminalModule,
+    required: crate::calls::callable_refinement::CallableContractView<'_>,
+    selected: crate::calls::callable_refinement::CallableContractView<'_>,
+) -> Result<(), &'static str> {
+    if required.proof.membership_ensures.is_empty() {
+        return Ok(());
+    }
+    validate_roster(None, &required.proof.membership_ensures).map_err(|e| e.detail)?;
+    validate_roster(None, &selected.proof.membership_ensures).map_err(|e| e.detail)?;
+    let required_subjects = NormalSubjects {
+        values: required.scalar_parameters,
+        places: required.structural_parameters,
+        result: result_binding(required.result),
+    };
+    let selected_subjects = NormalSubjects {
+        values: selected.scalar_parameters,
+        places: selected.structural_parameters,
+        result: result_binding(selected.result),
+    };
+    let mut provided = Facts::default();
+    let mut selected_results = Vec::new();
+    for row in &selected.proof.membership_ensures {
+        if is_result_subject(&selected_subjects.result, row) {
+            selected_results.push(row.clone());
+        } else {
+            let fact = selected_subjects
+                .binding(module, row, None)
+                .and_then(|binding| binding.membership(module, None, row))
+                .map_err(|e| e.detail)?;
+            provided.insert(fact, Some(BTreeSet::new()));
+        }
+    }
+    let mut required_results = Vec::new();
+    for row in &required.proof.membership_ensures {
+        if is_result_subject(&required_subjects.result, row) {
+            required_results.push(row.clone());
+        } else {
+            let query = selected_normal_input(
+                module,
+                &required_subjects,
+                row,
+                selected.scalar_parameters,
+                selected.structural_parameters,
+            )
+            .and_then(|binding| binding.membership(module, None, row))
+            .map_err(|e| e.detail)?;
+            if !provided.proves(module, &query) {
+                return Err(
+                    "selected callable does not guarantee the same input membership on normal return",
+                );
+            }
+        }
+    }
+    normal_result_membership_refinement(
+        module,
+        required.result,
+        &required_results,
+        selected.result,
+        &selected_results,
+    )
+}
+
+pub(crate) fn normal_result_membership_refinement(
     module: &TerminalModule,
     required_result: &terminal_psi::TerminalMachineResult,
     required: &[RuntimeDomainMembership],
@@ -1255,15 +1517,17 @@ fn validate_boundary_headers(module: &TerminalModule) -> Judged<()> {
         if boundary.membership_ensures.is_empty() {
             continue;
         }
-        validate_roster(diagnostic, &boundary.membership_ensures)?;
-        let binding = boundary_binding(diagnostic, boundary)?;
-        for row in &boundary.membership_ensures {
-            let _ = binding.membership(module, diagnostic, row)?;
+        let values = boundary
+            .scalar_contract_parameters()
+            .ok_or_else(|| unavailable(None, "normal membership lost its boundary formals"))?;
+        NormalSubjects {
+            values: &values,
+            places: &boundary.structural_parameters,
+            result: boundary_binding(diagnostic, boundary)?,
         }
-        validate_predicates(
+        .validate(
             module,
             diagnostic,
-            &binding,
             &boundary.membership_ensures,
             boundary.scalar_ensures.iter(),
         )?;
@@ -1359,64 +1623,42 @@ fn validate_predicates<'a>(
 
 fn validate_headers(module: &TerminalModule) -> Judged<()> {
     validate_boundary_headers(module)?;
-    for machine in &module.machines {
-        inputs::validate_contract(module, &machine.contract)?;
-        validate_roster(Some(machine.id), &machine.contract.membership_ensures)?;
-        let binding = result_binding(&machine.result);
-        for row in &machine.contract.membership_ensures {
-            let _ = binding.membership(module, Some(machine.id), row)?;
+    let machines = module
+        .machines
+        .iter()
+        .map(|machine| (Some(machine.id), &machine.contract, &machine.result));
+    let callable = module
+        .execution
+        .callables
+        .contracts
+        .iter()
+        .map(|contract| (None, &contract.proof, &contract.proof_result));
+    let declarations = module
+        .execution
+        .declaration_contracts
+        .iter()
+        .map(|contract| {
+            (
+                contract
+                    .selected_application
+                    .as_ref()
+                    .map(|s| s.realization),
+                contract,
+                &contract.result,
+            )
+        });
+    for (machine, contract, result) in machines.chain(callable).chain(declarations) {
+        inputs::validate_contract(module, contract)?;
+        NormalSubjects {
+            values: &contract.parameters,
+            places: &contract.structural_parameters,
+            result: result_binding(result),
         }
-        validate_predicates(
+        .validate(
             module,
-            Some(machine.id),
-            &binding,
-            &machine.contract.membership_ensures,
-            machine
-                .contract
-                .ensures
-                .iter()
-                .map(|clause| &clause.proposition),
-        )?;
-    }
-    for contract in &module.execution.callables.contracts {
-        inputs::validate_contract(module, &contract.proof)?;
-        validate_roster(None, &contract.proof.membership_ensures)?;
-        let binding = result_binding(&contract.proof_result);
-        for row in &contract.proof.membership_ensures {
-            let _ = binding.membership(module, None, row)?;
-        }
-        validate_predicates(
-            module,
-            None,
-            &binding,
-            &contract.proof.membership_ensures,
-            contract
-                .proof
-                .ensures
-                .iter()
-                .map(|clause| &clause.proposition),
-        )?;
-    }
-    for header in &module.execution.declaration_contracts {
-        let machine = header
-            .selected_application
-            .as_ref()
-            .map(|selected| selected.realization);
-        inputs::validate_contract(module, header)?;
-        validate_roster(machine, &header.membership_ensures)?;
-        let binding = result_binding(&header.result);
-        for row in &header.membership_ensures {
-            let _ = binding.membership(module, machine, row)?;
-        }
-        validate_predicates(
-            module,
-            header
-                .selected_application
-                .as_ref()
-                .map(|selected| selected.realization),
-            &binding,
-            &header.membership_ensures,
-            header.ensures.iter().map(|clause| &clause.proposition),
+            machine,
+            &contract.membership_ensures,
+            contract.ensures.iter().map(|clause| &clause.proposition),
         )?;
     }
     Ok(())
@@ -1960,8 +2202,8 @@ fn analyze_observations(
             );
             let mut required = Vec::new();
             if let Some((_, call)) = block.terminator.declared_invocation()
-                && let Some((preconditions, _, _)) =
-                    call_contract(module, machine, Some(call), None)?
+                && let Some((preconditions, _)) =
+                    call_contract(module, machine, Some(call), None, None)?
             {
                 let site = CallSite::Edge(block.terminator.edge());
                 required.extend(preconditions.into_iter().map(|fact| (site, fact)));
@@ -1974,8 +2216,8 @@ fn analyze_observations(
                         continue;
                     };
                     let call = invocation.module_invocation().declared();
-                    if let Some((preconditions, _, _)) =
-                        call_contract(module, machine, Some(call), None)?
+                    if let Some((preconditions, _)) =
+                        call_contract(module, machine, Some(call), None, None)?
                     {
                         if prior_call && !preconditions.is_empty() {
                             return Err(unavailable(
@@ -2134,7 +2376,10 @@ fn analyze_observations(
                     );
                 }
                 for (_, goal) in machine_promises {
-                    let goal = bind_return_fact(machine.id, binding, goal)?;
+                    let goal = match goal {
+                        ReturnPromise::Result(fact) => bind_return_fact(machine.id, binding, fact)?,
+                        ReturnPromise::Input(fact) => fact.clone(),
+                    };
                     if let (Domain::Scalar(_), Subject::Storage { location, .. }) =
                         (goal.domain, &goal.subject)
                         && let Some(carrier) = machine.structural_place_type(location.root)
@@ -2766,7 +3011,7 @@ mod tests {
     }
 
     #[test]
-    fn unused_public_headers_still_owe_their_exact_result_subject() {
+    fn unused_public_headers_require_a_declared_normal_subject() {
         let carrier = ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
                 .unwrap(),
@@ -2817,17 +3062,27 @@ mod tests {
                 ..
             })
         ));
-        module.execution.declaration_contracts[0].membership_ensures[0] = RuntimeDomainMembership::Scalar {
-            subject: ScalarTerm::value(ValueId::new(1).unwrap(), carrier),
-            domain,
-        };
+        module.execution.declaration_contracts[0].membership_ensures[0] =
+            RuntimeDomainMembership::Scalar {
+                subject: ScalarTerm::value(ValueId::new(1).unwrap(), carrier),
+                domain,
+            };
+        assert!(
+            analyze(&module).is_ok(),
+            "a normal promise can name the declared input"
+        );
+        module.execution.declaration_contracts[0].membership_ensures[0] =
+            RuntimeDomainMembership::Scalar {
+                subject: ScalarTerm::value(ValueId::new(3).unwrap(), carrier),
+                domain,
+            };
         let error = match analyze(&module) {
-            Ok(_) => panic!("an unused header cannot rename an input as its normal result"),
+            Ok(_) => panic!("the header has no result or input with this identity"),
             Err(error) => error,
         };
         assert_eq!(
             error.detail,
-            "routed membership does not match its declared subject and carrier"
+            "input membership must name its exact supplied formal"
         );
     }
 
@@ -2878,9 +3133,10 @@ mod tests {
             subject: ScalarTerm::value(ValueId::new(4).unwrap(), carrier),
             domain: ScalarDomainId::new(domain).unwrap(),
         };
-        normal_membership_refinement(&module, &required, &[promise(1)], &selected, &[]).unwrap();
+        normal_result_membership_refinement(&module, &required, &[promise(1)], &selected, &[])
+            .unwrap();
         assert_eq!(
-            normal_membership_refinement(&module, &required, &[promise(3)], &selected, &[])
+            normal_result_membership_refinement(&module, &required, &[promise(3)], &selected, &[])
                 .unwrap_err(),
             "selected callable contract does not provide its required normal-result membership"
         );
@@ -3020,7 +3276,8 @@ mod tests {
             domain: ScalarDomainId::new(1).unwrap(),
         };
         assert_eq!(
-            normal_membership_refinement(&module, &result, &[promise], &result, &[]).unwrap_err(),
+            normal_result_membership_refinement(&module, &result, &[promise], &result, &[])
+                .unwrap_err(),
             "selected callable contract does not provide its required normal-result membership",
             "a qualified case field does not prove that the normal result has that case"
         );
@@ -3088,7 +3345,7 @@ mod tests {
             domain,
         };
         assert_eq!(
-            normal_membership_refinement(
+            normal_result_membership_refinement(
                 &module,
                 &result,
                 &[promise],

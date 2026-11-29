@@ -1276,7 +1276,11 @@ mod assignment {
         local_type_parameters
             .iter()
             .find(|parameter| {
-                parameter.name.as_str() == name.as_str() && !introduces_value(&parameter.kind)
+                parameter.name.as_str() == name.as_str()
+                    && (!introduces_value(&parameter.kind)
+                        || matches!(&parameter.kind, TypeParameterKind::Value {
+                            type_reference: TypeReference::Generic(application),
+                        } if symbols.universe_sort_for_symbol(application.base_symbol).is_some()))
             })
             .map(|parameter| parameter.symbol)
             .unwrap_or_else(|| top_level_type_symbol_for_source(symbols, name))
@@ -1508,16 +1512,14 @@ mod value_expressions {
                 std::slice::from_ref(&selection),
             );
         }
-        for conformance in program.roots.conformances.iter() {
+        let mut resolve_trait_arguments = |owner, parameters, target, arguments| {
             let scope = MachineScope {
-                symbol: conformance.symbol,
+                symbol: owner,
                 lexical_requirements: crate::resolution::names::scopes::LexicalRequirements::none(),
                 attached_machines: &attached_machines,
                 binder_roles: &binder_roles,
                 resolution_indexes: &program.resolution_indexes,
-                type_parameters: declarations
-                    .data_type_parameters
-                    .span_or_empty(conformance.type_parameters),
+                type_parameters: declarations.data_type_parameters.span_or_empty(parameters),
                 attached_data_symbol: SymbolHandle::invalid(),
                 inherited_data_members: None,
                 owned_data: &[],
@@ -1536,11 +1538,32 @@ mod value_expressions {
             assign_type_argument_value_expression_symbols(
                 symbols,
                 &scope,
-                conformance.trait_symbol,
+                target,
                 &mut program.tables.bodies.expressions,
                 &mut declarations.child_type_references,
+                arguments,
+            );
+        };
+        for conformance in program.roots.conformances.iter() {
+            resolve_trait_arguments(
+                conformance.symbol,
+                conformance.type_parameters,
+                conformance.trait_symbol,
                 conformance.arguments,
             );
+        }
+        for declaration in program.roots.traits.iter() {
+            let parents = declarations
+                .trait_requirements
+                .span_or_empty(declaration.requires);
+            for parent in parents.iter().chain(declaration.refines.iter()) {
+                resolve_trait_arguments(
+                    declaration.symbol,
+                    declaration.type_parameters,
+                    parent.symbol,
+                    parent.arguments,
+                );
+            }
         }
         program
             .roots

@@ -1,0 +1,18 @@
+public data Signal { word: AtomicU32; }
+
+public boundary trait Respond {
+    machine run(request: @Signal, reply: @Signal) reaches none crashes none;
+}
+
+public machine await_message(signal: @Signal, expected: u32) {
+    let observed: u32 = signal.word.load(Receive);
+    transition observed == expected { true -> received(), _ -> await_message(signal, expected) }
+    machine received() {}
+}
+
+public Answer satisfies Respond {
+    machine run(request: @Signal, reply: @Signal) {
+        await_message(request, 1);
+        reply.word.store(2, Publish);
+    }
+}

@@ -15,7 +15,7 @@ ensures result * 2 == acc * 2 + n * (n + 1)
 machine use(n: u64 in Wrapping) -> u64 in Wrapping
 ensures result * 2 == n * (n + 1)
 {
-    let total: u64 in Wrapping = gauss(n, 0);
+    let total: u64 in Wrapping = gauss(n, 0u64 as +Wrapping);
     total
 }
 
@@ -34,7 +34,7 @@ requires direct == true
 const NAMED: u64 = 4;
 
 machine main() crashes Trap {
-    let n: u64 in Wrapping = NAMED;
+    let n: u64 in Wrapping = NAMED as +Wrapping;
     let total: u64 in Wrapping = use(n);
     let direct: bool = observe(total, n);
     transition hold(direct) {

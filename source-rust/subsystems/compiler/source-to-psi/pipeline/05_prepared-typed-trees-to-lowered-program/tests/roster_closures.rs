@@ -74,22 +74,22 @@ fn completing_a_roster_closure_prepares_every_witness_the_roster_owes() {
 }
 
 #[test]
-fn modular_witness_stubs_closed_callees_without_lowering_transitive_bodies() {
+fn modular_witness_stubs_procedure_calls_without_lowering_transitive_bodies() {
     let build = |crash_body: &str| {
         format!(
             "trait Check {{
     machine run(x: u8) -> u8 requires x > 0u8 crashes none;
 }}
-machine transitive(x: u8) -> u8 {{ {crash_body} }}
-machine helper(x: u8) -> u8 requires x < 100u8 {{ transitive(x) }}
+machine transitive(x: u8) {{ {crash_body} }}
+machine helper(x: u8) requires x < 100u8 {{ transitive(x); }}
 Impl satisfies Check {{
-    machine run(x: u8) -> u8 requires x > 0u8, x < 100u8 crashes none {{ helper(x) }}
+    machine run(x: u8) -> u8 requires x > 0u8, x < 100u8 crashes none {{ helper(x); x }}
 }}
 machine main() -> u8 {{ 1u8 }}
 "
         )
     };
-    for (body, expects_trap) in [("x + 1u8", false), ("crash Trap;", true)] {
+    for (body, expects_trap) in [("let value: u8 = x + 1u8;", false), ("crash Trap;", true)] {
         let program = Program::of(&build(body));
         let closure = lower_roster_closure(roster(&program), &program.prepared).unwrap();
         let closure_ref = closure.closure().expect("closure must lower");

@@ -1,13 +1,13 @@
 //! Keep a caller's other callback fields when every location a lent
 //! package may modify can be placed in the caller's live storage.
+use super::super::borrowed_call_frame::{BorrowedCallFrame, closed_callback, numeric_storage};
 use super::*;
-use crate::descriptor_lifetimes::{descriptor_location, descriptor_path};
+use crate::descriptor_lifetimes::descriptor_path;
 use crate::descriptor_results::DescriptorContentsQuery;
 use crate::{SharedMutation, packages::CheckedPackageSites, shared_mutation};
-use semantic_vocabulary::{CanonicalStructuralPathSegment as FieldPath, ScalarType};
-use terminal_psi::{
-    Operation, StructuralPathSegment as Step, StructuralTypeShape, TerminalMachine, TerminalModule,
-};
+#[cfg(test)]
+use semantic_vocabulary::ScalarType;
+use terminal_psi::{Operation, StructuralPathSegment as Step, TerminalMachine, TerminalModule};
 
 pub(super) fn refine_package_writes(
     module: &TerminalModule,
@@ -40,7 +40,15 @@ pub(super) fn refine_package_writes(
                 if op.kind.callable_invocation().is_some() {
                     local_opened_callback(module, packages, machine, op, at, &mut references)
                 } else {
-                    local_package_arguments(module, packages, machine, op, at, &mut references)
+                    local_package_arguments(
+                        module,
+                        packages,
+                        machine,
+                        flow,
+                        op,
+                        at,
+                        &mut references,
+                    )
                 }
             }) {
                 changes.push((ordinal, at, footprint));
@@ -52,36 +60,9 @@ pub(super) fn refine_package_writes(
     }
 }
 
-/// A data-only lender can vary in value or layout without containing
-/// another address. A reference, a native address, a view, or unknown
-/// storage would need its own account.
-fn numeric_storage(module: &TerminalModule, id: StructuralTypeId) -> bool {
-    fn plain(scalar: ScalarType) -> bool {
-        match scalar {
-            ScalarType::Boolean | ScalarType::IeeeFloat(_) => true,
-            ScalarType::Integer(integer) => !integer.is_address(),
-            ScalarType::Callable(_) => false,
-        }
-    }
-    match module.structural_type(id).map(|ty| &ty.shape) {
-        Some(StructuralTypeShape::PrimitiveScalar(scalar)) => plain(*scalar),
-        Some(StructuralTypeShape::Record { fields, .. }) => fields.iter().all(|field| {
-            field.relevance.is_erased() || field.field_type.scalar_type().is_some_and(plain)
-        }),
-        _ => false,
-    }
-}
-
 fn read_only_numeric_storage(module: &TerminalModule, id: StructuralTypeId) -> bool {
-    numeric_storage(module, id)
+    numeric_storage(&module.types.structural_types, id)
         && shared_mutation(module.types.structural_types.iter(), id, &[]) == SharedMutation::None
-}
-
-fn closed_callback(envelope: &terminal_psi::TerminalCallableEnvelope) -> bool {
-    envelope.service_reach.is_empty()
-        && envelope.invocations.is_empty()
-        && !envelope.suspends
-        && !envelope.blocks
 }
 
 /// Recover the checked lender of every opened input. A mutable borrow of
@@ -129,7 +110,7 @@ fn local_opened_callback(
                     && path
                         .iter()
                         .all(|step| matches!(step, Step::Field(_) | Step::FixedIndex(_)))
-                    && numeric_storage(module, concrete.id) =>
+                    && numeric_storage(&module.types.structural_types, concrete.id) =>
             {
                 writes.push(Some(DescriptorContentsQuery::from_location(&home)));
             }
@@ -139,158 +120,48 @@ fn local_opened_callback(
     Some(writes)
 }
 
-/// Cover every possible backing of the live output view. A fixed array of
-/// data-only elements cannot lead the callee to another writable location.
-fn local_view_backings(
-    module: &TerminalModule,
-    machine: &TerminalMachine,
-    at: DescriptorPosition,
-    references: &mut DescriptorAnalysis<'_>,
-    view: &DescriptorLocation,
-    view_type: StructuralTypeId,
-) -> Option<Vec<DescriptorLocation>> {
-    let types = &module.types.structural_types;
-    let mut regions = Vec::new();
-    for (source, path) in references.local_reference_homes(machine.id, at, view)? {
-        if machine.structural_parameter(source).is_some()
-            || !path
-                .iter()
-                .all(|step| matches!(step, Step::Field(_) | Step::FixedIndex(_)))
-        {
-            return None;
-        }
-        let root = machine.structural_place_type(source)?;
-        let array = crate::runtime_structural_path_tip(types.iter(), root, &path)?;
-        let StructuralTypeShape::FixedArray { element, .. } = array.shape else {
-            return None;
-        };
-        if !numeric_storage(module, element)
-            || crate::collection_backing(types.iter(), view_type, element).is_none()
-        {
-            return None;
-        }
-        regions.push(descriptor_location(types, source, root, &path, None)?);
-    }
-    Some(regions)
-}
-
 fn local_package_arguments(
     module: &TerminalModule,
     packages: &CheckedPackageSites,
     machine: &TerminalMachine,
+    flow: &DescriptorMachine,
     operation: &Operation,
     at: DescriptorPosition,
     references: &mut DescriptorAnalysis<'_>,
 ) -> Option<Vec<Option<DescriptorContentsQuery>>> {
     let call = terminal_psi::direct_call_parts(&operation.kind)?;
-    let envelope = module.execution.callables.machine_envelope(call.callee)?;
-    if !envelope.service_reach.is_empty()
-        || envelope
-            .invocations
-            .iter()
-            .any(|permission| permission.service().is_some())
-        || envelope.suspends
-        || envelope.blocks
-        || !call.arguments.is_empty()
-        || call.structural_arguments.is_empty()
-    {
+    if !call.arguments.is_empty() {
         return None;
     }
-    let types = &module.types.structural_types;
-    let mut regions = Vec::new();
-    let mut borrows_package = false;
-    for actual in call.structural_arguments {
-        if actual.access != StructuralAccess::MutableBorrow {
-            return None;
-        }
-        let root = machine.structural_place_type(actual.place)?;
-        let record = crate::runtime_structural_path_tip(types.iter(), root, &actual.path)?;
-        let local = descriptor_location(types, actual.place, root, &actual.path, None)?;
-        let homes = references.storage_origins(machine.id, at, &local)?;
-        if homes.as_slice() != std::slice::from_ref(&local) {
-            return None;
-        }
-        if record.shape.is_view_descriptor() {
-            if !actual.path.is_empty() || machine.structural_parameter(actual.place).is_some() {
-                return None;
-            }
-            regions.extend(local_view_backings(
-                module, machine, at, references, &local, record.id,
-            )?);
-            regions.push(local);
-            continue;
-        }
-        if !module
-            .execution
-            .packages
-            .schemas
-            .iter()
-            .any(|schema| schema.record == record.id)
-        {
-            return None;
-        }
-        borrows_package = true;
-        regions.push(local);
-        let StructuralTypeShape::Record { fields, .. } = &record.shape else {
-            return None;
-        };
-        for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
-            if let Some(scalar) = field.field_type.scalar_type() {
-                match scalar {
-                    ScalarType::Integer(integer) if integer.is_address() => return None,
-                    ScalarType::Callable(id) => {
-                        let callback = &module.execution.callables.contract(id)?.envelope;
-                        if !closed_callback(callback) {
-                            return None;
-                        }
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-            if shared_mutation(types.iter(), record.id, &[FieldPath::Field(field.id)])
-                != SharedMutation::Unbounded
-            {
-                // An unexamined structural field can contain a raw address.
-                if !numeric_storage(module, field.field_type.as_structural()?) {
-                    return None;
-                }
-                continue;
-            }
-            let mut path = actual.path.clone();
-            path.push(Step::Field(field.identity));
-            for (source, path) in crate::packages::local_mutable_field_homes(
+    BorrowedCallFrame {
+        types: &module.types.structural_types,
+        catalog: &module.execution.callables,
+        flow,
+        at,
+    }
+    .argument_writes(
+        call.callee,
+        call.structural_arguments,
+        references,
+        |record| {
+            module
+                .execution
+                .packages
+                .schemas
+                .iter()
+                .any(|schema| schema.record == record)
+        },
+        |references, actual, path, _, _| {
+            crate::packages::local_mutable_field_homes(
                 module,
                 machine,
                 at,
                 references,
-                actual.place,
-                &path,
+                actual,
+                path,
                 Some(packages),
-            )? {
-                // A runtime index needs the selector's original evaluation point.
-                if path.iter().any(|step| step.runtime_index().is_some()) {
-                    return None;
-                }
-                let root = machine.structural_place_type(source)?;
-                let concrete = crate::runtime_structural_path_tip(types.iter(), root, &path)?;
-                if !numeric_storage(module, concrete.id) {
-                    return None;
-                }
-                regions.push(descriptor_location(types, source, root, &path, None)?);
-            }
-        }
-    }
-    if !borrows_package {
-        return None;
-    }
-    regions.sort_unstable();
-    regions.dedup();
-    Some(
-        regions
-            .iter()
-            .map(|region| Some(DescriptorContentsQuery::from_location(region)))
-            .collect(),
+            )
+        },
     )
 }
 
@@ -299,7 +170,8 @@ mod tests {
     use super::*;
     use terminal_psi::{
         StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
-        StructuralRecordStorage, StructuralTypeDeclaration, TerminalIdentityIndex,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
     };
 
     #[test]
@@ -337,7 +209,7 @@ mod tests {
             .push(record(StructuralFieldType::Scalar(ScalarType::Boolean)));
         assert!(read_only_numeric_storage(&module, id));
         module.types.structural_types[0] = record(StructuralFieldType::Atomic(ScalarType::Boolean));
-        assert!(numeric_storage(&module, id));
+        assert!(numeric_storage(&module.types.structural_types, id));
         assert!(!read_only_numeric_storage(&module, id));
     }
 }

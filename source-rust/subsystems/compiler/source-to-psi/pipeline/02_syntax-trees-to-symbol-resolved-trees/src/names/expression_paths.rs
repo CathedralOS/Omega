@@ -469,6 +469,27 @@ mod receivers {
         }
     }
 
+    /// A binding from a match arm belongs to the exact constructor its arm
+    /// selected, both in a machine and in a mathematical definition.
+    pub(in crate::resolution::names) fn saved_payload_field_symbol(
+        symbols: &SymbolTable,
+        expressions: &crate::source_resolved::expression::ExpressionTable,
+        receiver: crate::source_resolved::expression::ExpressionHandle,
+        member: &crate::source_resolved::name::DiagnosticName,
+    ) -> Option<SymbolHandle> {
+        let ExpressionNode::SavedSubject(saved) = expressions.expression(receiver) else {
+            return None;
+        };
+        if saved.component == language_core::PatternComponent::Case {
+            return Some(SymbolHandle::invalid());
+        }
+        let head = expressions
+            .name_path_node(saved.pattern_head)
+            .map(|path| path.symbol)
+            .unwrap_or_default();
+        Some(pattern_field_symbol(symbols, head, member.as_str()))
+    }
+
     pub(in crate::resolution::names) fn resolve_expression_table_member_symbol(
         symbols: &SymbolTable,
         machine: &MachineScope<'_>,
@@ -477,15 +498,9 @@ mod receivers {
         receiver: crate::source_resolved::expression::ExpressionHandle,
         member: &crate::source_resolved::name::DiagnosticName,
     ) -> SymbolHandle {
-        if let ExpressionNode::SavedSubject(saved) = expression_table.expression(receiver) {
-            if saved.component == language_core::PatternComponent::Case {
-                return SymbolHandle::invalid();
-            }
-            let head = expression_table
-                .name_path_node(saved.pattern_head)
-                .map(|path| path.symbol)
-                .unwrap_or_default();
-            return pattern_field_symbol(symbols, head, member.as_str());
+        if let Some(field) = saved_payload_field_symbol(symbols, expression_table, receiver, member)
+        {
+            return field;
         }
         let (_, receiver_symbol) = receiver_path_symbols(
             symbols,
@@ -716,6 +731,6 @@ pub(super) use calls::resolve_expression_table_call_target_symbol;
 pub(super) use projected_receivers::needs_declared_projection;
 pub(super) use receivers::{
     assign_pattern_field_symbols, pattern_field_symbol, resolve_expression_table_member_symbol,
-    resolve_expression_table_receiver_path_symbols,
+    resolve_expression_table_receiver_path_symbols, saved_payload_field_symbol,
 };
 pub(super) use stamping::stamp_receiver_path_symbols_in_table;

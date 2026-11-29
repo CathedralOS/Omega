@@ -1,6 +1,8 @@
 //! Static declarations are formed without runtime facsimiles. Each selected
 //! public implementation proves the required header in its positional scope.
 
+mod captured;
+
 use arena::IdTable;
 use semantic_vocabulary::CallableCrashPolicy;
 use semantic_vocabulary::{
@@ -799,10 +801,11 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
         };
         callable_operational_refines(operational(&question.envelope), operations)
             .map_err(|detail| Refusal::at(RefusalReason::Conflict, site, detail))?;
-        let required = view(&question.required);
+        let header = captured::checking_header(elaboration, question, supplied)?;
+        let required = view(&header);
         let context =
             contract_refinement_context(required).map_err(|detail| fault(site, detail))?;
-        let declarations = declarations(&question.required);
+        let declarations = declarations(&header);
         let goals = contract_refinement_goals(module, required, supplied)
             .map_err(|detail| fault(site, detail))?;
         for (position, goal) in goals.iter().enumerate() {

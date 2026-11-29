@@ -79,6 +79,9 @@ pub(super) enum Stored {
     /// exclusively. Only this call may supply the returned leaf identities;
     /// an earlier snapshot never names the contents after it.
     Established,
+    /// Elements behind an incoming view may have changed. The descriptor
+    /// itself, including its stored length, keeps its reaching value.
+    ViewPayload,
     /// A call may write through contents whose backing cannot be enumerated.
     /// This invalidates possible aliases; it establishes no replacement value.
     UnknownPayloadWrite {

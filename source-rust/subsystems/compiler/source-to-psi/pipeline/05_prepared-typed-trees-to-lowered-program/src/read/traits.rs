@@ -477,16 +477,12 @@ impl<'program> Program<'program> {
                 && matches!(&envelope.service_reach, SourceServiceCeiling::Closed(_))
             {
                 let complete = self.signature_envelope(context, signature)?;
-                let id = self.declaration_signatures.push(lowered.clone());
-                if self.declaration_sources.push(signature) != id
-                    || self.declaration_selections.push(None) != id
-                    || self.declaration_envelopes.push(complete) != id
-                {
-                    return Err(crate::read::unavailable(
-                        context,
-                        "requirement lost its declaration contract coordinate",
-                    ));
-                }
+                self.declarations.push(super::DeclarationContract {
+                    signature: lowered.clone(),
+                    source: signature,
+                    envelope: complete,
+                    selection: None,
+                });
             } else if !lowered.content_ensures.is_empty() {
                 return Err(crate::read::unavailable(
                     context,
@@ -1135,6 +1131,7 @@ impl<'program> Program<'program> {
                     requirement: applied_requirement.symbol,
                     application: application_identity.clone(),
                     implementation,
+                    captured_scalars: Vec::new(),
                     signature,
                     envelope: self.static_envelope(
                         context,

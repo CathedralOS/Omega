@@ -21,6 +21,9 @@ pub(super) fn validate(value: &PackagePolicyDataShape) -> Result {
         value_type(carrier)?;
         relation.validate_resolved()?;
     }
+    if let Some(cleanup) = &value.cleanup {
+        cleanup.validate_resolved()?;
+    }
     ordered(&value.invariants)?;
     for fact in &value.invariants {
         contracts::fact(fact, &scope, 0)?;

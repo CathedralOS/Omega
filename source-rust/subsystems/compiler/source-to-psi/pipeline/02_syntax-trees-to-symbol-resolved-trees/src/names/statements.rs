@@ -436,6 +436,7 @@ mod routing {
                 } else {
                     crate::resolution::names::targets::normalize_statement_module_call(
                         symbols,
+                        machine.type_parameters,
                         statement_path_members,
                         call,
                     )
@@ -574,7 +575,18 @@ mod routing {
                         continue;
                     }
                     let mut scalar_value = false;
-                    let test = if selected.is_valid()
+                    let domain =
+                        selected.is_valid() && symbols.get(selected).kind == SymbolKind::Domain;
+                    let has_domain_test = domain
+                        && crate::resolution::names::expressions::leading_domain_membership(
+                            expression_table,
+                            retained.pattern.condition,
+                            selected,
+                        )
+                        .is_some_and(|test| test.is_pattern && test.value == retained.subject);
+                    let test = if has_domain_test {
+                        None
+                    } else if selected.is_valid()
                         && matches!(
                             symbols.get(selected).kind,
                             SymbolKind::Variant | SymbolKind::Domain
@@ -659,6 +671,13 @@ mod routing {
                         // only case/domain patterns retain a nominal head.
                         retained.pattern.head = ExpressionHandle::invalid();
                         retained.pattern.condition = axis;
+                    } else if domain {
+                        // Both dispatch forms keep the checked membership test on
+                        // the arm. A bare domain head requests no field bindings.
+                        retained.pattern.condition = axis;
+                        if !retained.is_structural {
+                            retained.pattern.has_rest = true;
+                        }
                     }
                     selected_guard = Some(if let Some(prior) = selected_guard {
                         expression_table.insert(ExpressionNode::Binary(TableBinaryExpression {

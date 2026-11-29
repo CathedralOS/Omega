@@ -16,9 +16,11 @@ Compiler proof/reach checks and native artifact validation are independent of
 installation.
 
 A selected-provider service method records each routed domain membership as a
-counted path followed by its domain identity. For an input, the first path
-entry has tag 4 and a little-endian `u32` runtime parameter ordinal. The
-remaining entries are field (1), case (2) or fixed index (3) projections.
+counted path followed by its domain identity. A membership required on entry
+starts with tag 4. A membership promised on that input after normal return
+starts with tag 5. Both tags precede the same little-endian `u32` runtime
+parameter ordinal. The remaining entries are field (1), case (2) or fixed
+index (3) projections.
 A path with only projections, including the empty path, retains the existing
 normal-result encoding. Service validation checks the ordinal against the
 method's parameter count and requires a result for each normal-result row.

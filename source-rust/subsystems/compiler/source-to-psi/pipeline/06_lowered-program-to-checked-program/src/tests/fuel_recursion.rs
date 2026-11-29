@@ -30,7 +30,7 @@ fn proofs(source: &str) -> String {
     )
 }
 
-fn judged(source: &str, core: &[(&str, &str, &str)]) -> Vec<RouteVerdict> {
+pub(super) fn judged(source: &str, core: &[(&str, &str, &str)]) -> Vec<RouteVerdict> {
     let typed = super::build_purpose::frontier_with_core(
         source,
         "machine build_entry() {}",

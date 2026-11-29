@@ -295,6 +295,33 @@ fn a_boolean_equality_compares_its_short_circuit_operands() {
 }
 
 #[test]
+fn repeated_disjuncts_preserve_the_boolean_equality() {
+    let source = "machine or_self(x: bool, y: bool) ensures (x || (x || y)) == (x || y) {}";
+    Program::of(source).judged(|_| {}).accepted();
+    let false_equality = source.replace("== (x || y)", "== y");
+    let failure = Program::of(&false_equality).judged(|_| {}).rejected();
+    assert!(
+        matches!(failure.unproved.as_slice(), [detail] if detail.contains("cannot prove ensures contract") && detail.contains("or_self")),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn merging_disjuncts_still_checks_the_later_call_precondition() {
+    let source = "machine positive(x: @i32) -> bool requires $x > 0i32 { $x > 0i32 }
+        machine check(x: @i32) ensures ($x > 0i32 || positive(x)) == ($x > 0i32) {}";
+    let Err(refusal) = Program::try_of(&[("product/main.omg", source)]) else {
+        panic!("the first alternative cannot establish a call precondition in the second");
+    };
+    assert!(
+        refusal
+            .message
+            .contains("called machine in a clause has an unproved precondition"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
 fn comparing_a_conjunction_still_checks_a_guarded_call_in_source_order() {
     let guarded = "machine big(x: @i32) -> bool requires $x > 0i32 { $x > 10i32 }
         machine same(x: @i32) ensures ($x > 0i32 && big(x)) == ($x > 0i32 && big(x)) {}";

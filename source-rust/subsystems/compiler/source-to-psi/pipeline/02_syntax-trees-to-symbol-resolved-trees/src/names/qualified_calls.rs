@@ -3,7 +3,7 @@
 //! same owner rules in full and deferred resolution.
 use crate::resolution::symbol_key;
 use crate::source_resolved::SymbolResolvedTrees;
-use crate::source_resolved::data::TypeParameterKind;
+use crate::source_resolved::data::{TypeParameter, TypeParameterKind};
 use crate::source_resolved::expression::ExpressionNode;
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::statement::{Statement, TransitionTarget};
@@ -19,22 +19,8 @@ pub(super) fn validate(program: &SymbolResolvedTrees) -> Result<(), Vec<Diagnost
     let mut record_parameters = declarations
         .data_type_parameters
         .iter()
-        .filter_map(|(_, param)| {
-            let TypeParameterKind::Const { type_reference } = &param.kind else {
-                return None;
-            };
-            let mut reference = type_reference;
-            while let TypeReference::AliasUse { expansion, .. } = reference {
-                reference = expansion;
-            }
-            let schema = match reference {
-                TypeReference::Named { symbol, .. } => *symbol,
-                TypeReference::Generic(application) => application.base_symbol,
-                _ => return None,
-            };
-            (schema.is_valid() && symbols.get(schema).kind == SymbolKind::Trait)
-                .then(|| symbol_key(param.symbol))
-        })
+        .filter(|(_, parameter)| supplies_record(symbols, parameter))
+        .map(|(_, parameter)| symbol_key(parameter.symbol))
         .collect::<Vec<_>>();
     record_parameters.sort_unstable();
 
@@ -140,6 +126,96 @@ pub(super) fn validate(program: &SymbolResolvedTrees) -> Result<(), Vec<Diagnost
     }
 }
 
+fn supplies_record(symbols: &SymbolTable, parameter: &TypeParameter) -> bool {
+    let TypeParameterKind::Const { type_reference } = &parameter.kind else {
+        return false;
+    };
+    let mut reference = type_reference;
+    while let TypeReference::AliasUse { expansion, .. } = reference {
+        reference = expansion;
+    }
+    let schema = match reference {
+        TypeReference::Named { symbol, .. } => *symbol,
+        TypeReference::Generic(application) => application.base_symbol,
+        _ => return false,
+    };
+    schema.is_valid() && symbols.get(schema).kind == SymbolKind::Trait
+}
+
+fn declared_owners(symbols: &SymbolTable, prefix: &DiagnosticName) -> SymbolLookup {
+    use super::lookup::{DomainMembership, membership_domain_lookup};
+    let records = symbols.lookup_signature_free_top_level_from_source_matching(
+        prefix.as_str(),
+        &[SymbolKind::Trait, SymbolKind::Conformance],
+        prefix.source_span(),
+        |_| true,
+    );
+    if matches!(records, SymbolLookup::Ambiguous { .. }) {
+        return records;
+    }
+    match membership_domain_lookup(symbols, prefix.as_str(), prefix.source_span()) {
+        DomainMembership::NotFound => records,
+        DomainMembership::Unique(domain) => match records.unique() {
+            Some(record) => SymbolLookup::Ambiguous {
+                first: record,
+                second: domain,
+            },
+            None => SymbolLookup::Unique(domain),
+        },
+        DomainMembership::Multiple { first, second } => SymbolLookup::Ambiguous { first, second },
+    }
+}
+
+pub(super) enum StaticCallPrefix {
+    Owner(SymbolHandle),
+    Namespace,
+    KeepReceiver,
+}
+
+/// A bare qualifier can share its spelling with a value. Select an eligible
+/// owner first. A named implementation or supplied record retains its receiver;
+/// a domain operator uses its full source-qualified machine name. Ambiguity
+/// keeps the authored prefix available for the diagnostic before member lookup.
+pub(super) fn static_call_prefix(
+    symbols: &SymbolTable,
+    binders: &[TypeParameter],
+    path: &[DiagnosticName],
+    ordinary_head: SymbolHandle,
+) -> StaticCallPrefix {
+    let kind = symbols.get(ordinary_head).kind;
+    if kind == SymbolKind::Module {
+        return StaticCallPrefix::Namespace;
+    }
+    let [prefix] = path else {
+        return if ordinary_head.is_valid() {
+            StaticCallPrefix::KeepReceiver
+        } else {
+            StaticCallPrefix::Namespace
+        };
+    };
+    match kind {
+        SymbolKind::Unknown | SymbolKind::Const | SymbolKind::Parameter | SymbolKind::Local => {}
+        SymbolKind::TypeParameter
+            if binders.iter().any(|parameter| {
+                parameter.symbol == ordinary_head
+                    && matches!(
+                        parameter.kind,
+                        TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+                    )
+                    && !supplies_record(symbols, parameter)
+            }) => {}
+        _ => return StaticCallPrefix::KeepReceiver,
+    }
+    match declared_owners(symbols, prefix) {
+        SymbolLookup::Unique(owner) if symbols.get(owner).kind == SymbolKind::Domain => {
+            StaticCallPrefix::Namespace
+        }
+        SymbolLookup::Unique(owner) => StaticCallPrefix::Owner(owner),
+        SymbolLookup::NotFound if !ordinary_head.is_valid() => StaticCallPrefix::Namespace,
+        _ => StaticCallPrefix::KeepReceiver,
+    }
+}
+
 fn competing_call_owners(
     symbols: &SymbolTable,
     prefix: &DiagnosticName,
@@ -153,16 +229,7 @@ fn competing_call_owners(
         SymbolKind::Domain => "a domain",
         _ => unreachable!("lookup is restricted to static call owners"),
     };
-    let (first, second) = match symbols.lookup_signature_free_top_level_from_source_matching(
-        prefix.as_str(),
-        &[
-            SymbolKind::Trait,
-            SymbolKind::Conformance,
-            SymbolKind::Domain,
-        ],
-        prefix.source_span(),
-        |_| true,
-    ) {
+    let (first, second) = match declared_owners(symbols, prefix) {
         SymbolLookup::Unique(owner) if local_record => {
             ("the supplied operation record", kind(owner))
         }

@@ -1,0 +1,91 @@
+use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/option.omg;
+
+data Account { #8 active: bool; #3 balance: u32; }
+data Ledger<Balance> { #8 active: bool; #3 balance: Balance; }
+
+machine equal_bytes(left: @[u8], right: @[u8]) -> bool {
+    transition left.length == right.length {
+        true -> scan(left, right),
+        false -> false
+    }
+    machine scan(left: @[u8], right: @[u8]) -> bool
+    requires left.length == right.length {
+        transition left.length > 0u64 {
+            true -> item(left, right),
+            false -> true
+        }
+    }
+    machine item(left: @[u8], right: @[u8]) -> bool
+    requires left.length == right.length && left.length > 0u64 {
+        transition left[0u64] == right[0u64] {
+            true -> scan(@left[1u64..], @right[1u64..]),
+            false -> false
+        }
+    }
+}
+machine require_true(value: bool) crashes Trap {
+    transition value { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() { crash Trap; }
+}
+
+machine same_field(left: @|reflect|::FieldInfo, right: @|reflect|::FieldInfo) -> bool {
+    equal_bytes(left.member_identity, right.member_identity)
+        && equal_bytes(left.case_identity, right.case_identity)
+        && equal_bytes(left.owner_identity, right.owner_identity)
+        && equal_bytes(left.owner_application, right.owner_application)
+        && equal_bytes(left.name, right.name)
+        && equal_bytes(left.qualified_type, right.qualified_type)
+        && left.declaration_position == right.declaration_position
+        && left.has_stable_number == right.has_stable_number
+        && left.stable_number == right.stable_number
+        && left.is_erased == right.is_erased
+        && equal_bytes(left.source_revision, right.source_revision)
+}
+
+machine check_account<'graph>(fields: @|reflect|::FieldCollection<'graph>, balance: @|reflect|::FieldInfo) crashes Trap {
+    require_true(|reflect|::fields_count(fields) == 2u64);
+    let first: |option|::Optional<|reflect|::FieldInfo<'graph>> = |reflect|::fields_get(fields, 0u64);
+    transition first {
+        |option|::Optional::Some { value as active } -> second(fields, balance, @active),
+        |option|::Optional::None -> missing()
+    }
+    machine second(fields: @|reflect|::FieldCollection<'graph>, balance: @|reflect|::FieldInfo, active: @|reflect|::FieldInfo) {
+        require_true(equal_bytes(active.name, "active") && active.declaration_position == 0u64 && active.stable_number == 8u64);
+        let next: |option|::Optional<|reflect|::FieldInfo<'graph>> = |reflect|::fields_get(fields, 1u64);
+        transition next {
+            |option|::Optional::Some { value as entry } -> compare(fields, balance, @entry),
+            |option|::Optional::None -> missing()
+        }
+    }
+    machine compare(fields: @|reflect|::FieldCollection<'graph>, balance: @|reflect|::FieldInfo, entry: @|reflect|::FieldInfo) {
+        require_true(equal_bytes(entry.name, "balance") && entry.declaration_position == 1u64
+            && entry.has_stable_number && entry.stable_number == 3u64
+            && entry.source_revision.length > 0u64 && entry.owner_application.length > 0u64);
+        require_true(same_field(entry, balance));
+        let past: |option|::Optional<|reflect|::FieldInfo<'graph>> = |reflect|::fields_get(fields, 2u64);
+        require_true(past in |option|::Optional::None);
+    }
+    machine missing() { crash Trap; }
+}
+
+machine check_empty<'graph>(fields: @|reflect|::FieldCollection<'graph>) crashes Trap {
+    require_true(|reflect|::fields_count(fields) == 0u64);
+    let absent: |option|::Optional<|reflect|::FieldInfo<'graph>> = |reflect|::fields_get(fields, 0u64);
+    require_true(absent in |option|::Optional::None);
+}
+
+machine main() crashes Trap {
+    let balance: |reflect|::FieldInfo = |reflect|::field(Account::balance);
+    let direct: |reflect|::FieldCollection = |reflect|::fields(Account);
+    check_account(@direct, @balance);
+    let schema: |reflect|::TypeSchema = |reflect|::schema::<Account>();
+    let held: |reflect|::FieldCollection = |reflect|::fields_from_schema(@schema);
+    check_account(@held, @balance);
+    let applied: |reflect|::FieldCollection = |reflect|::fields(Ledger::<u32>);
+    let selected: |reflect|::FieldInfo = |reflect|::field(Ledger::<u32>::balance);
+    check_account(@applied, @selected);
+    let empty: |reflect|::FieldCollection = |reflect|::fields(u32);
+    check_empty(@empty);
+}

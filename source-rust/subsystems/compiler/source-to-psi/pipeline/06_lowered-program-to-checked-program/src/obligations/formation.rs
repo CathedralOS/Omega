@@ -102,7 +102,7 @@ pub fn prepare_replay<'source>(
                 }
                 ScalarQualificationError::NormalResultMembership { machine, detail } => (
                     machine.unwrap_or_else(fallback),
-                    format!("domain guarantee for the returned value: {detail}"),
+                    format!("domain guarantee on normal completion: {detail}"),
                 ),
                 ScalarQualificationError::MalformedMachine { machine, detail } => (
                     machine,

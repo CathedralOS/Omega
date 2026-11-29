@@ -501,6 +501,8 @@ pub enum ServiceMembershipSubject {
     /// Zero-based position among runtime formals, before scalar/structural lane separation.
     Input(u32),
     NormalResult,
+    /// Membership of this same formal after the call returns normally.
+    NormalInput(u32),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -515,9 +517,16 @@ impl std::hash::Hash for ServiceDomainMembership {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         // The original result encoding starts with the Vec's path length.
         // No allocated non-zero-sized path can have usize::MAX entries.
-        if let ServiceMembershipSubject::Input(index) = self.subject {
-            state.write_usize(usize::MAX);
-            state.write_u32(index);
+        match self.subject {
+            ServiceMembershipSubject::Input(index) => {
+                state.write_usize(usize::MAX);
+                state.write_u32(index);
+            }
+            ServiceMembershipSubject::NormalInput(index) => {
+                state.write_usize(usize::MAX - 1);
+                state.write_u32(index);
+            }
+            ServiceMembershipSubject::NormalResult => {}
         }
         std::hash::Hash::hash(&self.path, state);
         std::hash::Hash::hash(&self.domain, state);
@@ -547,7 +556,8 @@ impl ServiceDomainMembership {
 
     pub fn has_subject(&self, parameters: usize, has_result: bool) -> bool {
         match self.subject {
-            ServiceMembershipSubject::Input(index) => (index as usize) < parameters,
+            ServiceMembershipSubject::Input(index)
+            | ServiceMembershipSubject::NormalInput(index) => (index as usize) < parameters,
             ServiceMembershipSubject::NormalResult => has_result,
         }
     }
