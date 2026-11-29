@@ -12,7 +12,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **LOWERED-FORM-CHECKER.** Highest priority by owner ruling. Finish the [lowered-form checker](wiki/drafts/designs/check_on_lowered_form.md) for the accepted language. Every valid program must reach publication with its obligations proved, and an invalid program must be refused at the responsible obligation. [Checker entry](source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/verdict.rs)
 
-  - Run `mbx xtask sample-gate --filter cli/basics` through the locked native and Psi Products. After accepting their package reviews, `brightness_control`, `cli_mvp`, and `generic_counters` all fail runtime permission comparison: the selected provider package supplies the core `ProcessExit` declaration, whose review identity belongs to its toolchain source.
   - Complete ownership and loan facts for affine locals, mutable sequence backing, views and mixed-origin reference results. Check fixed-array lengths on call results, indexed values and case payloads, and reject out-of-extent indices at the access.
   - Check [domain predicates](wiki/spec/language/domains.md#byte-containers-and-encoding-domains) that call machines with requirements, type parameters or borrowed byte views. Prove ordinary `core::Identity<FloatMeaning>` clauses from the helper body, including `abs_f64` and `sqrt_f64`.
 
@@ -78,7 +77,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Finish exact catalog custody and reject false authored backing ([controls](wiki/drafts/designs/runtime_provider_authority.md)); migrate table/vtable, user-intrinsic, generic-trait and Windows `ProcessExit`. Keep executable-provider delivery separate; repair [UEFI/table custody](wiki/spec/build/foreign_bindings.md#migration-acceptance).
   - Admit [`FunctionFieldBinding`](wiki/spec/build/foreign_bindings.md#function-table-bindings) in `Build::bind_native`, authenticate both reflected declarations against the product, and carry the checked field and argument mapping through saved Psi into the native call. Exercise the four `UefiBootServices` slots (dispatch-only `this`) and firmware console output (also-passed `this`). Supply sealed entries for handoff `transfer` and `firmware_return`.
   - Carry a closed `Registrar::register<TimerHandler::call>` requirement through capture, package rejoin, saved-input substitution checks and native callback execution.
-  - Preserve the standard library's native requirement declarations during Windows x86-64 package review. The compiler at `d017e9214ccb` refuses `omega_language_std` with `package review cannot retain the native binding's exact accepted requirement from the accepted declaration` in `mbx xtask sample-gate --filter samples/cli/games/fixed_timestep`. The [sample](samples/cli/games/fixed_timestep/README.md) needs verification of both the compiled executable and the interpreted Product.
   Acceptance: `via` is removed.
 
 - **TOP-LEVEL-BOUNDARY-REQUIREMENTS.** Qualify [machine-supplied boundary operations](wiki/spec/language/machines.md#supply) through the Windows GUI provider.

@@ -77,9 +77,14 @@ pub(super) struct ProductSourceSelection<'a> {
 }
 
 impl ProductSourceSelection<'_> {
-    /// Select Product roots after the dependency Builds have supplied their files.
-    /// The import queue already knows which files came from published bytes.
-    pub(super) fn seed(
+    pub(super) const fn includes_product_subject(&self) -> bool {
+        !self.entries.exclude_product_subject
+    }
+
+    /// Select the Product roots needed for a Build handoff after dependency
+    /// Builds have supplied their files. Unimported validation-subject modules
+    /// are seeded separately when the caller checks the complete package.
+    pub(super) fn seed_handoff(
         self,
         storage: &mut SourceStorage,
         imports: &mut ImportQueue,
@@ -112,11 +117,6 @@ impl ProductSourceSelection<'_> {
         )?;
         if let Some(packages) = packages {
             seed_described_entries(imports, packages, self.entries.bindings);
-            if !self.entries.exclude_product_subject {
-                for path in storage.product_subject_sources()? {
-                    imports.seed(path, Product);
-                }
-            }
         }
         for root in self.roots.iter() {
             imports.seed(root.clone(), Product);

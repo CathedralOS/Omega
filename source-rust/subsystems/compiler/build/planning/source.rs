@@ -115,6 +115,35 @@ impl PlannedProduct {
     pub fn package_inputs(&self) -> Option<&PackageCompilationInputs> {
         self.package_inputs.as_ref()
     }
+    /// Source subject carried by `build_handoff`. A Build-purpose handoff
+    /// retains the sources consumed before seeding unimported validation-subject
+    /// modules so full-package review and `open_pending_for_handoff` produce the
+    /// same Build-library handoff; Product handoffs commit to the checked
+    /// Product's complete selected sources.
+    pub fn handoff_subject(
+        &self,
+    ) -> Result<package_compilation::PackageCompilationSubject, CompileFailure> {
+        let inputs = self
+            .package_inputs()
+            .ok_or_else(|| refusal("dependency has no acquired package graph".into()))?;
+        let source = self.source();
+        if inputs.compilation_purpose() == build_declarations::DependencyPurpose::Build {
+            package_compilation::derive_package_compilation_subject(
+                source.handoff_source_files(),
+                inputs,
+                &source.generated_source_custody,
+            )
+            .map_err(Into::into)
+        } else {
+            package_compilation::derive_package_compilation_subject(
+                source.parsed.files.selected_files(),
+                inputs,
+                &source.generated_source_custody,
+            )
+            .map_err(Into::into)
+        }
+    }
+
     pub fn build_handoff(
         &self,
         profile: TargetProfile,
@@ -122,12 +151,7 @@ impl PlannedProduct {
         let inputs = self
             .package_inputs()
             .ok_or_else(|| refusal("dependency has no acquired package graph".into()))?;
-        let source = self.source();
-        let subject = package_compilation::derive_package_compilation_subject(
-            source.parsed.files.selected_files(),
-            inputs,
-            &source.generated_source_custody,
-        )?;
+        let subject = self.handoff_subject()?;
         let build = &self.evaluated.configuration;
         let handoff = package_compilation::PackageBuildHandoff::from_checked(
             inputs.root(),
