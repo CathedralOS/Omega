@@ -222,6 +222,31 @@ impl TypedTrees {
         }
     }
 
+    /// A closed const expression still awaiting its admitted value. A literal
+    /// already supplies the canonical argument of its declared carrier.
+    pub fn unevaluated_const_argument(
+        &self,
+        reference: types::TypeReferenceHandle,
+    ) -> Option<expression::ExpressionHandle> {
+        let types = &self.type_reference_table;
+        if !types.contains_type_reference(reference) {
+            return None;
+        }
+        let types::TypeReferenceNode::ConstExpression(expression) =
+            *types.type_reference(reference)
+        else {
+            return None;
+        };
+        if matches!(
+            self.expression_table.expression(expression),
+            expression::ExpressionNode::Integer(_) | expression::ExpressionNode::Boolean(_)
+        ) || !crate::source_state::domain::index_argument_is_closed(self, reference)
+        {
+            return None;
+        }
+        Some(expression)
+    }
+
     pub fn static_const_literal_from_type_reference(
         &self,
         reference: types::TypeReferenceHandle,

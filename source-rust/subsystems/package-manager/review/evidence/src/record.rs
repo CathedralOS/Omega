@@ -318,10 +318,27 @@ impl PackageReviewDataProperties {}
 // inert issuer identity without inventing traits for concrete machines or
 // granting invocation/admission.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PackageReviewDomainClassification {
-    ProgressProfile,
+/// Domains required in addition to the declaration's own predicates and issuer routes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackageReviewDomainRequirements {
+    /// Earlier reviews retained alias declarations without applications or inherited issuance.
+    Legacy(Option<Vec<PackageReviewNominalIdentity>>),
+    Inherited(Vec<PackageReviewDomainAtom>),
+    Alias(Vec<PackageReviewDomainAtom>),
 }
+
+/// Satisfying a domain requires every atom. Each atom independently admits
+/// any one of its named issuer routes.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PackageReviewDomainAtom {
+    pub declaration: PackageReviewNominalIdentity,
+    /// The checked carrier and indices, in the declaration’s parameter order.
+    pub arguments: Vec<PackageReviewTypeIdentity>,
+    /// Omission permits any issuer. An empty list permits none.
+    pub issuance: Option<Vec<PackageReviewDomainEstablishmentRoute>>,
+}
+
+pub use language_core::DomainClassification as PackageReviewDomainClassification;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackageReviewDomainSemanticRole {

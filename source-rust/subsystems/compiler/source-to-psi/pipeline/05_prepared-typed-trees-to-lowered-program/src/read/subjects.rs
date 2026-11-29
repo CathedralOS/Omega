@@ -652,7 +652,7 @@ impl Program<'_> {
                 // (`families::evidence_definition`).
                 if self.returns_indexed_data(definition)
                     || self.predicate_result(definition).is_none()
-                    || self.higher_order_proposition(definition)
+                    || self.kernel_term_proposition(definition)
                 {
                     return Ok(());
                 }

@@ -127,3 +127,44 @@ fn a_bodyful_machine_keeps_its_qualified_formal_requirement_with_its_state() {
             .any(|fact| matches!(fact, ProofFact::Membership(_)))
     );
 }
+
+#[test]
+fn a_nested_alias_parameter_includes_each_qualified_carrier() {
+    let program = super::qualified_operator_home_tests::checked(&[(
+        "header.omg",
+        "domain u64::Outer = TaggedWord::Audited;
+         domain TaggedWord::Audited = u64::Audit;
+         data TaggedWord = u64 in u64::Mix;
+         domain u64::Mix = IssuedWord::MarkedIssued;
+         domain IssuedWord::MarkedIssued = u64::Marked;
+         data IssuedWord = u64 in u64::Issued;
+         domain u64::Audit;
+         domain u64::Marked;
+         domain u64::Issued;
+         boundary machine transfer(value: u64 in u64::Outer) -> u64 in u64::Outer;",
+    )])
+    .unwrap();
+    let machine = program
+        .machines()
+        .iter()
+        .find(|machine| machine.name.as_str() == "transfer")
+        .unwrap();
+    let state = program.machine_states(machine).first().unwrap();
+    let parameter = &program.state_parameters(state)[0];
+    let applied = crate::source_state::operator::declared_domain_constraints(
+        &program,
+        parameter.type_reference,
+    );
+    let mut names = applied
+        .iter()
+        .map(|constraint| {
+            program
+                .domain_definition(constraint.symbol)
+                .unwrap()
+                .name
+                .as_str()
+        })
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    assert_eq!(names, ["u64::Audit", "u64::Issued", "u64::Marked"]);
+}

@@ -415,16 +415,13 @@ impl Program<'_> {
         })
     }
 
-    /// Higher-order propositions quantify over mathematical functions. Their
-    /// definitions and erased theorems share the kernel's dependent functions.
-    pub(crate) fn higher_order_proposition(
+    /// A proposition that quantifies over functions or equates inductive values
+    /// uses the same kernel terms for its definition and its erased theorem.
+    pub(crate) fn kernel_term_proposition(
         &self,
         definition: &crate::source_state::mathematical::MathematicalDefinition,
     ) -> bool {
         use crate::source_state::mathematical::{MathematicalBody, MathematicalType};
-        let MathematicalBody::DependentArrow { binders, .. } = definition.body else {
-            return false;
-        };
         if !self.typed.mathematical_types.is_valid(definition.result) {
             return false;
         }
@@ -435,16 +432,31 @@ impl Program<'_> {
         self.typed
             .mathematical_sort_argument(*reference)
             .is_some_and(|(sort, _)| sort == symbols::FixedCoreDeclaration::Type)
-            && self
-                .typed
-                .mathematical_parameters(binders)
-                .iter()
-                .any(|parameter| {
-                    matches!(
-                        self.typed.mathematical_type(parameter.ty),
-                        MathematicalType::Arrow { .. }
-                    )
-                })
+            && match definition.body {
+                MathematicalBody::DependentArrow { binders, .. } => self
+                    .typed
+                    .mathematical_parameters(binders)
+                    .iter()
+                    .any(|parameter| {
+                        matches!(
+                            self.typed.mathematical_type(parameter.ty),
+                            MathematicalType::Arrow { .. }
+                        )
+                    }),
+                MathematicalBody::Definition(body) => {
+                    use crate::source_state::expression::ExpressionNode;
+                    let ExpressionNode::Call(call) = self.typed.expression_table.expression(body)
+                    else {
+                        return false;
+                    };
+                    self.typed
+                        .symbols
+                        .fixed_core_declaration_for_symbol(call.target_symbol)
+                        == Some(symbols::FixedCoreDeclaration::Identity)
+                        && matches!(call.machine_arguments.as_ref(), [carrier] if self.names_data(carrier.type_reference).is_some())
+                }
+                MathematicalBody::Assumption => false,
+            }
     }
 
     pub(super) fn mathematical_binder(
@@ -507,7 +519,7 @@ impl Program<'_> {
         };
         let (_, definition) = self.mathematical_definition(call.target_symbol)?;
         (contract.kind == SignatureContractKind::Ensures
-            && self.higher_order_proposition(definition))
+            && self.kernel_term_proposition(definition))
         .then_some(expression)
     }
 

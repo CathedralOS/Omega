@@ -43,13 +43,18 @@ pub(super) fn project(
             |encoder| encode::conformance_shape(encoder, value),
         )?;
     }
+    let domain_schema = if baseline_schema < crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS {
+        crate::encoding::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
+    } else {
+        crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS
+    };
     for value in domains {
-        builder.push(
-            PackagePolicyRowKind::PublicDomain,
+        builder.push_versioned(
+            (PackagePolicyRowKind::PublicDomain, domain_schema),
             false,
             false,
             |encoder| encode_nominal(encoder, &value.identity),
-            |encoder| encode::domain_shape(encoder, value),
+            |encoder| encode::domain_shape(encoder, value, baseline_schema),
         )?;
     }
     for value in propositions {

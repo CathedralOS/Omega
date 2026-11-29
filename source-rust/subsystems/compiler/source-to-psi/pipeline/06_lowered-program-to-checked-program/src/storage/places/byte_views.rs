@@ -38,11 +38,42 @@ fn is_plain_byte_element(element: &StructuralTypeDeclaration) -> bool {
 }
 
 impl<'a> Storage<'a> {
+    /// A byte read observes the descriptor immediately before the instruction.
+    fn byte_operand_predicate(
+        &self,
+        references: &mut super::DescriptorAnalysis<'a>,
+        tables: &super::MachineTables,
+        predicate: semantic_vocabulary::ByteSequencePredicate,
+        actual: &super::Lineage,
+        operation: &Operation,
+    ) -> Result<ScalarTerm, crate::Unbound> {
+        let concerns = Construct::Operation(operation.id);
+        let (block, after) = self
+            .graph
+            .locate(terminal_check_tables::ProgramPoint::AfterOperation(
+                operation.id,
+            ))
+            .map_err(crate::Unbound::Refused)?;
+        let before = after.checked_sub(1).ok_or(crate::Unbound::Unsupported(
+            "a byte observation has no instruction position",
+        ))?;
+        self.byte_source_at(
+            references,
+            tables,
+            predicate,
+            actual,
+            concerns,
+            (block, before),
+        )
+    }
+
     /// Retain a predicate result only when its subject has a stable meaning:
     /// literal truth, or this activation's shared input bytes. Other current
     /// contents cannot become a permanent equation across later writes.
     pub(super) fn stable_byte_predicate_equation(
         &self,
+        references: &mut super::DescriptorAnalysis<'a>,
+        tables: &super::MachineTables,
         operation: &Operation,
     ) -> Checked<Option<Proposition>> {
         let OperationKind::ByteSequencePredicate { operand, .. } = &operation.kind else {
@@ -65,7 +96,9 @@ impl<'a> Storage<'a> {
             return Ok(None);
         };
         let actual = self.argument(&self.byte_operand_argument(operand, concerns)?, concerns)?;
-        let subject = match self.byte_source(predicate, &actual, concerns) {
+        let subject = match self
+            .byte_operand_predicate(references, tables, predicate, &actual, operation)
+        {
             Ok(subject) => subject,
             Err(crate::Unbound::Refused(refusal)) => return Err(refusal),
             Err(crate::Unbound::Unsupported(_) | crate::Unbound::Unproved(_)) => return Ok(None),
@@ -88,6 +121,8 @@ impl<'a> Storage<'a> {
     /// predicate. UTF-8 alone supplies no bound of 127 on an individual byte.
     pub(super) fn byte_read_predicate_premises(
         &self,
+        references: &mut super::DescriptorAnalysis<'a>,
+        tables: &super::MachineTables,
         operation: &Operation,
     ) -> Checked<Vec<Proposition>> {
         use semantic_vocabulary::{ByteSequencePredicate, IntegerSign, IntegerType, IntegerValue};
@@ -139,7 +174,9 @@ impl<'a> Storage<'a> {
             (ByteSequencePredicate::AsciiOnly, 127u8, false),
             (ByteSequencePredicate::NoNul, 1u8, true),
         ] {
-            let condition = match self.byte_source(predicate, &actual, concerns) {
+            let condition = match self
+                .byte_operand_predicate(references, tables, predicate, &actual, operation)
+            {
                 Ok(term) => term,
                 Err(crate::Unbound::Refused(refused)) => return Err(refused),
                 Err(_) => {

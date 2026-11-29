@@ -253,18 +253,11 @@ impl Program<'_> {
                 result,
                 source,
             };
-            let selected = Expression {
-                call_context: None,
-                kind: ExpressionKind::Boolean(true),
-                result: Some(ValueType::plain(ScalarType::Boolean)),
-                source,
-            };
             Expression {
                 call_context: None,
                 kind: ExpressionKind::Match {
-                    capture: None,
-                    subject: Box::new(operand),
-                    arms: vec![(crate::body::Selector::Value(selected), integer(to.one()))],
+                    subjects: Vec::new(),
+                    arms: vec![(crate::body::Selector::Guard(operand), integer(to.one()))],
                     default: Some(Box::new(integer(to.zero()))),
                 },
                 result,

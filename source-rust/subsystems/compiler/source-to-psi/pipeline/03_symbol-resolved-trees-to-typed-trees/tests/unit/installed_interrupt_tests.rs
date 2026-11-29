@@ -36,3 +36,50 @@ fn only_the_bundled_installer_requires_interrupt_registration_operands() {
         "{error}"
     );
 }
+
+#[test]
+fn a_requirement_keeps_its_declaration_in_a_machine_slot_and_its_contract_in_a_type() {
+    use crate::source_state::types::TypeReferenceNode;
+
+    let source = "
+        boundary trait Timer { machine tick() reaches none crashes none; }
+        trait Slot<machine Requirement> {}
+        TimerSlot satisfies Slot<Timer::tick> {}
+        machine receive(callback: Timer::tick) {}
+        machine main() {}
+    ";
+    let trees = packages(&[(31, "main.omg", source)], &[]).unwrap();
+    let slot = &trees.conformances()[0];
+    let [argument] = trees
+        .type_reference_table
+        .type_reference_handles(slot.arguments)
+    else {
+        panic!("expected one machine argument");
+    };
+    let TypeReferenceNode::Named { symbol, .. } =
+        trees.type_reference_table.type_reference(*argument)
+    else {
+        panic!("the slot needs a nominal machine declaration");
+    };
+    let (owner, requirement) = trees.trait_machine_signature(*symbol).unwrap();
+    assert_eq!(owner.name.as_str(), "Timer");
+    assert_eq!(requirement.name.as_str(), "tick");
+
+    let receive = trees
+        .machines()
+        .iter()
+        .find(|machine| machine.name.as_str() == "receive")
+        .unwrap();
+    let state = &trees.machine_states(receive)[0];
+    let callback = &trees.state_parameters(state)[0];
+    let TypeReferenceNode::Callable { contract } = trees
+        .type_reference_table
+        .type_reference(callback.type_reference)
+    else {
+        panic!("a runtime parameter needs the requirement's callable contract");
+    };
+    assert_eq!(
+        trees.runtime_callable_contract(*contract).signature.symbol,
+        *symbol
+    );
+}

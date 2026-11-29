@@ -456,6 +456,61 @@ fn a_nested_machine_inherits_its_enclosing_nominal_callback_contract() {
 }
 
 #[test]
+fn a_nominal_callback_uses_the_values_of_its_closed_trait_indices() {
+    let package = PackageKeyIdentity::from_digest([0x50; 32]).unwrap();
+    let check = |parameter: &str, supplied: &str, required: &str, size_body: &str| {
+        let source = format!(
+            "data Key<const Index: u64> {{ field: u8; }}
+             trait Tagged<{parameter}> {{ machine enter(value: u64) -> u64; }}
+             machine size() -> u64 {size_body}
+             machine step(value: u64) -> u64 satisfies Tagged<{supplied}>::enter {{ value }}
+             machine apply<const Step: Tagged<{required}>::enter>(value: u64) -> u64 {{
+                 Step(value)
+             }}
+             machine main() {{ _ = apply::<step>(9u64); }}"
+        );
+        let (files, root) = captured(package, &source);
+        compile(product(files, root, package, &[]).unwrap(), None)
+    };
+    let seven = "reaches none crashes none terminates { 7u64 }";
+    for (supplied, required) in [("size()", "7u64"), ("7u64", "size()"), ("size()", "size()")] {
+        check("const N: u64", supplied, required, seven)
+            .expect("equal closed arguments select the same requirement");
+    }
+    for (supplied, required) in [("size()", "8u64"), ("8u64", "size()")] {
+        let errors = check("const N: u64", supplied, required, seven)
+            .expect_err("unequal values cannot match");
+        assert!(
+            errors.iter().any(|e| e
+                .message
+                .contains("must satisfy the exact requirement of `Step`")),
+            "{errors:?}"
+        );
+    }
+    check("T", "Key<size()>", "Key<7u64>", seven)
+        .expect("a nested type application keeps its computed argument");
+    let errors = check("T", "Key<8u64>", "Key<size()>", seven)
+        .expect_err("a nested argument must match its value");
+    assert!(
+        errors.iter().any(|e| e
+            .message
+            .contains("must satisfy the exact requirement of `Step`")),
+        "{errors:?}"
+    );
+    let errors = check(
+        "const N: u64",
+        "size()",
+        "size()",
+        "crashes Trap { crash Trap; }",
+    )
+    .expect_err("matching spellings must still evaluate both arguments");
+    assert!(
+        errors.iter().any(|e| e.message.contains("Trap")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn the_callback_contract_owns_its_dependency_on_an_unsubstituted_type() {
     let client = PackageKeyIdentity::from_digest([0x7b; 32]).unwrap();
     let library = PackageKeyIdentity::from_digest([0x7c; 32]).unwrap();
