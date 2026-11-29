@@ -374,22 +374,32 @@ fn a_copied_trait_default_reads_its_static_binder_even_beside_a_matching_constan
 }
 
 #[test]
-fn a_runtime_binding_in_a_copied_default_cannot_redeclare_its_trait_value_parameter() {
-    for member in [
-        "machine value(Count: u64) -> u64 { Count }",
-        "machine value() -> u64 { let Count: u64 = 1u64; Count }",
-    ] {
-        let source = format!(
-            "trait Stamp<const Count: u64> {{ {member} }} Selected satisfies Stamp<7u64> {{}}"
-        );
-        let Err(errors) = resolve(super::source_request(&source)) else {
-            panic!("accepted a runtime binding that repeats the trait value parameter");
-        };
-        assert!(
-            errors.iter().any(|error| error
-                .message
-                .contains("a static value with this name is still visible")),
-            "{errors:?}"
-        );
-    }
+fn a_computed_parent_trait_argument_selects_its_written_machine() {
+    let trees = resolved(&[(
+        "main.omg",
+        "machine size() -> u64 { 7u64 }
+         trait Parent<const Count: u64> {}
+         trait Child: Parent<size()> {}",
+    )]);
+    let expressions = &trees.tables.bodies.expressions;
+    let calls = expressions
+        .iter_expressions()
+        .filter_map(|(_, expression)| match expression {
+            ExpressionNode::Call(call) if call.target.as_str() == "size" => {
+                Some(call.target_symbol)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let size = trees
+        .machines
+        .iter()
+        .find(|machine| machine.name.as_str() == "size")
+        .unwrap();
+    let [target] = calls.as_slice() else {
+        panic!("expected one call to size: {calls:?}");
+    };
+    let entry = trees.symbols.get(*target);
+    assert_eq!(entry.kind, symbols::SymbolKind::State);
+    assert_eq!(entry.parent, size.symbol);
 }

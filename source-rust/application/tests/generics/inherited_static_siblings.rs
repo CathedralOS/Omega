@@ -25,6 +25,24 @@ fn selected_trait_defaults_read_distinct_const_arguments() {
 }
 
 #[test]
+fn a_runtime_binding_in_a_copied_default_cannot_redeclare_its_trait_value_parameter() {
+    for member in [
+        "machine value(Count: u64) -> u64 { Count }",
+        "machine value() -> u64 { let Count: u64 = 1u64; Count }",
+    ] {
+        let source = format!(
+            "trait Stamp<const Count: u64> {{ {member} }} Selected satisfies Stamp<7u64> {{}}"
+        );
+        let (output, report) = program::invoke(&source, &["--check"]);
+        assert!(!output.status.success(), "{report}");
+        assert!(
+            report.contains("binding `Count` conflicts with an existing name: a static value with this name is still visible"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn selected_maps_pass_their_own_private_callback() {
     assert_runs_when_interpreted_and_built("private_map_callback");
 }

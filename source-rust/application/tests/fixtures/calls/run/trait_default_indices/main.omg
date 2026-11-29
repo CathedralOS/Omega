@@ -7,8 +7,9 @@ trait Stamp<const Count: u64> {
 machine size() -> u64 reaches none crashes none terminates { 9u64 }
 Seven satisfies Stamp<7u64> {}
 Nine satisfies Stamp<size()> {}
-trait FixedStamp: Stamp<11u64> {}
-Eleven satisfies FixedStamp {}
+machine parent_size() -> u64 reaches none crashes none terminates { 11u64 }
+trait InheritedStamp: Stamp<parent_size()> {}
+Eleven satisfies InheritedStamp {}
 Generic<T> satisfies Stamp<13u64> {}
 
 machine main() crashes Trap {
