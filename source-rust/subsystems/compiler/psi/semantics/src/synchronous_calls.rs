@@ -459,19 +459,24 @@ mod tests {
             });
         }
         module
-            .execution.dynamic_dispatch
+            .execution
+            .dynamic_dispatch
             .interfaces
             .push(TerminalDynamicInterface {
                 id: 0,
                 identity: interface_identity,
                 slots,
             });
-        module.execution.dynamic_dispatch.tables.push(TerminalDynamicTable {
-            id: 0,
-            interface: 0,
-            implementation_identity: identities.intern("Selected"),
-            rows: (1..=3).map(MachineId::new).collect(),
-        });
+        module
+            .execution
+            .dynamic_dispatch
+            .tables
+            .push(TerminalDynamicTable {
+                id: 0,
+                interface: 0,
+                implementation_identity: identities.intern("Selected"),
+                rows: (1..=3).map(MachineId::new).collect(),
+            });
         module.identities = identities.build();
         let calls = SynchronousCallGraph::new(&module, None).unwrap();
         let pending = calls.dynamic_callees(0, 0, false).unwrap();

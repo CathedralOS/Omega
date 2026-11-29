@@ -54,6 +54,7 @@ pub mod encoding {
 
     #[derive(Clone, Copy)]
     pub enum CoordinateTag {
+        Conformance,
         NamedCallable,
         SpecializedCallable,
         CapturedCallable,
@@ -82,6 +83,7 @@ pub mod encoding {
     impl Spelled for CoordinateTag {
         fn spelling(self) -> &'static str {
             match self {
+                Self::Conformance => "conformance",
                 Self::NamedCallable => "named-callable",
                 Self::SpecializedCallable => "specialized-callable",
                 Self::CapturedCallable => "captured-callable",
@@ -1237,7 +1239,7 @@ mod index {
             | IndexForm::CaseComponent
             | IndexForm::MutableBorrow
             | IndexForm::WriteOnlyBorrow => compound(reader, visitor, expression),
-            IndexForm::Add
+            operator @ (IndexForm::Add
             | IndexForm::And
             | IndexForm::BitwiseAnd
             | IndexForm::BitwiseOr
@@ -1255,7 +1257,40 @@ mod index {
             | IndexForm::ShiftLeft
             | IndexForm::ShiftRight
             | IndexForm::Subtract
-            | IndexForm::CaseMembership => compound(reader, visitor, |reader, visitor| {
+            | IndexForm::CaseMembership) => compound(reader, visitor, |reader, visitor| {
+                if reader.peek::<Label>() == Some(Label::Domain) {
+                    if !matches!(
+                        operator,
+                        IndexForm::Add
+                            | IndexForm::Subtract
+                            | IndexForm::Multiply
+                            | IndexForm::Divide
+                            | IndexForm::Modulo
+                            | IndexForm::ShiftLeft
+                            | IndexForm::ShiftRight
+                    ) || ArithmeticDomain::from_name(&reader.atom(Label::Domain, visitor)?)
+                        .is_none()
+                    {
+                        return Err(Error::MalformedIdentity);
+                    }
+                    let mut carrier = || {
+                        reader.expect(b',')?;
+                        numerics::integer_carrier::FixedInteger::from_decimal_spelling(
+                            &reader.atom(Label::Type, visitor)?,
+                        )
+                        .ok_or(Error::MalformedIdentity)
+                    };
+                    let [left, right] = [carrier()?, carrier()?];
+                    if !matches!(operator, IndexForm::ShiftLeft | IndexForm::ShiftRight)
+                        && left != right
+                    {
+                        return Err(Error::MalformedIdentity);
+                    }
+                    reader.expect(b',')?;
+                    expression(reader, visitor)?;
+                    reader.expect(b',')?;
+                    return expression(reader, visitor);
+                }
                 let licensed = reader.peek::<Label>() == Some(Label::Operation);
                 if licensed {
                     embedded_operation(reader, visitor)?;
@@ -1399,7 +1434,21 @@ mod index {
                 reader.opaque(Label::ResultCustody, visitor)
             }),
             IndexForm::Match => compound(reader, visitor, |reader, visitor| {
-                expression(reader, visitor)?;
+                if reader.peek::<Label>() == Some(Label::Subjects) {
+                    reader.expect_tag(Label::Subjects)?;
+                    compound(reader, visitor, |reader, visitor| {
+                        expression(reader, visitor)?;
+                        reader.expect(b',')?;
+                        expression(reader, visitor)?;
+                        while reader.next(b',') {
+                            reader.expect(b',')?;
+                            expression(reader, visitor)?;
+                        }
+                        Ok(())
+                    })?;
+                } else {
+                    expression(reader, visitor)?;
+                }
                 while reader.next(b',') {
                     reader.expect(b',')?;
                     reader.expect_tag(Label::Arm)?;
@@ -1413,8 +1462,11 @@ mod index {
             }),
             IndexForm::SavedSubject => compound(reader, visitor, |reader, visitor| {
                 reader.opaque(Label::Depth, visitor)?;
-                reader.expect(b',')?;
-                expression(reader, visitor)
+                if reader.next(b',') {
+                    reader.expect(b',')?;
+                    expression(reader, visitor)?;
+                }
+                Ok(())
             }),
             IndexForm::StaticApplication => Err(Error::MalformedIdentity),
             IndexForm::UnsupportedConstSubstitution | IndexForm::UnboundMatchSubject => {
@@ -1432,6 +1484,20 @@ mod index {
             Some(PatternForm::Wildcard) => {
                 reader.production::<PatternForm>()?;
                 scoped(visitor, |_| Ok(()))
+            }
+            Some(PatternForm::Components) => {
+                reader.production::<PatternForm>()?;
+                compound(reader, visitor, |reader, visitor| {
+                    group(reader, visitor, pattern)
+                })
+            }
+            Some(PatternForm::Guarded) => {
+                reader.production::<PatternForm>()?;
+                compound(reader, visitor, |reader, visitor| {
+                    pattern(reader, visitor)?;
+                    reader.expect(b',')?;
+                    expression(reader, visitor)
+                })
             }
             Some(PatternForm::Destructure) => {
                 reader.production::<PatternForm>()?;
@@ -1813,6 +1879,8 @@ pub mod vocabulary {
         PatternForm {
             Wildcard = "wildcard",
             Destructure = "destructure",
+            Components = "components",
+            Guarded = "guarded",
         }
 
         FieldActionForm {
@@ -1853,6 +1921,7 @@ pub mod vocabulary {
             Field = "field",
             Fields = "fields",
             Arm = "arm",
+            Subjects = "subjects",
             NoGuard = "no-guard",
             Rest = "rest",
             ProofSelectors = "proof-selectors",
@@ -2314,6 +2383,34 @@ fn scoped<T>(
 #[cfg(test)]
 mod signature_region_tests {
     use super::*;
+
+    #[test]
+    fn word_policy_identity_checks_operand_carriers_and_operation() {
+        fn accepts(identity: &str) -> bool {
+            let mut reader = framing::Reader::new(identity);
+            index::expression(&mut reader, &mut DeclarationIdentitySyntax { depth: 0 }).is_ok()
+                && reader.finish().is_ok()
+        }
+        let addition = "add(domain(Wrapping),type(i8),type(i8),integer(127),integer(1))";
+        assert!(accepts(addition));
+        assert!(accepts(&addition.replace("Wrapping", "Trapping")));
+        assert!(accepts(&addition.replace("Wrapping", "Saturating")));
+        assert!(accepts(
+            "shift-left(domain(Wrapping),type(i8),type(u16),integer(1),integer(2))"
+        ));
+        for invalid in [
+            addition.replace("Wrapping", "Exact"),
+            addition.replace("Wrapping", "unknown"),
+            addition.replacen("type(i8)", "type(u8)", 1),
+            addition.replacen("type(i8)", "type(i16)", 1),
+            addition.replace("i8", "i08"),
+            addition.replacen("type(i8),", "", 1),
+            addition.replace("add(", "equal("),
+            addition.replace("add(", "bitwise-and("),
+        ] {
+            assert!(!accepts(&invalid), "{invalid}");
+        }
+    }
 
     #[test]
     fn schema_regions_describe_binders_without_admitting_value_regions() {

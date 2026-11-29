@@ -84,6 +84,7 @@ pub(crate) fn bind<'a>(
 
 /// Physical images and optional replay inputs from all reached exports in this construction.
 pub(crate) struct Emission<'request> {
+    pub(crate) clock: &'request crate::driver::observations::NativeTimings,
     pub suppliers: &'request VerifiedSuppliers,
     pub isolated_execution_grant: Option<&'request provider_admission::IsolatedExecutionGrant>,
     pub authority: &'request provider_admission::TerminalAuthorityPolicy,
@@ -204,6 +205,7 @@ pub(crate) fn emit<'a>(
             crate::driver::request::native_optimization_budget(),
             artifact,
             emission.retain_stage_inputs,
+            emission.clock,
         )?;
         let physical =
             super::callable_objects::prepare_callable_physical(target, None, Vec::new())?;

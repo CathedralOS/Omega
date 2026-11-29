@@ -9,18 +9,146 @@
     takes a value binds there too, so `Length` binds inside `Vector<Length,
     Total>`. `Application` argument expressions and
     `Definition` bodies share the proposition walk and the common callable
-    declaration resolver. Arrow binders are retained as
-    authored names only; the typed-tree telescope owns their scoping.
+    declaration resolver. Each arrow binds its local symbol only inside its codomain.
 */
 
-use crate::source_resolved::data::TypeParameterKind;
+use crate::source_resolved::data::{TypeParameter, TypeParameterKind};
+use crate::source_resolved::expression::{ExpressionNode, ExpressionTable};
 use crate::source_resolved::mathematical::{MathematicalBody, MathematicalType};
+use crate::source_resolved::types::{TypeReference, TypeReferenceArena};
 use crate::source_symbols::SymbolTable;
+use language_core::BuiltinFunction;
+use symbols::FixedCoreDeclaration;
 
 use super::propositions::assign_expression_symbols;
+use crate::source_resolved::mathematical::{
+    MathematicalDefinition, MathematicalParameter, MathematicalTypeHandle,
+};
+use symbols::SymbolHandle;
+
+/// The symbol table and its write-back use the same traversal so every
+/// dependent arrow has its own declaration even when a binder name repeats.
+pub(super) fn local_arrow_binders(
+    definition: &MathematicalDefinition,
+    parameters: &arena::Arena<MathematicalParameter>,
+    types: &arena::Arena<MathematicalType>,
+) -> Vec<MathematicalTypeHandle> {
+    let mut pending = vec![definition.result];
+    pending.extend(
+        parameters
+            .span_or_empty(definition.parameters)
+            .iter()
+            .map(|param| param.ty),
+    );
+    if let MathematicalBody::DependentArrow { binders, .. } = definition.body {
+        pending.extend(
+            parameters
+                .span_or_empty(binders)
+                .iter()
+                .map(|param| param.ty),
+        );
+    }
+    let mut result = Vec::new();
+    while let Some(handle) = pending.pop() {
+        match types.get(handle) {
+            MathematicalType::Arrow {
+                binder,
+                domain,
+                codomain,
+            } => {
+                if binder.is_some() {
+                    result.push(handle);
+                }
+                pending.extend([*codomain, *domain]);
+            }
+            MathematicalType::Application { callee, .. } => pending.push(*callee),
+            MathematicalType::Ordinary(_) => {}
+        }
+    }
+    result
+}
 use super::type_references::{
     assign_type_reference_symbol_with_locals_and_constraints, bind_binder_value_arguments,
 };
+
+/// The selected foundation sort puts its argument in the level grammar. The
+/// same words outside that argument keep their ordinary declaration lookup.
+pub(super) fn bind_sort_level(
+    symbols: &SymbolTable,
+    types: &TypeReferenceArena,
+    expressions: &mut ExpressionTable,
+    binders: &[TypeParameter],
+    reference: &TypeReference,
+) -> bool {
+    let TypeReference::Generic(sort) = reference else {
+        return false;
+    };
+    if !matches!(
+        symbols.fixed_core_declaration_for_symbol(sort.base_symbol),
+        Some(FixedCoreDeclaration::Type | FixedCoreDeclaration::Strict)
+    ) {
+        return false;
+    }
+    let [TypeReference::ConstExpression(argument)] = types.span_or_empty(sort.arguments) else {
+        return false;
+    };
+    let mut pending = vec![argument.expression];
+    while let Some(handle) = pending.pop() {
+        match expressions.expression(handle) {
+            ExpressionNode::Name(path) if !path.static_application.is_valid() => {
+                let [name] = expressions.name_path_members(path.members) else {
+                    continue;
+                };
+                let Some(binder) = binders
+                    .iter()
+                    .rev()
+                    .find(|b| b.name.as_str() == name.as_str())
+                else {
+                    continue;
+                };
+                let symbol = binder.symbol;
+                let members = path.member_symbols;
+                expressions.set_name_path_member_symbol_at_offset(members, 0, symbol);
+                if let ExpressionNode::Name(path) = expressions.expression_mut(handle) {
+                    path.head_symbol = symbol;
+                    path.symbol = symbol;
+                }
+            }
+            ExpressionNode::Call(call)
+                if !call.receiver.is_valid()
+                    && call.target_is_static
+                    && call.machine_arguments.is_empty()
+                    && call.evidence_arguments.is_empty()
+                    && call.operational_acknowledgement == Default::default() =>
+            {
+                let function = match call.target.as_str() {
+                    "max" => BuiltinFunction::LevelMaximum,
+                    "succ" => BuiltinFunction::LevelSuccessor,
+                    _ => continue,
+                };
+                if call.callee.is_valid() {
+                    let ExpressionNode::Name(path) = expressions.expression(call.callee) else {
+                        continue;
+                    };
+                    if path.static_application.is_valid()
+                        || expressions.name_path_members(path.members).len() != 1
+                    {
+                        continue;
+                    }
+                }
+                pending.extend_from_slice(expressions.expression_handles(call.arguments));
+                let symbol = symbols
+                    .builtin_function_symbol(function)
+                    .expect("the builtin catalog contains universe operations");
+                if let ExpressionNode::Call(call) = expressions.expression_mut(handle) {
+                    call.target_symbol = symbol;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
 
 pub(super) fn assign_mathematical_expression_symbols(
     program: &mut crate::source_resolved::SymbolResolvedTrees,
@@ -73,117 +201,119 @@ pub(super) fn assign_mathematical_expression_symbols(
                     &local_type_parameters,
                     type_reference,
                 );
+                bind_binder_value_arguments(
+                    symbols,
+                    expressions,
+                    &declared,
+                    child_type_references,
+                    &local_type_parameters,
+                    type_reference,
+                );
             }
             local_type_parameters.push(binder.clone());
         }
 
-        let mut worklist = vec![definition.result];
-        for parameter in mathematical_parameters.span_or_empty(definition.parameters) {
-            worklist.push(parameter.ty);
-        }
-        while let Some(handle) = worklist.pop() {
-            let mut node = mathematical_types.get(handle).clone();
-            match &mut node {
-                MathematicalType::Ordinary(reference) => {
-                    assign_type_reference_symbol_with_locals_and_constraints(
-                        symbols,
-                        child_type_references,
-                        type_constraints,
-                        &local_type_parameters,
-                        reference,
-                    );
-                    bind_binder_value_arguments(
-                        &declared,
-                        child_type_references,
-                        &local_type_parameters,
-                        reference,
-                    );
-                }
-                MathematicalType::Arrow {
-                    domain, codomain, ..
-                } => {
-                    worklist.push(*domain);
-                    worklist.push(*codomain);
-                }
-                MathematicalType::Application { callee, arguments } => {
-                    worklist.push(*callee);
-                    for argument in expressions.expression_handles(*arguments).to_vec() {
-                        assign_expression_symbols(
-                            expressions,
+        let mut resolve_type = |root, scope: &mut Vec<TypeParameter>| {
+            enum Step {
+                Type(MathematicalTypeHandle),
+                Enter(crate::source_resolved::name::DiagnosticName, SymbolHandle),
+                Leave,
+            }
+            let mut worklist = vec![Step::Type(root)];
+            while let Some(step) = worklist.pop() {
+                let handle = match step {
+                    Step::Type(handle) => handle,
+                    Step::Enter(name, symbol) => {
+                        scope.push(TypeParameter {
+                            name,
+                            symbol,
+                            kind: TypeParameterKind::Type,
+                            bounds: Default::default(),
+                        });
+                        continue;
+                    }
+                    Step::Leave => {
+                        scope.pop();
+                        continue;
+                    }
+                };
+                let mut node = mathematical_types.get(handle).clone();
+                match &mut node {
+                    MathematicalType::Ordinary(reference) => {
+                        assign_type_reference_symbol_with_locals_and_constraints(
+                            symbols,
                             child_type_references,
                             type_constraints,
+                            scope,
+                            reference,
+                        );
+                        bind_binder_value_arguments(
                             symbols,
-                            definition.symbol,
-                            &local_type_parameters,
-                            argument,
+                            expressions,
+                            &declared,
+                            child_type_references,
+                            scope,
+                            reference,
                         );
                     }
+                    MathematicalType::Arrow {
+                        domain,
+                        codomain,
+                        binder,
+                    } => {
+                        if let Some((name, symbol)) = binder {
+                            worklist.extend([
+                                Step::Leave,
+                                Step::Type(*codomain),
+                                Step::Enter(name.clone(), *symbol),
+                            ]);
+                        } else {
+                            worklist.push(Step::Type(*codomain));
+                        }
+                        worklist.push(Step::Type(*domain));
+                    }
+                    MathematicalType::Application { callee, arguments } => {
+                        worklist.push(Step::Type(*callee));
+                        for argument in expressions.expression_handles(*arguments).to_vec() {
+                            assign_expression_symbols(
+                                expressions,
+                                child_type_references,
+                                type_constraints,
+                                symbols,
+                                definition.symbol,
+                                scope,
+                                argument,
+                            );
+                        }
+                    }
                 }
+                *mathematical_types.get_mut(handle) = node;
             }
-            *mathematical_types.get_mut(handle) = node;
-        }
-
-        let mut body_type_parameters = local_type_parameters.clone();
-        for parameter in mathematical_parameters.span_or_empty(definition.parameters) {
-            body_type_parameters.push(crate::source_resolved::data::TypeParameter {
-                symbol: parameter.symbol,
-                name: parameter.name.clone(),
+        };
+        let mut bind = |param: &MathematicalParameter, scope: &mut Vec<TypeParameter>| {
+            resolve_type(param.ty, scope);
+            scope.push(TypeParameter {
+                name: param.name.clone(),
+                symbol: param.symbol,
                 kind: TypeParameterKind::Type,
                 bounds: Default::default(),
             });
-        }
-
-        let (arrow_binders, term) = match definition.body {
-            MathematicalBody::Definition(term) => (arena::HandleSpan::empty(), term),
-            MathematicalBody::DependentArrow { binders, body } => (binders, body),
-            MathematicalBody::Assumption => continue,
         };
-        let mut arrow_worklist: Vec<_> = mathematical_parameters
-            .span_or_empty(arrow_binders)
-            .iter()
-            .map(|parameter| parameter.ty)
-            .collect();
-        while let Some(handle) = arrow_worklist.pop() {
-            let mut node = mathematical_types.get(handle).clone();
-            match &mut node {
-                MathematicalType::Ordinary(reference) => {
-                    assign_type_reference_symbol_with_locals_and_constraints(
-                        symbols,
-                        child_type_references,
-                        type_constraints,
-                        &body_type_parameters,
-                        reference,
-                    );
-                    bind_binder_value_arguments(
-                        &declared,
-                        child_type_references,
-                        &body_type_parameters,
-                        reference,
-                    );
-                }
-                MathematicalType::Arrow {
-                    domain, codomain, ..
-                } => {
-                    arrow_worklist.push(*domain);
-                    arrow_worklist.push(*codomain);
-                }
-                MathematicalType::Application { callee, arguments } => {
-                    arrow_worklist.push(*callee);
-                    for argument in expressions.expression_handles(*arguments).to_vec() {
-                        assign_expression_symbols(
-                            expressions,
-                            child_type_references,
-                            type_constraints,
-                            symbols,
-                            definition.symbol,
-                            &body_type_parameters,
-                            argument,
-                        );
-                    }
-                }
-            }
-            *mathematical_types.get_mut(handle) = node;
+        for parameter in mathematical_parameters.span_or_empty(definition.parameters) {
+            bind(parameter, &mut local_type_parameters);
         }
+        // A return type can mention every preceding formal but no body-local binder.
+        let (arrow_binders, term) = match definition.body {
+            MathematicalBody::Definition(term) => (arena::HandleSpan::empty(), Some(term)),
+            MathematicalBody::DependentArrow { binders, body } => (binders, Some(body)),
+            MathematicalBody::Assumption => (arena::HandleSpan::empty(), None),
+        };
+        let mut body_type_parameters = local_type_parameters.clone();
+        for parameter in mathematical_parameters.span_or_empty(arrow_binders) {
+            bind(parameter, &mut body_type_parameters);
+        }
+        resolve_type(definition.result, &mut local_type_parameters);
+        let Some(term) = term else { continue };
         assign_expression_symbols(
             expressions,
             child_type_references,

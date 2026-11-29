@@ -945,6 +945,7 @@ fn verify_target_source_correspondence(
                             result: source_result,
                             scalar_type: source_type,
                             value: source_value,
+                            ..
                         } if source_op == psi_operation
                             && source_result == result
                             && *source_type == ScalarType::Integer(*scalar_type)

@@ -112,7 +112,7 @@ pub(in crate::resolution::declarations::generic_data) fn capture_machine_runtime
             let mut inputs = TypeExpressionInputs::default();
             collect_statement_expression_handles(syntax, *statement, &mut inputs.expressions);
             if let StatementNode::LocalData(local) = syntax.statements.statement(*statement) {
-                    collect_type_expression_handles(syntax, local.type_reference, &mut inputs);
+                collect_type_expression_handles(syntax, local.type_reference, &mut inputs);
             }
             update_captured_names(
                 syntax,

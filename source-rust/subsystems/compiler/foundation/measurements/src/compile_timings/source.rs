@@ -33,3 +33,45 @@ pub const PUBLISH: StageMeta = StageMeta::new(
     "CheckedPublicationModule",
     "TerminalProgramProduct",
 );
+pub const RESOLVE_SOURCE: StageMeta =
+    StageMeta::new("Product/resolve", "StageSource", "SourceTypingCheckpoint");
+pub const JUDGE_SOURCE: StageMeta = StageMeta::new(
+    "Product/judge",
+    "SourceTypingCheckpoint",
+    "CompletedProductSource",
+);
+pub const EMIT_PSI: StageMeta =
+    StageMeta::new("Product/publish", "CompletedProductSource", "PublishedPsi");
+pub const PREPARE_PROVIDERS: StageMeta = StageMeta::new(
+    "Product/providers",
+    "PublishedPsi",
+    "PublishedTargetProgram",
+);
+pub const RELEASE_SOURCE: StageMeta = StageMeta::new(
+    "Product/release",
+    "CompletedProductSource",
+    "ReleasedSource",
+);
+pub const COMPLETE_SOURCE: StageMeta = StageMeta::new(
+    "Product/complete source",
+    "SourceTypingCheckpoint",
+    "CompletedSource",
+);
+pub const ADMIT_POLICY: StageMeta = StageMeta::new(
+    "Product/admit policy",
+    "ProductPolicyInputs",
+    "AdmittedProductPolicy",
+);
+pub const RESOLVE_NATIVE: StageMeta = StageMeta::new(
+    "Product/native selections",
+    "NativeBindingInputs",
+    "NativeBuildSupplies",
+);
+pub const OBSERVE_USAGE: StageMeta = StageMeta::new(
+    "Product/declaration usage",
+    "CompletedProductSource",
+    "DeclarationUsageAdvisories",
+);
+pub const PREPARE_TARGET: StageMeta =
+    StageMeta::new("Native/prepare inputs", "Program", "NativeProgram");
+pub const EMIT_TARGET: StageMeta = StageMeta::new("Native/emit", "NativeProgram", "EmittedImage");

@@ -1,5 +1,5 @@
 // Fact: a copyable C quotient/remainder record preserves both signed fields and independent earlier-call contents through transport and copying into the consuming operation.
-// Expected diagnostic: holds no value
+// Expected diagnostic: owned storage is used after its value was transferred or consumed in machine `receive`
 public data Word [copy] { value: i64; guard: [u8; 4]; }
 public data Division { parts: [Word; 2]; }
 public boundary trait IntegerDivision {

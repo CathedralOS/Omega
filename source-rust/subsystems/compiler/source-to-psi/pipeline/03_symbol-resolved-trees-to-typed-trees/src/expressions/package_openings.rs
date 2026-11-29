@@ -313,16 +313,19 @@ impl OpeningScope<'_> {
             self.statements(program, block.statements)?;
             self.visit(program, block.tail)?;
         } else if let ExpressionNode::Match(dispatch) = *node {
-            self.visit(program, dispatch.subject)?;
+            let subjects: Vec<_> = program
+                .expression_table
+                .match_subject_values(dispatch)
+                .collect();
+            for subject in subjects {
+                self.visit(program, subject)?;
+            }
             // Guard expressions are evaluated in order along the fall-through
             // path. A taken arm cannot invalidate an opening on another arm.
             let arms = program.expression_table.match_arms(dispatch.arms).to_vec();
             let mut common: Option<LiveOpenings> = None;
             for arm in arms {
-                let operands: Vec<_> = program
-                    .expression_table
-                    .match_pattern_operands(arm.pattern)
-                    .collect();
+                let operands: Vec<_> = program.expression_table.match_row_operands(&arm).collect();
                 for operand in operands {
                     self.visit(program, operand)?;
                 }

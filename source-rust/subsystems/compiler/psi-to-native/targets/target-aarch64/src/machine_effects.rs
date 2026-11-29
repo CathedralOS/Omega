@@ -683,6 +683,7 @@ fn encoded_effects(
         | S::AddressOffset
         | S::ZeroExtendU8
         | S::ZeroExtendU16
+        | S::ExtendIntegerWord
         | S::SignExtendI8
         | S::SignExtendI16
         | S::SignExtendI32

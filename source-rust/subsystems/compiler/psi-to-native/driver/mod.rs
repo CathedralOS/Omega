@@ -9,28 +9,32 @@ pub(crate) mod observations;
 pub(crate) mod request;
 pub(crate) mod runtime;
 
+use self::inputs::PreparedNativeCompilation;
 use self::observations::{NativePipelineObservation, NativePipelineStage, NativePipelineUnit};
 use self::request::NativeCompileRequest;
-use self::inputs::PreparedNativeCompilation;
 use artifact_lowering::{
     AdmittedNativeRealization, RetainedNativeProviderInputs, admit_prepared_native_realization,
 };
+use artifacts::compile_timings::StageMeta;
 use diagnostics::Diagnostic;
 use native_artifact::FinishedNativeImage;
+use provider_realization::native_execution::PreparedNativeExecution;
 use published_object_verification::NativeStageReplay;
 use verified_optimization_input::RetainedTerminalArtifact;
-use provider_realization::native_execution::PreparedNativeExecution;
 use verified_optimization_input::{
-    TerminalNativeRealizationProposal,
-    ValidatedNativeProgramEntrySettlement,
+    TerminalNativeRealizationProposal, ValidatedNativeProgramEntrySettlement,
 };
 
 pub(crate) fn compile(
     retained: &RetainedTerminalArtifact,
     request: NativeCompileRequest<'_>,
+    clock: &observations::NativeTimings,
 ) -> Result<(FinishedNativeImage, NativeStageReplay), Vec<Diagnostic>> {
-    let prepared = inputs::prepare(retained, request)?;
-    match produce(prepared, NativeProductionStop::Image)? {
+    let prepared = clock.measure(
+        StageMeta::new("Native 01 execution", "BoundProgram", "PreparedExecution"),
+        || inputs::prepare(retained, request),
+    )?;
+    match produce(prepared, NativeProductionStop::Image, clock)? {
         Produced::Image(image, replay) => Ok((image, replay)),
         Produced::Runtime(..) => unreachable!("image production returned runtime admission"),
     }
@@ -41,7 +45,11 @@ pub(crate) fn admit_runtime(
     request: NativeCompileRequest<'_>,
 ) -> Result<native_artifact::AdmittedRuntimeProgram, Vec<Diagnostic>> {
     let prepared = inputs::prepare(&retained, request)?;
-    match produce(prepared, NativeProductionStop::RuntimeAdmission)? {
+    match produce(
+        prepared,
+        NativeProductionStop::RuntimeAdmission,
+        &Default::default(),
+    )? {
         Produced::Runtime(plan, components) => {
             native_artifact::AdmittedRuntimeProgram::finish(retained, plan, components)
                 .map_err(|reason| vec![Diagnostic::error(reason)])
@@ -67,6 +75,7 @@ enum Produced {
 fn produce(
     prepared: PreparedNativeCompilation<'_>,
     stop: NativeProductionStop,
+    clock: &observations::NativeTimings,
 ) -> Result<Produced, Vec<Diagnostic>> {
     let PreparedNativeCompilation {
         retained,
@@ -93,6 +102,7 @@ fn produce(
         )]);
     }
     let mut components = image::components::Emission {
+        clock,
         suppliers: request.suppliers,
         authority: &request.terminal_authority_policy,
         isolated_execution_grant: request.isolated_execution_grant,
@@ -103,20 +113,27 @@ fn produce(
         originals: Vec::new(),
     };
     let calls = image::components::emit(&mut components, proposal, &exports)?;
-    let observation =
+    let mut observation =
         NativePipelineObservation::new(proposal.target_profile(), NativePipelineUnit::Application);
+    observation.timings = clock.clone();
     observation.enter(NativePipelineStage::TargetBoundProgramToAbstract);
-    let (input, prepared) = artifact_lowering::lower_native_root(
-        proposal,
-        RetainedNativeProviderInputs {
-            execution: &execution,
-            optimization_selections: optimizations,
-            accepted_package_permissions: &request.accepted_package_terminal_authority_permission_policy,
+    let (input, prepared) = clock.measure(
+        StageMeta::new("Native 02 lowering", "BoundProgram", "AbstractOperations"),
+        || {
+            artifact_lowering::lower_native_root(
+                proposal,
+                RetainedNativeProviderInputs {
+                    execution: &execution,
+                    optimization_selections: optimizations,
+                    accepted_package_permissions: &request
+                        .accepted_package_terminal_authority_permission_policy,
+                },
+                &private_entry_ram,
+                scalars
+                    .as_ref()
+                    .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
+            )
         },
-        &private_entry_ram,
-        scalars
-            .as_ref()
-            .map(|completed| artifact_lowering::NativeScalarApplications { completed }),
     )?;
     let mut native_settlements = prepared.program_settlements();
     native_settlements.extend(
@@ -131,7 +148,14 @@ fn produce(
         request.isolated_execution_grant,
         request.installation_assumptions,
     );
-    let realization = admit_realization(artifact, input, proposal, &execution, &admission)?;
+    let realization = clock.measure(
+        StageMeta::new(
+            "Native 02 admission",
+            "AbstractOperations",
+            "AdmittedRealization",
+        ),
+        || admit_realization(artifact, input, proposal, &execution, &admission),
+    )?;
     if stop == NativeProductionStop::RuntimeAdmission {
         let provisions = realization.runtime_provisions.ok_or_else(|| {
             vec![Diagnostic::error(
@@ -157,6 +181,7 @@ fn produce(
         .authorized()
         .map_err(|reason| vec![Diagnostic::error(reason.to_string())])?;
     let planning = image::plan_callables::NativeProgramPlanningRequest {
+        clock,
         proposal,
         execution: &execution,
         scalar_applications: scalars.as_ref(),
@@ -177,7 +202,10 @@ fn produce(
     let stage_replay = stage_replay
         .with_components(components.originals)
         .map_err(|why| vec![why])?;
-    let image = image.emit()?;
+    let image = clock.measure(
+        StageMeta::new("Native 15", "Objects", "ExecutableImage"),
+        || image.emit(),
+    )?;
     observation.complete();
     Ok(Produced::Image(image, stage_replay))
 }
@@ -185,9 +213,8 @@ fn produce(
 pub(crate) struct AdmittedRealization<'request> {
     pub(crate) admitted: AdmittedNativeRealization<'request>,
     pub(crate) entry_settlement: Option<ValidatedNativeProgramEntrySettlement>,
-    pub(crate) runtime_provisions: Option<
-        runtime::NativeRuntimePlan<runtime::NativeForeignAdapterRequest>,
-    >,
+    pub(crate) runtime_provisions:
+        Option<runtime::NativeRuntimePlan<runtime::NativeForeignAdapterRequest>>,
 }
 
 fn admit_realization<'execution>(
@@ -228,12 +255,10 @@ fn admit_realization<'execution>(
                 providers
                     .settlements
                     .iter()
-                    .map(
-                        |settlement| runtime::TerminalRuntimeHostProvision {
-                            boundary: settlement.boundary,
-                            realization: settlement.realization.clone(),
-                        },
-                    )
+                    .map(|settlement| runtime::TerminalRuntimeHostProvision {
+                        boundary: settlement.boundary,
+                        realization: settlement.realization.clone(),
+                    })
                     .collect(),
                 execution,
                 runtime::NativeBindingRuntimeInputs {

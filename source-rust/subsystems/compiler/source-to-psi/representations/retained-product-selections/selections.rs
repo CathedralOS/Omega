@@ -15,11 +15,21 @@ use std::sync::Arc;
 pub struct RetainedProviderSelection {
     pub subject: RetainedProviderSubject,
     pub provider: RetainedDeclaration,
+    pub record_constants: Vec<RetainedDeclaration>,
     pub provider_identity: String,
     pub provider_application: Option<RetainedProductApplication>,
     pub target: Option<ProductTarget>,
     pub composition_mode: CompositionMode,
     pub origin: BuildSelectionOrigin,
+}
+
+impl RetainedProviderSelection {
+    /// Every source declaration used by the selected record, in operand order.
+    pub fn record_declarations(&self) -> impl Iterator<Item = &RetainedDeclaration> {
+        self.record_constants
+            .iter()
+            .chain(std::iter::once(&self.provider))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

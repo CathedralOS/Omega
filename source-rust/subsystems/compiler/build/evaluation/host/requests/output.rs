@@ -32,6 +32,10 @@ pub(crate) struct BuildLog {
 }
 
 impl BuildLog {
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
     pub(super) fn append(
         &mut self,
         bytes: &[u8],

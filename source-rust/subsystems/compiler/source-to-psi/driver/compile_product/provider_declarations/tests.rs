@@ -2,8 +2,6 @@
 //! Parsing and typing produce the requests; these tests supply completed host
 //! events without executing another Build activation.
 
-use syntax_trees_to_symbol_resolved_trees::resolution;
-use symbol_resolved_trees_to_typed_trees as typing;
 use super::{
     CompositionMode, ProviderPlanningContext, ProviderSelection,
     collect_product_provider_selections,
@@ -17,7 +15,9 @@ use semantic_vocabulary::source_selections::ProductTarget;
 use source_admission::SourceOrigin;
 use source_provenance::DependencyScope;
 use std::sync::Arc;
+use symbol_resolved_trees_to_typed_trees as typing;
 use symbols::SymbolHandle;
+use syntax_trees_to_symbol_resolved_trees::resolution;
 
 const PRELUDE: &str = r#"
 public data Build { marker: u64; }
@@ -168,8 +168,10 @@ impl Fixture {
             match &mut syntax {
                 None => {
                     syntax = Some(
-                        crate::test_support::frontend_fixture::parse_syntax_trees_with_id(id, &tokens)
-                            .unwrap(),
+                        crate::test_support::frontend_fixture::parse_syntax_trees_with_id(
+                            id, &tokens,
+                        )
+                        .unwrap(),
                     )
                 }
                 Some(syntax) => {
@@ -263,16 +265,13 @@ impl Fixture {
 
 #[test]
 fn a_runnable_product_batch_requires_a_named_implementation() {
-    let pass = include_str!(
-        "../../../tests/fixtures/build/pass/product_declaration_batch/main.omg"
-    );
-    let fail = include_str!(
-        "../../../tests/fixtures/build/fail/product_declaration_batch/main.omg"
-    );
-    let expected = include_str!(
-        "../../../tests/fixtures/build/fail/product_declaration_batch/expected.txt"
-    )
-    .trim();
+    let pass =
+        include_str!("../../../tests/fixtures/build/pass/product_declaration_batch/main.omg");
+    let fail =
+        include_str!("../../../tests/fixtures/build/fail/product_declaration_batch/main.omg");
+    let expected =
+        include_str!("../../../tests/fixtures/build/fail/product_declaration_batch/expected.txt")
+            .trim();
     assert_eq!(
         pass, fail,
         "only the selected provider changes in the Build twin"
@@ -497,6 +496,60 @@ fn retained_provider_choices_rejoin_the_same_declarations_in_another_typing() {
     }
     assert_eq!(rejoined[0].provider_type.canonical_path, "First");
     assert_eq!(rejoined[1].provider_type.canonical_path, "Second");
+}
+
+#[test]
+fn forwarded_provider_record_keeps_the_constructor_and_each_constant() {
+    let product = format!(
+        "{PRODUCT}\npublic const Forward: Service = Pick;\npublic const Pick: Service = First;"
+    );
+    let build = TWO_CHOICES.replace("|app|::First>", "|app|::Forward>");
+    let fixture = Fixture::new(&build, &product, None);
+    let selections = fixture
+        .collect(&fixture.events(&[
+            (ProductTarget::LinuxX86_64, CompositionMode::Fused),
+            (ProductTarget::MacosArm64, CompositionMode::Independent),
+        ]))
+        .unwrap();
+    let row = &selections[0];
+    assert_eq!(row.provider_type.canonical_path, "First");
+    assert_eq!(
+        row.record_constants
+            .iter()
+            .map(|&id| fixture.typed.symbols.name(id))
+            .collect::<Vec<_>>(),
+        ["Forward", "Pick"]
+    );
+    for &constant in &row.record_constants {
+        let declaration = fixture.typed.const_declaration_by_symbol(constant).unwrap();
+        let (selection, value) = fixture
+            .typed
+            .named_record_constant_value(declaration)
+            .unwrap()
+            .unwrap();
+        assert_eq!(selection.implementation, row.provider_type.symbol);
+        assert_eq!(
+            declaration.evaluated_value.as_ref().unwrap().encoding(),
+            Some(value.encoding.as_str())
+        );
+        assert!(!declaration.evaluation_entry.is_valid());
+    }
+    let retained = super::capture_provider_selection(&fixture.typed, row).unwrap();
+    let mut consumer = Fixture::new(&build, &product, None).typed;
+    let rejoined =
+        super::rejoin_provider_defaults(&mut consumer, std::slice::from_ref(&retained)).unwrap();
+    assert_eq!(rejoined[0].provider_type.canonical_path, "First");
+    assert_eq!(rejoined[0].record_constants.len(), 2);
+
+    let mut shortened = retained.clone();
+    shortened.record_constants.pop();
+    assert!(super::rejoin_provider_defaults(&mut consumer, &[shortened]).is_err());
+
+    let different = super::capture_provider_selection(&fixture.typed, &selections[1]).unwrap();
+    let mut replaced = retained;
+    replaced.provider = different.provider;
+    replaced.provider_identity = different.provider_identity;
+    assert!(super::rejoin_provider_defaults(&mut consumer, &[replaced]).is_err());
 }
 
 /// The twin: the consumer's source declares the providers one line further

@@ -37,12 +37,10 @@ fn transfers_exact_current_siblings_beneath_a_projected_argument() {
     assert!(validate_claim_transfers(&arguments, held, [rows[1], rows[0]]).is_err());
     assert!(validate_claim_transfers(&arguments, held, [rows[0], rows[0]]).is_err());
     assert!(
-        validate_claim_transfers(&arguments, held, [rows[0], (rows[1].0, 1, rows[1].2)])
-            .is_err()
+        validate_claim_transfers(&arguments, held, [rows[0], (rows[1].0, 1, rows[1].2)]).is_err()
     );
     assert!(
-        validate_claim_transfers(&arguments, held, [rows[0], (rows[1].0, 0, rows[0].2)])
-            .is_err()
+        validate_claim_transfers(&arguments, held, [rows[0], (rows[1].0, 0, rows[0].2)]).is_err()
     );
     assert!(
         validate_claim_transfers(

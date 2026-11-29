@@ -30,6 +30,28 @@ fn loaded(source_id: usize, path: &std::path::Path, source: &Arc<str>) -> Loaded
     }
 }
 
+#[test]
+fn compilation_parses_identical_bytes_once_and_replaces_changed_source() {
+    let path = PathBuf::from("unit.omg");
+    let first: Arc<str> = Arc::from("machine first() {}");
+    let next: Arc<str> = Arc::from("machine next() {}");
+    let mut compilation = CompilationSources::default();
+    let mut parse = |file| {
+        compilation
+            .parsed_units(&[file], &mut Default::default())
+            .unwrap()
+            .pop()
+            .unwrap()
+    };
+    let original = parse(loaded(2, &path, &first));
+    let mut other = loaded(17, &path, &first);
+    other.scope = source_provenance::DependencyScope::Build;
+    assert!(Arc::ptr_eq(&original, &parse(other)));
+    let replacement = parse(loaded(2, &path, &next));
+    assert_eq!(replacement.free_machines("next").count(), 1);
+    assert_eq!(original.free_machines("first").count(), 1);
+}
+
 // Discovery parses every unit under private coordinates; admission
 // gives each file a different source ID and a later page. The adopted
 // parse must be exactly the forest and roots a fresh parse of the
@@ -125,7 +147,9 @@ fn retained_parse_of_other_bytes_is_not_adopted() {
         .append(&mut fresh, &mut CompileTimings::default())
         .unwrap();
     let actual = SourceInput([loaded(3, path, &new)].into_iter().collect())
-        .append_reusing(&mut reused, &mut CompileTimings::default(), |_| Some(&units[0]))
+        .append_reusing(&mut reused, &mut CompileTimings::default(), |_| {
+            Some(&units[0])
+        })
         .unwrap();
     assert_eq!(actual, expected);
     assert_eq!(reused, fresh);

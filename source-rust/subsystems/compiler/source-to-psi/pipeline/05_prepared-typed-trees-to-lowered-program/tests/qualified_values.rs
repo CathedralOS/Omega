@@ -745,3 +745,17 @@ machine main() {}";
         refusal.message
     );
 }
+
+#[test]
+fn a_data_field_membership_checks_the_value_used_to_construct_the_record() {
+    let source = "domain u8::Positive requires self > 0u8;
+data Packet requires count in Positive { count: u8; }
+machine build_packet() -> Packet { Packet { count: 1u8 } }";
+    Program::of(source).judged(|_| {}).accepted();
+
+    let rejection = Program::of(&source.replace("count: 1u8", "count: 0u8"))
+        .judged(|_| {})
+        .rejected();
+    assert_eq!(rejection.unproved.len(), 1, "{rejection:?}");
+    assert!(rejection.violations.is_empty(), "{rejection:?}");
+}

@@ -193,30 +193,45 @@ impl<'t> Program<'t> {
         id: MachineId,
         machine: &'t Machine,
     ) -> Checked<Vec<(SymbolHandle, ValueType)>> {
-        let mut scope =
-            super::type_parameters::rigid_type_scope(self.generic_parameters(id, machine)?);
-        if self.mathematical {
-            for (symbol, value) in &mut scope {
-                let position = match self
-                    .mathematical_type_binders
-                    .iter()
-                    .position(|known| known == symbol)
-                {
-                    Some(position) => position,
-                    None => {
-                        self.mathematical_type_binders.push(*symbol);
-                        self.mathematical_type_binders.len() - 1
-                    }
-                };
-                *value = ValueType::Rigid(terminal_check_tables::values::RigidType(
-                    u32::try_from(position).map_err(|_| {
-                        refuse_at(
-                            id,
-                            Unserved::Machine("too many mathematical type parameters"),
-                        )
-                    })?,
-                ));
+        let parameters = self.generic_parameters(id, machine)?;
+        if !self.mathematical {
+            return Ok(super::type_parameters::rigid_type_scope(parameters));
+        }
+        let named_law = self.in_named_law(machine);
+        let mut scope = Vec::new();
+        for parameter in parameters {
+            use crate::source_state::data::TypeParameterKind;
+            let carrier = match parameter.kind {
+                TypeParameterKind::Type => true,
+                TypeParameterKind::Value { type_reference } if named_law => self
+                    .typed
+                    .mathematical_sort_argument(type_reference)
+                    .is_some(),
+                _ => false,
+            };
+            if !carrier {
+                continue;
             }
+            let symbol = parameter.symbol;
+            let position = self
+                .mathematical_type_binders
+                .iter()
+                .position(|known| *known == symbol)
+                .unwrap_or_else(|| {
+                    let position = self.mathematical_type_binders.len();
+                    self.mathematical_type_binders.push(symbol);
+                    position
+                });
+            let rigid = u32::try_from(position).map_err(|_| {
+                refuse_at(
+                    id,
+                    Unserved::Machine("too many mathematical type parameters"),
+                )
+            })?;
+            scope.push((
+                symbol,
+                ValueType::Rigid(terminal_check_tables::values::RigidType(rigid)),
+            ));
         }
         Ok(scope)
     }
@@ -266,19 +281,7 @@ impl<'t> Program<'t> {
         // A nested helper can be named only from its declaring machine's
         // scope. An unchecked dependency body can hide a caller there, so
         // mark every lexical scope that still contains a deferred body.
-        let mut incomplete_scopes = arena::HandleKeyMap::<SymbolHandle, _>::default();
-        for machine in self.typed.machines().iter() {
-            if machine.body_status != MachineBodyStatus::Deferred {
-                continue;
-            }
-            let mut scope = self.typed.symbols.get(machine.symbol).parent;
-            while let Some(enclosing) = self.typed.machine_by_symbol(scope) {
-                if incomplete_scopes.insert(scope, ()).is_some() {
-                    break;
-                }
-                scope = self.typed.symbols.get(enclosing.symbol).parent;
-            }
-        }
+        let incomplete_scopes = &self.shared.incomplete_scopes;
         for (id, symbol) in self.symbols.iter() {
             if fixed.get(id) == Some(&true) {
                 continue;
@@ -667,12 +670,6 @@ impl<'t> Program<'t> {
         {
             return Err(refusal.clone());
         }
-        if self.type_purpose == super::storage_metadata::TypePurpose::StorageDescription {
-            return Err(refuse_at(
-                self.next_identity()?,
-                Unserved::Declaration("machine admission after storage metadata"),
-            ));
-        }
         if self.unapplied_map_body(symbol) && !(self.rigid && self.symbols.is_empty()) {
             return Err(refuse_at(
                 self.next_identity()?,
@@ -733,6 +730,14 @@ impl<'t> Program<'t> {
             {
                 return Ok(id);
             }
+        }
+        // Storage metadata may refer back to a previously checked predicate
+        // helper. Its roster is closed to new machine declarations.
+        if self.type_purpose == super::storage_metadata::TypePurpose::StorageDescription {
+            return Err(refuse_at(
+                diagnostic,
+                Unserved::Declaration("machine admission after storage metadata"),
+            ));
         }
         let id = diagnostic;
         let alternative = if self.symbols.is_empty() {
@@ -1999,7 +2004,10 @@ impl<'t> Program<'t> {
             id,
             "parameter span",
         )?;
-        let parameters = self.generic_parameters(id, machine)?;
+        let mut parameters = self.generic_parameters(id, machine)?;
+        if self.mathematical && self.in_named_law(machine) {
+            parameters.retain(|parameter| !self.mathematical_binder(parameter));
+        }
         for parameter in &parameters {
             self.prepare_record_parameter(id, machine.symbol, parameter)?;
         }
@@ -2230,6 +2238,12 @@ impl<'t> Program<'t> {
     fn value_binders(&mut self, id: MachineId, machine: &Machine) -> Checked<Vec<ValueBinder>> {
         let mut binders = Vec::new();
         for parameter in self.generic_parameters(id, machine)? {
+            if self.mathematical
+                && self.in_named_law(machine)
+                && self.mathematical_binder(parameter)
+            {
+                continue;
+            }
             let (crate::source_state::data::TypeParameterKind::Const { type_reference }
             | crate::source_state::data::TypeParameterKind::Value { type_reference }) =
                 parameter.kind
@@ -2487,8 +2501,8 @@ impl<'t> Program<'t> {
         // reads that contract from the theorem (`families`), and the
         // machine's own signature states nothing.
         let contracts = if self.mathematical
-            && self.is_family_theorem(machine)
-            && self.has_data_values(id, machine)
+            && (self.named_law_clause(machine).is_some()
+                || (self.is_family_theorem(machine) && self.has_data_values(id, machine)))
         {
             arena::HandleSpan::empty()
         } else {
@@ -2725,27 +2739,6 @@ impl<'t> Program<'t> {
             return Err(unserved(
                 "declared requirement needs its complete trait application",
             ));
-        }
-        // The trait header has checked the constant carrier. Both a static
-        // value and an unconstrained type have already been substituted in
-        // the requirement above; an implementation binder owes separate proof.
-        if span(
-            |span| typed.data_type_parameters.span(span),
-            definition.type_parameters,
-            id,
-            "trait type parameter span",
-        )?
-        .iter()
-        .any(|parameter| {
-            !matches!(
-                parameter.kind,
-                crate::source_state::data::TypeParameterKind::Type
-                    | crate::source_state::data::TypeParameterKind::Const { .. }
-                    | crate::source_state::data::TypeParameterKind::Value { .. }
-                    | crate::source_state::data::TypeParameterKind::Proposition { .. }
-            ) || parameter.bounds != crate::source_state::data::DataProperties::default()
-        }) {
-            return Err(unserved("applied trait parameter eligibility"));
         }
         if machine.is_public && !definition.is_public {
             return Err(unserved("conformer is more visible than its requirement"));
@@ -4144,11 +4137,24 @@ impl<'t> Program<'t> {
         // observe the inputs, a formal's fields and elements included;
         // guarantees choose owned inputs or borrowed completion storage in
         // the shared clause binding.
+        // A bodyless machine owns its signature and reach, but its entry
+        // owns the reserved result, just as it does for a machine with a body.
+        let result_owner = if let Some(machine) = self.typed.machine_by_symbol(owner) {
+            let Some([entry]) = self.typed.machine_states(machine).as_array() else {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Contract("machine result needs one entry"),
+                ));
+            };
+            entry.symbol
+        } else {
+            owner
+        };
         let required = ClauseScope {
             slots: &slots,
             values: &values,
             bound,
-            owner,
+            owner: result_owner,
             result: ResultTerm::Absent("result in an entry clause"),
             subject: None,
             formal_fields: true,
@@ -4701,7 +4707,13 @@ impl<'t> Program<'t> {
             }
             // An erased value of data indexed by values is evidence that
             // the mathematical signature reads (`families`).
-            let evidence = self.mathematical && self.family_of(value_type).is_some();
+            let evidence = self.mathematical
+                && (self.family_of(value_type).is_some()
+                    || self
+                        .symbols
+                        .get(id)
+                        .and_then(|symbol| self.typed.machine_by_symbol(*symbol))
+                        .is_some_and(|machine| self.in_named_law(machine)));
             if erased && value_type.scalar().is_none() && !evidence {
                 return Err(refuse_at(
                     id,
@@ -4953,7 +4965,9 @@ impl<'t> Program<'t> {
                         None => is_mutable,
                     },
                     homed: borrowed.is_some() && value_type.scalar().is_some(),
-                    erased: signature.is_erased(position),
+                    // Case analysis in the kernel demands a term but never a runtime value.
+                    erased: signature.is_erased(position)
+                        && !(self.mathematical && self.in_named_law(machine)),
                     borrowed,
                     borrowed_regions: signature
                         .borrowed(position)
@@ -5416,12 +5430,14 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
         }
         ExpressionKind::Borrow { place, .. } => spans(place, binder, out),
         ExpressionKind::Match {
-            subject,
+            subjects,
             arms,
             default,
             ..
         } => {
-            spans(subject, binder, out);
+            for subject in subjects {
+                spans(&subject.value, binder, out);
+            }
             for (_, arm) in arms {
                 spans(arm, binder, out);
             }

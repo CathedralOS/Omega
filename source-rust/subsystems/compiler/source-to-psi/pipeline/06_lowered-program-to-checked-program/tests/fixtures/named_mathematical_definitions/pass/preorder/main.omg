@@ -1,0 +1,27 @@
+use {omega}/language/core/foundation.omg as proof;
+
+let use_trans<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    r: A -> A -> |proof|::Strict<v>,
+    a: A,
+    b: A,
+    c: A,
+    ab: r(a, b),
+    bc: r(b, c),
+    reflexive: (x: A) -> r(x, x),
+    transitive: (x: A) -> (y: A) -> (z: A) -> r(x, y) -> r(y, z) -> r(x, z)
+): r(a, c) = transitive(a, b, c, ab, bc);
+
+let project_trans<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    r: A -> A -> |proof|::Strict<v>,
+    order: (q: |proof|::Strict<v>) -> (((x: A) -> r(x, x)) -> ((x: A) -> (y: A) -> (z: A) -> r(x, y) -> r(y, z) -> r(x, z)) -> q) -> q,
+    a: A,
+    b: A,
+    c: A,
+    ab: r(a, b),
+    bc: r(b, c)
+): r(a, c) = order(r(a, c), use_trans::<u, v, A>(r, a, b, c, ab, bc));
+
+
+let instantiate_shadowed<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>>(
+    r: A -> A -> |proof|::Strict<v>, x: A, law: (x: A) -> r(x, x), y: A
+): r(y, y) = law(y);

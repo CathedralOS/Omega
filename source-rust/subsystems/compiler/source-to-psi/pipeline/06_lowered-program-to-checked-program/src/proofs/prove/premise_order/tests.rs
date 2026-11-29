@@ -1,4 +1,4 @@
-use super::{IntegerMathTerm as Term, Proposition, Prover};
+use super::{IntegerMathTerm as Term, ProofNode, Proposition, Prover};
 use crate::ProofSearchActivity;
 use arena::IdTable;
 use semantic_vocabulary::{
@@ -21,6 +21,14 @@ fn add(term: Term, offset: u128) -> Term {
 }
 
 fn accepted(facts: &[Proposition], goal: &Proposition) -> bool {
+    admits(facts, goal, |prover| prover.premise_order(goal))
+}
+
+fn admits(
+    facts: &[Proposition],
+    goal: &Proposition,
+    search: impl FnOnce(&Prover<'_>) -> Option<ProofNode>,
+) -> bool {
     let values = IdTable::from_rows((1..=4).map(|position| {
         let Term::MathValue { value, source_type } = subject(position) else {
             unreachable!()
@@ -42,7 +50,7 @@ fn accepted(facts: &[Proposition], goal: &Proposition) -> bool {
             .unwrap();
     let mut activity = ProofSearchActivity::default();
     let prover = Prover::new(&context, facts, &[], &values, &mut activity);
-    let Some(proof) = prover.premise_order(goal) else {
+    let Some(proof) = search(&prover) else {
         return false;
     };
     proof_admission::accept_certificate(&context, goal, facts, &[], &proof).unwrap();
@@ -85,4 +93,20 @@ fn reverse_equality_and_path_sums_larger_than_a_literal_replay() {
         le(add(b, 1), c.clone()),
     ];
     assert!(accepted(&facts, &le(add(add(a, u128::MAX), 1), c)));
+}
+
+#[test]
+fn only_a_positive_cycle_proves_an_order_between_unrelated_subjects() {
+    use Proposition::{
+        IntegerMathEqual as eq, IntegerMathLessOrEqual as le, IntegerMathLessThan as lt,
+    };
+    let (a, b) = (subject(1), subject(2));
+    let goal = lt(subject(3), subject(4));
+    // The only positive edge comes from reading the equality backwards.
+    let equality = eq(b.clone(), add(a.clone(), 2));
+    let contradictory = [equality.clone(), le(b.clone(), add(a.clone(), 1))];
+    let consistent = [equality, le(b, add(a, 2))];
+    let cycle = |prover: &Prover<'_>| prover.inconsistent_orders(&goal);
+    assert!(admits(&contradictory, &goal, cycle));
+    assert!(!admits(&consistent, &goal, cycle));
 }

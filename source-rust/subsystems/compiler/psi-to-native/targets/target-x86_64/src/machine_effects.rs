@@ -1186,6 +1186,7 @@ fn encoded_effects(
             effects.implicit_unit_uses = units("condition_flags");
             effects
         }
+        Semantic::ExtendIntegerWord => clobber_flags(vec![0], vec![1]),
         Semantic::MaterializeI64 if variant == 1 => clobber_flags(vec![], vec![0]),
         Semantic::MaterializeI64 | Semantic::ImageAddress | Semantic::PackedMaterializeZero => {
             plain(vec![], vec![0])
@@ -1398,6 +1399,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::ZeroExtendU16
         | Semantic::SignExtendI8
         | Semantic::SignExtendI16 => Size::ExactBytes(4),
+        Semantic::ExtendIntegerWord => Size::ExactBytes(11),
         Semantic::ZeroExtendU32 | Semantic::SignExtendI32 => Size::ExactBytes(3),
         Semantic::MaterializeI64 => Size::ExactBytes(10),
         Semantic::ImageAddress => Size::ExactBytes(7),

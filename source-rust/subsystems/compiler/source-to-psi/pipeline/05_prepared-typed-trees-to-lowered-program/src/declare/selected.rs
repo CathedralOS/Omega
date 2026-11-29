@@ -3,8 +3,13 @@
 //! establish refinement, and invocation admission still establishes permission.
 
 use super::{nominal, requirement_application};
+use crate::read::{DeclarationSelection, Program};
 use crate::source_state::TypedTrees;
-use semantic_vocabulary::ContractId;
+use crate::source_state::expression::StaticMachineArgument;
+use crate::source_state::type_identity::NormalizedTypeIdentity;
+use semantic_vocabulary::{ContractId, MachineId};
+use std::borrow::Cow;
+use symbols::SymbolHandle;
 use terminal_psi::{
     ClosedConformanceApplication, ClosedConformanceCallableResult,
     ClosedConformanceParameterBinding, ClosedConformanceParameterKind,
@@ -23,65 +28,149 @@ type HeaderLink = (
     Option<Vec<terminal_psi::DeclaredResultLifetime>>,
 );
 
+/// The reader has already selected the physical body before its callable
+/// commitment and the portable conformance record can be published.
+pub(super) fn source_selection<'r>(
+    program: &'r Program<'_>,
+    required: ContractId,
+) -> Result<(ContractId, &'r DeclarationSelection), &'static str> {
+    let original = *program
+        .declaration_representatives
+        .get(required)
+        .ok_or("selected public contract lost its construction representative")?;
+    let selected = program
+        .declarations
+        .get(original)
+        .and_then(|contract| contract.selection.as_ref())
+        .ok_or("selected public contract lost its source application")?;
+    Ok((original, selected))
+}
+
+struct Demand<'a> {
+    key: (MachineId, NormalizedTypeIdentity),
+    header: Option<(ContractId, ContractId)>,
+    body: MachineId,
+    owner: SymbolHandle,
+    operand: Cow<'a, StaticMachineArgument>,
+    declaring_trait: SymbolHandle,
+    requirement: SymbolHandle,
+    applied_requirement: SymbolHandle,
+}
+
 pub(super) fn publish(
     typed: &TypedTrees,
-    program: &crate::read::Program<'_>,
+    program: &Program<'_>,
     sources: &[(source_text::SourceId, [u8; 32])],
     module: &mut TerminalModule,
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<Vec<HeaderLink>, &'static str> {
     let mut demands = Vec::new();
+    let operand_identity = |operand: &StaticMachineArgument, owner| {
+        typed
+            .declared_static_operand_identity(
+                crate::source_state::type_identity::DeclaredStaticOperandIdentityRequest {
+                    operand:
+                        crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
+                            operand,
+                        ),
+                    lexical_owner: owner,
+                    binders: &[],
+                    lifetime_binders: &[],
+                    exact_toolchain_sources: sources,
+                },
+            )
+            .ok_or("selected application has no complete argument identity")
+    };
     for machine in &module.machines {
         for invocation in machine.module_invocations() {
             let Some(required) = invocation.inputs.required_contract else {
                 continue;
             };
-            let original = *program
-                .declaration_representatives
-                .get(required)
-                .ok_or("selected public contract lost its construction representative")?;
-            let crate::read::DeclarationSelection {
-                body,
-                operand,
-                owner,
-                ..
-            } = program
-                .declarations
-                .get(original)
-                .and_then(|contract| contract.selection.as_ref())
-                .ok_or("selected public contract lost its source application")?;
-            if *body != invocation.inputs.callee {
+            let (original, selected) = source_selection(program, required)?;
+            if selected.body != invocation.inputs.callee {
                 return Err("selected public contract names another physical implementation");
             }
-            let identity = typed
-                .declared_static_operand_identity(
-                    crate::source_state::type_identity::DeclaredStaticOperandIdentityRequest {
-                        operand: crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
-                            operand,
-                        ),
-                        lexical_owner: *owner,
-                        binders: &[],
-                        lifetime_binders: &[],
-                        exact_toolchain_sources: sources,
-                    },
-                )
-                .ok_or("selected application has no complete argument identity")?;
-            let key = (machine.id, identity);
-            demands.push((key, required, original, *body, *owner, operand));
+            let header = program
+                .declarations
+                .get(original)
+                .ok_or("selected header lost its public contract")?;
+            demands.push(Demand {
+                key: (
+                    machine.id,
+                    operand_identity(&selected.operand, selected.owner)?,
+                ),
+                header: Some((required, original)),
+                body: selected.body,
+                owner: selected.owner,
+                operand: Cow::Borrowed(&selected.operand),
+                declaring_trait: selected.dispatch.declaring_trait,
+                requirement: selected.dispatch.requirement,
+                applied_requirement: header.source.symbol,
+            });
         }
     }
-    demands.sort_unstable_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
-    demands.dedup_by(|right, left| right.0 == left.0 && right.1 == left.1);
+    for operation in &program.applied_operations {
+        let Some(body) = program
+            .symbols
+            .iter()
+            .find_map(|(id, symbol)| (*symbol == operation.realization).then_some(id))
+        else {
+            continue;
+        };
+        let conformance = typed
+            .conformance_by_symbol(operation.supplier)
+            .ok_or("selected operation lost its supplier")?;
+        let row = conformance
+            .rows
+            .iter()
+            .find(|row| {
+                row.requirement == operation.requirement
+                    && row.realization_machine == operation.realization
+            })
+            .ok_or("selected operation has no matching implementation row")?;
+        let owner = *program
+            .symbols
+            .get(operation.owner)
+            .ok_or("selected operation has no source owner")?;
+        let operand = StaticMachineArgument {
+            symbol: operation.supplier,
+            ..Default::default()
+        };
+        demands.push(Demand {
+            key: (operation.owner, operand_identity(&operand, owner)?),
+            header: None,
+            body,
+            owner,
+            operand: Cow::Owned(operand),
+            declaring_trait: row.declaring_trait,
+            requirement: row.requirement,
+            applied_requirement: row.requirement,
+        });
+    }
+    demands.sort_unstable_by_key(|demand| {
+        (
+            demand.key,
+            demand.header,
+            demand.body,
+            demand.requirement.arena_index(),
+        )
+    });
+    demands.dedup_by(|right, left| {
+        right.key == left.key
+            && right.header == left.header
+            && right.body == left.body
+            && right.requirement == left.requirement
+    });
     let mut links = Vec::with_capacity(demands.len());
     let mut start = 0;
     while start < demands.len() {
         let mut end = start + 1;
-        while end < demands.len() && demands[end].0 == demands[start].0 {
+        while end < demands.len() && demands[end].key == demands[start].key {
             end += 1;
         }
         let group = &demands[start..end];
-        let operand = group[0].5;
-        let source_owner = group[0].4;
+        let operand = &group[0].operand;
+        let source_owner = group[0].owner;
         let selected = typed
             .conformance_by_symbol(operand.symbol)
             .ok_or("selected map lost its actual conformance declaration")?;
@@ -205,7 +294,7 @@ pub(super) fn publish(
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut application = ClosedConformanceApplication {
-            owner: group[0].0.0,
+            owner: group[0].key.0,
             declaration_identity: nominal(typed, sources, selected.symbol, identities)?,
             telescope,
             trait_identity: nominal(typed, sources, selected.trait_symbol, identities)?,
@@ -318,26 +407,18 @@ pub(super) fn publish(
                 ))
         });
         let application_index = module.proofs.closed_conformance_applications.len();
-        for (_, required, original, body, _, _) in group {
-            let contract = program
-                .declarations
-                .get(*original)
-                .ok_or("selected header lost its public contract")?;
-            let dispatch = &contract
-                .selection
-                .as_ref()
-                .ok_or("selected header lost its source dispatch")?
-                .dispatch;
+        for demand in group {
+            let body = demand.body;
             let source_schema = source_schemas
                 .binary_search_by_key(
                     &(
                         (
-                            dispatch.declaring_trait.arena_index(),
-                            dispatch.declaring_trait.generation(),
+                            demand.declaring_trait.arena_index(),
+                            demand.declaring_trait.generation(),
                         ),
                         (
-                            dispatch.requirement.arena_index(),
-                            dispatch.requirement.generation(),
+                            demand.requirement.arena_index(),
+                            demand.requirement.generation(),
                         ),
                     ),
                     |(declaring, requirement, _, _)| (*declaring, *requirement),
@@ -362,7 +443,7 @@ pub(super) fn publish(
                 .and_then(|position| application.schemas.get(position))
                 .ok_or("selected call lost its prepared requirement schema")?;
             let machine = module
-                .machine(*body)
+                .machine(body)
                 .ok_or("selected map has no emitted implementation")?;
             let declared = machine
                 .declaration
@@ -380,8 +461,7 @@ pub(super) fn publish(
                     .map(|specialization| &specialization.commitment),
             );
             let callable = identities.intern(&callable);
-            let source = contract.source;
-            let arguments = match typed.closed_requirement_application(source.symbol) {
+            let arguments = match typed.closed_requirement_application(demand.applied_requirement) {
                 Some(closed) => requirement_application(typed, sources, &closed, identities)?.1,
                 // A lifetime-only method still has an open schema: its
                 // binders are fresh at each call, not a finite method tuple.
@@ -390,11 +470,6 @@ pub(super) fn publish(
                 None if schema.parameter_kinds.is_empty() => Vec::new(),
                 None => return Err("selected generic member lost its actual closed application"),
             };
-            let result_lifetimes = program.declared_result_lifetimes(
-                *body,
-                &contract.signature,
-                &module.types.structural_types,
-            )?;
             let result = match &machine.result {
                 TerminalMachineResult::Unit => ClosedConformanceCallableResult::Unit,
                 TerminalMachineResult::Scalar(result) => {
@@ -408,7 +483,7 @@ pub(super) fn publish(
                 .realization_callables
                 .push(ClosedConformanceRealizationCallable {
                     source_callable_identity: callable,
-                    callable: TargetMachineCallable::Machine(*body),
+                    callable: TargetMachineCallable::Machine(body),
                     result,
                 });
             application
@@ -417,28 +492,39 @@ pub(super) fn publish(
                     public_requirement_identity: schema.public_requirement_identity,
                     realization_identity: schema.realization_identity,
                     source_callable_identity: callable,
-                    callable: TargetMachineCallable::Machine(*body),
+                    callable: TargetMachineCallable::Machine(body),
                     application_commitment: declared
                         .specialization
                         .as_ref()
                         .map(|specialization| specialization.commitment),
                     method_arguments: arguments,
                 });
-            links.push((
-                *required,
-                application_index,
-                StaticRequirementDispatch {
-                    conformance_application_report_fingerprint: 0,
-                    conformance_application_commitment: Default::default(),
-                    public_requirement_identity: schema.public_requirement_identity,
-                    declaring_trait_identity: schema.declaring_trait_identity,
-                    requirement_identity: schema.requirement_identity,
-                    realization_identity: schema.realization_identity,
-                    realization_callable_identity: callable,
-                    realization: *body,
-                },
-                result_lifetimes,
-            ));
+            if let Some((required, original)) = demand.header {
+                let contract = program
+                    .declarations
+                    .get(original)
+                    .ok_or("selected header lost its public contract")?;
+                let result_lifetimes = program.declared_result_lifetimes(
+                    body,
+                    &contract.signature,
+                    &module.types.structural_types,
+                )?;
+                links.push((
+                    required,
+                    application_index,
+                    StaticRequirementDispatch {
+                        conformance_application_report_fingerprint: 0,
+                        conformance_application_commitment: Default::default(),
+                        public_requirement_identity: schema.public_requirement_identity,
+                        declaring_trait_identity: schema.declaring_trait_identity,
+                        requirement_identity: schema.requirement_identity,
+                        realization_identity: schema.realization_identity,
+                        realization_callable_identity: callable,
+                        realization: body,
+                    },
+                    result_lifetimes,
+                ));
+            }
         }
         application
             .realization_callables

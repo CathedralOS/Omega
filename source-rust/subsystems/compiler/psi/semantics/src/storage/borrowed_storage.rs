@@ -1,5 +1,7 @@
 mod write_frames;
-pub use write_frames::{WriteFrameError, inferred_write_frames, validate_write_frames};
+pub use write_frames::{
+    WriteFrameError, inferred_published_write_frames, inferred_write_frames, validate_write_frames,
+};
 
 use semantic_vocabulary::{BlockId, PlaceId, ValueId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -247,9 +249,7 @@ pub fn call_write_regions(
                 *last,
             );
             if relative.len() != fields.len() {
-                return Err(
-                    "write frame does not follow its formal's declared fields".to_owned()
-                );
+                return Err("write frame does not follow its formal's declared fields".to_owned());
             }
             path.extend(relative);
         }
@@ -282,14 +282,17 @@ pub fn call_write_regions(
         if path.iter().any(|step| {
             matches!(
                 step,
-                StructuralPathSegment::Referent
-                    | StructuralPathSegment::RepresentationView { .. }
+                StructuralPathSegment::Referent | StructuralPathSegment::RepresentationView { .. }
             )
         }) {
             return Ok(None);
         }
-        let region =
-            crate::projected_storage_region(module.types.structural_types.iter(), root, &path, None);
+        let region = crate::projected_storage_region(
+            module.types.structural_types.iter(),
+            root,
+            &path,
+            None,
+        );
         if region.indirect {
             return Ok(None);
         }
@@ -481,7 +484,9 @@ impl Projection {
     /// physical location. The depth of the last window distinguishes a
     /// subview from a complete element selected within it. A reference
     /// crossing may introduce another lender.
-    pub(crate) fn captured_window_carrier_path(&self) -> Option<(Vec<StructuralPathSegment>, usize)> {
+    pub(crate) fn captured_window_carrier_path(
+        &self,
+    ) -> Option<(Vec<StructuralPathSegment>, usize)> {
         let mut path = Vec::new();
         let mut window_depth = None;
         for step in self.address.as_ref()? {
@@ -514,9 +519,7 @@ impl Projection {
         for step in steps {
             match step {
                 AddressStep::Path(segments, at) => {
-                    if segments.iter().any(|step| step.runtime_index().is_some())
-                        && at.is_none()
-                    {
+                    if segments.iter().any(|step| step.runtime_index().is_some()) && at.is_none() {
                         return Err("captured storage selector has no formation position");
                     }
                     if at.is_some_and(|at| !position_exists(at)) {
@@ -748,14 +751,9 @@ impl Projection {
                 .iter()
                 .any(|step| matches!(step, StructuralPathSegment::FixedRange { .. }));
         if has_window
-            && let Some(segments) = self.origin_path_with(|at, index| producer_position(at).then(|| known_index(index)).flatten())
-            && let Some(path) = segments
-                .into_iter()
-                .map(|segment| match segment {
-                    terminal_psi::ReferenceOriginProjection::Exact(step) => Some(step),
-                    terminal_psi::ReferenceOriginProjection::Element => None,
-                })
-                .collect::<Option<Vec<_>>>()
+            && let Some(path) = self.fixed_storage_path_with(|at, index| {
+                producer_position(at).then(|| known_index(index)).flatten()
+            })
         {
             // A sequence of slices followed by selection names one offset in
             // the original backing. Each window and element still owes its
@@ -773,9 +771,15 @@ impl Projection {
             let mut erased = Vec::with_capacity(steps.len());
             for step in steps {
                 match step {
-                    AddressStep::Window { start, end, at, repeated } => {
+                    AddressStep::Window {
+                        start,
+                        end,
+                        at,
+                        repeated,
+                    } => {
                         let interval = (!repeated && producer_position(at))
-                            .then(|| known_index(start).zip(known_index(end))).flatten();
+                            .then(|| known_index(start).zip(known_index(end)))
+                            .flatten();
                         erased.push(AddressStep::ErasedWindow { interval });
                     }
                     AddressStep::Path(path, at) => {
@@ -790,10 +794,7 @@ impl Projection {
                                     continue;
                                 }
                                 if !run.is_empty() {
-                                    erased.push(AddressStep::Path(
-                                        std::mem::take(&mut run),
-                                        None,
-                                    ));
+                                    erased.push(AddressStep::Path(std::mem::take(&mut run), None));
                                 }
                                 erased.push(AddressStep::ErasedElement {
                                     captured: at.is_some_and(&producer_position),
@@ -806,9 +807,8 @@ impl Projection {
                             erased.push(AddressStep::Path(run, None));
                         }
                     }
-                    step @ (AddressStep::ErasedElement { .. } | AddressStep::ErasedWindow { .. }) => {
-                        erased.push(step)
-                    }
+                    step @ (AddressStep::ErasedElement { .. }
+                    | AddressStep::ErasedWindow { .. }) => erased.push(step),
                 }
             }
             self.address = Some(erased);
@@ -870,9 +870,7 @@ impl Projection {
     /// identity, even though `path` still describes overlapping storage.
     pub(crate) fn original_descriptor_path(&self) -> Option<&[StructuralPathSegment]> {
         match &self.descriptor {
-            DescriptorPrefix::Open(path)
-                if self.exact && *path == self.path && !self.indirect =>
-            {
+            DescriptorPrefix::Open(path) if self.exact && *path == self.path && !self.indirect => {
                 Some(path)
             }
             DescriptorPrefix::Closed(path)
@@ -893,15 +891,31 @@ impl Projection {
     pub(crate) fn stripped_origin_path(
         &self,
     ) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
-        if !self
-            .address
-            .as_ref()?
-            .iter()
-            .any(|step| matches!(step, AddressStep::ErasedElement { .. } | AddressStep::ErasedWindow { .. }))
-        {
+        if !self.address.as_ref()?.iter().any(|step| {
+            matches!(
+                step,
+                AddressStep::ErasedElement { .. } | AddressStep::ErasedWindow { .. }
+            )
+        }) {
             return None;
         }
         self.origin_path_with(|_, _| None)
+    }
+
+    /// Resolve every coordinate of one captured address. A window must select
+    /// an element, and both its start and its selector must have fixed values
+    /// at their capture points. Bounds are judged on the original descriptor.
+    pub fn fixed_storage_path_with(
+        &self,
+        known_unsigned: impl Fn(Position, ValueId) -> Option<u64>,
+    ) -> Option<Vec<StructuralPathSegment>> {
+        self.origin_path_with(known_unsigned)?
+            .into_iter()
+            .map(|segment| match segment {
+                terminal_psi::ReferenceOriginProjection::Exact(step) => Some(step),
+                terminal_psi::ReferenceOriginProjection::Element => None,
+            })
+            .collect()
     }
 
     fn origin_path_with(
@@ -923,7 +937,12 @@ impl Projection {
         };
         for step in self.address.as_ref()? {
             match step {
-                AddressStep::Window { start, at, repeated, .. } => {
+                AddressStep::Window {
+                    start,
+                    at,
+                    repeated,
+                    ..
+                } => {
                     let start = (!repeated).then(|| known_unsigned(*at, *start)).flatten();
                     append_offset(&mut offset, start)?
                 }

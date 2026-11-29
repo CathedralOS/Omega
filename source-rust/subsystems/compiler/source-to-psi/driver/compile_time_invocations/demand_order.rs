@@ -50,10 +50,20 @@ impl DemandOrder {
     /// never ready, unless `waits_for_itself[v]` is false: such a value is
     /// judged with its own result absent, and each use inside its computation
     /// that needs that result is refused there.
+    #[cfg(test)]
     pub(super) fn new(
         holders: &[&[SymbolHandle]],
         reads: &[Vec<SymbolHandle>],
         waits_for_itself: &[bool],
+    ) -> Self {
+        Self::with_dependencies(holders, reads, waits_for_itself, |_, _, _| true)
+    }
+
+    pub(super) fn with_dependencies(
+        holders: &[&[SymbolHandle]],
+        reads: &[Vec<SymbolHandle>],
+        waits_for_itself: &[bool],
+        waits_on_holder: impl Fn(usize, usize, SymbolHandle) -> bool,
     ) -> Self {
         let count = holders.len();
         assert_eq!(count, reads.len(), "every value has holders and reads");
@@ -86,7 +96,9 @@ impl DemandOrder {
                     .iter()
                     .take_while(|&&(candidate, _)| candidate == holder)
                 {
-                    if value as usize != reader || waits_for_itself[reader] {
+                    if (value as usize != reader || waits_for_itself[reader])
+                        && waits_on_holder(reader, value as usize, declarations[0])
+                    {
                         needs.push(value);
                     }
                 }

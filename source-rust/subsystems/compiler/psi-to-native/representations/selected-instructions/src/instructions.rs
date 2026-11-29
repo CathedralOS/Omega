@@ -16,6 +16,34 @@ use optimization_core::AcceptedObligationFactIdentity;
 use register_model::{RegisterConstraintKey, RegisterUnitId};
 use semantic_vocabulary::{IntegerValue, MachineId, ObligationId, OperationId, PlaceId};
 
+/// An integer narrower than a general-purpose register, with its exact extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegerWordExtension {
+    signed: bool,
+    bits: u8,
+}
+
+impl IntegerWordExtension {
+    pub fn for_integer(integer: semantic_vocabulary::ClosedIntegerType) -> Option<Self> {
+        if integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
+            || !(1..64).contains(&integer.bits())
+        {
+            return None;
+        }
+        Some(Self {
+            signed: integer.sign() == semantic_vocabulary::IntegerSign::Signed,
+            bits: integer.bits() as u8,
+        })
+    }
+
+    pub fn is_signed(self) -> bool {
+        self.signed
+    }
+    pub fn bits(self) -> u8 {
+        self.bits
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedInstruction {
     pub id: SelectedInstructionId,
@@ -383,6 +411,8 @@ pub enum SelectedInstructionKind {
     ZeroExtendU8,
     ZeroExtendU32,
     ZeroExtendU16,
+    /// Extend the low semantic bits to the full general-purpose register.
+    ExtendIntegerWord(IntegerWordExtension),
     SignExtendI8,
     SignExtendI16,
     SignExtendI32,

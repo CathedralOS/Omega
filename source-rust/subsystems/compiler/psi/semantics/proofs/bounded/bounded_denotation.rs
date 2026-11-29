@@ -7230,12 +7230,17 @@ impl<'p> PartialNode<'p> {
         Some(c)
     }
 
-    fn finish(self, e: &mut Elaboration<'_>) -> Result<TermHandle, BoundedDenotationError> {
+    fn finish(
+        self,
+        e: &mut Elaboration<'_>,
+        subjects: &[u32],
+        budget: &mut Budget,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         let mut ops = ChildEvidence {
             values: self.evidence.into_iter(),
             premises: self.premises,
         };
-        let term = e.finish_regular(self.proof, &mut ops)?;
+        let term = e.finish_regular(self.proof, &mut ops, subjects, budget)?;
         ops.finish();
         Ok(term)
     }
@@ -7377,8 +7382,17 @@ impl<'a> Elaboration<'a> {
     }
 
     fn node(&mut self, proof: &ProofNode) -> Result<TermHandle, BoundedDenotationError> {
+        self.theorem_node(proof, &[], &mut Budget::default())
+    }
+
+    fn theorem_node(
+        &mut self,
+        proof: &ProofNode,
+        subjects: &[u32],
+        budget: &mut Budget,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         let root = Scope::current(self);
-        let res = self.drive(proof);
+        let res = self.drive(proof, subjects, budget);
         if res.is_ok() {
             root.assert_current(self);
         } else {
@@ -7387,7 +7401,12 @@ impl<'a> Elaboration<'a> {
         res
     }
 
-    fn drive(&mut self, proof: &ProofNode) -> Result<TermHandle, BoundedDenotationError> {
+    fn drive(
+        &mut self,
+        proof: &ProofNode,
+        subjects: &[u32],
+        budget: &mut Budget,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         enum W<'p> {
             Node(&'p ProofNode),
             Case(Case<'p>),
@@ -7433,7 +7452,7 @@ impl<'a> Elaboration<'a> {
                                 cur = W::Node(c);
                                 continue 'drive;
                             }
-                            node.finish(self)?
+                            node.finish(self, subjects, budget)?
                         }
                     }
                 }
@@ -7458,7 +7477,7 @@ impl<'a> Elaboration<'a> {
                             cur = W::Node(c);
                             continue 'drive;
                         }
-                        val = node.finish(self)?;
+                        val = node.finish(self, subjects, budget)?;
                     }
                     Some(P::Imp(p, body, dom, sc)) => {
                         sc.close_hypothesis(self);
@@ -7580,10 +7599,25 @@ impl<'a> Elaboration<'a> {
         &mut self,
         proof: &ProofNode,
         ops: &mut ChildEvidence<'_>,
+        subjects: &[u32],
+        budget: &mut Budget,
     ) -> Result<TermHandle, BoundedDenotationError> {
         match &proof.rule {
             ProofRule::StructuralCaseExhaustion => {
-                let term = self.denotation.data_case_exhaustion(&proof.conclusion)?;
+                let term = if crate::proof::boolean_case_exhaustion(&proof.conclusion) {
+                    let goal = self.denotation.denote(&proof.conclusion)?;
+                    let truth = self.denotation.denote(&Proposition::Truth)?;
+                    let witness = self
+                        .denotation
+                        .refl(self.denotation.two, self.denotation.two_zero);
+                    self.denotation
+                        .oriented_evidence(truth, goal, witness)?
+                        .ok_or(cert_err!(ProofError::RuleConclusionMismatch(
+                            "Boolean case exhaustion"
+                        )))?
+                } else {
+                    self.denotation.data_case_exhaustion(&proof.conclusion)?
+                };
                 self.rules
                     .insert(AcceptedProofRule::StructuralCaseExhaustion);
                 Ok(term)
@@ -7659,6 +7693,44 @@ impl<'a> Elaboration<'a> {
                 let d = self.denotation.denote(&proof.conclusion)?;
                 if let Some(ev) = self.denotation.closed_inhabitant(d)? {
                     return Ok(ev);
+                }
+                // An open word decision holds for every admissible input. Bind
+                // the theorem's exact subjects and their carrier evidence in
+                // the decision before applying it at these subjects. A
+                // signature assumption mentioning fixed local inputs cannot
+                // be exported as a proof for arbitrary inputs.
+                let relation = match &proof.conclusion {
+                    Proposition::Implication { conclusion, .. } => conclusion.as_ref(),
+                    relation => relation,
+                };
+                if *j == crate::PrimitiveJudgment::ClosedIntegerRelation
+                    && !subjects.is_empty()
+                    && let semantic_vocabulary::scalar_comparison_operands!(left, right) = relation
+                    && left.scalar_type() == right.scalar_type()
+                    && left
+                        .scalar_type()
+                        .as_integer()
+                        .is_some_and(|integer| integer.bits().is_some() && !integer.is_address())
+                {
+                    let denotation = &mut self.denotation;
+                    let ty = mathematical_kernel::quantify_declaration_parameters(
+                        &mut denotation.arena,
+                        &denotation.declarations,
+                        subjects,
+                        d,
+                        budget,
+                    )
+                    .map_err(|_| {
+                        BoundedDenotationError::Unsupported(
+                            "cannot bind a decided word relation to its theorem subjects",
+                        )
+                    })?;
+                    let mut evidence = denotation.decision(ty)?;
+                    for &subject in subjects {
+                        let actual = denotation.constant(subject);
+                        evidence = denotation.app(evidence, actual);
+                    }
+                    return Ok(evidence);
                 }
                 self.denotation.decision(d)
             }
@@ -9091,6 +9163,34 @@ mod tests {
     // ------------------------------------------------------------------------
     // 3. Booleans: truth tables, case analysis, linear size, non-boolean skip
     // ------------------------------------------------------------------------
+
+    #[test]
+    fn boolean_case_exhaustion_uses_only_the_scrutinee() {
+        let ctx = ctx_bool(&[0, 1]);
+        for literal in [false, true] {
+            let cases = |other| {
+                Proposition::Disjunction(vec![
+                    eq(bval(0), ScalarTerm::Boolean(literal)),
+                    eq(ScalarTerm::Boolean(!literal), other),
+                ])
+            };
+            let goal = cases(bval(0));
+            let proof = node(goal.clone(), ProofRule::StructuralCaseExhaustion);
+            let checked = verify_and_forge(&ctx, &goal, &[], &[], &proof);
+            assert_eq!(
+                certificate_assumption_closure(&checked.arena, &checked.certificate),
+                BTreeSet::from([0])
+            );
+            let wrong = cases(bval(1));
+            expect_err(
+                &ctx,
+                &wrong,
+                &[],
+                &[],
+                &node(wrong.clone(), ProofRule::StructuralCaseExhaustion),
+            );
+        }
+    }
 
     #[test]
     fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {

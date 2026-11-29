@@ -4,135 +4,10 @@ domain constraint normalization, closed const-argument applications, and
 generic origin validation.
 */
 
-pub(crate) mod domain_aliases {
-    use crate::source_resolved as resolved;
-    use diagnostics::Diagnostic;
-
-    #[derive(Debug, Clone)]
-    pub(crate) struct ExpandedDomainReference {
-        pub(crate) symbol: symbols::SymbolHandle,
-        pub(crate) path: Vec<resolved::name::DiagnosticName>,
-        pub(crate) applying_alias: Option<symbols::SymbolHandle>,
-    }
-
-    /// A fixed alias supplies the implicit carrier of each direct member even
-    /// when no type or cast mentions the alias. Explicit indices still need
-    /// their own authored arguments.
-    pub(crate) fn retain_member_applications(
-        program: &mut crate::source_state::TypedTrees,
-        first: usize,
-    ) -> Result<(), Diagnostic> {
-        use crate::source_state::domain::{index_argument_is_closed, index_parameters};
-        for position in first..program.domain_definitions().len() {
-            let definition = program.domain_definitions().at(position);
-            let Some(alias) = &definition.alias else {
-                continue;
-            };
-            let carrier = definition.target_type;
-            if !definition.type_parameters.is_empty() || !index_argument_is_closed(program, carrier)
-            {
-                continue;
-            }
-            let members = alias
-                .constituents
-                .iter()
-                .enumerate()
-                .filter_map(|(ordinal, edge)| {
-                    let member = program.domain_definition(edge.domain_symbol)?;
-                    index_parameters(program, member)
-                        .is_empty()
-                        .then_some((ordinal, member.symbol))
-                })
-                .collect::<Vec<_>>();
-            let row = program.roots.domain_definitions.handle_at(position as u32);
-            for (ordinal, member) in members {
-                let identity = program.retain_domain_application(member, carrier, &[])?;
-                program
-                    .tables
-                    .domain_definitions
-                    .get_mut(row)
-                    .alias
-                    .as_mut()
-                    .expect("the direct members came from this alias")
-                    .constituents[ordinal]
-                    .semantic_domain = identity;
-            }
-        }
-        Ok(())
-    }
-    pub(crate) fn expand_domain_reference(
-        program: &resolved::SymbolResolvedTrees,
-        symbol: symbols::SymbolHandle,
-        path: Vec<resolved::name::DiagnosticName>,
-    ) -> Result<Vec<ExpandedDomainReference>, Diagnostic> {
-        fn expand(
-            program: &resolved::SymbolResolvedTrees,
-            symbol: symbols::SymbolHandle,
-            path: Vec<resolved::name::DiagnosticName>,
-            stack: &mut Vec<symbols::SymbolHandle>,
-            seen: &mut Vec<symbols::SymbolHandle>,
-        ) -> Result<Vec<ExpandedDomainReference>, Diagnostic> {
-            if let Some(cycle_start) = stack.iter().position(|candidate| *candidate == symbol) {
-                let cycle = stack[cycle_start..]
-                    .iter()
-                    .copied()
-                    .chain(std::iter::once(symbol))
-                    .filter_map(|candidate| program.domain_definition_by_symbol(candidate))
-                    .map(|domain| domain.name.to_string())
-                    .collect::<Vec<_>>()
-                    .join(" -> ");
-                return Err(Diagnostic::error(format!("domain alias cycle: {cycle}")));
-            }
-            // Distinct paths through nested aliases may name the same
-            // declaration. Keep its first source path and expand it once.
-            if symbol.is_valid() {
-                if seen.contains(&symbol) {
-                    return Ok(Vec::new());
-                }
-                seen.push(symbol);
-            }
-            let Some(domain) = program.domain_definition_by_symbol(symbol) else {
-                return Ok(vec![ExpandedDomainReference {
-                    symbol,
-                    path,
-                    applying_alias: stack.last().copied(),
-                }]);
-            };
-            let Some(alias) = domain.alias.as_ref() else {
-                return Ok(vec![ExpandedDomainReference {
-                    symbol,
-                    path,
-                    applying_alias: stack.last().copied(),
-                }]);
-            };
-            if alias.constituents.is_empty() {
-                return Err(Diagnostic::error(format!(
-                    "domain alias `{}` must name at least one constituent",
-                    domain.name
-                )));
-            }
-
-            stack.push(symbol);
-            let mut expanded = Vec::new();
-            for constituent in &alias.constituents {
-                let constituent_path = program.domain_path_members(constituent.domain).to_vec();
-                expanded.extend(expand(
-                    program,
-                    constituent.domain_symbol,
-                    constituent_path,
-                    stack,
-                    seen,
-                )?);
-            }
-            stack.pop();
-            Ok(expanded)
-        }
-
-        expand(program, symbol, path, &mut Vec::new(), &mut Vec::new())
-    }
-}
 #[path = "type_reference/carrier_qualifications.rs"]
 pub(crate) mod carrier_qualifications;
+#[path = "type_reference/domain_aliases.rs"]
+pub(crate) mod domain_aliases;
 
 pub(crate) mod domain_constraints {
     use super::carrier_qualifications::CarrierQualifications;
@@ -146,6 +21,12 @@ pub(crate) mod domain_constraints {
     use crate::source_symbols::JoinedPath;
     use crate::types::type_reference::domain_aliases::expand_domain_reference;
     use diagnostics::Diagnostic;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) enum AliasForm {
+        Selected,
+        Expanded,
+    }
 
     pub(crate) fn normalize_domain_constraints(
         source: &SymbolResolvedTrees,
@@ -165,7 +46,14 @@ pub(crate) mod domain_constraints {
             .collect::<Vec<_>>();
 
         for (site, carrier, constraints) in sites {
-            normalize_constraint_span(source, program, site, carrier, constraints)?;
+            normalize_constraint_span(
+                source,
+                program,
+                site,
+                carrier,
+                constraints,
+                AliasForm::Expanded,
+            )?;
         }
         Ok(())
     }
@@ -175,13 +63,22 @@ pub(crate) mod domain_constraints {
         program: &mut TypedTrees,
         type_reference: crate::source_state::types::TypeReferenceHandle,
     ) -> Result<(), Diagnostic> {
+        normalize_written_domains(source, program, type_reference, AliasForm::Expanded)
+    }
+
+    pub(super) fn normalize_written_domains(
+        source: &SymbolResolvedTrees,
+        program: &mut TypedTrees,
+        type_reference: crate::source_state::types::TypeReferenceHandle,
+        aliases: AliasForm,
+    ) -> Result<(), Diagnostic> {
         match program
             .type_reference_table
             .type_reference(type_reference)
             .clone()
         {
             crate::source_state::types::TypeReferenceNode::Reference { referee, .. } => {
-                normalize_domain_constraints_for_type(source, program, referee)?;
+                normalize_written_domains(source, program, referee, aliases)?;
             }
             crate::source_state::types::TypeReferenceNode::Constrained {
                 base_type,
@@ -189,8 +86,15 @@ pub(crate) mod domain_constraints {
             } => {
                 // A transparent alias can supply an inner qualification needed
                 // to select the written outer domain.
-                normalize_domain_constraints_for_type(source, program, base_type)?;
-                normalize_constraint_span(source, program, type_reference, base_type, constraints)?
+                normalize_written_domains(source, program, base_type, aliases)?;
+                normalize_constraint_span(
+                    source,
+                    program,
+                    type_reference,
+                    base_type,
+                    constraints,
+                    aliases,
+                )?
             }
             _ => {}
         }
@@ -203,6 +107,7 @@ pub(crate) mod domain_constraints {
         site: crate::source_state::types::TypeReferenceHandle,
         carrier: crate::source_state::types::TypeReferenceHandle,
         constraints: arena::HandleSpan<TypeConstraintNode>,
+        aliases: AliasForm,
     ) -> Result<(), Diagnostic> {
         let authored = program
             .type_reference_table
@@ -298,7 +203,7 @@ pub(crate) mod domain_constraints {
             )?;
             let semantic_id =
                 program.retain_domain_application(domain.symbol, carrier, &indices)?;
-            if domain.alias.is_none() {
+            if domain.alias.is_none() || aliases == AliasForm::Selected {
                 normalized.push(TypeConstraintNode::Domain(DomainConstraint {
                     product_input: domain_constraint.product_input,
                     ..domain.applied_constraint(
@@ -314,9 +219,12 @@ pub(crate) mod domain_constraints {
             let source_domain = source
                 .domain_definition_by_symbol(domain.symbol)
                 .expect("typed alias declaration must have a resolved source");
-            for atom in
-                expand_domain_reference(source, domain.symbol, vec![source_domain.name.clone()])?
-            {
+            for atom in expand_domain_reference(
+                source,
+                program,
+                domain.symbol,
+                vec![source_domain.name.clone()],
+            )? {
                 let name = if atom.symbol.is_valid() {
                     atom.path
                         .last()
@@ -325,20 +233,24 @@ pub(crate) mod domain_constraints {
                 } else {
                     Identifier::generated(atom.path.joined_path())
                 };
-                let identity = if domain_by_symbol(program, atom.symbol).is_some_and(|member| {
+                let (identity, arguments) = if let Some(applied) = atom.application {
+                    applied
+                } else if domain_by_symbol(program, atom.symbol).is_some_and(|member| {
                     crate::source_state::domain::index_parameters(program, member).is_empty()
                 }) {
-                    let alias_carrier = atom
-                        .applying_alias
-                        .and_then(|alias| program.domain_definition(alias))
-                        .filter(|alias| alias.type_parameters.is_empty())
-                        .map_or(carrier, |alias| alias.target_type);
-                    program.retain_domain_application(atom.symbol, alias_carrier, &[])?
+                    (
+                        program.retain_domain_application(
+                            atom.symbol,
+                            atom.carrier.unwrap_or(carrier),
+                            &[],
+                        )?,
+                        Vec::new(),
+                    )
                 } else {
-                    Default::default()
+                    (Default::default(), Vec::new())
                 };
                 let constraint = if let Some(member) = domain_by_symbol(program, atom.symbol) {
-                    member.applied_constraint(name, Vec::new(), identity)
+                    member.applied_constraint(name, arguments, identity)
                 } else {
                     DomainConstraint {
                         name,
@@ -1954,7 +1866,7 @@ pub(crate) mod const_arguments {
         }
 
         fn parameter_declarations(
-            program: &TypedTrees,
+            program: &mut TypedTrees,
             declaration: symbols::SymbolHandle,
         ) -> Option<Vec<crate::source_state::data::TypeParameter>> {
             fn unique<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
@@ -1963,6 +1875,15 @@ pub(crate) mod const_arguments {
             }
             if !declaration.is_valid() {
                 return None;
+            }
+            if program.symbols.integer_family(declaration).is_some() {
+                if let Some(parameter) = program.integer_family_parameter(declaration) {
+                    return Some(vec![parameter]);
+                }
+                program
+                    .fixed_integer_reference(numerics::integer_carrier::FixedInteger::U64)
+                    .ok()?;
+                return Some(vec![program.integer_family_parameter(declaration)?]);
             }
             match program.symbols.get(declaration).kind {
                 symbols::SymbolKind::Domain => {
@@ -2348,6 +2269,7 @@ pub(crate) mod const_arguments {
                         program.expression_table.insert(ExpressionNode::Binary(
                             TableBinaryExpression {
                                 policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                                policy_operands: None,
                                 negation: false,
                                 left,
                                 operator: BinaryOperator::Add,
@@ -2964,6 +2886,39 @@ pub(crate) mod direct {
         type_reference: &resolved::types::TypeReference,
         exposure: Option<AuthoredDeclarationSelectionExposure>,
     ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
+        lower_operand_with_context(source_trees, typed_trees, type_reference, exposure, None)
+    }
+
+    pub(super) fn lower_application_arguments(
+        source: &SymbolResolvedTrees,
+        target: &mut typed::TypedTrees,
+        declaration: symbols::SymbolHandle,
+        arguments: &[resolved::types::TypeReference],
+        exposure: Option<AuthoredDeclarationSelectionExposure>,
+    ) -> Result<Vec<typed::types::TypeReferenceHandle>, Diagnostic> {
+        let parameters = super::trait_parameters(source, declaration);
+        arguments
+            .iter()
+            .enumerate()
+            .map(|(position, argument)| {
+                lower_operand_with_context(
+                    source,
+                    target,
+                    argument,
+                    exposure,
+                    parameters.get(position),
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn lower_operand_with_context(
+        source_trees: &SymbolResolvedTrees,
+        typed_trees: &mut typed::TypedTrees,
+        type_reference: &resolved::types::TypeReference,
+        exposure: Option<AuthoredDeclarationSelectionExposure>,
+        parameter: Option<&resolved::data::TypeParameter>,
+    ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
         // Pinned rustfmt's --file-lines mode repeatedly reindents this nested macro.
         #[rustfmt::skip]
         macro_rules! lower {
@@ -3025,7 +2980,12 @@ pub(crate) mod direct {
                 if generic.opens_bare_package() =>
             {
                 super::lower_named_type_reference(
-                    source_trees, typed_trees, generic.base_symbol, &generic.base_name, exposure,
+                    source_trees,
+                    typed_trees,
+                    generic.base_symbol,
+                    &generic.base_name,
+                    exposure,
+                    None,
                 )
             }
             resolved::types::TypeReference::Generic(generic) => {
@@ -3046,11 +3006,13 @@ pub(crate) mod direct {
                 } else {
                     let source_arguments = source_trees.child_type_references(generic.arguments);
                     integer_family_width(source_trees, generic, source_arguments)?;
-                    let mut lowered_arguments = Vec::with_capacity(source_arguments.len());
-                    for argument in source_arguments {
-                        let argument = lower!(argument)?;
-                        lowered_arguments.push(argument);
-                    }
+                    let lowered_arguments = lower_application_arguments(
+                        source_trees,
+                        typed_trees,
+                        generic.base_symbol,
+                        source_arguments,
+                        exposure,
+                    )?;
                     let arguments = typed_trees
                         .type_reference_table
                         .insert_type_reference_handles(lowered_arguments);
@@ -3096,6 +3058,7 @@ pub(crate) mod direct {
                     *symbol,
                     name,
                     exposure,
+                    parameter,
                 )
             }
             resolved::types::TypeReference::AliasUse {
@@ -4068,16 +4031,23 @@ pub(crate) mod table {
     fn lower_type_argument_handles(
         source_trees: &SymbolResolvedTrees,
         typed_trees: &mut typed::TypedTrees,
+        declaration: symbols::SymbolHandle,
         arguments: HandleSpan<resolved::types::TypeReferenceHandle>,
         exposure: Option<AuthoredDeclarationSelectionExposure>,
     ) -> Result<HandleSpan<typed::types::TypeReferenceHandle>, Diagnostic> {
         let mut lowered_arguments = HandleSpan::empty();
-        for argument in type_references(source_trees).type_reference_handles(arguments) {
-            let argument = lower_type_reference_handle_from_table_with_context(
+        let parameters = super::trait_parameters(source_trees, declaration);
+        for (position, argument) in type_references(source_trees)
+            .type_reference_handles(arguments)
+            .iter()
+            .enumerate()
+        {
+            let argument = lower_operand_from_table(
                 source_trees,
                 typed_trees,
                 *argument,
                 exposure,
+                parameters.get(position),
             )?;
             typed_trees
                 .type_reference_table
@@ -4091,6 +4061,16 @@ pub(crate) mod table {
         typed_trees: &mut typed::TypedTrees,
         type_reference: resolved::types::TypeReferenceHandle,
         exposure: Option<AuthoredDeclarationSelectionExposure>,
+    ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
+        lower_operand_from_table(source_trees, typed_trees, type_reference, exposure, None)
+    }
+
+    fn lower_operand_from_table(
+        source_trees: &SymbolResolvedTrees,
+        typed_trees: &mut typed::TypedTrees,
+        type_reference: resolved::types::TypeReferenceHandle,
+        exposure: Option<AuthoredDeclarationSelectionExposure>,
+        parameter: Option<&resolved::data::TypeParameter>,
     ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
         let result: Result<_, Diagnostic> = match type_references(source_trees)
             .type_reference(type_reference)
@@ -4184,6 +4164,7 @@ pub(crate) mod table {
                     let lowered_arguments = lower_type_argument_handles(
                         source_trees,
                         typed_trees,
+                        *base_symbol,
                         *arguments,
                         exposure,
                     )?;
@@ -4229,6 +4210,7 @@ pub(crate) mod table {
                     *symbol,
                     name,
                     exposure,
+                    parameter,
                 )
             }
             resolved::types::TypeReferenceNode::AliasUse {
@@ -4334,25 +4316,59 @@ pub(crate) fn lower_type_reference_into_table(
     lowerer: &mut Lowerer,
     type_reference: &resolved::types::TypeReference,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
-    lower_declared_type(
+    lower_declared_operand(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         lowerer.source_owner,
         lowerer.type_reference_exposure,
         type_reference,
+        None,
     )
 }
 
-pub(crate) fn lower_declared_type(
+fn trait_parameters(
+    source: &resolved::SymbolResolvedTrees,
+    declaration: SymbolHandle,
+) -> &[resolved::data::TypeParameter] {
+    source
+        .trait_definition(declaration)
+        .map(|definition| source.trait_type_parameters(definition))
+        .unwrap_or_default()
+}
+
+/// Lower each written operand in the role its receiving trait declares.
+/// The surrounding declaration owns every type created for its application.
+pub(crate) fn lower_trait_arguments(
+    lowerer: &mut Lowerer,
+    declaration: SymbolHandle,
+    arguments: arena::HandleSpan<resolved::types::TypeReference>,
+) -> Result<Vec<typed::types::TypeReferenceHandle>, Diagnostic> {
+    let first = lowerer
+        .typed_trees
+        .type_reference_table
+        .type_reference_count();
+    let lowered = direct::lower_application_arguments(
+        lowerer.source_trees,
+        &mut lowerer.typed_trees,
+        declaration,
+        lowerer.source_trees.child_type_references(arguments),
+        lowerer.type_reference_exposure,
+    )?;
+    retain_new_type_owners(&mut lowerer.typed_trees, lowerer.source_owner, first)?;
+    Ok(lowered)
+}
+
+pub(crate) fn lower_declared_operand(
     source: &resolved::SymbolResolvedTrees,
     target: &mut typed::TypedTrees,
     owner: symbols::SymbolHandle,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
     reference: &resolved::types::TypeReference,
+    parameter: Option<&resolved::data::TypeParameter>,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     let first = target.type_reference_table.type_reference_count();
     let reference =
-        lower_type_reference_into_trees_with_exposure(source, target, reference, exposure)?;
+        direct::lower_operand_with_context(source, target, reference, exposure, parameter)?;
     retain_new_type_owners(target, owner, first)?;
     Ok(reference)
 }
@@ -4616,6 +4632,7 @@ pub(crate) fn lower_named_type_reference(
     symbol: SymbolHandle,
     name: &resolved::name::DiagnosticName,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
+    parameter: Option<&resolved::data::TypeParameter>,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     /*
         A builtin type spelling in type position names only a builtin type
@@ -4637,7 +4654,16 @@ pub(crate) fn lower_named_type_reference(
         exposure,
         AuthoredDeclarationSelectionKind::TypeReference,
     )?;
-    if source_trees.symbols.symbols().nodes().is_valid(symbol)
+    // A machine-identity argument selects the declaration itself. In a type
+    // position the same requirement supplies a runtime callable contract.
+    let names_declaration = matches!(
+        parameter.map(|parameter| &parameter.kind),
+        Some(resolved::data::TypeParameterKind::Machine {
+            contract: resolved::data::MachineParameterContract::RequirementIdentity,
+        })
+    );
+    if !names_declaration
+        && source_trees.symbols.symbols().nodes().is_valid(symbol)
         && source_trees.symbols.get(symbol).kind == symbols::SymbolKind::State
         && let owner = source_trees.symbols.get(symbol).parent
         && source_trees.symbols.symbols().nodes().is_valid(owner)

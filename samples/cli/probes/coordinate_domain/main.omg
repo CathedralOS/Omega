@@ -1,17 +1,6 @@
-// coordinate_domain: a USER-AUTHORED domain as sample code — the first
-// sample to declare `domain<const Axis: u64> i64::Coordinate<Axis>` and to
-// attach generic machines to it. Domain-typed values are erased to the
-// carrier inside the operation body and re-qualified with the unit on the
-// way out; there is no builtin arithmetic fallback — only the named
-// machines homed in the domain serve `+` and `*` on `i64 in Coordinate`.
-//
-//   mark() casts a plain i64 into Coordinate<7> via `as +Coordinate<7>`
-//   `a + b` resolves to Coordinate::add over the shared axis
-//   `v * k` resolves to Coordinate::scale (raw scalar factor stays Exact)
-//   judge accepts only (40 + 2) * 2 - 42 ... == 42
-//
-// Compile-checked only: no standard-library dependency, no ProcessExit
-// provider.
+// Both coordinates passed to add must have the same axis. Scale accepts
+// a coordinate and a plain factor. Each operation retains the coordinate's axis.
+// Expected exit: 0
 domain<const Axis: u64> i64::Coordinate<Axis>;
 
 // `+` on one axis: both operands erased to the carrier, wrapped arithmetic
@@ -20,7 +9,7 @@ machine + Coordinate::add<const Axis: u64>(
     left: i64 in Coordinate<Axis>,
     right: i64 in Coordinate<Axis>
 ) -> i64 in Coordinate<Axis> {
-    ((left as -Coordinate<Axis> +Wrapping) + (right as -Coordinate<Axis> +Wrapping)) as -Wrapping +Coordinate<Axis>
+    ((left as -Coordinate<Axis>) +% (right as -Coordinate<Axis>)) as +Coordinate<Axis>
 }
 
 // `*` scales by a raw factor: mixed domain/raw operands spell each side
@@ -29,7 +18,7 @@ machine * Coordinate::scale<const Axis: u64>(
     point: i64 in Coordinate<Axis>,
     factor: i64
 ) -> i64 in Coordinate<Axis> {
-    ((point as -Coordinate<Axis> +Wrapping) * (factor as +Wrapping)) as -Wrapping +Coordinate<Axis>
+    ((point as -Coordinate<Axis>) *% factor) as +Coordinate<Axis>
 }
 
 machine coordinate_domain() {

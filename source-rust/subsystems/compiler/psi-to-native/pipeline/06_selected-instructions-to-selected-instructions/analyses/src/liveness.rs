@@ -545,12 +545,17 @@ pub mod compute {
         selected: &impl crate::SelectedProgramView,
     ) -> Result<LivenessPlan, LivenessError> {
         let plan = selected.selected_plan();
-        let functions = plan
-            .functions
-            .iter()
-            .enumerate()
-            .map(|(index, function)| compute_function(index, function).map(Arc::new))
-            .collect::<Result<Vec<_>, _>>()?;
+        let rows = &plan.functions;
+        let compute = |index| compute_function(index, &rows[index]).map(Arc::new);
+        let functions = if rows.len() > 1 && worker_budget::current_workers() > 1 {
+            use rayon::prelude::*;
+            let results: Vec<_> = (0..rows.len()).into_par_iter().map(compute).collect();
+            results.into_iter().collect::<Result<Vec<_>, _>>()?
+        } else {
+            (0..rows.len())
+                .map(compute)
+                .collect::<Result<Vec<_>, _>>()?
+        };
         Ok(LivenessPlan {
             selected: selected.shared_selected_plan(),
             optimization_unit: selected.optimization_unit_identity(),

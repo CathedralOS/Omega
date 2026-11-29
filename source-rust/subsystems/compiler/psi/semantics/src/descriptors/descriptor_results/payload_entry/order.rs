@@ -41,8 +41,7 @@ pub(crate) fn derive(
     let Proposition::IntegerMathLessOrEqual(goal_left, goal_right) = goal else {
         return None;
     };
-    proof_admission::check_predicate_evaluation_size([goal, &premise.conclusion])
-        .ok()?;
+    proof_admission::check_predicate_evaluation_size([goal, &premise.conclusion]).ok()?;
     let mut relation = match &premise.conclusion {
         Proposition::IntegerMathLessOrEqual(..) => premise.clone(),
         Proposition::LessOrEqual(..) => proof_admission::restate_integer_relation(
@@ -61,24 +60,15 @@ pub(crate) fn derive(
     let Proposition::IntegerMathLessOrEqual(left, right) = &relation.conclusion else {
         return None;
     };
-    let addend =
-        IntegerMathTerm::Subtract(Box::new(goal_left.clone()), Box::new(left.clone()));
-    let translated_left =
-        IntegerMathTerm::Add(Box::new(left.clone()), Box::new(addend.clone()));
-    let translated_right =
-        IntegerMathTerm::Add(Box::new(right.clone()), Box::new(addend.clone()));
+    let addend = IntegerMathTerm::Subtract(Box::new(goal_left.clone()), Box::new(left.clone()));
+    let translated_left = IntegerMathTerm::Add(Box::new(left.clone()), Box::new(addend.clone()));
+    let translated_right = IntegerMathTerm::Add(Box::new(right.clone()), Box::new(addend.clone()));
     let upper = primitive(
         context,
-        Proposition::IntegerMathLessOrEqual(
-            translated_right.clone(),
-            goal_right.clone(),
-        ),
+        Proposition::IntegerMathLessOrEqual(translated_right.clone(), goal_right.clone()),
     )?;
     relation = ProofNode {
-        conclusion: Proposition::IntegerMathLessOrEqual(
-            translated_left,
-            translated_right,
-        ),
+        conclusion: Proposition::IntegerMathLessOrEqual(translated_left, translated_right),
         rule: ProofRule::IntegerMathOrderTranslation {
             relation: Box::new(relation),
             addend,
@@ -131,10 +121,7 @@ fn replace_endpoint(
     })
 }
 
-fn primitive(
-    context: &PropositionContext,
-    conclusion: Proposition,
-) -> Option<ProofNode> {
+fn primitive(context: &PropositionContext, conclusion: Proposition) -> Option<ProofNode> {
     proof_admission::decide_primitive(
         context,
         &conclusion,

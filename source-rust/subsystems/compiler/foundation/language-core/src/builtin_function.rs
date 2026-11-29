@@ -201,6 +201,9 @@ pub enum BuiltinFunction {
     CodeLayout,
     QuotientLift,
     QuotientDefine,
+    // The level grammar selects these only inside foundation universe sorts.
+    LevelMaximum,
+    LevelSuccessor,
 }
 
 macro_rules! roster {
@@ -210,7 +213,7 @@ macro_rules! roster {
 }
 
 impl BuiltinFunction {
-    pub const COUNT: usize = 109;
+    pub const COUNT: usize = 111;
 
     /*
         The closed inventory in slot order: every compiler-installed builtin
@@ -347,6 +350,8 @@ impl BuiltinFunction {
         (Self::CodeLayout, "code_layout"),
         (Self::QuotientLift, "Quotient::lift"),
         (Self::QuotientDefine, "Quotient::define"),
+        (Self::LevelMaximum, "level#max"),
+        (Self::LevelSuccessor, "level#succ"),
     ];
 
     pub fn from_ordinal(ordinal: usize) -> Option<Self> {
@@ -365,13 +370,18 @@ impl BuiltinFunction {
             .map(|(function, _)| function)
     }
 
-    /// These source forms validate their operands at their operation owner, not
-    /// against an ordinary callable signature. Their names still resolve normally,
-    /// so an authored declaration can shadow them without receiving this identity.
+    /// Each source form checks its operands at the operation that owns it.
+    /// Ordinary callable names follow lexical resolution. Universe operators
+    /// receive their identities only in the level grammar of a foundation sort.
     pub const fn is_source_special_form(self) -> bool {
         matches!(
             self,
-            Self::AddressOf | Self::CodeLayout | Self::QuotientLift | Self::QuotientDefine
+            Self::AddressOf
+                | Self::CodeLayout
+                | Self::QuotientLift
+                | Self::QuotientDefine
+                | Self::LevelMaximum
+                | Self::LevelSuccessor
         )
     }
 

@@ -1,7 +1,5 @@
 use super::*;
-use semantic_vocabulary::{
-    AuthoredRecordStorage, IntegerSign, IntegerType, StructuralFieldId,
-};
+use semantic_vocabulary::{AuthoredRecordStorage, IntegerSign, IntegerType, StructuralFieldId};
 use terminal_psi::{BindingRelevance, StructuralFieldType, TerminalIdentityIndex};
 
 fn identity(value: u64) -> StructuralTypeId {
@@ -72,7 +70,11 @@ fn primitive_placement_uses_target_addresses_without_granting_byte_codecs() {
                 .into_iter()
                 .enumerate()
                 .map(|(ordinal, scalar)| {
-                    field(ordinal as u64 + 1, StructuralFieldType::Scalar(scalar), None)
+                    field(
+                        ordinal as u64 + 1,
+                        StructuralFieldType::Scalar(scalar),
+                        None,
+                    )
                 })
                 .collect(),
             storage: StructuralRecordStorage::Packed,
@@ -206,9 +208,7 @@ fn physical_carriers_preserve_source_defaults_and_lookup_errors() {
                 return Err(StorageGeometryError::UnresolvedLayout(owner));
             }
             match carrier {
-                StructuralFieldType::Structural(id)
-                    if *id == identity(2) && owner == *id =>
-                {
+                StructuralFieldType::Structural(id) if *id == identity(2) && owner == *id => {
                     Ok(Some((16, 8)))
                 }
                 StructuralFieldType::ByteSequence(
@@ -343,11 +343,8 @@ fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
         None,
     );
     let bounded = semantic_vocabulary::BoundedIntegerType::new(
-        semantic_vocabulary::IntegerType::new(
-            semantic_vocabulary::IntegerSign::Unsigned,
-            32,
-        )
-        .expect("u32"),
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
+            .expect("u32"),
         semantic_vocabulary::IntegerValue::Unsigned(0),
         semantic_vocabulary::IntegerValue::Unsigned(7),
     )
@@ -594,9 +591,7 @@ fn sum_image_offsets_and_array_extent_share_the_selected_tag_geometry() {
             (common, 2)
         );
         let selected = [
-            StructuralPathSegment::Case(
-                semantic_vocabulary::StructuralCaseId::new(2).unwrap(),
-            ),
+            StructuralPathSegment::Case(semantic_vocabulary::StructuralCaseId::new(2).unwrap()),
             StructuralPathSegment::Field(TerminalIdentityIndex(5)),
         ];
         let region = geometry.region(identity(1), &selected).unwrap();

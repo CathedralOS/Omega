@@ -853,6 +853,38 @@ fn append_generated_declarations(
     crate::resolution::names::assign_declarations(lowerer, syntax)
 }
 
+pub(super) fn complete_entry_files(
+    lowerer: &mut Lowerer,
+    syntax: &SyntaxTrees,
+    files: &[source_text::SourceId],
+) -> Result<(), Vec<Diagnostic>> {
+    let trees = &lowerer.symbol_resolved_trees;
+    let mut seen = arena::HandleKeyMap::default();
+    let mut selected = Vec::new();
+    let mut bodies = Vec::new();
+    let mut remaining = Vec::new();
+    for body in take(&mut lowerer.pending_machine_bodies) {
+        let symbol = trees.machines[body.machine_ordinal].symbol;
+        if trees
+            .symbols
+            .symbol_provenance_source_span(symbol)
+            .is_some_and(|span| files.contains(&span.source_id))
+        {
+            if seen.insert(symbol, ()).is_none() {
+                selected.push(symbol);
+                bodies.push(body);
+            }
+        } else {
+            remaining.push(body);
+        }
+    }
+    lowerer.pending_machine_bodies = remaining;
+    if !selected.is_empty() {
+        lower_selected_bodies(lowerer, syntax, &bodies, &selected)?;
+    }
+    Ok(())
+}
+
 fn lower_selected_bodies(
     lowerer: &mut Lowerer,
     syntax: &SyntaxTrees,
@@ -952,6 +984,17 @@ mod tests {
         let syntax =
             crate::resolution::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
                 .unwrap();
+        let entry_frontier = super::super::resolve_deferred_with_entry_files(
+            super::super::ResolutionRequest {
+                syntax: syntax.clone(),
+                sources: Some(std::sync::Arc::new(sources.clone())),
+                top_level_bindings: Vec::new(),
+                retained_base: None,
+            },
+            &[source_id],
+        )
+        .unwrap();
+        assert_eq!(entry_frontier.pending_machines().count(), 0);
         let frontier = super::super::resolve_deferred(super::super::ResolutionRequest {
             syntax,
             sources: Some(std::sync::Arc::new(sources)),
@@ -1000,6 +1043,23 @@ mod tests {
                 > predecessor.tables.bodies.statements.statement_count()
         );
         assert_eq!(second.pending_machines().count(), 0);
+        for owner in pending.iter().copied() {
+            let body_size = |trees: &super::SymbolResolvedTrees| {
+                let machine = trees
+                    .machines
+                    .iter()
+                    .find(|row| row.symbol == owner)
+                    .unwrap();
+                let state = trees.machine_state(trees.machine_state_handles(machine.states)[0]);
+                trees
+                    .tables
+                    .bodies
+                    .statements
+                    .statements(state.statement_nodes)
+                    .len()
+            };
+            assert_eq!(body_size(second.trees()), body_size(entry_frontier.trees()));
+        }
         let completed = second.shared_trees();
         let completed_snapshot = completed.as_ref().clone();
         assert!(second.complete_machine_bodies(&pending[..1]).is_err());

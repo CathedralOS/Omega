@@ -405,6 +405,11 @@ mod constraint_catalog {
                 clobbers: Vec::new(),
             },
             instruction_row(RegisterConstraintId(7), AARCH64_COPY_I64, use_def()),
+            instruction_row(
+                RegisterConstraintId(0),
+                crate::AARCH64_EXTEND_INTEGER_WORD,
+                use_def(),
+            ),
             nzcv_defining_row(
                 RegisterConstraintId(8),
                 AARCH64_COMPARE_I64_ZERO,
@@ -1606,6 +1611,8 @@ mod operation_keys {
         RegisterConstraintKey::instruction(0);
 
     pub const AARCH64_COPY_I64: RegisterConstraintKey = RegisterConstraintKey::instruction(1);
+    pub const AARCH64_EXTEND_INTEGER_WORD: RegisterConstraintKey =
+        RegisterConstraintKey::instruction(848);
 
     pub const AARCH64_COMPARE_I64_ZERO: RegisterConstraintKey =
         RegisterConstraintKey::instruction(2);
@@ -1709,7 +1716,7 @@ mod operation_keys {
     pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
         RegisterConstraintKey::instruction(791);
 
-    pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 120] = [
+    pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 121] = [
         AARCH64_AAPCS64_CALL,
         AARCH64_DARWIN_CALL,
         AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -1756,6 +1763,7 @@ mod operation_keys {
         AARCH64_INLINE_ASSEMBLY_DEFAULT,
         AARCH64_MATERIALIZE_I64,
         AARCH64_COPY_I64,
+        AARCH64_EXTEND_INTEGER_WORD,
         AARCH64_COMPARE_I64_ZERO,
         AARCH64_CONDITIONAL_BRANCH,
         AARCH64_ADD_I64,
@@ -2445,6 +2453,12 @@ mod tests {
         assert_eq!(copy.operands[0].access, RegisterOperandAccess::Use);
         assert_eq!(copy.operands[1].access, RegisterOperandAccess::Def);
 
+        let extension = row(catalog, crate::AARCH64_EXTEND_INTEGER_WORD);
+        assert_eq!(extension.operands, copy.operands);
+        assert!(extension.implicit_uses.is_empty());
+        assert!(extension.implicit_defs.is_empty());
+        assert!(extension.clobbers.is_empty());
+
         let compare = row(catalog, AARCH64_COMPARE_I64_ZERO);
         assert_eq!(compare.key, AARCH64_COMPARE_I64_ZERO);
         assert_eq!(compare.operands[0].class, GPR64);
@@ -2749,6 +2763,7 @@ pub use mixed_calls::{
     aarch64_aapcs64_mixed_unit_call_keys, aarch64_darwin_mixed_unit_call_keys,
     aarch64_mixed_aggregate_call_keys, aarch64_mixed_unit_call_keys,
 };
+pub use operation_keys::AARCH64_EXTEND_INTEGER_WORD;
 pub use operation_keys::{
     AARCH64_ACCESSOR_READ, AARCH64_ACCESSOR_WRITE, AARCH64_ADD_I64, AARCH64_ADD_I64_IMMEDIATE,
     AARCH64_ADDRESS_OFFSET, AARCH64_ATOMIC_COMPARE_EXCHANGE, AARCH64_ATOMIC_COMPARE_EXCHANGE_ONCE,

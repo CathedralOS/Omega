@@ -220,7 +220,8 @@ pub fn validate_callable_operational_refinements(
     module: &TerminalModule,
 ) -> Result<(), &'static str> {
     let mut services = module
-        .interfaces.services
+        .interfaces
+        .services
         .iter()
         .map(|service| service.id)
         .collect::<Vec<_>>();
@@ -240,7 +241,8 @@ pub fn validate_callable_operational_refinements(
         )?;
     }
     if module
-        .execution.callables
+        .execution
+        .callables
         .declaration_envelopes
         .windows(2)
         .any(|pair| pair[0].contract >= pair[1].contract)
@@ -248,7 +250,12 @@ pub fn validate_callable_operational_refinements(
         return Err("declaration envelopes are repeated or unordered");
     }
     for contract in &module.execution.declaration_contracts {
-        if module.execution.callables.declaration_envelope(contract.id).is_none() {
+        if module
+            .execution
+            .callables
+            .declaration_envelope(contract.id)
+            .is_none()
+        {
             return Err("public declaration has no exact complete operational envelope");
         }
     }
@@ -288,7 +295,13 @@ pub fn validate_callable_operational_refinements(
             return Err("declaration envelope differs from its checked publication");
         }
     }
-    for row in module.execution.callables.machine_envelopes.iter().flatten() {
+    for row in module
+        .execution
+        .callables
+        .machine_envelopes
+        .iter()
+        .flatten()
+    {
         let machine = module
             .machine(row.machine)
             .filter(|machine| machine.declaration.is_some())
@@ -325,7 +338,13 @@ pub fn validate_callable_operational_refinements(
             return Err("named callable operational envelope differs from its checked publication");
         }
     }
-    for row in module.execution.callables.boundary_envelopes.iter().flatten() {
+    for row in module
+        .execution
+        .callables
+        .boundary_envelopes
+        .iter()
+        .flatten()
+    {
         let boundary = module
             .boundary_machine(row.boundary)
             .filter(|boundary| boundary.declaration.is_some())
@@ -341,14 +360,16 @@ pub fn validate_callable_operational_refinements(
     }
     for descriptor in &module.execution.callables.descriptors {
         let required = module
-            .execution.callables
+            .execution
+            .callables
             .contract(descriptor.contract)
             .ok_or("selected machine has no callable operational contract")?;
         let machine = module
             .machine(descriptor.machine)
             .ok_or("selected callable machine is absent")?;
         let selected = module
-            .execution.callables
+            .execution
+            .callables
             .machine_envelope(descriptor.machine)
             .ok_or("selected callable machine has no published operational envelope")?;
         if required.parameter_order != machine.parameter_order {
@@ -387,7 +408,8 @@ pub fn validate_callable_bounds(
     structures: &[StructuralParameterDeclaration],
 ) -> Result<(), &'static str> {
     let mut services = module
-        .interfaces.services
+        .interfaces
+        .services
         .iter()
         .map(|service| service.id)
         .collect::<Vec<_>>();

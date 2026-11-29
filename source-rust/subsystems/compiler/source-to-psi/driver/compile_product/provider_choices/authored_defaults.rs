@@ -1,6 +1,6 @@
 //! Read provider default declarations while their exact typed source is available.
-use checked_program_to_psi::provider_choice_inputs::{ProviderSelection, TargetProviderDefaults};
 use crate::source_state::provider_declarations::ProviderPlanningContext;
+use checked_program_to_psi::provider_choice_inputs::{ProviderSelection, TargetProviderDefaults};
 use diagnostics::Diagnostic;
 use semantic_vocabulary::source_selections::CompositionMode;
 
@@ -155,14 +155,15 @@ mod defaults {
                         call.source_span,
                     ));
                 }
-                let origin = crate::compile_product::declaration_lookup::capture_build_selection_origin(
-                    &typed.symbols,
-                    machine.symbol,
-                    machine.symbol,
-                    call.source_span,
-                    None,
-                )
-                .map_err(|reason| refuse(reason, call.source_span))?;
+                let origin =
+                    crate::compile_product::declaration_lookup::capture_build_selection_origin(
+                        &typed.symbols,
+                        machine.symbol,
+                        machine.symbol,
+                        call.source_span,
+                        None,
+                    )
+                    .map_err(|reason| refuse(reason, call.source_span))?;
                 let slot_symbol = resolve_product_operand(
                     typed,
                     slot,

@@ -86,6 +86,12 @@ pub(super) fn prepare_roster(
         invocation_sources: None,
         entry_applications: pass.roots.applications(),
         layout_scopes: &layout_scopes,
+        constant_providers: crate::compile_time_invocations::ConstantProviderInputs {
+            targets: build.realization_targets,
+            build: &pass.explicit_providers,
+            defaults: &pass.source_defaults,
+            native_bindings: &pass.native_supplies,
+        },
         layout_selection_authority: build.declaration_scope.clone(),
         representations: &pass.representations,
     };
@@ -146,6 +152,11 @@ pub(super) fn prepare_roster(
         normalization: Default::default(),
     };
     let preparation_compilation = roster.preparation_compilation()?;
+    let mut details = if pass.timings.is_enabled() {
+        crate::CompileTimings::enabled()
+    } else {
+        Default::default()
+    };
     let source = pass
         .timings
         .record_result(artifacts::compile_timings::source::PREPARE, || {
@@ -155,8 +166,9 @@ pub(super) fn prepare_roster(
                 compilation: preparation_compilation,
                 accounting: pass.initial_accounting.clone(),
             }
-            .prepare()
+            .prepare_with_timings(&mut details)
         });
+    pass.timings.extend(&details);
     let prepared = match source {
         Ok(source) => {
             pass.accounting.append(source.accounting);

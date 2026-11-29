@@ -278,9 +278,9 @@ pub(crate) fn validate_access_view_catalog(
             } else {
                 descriptor.map_or(0, |descriptor| descriptor.effect_footprint().length_bytes())
             };
-            if region.is_some_and(|region| {
-                u64::from(region.transfer_width_bits()) != expected_size * 8
-            }) {
+            if region
+                .is_some_and(|region| u64::from(region.transfer_width_bits()) != expected_size * 8)
+            {
                 return Err(AccessViewPlanError::SchemaFieldMismatch);
             }
             let expected_storage = descriptor
@@ -323,8 +323,7 @@ pub(crate) fn validate_access_view_catalog(
                 } else {
                     StructuralAccess::MutableBorrow
                 };
-                if parameter.structural_type != accessor_leaf
-                    || parameter.access != expected_access
+                if parameter.structural_type != accessor_leaf || parameter.access != expected_access
                 {
                     return Err(AccessViewPlanError::BoundaryCarrierMismatch);
                 }
@@ -333,8 +332,7 @@ pub(crate) fn validate_access_view_catalog(
                         TerminalAccessorKind::Read | TerminalAccessorKind::Take => {
                             boundary.structural_parameters.len() == 1
                                 && boundary.scalar_parameters.is_empty()
-                                && boundary.result
-                                    == BoundaryMachineResult::Scalar(scalar.into())
+                                && boundary.result == BoundaryMachineResult::Scalar(scalar.into())
                         }
                         TerminalAccessorKind::Write => {
                             boundary.structural_parameters.len() == 1
@@ -351,8 +349,7 @@ pub(crate) fn validate_access_view_catalog(
                         }
                         TerminalAccessorKind::Write => {
                             boundary.structural_parameters.len() == 2
-                                && boundary.structural_parameters[1].structural_type
-                                    == structural
+                                && boundary.structural_parameters[1].structural_type == structural
                                 && boundary.scalar_parameters.is_empty()
                                 && boundary.result == BoundaryMachineResult::Unit
                         }
@@ -392,15 +389,15 @@ pub fn validate_access_view_plans(module: &TerminalModule) -> Result<(), AccessV
         &module.interfaces.boundary_machines,
     )?;
     let carriers = module
-        .access.access_view_plans
+        .access
+        .access_view_plans
         .iter()
         .map(|plan| plan.carrier)
         .collect::<BTreeSet<_>>();
     // The encoding page fixes one canonical order for this roster; strict
     // order also rejects a second row for the same structural formal.
     if let Some(pair) = module.access.access_view_inputs.windows(2).find(|pair| {
-        (pair[0].machine, pair[0].runtime_position)
-            >= (pair[1].machine, pair[1].runtime_position)
+        (pair[0].machine, pair[0].runtime_position) >= (pair[1].machine, pair[1].runtime_position)
     }) {
         return Err(AccessViewPlanError::InputOutOfOrder {
             machine: pair[1].machine,
@@ -411,7 +408,8 @@ pub fn validate_access_view_plans(module: &TerminalModule) -> Result<(), AccessV
         let parameter = crate::access_view_input_parameter(module, input)
             .map_err(|_| AccessViewPlanError::InputPlanMismatch)?;
         let plan = module
-            .access.access_view_plans
+            .access
+            .access_view_plans
             .iter()
             .find(|plan| plan.carrier == parameter.structural_type)
             .ok_or(AccessViewPlanError::InputPlanMismatch)?;
@@ -441,7 +439,8 @@ pub fn validate_access_view_plans(module: &TerminalModule) -> Result<(), AccessV
                     .ok()
                     .is_some_and(|position| {
                         module
-                            .access.access_view_inputs
+                            .access
+                            .access_view_inputs
                             .binary_search_by_key(&(machine.id, position), |input| {
                                 (input.machine, input.runtime_position)
                             })
@@ -478,8 +477,7 @@ pub(crate) fn contains_access_carrier_in_catalog(
             continue;
         }
         if plans.iter().any(|plan| {
-            plan.carrier == identity
-                || plan.fields.iter().any(|field| field.accessor == identity)
+            plan.carrier == identity || plan.fields.iter().any(|field| field.accessor == identity)
         }) {
             return true;
         }
@@ -509,9 +507,7 @@ pub(crate) fn contains_access_carrier_in_catalog(
                     fields.extend(&case.fields);
                 }
             }
-            StructuralTypeShape::FixedArray { element, length }
-                if length.literal() != Some(0) =>
-            {
+            StructuralTypeShape::FixedArray { element, length } if length.literal() != Some(0) => {
                 pending.push(*element)
             }
             _ => {}

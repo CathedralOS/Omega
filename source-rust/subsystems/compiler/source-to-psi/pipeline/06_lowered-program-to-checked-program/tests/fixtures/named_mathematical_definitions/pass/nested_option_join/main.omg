@@ -1,0 +1,29 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data Option<T> { case None; case Some(value: T); }
+
+let map<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(f: A -> B, x: Option<A>): Option<B> =
+    match x {
+        Option::None -> Option::None,
+        Option::Some { value } -> Option::Some { value: f(value) }
+    };
+
+let join<u: |proof|::Level, A: |proof|::Type<u>>(x: Option<Option<A>>): Option<A> =
+    match x {
+        Option::None -> Option::None,
+        Option::Some { value } -> value
+    };
+
+let join_join_statement<u: |proof|::Level, A: |proof|::Type<u>>(x: Option<Option<Option<A>>>): |proof|::Type<u> =
+    |proof|::Identity::<Option<A>>(
+        join::<A>(join::<Option<A>>(x)),
+        join::<A>(map::<Option<Option<A>>, Option<A>>(join::<A>(), x)));
+
+public machine join_join<u: |proof|::Level, A: |proof|::Type<u>>(x [erased]: Option<Option<Option<A>>>)
+ensures join_join_statement::<A>(x)
+{
+    transition x {
+        Option::None -> {},
+        Option::Some { value } -> {}
+    }
+}

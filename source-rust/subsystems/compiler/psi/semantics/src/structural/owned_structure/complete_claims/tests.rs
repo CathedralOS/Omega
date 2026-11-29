@@ -1,7 +1,7 @@
 use super::*;
 use terminal_psi::{
-    BindingRelevance, StructuralFieldType, StructuralMultiplicity,
-    StructuralRecordStorage, TerminalIdentityIndex,
+    BindingRelevance, StructuralFieldType, StructuralMultiplicity, StructuralRecordStorage,
+    TerminalIdentityIndex,
 };
 
 fn empty(identity: u64) -> StructuralTypeDeclaration {

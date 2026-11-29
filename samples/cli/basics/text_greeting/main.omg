@@ -1,3 +1,4 @@
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
@@ -7,10 +8,13 @@ use {system}/console.omg;
 // Expected output contains: Hello, Ada!
 
 
-domain [u8; 32]::Ascii requires ascii_only(self);
-domain [u8]::Ascii requires ascii_only(self);
+domain [u8; 32]::Ascii requires |bytes|::ascii_only(@self[..]);
+domain [u8]::Ascii requires |bytes|::ascii_only(@self[..]);
 data TextBuffer requires used <= 32 { storage: [u8; 32] in Ascii; used: u64; }
-machine live(buffer: @TextBuffer) -> @[u8] in Ascii { @buffer.storage[..buffer.used] }
+machine live(buffer: @TextBuffer) -> @[u8] in Ascii {
+    let prefix: @[u8] = @(@buffer.storage as -Ascii)[..buffer.used];
+    prefix as +Ascii
+}
 machine copy(buffer: @mutable [u8; 32] in Ascii, bytes: @[u8] in Ascii, start: u64)
 requires start <= 32, bytes.length <= 32 - start
 ensures buffer in Ascii
@@ -29,13 +33,13 @@ ensures buffer in Ascii
     requires start <= 32, index < 32, index < bytes.length, start + index < 32
     ensures buffer in Ascii
     {
-        buffer[start + index] = bytes[index];
+        (buffer as -Ascii)[start + index] = (bytes as -Ascii)[index];
         transition { _ -> copying(buffer, bytes, start, index + 1) }
     }
     machine done() {}
 }
 
-domain [u8; 3]::Ascii requires ascii_only(self);
+domain [u8; 3]::Ascii requires |bytes|::ascii_only(@self[..]);
 
 data Main {
     name: [u8; 3] in Ascii;
@@ -45,14 +49,15 @@ data Main {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("text_greeting: builds Hello, Ada! in an explicit text buffer");
-    main.name = "Ada";
-    copy(@mutable main.greeting.storage, "Hello, ", 0);
-    copy(@mutable main.greeting.storage, @main.name, 7);
-    copy(@mutable main.greeting.storage, "!", 10);
+    main.name = "Ada" as +Ascii;
+    copy(@mutable main.greeting.storage, "Hello, " as +Ascii, 0);
+    let name: @[u8] = @(@main.name as -Ascii)[..];
+    copy(@mutable main.greeting.storage, name as +Ascii, 7);
+    copy(@mutable main.greeting.storage, "!" as +Ascii, 10);
     main.greeting.used = 11;
-    |console|::Console::write_line(live(@main.greeting));
+    |console|::Console::write_line(live(@main.greeting) as -Ascii);
 
-    transition live(@main.greeting) == "Hello, Ada!" {
+    transition (live(@main.greeting) as -Ascii) == "Hello, Ada!" {
         true -> block ok(main),
         _ -> block mismatch(main)
     }

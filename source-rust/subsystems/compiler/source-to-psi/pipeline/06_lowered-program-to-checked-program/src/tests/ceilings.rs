@@ -98,7 +98,8 @@ fn rows(accepted: &crate::AcceptedClosure, position: u64) -> (Vec<String>, Vec<S
         row.iter()
             .map(|service| {
                 let declaration = module
-                    .interfaces.services
+                    .interfaces
+                    .services
                     .iter()
                     .find(|declaration| declaration.id == *service)
                     .unwrap();
@@ -131,7 +132,12 @@ fn a_body_publishes_its_written_ceiling_and_an_omitted_one_is_derived() {
     assert_eq!(published.len(), 1);
     assert!(published[0].contains("Output"), "{published:?}");
     assert_eq!(
-        accepted.elaboration.module.interfaces.root_service_reach.concrete,
+        accepted
+            .elaboration
+            .module
+            .interfaces
+            .root_service_reach
+            .concrete,
         accepted
             .elaboration
             .module
@@ -283,7 +289,8 @@ fn entries(accepted: &crate::AcceptedClosure, position: u64) -> Vec<String> {
         .iter()
         .map(|service| {
             let declaration = module
-                .interfaces.services
+                .interfaces
+                .services
                 .iter()
                 .find(|declaration| declaration.id == *service)
                 .unwrap();
@@ -328,7 +335,8 @@ fn a_body_publishes_its_written_entries_and_an_omitted_clause_is_derived() {
     // The boundary declaration carries its requirement's row.
     let module = &accepted.elaboration.module;
     let published: Vec<usize> = module
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter()
         .map(|boundary| boundary.published_synchronous_entries.len())
         .collect();
@@ -465,11 +473,9 @@ machine entry() invokes Handler {}
     .unwrap();
     assert_eq!(
         surface.declaration.methods[0].synchronous_invocations,
-        [
-            service_surface::ServiceSynchronousInvocation::Service(
-                handler_path
-            )
-        ]
+        [service_surface::ServiceSynchronousInvocation::Service(
+            handler_path
+        )]
     );
     let frozen: crate::source_state::FrozenTypedTrees = program.into();
     let signature = frozen
@@ -603,10 +609,7 @@ machine supplied(value: u32) {supplied} {{ Console::write(value); }}
 fn a_supplied_callable_outside_the_required_ceiling_is_refused() {
     let refine = |required: &str, supplied: &str| {
         let witness = callable_witness(required, supplied)?;
-        crate::prove_callable_refinement(
-            witness,
-            &mut crate::ProofSearchActivity::default(),
-        )
+        crate::prove_callable_refinement(witness, &mut crate::ProofSearchActivity::default())
     };
     let inside = "reaches Output crashes none invokes Handler";
     refine(inside, inside).unwrap();
@@ -630,18 +633,17 @@ fn a_callable_witness_keeps_exact_service_declarations_for_its_abstract_ceilings
     assert!(
         witness
             .module
-            .interfaces.services
+            .interfaces
+            .services
             .iter()
             .all(|service| { witness.module.identities.text(service.identity).is_some() })
     );
     // Removing the declarations must remain a foreign-identity refusal; the
     // logical witness cannot bypass service admission because it has no body.
     witness.module.interfaces.services.clear();
-    let refused = crate::prove_callable_refinement(
-        witness,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .unwrap_err();
+    let refused =
+        crate::prove_callable_refinement(witness, &mut crate::ProofSearchActivity::default())
+            .unwrap_err();
     assert_eq!(
         refused.reason,
         terminal_check_tables::RefusalReason::ForeignIdentity
@@ -747,7 +749,11 @@ terminates
         "abstract requirement instance has no source signature"
     );
     assert!(
-        form.module.execution.callables.machine_envelope(instance).is_none(),
+        form.module
+            .execution
+            .callables
+            .machine_envelope(instance)
+            .is_none(),
         "the abstract contract does not acquire a runtime envelope"
     );
     let helper = source
@@ -764,11 +770,8 @@ terminates
     assert!(form.module.machine(helper).unwrap().published_may_block);
     assert!(!form.module.machine(helper).unwrap().published_may_suspend);
 
-    let discharged = discharge(
-        &mut form,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .expect("the real calls retain their blocking acknowledgements");
+    let discharged = discharge(&mut form, &mut crate::ProofSearchActivity::default())
+        .expect("the real calls retain their blocking acknowledgements");
     for (machine, result) in discharged.machines.iter() {
         if !form.requirements.contains(&machine) {
             assert!(
@@ -793,11 +796,7 @@ terminates
     assert_ne!(denied, SOURCE);
     let source = typed(&denied);
     let mut form = crate::lowering::elaborate_generic(&source, entry(&source)).unwrap();
-    let refused = discharge(
-        &mut form,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .unwrap_err();
+    let refused = discharge(&mut form, &mut crate::ProofSearchActivity::default()).unwrap_err();
     assert_eq!(refused.reason, RefusalReason::Violation);
     assert_eq!(
         refused.detail,
@@ -835,23 +834,35 @@ requires machine Callback();
     };
     let helper = named("helper");
     let relay = named("relay");
-    let helper_envelope = form.module.execution.callables.machine_envelope(helper).or_else(|| {
-        form.check_form_envelopes
-            .iter()
-            .find(|row| row.machine == helper)
-            .map(|row| &row.envelope)
-    });
+    let helper_envelope = form
+        .module
+        .execution
+        .callables
+        .machine_envelope(helper)
+        .or_else(|| {
+            form.check_form_envelopes
+                .iter()
+                .find(|row| row.machine == helper)
+                .map(|row| &row.envelope)
+        });
     let helper_envelope = helper_envelope.expect("the independent body has a complete envelope");
     assert!(!helper_envelope.suspends && !helper_envelope.blocks);
     assert!(helper_envelope.service_reach.is_empty());
-    assert!(form.module.execution.callables.machine_envelope(relay).is_none());
+    assert!(
+        form.module
+            .execution
+            .callables
+            .machine_envelope(relay)
+            .is_none()
+    );
     let relay_bounds = form.requirement_ceilings.get(relay).unwrap();
     assert_eq!(relay_bounds.suspension, Some(false));
     assert_eq!(relay_bounds.blocking, Some(false));
     let requirement = form.requirements[0];
     assert!(
         form.module
-            .execution.callables
+            .execution
+            .callables
             .machine_envelope(requirement)
             .is_none()
     );
@@ -868,11 +879,7 @@ requires machine Callback();
         .unwrap()
         .suspension = None;
     // The generic declaration still establishes the relay's suspension bound.
-    assert!(
-        crate::ceilings::judge(&unknown)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(crate::ceilings::judge(&unknown).unwrap().is_empty());
 
     // Retain its known empty invocation row in the abstract signature so only
     // the missing suspension bound can refuse.
@@ -920,7 +927,8 @@ machine helper() -> u32 { 7u32 }
         .unwrap();
     let helper_envelope = form
         .module
-        .execution.callables
+        .execution
+        .callables
         .machine_envelope(helper)
         .or_else(|| {
             form.check_form_envelopes
@@ -934,7 +942,8 @@ machine helper() -> u32 { 7u32 }
     let requirement = form.requirements[0];
     assert!(
         form.module
-            .execution.callables
+            .execution
+            .callables
             .machine_envelope(requirement)
             .is_none()
     );
@@ -1042,14 +1051,26 @@ fn a_bodyless_requirement_keeps_its_own_envelope_when_a_parameter_is_callable() 
     };
     let requirement = *requirement;
     assert!(!form.module.execution.callables.contracts.is_empty());
-    assert!(form.module.execution.callables.machine_envelope(requirement).is_none());
+    assert!(
+        form.module
+            .execution
+            .callables
+            .machine_envelope(requirement)
+            .is_none()
+    );
     assert!(crate::ceilings::judge(form).unwrap().is_empty());
 
     // The structural callback's own contract cannot supply the lost requirement row.
-    form.requirement_ceilings.get_mut(requirement).unwrap().envelope = None;
+    form.requirement_ceilings
+        .get_mut(requirement)
+        .unwrap()
+        .envelope = None;
     let error = crate::ceilings::judge(form).unwrap_err();
     assert_eq!(error.reason, RefusalReason::ForeignIdentity);
-    assert_eq!(error.detail, "abstract requirement lost its declared operational row");
+    assert_eq!(
+        error.detail,
+        "abstract requirement lost its declared operational row"
+    );
 }
 
 #[test]

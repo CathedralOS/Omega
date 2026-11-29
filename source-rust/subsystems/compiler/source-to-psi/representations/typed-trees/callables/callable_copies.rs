@@ -724,11 +724,22 @@ fn expression_type_payloads(owner: &mut impl TypePayloadTransform, expression: E
                 .match_arms(matched.arms)
                 .to_vec();
             for arm in &mut arms {
-                if let crate::source_state::expression::MatchPattern::Destructure(pattern) =
-                    &mut arm.pattern
-                {
-                    pattern.application_type = owner.reference(pattern.application_type);
+                let mut components = owner
+                    .tables()
+                    .expression_table
+                    .match_patterns(arm.patterns)
+                    .to_vec();
+                for component in &mut components {
+                    if let crate::source_state::expression::MatchPattern::Destructure(pattern) =
+                        component
+                    {
+                        pattern.application_type = owner.reference(pattern.application_type);
+                    }
                 }
+                arm.patterns = owner
+                    .tables()
+                    .expression_table
+                    .insert_match_patterns(components);
             }
             matched.arms = owner.tables().expression_table.insert_match_arms(arms);
         }

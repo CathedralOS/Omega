@@ -64,7 +64,6 @@ there when alternatives were kept). Storage a helper writes through a
 borrowed formal gets no summary.
 */
 
-use rayon::prelude::*;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, EdgeId, IntegerType, IntegerValue, MachineId, ObligationId,
     PlaceId, Proposition, ScalarTerm, ScalarType, StructuralCaseId, ValueId,
@@ -80,8 +79,8 @@ use terminal_psi::{ContractClause, TerminalMachine, TerminalMachineResult, Termi
 use terminal_semantics::CanonicalScalarGoal;
 
 use crate::{
-    Bindings, Unbound, decide, entry_inputs, hypotheses, joins, prove, refusal,
-    returned_for_result, terminal_machine,
+    Bindings, Unbound, decide, entry_inputs, joins, prove, refusal, returned_for_result,
+    terminal_machine,
 };
 
 /// Adds a proved result summary to the contract of each machine in
@@ -91,85 +90,250 @@ pub(crate) fn infer(
     unreached: &mut crate::Unreached,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     activity: &mut crate::ProofSearchActivity,
+    only_changed: bool,
 ) -> Checked<()> {
     let elaboration = scope.source();
     if elaboration.local_results.is_empty() {
         return Ok(());
     }
-    let machines = callees_first(elaboration)?;
-    let workers = worker_budget::current_workers();
-    let mut remaining = machines.as_slice();
-    let mut window = 1;
-    while let Some((&first, rest)) = remaining.split_first() {
-        // A larger body can take longer than all of its predecessors put
-        // together. Start it in a fresh batch so that a cheap helper which
-        // publishes a summary cannot make us prepare that body twice.
-        let values = |id| {
-            scope
+    let mut machines = callees_first(elaboration)?;
+    // A private result summary can flow only through a direct call, and only
+    // machines returning a non-callable scalar with a normal return can publish
+    // a summary.
+    machines.retain(|&machine| {
+        !scope.callers_of(machine).is_empty()
+            && scope
                 .source()
-                .tables
-                .machines
-                .get(id)
-                .expect("postorder visits machines with tables")
-                .values
-                .len()
-        };
-        let capacity = values(first)
-            .checked_next_power_of_two()
-            .unwrap_or(usize::MAX);
-        let width = 1 + rest
-            .iter()
-            .take(window - 1)
-            .take_while(|&&id| values(id) <= capacity)
-            .count();
-        let batch = &remaining[..width];
-        let evaluate = |&id: &MachineId| {
-            let mut searched = activity.continuation();
-            let mut beyond = false;
-            let proposal = summarize(
-                scope,
-                id,
-                unreached,
-                inhabitation,
-                &mut beyond,
-                &mut searched,
-            );
-            (proposal, beyond, searched)
-        };
-        let mut proposals = if width == 1 {
-            vec![evaluate(&first)]
-        } else {
-            batch.par_iter().map(evaluate).collect()
-        };
-        for (_, _, searched) in &mut proposals {
-            activity.record_continuation_work(searched);
+                .module
+                .machine(machine)
+                .is_some_and(|lowered| {
+                    matches!(
+                        &lowered.result,
+                        TerminalMachineResult::Scalar(declared)
+                            if !matches!(declared.scalar_type, ScalarType::Callable(_))
+                    ) && lowered
+                        .blocks
+                        .iter()
+                        .any(|block| matches!(block.terminator, Terminator::Return { .. }))
+                })
+    });
+    if only_changed {
+        let affected = affected_callers(scope, unreached);
+        machines.retain(|&machine| affected.contains(machine));
+    }
+    let mut indirect = arena::IdSet::new();
+    for (id, tables) in scope.source().tables.machines.iter() {
+        if tables.invocations.values().any(|call| {
+            !matches!(
+                call.callee,
+                Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(_))
+            )
+        }) {
+            mark_callers(scope, id, &mut indirect);
         }
-        let mut consumed = 0;
-        for (&id, (proposal, beyond, searched)) in batch.iter().zip(proposals) {
-            consumed += 1;
-            // A search can consume the allowance for later goals even when
-            // it proposes no fact. Keep only the prefix checked under the
-            // same contracts, unreached values and remaining proof budget.
-            let spent = activity.finish_continuation(searched);
-            let newly_unreached = beyond && unreached.mark_result(id);
-            if let Some(proposal) = proposal? {
-                scope.summarize(id, proposal.summary, &proposal.exits, activity)?;
-                break;
+    }
+    let mut visited = arena::IdSet::new();
+    let mut stale_callers = arena::IdSet::new();
+    let parallel = worker_budget::current_workers() > 1 && activity.has_full_search_allowance();
+    if parallel {
+        use rayon::prelude::*;
+        let mut pending = machines;
+        while !pending.is_empty() {
+            // Collect a maximal independent wave: no machine in `wave` has a
+            // callee in `wave` or an earlier unscheduled callee in `next`.
+            let mut wave = Vec::new();
+            let mut next = Vec::new();
+            let mut blocked = arena::IdSet::new();
+            let mut stop_wave = false;
+            for id in pending {
+                if !stop_wave
+                    && !blocked.contains(id)
+                    && (!indirect.contains(id) || wave.is_empty())
+                {
+                    wave.push(id);
+                    mark_callers(scope, id, &mut blocked);
+                    if indirect.contains(id) {
+                        stop_wave = true;
+                    }
+                } else {
+                    next.push(id);
+                    mark_callers(scope, id, &mut blocked);
+                }
             }
-            if newly_unreached || spent {
-                break;
+            pending = next;
+            for &id in &wave {
+                visited.insert(id);
+            }
+            let (reusable, invalidated) = scope.take_reusable_analyses();
+            let analyses =
+                crate::ReplayScope::build_analyses(&scope.source().module, reusable, &invalidated);
+            let evaluated: Vec<_> = if wave.len() >= 2 && activity.has_full_search_allowance() {
+                let scope_ref: &crate::ReplayScope<'_> = scope;
+                let unreached_ref: &crate::Unreached = unreached;
+                wave.into_par_iter()
+                    .with_max_len(1)
+                    .map(|id| {
+                        let mut beyond = false;
+                        let mut local_activity = crate::ProofSearchActivity::default();
+                        let proposal = summarize(
+                            scope_ref,
+                            &analyses,
+                            id,
+                            unreached_ref,
+                            inhabitation,
+                            &mut beyond,
+                            &mut local_activity,
+                        );
+                        (id, beyond, proposal, local_activity)
+                    })
+                    .collect()
+            } else {
+                wave.into_iter()
+                    .map(|id| {
+                        let mut beyond = false;
+                        let mut local_activity = crate::ProofSearchActivity::default();
+                        let proposal = summarize(
+                            scope,
+                            &analyses,
+                            id,
+                            unreached,
+                            inhabitation,
+                            &mut beyond,
+                            &mut local_activity,
+                        );
+                        (id, beyond, proposal, local_activity)
+                    })
+                    .collect()
+            };
+            if let Ok(analyses) = analyses {
+                scope.put_reusable_analyses(analyses.into_reusable());
+            }
+            let mut publications = Vec::new();
+            let mut evaluated = evaluated;
+            for (_, _, _, local_activity) in &mut evaluated {
+                activity.merge(std::mem::take(local_activity));
+            }
+            for (id, beyond, proposal, _) in evaluated {
+                let proposal = proposal?;
+                if beyond {
+                    unreached.mark_result(id);
+                }
+                if let Some(proposal) = proposal {
+                    if !only_changed {
+                        for &caller in scope.callers_of(id) {
+                            if visited.contains(caller) {
+                                stale_callers.insert(caller);
+                            }
+                        }
+                    }
+                    publications.push(proposal);
+                }
+            }
+            for proposal in publications {
+                scope.summarize(proposal)?;
             }
         }
-        remaining = &remaining[consumed..];
-        // Grow the read-only batch while inputs stay stable. After a
-        // conflict, limit lookahead to the prefix that actually survived.
-        window = if consumed == width {
-            (window * 2).min(workers)
-        } else {
-            consumed
-        };
+    } else {
+        let mut remaining = machines.into_iter().peekable();
+        while remaining.peek().is_some() {
+            // A descriptor row includes the scalar postconditions of its callees.
+            // One immutable revision serves the whole wave, until the next machine
+            // can observe a proposed contract via a direct or indirect call.
+            let (reusable, invalidated) = scope.take_reusable_analyses();
+            let analyses =
+                crate::ReplayScope::build_analyses(&scope.source().module, reusable, &invalidated);
+            let mut dependent = arena::IdSet::new();
+            let mut publications = Vec::new();
+            while let Some(&id) = remaining.peek() {
+                if !publications.is_empty() && (dependent.contains(id) || indirect.contains(id)) {
+                    break;
+                }
+                remaining.next();
+                visited.insert(id);
+                let mut beyond = false;
+                // Proof searches share an exhaustion allowance. Advance it in the
+                // original postorder, including formation, before the next search.
+                let proposal = summarize(
+                    scope,
+                    &analyses,
+                    id,
+                    unreached,
+                    inhabitation,
+                    &mut beyond,
+                    activity,
+                )?;
+                if beyond {
+                    unreached.mark_result(id);
+                }
+                if let Some(proposal) = proposal {
+                    if !only_changed {
+                        for &caller in scope.callers_of(id) {
+                            if visited.contains(caller) {
+                                stale_callers.insert(caller);
+                            }
+                        }
+                    }
+                    mark_callers(scope, id, &mut dependent);
+                    publications.push(proposal);
+                }
+            }
+            if let Ok(analyses) = analyses {
+                scope.put_reusable_analyses(analyses.into_reusable());
+            }
+            for proposal in publications {
+                scope.summarize(proposal)?;
+            }
+        }
+    }
+    if !only_changed {
+        scope.changed_contracts.union_with(&stale_callers);
     }
     Ok(())
+}
+
+/// Include transitive callers because storage replay also follows their callees.
+fn mark_callers(
+    scope: &crate::ReplayScope<'_>,
+    root: MachineId,
+    marked: &mut arena::IdSet<MachineId>,
+) {
+    let mut pending = vec![root];
+    while let Some(id) = pending.pop() {
+        if marked.insert(id) {
+            pending.extend_from_slice(scope.callers_of(id));
+        }
+    }
+}
+/// Inputs and results can strengthen a caller through any chain of direct
+/// calls. Bodies outside that chain have exactly the premises seen on the
+/// first pass. A selected call reads the callable type's written contract.
+fn affected_callers(
+    scope: &crate::ReplayScope<'_>,
+    unreached: &crate::Unreached,
+) -> arena::IdSet<MachineId> {
+    let machines = &scope.source().tables.machines;
+    let mut affected = arena::IdSet::new();
+    let mut pending = Vec::new();
+    for (id, _) in machines.iter() {
+        if scope.changed_contracts.contains(id)
+            || unreached.results.get(id) == Some(&true)
+            || unreached
+                .formals
+                .get(id)
+                .is_some_and(|formals| !formals.is_empty())
+        {
+            affected.insert(id);
+            pending.push(id);
+        }
+    }
+    while let Some(machine) = pending.pop() {
+        for &caller in scope.callers_of(machine) {
+            if affected.insert(caller) {
+                pending.push(caller);
+            }
+        }
+    }
+    affected
 }
 
 fn foreign(id: MachineId, detail: &str) -> terminal_check_tables::Refusal {
@@ -466,19 +630,22 @@ fn with_formation_conditions(parts: Vec<Proposition>) -> Vec<Proposition> {
     formed
 }
 
-struct ResultProposal {
+pub(crate) struct ResultProposal {
+    pub(crate) machine: MachineId,
     summary: Proposition,
     exits: Vec<(EdgeId, ValueId)>,
 }
 
-fn summarize(
-    scope: &crate::ReplayScope<'_>,
+fn summarize<'module>(
+    scope: &'module crate::ReplayScope<'_>,
+    analyses: &crate::InferenceAnalyses<'module>,
     id: MachineId,
     unreached: &crate::Unreached,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     result_beyond: &mut bool,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<Option<ResultProposal>> {
+    artifacts::compile_timings::counters::record_result_summary_eval();
     let elaboration = scope.source();
     let module = &elaboration.module;
     let lowered = terminal_machine(&module.machines, id, id)?;
@@ -509,6 +676,7 @@ fn summarize(
     let mut scratch = original.clone();
     let (prepared, beyond) = crate::with_prepared_machine(
         scope.formed(),
+        Some(analyses),
         id,
         &mut scratch,
         inhabitation,
@@ -528,10 +696,22 @@ fn summarize(
     let mut choices = Some(Vec::new());
     let mut lowest = Some(None);
     let mut highest = Some(None);
+    let mut knowledge = crate::KnowledgeIndex::new(&prepared.graph, &scratch)?;
+    let mut seed_values: Vec<ValueId> = lowered.parameters.iter().map(|p| p.id).collect();
+    let param_len = seed_values.len();
     for (edge, value) in &exits {
         let point = ProgramPoint::Edge(*edge);
-        let known =
-            entry_inputs::known_at(&scratch, &prepared.graph, &prepared.context, id, point)?;
+        seed_values.truncate(param_len);
+        seed_values.push(*value);
+        let known = entry_inputs::known_at_indexed(
+            &scratch,
+            &prepared.graph,
+            &mut knowledge,
+            &prepared.context,
+            id,
+            point,
+            &seed_values,
+        )?;
         let parts = about_result(
             entry_inputs::describe(
                 &known,
@@ -549,8 +729,14 @@ fn summarize(
         // a cast, a sum or a shift of bounded formals has no fact of its own
         // to project, only the bounds its definition gives it.
         if let ScalarType::Integer(integer) = declared.scalar_type {
-            let Ok(known) = hypotheses(&prepared.graph, &scratch, id, row_identity(0)?, point)
-            else {
+            let Ok(known) = knowledge.narrowed_for_values(
+                &prepared.graph,
+                &scratch,
+                id,
+                Construct::Obligation(row_identity(0)?),
+                point,
+                &[*value],
+            ) else {
                 return Ok(None);
             };
             let mut prover = prove::Prover::new(
@@ -643,19 +829,6 @@ fn summarize(
             return Ok(None);
         }
     }
-    Ok(Some(ResultProposal { summary, exits }))
-}
-
-pub(crate) fn publish(
-    elaboration: &mut Elaboration,
-    id: MachineId,
-    summary: Proposition,
-    exits: &[(EdgeId, ValueId)],
-    activity: &mut crate::ProofSearchActivity,
-) -> Checked<()> {
-    let lowered = terminal_machine(&elaboration.module.machines, id, id)?;
-    let entry = lowered.entry;
-    let clause = crate::position(lowered.contract.ensures.len(), id)?;
     // Later callers consume this guarantee during the same inference pass.
     // Proving its truth does not excuse an unformed term in the guarantee.
     let mut proposed = lowered.contract.clone();
@@ -663,7 +836,23 @@ pub(crate) fn publish(
         obligation: ObligationId::new(1).expect("nonzero diagnostic identity"),
         proposition: summary.clone(),
     });
-    crate::formation::contract(&elaboration.module, id, &proposed, activity)?;
+    crate::formation::contract(module, id, &proposed, activity)?;
+    Ok(Some(ResultProposal {
+        machine: id,
+        summary,
+        exits,
+    }))
+}
+
+pub(crate) fn publish(elaboration: &mut Elaboration, proposal: ResultProposal) -> Checked<()> {
+    let ResultProposal {
+        machine: id,
+        summary,
+        exits,
+    } = proposal;
+    let lowered = terminal_machine(&elaboration.module.machines, id, id)?;
+    let entry = lowered.entry;
+    let clause = crate::position(lowered.contract.ensures.len(), id)?;
     let tables = elaboration
         .tables
         .machines
@@ -674,7 +863,7 @@ pub(crate) fn publish(
         .get_mut(id)
         .ok_or_else(|| foreign(id, "a summarized machine has no source correspondence"))?;
     let mut returns = Vec::with_capacity(exits.len());
-    for (edge, _) in exits {
+    for (edge, _) in &exits {
         returns.push(*terminal_check_tables::row(
             &sources.edges,
             *edge,

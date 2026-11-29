@@ -399,34 +399,37 @@ impl<'program> ResolvedSignatureInputs<'program> {
             // closed input set.
             ExpressionNode::Block(_) => self.unresolved = true,
             ExpressionNode::Match(matched) => {
-                self.expression(program, matched.subject, scope);
+                for subject in table.match_subject_values(*matched) {
+                    self.expression(program, subject, scope);
+                }
                 for arm in table.match_arms(matched.arms) {
-                    match arm.pattern {
-                        MatchPattern::Value(value) | MatchPattern::Guard(value) => {
-                            self.expression(program, value, scope)
-                        }
-                        MatchPattern::Destructure(pattern) => {
-                            self.expression(program, pattern.head, scope);
-                            self.expression(program, pattern.guard, scope);
-                            self.expression(program, pattern.condition, scope);
-                            if pattern.application_type.is_valid() {
-                                self.types.push((
-                                    scope,
-                                    program.child_type_reference(pattern.application_type),
-                                ));
-                            }
-                            for field in table.match_fields(pattern.fields) {
-                                self.symbol(scope, field.field_symbol);
-                                match &field.action {
-                                    MatchFieldAction::Equal(value) => {
-                                        self.expression(program, *value, scope)
+                    for &component in table.match_patterns(arm.patterns) {
+                        match component {
+                            MatchPattern::Value(value) => self.expression(program, value, scope),
+                            MatchPattern::Destructure(pattern) => {
+                                self.expression(program, pattern.head, scope);
+                                self.expression(program, pattern.guard, scope);
+                                self.expression(program, pattern.condition, scope);
+                                if pattern.application_type.is_valid() {
+                                    self.types.push((
+                                        scope,
+                                        program.child_type_reference(pattern.application_type),
+                                    ));
+                                }
+                                for field in table.match_fields(pattern.fields) {
+                                    self.symbol(scope, field.field_symbol);
+                                    match &field.action {
+                                        MatchFieldAction::Equal(value) => {
+                                            self.expression(program, *value, scope)
+                                        }
+                                        MatchFieldAction::Bind(_) | MatchFieldAction::Waive => {}
                                     }
-                                    MatchFieldAction::Bind(_) | MatchFieldAction::Waive => {}
                                 }
                             }
+                            MatchPattern::Wildcard => {}
                         }
-                        MatchPattern::Wildcard => {}
                     }
+                    self.expression(program, arm.guard, scope);
                     self.expression(program, arm.value, scope);
                 }
             }

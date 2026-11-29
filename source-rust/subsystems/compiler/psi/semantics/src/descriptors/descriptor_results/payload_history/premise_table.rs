@@ -5,9 +5,7 @@ use std::ops::Bound;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
-use crate::substitution::{
-    substitute_proposition_values, substitute_scalar_term_values,
-};
+use crate::substitution::{substitute_proposition_values, substitute_scalar_term_values};
 
 const RANK_SPACING: u64 = 1 << 20;
 
@@ -110,8 +108,7 @@ impl PremiseTable {
         values.sort_unstable();
         values.dedup();
         let substitution_stable =
-            substitute_proposition_values(&proposition, &BTreeMap::new())
-                == proposition;
+            substitute_proposition_values(&proposition, &BTreeMap::new()) == proposition;
         let premise = SharedPremise(Arc::new(PremiseRow {
             proposition,
             values,
@@ -165,9 +162,8 @@ impl PremiseTable {
                     .or_insert_with(|| ScalarTerm::value(*parameter, *scalar_type));
             }
         }
-        let surviving = |value: ValueId| {
-            !parameters.contains(&value) || substitutions.contains_key(&value)
-        };
+        let surviving =
+            |value: ValueId| !parameters.contains(&value) || substitutions.contains_key(&value);
         let mut result = Vec::with_capacity(requirements.len() + 2 * bindings.len());
         for premise in requirements {
             let row = &premise.0;

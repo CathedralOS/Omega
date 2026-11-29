@@ -124,13 +124,15 @@ impl<'t> Program<'t> {
             } = &mut shape
             {
                 let mut layout = module
-                    .layouts.target_layout_applications
+                    .layouts
+                    .target_layout_applications
                     .iter()
                     .find(|row| row.id == *application)
                     .ok_or_else(|| malformed(machine, "opaque carrier lost its target layout"))?
                     .clone();
                 let next = module
-                    .layouts.target_layout_applications
+                    .layouts
+                    .target_layout_applications
                     .last()
                     .map_or(0, |row| row.id.0)
                     .checked_add(1)
@@ -158,7 +160,8 @@ impl<'t> Program<'t> {
                 module.layouts.target_layout_applications.push(layout);
             }
             let position = module
-                .types.structural_types
+                .types
+                .structural_types
                 .binary_search_by_key(&opaque, |row| row.id)
                 .map_err(|_| malformed(machine, "opaque declaration lost its storage"))?;
             let declaration = &mut module.types.structural_types[position];
@@ -171,7 +174,8 @@ impl<'t> Program<'t> {
             declaration.shape = shape;
             declaration.scalar_restriction = scalar_restriction;
             module
-                .types.opaque_representations
+                .types
+                .opaque_representations
                 .push(TerminalOpaqueRepresentation {
                     opaque,
                     carrier,
@@ -237,7 +241,8 @@ fn by_value_roots<'a>(
     }
     roots.extend(
         module
-            .interfaces.calling_abi_signatures
+            .interfaces
+            .calling_abi_signatures
             .iter()
             .filter_map(|row| row.storage.as_ref().ok())
             .flat_map(abi),
@@ -258,9 +263,12 @@ fn publish_native_layouts(machine: MachineId, module: &mut TerminalModule) -> Ch
             continue;
         };
         let owner = module
-            .types.opaque_representations
+            .types
+            .opaque_representations
             .binary_search_by_key(&declaration.id, |row| row.opaque)
-            .map_or(declaration.id, |i| module.types.opaque_representations[i].carrier);
+            .map_or(declaration.id, |i| {
+                module.types.opaque_representations[i].carrier
+            });
         let index = old
             .binary_search_by_key(&owner, |row| row.record)
             .map_err(|_| malformed(machine, "record lost its carrier's native layout"))?;

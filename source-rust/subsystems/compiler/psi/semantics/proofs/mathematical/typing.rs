@@ -1830,8 +1830,56 @@ mod judgments {
         operation: Operation<'a>,
         budget: &mut Budget,
     ) -> Result<JudgmentValue, CoreError> {
+        drive_in_context(
+            arena,
+            context,
+            operation,
+            budget,
+            &mut InferredTypes::under(context),
+        )
+    }
+
+    pub(crate) fn check_certificate_context(
+        arena: &mut TermArena,
+        mut context: Context,
+        bindings: &[TermHandle],
+        term: TermHandle,
+        expected: TermHandle,
+        budget: &mut Budget,
+    ) -> Result<(), CoreError> {
+        // Each binding and the final proof use the same checked signature.
+        // The scope key distinguishes terms under different binder prefixes.
+        let mut inferred = InferredTypes::under(&context);
+        for &binding in bindings {
+            let ty = drive_in_context(
+                arena,
+                &context,
+                Operation::Infer(binding),
+                budget,
+                &mut inferred,
+            )?
+            .require_inferred();
+            inferred_sort(arena, &context, binding, ty, budget)?;
+            context.bindings.push(binding);
+        }
+        drive_in_context(
+            arena,
+            &context,
+            Operation::Check { term, expected },
+            budget,
+            &mut inferred,
+        )
+        .map(JudgmentValue::require_checked)
+    }
+
+    fn drive_in_context<'a>(
+        arena: &mut TermArena,
+        context: &Context,
+        operation: Operation<'a>,
+        budget: &mut Budget,
+        inferred_types: &mut InferredTypes,
+    ) -> Result<JudgmentValue, CoreError> {
         let mut context = context.clone();
-        let mut inferred_types = InferredTypes::under(&context);
         let mut pending = Vec::new();
         let mut current = operation;
         loop {
@@ -3072,6 +3120,8 @@ mod judgments {
         }
     }
 }
+
+pub(crate) use judgments::check_certificate_context;
 
 pub fn check_type(
     arena: &mut TermArena,

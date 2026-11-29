@@ -72,8 +72,10 @@ fn collect_pattern_fields<'trees>(
     for (_, expression) in parsed.expressions.iter_expressions() {
         if let ExpressionNode::Match(dispatch) = expression {
             for arm in parsed.expressions.match_arms(dispatch.arms) {
-                if let MatchPattern::Destructure(pattern) = arm.pattern {
-                    found.extend(parsed.expressions.match_fields(pattern.fields));
+                for component in parsed.expressions.match_patterns(arm.patterns) {
+                    if let MatchPattern::Destructure(pattern) = component {
+                        found.extend(parsed.expressions.match_fields(pattern.fields));
+                    }
                 }
             }
         }

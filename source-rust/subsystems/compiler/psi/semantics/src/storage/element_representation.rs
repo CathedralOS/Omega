@@ -107,8 +107,7 @@ pub(crate) fn element_representation_layout<'a>(
                 }
             }
             StructuralTypeShape::Record { fields, .. } => {
-                let (size, alignment) =
-                    crate::reference_storage_layout(types.clone(), element)?;
+                let (size, alignment) = crate::reference_storage_layout(types.clone(), element)?;
                 let mut leaves = Vec::new();
                 for field in fields {
                     if field.relevance.is_erased() {

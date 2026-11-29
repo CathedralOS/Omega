@@ -5,6 +5,8 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+rayon = "1.11"
+worker-budget = { path = "../../../../foundation/worker-budget" }
 selected-analysis-facts = { path = "../../../representations/selected-instructions/published/facts" }
 operation-evidence = { path = "../../../representations/operation-evidence" }
 target-x86_64 = { path = "../../../targets/target-x86_64" }

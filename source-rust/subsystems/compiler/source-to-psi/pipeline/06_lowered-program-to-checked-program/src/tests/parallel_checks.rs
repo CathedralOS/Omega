@@ -57,7 +57,24 @@ fn parallel_checks_preserve_inference_proofs_and_refused_obligations() {
                 assert_eq!(refused == 0, valid);
                 // Includes inferred contracts, proof trees, knowledge IDs,
                 // source correspondence and ordered positive/negative verdicts.
-                let found = format!("{elaboration:?}{result:?}");
+                let facts = elaboration.tables.machines.map(|_, tables| {
+                    tables
+                        .knowledge
+                        .values()
+                        .map(|row| {
+                            tables
+                                .propositions
+                                .get(row.proposition)
+                                .expect("each knowledge row names a proposition")
+                        })
+                        .collect::<Vec<_>>()
+                });
+                // Compare the actual propositions and their row IDs. The interner's
+                // randomized hash buckets are scratch local to each compilation.
+                for (_, tables) in elaboration.tables.machines.iter_mut() {
+                    tables.propositions = Default::default();
+                }
+                let found = format!("{elaboration:?}{facts:?}{result:?}");
                 if let Some(expected) = &expected {
                     assert_eq!(&found, expected);
                 } else {
@@ -80,7 +97,7 @@ fn parallel_checks_select_the_lowest_structurally_failing_machine() {
         if matches!(machine.get(), 2 | 17) {
             assert!(!tables.knowledge.is_empty());
         } else {
-            tables.knowledge = IdTable::default();
+            tables.knowledge = Default::default();
         }
     }
     for workers in [1, 2, 4, 8] {

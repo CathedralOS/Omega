@@ -82,8 +82,7 @@ impl Program<'_> {
         root.try_visit(typed, &mut |scope: &AppliedTraitScope<'_>| -> Result<(), &'static str> {
             // This representation owns callable requirement fields. An ordinary or erased
             // value/evidence field needs its own complete retained account, never omission.
-            if typed.symbols.child_handles(scope.declaration.symbol).into_iter().flatten()
-                .any(|field| typed.symbols.get(field).kind == symbols::SymbolKind::Field) {
+            if scope.declaration.has_value_fields(typed) {
                 return Err("static record schema has a field without its complete value or evidence account");
             }
             let application = identity(scope)?;

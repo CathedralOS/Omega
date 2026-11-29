@@ -38,7 +38,14 @@ pub(crate) fn lower_type_reference_handle(
     } else {
         Some(lowerer.current_authored_expression_exposure.take())
     };
+    let frontier = lowerer.alias_definition_references.len();
+    for alias in &aliases {
+        lowerer
+            .alias_definition_references
+            .extend_from_slice(&alias.definition_references);
+    }
     let result = lower_type_reference_contents(lowerer, syntax_trees, type_reference);
+    lowerer.alias_definition_references.truncate(frontier);
     if let Some(exposure) = prior_exposure {
         lowerer.current_authored_expression_exposure = exposure;
     }
@@ -425,12 +432,19 @@ fn lower_type_reference_node(
             lifetime_arguments,
             arguments,
         } => {
-            let (ordinary, openings) = lower_package_arguments(lowerer, syntax_trees, base_name, *arguments)?;
+            let (ordinary, openings) =
+                lower_package_arguments(lowerer, syntax_trees, base_name, *arguments)?;
             crate::resolution::declarations::generic_data::validate_direct_const_arguments(
-                syntax_trees, base_name, &ordinary, lowerer.constant_selection.as_ref(),
+                syntax_trees,
+                base_name,
+                &ordinary,
+                lowerer.constant_selection.as_ref(),
             )?;
             let (lowered_arguments, receiving_application) = lower_indexed_argument_slice(
-                lowerer, syntax_trees, lower_name(syntax_trees, base_name), &ordinary,
+                lowerer,
+                syntax_trees,
+                lower_name(syntax_trees, base_name),
+                &ordinary,
             )?;
             Ok(TypeReference::Generic(GenericTypeReference {
                 storage: GenericTypeReferenceStorage {
