@@ -3638,7 +3638,7 @@ fn validate_shape_for_bodies_from(
             detail: error.detail,
         }
     })?;
-    validate_shape_from_facts(rows, &facts)
+    validate_shape_from_facts(rows, &facts, &[])
 }
 
 /// `validate_shape_for_bodies` over the bodies whose memberships the scalar
@@ -3649,20 +3649,34 @@ fn validate_shape_for_bodies_from(
 pub fn validate_shape_with_memberships(
     memberships: &crate::membership_facts::BodyMemberships<'_>,
 ) -> Judged<()> {
+    validate_generic_shape_with_memberships(memberships, &[])
+}
+
+/// In a generic body, bind an abstract callback to its originating parameter
+/// before judging which of the caller's storage it could reach.
+pub fn validate_generic_shape_with_memberships(
+    memberships: &crate::membership_facts::BodyMemberships<'_>,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+) -> Judged<()> {
     let module = memberships.module();
     validate_access_policies(module)?;
-    validate_shape_from_facts(&DescriptorRowSource::new(module), memberships.facts())
+    validate_shape_from_facts(
+        &DescriptorRowSource::new(module),
+        memberships.facts(),
+        static_parameters,
+    )
 }
 
 fn validate_shape_from_facts(
     rows: &DescriptorRowSource<'_, '_>,
     facts: &crate::membership_facts::MembershipFacts,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
 ) -> Judged<()> {
     let module = rows.module();
     for machine in &module.machines {
         validate_machine(rows, machine, facts, None)?;
     }
-    operation_permissions::validate(rows)?;
+    operation_permissions::validate(rows, static_parameters)?;
     validate_change_owners(module)
 }
 
@@ -3828,7 +3842,7 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
         }
     }
     validate_routed_writes(rows)?;
-    operation_permissions::validate(rows)?;
+    operation_permissions::validate(rows, &[])?;
     validate_change_owners(module)
 }
 

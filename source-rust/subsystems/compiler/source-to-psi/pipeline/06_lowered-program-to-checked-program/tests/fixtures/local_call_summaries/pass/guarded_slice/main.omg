@@ -1,0 +1,11 @@
+machine verify(ok: bool) reaches none crashes Trap {
+    transition ok { true -> done(), false -> stopped() }
+    machine done() {}
+    machine stopped() { crash Trap; }
+}
+
+public machine entry(retained: @mutable [u8], other: bool) reaches none crashes Trap {
+    verify(retained.length == 1u64 && retained[0] == 19u8);
+    verify(other);
+    retained[0] = 31u8;
+}

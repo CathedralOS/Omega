@@ -46,6 +46,7 @@ impl Replay<'_> {
                 invalidates_contents |= call.argument_contents.iter().any(Option::is_none);
                 match &call.target {
                     DescriptorInvocationTarget::Machine(callee) => pending.push(*callee),
+                    DescriptorInvocationTarget::PrepareWorker { .. } => {}
                     DescriptorInvocationTarget::Provider {
                         invalidates_contents: effect,
                         ..

@@ -109,7 +109,7 @@ fn returning(identity: u64, callee: Option<u64>) -> DescriptorMachine {
         payload_scalar_bindings: BTreeMap::new(),
         scalar_payload_writes: BTreeMap::new(),
         payload_invalidations: BTreeMap::new(),
-        private_observation_inputs: Default::default(),
+        private_storage: Default::default(),
         unresolved_contents_writes: BTreeSet::new(),
         storage_derivations: BTreeSet::new(),
         calls: BTreeMap::new(),

@@ -1,4 +1,4 @@
-use super::{TaskStorage, check_plans};
+use super::{TaskStorage, check_plan};
 use build_providers::plans::{ProviderBinding, ProviderPlan, ProviderPlanRow, ServiceMethod};
 use build_providers::selections::SelectedProviderPlanFacts;
 use target::TargetProfile;
@@ -52,13 +52,17 @@ fn demands() -> (Vec<TerminalTaskActivationDemand>, TerminalIdentityTable) {
         unresolved_calls: vec![],
     };
     let demand = TerminalTaskActivationDemand {
-        operation: TerminalTaskStartOperation::Start,
+        origin: terminal_psi::TerminalActivationOrigin::TaskRuntime(
+            terminal_psi::TerminalTaskRuntimeSelection {
+                operation: TerminalTaskStartOperation::Start,
+                requirement_callable_identity: start,
+                requirement_owner_path: owner,
+                requirement_owner_package: None,
+                requirement_in_scope: true,
+                authored_requirement_identity: start,
+            },
+        ),
         report_fingerprint: 1,
-        requirement_callable_identity: start,
-        requirement_owner_path: owner,
-        requirement_owner_package: None,
-        requirement_in_scope: true,
-        authored_requirement_identity: start,
         machine_callable_identity: job,
         entry: job,
         entry_report_fingerprint: 2,
@@ -99,21 +103,23 @@ fn the_selected_task_runtime_must_cover_the_published_requirement() {
     )
     .unwrap();
     assert!(
-        check_plans(
-            &input,
+        check_plan(
+            &input[0],
             &identities,
             &provider(),
             TargetProfile::LinuxX64,
-            &storage
+            &storage,
+            None,
         )
         .is_ok()
     );
-    let diagnostics = check_plans(
-        &input,
+    let diagnostics = check_plan(
+        &input[0],
         &identities,
         &SelectedProviderPlanFacts::default(),
         TargetProfile::LinuxX64,
         &storage,
+        None,
     )
     .unwrap_err();
     assert_eq!(
@@ -131,13 +137,14 @@ fn activation_checks_keep_the_frame_graph_and_suspension_obligations() {
         TargetProfile::LinuxX64,
     )
     .unwrap();
-    let check = |input| {
-        check_plans(
-            input,
+    let check = |input: &[TerminalTaskActivationDemand]| {
+        check_plan(
+            &input[0],
             &identities,
             &provider(),
             TargetProfile::LinuxX64,
             &storage,
+            None,
         )
         .unwrap_err()[0]
             .message
@@ -156,4 +163,43 @@ fn activation_checks_keep_the_frame_graph_and_suspension_obligations() {
     let mut duplicate = input;
     duplicate[0].crossings[0].live_carry[0].claims.push(14);
     assert!(check(&duplicate).contains("duplicate claim"));
+}
+
+#[test]
+fn a_caller_demand_uses_its_reached_worker_and_storage_on_each_target() {
+    use semantic_vocabulary::{BoundaryMachineId, MachineId};
+    let (mut input, identities) = demands();
+    let providers = SelectedProviderPlanFacts::default();
+    let selected = TerminalPreparedActivationEntry {
+        preparation: BoundaryMachineId::new(1).unwrap(),
+        entry_machine: MachineId::new(2).unwrap(),
+        storage: TerminalActivationStorage::Fixed,
+    };
+    input[0].origin = TerminalActivationOrigin::Caller(selected);
+    let check = |demand: &TerminalTaskActivationDemand, prepared, profile| {
+        let storage = TaskStorage::new(std::iter::empty(), Default::default(), profile).unwrap();
+        check_plan(demand, &identities, &providers, profile, &storage, prepared)
+    };
+    assert!(check(&input[0], Some(selected), TargetProfile::LinuxX64).is_ok());
+    let other = TerminalPreparedActivationEntry {
+        entry_machine: MachineId::new(3).unwrap(),
+        ..selected
+    };
+    for prepared in [None, Some(other)] {
+        assert!(
+            check(&input[0], prepared, TargetProfile::LinuxX64).unwrap_err()[0]
+                .message
+                .contains("differs from its reached preparation")
+        );
+    }
+    assert!(check(&input[0], Some(selected), TargetProfile::LinuxArm64).is_ok());
+    let other_storage = TerminalPreparedActivationEntry {
+        storage: TerminalActivationStorage::Split,
+        ..selected
+    };
+    assert!(
+        check(&input[0], Some(other_storage), TargetProfile::LinuxX64).unwrap_err()[0]
+            .message
+            .contains("differs from its reached preparation")
+    );
 }

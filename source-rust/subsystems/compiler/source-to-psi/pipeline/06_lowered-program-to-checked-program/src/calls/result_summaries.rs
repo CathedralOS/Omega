@@ -15,7 +15,7 @@ evaluated actual arguments and establishes the entry conditions."
 
 The summary is one more `ensures` clause of the helper, over its formals and
 `result`: what every normal return establishes. Each return is described in
-those names, as the comparisons known there that name `result` (`describe`,
+those names, using the comparisons known about those inputs and `result` (`describe`,
 the description a private helper's arrivals get in the other direction) and
 the literal bounds the prover finds for the returned value. The clause keeps
 each comparison every return's description holds and the widest of the
@@ -52,9 +52,9 @@ no input, and what it returns because of the input its callers establish is
 a further clause the second run adds; a clause already in the contract is
 not added again.
 
-Limits. Only a scalar result is summarized: what it equals, what bounds it,
-how it relates to a scalar formal, and what forms those comparisons. A
-helper whose returns differ is summarized by what they share, never by one
+A normal return can establish comparisons between immutable scalar inputs,
+including when the machine returns Unit. A scalar result can also establish
+its value, bounds and relation to an input. A helper whose returns differ is summarized by what they share, never by one
 alternative per return: a helper that returns its input inside `[20, 60]`
 and 40 otherwise is known to return a value in `[20, 60]`, not `value` or
 40. A caller's proof splits at most once over a disjunction, and an inferred
@@ -75,7 +75,7 @@ use terminal_check_tables::{
     names::{ClauseText, Piece},
     program::{Elaboration, SourceOrigin, Unpositioned},
 };
-use terminal_psi::{ContractClause, TerminalMachine, TerminalMachineResult, Terminator};
+use terminal_psi::{ContractClause, InvocationReturnValue, TerminalMachine, TerminalMachineResult};
 use terminal_semantics::CanonicalScalarGoal;
 
 use crate::{
@@ -97,9 +97,8 @@ pub(crate) fn infer(
         return Ok(());
     }
     let mut machines = callees_first(elaboration)?;
-    // A private result summary can flow only through a direct call, and only
-    // machines returning a non-callable scalar with a normal return can publish
-    // a summary.
+    // Only direct callers can use a summary, and at least one normal
+    // exit must establish a fact about the result or an immutable input.
     machines.retain(|&machine| {
         !scope.callers_of(machine).is_empty()
             && scope
@@ -107,14 +106,16 @@ pub(crate) fn infer(
                 .module
                 .machine(machine)
                 .is_some_and(|lowered| {
-                    matches!(
+                    let eligible = matches!(
                         &lowered.result,
                         TerminalMachineResult::Scalar(declared)
                             if !matches!(declared.scalar_type, ScalarType::Callable(_))
-                    ) && lowered
-                        .blocks
-                        .iter()
-                        .any(|block| matches!(block.terminator, Terminator::Return { .. }))
+                    ) || !lowered.parameters.is_empty();
+                    eligible
+                        && lowered
+                            .blocks
+                            .iter()
+                            .any(|block| InvocationReturnValue::at(&block.terminator).is_some())
                 })
     });
     if only_changed {
@@ -398,7 +399,7 @@ pub(crate) fn checked_results(
         }
         let mut returns = Vec::with_capacity(proved.len());
         for block in &machine.blocks {
-            if let Terminator::Return { edge, value, .. } = block.terminator {
+            if let Some((edge, value)) = InvocationReturnValue::at(&block.terminator) {
                 let index = proved
                     .binary_search_by_key(&edge, |row| row.0)
                     .map_err(|_| missing())?;
@@ -482,8 +483,7 @@ fn callees_first(elaboration: &Elaboration) -> Checked<Vec<MachineId>> {
 /// has a name there.
 struct Returned<'a> {
     lowered: &'a TerminalMachine,
-    value: ValueId,
-    result: &'a ScalarTerm,
+    returned: Option<(ValueId, &'a ScalarTerm)>,
 }
 
 impl Bindings for Returned<'_> {
@@ -497,8 +497,11 @@ impl Bindings for Returned<'_> {
         {
             return Ok(ScalarTerm::value(id, scalar_type));
         }
-        if id == self.value && self.result.scalar_type() == scalar_type {
-            return Ok(self.result.clone());
+        if let Some((value, result)) = self.returned
+            && id == value
+            && result.scalar_type() == scalar_type
+        {
+            return Ok(result.clone());
         }
         Err(Unbound::Unproved(
             "a value of the body is neither a formal nor the returned value",
@@ -523,16 +526,12 @@ impl Bindings for Returned<'_> {
     }
 }
 
-/// The parts of one return's description a summary keeps: each comparison
-/// that names `result`, and names it only as a whole operand. A return's
-/// guarantee replaces `result` there and nowhere deeper
-/// (`returned_for_result`), so a comparison that names it inside a term could
-/// not be proved on any return. A part about the formals alone, and a
-/// disjunction, are the return's path condition and stay behind (see the
-/// limits above).
-fn about_result(description: Proposition, result: ValueId) -> Vec<Proposition> {
+/// Keep comparisons of immutable formals and comparisons of the scalar
+/// result as a whole operand. Bindings have already excluded local values.
+fn normal_facts(description: Proposition, result: Option<ValueId>) -> Vec<Proposition> {
     let whole = |term: &ScalarTerm| {
-        matches!(term, ScalarTerm::Value { .. }) || !term.any_value_id(|value| value == result)
+        matches!(term, ScalarTerm::Value { .. })
+            || !term.any_value_id(|value| Some(value) == result)
     };
     let parts = match description {
         Proposition::Conjunction(parts) => parts,
@@ -544,7 +543,7 @@ fn about_result(description: Proposition, result: ValueId) -> Vec<Proposition> {
             Proposition::Equal(left, right)
             | Proposition::LessThan(left, right)
             | Proposition::LessOrEqual(left, right) => {
-                whole(left) && whole(right) && part.any_value_id(|value| value == result)
+                whole(left) && whole(right) && part.any_value_id(|_| true)
             }
             _ => false,
         })
@@ -633,7 +632,7 @@ fn with_formation_conditions(parts: Vec<Proposition>) -> Vec<Proposition> {
 pub(crate) struct ResultProposal {
     pub(crate) machine: MachineId,
     summary: Proposition,
-    exits: Vec<(EdgeId, ValueId)>,
+    exits: Vec<EdgeId>,
 }
 
 fn summarize<'module>(
@@ -649,22 +648,24 @@ fn summarize<'module>(
     let elaboration = scope.source();
     let module = &elaboration.module;
     let lowered = terminal_machine(&module.machines, id, id)?;
-    let TerminalMachineResult::Scalar(declared) = &lowered.result else {
-        return Ok(None);
+    let result = match &lowered.result {
+        TerminalMachineResult::Scalar(declared)
+            if !matches!(declared.scalar_type, ScalarType::Callable(_)) =>
+        {
+            Some((
+                declared.id,
+                ScalarTerm::value(declared.id, declared.scalar_type),
+            ))
+        }
+        _ => None,
     };
-    // Callable values cross the result boundary with their contract type.
-    // They have no mathematical equality to strengthen with a body summary.
-    if matches!(declared.scalar_type, ScalarType::Callable(_)) {
+    if result.is_none() && lowered.parameters.is_empty() {
         return Ok(None);
     }
-    let result = ScalarTerm::value(declared.id, declared.scalar_type);
-    let exits: Vec<(EdgeId, ValueId)> = lowered
+    let exits: Vec<_> = lowered
         .blocks
         .iter()
-        .filter_map(|block| match &block.terminator {
-            Terminator::Return { edge, value, .. } => Some((*edge, *value)),
-            _ => None,
-        })
+        .filter_map(|block| InvocationReturnValue::at(&block.terminator))
         .collect();
     if exits.is_empty() {
         return Ok(None);
@@ -701,8 +702,9 @@ fn summarize<'module>(
     let param_len = seed_values.len();
     for (edge, value) in &exits {
         let point = ProgramPoint::Edge(*edge);
+        let returned = value.scalar().zip(result.as_ref().map(|(_, term)| term));
         seed_values.truncate(param_len);
-        seed_values.push(*value);
+        seed_values.extend(returned.map(|(id, _)| id));
         let known = entry_inputs::known_at_indexed(
             &scratch,
             &prepared.graph,
@@ -712,54 +714,54 @@ fn summarize<'module>(
             point,
             &seed_values,
         )?;
-        let parts = about_result(
+        let crossing =
+            returned.map(|(id, term)| (term.clone(), ScalarTerm::value(id, term.scalar_type())));
+        let parts = normal_facts(
             entry_inputs::describe(
                 &known,
                 &prepared.context,
-                &[(result.clone(), *value)],
-                &mut Returned {
-                    lowered,
-                    value: *value,
-                    result: &result,
-                },
+                crossing.as_slice(),
+                &mut Returned { lowered, returned },
             ),
-            declared.id,
+            result.as_ref().map(|(id, _)| *id),
         );
-        // What the returned value is bounded by, where the prover can say:
-        // a cast, a sum or a shift of bounded formals has no fact of its own
-        // to project, only the bounds its definition gives it.
-        if let ScalarType::Integer(integer) = declared.scalar_type {
-            let Ok(known) = knowledge.narrowed_for_values(
-                &prepared.graph,
-                &scratch,
-                id,
-                Construct::Obligation(row_identity(0)?),
-                point,
-                &[*value],
-            ) else {
-                return Ok(None);
-            };
-            let mut prover = prove::Prover::new(
-                &prepared.context,
-                &known.assumptions,
-                &known.axioms,
-                &scratch.values,
-                activity,
-            );
-            // A caller's goal on this result then depends on an operation
-            // the integer rules do not reach, whatever is described of it.
-            if prover.value_beyond_rules(*value, &beyond) {
-                *result_beyond = true;
+        if let Some((value, result)) = returned {
+            // What the returned value is bounded by, where the prover can say:
+            // a cast, a sum or a shift of bounded formals has no fact of its own
+            // to project, only the bounds its definition gives it.
+            if let ScalarType::Integer(integer) = result.scalar_type() {
+                let Ok(known) = knowledge.narrowed_for_values(
+                    &prepared.graph,
+                    &scratch,
+                    id,
+                    Construct::Obligation(row_identity(0)?),
+                    point,
+                    &[value],
+                ) else {
+                    return Ok(None);
+                };
+                let mut prover = prove::Prover::new(
+                    &prepared.context,
+                    &known.assumptions,
+                    &known.axioms,
+                    &scratch.values,
+                    activity,
+                );
+                // A caller's goal on this result then depends on an operation
+                // the integer rules do not reach, whatever is described of it.
+                if prover.value_beyond_rules(value, &beyond) {
+                    *result_beyond = true;
+                }
+                let (lower, upper) = prover.literal_bounds(value);
+                lowest = widest(lowest, lower, integer, std::cmp::Ordering::Less);
+                highest = widest(highest, upper, integer, std::cmp::Ordering::Greater);
             }
-            let (lower, upper) = prover.literal_bounds(*value);
-            lowest = widest(lowest, lower, integer, std::cmp::Ordering::Less);
-            highest = widest(highest, upper, integer, std::cmp::Ordering::Greater);
-        }
-        if let Some(values) = &mut choices {
-            if let Some(value) = result_choice(&parts, &result) {
-                values.push(value);
-            } else {
-                choices = None;
+            if let Some(values) = &mut choices {
+                if let Some(value) = result_choice(&parts, result) {
+                    values.push(value);
+                } else {
+                    choices = None;
+                }
             }
         }
         common = Some(match common {
@@ -771,22 +773,26 @@ fn summarize<'module>(
         });
     }
     let mut parts = common.unwrap_or_default();
-    if let ScalarType::Integer(integer) = declared.scalar_type {
-        let literal = |value| ScalarTerm::Integer {
-            scalar_type: integer,
-            value,
-        };
-        if let Some(Some(lower)) = lowest {
-            parts.push(Proposition::LessOrEqual(literal(lower), result.clone()));
+    if let Some((id, result)) = &result {
+        if let ScalarType::Integer(integer) = result.scalar_type() {
+            let literal = |value| ScalarTerm::Integer {
+                scalar_type: integer,
+                value,
+            };
+            if let Some(Some(lower)) = lowest {
+                parts.push(Proposition::LessOrEqual(literal(lower), result.clone()));
+            }
+            if let Some(Some(upper)) = highest {
+                parts.push(Proposition::LessOrEqual(result.clone(), literal(upper)));
+            }
         }
-        if let Some(Some(upper)) = highest {
-            parts.push(Proposition::LessOrEqual(result.clone(), literal(upper)));
+        if !parts
+            .iter()
+            .any(|part| part.any_value_id(|value| value == *id))
+            && let Some(values) = choices
+        {
+            parts.push(joins::connective(values, false));
         }
-    }
-    if parts.is_empty()
-        && let Some(values) = choices
-    {
-        parts.push(joins::connective(values, false));
     }
     let Ok(summary) = entry_inputs::canonical(joins::connective(parts, true), id) else {
         return Ok(None);
@@ -812,7 +818,10 @@ fn summarize<'module>(
     // return establishes it by a certificate the kernel accepts. A return
     // that does not leaves the machine with its written contract.
     for (index, (edge, value)) in exits.iter().enumerate() {
-        let goal = returned_for_result(&summary, declared.id, *value);
+        let goal = match (&result, value.scalar()) {
+            (Some((id, _)), Some(value)) => returned_for_result(&summary, *id, value),
+            _ => summary.clone(),
+        };
         if decide(
             &prepared.context,
             &prepared.graph,
@@ -840,7 +849,7 @@ fn summarize<'module>(
     Ok(Some(ResultProposal {
         machine: id,
         summary,
-        exits,
+        exits: exits.into_iter().map(|(edge, _)| edge).collect(),
     }))
 }
 
@@ -863,7 +872,7 @@ pub(crate) fn publish(elaboration: &mut Elaboration, proposal: ResultProposal) -
         .get_mut(id)
         .ok_or_else(|| foreign(id, "a summarized machine has no source correspondence"))?;
     let mut returns = Vec::with_capacity(exits.len());
-    for (edge, _) in &exits {
+    for edge in &exits {
         returns.push(*terminal_check_tables::row(
             &sources.edges,
             *edge,
@@ -887,7 +896,7 @@ pub(crate) fn publish(elaboration: &mut Elaboration, proposal: ResultProposal) -
         ProgramPoint::BlockEntry(entry),
         SourceOrigin::Unpositioned(Unpositioned::MachineEntry),
     )?;
-    for ((edge, _), source) in exits.iter().zip(returns) {
+    for (edge, source) in exits.iter().zip(returns) {
         mint(
             ObligationKind::NormalGuarantee {
                 exit: *edge,

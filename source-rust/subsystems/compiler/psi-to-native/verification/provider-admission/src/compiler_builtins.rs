@@ -363,7 +363,8 @@ impl<'a> ResolvedBuiltin<'a> {
             .ok_or_else(|| refuse("no closed native catalog identity"))?;
         let settled = match mechanism {
             // These mechanisms require private lifecycle or installation evidence.
-            Intrinsic::AccessLifecycle(_)
+            Intrinsic::FixedActivation(_)
+            | Intrinsic::AccessLifecycle(_)
             | Intrinsic::EmptyRunRelease
             | Intrinsic::StaticInterrupt(_) => None,
             _ => SettledCompilerBuiltin::from_identity(

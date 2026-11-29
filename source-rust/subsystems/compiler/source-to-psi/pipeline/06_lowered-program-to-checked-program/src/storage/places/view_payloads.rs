@@ -3,9 +3,7 @@
 use super::{Construct, DescriptorAnalysis, Lineage, Shape, Storage};
 use terminal_check_tables::Checked;
 use terminal_psi::{ByteSequenceCarrier, StructuralTypeShape};
-use terminal_semantics::descriptor_lifetimes::{
-    DescriptorPosition, descriptor_location_type, descriptor_path,
-};
+use terminal_semantics::descriptor_lifetimes::{DescriptorPosition, descriptor_path};
 use terminal_semantics::descriptor_results::{DescriptorCallOrigin, DescriptorSourceOrigin};
 
 #[derive(PartialEq, Eq)]
@@ -23,6 +21,28 @@ impl PayloadBacking {
 }
 
 impl<'a> Storage<'a> {
+    /// A caller can supply the same payload as a borrowed field or inside a
+    /// worker owner. Loans and writes must identify the same incoming storage.
+    pub(super) fn incoming_view_backing(
+        &self,
+        origin: &DescriptorSourceOrigin,
+        concerns: Construct,
+    ) -> Checked<Lineage> {
+        let original = terminal_semantics::incoming_view_occurrence(
+            self.module,
+            self.lowered,
+            std::slice::from_ref(origin),
+        )
+        .map_err(|detail| self.unsupported(concerns, detail))?;
+        let path = descriptor_path(
+            self.types,
+            self.root_type(original.root, concerns)?,
+            &original.path,
+        )
+        .ok_or_else(|| self.foreign(concerns, "incoming view lost its exact input field"))?;
+        self.stored_at(original.root, &path, concerns)
+    }
+
     pub(super) fn payload_backings(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -80,28 +100,12 @@ impl<'a> Storage<'a> {
                         backings.push(backing);
                     }
                 }
-                DescriptorSourceOrigin::IncomingSlot(slot) => {
-                    let row = descriptor_location_type(
-                        self.types,
-                        self.root_type(slot.root, concerns)?,
-                        &slot.path,
-                    )
-                    .ok_or_else(|| {
-                        self.foreign(concerns, "incoming payload lost its descriptor type")
-                    })?;
-                    if !self.declaration(row, concerns)?.shape.is_view_descriptor() {
-                        return Err(self.unsupported(
-                            concerns,
-                            "incoming payload is not an authenticated view descriptor",
-                        ));
-                    }
-                    let root_type = self.root_type(slot.root, concerns)?;
-                    let path =
-                        descriptor_path(self.types, root_type, &slot.path).ok_or_else(|| {
-                            self.unsupported(concerns, "incoming view has no exact descriptor path")
-                        })?;
-                    let payload =
-                        PayloadBacking::IncomingView(self.stored_at(slot.root, &path, concerns)?);
+                DescriptorSourceOrigin::OwnerBacking(_)
+                | DescriptorSourceOrigin::IncomingSlot(_)
+                | DescriptorSourceOrigin::IncomingContents { .. } => {
+                    let payload = PayloadBacking::IncomingView(
+                        self.incoming_view_backing(&origin, concerns)?,
+                    );
                     if !backings.contains(&payload) {
                         backings.push(payload);
                     }

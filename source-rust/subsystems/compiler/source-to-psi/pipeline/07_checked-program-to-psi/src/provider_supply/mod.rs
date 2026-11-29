@@ -576,7 +576,14 @@ fn unplanned_demands(module: &TerminalModule) -> Vec<&'static str> {
             "a callback",
         ),
         (
-            !module.execution.task_activation_demands.is_empty(),
+            module
+                .execution
+                .task_activation_demands
+                .iter()
+                .any(|demand| match demand.origin {
+                    terminal_psi::TerminalActivationOrigin::TaskRuntime(_) => true,
+                    terminal_psi::TerminalActivationOrigin::Caller(_) => false,
+                }),
             "a task activation",
         ),
     ]

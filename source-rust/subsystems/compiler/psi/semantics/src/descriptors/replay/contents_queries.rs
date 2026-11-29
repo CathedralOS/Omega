@@ -183,11 +183,11 @@ impl Replay<'_> {
         }
         let root = *machine.place_types.get(&location.root)?;
         let carrier = self.type_index.descriptor_location_type(root, path)?;
-        matches!(
-            self.type_index.find(carrier)?.shape,
-            StructuralTypeShape::TypeParameter
-        )
-        .then_some(carrier)
+        self.type_index
+            .find(carrier)?
+            .shape
+            .carries_hidden_contents()
+            .then_some(carrier)
     }
 
     /// An indexed copy keeps its source array live even when the caller cannot
@@ -446,7 +446,11 @@ impl Replay<'_> {
         query: &DescriptorContentsQuery,
         depth: &DescriptorReadDepth<'_>,
     ) -> Value {
-        if let Some(location) = query.exact_location() {
+        // An inline value owns its packet at this coordinate. A reference
+        // can point into caller storage, so follow its retained origin first.
+        if let Some(location) = query.exact_location()
+            && !location.path.contains(&DescriptorPathSegment::Referent)
+        {
             self.unknown_contents_type(machine, &location)?;
             return self.read_with_depth(machine, state, &location, depth);
         }

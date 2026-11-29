@@ -9,7 +9,7 @@ pub use declarations::{
     NominalDeclarationIdentity,
 };
 pub use private_inputs::InvocationPrivateInputs;
-pub use private_results::InvocationPrivateResult;
+pub use private_results::{InvocationPrivateResult, InvocationReturnValue};
 pub use psi_program_identity::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
 pub use table::{
     InvocationCodeScope, TerminalIdentityIndex, TerminalIdentityTable, TerminalIdentityTableBuilder,

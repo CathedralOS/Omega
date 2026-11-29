@@ -30,6 +30,7 @@ use terminal_semantics::substitution::clauses::{ClauseBindings, substitute_claus
 pub struct ReplayScope<'a> {
     pub(crate) changed_contracts: arena::IdSet<MachineId>,
     callers: arena::IdTable<MachineId, Vec<MachineId>>,
+    pub(crate) private_call_sites: Option<std::sync::Arc<crate::entry_inputs::CallSites>>,
     structures: Option<crate::MachineStructures>,
     reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
     invalidated_analyses: Vec<usize>,
@@ -151,7 +152,8 @@ pub fn prepare_replay<'source>(
     })?;
     // A record formal, result or field in a domain is a contract of the
     // lowered form, judged here before anything is inferred from it.
-    terminal_semantics::structural_qualifications::validate_shape_with_memberships(&memberships)
+    use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships;
+    validate_generic_shape_with_memberships(&memberships, &elaboration.static_reach_parameters)
         .map_err(|error| {
             use terminal_semantics::structural_qualifications::QualificationViolation;
             if let Some(violation) = error.violation {
@@ -253,6 +255,7 @@ pub fn prepare_replay<'source>(
         }
     }
     Ok(ReplayScope {
+        private_call_sites: None,
         callers,
         changed_contracts: arena::IdSet::new(),
         structures: Some(structures),
@@ -269,6 +272,7 @@ pub fn prepare_replay<'source>(
 /// while a view is borrowed.
 #[derive(Clone, Copy)]
 pub(crate) struct FormedModule<'a> {
+    pub(crate) private_call_sites: Option<&'a crate::entry_inputs::CallSites>,
     pub(crate) structures: Option<&'a crate::MachineStructures>,
     module: &'a TerminalModule,
     nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
@@ -290,6 +294,7 @@ impl<'a> FormedModule<'a> {
         >,
     ) -> Self {
         Self {
+            private_call_sites: None,
             structures: None,
             module,
             nominal_calls,
@@ -416,6 +421,7 @@ impl ReplayScope<'_> {
     }
     pub(crate) fn formed(&self) -> FormedModule<'_> {
         FormedModule {
+            private_call_sites: self.private_call_sites.as_deref(),
             structures: self.structures.as_ref(),
             module: &self.elaboration.module,
             nominal_calls: &self.elaboration.nominal_calls,
@@ -585,6 +591,7 @@ impl ReplayScope<'_> {
         self.structures = None;
         (
             FormedModule {
+                private_call_sites: None,
                 structures: None,
                 module: &self.elaboration.module,
                 nominal_calls: &self.elaboration.nominal_calls,

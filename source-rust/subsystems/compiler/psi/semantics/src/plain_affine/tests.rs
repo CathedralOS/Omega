@@ -445,6 +445,72 @@ fn a_complete_linear_call_transfers_custody_once_without_implicit_disposal() {
 }
 
 #[test]
+fn diagnosing_a_second_move_requires_the_same_owned_field() {
+    use terminal_psi::{
+        Operation, OperationKind, OperationResult, StructuralMultiplicity,
+        StructuralOperationResult, StructuralPlaceDeclaration,
+    };
+    let moved = |op, field, output| {
+        Operation::unsuspended(
+            id(op),
+            OperationResult::Structural(StructuralOperationResult {
+                place: id(output),
+                structural_type: id(2),
+                multiplicity: StructuralMultiplicity::Affine,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            }),
+            OperationKind::MoveStructuralValue {
+                source: field_argument(field),
+            },
+        )
+    };
+    let mut machine = transferring(&[id(1)], &[], Vec::new());
+    for (op, output) in [(1, 2), (2, 3)] {
+        machine.structural_places.push(StructuralPlaceDeclaration {
+            id: id(output),
+            kind: StructuralPlaceKind::OperationResult {
+                producer: id(op),
+                structural_type: id(2),
+            },
+        });
+    }
+    let mut module = terminal_psi::TerminalModule::for_entry(id(1));
+    module.types.structural_types = reconvergence_types().to_vec();
+    let diagnosed = |module: &terminal_psi::TerminalModule, machine: &TerminalMachine| {
+        transferred_input_at(module, machine, Some(id(2))).map(|moved| (moved.place, moved.site))
+    };
+    machine.blocks[0].operations = vec![moved(1, 1, 2), moved(2, 2, 3)];
+    assert_eq!(diagnosed(&module, &machine), None);
+    machine.blocks[0].operations[1] = moved(2, 1, 3);
+    assert_eq!(
+        diagnosed(&module, &machine),
+        Some((id(1), Site::Operation(id(2))))
+    );
+    module.types.structural_types[1].multiplicity = StructuralMultiplicity::Unrestricted;
+    assert_eq!(diagnosed(&module, &machine), None);
+    module.types.structural_types[1].multiplicity = StructuralMultiplicity::Affine;
+    machine.blocks[0].operations.insert(
+        1,
+        Operation::unsuspended(
+            id(3),
+            OperationResult::Unit,
+            OperationKind::StoreStructuralField {
+                disposition: StructuralStoreDisposition::Vacant,
+                destination: id(1),
+                path: Vec::new(),
+                field: Some(id(1)),
+                value: field_argument(2),
+            },
+        ),
+    );
+    assert_eq!(diagnosed(&module, &machine), None);
+}
+
+#[test]
 fn an_unread_linear_value_survives_an_internal_edge_to_a_crash() {
     use terminal_psi::{EntryClaim, StructuralMultiplicity, Terminator};
     let types = transfer_only_types(true);
@@ -580,6 +646,50 @@ fn partial_moves_cannot_retire_an_intrinsic_linear_claim_even_after_all_fields_m
             "moving fields cannot settle the independent root obligation"
         );
     }
+}
+
+#[test]
+fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
+    use terminal_psi::{StructuralAffineDiscard, StructuralFieldType, TerminalIdentityIndex};
+
+    let mut types = reconvergence_types();
+    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+        unreachable!()
+    };
+    fields[0].field_type = StructuralFieldType::Structural(id(3));
+    let StructuralTypeShape::Record { fields, .. } = &mut types[1].shape else {
+        unreachable!()
+    };
+    fields.clear();
+    for index in [0, 2] {
+        types[index].no_code_affine_cleanup = false;
+        types[index].descriptor_cleanup = false;
+    }
+    let mut analysis = owned_analysis(&types);
+    analysis.dispositions = vec![Some(false), Some(true), Some(false)];
+    let mut residual = Region::new(true);
+    residual.set(&[field(1)], false);
+    assert_eq!(
+        analysis.dispose(id(1), &residual, 1).unwrap(),
+        vec![
+            TerminalAffineCleanupAction::DiscardResidual(StructuralAffineDiscard {
+                place: id(1),
+                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(2))],
+                structural_type: id(2),
+            }),
+            TerminalAffineCleanupAction::RetireHome(id(1)),
+        ]
+    );
+
+    let mut retained = Region::new(true);
+    retained.set(&[field(2)], false);
+    assert!(matches!(
+        analysis.dispose(id(1), &retained, 1),
+        Err(Error::Unsupported {
+            detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -1344,6 +1454,58 @@ fn availability_is_owned_by_the_region_not_its_scalar_leaves() {
     assert!(value.available(&[]));
     value.set(&[], false);
     assert!(!value.available(&[]), "a moved empty value is still moved");
+}
+
+#[test]
+fn reading_a_sum_tag_after_moving_a_payload_still_requires_the_sum_itself() {
+    let sum = [field(1)];
+    let payload = [field(1), Segment::Case(id(1)), field(2)];
+    let sibling = [field(1), Segment::Case(id(1)), field(3)];
+    let mut record = Region::new(true);
+    record.set(&payload, false);
+    assert!(record.tag_available(&sum));
+    assert!(!record.available(&sum));
+    assert!(!record.available(&payload));
+    assert!(record.available(&sibling));
+
+    record.set(&sum, false);
+    assert!(!record.tag_available(&sum));
+    record.set(&payload, true);
+    assert!(!record.tag_available(&sum));
+    record.set(&sum, true);
+    assert!(record.tag_available(&sum));
+}
+
+#[test]
+fn a_qualified_payload_survives_only_in_its_selected_case() {
+    let outer = [field(1)];
+    let inner = [field(1), Segment::Case(id(1)), field(2)];
+    let payload = [inner.as_slice(), &[Segment::Case(id(2)), field(3)]].concat();
+    let mut held = Region::new(true);
+    let active = |prefix: &[Segment]| {
+        if prefix == outer {
+            Ok(id(1))
+        } else {
+            assert_eq!(prefix, inner);
+            Ok(id(2))
+        }
+    };
+    assert!(held.qualification_survives(&payload, active).unwrap());
+    assert!(
+        !held
+            .qualification_survives(&payload, |_| Ok(id(3)))
+            .unwrap()
+    );
+    assert!(
+        held.qualification_survives(&payload, |_| Err(Error::malformed("unknown case")))
+            .is_err()
+    );
+    held.set(&inner, false);
+    assert!(
+        !held
+            .qualification_survives(&payload, |_| panic!("the qualified ancestor moved"))
+            .unwrap()
+    );
 }
 
 #[test]
