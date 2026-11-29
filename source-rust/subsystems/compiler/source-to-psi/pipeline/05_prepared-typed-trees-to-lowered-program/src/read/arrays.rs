@@ -427,7 +427,7 @@ impl Program<'_> {
         if written_access == ReferenceAccess::Mutable {
             self.written_through(machine, &base)?;
         }
-        let mut regions = self.storage_loan_regions(machine, slots, &base)?;
+        let mut regions = self.formed_loan_regions(machine, slots, &base)?;
         if typed_element.is_some() {
             // Reborrowing replaces the view's outer loan. Only the element
             // regions survive from its existing descriptor.
@@ -724,7 +724,7 @@ impl Program<'_> {
                     .ok_or_else(|| unavailable("fixed array recast without backing storage"))?;
                 self.authorized(machine, backing, Access::Read)?;
                 self.representation_read_authorized(machine, &fixed)?;
-                let regions = self.storage_loan_regions(machine, slots, &fixed)?;
+                let regions = self.formed_loan_regions(machine, slots, &fixed)?;
                 return Ok(Expression {
                     kind: ExpressionKind::CollectionView {
                         base: Box::new(fixed),

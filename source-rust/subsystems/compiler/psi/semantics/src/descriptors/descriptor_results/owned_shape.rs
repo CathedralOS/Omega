@@ -36,8 +36,7 @@ fn owned_shape<'a>(
         if active.contains(&root) {
             return false;
         }
-        let Some(declaration) =
-            exactly_one(types.clone(), |declaration| declaration.id == root)
+        let Some(declaration) = exactly_one(types.clone(), |declaration| declaration.id == root)
         else {
             return false;
         };
@@ -56,9 +55,7 @@ fn owned_shape<'a>(
                 StructuralFieldType::Structural(child) => {
                     visit(types.clone(), *child, active, complete, shared_byte_slots)
                 }
-                StructuralFieldType::ByteSequence(ByteSequenceCarrier::BoundedOwned {
-                    ..
-                })
+                StructuralFieldType::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. })
                 | StructuralFieldType::PredicateByteSequence {
                     carrier: ByteSequenceCarrier::BoundedOwned { .. },
                     ..
@@ -85,18 +82,14 @@ fn owned_shape<'a>(
             StructuralTypeShape::Opaque => true,
             StructuralTypeShape::PrimitiveScalar(_) => true,
             StructuralTypeShape::AtomicCell(_) => true,
-            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
-                ..
-            }) => true,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. }) => true,
             StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                 access: Some(terminal_psi::StructuralAccess::SharedBorrow),
             }) => shared_byte_slots,
             StructuralTypeShape::ByteSequence(_) => false,
             StructuralTypeShape::ElementView { .. } => false,
             StructuralTypeShape::Reference { .. } => false,
-            StructuralTypeShape::Record { fields, .. } => {
-                fields.iter().all(&mut field_is_owned)
-            }
+            StructuralTypeShape::Record { fields, .. } => fields.iter().all(&mut field_is_owned),
             StructuralTypeShape::Sum { cases } => cases
                 .iter()
                 .flat_map(|case| &case.fields)

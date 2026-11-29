@@ -134,6 +134,7 @@ mod constraint_keys {
                 self.materialize_i64,
                 self.materialize_boolean,
                 self.copy_i64,
+                self.extend_integer_word,
                 self.add_i64,
                 self.add_i64_immediate,
                 self.subtract_i64,
@@ -415,6 +416,7 @@ mod constraint_keys {
                 | MachineSemanticKind::SignExtendI16
                 | MachineSemanticKind::SignExtendI32
                 | MachineSemanticKind::ZeroExtendU32 => self.rows.copy_i64,
+                MachineSemanticKind::ExtendIntegerWord => self.rows.extend_integer_word,
                 MachineSemanticKind::ByteViewAddress
                 | MachineSemanticKind::ExactAddI64
                 | MachineSemanticKind::WrappingAddI64 => self.rows.add_i64,
@@ -737,6 +739,7 @@ machine_semantic_kinds! {
     { fixed ZeroExtendU8 },
     { fixed ZeroExtendU32 },
     { fixed ZeroExtendU16 },
+    { fixed ExtendIntegerWord },
     { fixed SignExtendI8 },
     { fixed SignExtendI16 },
     { fixed SignExtendI32 },
@@ -999,6 +1002,7 @@ pub enum MachineAlternativeFamily {
     ZeroExtendU8,
     ZeroExtendU32,
     ZeroExtendU16,
+    ExtendIntegerWord,
     SignExtendI8,
     SignExtendI16,
     SignExtendI32,
@@ -1186,6 +1190,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::ZeroExtendU8 => Self::ZeroExtendU8,
             MachineSemanticKind::ZeroExtendU32 => Self::ZeroExtendU32,
             MachineSemanticKind::ZeroExtendU16 => Self::ZeroExtendU16,
+            MachineSemanticKind::ExtendIntegerWord => Self::ExtendIntegerWord,
             MachineSemanticKind::SignExtendI8 => Self::SignExtendI8,
             MachineSemanticKind::SignExtendI16 => Self::SignExtendI16,
             MachineSemanticKind::SignExtendI32 => Self::SignExtendI32,

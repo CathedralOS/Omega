@@ -47,19 +47,19 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
     dispatch(main, AlarmEvent::Trigger);
 
     transition main.fire_count == 2 {
-        true -> good(main),
-        _ -> bad(main)
+        true -> block good(main),
+        _ -> block bad(main)
     }
     machine good(main: @mutable Main) {
         |console|::Console::write_line("PASS: fire_count == 2 after two Trigger dispatches (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
     machine bad(main: @mutable Main) {
         |console|::Console::write_line("FAIL: fire_count != 2 -- Trigger arm dropped or unreachable (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 }

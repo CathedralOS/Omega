@@ -1,33 +1,11 @@
 //! Source formation keeps an integer width's actual const binder. A declared
 //! carrier contributes a question, never the fact needed to answer it.
 
+use super::boundary_calls::try_typed;
 use super::*;
-use std::sync::Arc;
-
-pub(super) fn typed(
-    text: &str,
-) -> Result<crate::source_state::TypedTrees, diagnostics::Diagnostic> {
-    let mut sources = crate::source_inputs::SourceMap::default();
-    let source = sources
-        .add("width_parameters/source.omg".into(), text.to_owned())
-        .source_id;
-    let tokens = crate::frontend_fixture::Lexer::new(text)
-        .tokenize()
-        .expect("source tokenizes");
-    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
-        .expect("source parses");
-    let resolved = crate::resolution::resolve(crate::resolution::ResolutionRequest {
-        syntax,
-        sources: Some(Arc::new(sources)),
-        top_level_bindings: Vec::new(),
-        retained_base: None,
-    })
-    .expect("source resolves");
-    crate::typing::lower_symbol_resolved_trees(&resolved)
-}
 
 fn generic(text: &str) -> crate::lowering::Elaboration {
-    let typed = typed(text).expect("the width is a static binder");
+    let typed = try_typed(text).expect("the width is a static binder");
     let entry = super::boundary_calls::entry(&typed);
     crate::lowering::elaborate_generic(&typed, entry).expect("source elaborates")
 }
@@ -37,11 +15,8 @@ fn widths(kind: &ObligationKind) -> bool {
 }
 
 fn positive(mut form: crate::lowering::Elaboration) {
-    let discharged = discharge(
-        &mut form,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .expect("the actual width roster is valid");
+    let discharged = discharge(&mut form, &mut crate::ProofSearchActivity::default())
+        .expect("the actual width roster is valid");
     let questions = verdicts(&form, &discharged, 1, widths);
     assert_eq!(questions.len(), 1);
     let (question, verdict) = questions[0];
@@ -136,8 +111,9 @@ fn borrowed_erased_and_affine_predecessors_do_not_renumber_the_width() {
 
 #[test]
 fn a_runtime_binder_does_not_become_static_from_a_positive_requirement() {
-    let refusal = typed("machine entry<N: u64>(value: u<N>) -> u<N> requires N > 0u64 { value }")
-        .unwrap_err();
+    let refusal =
+        try_typed("machine entry<N: u64>(value: u<N>) -> u<N> requires N > 0u64 { value }")
+            .unwrap_err();
     assert!(refusal.message.contains("runtime value"), "{refusal:?}");
 }
 
@@ -146,11 +122,7 @@ fn a_positive_width_does_not_authorize_the_wrong_body_guarantee() {
     let mut form = generic(
         "machine entry<const N: u64>(value: u<N>) -> u<N> requires N > 0u64 ensures result != value crashes none { value }",
     );
-    let discharged = discharge(
-        &mut form,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .unwrap();
+    let discharged = discharge(&mut form, &mut crate::ProofSearchActivity::default()).unwrap();
     assert!(
         verdicts(&form, &discharged, 1, widths)
             .iter()
@@ -175,11 +147,7 @@ fn an_ordinary_const_value_is_not_an_integer_width_use() {
             .iter()
             .all(|(_, row)| !widths(&row.kind))
     );
-    let discharged = discharge(
-        &mut form,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .unwrap();
+    let discharged = discharge(&mut form, &mut crate::ProofSearchActivity::default()).unwrap();
     assert!(
         discharged
             .machines

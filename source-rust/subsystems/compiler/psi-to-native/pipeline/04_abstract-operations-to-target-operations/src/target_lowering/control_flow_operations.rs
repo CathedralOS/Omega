@@ -1304,6 +1304,7 @@ pub(crate) mod operations {
                 result,
                 scalar_type: ScalarType::Integer(scalar_type),
                 value,
+                ..
             } => crate::target_lowering::unit::scalar_definitions::lower_integer_constant(
                 function.machine,
                 *psi_operation,

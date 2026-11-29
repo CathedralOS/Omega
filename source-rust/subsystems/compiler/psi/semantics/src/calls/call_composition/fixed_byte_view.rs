@@ -43,10 +43,8 @@ pub fn borrowed_referent_presentation<'types>(
     ) {
         return Some(BorrowedReferentPresentation::Unchanged);
     }
-    let StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
-        capacity,
-        ..
-    }) = expected_type.shape
+    let StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView { capacity, .. }) =
+        expected_type.shape
     else {
         return None;
     };
@@ -72,8 +70,7 @@ pub fn fixed_byte_extent<'types>(
 ) -> Option<u64> {
     match types.clone().find(|row| row.id == identity)?.shape {
         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
-            capacity,
-            ..
+            capacity, ..
         }) => Some(capacity),
         StructuralTypeShape::FixedArray {
             element,
@@ -199,8 +196,7 @@ pub fn fixed_element_array_extent<'types>(
 ) -> Option<u64> {
     if !readable_collection_loan(actual, argument, expected)
         || [actual, expected].iter().any(|parameter| {
-            !parameter.qualifications.is_empty()
-                || !parameter.projected_qualifications.is_empty()
+            !parameter.qualifications.is_empty() || !parameter.projected_qualifications.is_empty()
         })
         || !argument
             .path
@@ -278,8 +274,7 @@ pub fn fixed_byte_array_loan<'types, 'domain, 'path>(
     if !projected.is_empty() {
         return None;
     }
-    let original =
-        crate::byte_qualification_predicates_in(domains.clone(), carrier, &whole)?;
+    let original = crate::byte_qualification_predicates_in(domains.clone(), carrier, &whole)?;
     let required = crate::byte_parameter_predicates_in(domains, expected)?;
     let mut offered = original;
     if window.offset != 0 || window.length != window.backing_length {
@@ -295,7 +290,6 @@ pub fn fixed_byte_array_loan<'types, 'domain, 'path>(
         }
     }
     (offered.implies(required)
-        && (argument.access == StructuralAccess::SharedBorrow
-            || required.implies(original)))
+        && (argument.access == StructuralAccess::SharedBorrow || required.implies(original)))
     .then_some(window)
 }

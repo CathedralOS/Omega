@@ -83,11 +83,7 @@ fn borrowed_fields_present_only_admitted_scalar_views() {
     let signed = StructuralFieldType::Scalar(integer(IntegerSign::Signed, 32));
     let unsigned = primitive(7, integer(IntegerSign::Unsigned, 32));
     assert_eq!(
-        borrowed_field_presentation(
-            &signed,
-            StructuralAccess::MutableBorrow,
-            Some(&unsigned)
-        ),
+        borrowed_field_presentation(&signed, StructuralAccess::MutableBorrow, Some(&unsigned)),
         Some(StructuralFieldType::Structural(unsigned.id))
     );
     let boolean = StructuralFieldType::Scalar(ScalarType::Boolean);

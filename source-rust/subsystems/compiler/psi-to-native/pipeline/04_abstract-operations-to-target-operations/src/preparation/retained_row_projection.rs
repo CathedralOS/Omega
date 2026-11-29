@@ -34,6 +34,7 @@ fn retained_instruction_metadata_projects_without_a_node_and_rejects_changed_cus
                 1,
                 vec![
                     AbstractOperation::IntegerConstant {
+                        observed: None,
                         psi_operation: op(1),
                         result: val(1),
                         scalar_type: ScalarType::Integer(integer),
@@ -232,6 +233,7 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
                 1,
                 vec![
                     AbstractOperation::IntegerConstant {
+                        observed: None,
                         psi_operation: op(1),
                         result: val(1),
                         scalar_type: ScalarType::Integer(integer),
@@ -1192,6 +1194,7 @@ fn retained_element_view_reads_use_the_exact_descriptor_index_and_leaf() {
                 1,
                 vec![
                     AbstractOperation::IntegerConstant {
+                        observed: None,
                         psi_operation: op(1),
                         result: val(1),
                         scalar_type: ScalarType::Integer(u64_type()),
@@ -1347,6 +1350,7 @@ fn retained_primitive_store_projects_indexed_leaf_and_audits_exact_geometry() {
         range_obligation: None,
     };
     let constant = |ordinal, value| AbstractOperation::IntegerConstant {
+        observed: None,
         psi_operation: op(ordinal),
         result: val(ordinal),
         scalar_type: scalar,
@@ -1496,6 +1500,7 @@ fn retained_direct_byte_access_projects_and_audits_exact_operands() {
             1,
             vec![
                 AbstractOperation::IntegerConstant {
+                    observed: None,
                     psi_operation: op(1),
                     result: val(1),
                     scalar_type: ScalarType::Integer(u64_type()),
@@ -1993,6 +1998,7 @@ fn retained_reference_selectors_project_without_bodies_and_audit_exact_geometry(
             1,
             vec![
                 AbstractOperation::IntegerConstant {
+                    observed: None,
                     psi_operation: op(1),
                     result: index.source_value(),
                     scalar_type: ScalarType::Integer(u64_type()),

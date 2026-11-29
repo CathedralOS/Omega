@@ -619,42 +619,73 @@ impl<'a> Storage<'a> {
             // A checked decomposition ends the wrapper role, not its bytes.
             // Shared affine replay authenticates the complete component roster.
             OperationKind::DecomposeStructuralValue { .. } => {}
-            OperationKind::PackedIntegerBinary { operation: primitive, left, right } => {
-                let result = produced.ok_or_else(|| self.foreign(concerns, "packed arithmetic has no owned array result"))?;
+            OperationKind::PackedIntegerBinary {
+                operation: primitive,
+                left,
+                right,
+            } => {
+                let result = produced.ok_or_else(|| {
+                    self.foreign(concerns, "packed arithmetic has no owned array result")
+                })?;
                 let expected = result.structural_type;
-                if terminal_semantics::packed_integer_array_type(self.types.iter(), expected, *primitive).is_none()
+                if terminal_semantics::packed_integer_array_type(
+                    self.types.iter(),
+                    expected,
+                    *primitive,
+                )
+                .is_none()
                     || !result.is_unrestricted_plain()
                     || !result.additional_input_qualifications.is_empty()
                     || !result.qualification_establishments.is_empty()
                 {
-                    return Err(self.foreign(concerns, "packed arithmetic has another result shape or authority"));
+                    return Err(self.foreign(
+                        concerns,
+                        "packed arithmetic has another result shape or authority",
+                    ));
                 }
                 for argument in [left, right] {
                     let place = self.argument(argument, concerns)?;
-                    if argument.access != StructuralAccess::SharedBorrow || self.projection_type(&place, concerns) != Some(expected) {
-                        return Err(self.foreign(concerns, "packed arithmetic requires shared arrays of the result type"));
+                    if argument.access != StructuralAccess::SharedBorrow
+                        || self.projection_type(&place, concerns) != Some(expected)
+                    {
+                        return Err(self.foreign(
+                            concerns,
+                            "packed arithmetic requires shared arrays of the result type",
+                        ));
                     }
                 }
                 rows.push((fresh()?, Stored::Established));
             }
-            OperationKind::PackedIntegerUnary { operation: primitive, source } => {
-                let result = produced.ok_or_else(|| self.foreign(concerns, "packed unary operation has no owned array result"))?;
+            OperationKind::PackedIntegerUnary {
+                operation: primitive,
+                source,
+            } => {
+                let result = produced.ok_or_else(|| {
+                    self.foreign(concerns, "packed unary operation has no owned array result")
+                })?;
                 let expected = result.structural_type;
                 if terminal_semantics::packed_integer_unary_array_type(
                     self.types.iter(),
                     expected,
                     *primitive,
                     terminal_semantics::PackedArrayRole::Result,
-                ).is_none()
+                )
+                .is_none()
                     || !result.is_unrestricted_plain()
                     || !result.additional_input_qualifications.is_empty()
                     || !result.qualification_establishments.is_empty()
                 {
-                    return Err(self.foreign(concerns, "packed unary operation has another result shape or authority"));
+                    return Err(self.foreign(
+                        concerns,
+                        "packed unary operation has another result shape or authority",
+                    ));
                 }
                 let place = self.argument(source, concerns)?;
                 let Some(input_type) = self.projection_type(&place, concerns) else {
-                    return Err(self.foreign(concerns, "packed unary operation requires a shared input array"));
+                    return Err(self.foreign(
+                        concerns,
+                        "packed unary operation requires a shared input array",
+                    ));
                 };
                 if source.access != StructuralAccess::SharedBorrow
                     || terminal_semantics::packed_integer_unary_array_type(
@@ -662,9 +693,13 @@ impl<'a> Storage<'a> {
                         input_type,
                         *primitive,
                         terminal_semantics::PackedArrayRole::Input,
-                    ).is_none()
+                    )
+                    .is_none()
                 {
-                    return Err(self.foreign(concerns, "packed unary operation requires a shared array of the declared input type"));
+                    return Err(self.foreign(
+                        concerns,
+                        "packed unary operation requires a shared array of the declared input type",
+                    ));
                 }
                 rows.push((fresh()?, Stored::Established));
             }
@@ -685,6 +720,7 @@ impl<'a> Storage<'a> {
             OperationKind::PrimitiveScalarRead { .. }
             | OperationKind::StorageAddress { .. }
             | OperationKind::StorageAlignment { .. }
+            | OperationKind::FixedArrayLength { .. }
             | OperationKind::ByteSequenceLength { .. }
             | OperationKind::ElementViewLength { .. }
             | OperationKind::ByteSequenceRead { .. }
@@ -826,20 +862,21 @@ impl<'a> Storage<'a> {
     /// including multiple writes at the same point.
     pub(super) fn index_reaching_writes(&mut self) {
         let block_count = self.graph.block_count();
-        self.writes_by_block.clear();
-        self.writes_by_block.resize_with(block_count, Vec::new);
-        self.block_log_ranges.clear();
-        self.block_log_ranges.resize(block_count, 0..0);
-        for (log_index, row) in self.log.iter().enumerate() {
+        let plan = self.forming();
+        plan.writes_by_block.clear();
+        plan.writes_by_block.resize_with(block_count, Vec::new);
+        plan.block_log_ranges.clear();
+        plan.block_log_ranges.resize(block_count, 0..0);
+        for (log_index, row) in plan.log.iter().enumerate() {
             let slot = index(row.block.get());
-            if let Some(range) = self.block_log_ranges.get_mut(slot) {
+            if let Some(range) = plan.block_log_ranges.get_mut(slot) {
                 if range.start == range.end {
                     *range = log_index..(log_index + 1);
                 } else {
                     range.end = log_index + 1;
                 }
             }
-            let Some(block_roots) = self.writes_by_block.get_mut(slot) else {
+            let Some(block_roots) = plan.writes_by_block.get_mut(slot) else {
                 continue;
             };
             let mut previous = None;

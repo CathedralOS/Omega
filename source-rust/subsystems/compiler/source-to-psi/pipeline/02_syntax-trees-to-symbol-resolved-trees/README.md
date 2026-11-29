@@ -2,6 +2,8 @@
 
 Start at [resolver.rs](src/resolver.rs). A spelling such as `kit::pick` becomes a reference to a specific declaration. The source compiler can index declarations now and request a machine's implementation later.
 
+Each dependent arrow declares a local symbol whose scope is its codomain. Mathematical application arguments and result types see the symbols bound earlier in their telescope.
+
 | If you want to know… | Start here |
 | --- | --- |
 | Which targets admit a machine’s inline assembly? | [Assembly preparation](src/declarations/assembly/mod.rs) intersects the instruction catalog targets for each body. The resolved machine keeps that requirement when place instructions become ordinary assignments. |
@@ -32,7 +34,9 @@ mathematical definition or machine signature. The resolver records the
 selected core universe sort in the local scope before resolving later
 parameters. Their type references select the local binder even when a
 package type has the same name. A scalar value binder occupies only the
-value role.
+value role. Inside a foundation sort such as `Type<max(u, succ(v))>`, the
+resolver selects the universe operations and the lexical binders for `u` and
+`v`. Typing preserves those selections for the proof reader.
 
 A mathematical match binds each payload to the field selected by its case.
 References in the arm carry that field symbol and the captured subject, just

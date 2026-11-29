@@ -123,6 +123,16 @@ impl Program<'_> {
         source: RecordSource,
     ) -> StructuralTypeId {
         let id = self.records.push(record);
+        if source.declaration.is_valid() {
+            let identity = source
+                .application
+                .as_ref()
+                .map(|applied| applied.type_identity(self.typed));
+            self.record_applications
+                .entry((source.declaration.arena_index() as usize, identity))
+                .or_default()
+                .push(id);
+        }
         self.record_sources.push(source);
         id
     }
@@ -195,7 +205,7 @@ impl Program<'_> {
         reference: crate::source_state::types::TypeReferenceHandle,
     ) -> Checked<ValueType> {
         let typed = self.typed;
-        let semantic = super::source_records::semantic_reference(typed, reference, id)?;
+        let semantic = self.semantic_reference(reference, id)?;
         // The canonical layout links to a natural semantic schema. Discover
         // that same record first, with its own identity and field namespace.
         if semantic != reference {
@@ -215,7 +225,7 @@ impl Program<'_> {
         if data.quotient.is_some() && data.generic_instance.is_some() {
             return self.record_definition(id, data, None);
         }
-        let application = self.source_record_application(data, reference, id)?;
+        let application = self.source_record_application(data, reference, semantic, id)?;
         let regions = self.applied_record_regions(id, data, semantic, &application)?;
         self.record_definition(id, data, Some(application))
             .map(|value_type| with_regions(value_type, regions))
@@ -548,11 +558,28 @@ impl Program<'_> {
                 refusal
             },
         )?;
-        let known = self.record_sources.iter().find_map(|(record, source)| {
-            (source.constant_input_owner.is_none_or(|owner| owner == id)
-                && same(source.declaration, &source.application))
-            .then_some(record)
-        });
+        let matches = |source: &RecordSource| {
+            source.constant_input_owner.is_none_or(|owner| owner == id)
+                && same(source.declaration, &source.application)
+        };
+        let known = if let Some(applied) = application.as_ref().filter(|_| symbol.is_valid()) {
+            // A natural declaration can acquire an application after insertion.
+            // Both buckets retain declaration order and the same binder checks.
+            [None, Some(applied.type_identity(typed))]
+                .into_iter()
+                .filter_map(|identity| {
+                    self.record_applications
+                        .get(&(symbol.arena_index() as usize, identity))?
+                        .iter()
+                        .copied()
+                        .find(|record| self.record_sources.get(*record).is_some_and(&matches))
+                })
+                .min()
+        } else {
+            self.record_sources
+                .iter()
+                .find_map(|(record, source)| matches(source).then_some(record))
+        };
         if let Some(record) = known {
             // A field of data that contains itself names the same
             // mathematical type; there is no storage to admit again.
@@ -596,8 +623,17 @@ impl Program<'_> {
                     self.value_records.insert(position, record);
                 }
             }
-            if let Some(application) = &application {
-                self.record_application(id, record, application.reference)?;
+            if let Some(application) = application {
+                if std::sync::Arc::ptr_eq(&application.scope, &self.source_scope) {
+                    // The lookup matched this complete application. Retain it
+                    // on a previously bare nominal row without forming it again.
+                    let source = self.record_sources.get_mut(record).expect("matched record");
+                    if source.application.is_none() {
+                        source.application = Some(application);
+                    }
+                } else {
+                    self.record_application(id, record, application.reference)?;
+                }
             }
             return Ok(ValueType::record(record));
         }
@@ -900,10 +936,7 @@ impl Program<'_> {
             clause_frame.map(|frame| std::mem::replace(&mut self.source_scope, frame));
         let read = facts
             .iter()
-            .map(|fact| {
-                let fact = self.fact(id, fact)?;
-                self.clause(id, &scope, fact)
-            })
+            .map(|fact| self.data_requirement(id, &scope, fact))
             .collect::<Checked<Vec<_>>>();
         if let Some(outer) = outer_frame {
             self.source_scope = outer;
@@ -1286,7 +1319,7 @@ impl Program<'_> {
     }
 
     /// The position of the field `symbol` names in `record`'s declaration.
-    fn field_position(
+    pub(super) fn field_position(
         &self,
         id: MachineId,
         record: StructuralTypeId,
@@ -1858,75 +1891,8 @@ impl Program<'_> {
                 package_witnesses.push(self.storage_type(id, ty, value)?);
             }
         }
-        let applications = [
-            literal.application_type,
-            self.typed
-                .expression_table
-                .constructed_value_type_reference(expression),
-            self.typed
-                .expression_const_declaration(expression)
-                .map_err(spelling)?
-                .map_or_else(
-                    crate::source_state::types::TypeReferenceHandle::invalid,
-                    |constant| constant.declared_type,
-                ),
-        ];
-        let result = match applications
-            .iter()
-            .copied()
-            .find(|reference| reference.is_valid())
-        {
-            Some(reference) => {
-                // A layout storage application holds its semantic record's
-                // fields; the literal names that record and builds the
-                // storage representation.
-                let semantic =
-                    super::source_records::semantic_reference(self.typed, reference, id)?;
-                let selected = self
-                    .typed
-                    .data_application_definition(semantic)
-                    .or_else(|| self.typed.closed_data_definition(semantic))
-                    .ok_or_else(|| {
-                        unserved("literal without its exact retained record application")
-                    })?;
-                if self
-                    .typed
-                    .data_constructor_definition(semantic, literal.type_symbol)
-                    != Some(selected)
-                {
-                    return Err(typing("literal application changed its declared owner"));
-                }
-                self.record_at(id, reference)?
-            }
-            None => self.record(id, literal.type_symbol)?,
-        };
-        // A literal constructs the bare carrier: "Constructing a fresh valid
-        // carrier precedes establishing its qualification" (domains.md).
-        let ValueType::Record(record, Qualification::NONE, _) = result else {
-            return Err(typing("record literal of a scalar or a qualified type"));
-        };
-        if matches!(
-            self.data_type(id, record)?.shape,
-            crate::StorageShape::Opaque
-        ) {
-            return Err(typing(
-                "opaque literal requires its checked representation and supplied contents",
-            ));
-        }
-        let result = literal_value_type(result, expected);
+        let (result, record) = self.record_literal_type(id, expression, literal, expected)?;
         let regions = result.regions();
-        for reference in applications {
-            if reference.is_valid() {
-                self.record_application(id, record, reference)?;
-            }
-        }
-        // Stage 03 also records the literal's type as a type reference; it
-        // must be this same record, or the literal applies a generic.
-        if literal.application_type.is_valid()
-            && self.value_type(id, literal.application_type)?.erased() != result.erased()
-        {
-            return Err(unserved("record literal of an applied type"));
-        }
         // The literal constructs this carrier, so it names its fields and
         // cases without asking any domain (`authority::Opened::constructing`).
         let constructed = Opened::constructing(record);
@@ -2088,6 +2054,88 @@ impl Program<'_> {
             result: Some(result),
             source,
         })
+    }
+
+    /// A literal in an executable body and a record returned to a predicate
+    /// name the same constructed record, including its selected application.
+    pub(super) fn record_literal_type(
+        &mut self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        literal: &TableStructLiteral,
+        expected: Option<ValueType>,
+    ) -> Checked<(ValueType, StructuralTypeId)> {
+        let unserved = |what| refuse_at(id, Unserved::Expression(what));
+        let typing = |what| refuse_at(id, Unserved::Typing(what));
+        let spelling = |what| refuse_at(id, Unserved::Spelling(what));
+        let applications = [
+            literal.application_type,
+            self.typed
+                .expression_table
+                .constructed_value_type_reference(expression),
+            self.typed
+                .expression_const_declaration(expression)
+                .map_err(spelling)?
+                .map_or_else(
+                    crate::source_state::types::TypeReferenceHandle::invalid,
+                    |constant| constant.declared_type,
+                ),
+        ];
+        let result = match applications
+            .iter()
+            .copied()
+            .find(|reference| reference.is_valid())
+        {
+            Some(reference) => {
+                // A layout storage application holds its semantic record's
+                // fields; the literal names that record and builds the
+                // storage representation.
+                let semantic = self.semantic_reference(reference, id)?;
+                let selected = self
+                    .typed
+                    .data_application_definition(semantic)
+                    .or_else(|| self.typed.closed_data_definition(semantic))
+                    .ok_or_else(|| {
+                        unserved("literal without its exact retained record application")
+                    })?;
+                if self
+                    .typed
+                    .data_constructor_definition(semantic, literal.type_symbol)
+                    != Some(selected)
+                {
+                    return Err(typing("literal application changed its declared owner"));
+                }
+                self.record_at(id, reference)?
+            }
+            None => self.record(id, literal.type_symbol)?,
+        };
+        // A literal constructs the bare carrier: "Constructing a fresh valid
+        // carrier precedes establishing its qualification" (domains.md).
+        let ValueType::Record(record, Qualification::NONE, _) = result else {
+            return Err(typing("record literal of a scalar or a qualified type"));
+        };
+        if matches!(
+            self.data_type(id, record)?.shape,
+            crate::StorageShape::Opaque
+        ) {
+            return Err(typing(
+                "opaque literal requires its checked representation and supplied contents",
+            ));
+        }
+        let result = literal_value_type(result, expected);
+        for (position, &reference) in applications.iter().enumerate() {
+            if reference.is_valid() && !applications[..position].contains(&reference) {
+                self.record_application(id, record, reference)?;
+            }
+        }
+        // Stage 03 also records the literal's type as a type reference; it
+        // must be this same record, or the literal applies a generic.
+        if literal.application_type.is_valid()
+            && self.value_type(id, literal.application_type)?.erased() != result.erased()
+        {
+            return Err(unserved("record literal of an applied type"));
+        }
+        Ok((result, record))
     }
 
     /// The term a literal supplies for the erased field at `position` of
@@ -2347,7 +2395,7 @@ impl Program<'_> {
         if !conditional
             && !super::expressions::same_computation(
                 &condition,
-                &super::expressions::case_condition(subject, case),
+                &super::dispatch::case_condition(subject, case),
             )
         {
             return Err(refuse_at(

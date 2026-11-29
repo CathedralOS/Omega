@@ -490,7 +490,10 @@ pub(crate) mod atomic_outcome {
             let normalized = transport_register(builder, result.place, 0)?;
             builder.emit(
                 normalization,
-                builder.constraints.keys.copy_i64,
+                crate::instruction_selection::selection::scalar_call_abi::normalization_constraint(
+                    normalization,
+                    &builder.constraints.keys,
+                ),
                 &[observed, normalized],
                 provenance(row),
             )?;
@@ -2831,11 +2834,14 @@ pub(crate) mod primitive_locals {
             definition.definition_site,
             definition.scalar_type,
         )?;
-        builder.emit(
-            crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(
+        let (kind, key) =
+            crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
                 scalar,
-            ),
-            builder.constraints.keys.copy_i64,
+                &builder.constraints.keys,
+            );
+        builder.emit(
+            kind,
+            key,
             &[output, normalized],
             crate::instruction_selection::selection::construction::scalar_graph::value_provenance(
                 definition.value,
@@ -5090,14 +5096,12 @@ pub(crate) mod fragmented_scalar {
             definition.definition_site,
             definition.scalar_type,
         )?;
-        builder.emit(
-            crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(
+        let (kind, key) =
+            crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
                 definition.scalar_type,
-            ),
-            builder.constraints.keys.copy_i64,
-            &[value, output],
-            provenance(row),
-        )?;
+                &builder.constraints.keys,
+            );
+        builder.emit(kind, key, &[value, output], provenance(row))?;
         Ok(output)
     }
 

@@ -41,7 +41,10 @@ pub(crate) fn prepare_in_cohort(
     let mut range_sites = Vec::new();
     let mut member_sites = Vec::new();
     for (handle, node) in program.expression_table.iter_expressions_from(frontier + 1) {
-        if crate::expressions::operator_calls::forms(program, handle)[0].is_some() {
+        if matches!(node, crate::source_state::expression::ExpressionNode::Binary(binary)
+            if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact)
+            || crate::expressions::operator_calls::forms(program, handle)[0].is_some()
+        {
             operator_sites.push(handle);
         }
         match node {
@@ -92,10 +95,10 @@ pub(crate) fn prepare_in_cohort(
         for state in program.machine_states(machine) {
             sites.extend(
                 program
-                    .statement_table
-                    .iter_statements(state.statement_nodes)
-                    .filter_map(|(statement, node)| {
-                        let crate::source_state::statement::StatementNode::LocalData(local) = node
+                    .body_statement_handles(state.statement_nodes)
+                    .filter_map(|statement| {
+                        let crate::source_state::statement::StatementNode::LocalData(local) =
+                            program.statement_table.statement(statement)
                         else {
                             return None;
                         };

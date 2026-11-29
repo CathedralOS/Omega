@@ -5,11 +5,28 @@ use super::{
     ProgramPoint, Storage, index, overlap,
 };
 use terminal_check_tables::{Checked, RefusalReason};
-use terminal_psi::{
-    Operation, OperationKind, StructuralAccess, StructuralArgument, StructuralPathSegment,
-};
+
+use super::view_cells::ViewAccess;
+use terminal_psi::Operation;
+
+pub(super) enum ReadSource {
+    Place(Lineage),
+    View(ViewAccess),
+}
 
 impl<'a> Storage<'a> {
+    /// A scalar read either names a place directly or selects through a
+    /// descriptor whose backing can be recovered at the read.
+    pub(super) fn read_source(&self, operation: &Operation) -> Checked<Option<ReadSource>> {
+        if let Some(place) = self.read_leaf(operation)? {
+            return Ok(Some(ReadSource::Place(place)));
+        }
+        Ok(self
+            .indexed_view_access(operation)?
+            .filter(|access| access.stored_value.is_none())
+            .map(ReadSource::View))
+    }
+
     pub(super) fn observations_of(
         &self,
         block: BlockId,
@@ -32,12 +49,15 @@ impl<'a> Storage<'a> {
     ) -> Checked<()> {
         for block in &self.lowered.blocks {
             for (before, operation) in block.operations.iter().enumerate() {
-                let (leaf, descriptor) = if let Some(leaf) = self.read_leaf(operation)? {
-                    (leaf, None)
-                } else if let Some((descriptor, leaf)) = self.indexed_view_read(operation)? {
-                    (leaf, Some(descriptor))
-                } else {
-                    continue;
+                let (leaf, descriptor) = match self.read_source(operation)? {
+                    Some(ReadSource::Place(leaf)) => (leaf, None),
+                    Some(ReadSource::View(access)) => {
+                        let leaf = self
+                            .captured_access_cell(references, tables, &access, (block.id, before))?
+                            .unwrap_or(access.selected);
+                        (leaf, Some(access.descriptor))
+                    }
+                    None => continue,
                 };
                 let concerns = Construct::Operation(operation.id);
                 // A read through a provider reference yields a fresh scalar.
@@ -80,7 +100,7 @@ impl<'a> Storage<'a> {
                     })?
                     .id;
                 let key = self.observation_key(tables, &leaf.place);
-                self.observations[index(block.id.get())]
+                self.forming().observations[index(block.id.get())]
                     .reads
                     .entry(key)
                     .or_default()
@@ -139,55 +159,5 @@ impl<'a> Storage<'a> {
             }
         }
         Ok(true)
-    }
-
-    /// A view operation stores the descriptor path, selector and element path
-    /// separately. Reconstruct the same cell a contract selects at the call.
-    pub(super) fn indexed_view_read(
-        &self,
-        operation: &Operation,
-    ) -> Checked<Option<(Lineage, Lineage)>> {
-        let concerns = Construct::Operation(operation.id);
-        let (mut source, index, bound, element_path) = match &operation.kind {
-            OperationKind::ByteSequenceRead {
-                source,
-                index,
-                obligation,
-                ..
-            } => (
-                StructuralArgument::whole(*source, StructuralAccess::SharedBorrow),
-                *index,
-                *obligation,
-                &[][..],
-            ),
-            OperationKind::StructuralByteSequenceFieldRead {
-                source,
-                path,
-                field,
-                index,
-                obligation,
-                ..
-            } => (
-                self.byte_field_argument(*source, path, *field, concerns)?,
-                *index,
-                *obligation,
-                &[][..],
-            ),
-            OperationKind::ElementViewRead {
-                source,
-                index,
-                obligation,
-                path,
-                ..
-            } => (source.clone(), *index, *obligation, path.as_slice()),
-            _ => return Ok(None),
-        };
-        let descriptor = self.argument(&source, concerns)?;
-        source.path.push(StructuralPathSegment::RuntimeIndex {
-            index,
-            obligation: bound,
-        });
-        source.path.extend_from_slice(element_path);
-        Ok(Some((descriptor, self.argument(&source, concerns)?)))
     }
 }

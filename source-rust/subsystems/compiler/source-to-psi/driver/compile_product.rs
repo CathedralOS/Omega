@@ -4,6 +4,7 @@
 
 use crate::driver::judge_lowered_source;
 use crate::driver::resolve_and_type;
+use artifacts::compile_timings::source as stages;
 use checked_program_to_psi::provider_choice_inputs;
 use checked_program_to_psi::provider_supply;
 use diagnostics::Diagnostic;
@@ -78,6 +79,9 @@ pub struct ProductSourceInputs<'a> {
     pub declaration_scope: Option<Arc<declaration_scope::PackageDeclarationScope>>,
     pub build_host: semantic_vocabulary::source_selections::ProductTarget,
     pub targets: &'a [crate::compile_product::source_targets::SourceTarget],
+    /// Deployments requested for output from this checked Product.
+    pub realization_targets: &'a [&'a str],
+    /// Deployments whose calling contracts must be checked, including other bound entries.
     pub calling_targets: &'a [&'a str],
     pub subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     /// Entry selections from the authored Build or the core default.
@@ -235,20 +239,26 @@ pub(crate) fn prepare_lower_and_check(
     let resolve_and_type::CompletedSource {
         mut typed,
         accounting: initial_source_charges,
-    } = continuation.complete(timings)?;
+    } = timings.record_scope(stages::COMPLETE_SOURCE, |timings| {
+        continuation.complete(timings)
+    })?;
     let test = match entry {
         ProductEntry::RegisteredTest { root, .. } => Some(root),
         _ => None,
     };
-    let (activation, mut admitted) = inputs.policy.admit(&mut typed, inputs.subject, test)?;
+    let (activation, mut admitted) = timings.record_scope(stages::ADMIT_POLICY, |_| {
+        inputs.policy.admit(&mut typed, inputs.subject, test)
+    })?;
     // An interpreter choice has already had its source checked. Only the
     // interpreted successor prepares its body and acquires its dependencies.
     admitted.providers.retain(|choice| {
         choice.target != Some(semantic_vocabulary::source_selections::ProductTarget::Interpreter)
     });
-    let native_supplies = inputs
-        .native_bindings
-        .resolve(&mut typed, admitted.native_bindings)?;
+    let native_supplies = timings.record_scope(stages::RESOLVE_NATIVE, |_| {
+        inputs
+            .native_bindings
+            .resolve(&mut typed, admitted.native_bindings)
+    })?;
     *accounting = initial_source_charges;
     accounting
         .validate_charges()
@@ -273,7 +283,19 @@ pub(crate) fn prepare_lower_and_check(
             )?,
         ),
     };
-    let mut unprepared = has_defaults.then(|| typed.clone());
+    let source_defaults = if has_defaults {
+        product_provider_defaults(&typed, &default_provider_selections)?
+    } else {
+        Vec::new()
+    };
+    let mut unprepared = timings.record_scope(
+        artifacts::compile_timings::StageMeta::new(
+            "Product/retain provider fallback",
+            "TypedTrees",
+            "TypedTrees",
+        ),
+        |_| has_defaults.then(|| typed.clone()),
+    );
     let mut pass = ProductSourcePass {
         inputs,
         activation,
@@ -284,6 +306,7 @@ pub(crate) fn prepare_lower_and_check(
         native_supplies,
         roots,
         default_provider_selections,
+        source_defaults,
         entry,
         initial_accounting: accounting.clone(),
         accounting,
@@ -478,19 +501,22 @@ pub(crate) fn prepare_lower_and_check(
         }
         for provider in &pass.explicit_providers {
             usage_roots.push(provider.provider_type.symbol);
+            usage_roots.extend_from_slice(&provider.record_constants);
         }
         for supply in &pass.native_supplies {
             usage_roots.extend([supply.selection.subject, supply.selection.requirement]);
         }
-        declaration_usage
-            .observe(
-                &judged.program,
-                &[pass.inputs.subject],
-                source_provenance::DependencyScope::Product,
-                &usage_roots,
-                &roster.supplies,
-            )
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        pass.timings.record_scope(stages::OBSERVE_USAGE, |_| {
+            declaration_usage
+                .observe(
+                    &judged.program,
+                    &[pass.inputs.subject],
+                    source_provenance::DependencyScope::Product,
+                    &usage_roots,
+                    &roster.supplies,
+                )
+                .map_err(|reason| vec![Diagnostic::error(reason)])
+        })?;
     }
     Ok(CompletedProductSource {
         reach_policy: pass.inputs.reach_policy,
@@ -518,7 +544,6 @@ fn predicted_default_layouts(
     pass: &mut ProductSourcePass<'_, '_>,
     typed: &crate::source_state::TypedTrees,
 ) -> Result<Vec<provider_settlement::ChosenDefaultLayout>, Vec<Diagnostic>> {
-    let defaults = product_provider_defaults(typed, &pass.default_provider_selections)?;
     let roots = program_roots(pass.roots.direct());
     let targets = pass
         .inputs
@@ -535,7 +560,7 @@ fn predicted_default_layouts(
                 &targets,
                 &pass.explicit_providers,
                 &pass.native_supplies,
-                &defaults,
+                &pass.source_defaults,
             ))
         },
     )
@@ -570,6 +595,7 @@ struct ProductSourcePass<'a, 'f> {
     native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
     roots: ProductRoots,
     default_provider_selections: Vec<provider_choice_inputs::ProviderSelection>,
+    source_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,
     entry: ProductEntry<'f>,
     initial_accounting: crate::compile_time_invocations::SourceCompletionAccounting,
     accounting: &'f mut crate::compile_time_invocations::SourceCompletionAccounting,

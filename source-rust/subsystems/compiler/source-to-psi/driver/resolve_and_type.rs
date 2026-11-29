@@ -379,6 +379,12 @@ fn next_demand_batch_for_request(
     selections: Option<&source_declarations::source_selections::AuthoredDeclarationSelections>,
 ) -> Result<Vec<symbols::SymbolHandle>, Vec<Diagnostic>> {
     let (initial, provider_conformances, subject_sources) = initial_demand_roots(frontier, request);
+    // Handoff rejoins Build selections to their typed occurrences and Product
+    // declarations. Its inputs identify the authoring files. Executing the
+    // selected Product later demands callee bodies in its own compilation.
+    if matches!(request, BodyDemandRequest::DeclarationEntryFiles(_)) {
+        return Ok(initial);
+    }
     let require_imports = |batch: &[symbols::SymbolHandle]| {
         if let BodyDemandRequest::BuildDemand { pending, .. } = request {
             let symbols = &frontier.trees().symbols;
@@ -519,7 +525,12 @@ fn resolve_eager_bodies(
     timings: &mut CompileTimings,
 ) -> Result<resolution::DeferredResolvedFrontier, Vec<Diagnostic>> {
     let mut frontier = timings
-        .record_result(stages::RESOLVE, || resolution::resolve_deferred(request))
+        .record_result(stages::RESOLVE, || match body_demand {
+            BodyDemandRequest::DeclarationEntryFiles(files) => {
+                resolution::resolve_deferred_with_entry_files(request, files)
+            }
+            _ => resolution::resolve_deferred(request),
+        })
         .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
     if matches!(body_demand, BodyDemandRequest::Default) {
         loop {
@@ -740,15 +751,14 @@ impl SourceCompletionInput {
 /// The admitted files and reusable frontend results for one invocation.
 #[derive(Clone, Default)]
 pub struct SourcePreparation {
-    catalogue: Arc<std::sync::Mutex<crate::source_inputs::SourceCatalogue>>,
+    catalogue: Arc<std::sync::Mutex<crate::CompilationSources>>,
     pub frontends: SourceFrontends,
 }
 
 impl SourcePreparation {
     pub fn catalogue(
         &self,
-    ) -> Result<std::sync::MutexGuard<'_, crate::source_inputs::SourceCatalogue>, Vec<Diagnostic>>
-    {
+    ) -> Result<std::sync::MutexGuard<'_, crate::CompilationSources>, Vec<Diagnostic>> {
         self.catalogue
             .lock()
             .map_err(|_| vec![Diagnostic::error("source catalogue owner is poisoned")])

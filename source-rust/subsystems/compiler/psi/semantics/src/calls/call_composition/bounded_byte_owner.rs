@@ -54,8 +54,7 @@ pub(crate) fn bounded_byte_owner_capacity_in<'type_declaration, 'domain>(
     {
         return None;
     }
-    let expected_type =
-        crate::structural_declaration(types.clone(), expected.structural_type)?;
+    let expected_type = crate::structural_declaration(types.clone(), expected.structural_type)?;
     let StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity }) =
         expected_type.shape
     else {
@@ -63,11 +62,9 @@ pub(crate) fn bounded_byte_owner_capacity_in<'type_declaration, 'domain>(
     };
     let required = crate::byte_parameter_predicates_in(domains.clone(), expected)?;
     let (actual_capacity, predicates) = if argument.path.is_empty() {
-        let declaration =
-            crate::structural_declaration(types.clone(), actual.structural_type)?;
-        let StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
-            capacity,
-        }) = declaration.shape
+        let declaration = crate::structural_declaration(types.clone(), actual.structural_type)?;
+        let StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity }) =
+            declaration.shape
         else {
             return None;
         };
@@ -76,12 +73,10 @@ pub(crate) fn bounded_byte_owner_capacity_in<'type_declaration, 'domain>(
             crate::byte_parameter_predicates_in(domains.clone(), actual)?,
         )
     } else {
-        if !actual.qualifications.is_empty() || !actual.projected_qualifications.is_empty()
-        {
+        if !actual.qualifications.is_empty() || !actual.projected_qualifications.is_empty() {
             return None;
         }
-        let field =
-            crate::runtime_structural_field(types, actual.structural_type, &argument.path)?;
+        let field = crate::runtime_structural_field(types, actual.structural_type, &argument.path)?;
         let ByteSequenceCarrier::BoundedOwned { capacity } =
             field.field_type.byte_sequence_carrier()?
         else {
@@ -91,8 +86,7 @@ pub(crate) fn bounded_byte_owner_capacity_in<'type_declaration, 'domain>(
     };
     if actual_capacity != capacity
         || !predicates.implies(required)
-        || (argument.access != StructuralAccess::SharedBorrow
-            && !required.implies(predicates))
+        || (argument.access != StructuralAccess::SharedBorrow && !required.implies(predicates))
     {
         return None;
     }

@@ -385,64 +385,154 @@ pub(crate) fn operation_inputs(operation: &terminal_psi::Operation) -> Option<In
     })
 }
 
-/// Find the actual lowered operation, including terminal boundary transfer.
-/// Duplicate views of one occurrence are malformed rather than a preference.
-pub(crate) fn inputs_at(
-    caller: &TerminalMachine,
-    site: InvocationSite,
-) -> Checked<Option<Inputs<'_>>> {
-    let mut inputs = caller.blocks.iter().flat_map(|block| {
-        block
-            .operations
-            .iter()
-            .filter_map(|operation| {
-                if site != InvocationSite::Operation(operation.id) {
-                    return None;
-                }
-                operation_inputs(operation)
+/// Enumerate each executable call at its actual site, including runtime callables
+/// and owned cleanup actions.
+fn lowered_calls(machine: &TerminalMachine) -> impl Iterator<Item = (InvocationSite, Inputs<'_>)> {
+    machine.blocks.iter().flat_map(|block| {
+        block.operations.iter().filter_map(|op| {
+            Some((InvocationSite::Operation(op.id), operation_inputs(op)?))
+        }).chain(block.terminator.declared_invocation().map(|(site, inputs)| (site, Inputs::declared(inputs))))
+        .chain(block.terminator.cleanup_rosters().flat_map(|(edge, actions)| {
+            actions.iter().enumerate().filter_map(move |(ordinal, action)| {
+                let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action else { return None };
+                Some((InvocationSite::Cleanup { edge, action_ordinal: u32::try_from(ordinal).ok()? },
+                    Inputs::declared(crate::owned_cleanup::inputs(cleanup))))
             })
-            .chain(
-                block
-                    .terminator
-                    .declared_invocation()
-                    .filter(|(candidate, _)| *candidate == site)
-                    .map(|(_, inputs)| Inputs::declared(inputs)),
+        }))
+    })
+}
+
+/// Join the canonical calls with their table identities once for a machine walk.
+/// A missing or repeated occurrence on either side cannot supply a contract.
+pub(crate) struct MachineCalls<'a> {
+    sites: Vec<(InvocationSite, InvocationId, Inputs<'a>)>,
+}
+
+impl<'a> MachineCalls<'a> {
+    pub(crate) fn new(caller: &'a TerminalMachine, tables: &MachineTables) -> Checked<Self> {
+        let mut lowered = lowered_calls(caller).collect::<Vec<_>>();
+        lowered.sort_unstable_by_key(|(site, _)| *site);
+        let mut rows = tables
+            .invocations
+            .iter()
+            .map(|(id, row)| (row.site, id))
+            .collect::<Vec<_>>();
+        rows.sort_unstable();
+        let foreign = |detail| {
+            crate::refusal(
+                RefusalReason::ForeignIdentity,
+                caller.id,
+                Construct::Machine,
+                detail,
             )
-            .chain(
-                block
-                    .terminator
-                    .cleanup_rosters()
-                    .filter_map(|(edge, actions)| {
-                        let InvocationSite::Cleanup {
-                            edge: requested,
-                            action_ordinal,
-                        } = site
-                        else {
-                            return None;
-                        };
-                        if edge != requested {
-                            return None;
-                        }
-                        let action = actions.get(usize::try_from(action_ordinal).ok()?)?;
-                        let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
-                            action
-                        else {
-                            return None;
-                        };
-                        Some(Inputs::declared(crate::owned_cleanup::inputs(cleanup)))
-                    }),
-            )
-    });
-    let first = inputs.next();
-    if inputs.next().is_some() {
-        return Err(crate::refusal(
-            RefusalReason::ForeignIdentity,
-            caller.id,
-            Construct::Machine,
-            "one invocation site has multiple lowered call targets",
-        ));
+        };
+        if lowered.windows(2).any(|p| p[0].0 == p[1].0) {
+            return Err(foreign(
+                "one invocation site has multiple lowered call targets",
+            ));
+        }
+        if lowered.iter().map(|r| r.0).ne(rows.iter().map(|r| r.0)) {
+            return Err(foreign("a call does not have exactly one invocation row"));
+        }
+        let sites = lowered
+            .into_iter()
+            .zip(rows)
+            .map(|((site, inputs), (_, id))| (site, id, inputs))
+            .collect();
+        Ok(Self { sites })
     }
-    Ok(first)
+
+    pub(crate) fn get(&self, site: InvocationSite) -> Option<(InvocationId, Inputs<'a>)> {
+        let i = self.sites.binary_search_by_key(&site, |r| r.0).ok()?;
+        Some((self.sites[i].1, self.sites[i].2))
+    }
+
+    pub(crate) fn invocation(
+        &self,
+        module: &'a TerminalModule,
+        caller: &'a TerminalMachine,
+        tables: &MachineTables,
+        row: &InvocationRow,
+    ) -> Checked<Invocation<'a>> {
+        let (id, inputs) = self.get(row.site).ok_or_else(|| {
+            crate::refusal(
+                RefusalReason::ForeignIdentity,
+                caller.id,
+                Construct::Machine,
+                "invocation row restates no lowered call",
+            )
+        })?;
+        invocation_with_inputs(module, caller, tables, id, row, inputs)
+    }
+}
+
+/// Releasing an empty run returns the stored extent. Memberships on that exact
+/// field travel with it. Any new membership must name this release as an issuer.
+fn empty_release_returns_memberships(
+    module: &TerminalModule,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+) -> bool {
+    let Ok(release) =
+        terminal_semantics::empty_run_release_contract(&module.types.structural_types, boundary)
+    else {
+        return false;
+    };
+    let [run] = boundary.structural_parameters.as_slice() else {
+        return false;
+    };
+    let Some(callable) = &boundary.declaration else {
+        return false;
+    };
+    let declaration = &callable.source;
+    let (issuer, identity) = declaration.specialization.as_ref().map_or(
+        (declaration.semantic_declaration, declaration.callable),
+        |applied| {
+            (
+                applied.template_semantic_declaration,
+                applied.template_callable,
+            )
+        },
+    );
+    let backing = [terminal_psi::StructuralPathSegment::Field(release.storage)];
+    let carried: Vec<_> = run
+        .projected_qualifications
+        .iter()
+        .filter(|row| row.path == backing)
+        .map(|row| row.domain)
+        .collect();
+    release.result.qualifications.iter().all(|id| {
+        let Some(domain) = module.structural_domain(*id) else {
+            return false;
+        };
+        if domain.carrier != release.result.structural_type {
+            return false;
+        }
+        if carried.contains(id) {
+            return true;
+        }
+        let unconditional = domain.complete_predicate_theory
+            && domain
+                .predicate
+                .as_ref()
+                .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
+            && domain.byte_predicate.is_none();
+        let prerequisites =
+            domain.missing_membership_requirements(&module.types.structural_domains, &carried);
+        let authorized = domain.establishment_routes.as_ref().is_some_and(|routes| {
+            routes.iter().any(|route| match route {
+                terminal_psi::StructuralEstablishmentRoute::ExactMachine {
+                    declaration,
+                    machine_identity,
+                } => declaration.identity() == issuer && *machine_identity == identity,
+                _ => false,
+            })
+        });
+        // The closure includes the domain being issued. The issuer discharges
+        // that row; the returned backing must already satisfy every dependency.
+        unconditional
+            && authorized
+            && prerequisites.is_some_and(|missing| missing.iter().all(|row| row.id == *id))
+    })
 }
 
 pub(crate) fn invocation<'a>(
@@ -452,11 +542,37 @@ pub(crate) fn invocation<'a>(
     id: InvocationId,
     row: &InvocationRow,
 ) -> Checked<Invocation<'a>> {
+    let mut candidates = lowered_calls(caller).filter(|(site, _)| *site == row.site);
+    let refuse = |detail| {
+        crate::refusal(
+            RefusalReason::ForeignIdentity,
+            caller.id,
+            Construct::Invocation(id),
+            detail,
+        )
+    };
+    let (_, inputs) = candidates
+        .next()
+        .ok_or_else(|| refuse("invocation row restates no lowered call"))?;
+    if candidates.next().is_some() {
+        return Err(refuse(
+            "one invocation site has multiple lowered call targets",
+        ));
+    }
+    invocation_with_inputs(module, caller, tables, id, row, inputs)
+}
+
+pub(crate) fn invocation_with_inputs<'a>(
+    module: &'a TerminalModule,
+    caller: &'a TerminalMachine,
+    tables: &MachineTables,
+    id: InvocationId,
+    row: &InvocationRow,
+    inputs: Inputs<'a>,
+) -> Checked<Invocation<'a>> {
     let concerns = Construct::Invocation(id);
     let refuse =
         |detail| crate::refusal(RefusalReason::ForeignIdentity, caller.id, concerns, detail);
-    let inputs = inputs_at(caller, row.site)?
-        .ok_or_else(|| refuse("invocation row restates no lowered call"))?;
     if row.callee != inputs.callee || row.required_contract != inputs.required_contract {
         return Err(refuse(
             "invocation row and lowered call name different targets",
@@ -556,7 +672,7 @@ pub(crate) fn invocation<'a>(
                 .iter()
                 .any(|formal| !formal.additional_input_qualifications.is_empty())
                 || matches!(&boundary.result, terminal_psi::BoundaryMachineResult::Structural(result)
-                if !result.qualifications.is_empty())
+                if !result.qualifications.is_empty() && !empty_release_returns_memberships(module, boundary))
             {
                 return Err(crate::refusal(
                     RefusalReason::Unsupported,

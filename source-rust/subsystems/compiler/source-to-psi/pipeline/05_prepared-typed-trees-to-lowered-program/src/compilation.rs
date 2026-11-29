@@ -88,7 +88,7 @@ pub fn prepare_compilation(
     compilation: crate::Compilation<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Result<LoweredCompilationWithSource, Vec<diagnostics::Diagnostic>> {
-    Ok(prepare_closure(typed, compilation, publication)?.complete(RootPurpose::Execution))
+    Ok(prepare_closure(typed, compilation, publication)?.complete(RootPurpose::Execution, false))
 }
 
 /// One compilation lowered as far as its closure: the closure is read,
@@ -118,6 +118,7 @@ enum ClosureReading<'source> {
 fn collect_callee_summaries(
     prepared: &crate::publication::PreparedProgram<'_>,
     summaries: &mut crate::CalleeSummaries,
+    root: bool,
 ) {
     // A conformance witness checks the actual bodies of every selected
     // destructor and its callees to establish that automatic cleanup returns.
@@ -139,7 +140,7 @@ fn collect_callee_summaries(
             && let Some(machine) = module.machine(id)
         {
             if let Some(&symbol) = prepared.program.machines.get(id) {
-                summaries.0.insert(symbol, None);
+                summaries.rows.insert(symbol, None);
             }
             pending.extend(machine.module_invocations().map(|call| call.inputs.callee));
         }
@@ -164,11 +165,13 @@ fn collect_callee_summaries(
             })
             && let Some(&symbol) = prepared.program.machines.get(id)
         {
-            summaries.0.insert(symbol, None);
+            summaries.block(symbol);
         }
     }
     let mut requirements = prepared.program.requirements.clone();
     requirements.sort_unstable();
+    let mut inferred_inputs = prepared.program.private_inputs.clone();
+    inferred_inputs.sort_unstable();
     for (id, outcome) in prepared.outcomes.iter() {
         if requirements.binary_search(&id).is_ok() {
             continue;
@@ -182,6 +185,34 @@ fn collect_callee_summaries(
         summaries.insert(
             symbol,
             crate::CalleeSummary {
+                // A body checked with inferred arrival conditions cannot implement
+                // an unrestricted header. Keep any narrower field frame on its body.
+                fixed_inputs_and_full_write_ceiling: root
+                    && inferred_inputs.binary_search(&id).is_err()
+                    && module.machine(id).is_some_and(|body| {
+                        body.contract.published_writes.as_ref().is_none_or(|frame| {
+                            body.structural_parameters
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, formal)| {
+                                    matches!(
+                                        formal.access,
+                                        terminal_psi::exclusive_borrow_pair_pattern!()
+                                    )
+                                })
+                                .all(|(index, _)| {
+                                    frame.iter().any(|(formal, path)| {
+                                        *formal as usize == index && path.is_empty()
+                                    })
+                                })
+                        })
+                    }),
+                fixed_root_body: (root
+                    && inferred_inputs.binary_search(&id).is_err()
+                    && module
+                        .machine(id)
+                        .is_some_and(|body| !body.blocks.is_empty()))
+                .then_some(id),
                 envelope: envelope.clone(),
                 crash_routes: outcome.crash_routes.clone(),
                 completes_normally: outcome.completes_normally,
@@ -216,7 +247,11 @@ impl<'source> PreparedClosure<'source> {
     /// Prepare the mathematical signature and every conformance witness the
     /// closure and its generic forms owe, including the rows those witnesses
     /// discover in turn.
-    pub(crate) fn complete(self, root_purpose: RootPurpose) -> LoweredCompilationWithSource {
+    pub(crate) fn complete(
+        self,
+        root_purpose: RootPurpose,
+        allow_mutable_stubs: bool,
+    ) -> LoweredCompilationWithSource {
         let read = match self.reading {
             ClosureReading::Unformed(program) => {
                 return LoweredCompilationWithSource {
@@ -236,8 +271,9 @@ impl<'source> PreparedClosure<'source> {
             mut rows,
             specializations,
             selection_witnesses,
-            callee_summaries,
+            mut callee_summaries,
         } = read;
+        callee_summaries.mutable_stubs = allow_mutable_stubs.then(Default::default);
         let typed = self.typed;
         let (subjects, purpose) = &self.roots;
         // The declarations over data that contains itself are read apart from
@@ -281,6 +317,9 @@ impl<'source> PreparedClosure<'source> {
                     Default::default()
                 }
             };
+        source.used_mutable_stubs = callee_summaries
+            .mutable_stubs
+            .is_some_and(|used| used.into_inner());
         mathematics.identities = crate::identity_tables::of_forms(&forms);
         LoweredCompilationWithSource {
             source,
@@ -397,7 +436,7 @@ pub(crate) fn prepare_closure<'source>(
     let (mut closure, primary_source, signatures, prepared_applications, pending_publication) =
         match elaborated_primary {
             Ok(prepared) => {
-                collect_callee_summaries(&prepared, &mut callee_summaries);
+                collect_callee_summaries(&prepared, &mut callee_summaries, true);
                 (
                     Ok(prepared.program),
                     Some(prepared.source),
@@ -413,7 +452,9 @@ pub(crate) fn prepare_closure<'source>(
             }
         };
     let mut source = crate::SourceCorrespondence {
+        entries: compilation.entries.to_vec(),
         forms: vec![primary_source],
+        used_mutable_stubs: false,
     };
     let mut templates = Vec::new();
     let mut rows: Vec<WitnessRow<'_>> = Vec::new();
@@ -611,6 +652,9 @@ pub(crate) fn prepare_closure<'source>(
     });
     if let Ok(elaboration) = &mut closure {
         retain_installation_reach(&mut elaboration.module)?;
+        artifacts::compile_timings::counters::record_lowered_machines(
+            elaboration.module.machines.len(),
+        );
     }
     Ok(PreparedClosure {
         typed,
@@ -667,8 +711,7 @@ fn prepare_witnesses<'source>(
                         purpose,
                         outcome_subjects: Some(subjects),
                         callee_summaries: Some(callee_summaries),
-                        parallel_machines: worker_budget::current_workers() > 1
-                            && wave_end - next < 2,
+                        parallel_machines: false,
                     },
                 )?;
                 // A witness can use the same generic declaration as the selected
@@ -1050,7 +1093,7 @@ fn prepare_generic_forms(
     for generic in &prepared {
         if let Ok(forms) = &generic.forms {
             for form in forms {
-                collect_callee_summaries(form, &mut summaries);
+                collect_callee_summaries(form, &mut summaries, false);
             }
         }
     }

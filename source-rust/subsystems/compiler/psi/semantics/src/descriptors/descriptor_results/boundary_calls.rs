@@ -6,8 +6,8 @@ use super::{owned_shared_byte_descriptor_shape, plain_owned_shape};
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{PlaceId, ScalarType, StructuralTypeId};
 use terminal_psi::{
-    BoundaryContentGuarantee, BoundaryMachineDeclaration, BoundaryMachineResult,
-    OperationResult, StructuralArgument, StructuralTypeDeclaration,
+    BoundaryContentGuarantee, BoundaryMachineDeclaration, BoundaryMachineResult, OperationResult,
+    StructuralArgument, StructuralTypeDeclaration,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,15 +123,15 @@ pub fn boundary_completion_preserves_descriptor_storage<'types>(
 ) -> bool {
     if has_completion_receipts
         || declaration.structural_parameters.len() != arguments.len()
-        || declaration.content_guarantees.iter().any(|guarantee| {
-            matches!(guarantee, BoundaryContentGuarantee::RetainedBorrow(_))
-        })
+        || declaration
+            .content_guarantees
+            .iter()
+            .any(|guarantee| matches!(guarantee, BoundaryContentGuarantee::RetainedBorrow(_)))
         || !match (&declaration.result, result) {
             (BoundaryMachineResult::Unit, BoundaryCompletionResult::Unit) => true,
-            (
-                BoundaryMachineResult::Scalar(expected),
-                BoundaryCompletionResult::Scalar(actual),
-            ) => expected.scalar_type == actual,
+            (BoundaryMachineResult::Scalar(expected), BoundaryCompletionResult::Scalar(actual)) => {
+                expected.scalar_type == actual
+            }
             (
                 BoundaryMachineResult::Structural(expected),
                 BoundaryCompletionResult::Structural(actual),

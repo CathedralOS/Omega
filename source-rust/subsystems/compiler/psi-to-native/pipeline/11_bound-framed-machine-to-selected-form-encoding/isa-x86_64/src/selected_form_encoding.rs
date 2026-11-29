@@ -358,6 +358,7 @@ pub(crate) mod request_validation {
             }
             Kind::ZeroExtendU8 => (Family::ZeroExtendU8, 2, 0),
             Kind::ZeroExtendU16 => (Family::ZeroExtendU16, 2, 0),
+            Kind::ExtendIntegerWord(_) => (Family::ExtendIntegerWord, 2, 0),
             Kind::SignExtendI8 => (Family::SignExtendI8, 2, 0),
             Kind::SignExtendI16 => (Family::SignExtendI16, 2, 0),
             Kind::SignExtendI32 => (Family::SignExtendI32, 2, 0),
@@ -989,6 +990,20 @@ mod scalar_forms {
                 }
                 bytes.extend([op2, modrm(3, reg, rm)]);
             }
+            Kind::ExtendIntegerWord(extension) => {
+                let result = regs[1];
+                let count = 64 - extension.bits();
+                rr64(&mut bytes, 0x89, regs[0], result);
+                // Shift out the padding, then restore the low bits with the declared sign.
+                for operation in [4, if extension.is_signed() { 7 } else { 5 }] {
+                    bytes.extend([
+                        rex64(0, 0, result),
+                        0xc1,
+                        modrm(3, operation, result),
+                        count,
+                    ]);
+                }
+            }
             // A copy whose source and destination got the same register is
             // already complete; `mov r, r` would only spend a slot.
             Kind::CopyI64 if regs[0] == regs[1] => {}
@@ -1228,6 +1243,7 @@ mod scalar_forms {
             | Kind::ZeroExtendU32
             | Kind::BitwiseNotI64
             | exact_add_or_sub_pair_pattern!(..) => (vec![0], vec![1], false),
+            Kind::ExtendIntegerWord(_) => (vec![0], vec![1], true),
             Kind::CompareI64Zero | Kind::CompareI64Immediate { .. } => (vec![0], vec![], true),
             Kind::CompareI64 => (vec![0, 1], vec![], true),
             Kind::ExactDivideU64 { .. } => (vec![0, 1, 3], vec![2], true),
@@ -1303,23 +1319,7 @@ mod scalar_forms {
                     Kind::CompareI64Zero | Kind::CompareI64 | Kind::CompareI64Immediate { .. }
                 ) {
                     e.implicit_unit_defs = units("condition_flags");
-                }
-                if matches!(
-                    kind,
-                    Kind::ExactSubtractI64 { .. }
-                        | Kind::WrappingSubtractI64
-                        | Kind::ExactMultiplyI64 { .. }
-                        | Kind::WrappingMultiplyI64
-                        | Kind::WrappingShiftLeftI64
-                        | Kind::WrappingShiftRightI64
-                        | Kind::WrappingShiftRightU64
-                        | exact_shift_i64_pair_pattern!()
-                        | Kind::ExactShiftRightU64 { .. }
-                        | Kind::BitwiseAndI64
-                        | Kind::BitwiseOrI64
-                        | Kind::BitwiseXorI64
-                ) || (writes_rflags && matches!(kind, Kind::MaterializeI64 { .. }))
-                {
+                } else if writes_rflags {
                     e.implicit_unit_clobbers = units("condition_flags");
                 }
                 if matches!(
@@ -1337,7 +1337,6 @@ mod scalar_forms {
                     e.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
                 }
                 if matches!(kind, exact_wrapping_divrem_set_pattern!(..)) {
-                    e.implicit_unit_clobbers = units("condition_flags");
                     e.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
                 }
                 e
@@ -2392,6 +2391,14 @@ mod tests {
         let place = PlaceId::new(2).unwrap();
         let ob = ObligationId::new(1).unwrap();
         let fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
+        let extend_thirteen = |sign| {
+            let integer = semantic_vocabulary::ClosedIntegerType::new(sign, 13).unwrap();
+            Kind::ExtendIntegerWord(
+                selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
+            )
+        };
+        use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
+
         let svc = ServiceId::new(1).unwrap();
         let cases: &[(Kind, Family, u32, &[&str], &[u8])] = &[
             (
@@ -2502,6 +2509,20 @@ mod tests {
                 0,
                 &["rax", "rcx"],
                 &[0x40, 0x89, 0xc1],
+            ),
+            (
+                extend_thirteen(Unsigned),
+                Family::ExtendIntegerWord,
+                0,
+                &["rax", "rcx"],
+                &[0x48, 0x89, 0xc1, 0x48, 0xc1, 0xe1, 51, 0x48, 0xc1, 0xe9, 51],
+            ),
+            (
+                extend_thirteen(Signed),
+                Family::ExtendIntegerWord,
+                0,
+                &["r8", "r8"],
+                &[0x4d, 0x89, 0xc0, 0x49, 0xc1, 0xe0, 51, 0x49, 0xc1, 0xf8, 51],
             ),
             (
                 Kind::SignExtendI8,
@@ -2664,10 +2685,28 @@ mod tests {
                 &[0x66, 0x4d, 0x0f, 0x6e, 0xff],
             ),
         ];
+        let constraints = crate::validate_x86_64_register_constraint_catalog(
+            crate::x86_64_register_constraint_catalog(p),
+            p,
+        )
+        .unwrap();
+        let catalog =
+            crate::x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap();
         for &(kind, family, variant, names, expected) in cases {
             let ops = views(p, names);
             let key = Key { family, variant };
             let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+            let planned = catalog
+                .declarations
+                .iter()
+                .flat_map(|declaration| &declaration.alternatives)
+                .find(|alternative| alternative.key == key)
+                .unwrap();
+            assert_eq!(
+                enc.footprint().encoded,
+                planned.encoded,
+                "{kind:?} v{variant}"
+            );
             assert_eq!(enc.bytes(), expected, "{kind:?} v{variant}");
             assert_eq!(
                 validate_x86_64_selected_form_encoding(p, kind, key, &ops, expected).unwrap(),

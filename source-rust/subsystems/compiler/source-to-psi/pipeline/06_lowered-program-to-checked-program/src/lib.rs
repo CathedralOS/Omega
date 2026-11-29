@@ -481,7 +481,7 @@ impl Discharge {
                 let resolve = |rows: &[KnowledgeId]| {
                     rows.iter()
                         .map(|row| {
-                            knowledge_proposition(tables, *row).cloned().ok_or_else(|| {
+                            knowledge_proposition(tables, *row).ok_or_else(|| {
                                 refusal(
                                     RefusalReason::ForeignIdentity,
                                     machine,
@@ -565,6 +565,9 @@ pub(crate) struct ElaborationView<'a> {
 }
 
 pub(crate) struct PreparedDischarge<'l> {
+    structures: Option<MachineStructures>,
+    reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
+    invalidated_analyses: Vec<usize>,
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     unreached: Unreached,
     law_instances: Vec<MachineId>,
@@ -640,21 +643,6 @@ pub(crate) fn prepare_discharge<'l>(
             )
         },
     )?;
-    // A caller may retain old contents only outside the callee's actual
-    // writes. Check every published frame before summaries or knowledge can
-    // use it. Low-level proof reconstruction still states a conditional
-    // judgment; this whole-module route owns admission of those premises.
-    terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module).map_err(
-        |error| {
-            Refusal::at(
-                RefusalReason::ForeignIdentity,
-                error
-                    .machine
-                    .map_or(terminal_check_tables::RefusalSite::Program, Into::into),
-                error.detail,
-            )
-        },
-    )?;
     // Results before inputs: what a helper returns is a fact its caller
     // may pass on to the next private helper, whose inferred input
     // condition is described from the caller's facts.
@@ -672,7 +660,7 @@ pub(crate) fn prepare_discharge<'l>(
     let mut unreached = Unreached::new(elaboration);
     scope.infer_results(&mut unreached, &inhabitation, activity)?;
     scope.infer_inputs(&mut unreached, &inhabitation, activity)?;
-    scope.infer_results(&mut unreached, &inhabitation, activity)?;
+    result_summaries::infer(&mut scope, &mut unreached, &inhabitation, activity, true)?;
     scope.infer_crash_routes(&mut unreached, &inhabitation, activity)?;
     scope.finalize_callable_refinements(activity)?;
     let mut law_instances = scope
@@ -701,8 +689,14 @@ pub(crate) fn prepare_discharge<'l>(
         .collect();
     let identities =
         identities.map(|table| equality::check_identity_table(&scope.source().module, table));
-    let (inferred_calls, inferred_results) = scope.into_inferred();
+    let (inferred_calls, inferred_results, structures, reusable_analyses, mut invalidated_analyses) =
+        scope.into_inferred();
+    invalidated_analyses.sort_unstable();
+    invalidated_analyses.dedup();
     Ok(PreparedDischarge {
+        structures,
+        reusable_analyses,
+        invalidated_analyses,
         inhabitation,
         unreached,
         law_instances,
@@ -724,6 +718,9 @@ pub(crate) fn finish_discharge<'m>(
     activity: &mut ProofSearchActivity,
 ) -> Checked<Discharge> {
     let PreparedDischarge {
+        structures,
+        reusable_analyses: _,
+        invalidated_analyses: _,
         inhabitation,
         unreached,
         law_instances,
@@ -740,12 +737,13 @@ pub(crate) fn finish_discharge<'m>(
         detail: detail.to_owned(),
         obligation: None,
     })?;
-    let formed = formation::FormedModule::new(
+    let mut formed = formation::FormedModule::new(
         module,
         view.nominal_calls,
         view.schemas,
         view.domain_sources,
     );
+    formed.structures = structures.as_ref();
     let inputs = machine_inputs::PreparedMachineInputs::new(
         module,
         view.sources,
@@ -869,9 +867,12 @@ pub(crate) fn discharge_inner(
     laws: &[laws::LawJudgment],
     activity: &mut ProofSearchActivity,
 ) -> Checked<Discharge> {
-    let prepared = prepare_discharge(elaboration, laws, None, activity)?;
+    let mut prepared = prepare_discharge(elaboration, laws, None, activity)?;
+    let reusable = prepared.reusable_analyses.take();
+    let invalidated = std::mem::take(&mut prepared.invalidated_analyses);
     let module = &elaboration.module;
-    let analyses = terminal_semantics::ModuleAnalyses::new(module).map_err(|error| {
+    let analyses =
+        ReplayScope::build_analyses(module, reusable, &invalidated).map_err(|error| {
         refusal(
             RefusalReason::Unsupported,
             error.machine(),
@@ -1021,6 +1022,7 @@ fn machine(
     }
     let (prepared, mut discharge) = with_prepared_machine(
         formed,
+        None,
         id,
         tables,
         inhabitation,
@@ -1042,8 +1044,7 @@ fn machine(
         },
     )?;
     if !branches.is_empty() {
-        discharge.branch_warnings =
-            branch_warnings::Deferred::new(prepared.graph, prepared.context);
+        discharge.branch_warnings = branch_warnings::Deferred::new(prepared.structure);
     }
     Ok(discharge)
 }
@@ -1097,8 +1098,13 @@ fn check_prepared_machine(
     // downstream obligations."). A declared one holds because every arrival
     // proves it, and the closure is accepted only when every obligation is
     // discharged (`judge`).
-    let weakened_joins =
-        prepared.check_joins(tables, &mut decided, unreached, law_instances, activity)?;
+    let weakened_joins = prepared.check_joins(
+        tables,
+        Some(&mut decided),
+        unreached,
+        law_instances,
+        activity,
+    )?;
     let PreparedMachine {
         lowered,
         types,
@@ -1140,17 +1146,15 @@ fn check_prepared_machine(
             analyses, lowered,
         )
         .map_err(|detail| refusal(RefusalReason::Unestablished, id, Construct::Machine, detail))?;
-    let mut knowledge = KnowledgeIndex::new(graph, tables, id)?;
+    let mut knowledge = KnowledgeIndex::new(graph, tables)?;
     let has_call_congruence = tables
         .knowledge
         .iter()
         .any(|(_, row)| matches!(row.justification, Justification::CallCongruence { .. }));
-    let identity_known = tables.knowledge.iter().any(|(_, row)| {
-        matches!(
-            tables.propositions.get(row.proposition),
-            Some(Proposition::DeclarationIdentity(_))
-        )
-    });
+    let identity_known = tables
+        .knowledge
+        .iter()
+        .any(|(_, row)| tables.propositions.is_declaration_identity(row.proposition));
     for (index, (obligation, row)) in tables.obligations.iter().enumerate() {
         if decided[index].is_some() {
             continue;
@@ -1247,16 +1251,7 @@ fn check_prepared_machine(
             if let Proposition::DeclarationIdentity(clause) = &goal
                 && !clause.is_float_meaning()
             {
-                // Arithmetic can certify the same-type comparison directly. An
-                // enclosing record's identity or a cited law can also prove
-                // these operands identical through the mathematical signature.
-                if clause.integer_subjects().is_some() {
-                    match certify(goal.clone()) {
-                        Err(refusal) if matches!(refusal.reason, RefusalReason::Unproved(_)) => {}
-                        verdict => return verdict,
-                    }
-                }
-                return match row.kind {
+                return decide_identity(clause, certify, || match row.kind {
                     ObligationKind::NormalGuarantee { exit, .. } => {
                         let mut at_exit = storage.at_return(
                             references,
@@ -1293,7 +1288,7 @@ fn check_prepared_machine(
                         &mut storage.at_entry(references, tables),
                     )
                     .map(Discharged::Identity),
-                };
+                });
             }
             if let Some(carry) = &carrier
                 && let Ok(evidence) = carry.certify(
@@ -1680,7 +1675,7 @@ fn check_prepared_machine(
 /// Fills one machine's knowledge table from its lowered form: entry
 /// `requires`, result equations and field-read equations, branch
 /// conditions, dispatch bindings and callee guarantees.
-fn fill_knowledge<'a>(
+fn form_body_facts<'a>(
     module: &TerminalModule,
     id: MachineId,
     lowered: &TerminalMachine,
@@ -1692,36 +1687,6 @@ fn fill_knowledge<'a>(
     ),
 ) -> Checked<()> {
     let edge_entries = owned_cleanup::edge_entry_points(lowered, tables)?;
-    theorems::fill(module, id, tables, (storage, &mut *references))?;
-    for (clause, proposition) in lowered.contract.requires.iter().enumerate() {
-        let mut premises =
-            entry_snapshot_conjuncts(proposition, &mut storage.at_entry(references, tables))
-                .map_err(|unbound| unbound.refusal(id, Construct::Machine))?;
-        // A clause over a shared input's cell is also stated over the input
-        // itself, so a call that selects the cell with an equal value of
-        // another identity reads the same term (`at_entry_over_shared_inputs`).
-        // Both forms state the one clause at entry; nothing new is assumed.
-        let over_inputs = entry_snapshot_conjuncts(
-            proposition,
-            &mut storage.at_entry_over_shared_inputs(references, tables),
-        )
-        .map_err(|unbound| unbound.refusal(id, Construct::Machine))?;
-        for stated in over_inputs {
-            if !premises.contains(&stated) {
-                premises.push(stated);
-            }
-        }
-        for stated in premises {
-            push_knowledge(
-                tables,
-                stated,
-                ProgramPoint::BlockEntry(lowered.entry),
-                Justification::EntryRequirement {
-                    clause: position(clause, id)?,
-                },
-            );
-        }
-    }
     // A sum holds exactly one case at each boundary its case is named at.
     for (point, after, premise) in storage.case_name_premises(tables)? {
         push_knowledge(
@@ -1771,7 +1736,7 @@ fn fill_knowledge<'a>(
                 .read_premises(references, tables, operation)?
                 .into_iter()
                 .chain(storage.returned_type_premises(references, tables, operation)?)
-                .chain(storage.subslice_predicate_premises(references, operation)?)
+                .chain(storage.subslice_predicate_premises(references, tables, operation)?)
             {
                 push_knowledge(
                     tables,
@@ -1840,6 +1805,52 @@ fn fill_knowledge<'a>(
             );
         }
     }
+    Ok(())
+}
+
+/// Inference can strengthen a machine's entry or a callee's result. Bind those
+/// clauses in the current module after installing the fixed body facts.
+fn fill_contract_facts<'a>(
+    module: &TerminalModule,
+    id: MachineId,
+    lowered: &TerminalMachine,
+    tables: &mut MachineTables,
+    (storage, references): (
+        &places::Storage<'a>,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
+    ),
+) -> Checked<()> {
+    theorems::fill(module, id, tables, (storage, &mut *references))?;
+    for (clause, proposition) in lowered.contract.requires.iter().enumerate() {
+        let mut premises =
+            entry_snapshot_conjuncts(proposition, &mut storage.at_entry(references, tables))
+                .map_err(|unbound| unbound.refusal(id, Construct::Machine))?;
+        // A clause over a shared input's cell is also stated over the input
+        // itself, so a call that selects the cell with an equal value of
+        // another identity reads the same term (`at_entry_over_shared_inputs`).
+        // Both forms state the one clause at entry; nothing new is assumed.
+        let over_inputs = entry_snapshot_conjuncts(
+            proposition,
+            &mut storage.at_entry_over_shared_inputs(references, tables),
+        )
+        .map_err(|unbound| unbound.refusal(id, Construct::Machine))?;
+        for stated in over_inputs {
+            if !premises.contains(&stated) {
+                premises.push(stated);
+            }
+        }
+        for stated in premises {
+            push_knowledge(
+                tables,
+                stated,
+                ProgramPoint::BlockEntry(lowered.entry),
+                Justification::EntryRequirement {
+                    clause: position(clause, id)?,
+                },
+            );
+        }
+    }
+    let sites = call_contracts::MachineCalls::new(lowered, tables)?;
     for invocation in tables.invocations.keys().collect::<Vec<_>>() {
         let row = terminal_check_tables::row(
             &tables.invocations,
@@ -1852,7 +1863,7 @@ fn fill_knowledge<'a>(
             action_ordinal,
         } = row.site
         {
-            let call = call_contracts::invocation(module, lowered, tables, invocation, row)?;
+            let call = sites.invocation(module, lowered, tables, row)?;
             let formals = call.structural_inputs();
             let ensures = call.contract.ensures.scalar_clauses();
             let mut inputs = storage.at_cleanup_call(
@@ -1901,7 +1912,7 @@ fn fill_knowledge<'a>(
             | InvocationSite::ExternalCompletion(_)
             | InvocationSite::Cleanup { .. } => continue,
         };
-        let call = call_contracts::invocation(module, lowered, tables, invocation, row)?;
+        let call = sites.invocation(module, lowered, tables, row)?;
         let contract = &call.contract;
         let erased = erased_actuals(contract, call.inputs, id, invocation)?;
         // What this call returns as the selected operation a clause of
@@ -2078,21 +2089,102 @@ impl<'r, 'm> ModuleReplays<'r, 'm> {
 
 /// What deciding one machine's obligations needs: value types, dominance,
 /// and the proposition context; filling the knowledge table on the way.
-// Checking reads the graph and context; test support also reads the rest.
-#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
-pub(crate) struct Prepared<'r> {
+/// Inference publishes contracts and proof rows. The control-flow edges,
+/// value declarations and structural places are fixed when lowering finishes.
+pub(crate) struct MachineStructure {
+    rankings: Checked<rankings::Plan>,
+    join_plan: joins::JoinPlan,
     pub(crate) types: IdTable<ValueId, ScalarType>,
     pub(crate) graph: Graph,
     pub(crate) context: PropositionContext,
+    storage_boundaries: Checked<std::sync::Arc<places::StorageBoundaries>>,
+}
+
+/// Storage and scalar facts can depend on the current contracts of other
+/// machines. Reuse them only while the module has the same contracts.
+struct MachineProofInputs {
+    storage: std::sync::Arc<places::StoragePlan>,
+    facts: terminal_check_tables::MachineKnowledge,
+    propositions: terminal_check_tables::MachinePropositions,
+}
+
+struct FormedMachine {
+    structure: std::sync::Arc<MachineStructure>,
+    inputs: std::sync::OnceLock<MachineProofInputs>,
+}
+
+type MachineStructures = IdTable<MachineId, Checked<FormedMachine>>;
+
+impl MachineStructure {
+    fn new(
+        lowered: &TerminalMachine,
+        tables: &MachineTables,
+        declarations: &[terminal_psi::StructuralTypeDeclaration],
+    ) -> Checked<Self> {
+        let id = lowered.id;
+        let types = tables.values.map(|_, row| row.scalar_type);
+        let graph = Graph::new(id, lowered, tables)?;
+        // A value of a type parameter has no type the kernel could hold it at,
+        // so the context does not list it (`concrete`). The machine's own places
+        // are listed so a goal may name one: a byte predicate of an input view
+        // (`Storage::byte_source`) stays a term over that input's place.
+        let context = PropositionContext::from_value_types_and_places(
+            types
+                .iter()
+                .filter(|(value, _)| {
+                    tables
+                        .values
+                        .get(*value)
+                        .is_none_or(|row| row.rigid.is_none())
+                })
+                .map(|(value, scalar_type)| (value, *scalar_type)),
+            lowered
+                .structural_places
+                .iter()
+                .map(|place| (place.id, place.kind)),
+        )
+        .map_err(|_| {
+            refusal(
+                RefusalReason::Unsupported,
+                id,
+                Construct::Machine,
+                "value types do not form a proposition context",
+            )
+        })?;
+        Ok(Self {
+            rankings: rankings::form(lowered, tables, &graph, declarations),
+            join_plan: joins::JoinPlan::form(lowered, tables, &graph)?,
+            storage_boundaries: places::StorageBoundaries::form(id, lowered, tables, &graph),
+            types,
+            graph,
+            context,
+        })
+    }
+}
+
+impl std::ops::Deref for Prepared<'_> {
+    type Target = MachineStructure;
+
+    fn deref(&self) -> &Self::Target {
+        &self.structure
+    }
+}
+
+// Checking reads the graph and context; test support also reads the rest.
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
+pub(crate) struct Prepared<'r> {
+    structure: std::sync::Arc<MachineStructure>,
     /// The machine's borrowed-storage closure; shared rows borrow the
     /// module's analyses.
     reference_graph: terminal_semantics::DescriptorRows<'r>,
-    ranking_bindings: rankings::Bindings,
+    ranking_bindings: std::sync::Arc<rankings::Bindings>,
 }
 
 /// The checking continuation borrows the same descriptor and storage analysis
 /// that admitted rankings and filled knowledge. It cannot outlive preparation.
 struct PreparedMachine<'scope, 'analysis> {
+    formed_body_facts: bool,
+    join_plan: &'scope joins::JoinPlan,
     module: &'analysis TerminalModule,
     lowered: &'analysis TerminalMachine,
     id: MachineId,
@@ -2111,13 +2203,15 @@ impl PreparedMachine<'_, '_> {
     fn check_joins(
         &mut self,
         tables: &mut MachineTables,
-        decided: &mut [Option<Checked<Discharged>>],
+        decided: Option<&mut [Option<Checked<Discharged>>]>,
         unreached: &[ValueId],
         law_instances: equality::LawScope<'_>,
         activity: &mut ProofSearchActivity,
     ) -> Checked<Vec<BlockId>> {
         joins::check(
             &joins::Machine {
+                formed_body_facts: self.formed_body_facts,
+                plan: self.join_plan,
                 module: self.module,
                 lowered: self.lowered,
                 storage: self.storage,
@@ -2146,12 +2240,19 @@ impl PreparedMachine<'_, '_> {
         activity: &mut ProofSearchActivity,
     ) -> Checked<Vec<ValueId>> {
         let beyond = unreached.values(self.lowered, tables);
-        let mut decided = (0..tables.obligations.len())
-            .map(|_| None)
-            .collect::<Vec<_>>();
+        if !self.join_plan.has_work()
+            && !self
+                .module
+                .proofs
+                .scalar_block_invariants
+                .iter()
+                .any(|row| row.machine == self.id)
+        {
+            return Ok(beyond);
+        }
         self.check_joins(
             tables,
-            &mut decided,
+            None,
             &beyond,
             equality::LawScope {
                 instances: &[],
@@ -2179,15 +2280,16 @@ impl Prepared<'_> {
 /// Fills `tables.knowledge` from the lowered form and builds what deciding
 /// needs. Knowledge already present is kept: it is this machine's own.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn prepare(
-    formed: formation::FormedModule<'_>,
+pub(crate) fn prepare<'module>(
+    formed: formation::FormedModule<'module>,
     id: MachineId,
     tables: &mut MachineTables,
-) -> Checked<Prepared<'static>> {
+) -> Checked<Prepared<'module>> {
     let module = formed.source();
     let inhabitation = prepare_inhabitation(module, id)?;
     with_prepared_machine(
         formed,
+        None,
         id,
         tables,
         &inhabitation,
@@ -2218,8 +2320,14 @@ fn prepare_inhabitation(
 /// machine. The returned values own no borrow of this local working state.
 /// `rows` says where the row check takes the machine's claims from; only a
 /// machine check of the settled module shares the module's replays.
-fn with_prepared_machine<'r, Outcome>(
-    formed: formation::FormedModule<'_>,
+type InferenceAnalyses<'a> = Result<
+    terminal_semantics::ModuleAnalyses<'a>,
+    terminal_semantics::descriptor_results::DescriptorGraphError,
+>;
+
+fn with_prepared_machine<'r, 'module: 'r, Outcome>(
+    formed: formation::FormedModule<'module>,
+    inference_analyses: Option<&'r InferenceAnalyses<'module>>,
     id: MachineId,
     tables: &mut MachineTables,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
@@ -2231,15 +2339,38 @@ fn with_prepared_machine<'r, Outcome>(
     let machines = &module.machines;
     let lowered = terminal_machine(machines, id, id)?;
     let fill = tables.knowledge.is_empty();
-    let types = tables.values.map(|_, row| row.scalar_type);
+    let local_inputs = std::sync::OnceLock::new();
+    let (structure, inputs) = match formed.structures {
+        Some(rows) => {
+            let machine = terminal_check_tables::row(rows, id, id, Construct::Machine)?
+                .as_ref()
+                .map_err(Clone::clone)?;
+            (machine.structure.clone(), &machine.inputs)
+        }
+        None => (
+            std::sync::Arc::new(MachineStructure::new(
+                lowered,
+                tables,
+                &module.types.structural_types,
+            )?),
+            &local_inputs,
+        ),
+    };
+    let MachineStructure {
+        rankings,
+        join_plan,
+        types,
+        graph,
+        context,
+        storage_boundaries,
+    } = structure.as_ref();
     // Before anything is decided: the rows must be the ones the lowered form
     // owes, at its points, or deciding every row proves nothing (`minted`).
     // A consumer re-checking a saved proof decides rows too, so it checks
     // them the same way.
     let normal_guarantees =
-        minted::follow_the_lowered_form(id, module, lowered, tables, &types, inhabitation, rows)?;
-    let graph = Graph::new(id, lowered, tables)?;
-    theorems::validate(module, lowered, tables, &graph)?;
+        minted::follow_the_lowered_form(id, module, lowered, tables, types, inhabitation, rows)?;
+    theorems::validate(module, lowered, tables, graph)?;
     // A machine check of the module the replays were built from reads the
     // module's analyses. Inference checks a module it is still editing, so
     // it builds this machine's closure and type index alone.
@@ -2248,31 +2379,42 @@ fn with_prepared_machine<'r, Outcome>(
             .analyses(module)
             .map(|analyses| (analyses, summaries))
     });
-    let reference_graph = places::reference_graph_with_generic_calls(
-        module,
-        shared.map(|(analyses, _)| analyses),
-        id,
-        formed.nominal_calls(),
-        formed.schemas,
-    )?;
-    let (context, ranking_bindings, result) = {
+    let reference_graph = match inference_analyses.and_then(|batch| batch.as_ref().ok()) {
+        Some(analyses) => places::reference_graph_with_generic_calls(
+            module,
+            Some(analyses),
+            id,
+            formed.nominal_calls(),
+            formed.schemas,
+        )?,
+        None => places::reference_graph_with_generic_calls(
+            module,
+            shared.map(|(analyses, _)| analyses),
+            id,
+            formed.nominal_calls(),
+            formed.schemas,
+        )?,
+    };
+    let (ranking_bindings, result) = {
         let independent;
+        let kind = terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage;
         let (mut references, type_index) = match shared {
             Some((analyses, summaries)) => {
-                let mut references = analyses.analysis(
-                    terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                    &reference_graph,
-                );
-                // The analyses share summaries over the rows they share.
-                // Rows built with the module's nominal calls share the
-                // summaries replayed from those same rows.
+                let mut references = analyses.analysis(kind, &reference_graph);
                 if let terminal_semantics::DescriptorRows::Owned(_) = &reference_graph {
                     references.share_summaries(&summaries.borrowed_storage, formed.nominal_calls());
                 }
                 (references, analyses.types())
             }
             None => {
-                independent = terminal_semantics::ModuleAnalyses::new(module).map_err(|error| {
+                let result = match inference_analyses {
+                    Some(batch) => batch,
+                    None => {
+                        independent = terminal_semantics::ModuleAnalyses::new(module);
+                        &independent
+                    }
+                };
+                let analyses = result.as_ref().map_err(|error| {
                     refusal(
                         RefusalReason::Unsupported,
                         id,
@@ -2280,25 +2422,55 @@ fn with_prepared_machine<'r, Outcome>(
                         &error.in_module(module),
                     )
                 })?;
-                (
-                    independent.analysis(
-                        terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                        &reference_graph,
-                    ),
-                    independent.types(),
-                )
+                (analyses.analysis(kind, &reference_graph), analyses.types())
             }
         };
-        let storage = places::Storage::new(
-            id,
-            lowered,
-            module,
-            &graph,
-            tables,
-            &types,
-            type_index,
-            &mut references,
-        )?;
+        let storage = match inputs.get() {
+            Some(input) => places::Storage::for_plan(
+                id,
+                lowered,
+                module,
+                graph,
+                type_index,
+                input.storage.clone(),
+            ),
+            None => places::Storage::from_boundaries(
+                id,
+                lowered,
+                module,
+                graph,
+                tables,
+                types,
+                type_index,
+                &mut references,
+                storage_boundaries.clone()?,
+            )?,
+        };
+        // Form the body facts during the first real check. The descriptor
+        // analysis and storage are already live here, including for a witness.
+        // Requirements with no body never request these facts.
+        if formed.structures.is_some() && inputs.get().is_none() {
+            let prior_facts = std::mem::take(&mut tables.knowledge);
+            let prior_propositions = std::mem::take(&mut tables.propositions);
+            let formed_facts = form_body_facts(
+                module,
+                id,
+                lowered,
+                tables,
+                types,
+                (&storage, &mut references),
+            );
+            let mut facts = std::mem::replace(&mut tables.knowledge, prior_facts);
+            let mut propositions = std::mem::replace(&mut tables.propositions, prior_propositions);
+            formed_facts?;
+            facts.share_body();
+            propositions.share_body();
+            let _ = inputs.set(MachineProofInputs {
+                storage: storage.shared_plan(),
+                facts,
+                propositions,
+            });
+        }
         // domains.md: "Mutation invalidates subject-bound facts unless
         // preserved or re-established." A routed domain is re-established
         // only by a machine its declaration names, so any other machine
@@ -2317,54 +2489,39 @@ fn with_prepared_machine<'r, Outcome>(
                 ),
             ));
         }
-        let ranking_bindings = rankings::admit(lowered, tables, &graph, &storage, &mut references)?;
+        let ranking_bindings = rankings
+            .as_ref()
+            .map_err(Clone::clone)?
+            .admit(&storage, &mut references)?;
         if fill {
             storage.owed_are_minted(tables)?;
-            fill_knowledge(
-                module,
-                id,
-                lowered,
-                tables,
-                &types,
-                (&storage, &mut references),
-            )?;
+            match inputs.get() {
+                Some(input) => {
+                    tables.knowledge.clone_from(&input.facts);
+                    tables.propositions.clone_from(&input.propositions);
+                }
+                None => form_body_facts(
+                    module,
+                    id,
+                    lowered,
+                    tables,
+                    types,
+                    (&storage, &mut references),
+                )?,
+            }
+            fill_contract_facts(module, id, lowered, tables, (&storage, &mut references))?;
         }
 
-        // A value of a type parameter has no type the kernel could hold it at,
-        // so the context does not list it (`concrete`). The machine's own places
-        // are listed so a goal may name one: a byte predicate of an input view
-        // (`Storage::byte_source`) stays a term over that input's place.
-        let context = PropositionContext::from_value_types_and_places(
-            types
-                .iter()
-                .filter(|(value, _)| {
-                    tables
-                        .values
-                        .get(*value)
-                        .is_none_or(|row| row.rigid.is_none())
-                })
-                .map(|(value, scalar_type)| (value, *scalar_type)),
-            lowered
-                .structural_places
-                .iter()
-                .map(|place| (place.id, place.kind)),
-        )
-        .map_err(|_| {
-            refusal(
-                RefusalReason::Unsupported,
-                id,
-                Construct::Machine,
-                "value types do not form a proposition context",
-            )
-        })?;
         let result = check(
             PreparedMachine {
+                formed_body_facts: fill && inputs.get().is_some() && formed.structures.is_some(),
+                join_plan,
                 module,
                 lowered,
                 id,
-                types: &types,
-                graph: &graph,
-                context: &context,
+                types,
+                graph,
+                context,
                 ranking_bindings: &ranking_bindings,
                 normal_guarantees: &normal_guarantees,
                 storage: &storage,
@@ -2372,13 +2529,11 @@ fn with_prepared_machine<'r, Outcome>(
             },
             tables,
         )?;
-        (context, ranking_bindings, result)
+        (ranking_bindings, result)
     };
     Ok((
         Prepared {
-            types,
-            graph,
-            context,
+            structure,
             reference_graph,
             ranking_bindings,
         },
@@ -2438,7 +2593,7 @@ fn push_knowledge(
     available_from: ProgramPoint,
     justification: Justification,
 ) {
-    let proposition = tables.propositions.push(proposition);
+    let proposition = tables.propositions.intern(proposition);
     tables.knowledge.push(KnowledgeRow {
         proposition,
         available_from,
@@ -2448,7 +2603,7 @@ fn push_knowledge(
 }
 
 /// The proposition a knowledge row states.
-fn knowledge_proposition(tables: &MachineTables, row: KnowledgeId) -> Option<&Proposition> {
+fn knowledge_proposition(tables: &MachineTables, row: KnowledgeId) -> Option<Proposition> {
     let row = tables.knowledge.get(row)?;
     tables.propositions.get(row.proposition)
 }
@@ -3272,6 +3427,182 @@ fn decide(
     verify(context, id, obligation, goal, hypotheses, certificate)
 }
 
+/// A portable identity over scalar values may follow from the alternatives
+/// in a premise. The bounded prover checks that inference against the exact
+/// obligation. Place-dependent identities still need the storage checks in
+/// the mathematical equality prover.
+fn decide_identity(
+    clause: &ClauseIdentity,
+    mut certify: impl FnMut(Proposition) -> Checked<Discharged>,
+    derive: impl FnOnce() -> Checked<Discharged>,
+) -> Checked<Discharged> {
+    if clause.integer_subjects().is_some() {
+        return match certify(Proposition::DeclarationIdentity(clause.clone())) {
+            Err(refused) if matches!(refused.reason, RefusalReason::Unproved(_)) => derive(),
+            verdict => verdict,
+        };
+    }
+    let refused = match derive() {
+        Ok(proof) => return Ok(proof),
+        Err(refused) => refused,
+    };
+    if !matches!(
+        refused.reason,
+        RefusalReason::Unproved(UnprovedCause::NoDerivation)
+    ) || !clause.is_portable()
+    {
+        return Err(refused);
+    }
+    let goal = Proposition::DeclarationIdentity(clause.clone());
+    // The value walk is incomplete if any operand depends directly on storage.
+    if !goal.visit_value_ids(|_| {}) {
+        return Err(refused);
+    }
+    match certify(goal) {
+        Err(error)
+            if matches!(
+                error.reason,
+                RefusalReason::Unproved(
+                    UnprovedCause::NoDerivation | UnprovedCause::NoRuleForGoalForm
+                )
+            ) =>
+        {
+            Err(refused)
+        }
+        verdict => verdict,
+    }
+}
+
+pub(crate) struct CachedArrivalEvidence {
+    goal: Proposition,
+    assumptions: Vec<Proposition>,
+    axioms: Vec<Proposition>,
+    certificate: CertificateEnvelope,
+    fact: AcceptedFact,
+}
+
+impl CachedArrivalEvidence {
+    fn matches(&self, goal: &Proposition, hypotheses: &Hypotheses) -> bool {
+        self.goal == *goal
+            && self.assumptions == hypotheses.assumptions
+            && self.axioms == hypotheses.axioms
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn decide_indexed_cached(
+    context: &PropositionContext,
+    graph: &Graph,
+    tables: &MachineTables,
+    knowledge: &mut KnowledgeIndex<'_>,
+    id: MachineId,
+    obligation: ObligationId,
+    point: ProgramPoint,
+    goal: Proposition,
+    unreached: &[ValueId],
+    cache: &std::sync::Mutex<Vec<Option<CachedArrivalEvidence>>>,
+    slot: usize,
+    activity: &mut ProofSearchActivity,
+) -> Checked<Evidence> {
+    if !activity.has_full_search_allowance() || goal == Proposition::Truth {
+        return decide_indexed(
+            context, graph, tables, knowledge, id, obligation, point, goal, unreached, activity,
+        );
+    }
+    let lookup = |goal: &Proposition, hypotheses: &Hypotheses| -> Option<Evidence> {
+        let guard = cache.lock().expect("verified arrivals cache");
+        guard
+            .get(slot)
+            .and_then(|entry| entry.as_ref())
+            .filter(|entry| entry.matches(goal, hypotheses))
+            .map(|entry| Evidence {
+                goal: goal.clone(),
+                assumptions: hypotheses.assumption_rows.clone(),
+                axioms: hypotheses.axiom_rows.clone(),
+                certificate: entry.certificate.clone(),
+                fact: entry.fact.clone(),
+            })
+    };
+    let store = |goal: &Proposition, hypotheses: &Hypotheses, evidence: &Evidence| {
+        let mut guard = cache.lock().expect("verified arrivals cache");
+        if let Some(cell) = guard.get_mut(slot) {
+            *cell = Some(CachedArrivalEvidence {
+                goal: goal.clone(),
+                assumptions: hypotheses.assumptions.clone(),
+                axioms: hypotheses.axioms.clone(),
+                certificate: evidence.certificate.clone(),
+                fact: evidence.fact.clone(),
+            });
+        }
+    };
+    let concerns = Construct::Obligation(obligation);
+    match knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)? {
+        NarrowedKnowledge::Narrowed(narrowed) => {
+            if let Some(evidence) = lookup(&goal, &narrowed) {
+                return Ok(evidence);
+            }
+            if let Ok(certificate) = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &narrowed.assumptions,
+                &narrowed.axioms_for(&goal),
+                unreached,
+                activity,
+            ) {
+                let goal_copy = goal.clone();
+                let narrowed_copy = narrowed.clone();
+                let evidence = verify(context, id, obligation, goal, narrowed, certificate)?;
+                store(&goal_copy, &narrowed_copy, &evidence);
+                return Ok(evidence);
+            }
+            let full = knowledge.full(graph, tables, id, concerns, point)?;
+            if let Some(evidence) = lookup(&goal, &full) {
+                return Ok(evidence);
+            }
+            let certificate = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &full.assumptions,
+                &full.axioms_for(&goal),
+                unreached,
+                activity,
+            )?;
+            let goal_copy = goal.clone();
+            let full_copy = full.clone();
+            let evidence = verify(context, id, obligation, goal, full, certificate)?;
+            store(&goal_copy, &full_copy, &evidence);
+            Ok(evidence)
+        }
+        NarrowedKnowledge::All(hypotheses) => {
+            if let Some(evidence) = lookup(&goal, &hypotheses) {
+                return Ok(evidence);
+            }
+            let certificate = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &hypotheses.assumptions,
+                &hypotheses.axioms_for(&goal),
+                unreached,
+                activity,
+            )?;
+            let goal_copy = goal.clone();
+            let hypotheses_copy = hypotheses.clone();
+            let evidence = verify(context, id, obligation, goal, hypotheses, certificate)?;
+            store(&goal_copy, &hypotheses_copy, &evidence);
+            Ok(evidence)
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn decide_indexed(
     context: &PropositionContext,
@@ -3423,7 +3754,8 @@ struct KnowledgeIndex<'a> {
     row_ids: Vec<KnowledgeId>,
     row_points: Vec<ProgramPoint>,
     row_is_axiom: Vec<bool>,
-    row_props: Vec<Option<&'a Proposition>>,
+    propositions: &'a terminal_check_tables::MachinePropositions,
+    row_props: Vec<Option<terminal_check_tables::FactId>>,
     row_locations: Vec<RowLocation>,
     bad_rows: Vec<(KnowledgeId, ProgramPoint)>,
     block_rows: Vec<Vec<BlockKnowledgeRow>>,
@@ -3449,7 +3781,7 @@ struct KnowledgeIndex<'a> {
 }
 
 impl<'a> KnowledgeIndex<'a> {
-    fn new(graph: &Graph, tables: &'a MachineTables, id: MachineId) -> Checked<Self> {
+    fn new(graph: &Graph, tables: &'a MachineTables) -> Checked<Self> {
         let block_count = graph.block_count();
         let row_count = tables.knowledge.len();
         let mut row_ids = Vec::with_capacity(row_count);
@@ -3464,7 +3796,6 @@ impl<'a> KnowledgeIndex<'a> {
         let mut cleanup_rows = Vec::new();
         let mut always_kept = Vec::new();
         let mut raw_row_vals: Vec<(ValueId, usize, usize, u32)> = Vec::new();
-        let mut temp_vals = Vec::new();
         let mut distinct_values = Vec::new();
         let mut row_complete = Vec::with_capacity(row_count);
         let mut row_val_slices = Vec::with_capacity(row_count);
@@ -3478,18 +3809,21 @@ impl<'a> KnowledgeIndex<'a> {
                 knowledge_row.justification,
                 Justification::OperationSemantics(_)
             ));
-            let valid_prop = match knowledge_proposition(tables, row) {
-                Some(proposition)
-                    if concrete(tables, id, Construct::Machine, proposition).is_ok() =>
-                {
-                    Some(proposition)
-                }
-                _ => {
-                    bad_rows.push((row, knowledge_row.available_from));
-                    None
-                }
-            };
-            row_props.push(valid_prop);
+            let inputs = tables
+                .propositions
+                .value_inputs(knowledge_row.proposition)
+                .filter(|(values, _)| {
+                    !values.iter().any(|value| {
+                        tables
+                            .values
+                            .get(*value)
+                            .is_some_and(|row| row.rigid.is_some())
+                    })
+                });
+            if inputs.is_none() {
+                bad_rows.push((row, knowledge_row.available_from));
+            }
+            row_props.push(inputs.map(|_| knowledge_row.proposition));
             let (location, sort_start, sort_pos) = match knowledge_row.available_from {
                 ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
                     let (block, pos, dom) =
@@ -3519,16 +3853,12 @@ impl<'a> KnowledgeIndex<'a> {
             };
             row_locations.push(location);
             let start = flat_raw_vals.len() as u32;
-            if let Some(proposition) = valid_prop {
-                temp_vals.clear();
-                let complete = proposition.visit_value_ids(|value| temp_vals.push(value));
-                if !complete || temp_vals.is_empty() {
+            if let Some((values, complete)) = inputs {
+                if !complete || values.is_empty() {
                     always_kept.push(row_idx);
                     row_complete.push(false);
                 } else {
-                    temp_vals.sort_unstable();
-                    temp_vals.dedup();
-                    for &val in &temp_vals {
+                    for &val in values {
                         distinct_values.push(val);
                         flat_raw_vals.push(val);
                         raw_row_vals.push((val, sort_start, sort_pos, row_idx));
@@ -3659,6 +3989,7 @@ impl<'a> KnowledgeIndex<'a> {
             row_ids,
             row_points,
             row_is_axiom,
+            propositions: &tables.propositions,
             row_props,
             row_locations,
             bad_rows,
@@ -3721,7 +4052,7 @@ impl<'a> KnowledgeIndex<'a> {
                     "knowledge row has no proposition",
                 )
             })?;
-            concrete(tables, id, concerns, proposition)?;
+            concrete(tables, id, concerns, &proposition)?;
         }
         Ok(())
     }
@@ -3818,13 +4149,16 @@ impl<'a> KnowledgeIndex<'a> {
         for &row_idx in rows {
             let idx = row_idx as usize;
             let row = self.row_ids[idx];
-            let proposition = self.row_props[idx].expect("validated proposition");
+            let proposition = self
+                .propositions
+                .get(self.row_props[idx].expect("validated row"))
+                .expect("validated proposition");
             if self.row_is_axiom[idx] {
                 axiom_rows.push(row);
-                axioms.push(proposition.clone());
+                axioms.push(proposition);
             } else {
                 assumption_rows.push(row);
-                assumptions.push(proposition.clone());
+                assumptions.push(proposition);
             }
         }
         Hypotheses {
@@ -3975,6 +4309,189 @@ impl<'a> KnowledgeIndex<'a> {
         } else {
             Ok(NarrowedKnowledge::All(hypotheses))
         }
+    }
+
+    fn collect_narrowed_for_values(
+        &mut self,
+        graph: &Graph,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<()> {
+        let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+        let used_start = used_dom.traversal_start();
+        if self.stamp == u32::MAX {
+            self.visited_val.fill(0);
+            self.visited_row.fill(0);
+            self.stamp = 1;
+        } else {
+            self.stamp += 1;
+        }
+        let stamp = self.stamp;
+        self.queue.clear();
+        self.kept_rows.clear();
+        for &val in values {
+            if let Some(dense) = self.lookup_val(val)
+                && self.visited_val[dense as usize] != stamp
+            {
+                self.visited_val[dense as usize] = stamp;
+                self.queue.push(dense);
+            }
+        }
+        while let Some(dense) = self.queue.pop() {
+            let (start, end) = self.val_row_ranges[dense as usize];
+            let entries = &self.val_rows[start as usize..end as usize];
+            let limit = entries.partition_point(|entry| {
+                (entry.traversal_start, entry.pos) <= (used_start, used_pos)
+            });
+            for entry in &entries[..limit] {
+                let row_idx = entry.row_idx as usize;
+                if self.visited_row[row_idx] == stamp {
+                    continue;
+                }
+                self.visited_row[row_idx] = stamp;
+                if !self.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
+                    continue;
+                }
+                self.kept_rows.push(entry.row_idx);
+                let (val_start, val_end) = self.row_val_ranges[row_idx];
+                for &other_val in &self.row_vals[val_start as usize..val_end as usize] {
+                    if self.visited_val[other_val as usize] != stamp {
+                        self.visited_val[other_val as usize] = stamp;
+                        self.queue.push(other_val);
+                    }
+                }
+            }
+        }
+        for &row_idx in &self.always_kept {
+            let idx = row_idx as usize;
+            if self.visited_row[idx] != stamp
+                && self.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
+            {
+                self.visited_row[idx] = stamp;
+                self.kept_rows.push(row_idx);
+            }
+        }
+        self.kept_rows.sort_unstable();
+        Ok(())
+    }
+
+    /// The dominating hypotheses connected to `values` (plus value-free facts).
+    /// Used by `joins::argument_bounds` and `result_summaries` so large
+    /// machines do not build a `Prover` over hundreds of unrelated facts.
+    pub(crate) fn narrowed_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<Hypotheses> {
+        self.check_bad_rows(graph, tables, id, concerns, point)?;
+        self.collect_narrowed_for_values(graph, point, values)?;
+        Ok(self.materialize(&self.kept_rows))
+    }
+
+    /// Dominating `(assumptions, axioms)` connected to `values` without
+    /// rejecting rigid-value rows, used by `entry_inputs::derived`.
+    pub(crate) fn narrowed_raw_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
+        self.collect_narrowed_for_values(graph, point, values)?;
+        let mut assumptions = Vec::new();
+        let mut axioms = Vec::new();
+        for &row_idx in &self.kept_rows {
+            let idx = row_idx as usize;
+            let row = tables
+                .knowledge
+                .get(self.row_ids[idx])
+                .expect("indexed knowledge row");
+            let proposition =
+                tables
+                    .propositions
+                    .checked(row.proposition, id, Construct::Machine)?;
+            if self.row_is_axiom[idx] {
+                axioms.push(proposition);
+            } else {
+                assumptions.push(proposition);
+            }
+        }
+        for &(row_id, available_from) in &self.bad_rows {
+            if !graph.dominates(available_from, point)? {
+                continue;
+            }
+            let row = tables.knowledge.get(row_id).expect("indexed bad row");
+            let proposition =
+                tables
+                    .propositions
+                    .checked(row.proposition, id, Construct::Machine)?;
+            if matches!(row.justification, Justification::OperationSemantics(_)) {
+                axioms.push(proposition);
+            } else {
+                assumptions.push(proposition);
+            }
+        }
+        Ok((assumptions, axioms))
+    }
+
+    /// Dominating leaf conjuncts `(assumptions, axioms)` connected to `values`
+    /// for `entry_inputs::known_at_indexed`.
+    pub(crate) fn narrowed_leaves_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
+        self.collect_narrowed_for_values(graph, point, values)?;
+        let mut assumptions = Vec::new();
+        let mut axioms = Vec::new();
+        for &row_idx in &self.kept_rows {
+            let idx = row_idx as usize;
+            let row = tables
+                .knowledge
+                .get(self.row_ids[idx])
+                .expect("indexed knowledge row");
+            let premises = if self.row_is_axiom[idx] {
+                &mut axioms
+            } else {
+                &mut assumptions
+            };
+            if !tables.propositions.conjuncts(row.proposition, premises) {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Machine,
+                    "identity is past the end of this machine's table",
+                ));
+            }
+        }
+        for &(row_id, available_from) in &self.bad_rows {
+            if !graph.dominates(available_from, point)? {
+                continue;
+            }
+            let row = tables.knowledge.get(row_id).expect("indexed bad row");
+            let premises = if matches!(row.justification, Justification::OperationSemantics(_)) {
+                &mut axioms
+            } else {
+                &mut assumptions
+            };
+            if !tables.propositions.conjuncts(row.proposition, premises) {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Machine,
+                    "identity is past the end of this machine's table",
+                ));
+            }
+        }
+        Ok((assumptions, axioms))
     }
 }
 
@@ -4186,6 +4703,7 @@ fn formed_observation_axioms<'a>(
 
 /// The knowledge available where an obligation sits, split as the kernel
 /// takes it: assumptions and semantic axioms, with their rows.
+#[derive(Clone)]
 pub(crate) struct Hypotheses {
     pub(crate) assumption_rows: Vec<KnowledgeId>,
     pub(crate) axiom_rows: Vec<KnowledgeId>,
@@ -4222,11 +4740,11 @@ pub(crate) fn hypotheses(
                 "knowledge row has no proposition",
             )
         })?;
-        concrete(tables, id, Construct::Obligation(obligation), proposition)?;
+        concrete(tables, id, Construct::Obligation(obligation), &proposition)?;
         match knowledge_row.justification {
             Justification::OperationSemantics(_) => {
                 axiom_rows.push(row);
-                axioms.push(proposition.clone());
+                axioms.push(proposition);
             }
             Justification::EntryRequirement { .. }
             | Justification::FormalType
@@ -4240,7 +4758,7 @@ pub(crate) fn hypotheses(
             | Justification::BlockInvariant { .. }
             | Justification::Derived { .. } => {
                 assumption_rows.push(row);
-                assumptions.push(proposition.clone());
+                assumptions.push(proposition);
             }
         }
     }
@@ -4291,6 +4809,7 @@ fn verify_certificate(
     axioms: &[Proposition],
     certificate: &CertificateEnvelope,
 ) -> Checked<AcceptedFact> {
+    artifacts::compile_timings::counters::record_kernel_verification();
     verify_obligation(
         context,
         &Obligation {

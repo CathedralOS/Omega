@@ -7,9 +7,7 @@ use semantic_vocabulary::{
 fn index(term: &ScalarTerm) -> Option<Term> {
     let integer = IntegerType::new(IntegerSign::Unsigned, 64).ok()?;
     match term {
-        ScalarTerm::Value { id, scalar_type }
-            if *scalar_type == ScalarType::Integer(integer) =>
-        {
+        ScalarTerm::Value { id, scalar_type } if *scalar_type == ScalarType::Integer(integer) => {
             Some(Term::Value(*id))
         }
         ScalarTerm::Integer {
@@ -57,8 +55,7 @@ pub fn instantiate_contract_ordering(
     proposition: &Proposition,
     bindings: &[(semantic_vocabulary::ValueId, ScalarTerm)],
 ) -> Vec<Proposition> {
-    let integer =
-        IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a valid integer type");
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a valid integer type");
     let instantiate = |term| -> Option<ScalarTerm> {
         Some(match term {
             Term::Unsigned(value) => ScalarTerm::Integer {
@@ -66,8 +63,7 @@ pub fn instantiate_contract_ordering(
                 value: IntegerValue::Unsigned(u128::from(value)),
             },
             Term::Value(formal) => {
-                let (_, actual) =
-                    exactly_one(bindings.iter(), |(value, _)| *value == formal)?;
+                let (_, actual) = exactly_one(bindings.iter(), |(value, _)| *value == formal)?;
                 index(actual)?;
                 actual.clone()
             }

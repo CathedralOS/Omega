@@ -61,15 +61,9 @@ enum ScalarLeafInputs {
 
 fn scalar_leaf_inputs(operation: &OperationKind) -> Option<ScalarLeafInputs> {
     match operation {
-        OperationKind::IntegerConstant { value } => {
-            Some(ScalarLeafInputs::IntegerLiteral(*value))
-        }
-        OperationKind::BooleanConstant { value } => {
-            Some(ScalarLeafInputs::BooleanLiteral(*value))
-        }
-        OperationKind::IeeeFloatConstant { value } => {
-            Some(ScalarLeafInputs::FloatLiteral(*value))
-        }
+        OperationKind::IntegerConstant { value } => Some(ScalarLeafInputs::IntegerLiteral(*value)),
+        OperationKind::BooleanConstant { value } => Some(ScalarLeafInputs::BooleanLiteral(*value)),
+        OperationKind::IeeeFloatConstant { value } => Some(ScalarLeafInputs::FloatLiteral(*value)),
         OperationKind::BooleanNot { operand }
         | OperationKind::IntegerBitwiseNot { operand }
         | OperationKind::IntegerWiden { operand } => Some(ScalarLeafInputs::Unary(*operand)),
@@ -286,12 +280,7 @@ fn denotation_term(
             };
             let count = term(count)?;
             let count_type = integer_type(&count).ok_or_else(invalid)?;
-            ScalarTerm::wrapping_integer_shift_right(
-                value_type,
-                count_type,
-                term(value)?,
-                count,
-            )
+            ScalarTerm::wrapping_integer_shift_right(value_type, count_type, term(value)?, count)
         }
         (denotation, ScalarLeafInputs::Binary(left, right)) => {
             let Some(integer_type) = result_type.as_integer() else {

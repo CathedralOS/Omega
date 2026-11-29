@@ -145,7 +145,7 @@ fn knowledge_index_matches_hypotheses_and_connected_across_straight_line_and_edg
     };
     let mut add_fact =
         |prop: Proposition, available_from: ProgramPoint, justification: Justification| {
-            let proposition = tables.propositions.push(prop);
+            let proposition = tables.propositions.intern(prop);
             tables.knowledge.push(KnowledgeRow {
                 proposition,
                 available_from,
@@ -192,7 +192,7 @@ fn knowledge_index_matches_hypotheses_and_connected_across_straight_line_and_edg
     );
 
     let graph = crate::graph::Graph::new(lowered.id, &lowered, &tables).unwrap();
-    let mut knowledge = crate::KnowledgeIndex::new(&graph, &tables, lowered.id).unwrap();
+    let mut knowledge = crate::KnowledgeIndex::new(&graph, &tables).unwrap();
     let goal = at_most(value(1), number(10));
     let points = [
         ProgramPoint::BlockEntry(id::<BlockId>(1)),

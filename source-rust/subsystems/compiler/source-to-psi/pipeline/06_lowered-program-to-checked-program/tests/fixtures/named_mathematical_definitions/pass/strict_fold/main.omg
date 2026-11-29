@@ -1,0 +1,21 @@
+use {omega}/language/core/foundation.omg as proof;
+
+data List<A> { case Nil; case Cons(head: A, tail: List<A>); }
+
+let fold<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, P: |proof|::Strict<v>>(
+    base: P, step: A -> P -> P, xs: List<A>): P =
+    match xs {
+        List::Nil -> base,
+        List::Cons { head, tail } -> step(head, fold::<A, P>(base, step, tail))
+    };
+
+let cons<u: |proof|::Level, A: |proof|::Type<u>>(head: A, tail: List<A>): List<A> =
+    List::Cons { head: head, tail: tail };
+
+let fold_cons_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, P: |proof|::Strict<v>>(): |proof|::Type<max(u, v)> =
+    (base: P) -> (step: A -> P -> P) -> (head: A) -> (tail: List<A>) -> (observe: P -> A) ->
+    |proof|::Identity::<A>(observe(fold::<A, P>(base, step, cons::<A>(head, tail))),
+                          observe(step(head, fold::<A, P>(base, step, tail))));
+
+public machine fold_cons<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, P: |proof|::Strict<v>>()
+ensures fold_cons_statement::<A, P>() {}

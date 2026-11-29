@@ -242,9 +242,13 @@ pub fn compile_with_timings(
                 .into());
             }
             let application = program.application().clone();
-            let emitted = program
-                .prepare(options.advisories, options.declaration_usage, timings)?
-                .emit(entry_memory, validators)?;
+            use artifacts::compile_timings::source as stages;
+            let prepared = timings.record_scope(stages::PREPARE_TARGET, |timings| {
+                program.prepare(options.advisories, options.declaration_usage, timings)
+            })?;
+            let emitted = timings.record_scope(stages::EMIT_TARGET, |timings| {
+                prepared.emit_with_timings(entry_memory, validators, timings)
+            })?;
             Ok(CompileOutput {
                 artifact: Artifact::Native(product_publication::CompletedProduct::from_native(
                     emitted.image,
@@ -300,7 +304,7 @@ impl Program<'_> {
     ) -> Result<native_compiler::NativeProgram, Vec<Diagnostic>> {
         match self {
             Self::Psi { program, target } => {
-                native_compiler::prepare_saved_program(program, target)
+                native_compiler::prepare_saved_program_with_timings(program, target, timings)
             }
             Self::ContainedPsi { program, target } => {
                 native_compiler::prepare_contained_saved_program(program, target)
@@ -342,12 +346,13 @@ impl Program<'_> {
                 });
                 let (artifact, providers, exclusions) = publication.into_parts();
                 let authorized = authorize_current_compilation(artifact)?;
-                native_compiler::prepare_source_program(
+                native_compiler::prepare_source_program_with_timings(
                     authorized,
                     providers,
                     &exclusions,
                     |package, profile| suppliers.publish(package, profile),
                     target,
+                    timings,
                     |policy| {
                         let assumptions = runtime_consent::component_assumptions(
                             policy.component_descriptions(),

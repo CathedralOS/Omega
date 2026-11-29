@@ -8,7 +8,7 @@ use syntax_trees::statement::{
 };
 use tokens::{KeywordKind, PunctuationKind};
 
-use crate::transitions::guards::{parse_transition_expression_list, parse_transition_guard_node};
+use crate::patterns::rows::{parse_dispatch_row, parse_dispatch_subjects};
 use crate::transitions::targets::parse_transition_block_target_with_bindings;
 
 pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
@@ -29,10 +29,14 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
     };
 
     let subjects_span = (!subjects.is_empty()).then(|| input.source_span_until(after_subjects));
+    let captures = subjects
+        .iter()
+        .map(|&subject| syntax_trees.expressions.insert_transition_subject(subject))
+        .collect::<Vec<_>>();
     let mut input = after_subjects.take_punctuation(PunctuationKind::LeftBrace, "{")?;
     let mut arms = Vec::new();
     while !input.at_punctuation(PunctuationKind::RightBrace) {
-        let (condition, rest) = parse_transition_guard_node(syntax_trees, input, &subjects)?;
+        let (mut condition, rest) = parse_dispatch_row(syntax_trees, input, &captures)?;
         let source_span = rest
             .tokens
             .first()
@@ -59,18 +63,11 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
             // with Unit.
             let (block, rest) =
                 crate::statements::sequence::parse_block_value(syntax_trees, input)?;
-            let block = condition.bindings.iter().fold(block, |block, bindings| {
-                if bindings.fields.is_empty() {
-                    block
-                } else {
-                    crate::patterns::bindings::rewrite_destructure_guard_expression(
-                        syntax_trees,
-                        block,
-                        bindings.subject,
-                        &bindings.fields,
-                    )
-                }
-            });
+            let block = crate::patterns::bindings::rewrite_row_bindings(
+                syntax_trees,
+                block,
+                &condition.bindings,
+            );
             (
                 syntax_trees
                     .statements
@@ -82,9 +79,20 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
         };
         input = rest.after_dispatch_arm()?;
 
+        // Single-case transitions retain their guard on the case selector.
+        // Tuple transitions evaluate the row guard after all component tests.
+        if let [slot] = &mut *condition.patterns
+            && let syntax_trees::expression::MatchPattern::Destructure(pattern) = &mut slot.pattern
+            && let Some(guard) = condition.guard.take()
+        {
+            pattern.guard = guard;
+        }
         arms.push(DispatchArm {
             patterns: condition.patterns,
-            guard: condition.guard,
+            guard: condition.guard.map_or(
+                syntax_trees::statement::TransitionGuardNode::Always,
+                syntax_trees::statement::TransitionGuardNode::When,
+            ),
             target,
             source_span,
         });
@@ -119,7 +127,7 @@ fn parse_expression_list_until_punctuation<'tokens, 'source>(
     let (expression_input, rest) =
         input.split_at_top_level_punctuation(delimiter, "expected transition block delimiter")?;
     let (expressions, rest_after_expression) =
-        parse_transition_expression_list(syntax_trees, expression_input)?;
+        parse_dispatch_subjects(syntax_trees, expression_input)?;
 
     if !rest_after_expression.tokens.is_empty() {
         return Err(rest_after_expression.error_here("expected transition subject expression"));

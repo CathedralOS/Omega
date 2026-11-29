@@ -115,8 +115,7 @@ impl Replay<'_> {
                     root: location.root,
                     path: prefix.to_vec(),
                 };
-                let captured =
-                    self.target_state(machine, state, depth.captured.get(), depth)?;
+                let captured = self.target_state(machine, state, depth.captured.get(), depth)?;
                 let origins = match captured.slots.get(&selected) {
                     Some(Some(origins)) => origins.clone(),
                     Some(None) => return None,
@@ -147,11 +146,8 @@ impl Replay<'_> {
                             return None;
                         }
                     } else {
-                        let (_, origins) = self.returned_roster_origins(
-                            machine,
-                            &backing,
-                            depth.captured.get(),
-                        )?;
+                        let (_, origins) =
+                            self.returned_roster_origins(machine, &backing, depth.captured.get())?;
                         if origins.is_empty() {
                             return None;
                         }
@@ -209,9 +205,11 @@ impl Replay<'_> {
             DescriptorStoredOrigin::IncomingSlot { position, path } => {
                 DescriptorContentsQuery::from_location(&self.actual_slot(call, *position, path)?)
             }
-            DescriptorStoredOrigin::IncomingContents { position, steps, projection }
-                if *projection == Projection::new(&[]) =>
-            {
+            DescriptorStoredOrigin::IncomingContents {
+                position,
+                steps,
+                projection,
+            } if *projection == Projection::new(&[]) => {
                 let input = call.argument_contents.get(*position)?.as_ref()?.clone();
                 self.extend_actual_contents(machine, call.actual_inputs(), input, steps)?
             }
@@ -223,7 +221,9 @@ impl Replay<'_> {
         }
         let root = *machine.place_types.get(&query.root)?;
         if query.steps.last()
-            != Some(&DescriptorContentsStep::Address(DescriptorPathSegment::UnknownContents))
+            != Some(&DescriptorContentsStep::Address(
+                DescriptorPathSegment::UnknownContents,
+            ))
             || query.selected_type(self.types, root)? != Some(expected)
         {
             return None;
@@ -415,7 +415,10 @@ impl Replay<'_> {
         let (_, endpoint) = self.resolved_location(machine, state, &location, depth)?;
         if !matches!(
             self.type_index.find(endpoint?)?.shape,
-            StructuralTypeShape::Reference { access: StructuralAccess::SharedBorrow, .. }
+            StructuralTypeShape::Reference {
+                access: StructuralAccess::SharedBorrow,
+                ..
+            }
         ) {
             return None;
         }
@@ -633,7 +636,12 @@ impl Replay<'_> {
                 }
                 _ => false,
             };
-        if supplied_by_caller && self.inline_steps(machine, query)?.iter().all(|inline| *inline) {
+        if supplied_by_caller
+            && self
+                .inline_steps(machine, query)?
+                .iter()
+                .all(|inline| *inline)
+        {
             return Some(BTreeSet::from([DescriptorPayloadTarget::Incoming(
                 query.clone(),
             )]));
@@ -765,8 +773,7 @@ impl Replay<'_> {
             let origins = match (account, relative) {
                 (Some((_, _, slots)), Some(offset)) => {
                     let path = &selected.path[offset..];
-                    let origins =
-                        DescriptorResultSlot::matching(slots, path)?.origins_at(path)?;
+                    let origins = DescriptorResultSlot::matching(slots, path)?.origins_at(path)?;
                     self.account_value(machine, state, &origins, depth)?
                 }
                 _ => self.read_with_depth(machine, state, &selected, depth)?,
@@ -784,14 +791,11 @@ impl Replay<'_> {
             }
             return Some(targets);
         }
-        let Some(DescriptorContentsStep::Element { element, .. }) = steps.get(prefix_length)
-        else {
+        let Some(DescriptorContentsStep::Element { element, .. }) = steps.get(prefix_length) else {
             return Some(BTreeSet::from([DescriptorPayloadTarget::Storage {
                 location: match account {
                     Some(_) => selected.clone(),
-                    None => {
-                        self.canonical_storage_with_depth(machine, state, &selected, depth)?
-                    }
+                    None => self.canonical_storage_with_depth(machine, state, &selected, depth)?,
                 },
                 completed: depth
                     .captured
@@ -821,9 +825,7 @@ impl Replay<'_> {
                         .path
                         .push(DescriptorPathSegment::FixedIndex(element_index));
                     origins.extend(
-                        self.contents_targets_at(
-                            machine, state, &child, suffix, depth, account,
-                        )?,
+                        self.contents_targets_at(machine, state, &child, suffix, depth, account)?,
                     );
                 }
                 Some(origins)
@@ -834,9 +836,7 @@ impl Replay<'_> {
                 let mut origins = BTreeSet::new();
                 if let (Some((_, _, slots)), Some(offset)) = (account, relative) {
                     let path = &selected.path[offset..];
-                    for origin in
-                        DescriptorResultSlot::matching(slots, path)?.origins_at(path)?
-                    {
+                    for origin in DescriptorResultSlot::matching(slots, path)?.origins_at(path)? {
                         origins.extend(self.stored_view_targets(
                             machine,
                             state,
@@ -849,9 +849,9 @@ impl Replay<'_> {
                     return Some(origins);
                 }
                 for origin in self.read_with_depth(machine, state, &selected, depth)? {
-                    origins.extend(self.view_element_targets(
-                        machine, state, origin, *element, suffix, depth,
-                    )?);
+                    origins.extend(
+                        self.view_element_targets(machine, state, origin, *element, suffix, depth)?,
+                    );
                 }
                 Some(origins)
             }
@@ -885,17 +885,13 @@ impl Replay<'_> {
         let _live = depth.capture(None);
         let mut incoming = match origin {
             Origin::Storage(backing) => {
-                if !self
-                    .reference_backing_matches(machine, state, &backing, reference, depth)?
-                {
+                if !self.reference_backing_matches(machine, state, &backing, reference, depth)? {
                     return None;
                 }
                 return self.contents_targets_at(machine, state, &backing, suffix, depth, None);
             }
             Origin::Incoming(slot) => DescriptorContentsQuery::from_location(&slot),
-            Origin::IncomingContents(query, projection)
-                if projection == Projection::new(&[]) =>
-            {
+            Origin::IncomingContents(query, projection) if projection == Projection::new(&[]) => {
                 query
             }
             Origin::Backing(DescriptorCallOrigin::Argument { source, projection })
@@ -906,10 +902,9 @@ impl Replay<'_> {
             {
                 let root = *machine.place_types.get(&source)?;
                 let backing =
-                    self.type_index.descriptor_location(source, root, &projection.path, None)?;
-                if !self
-                    .reference_backing_matches(machine, state, &backing, reference, depth)?
-                {
+                    self.type_index
+                        .descriptor_location(source, root, &projection.path, None)?;
+                if !self.reference_backing_matches(machine, state, &backing, reference, depth)? {
                     return None;
                 }
                 return self.contents_targets_at(machine, state, &backing, suffix, depth, None);
@@ -1007,9 +1002,7 @@ impl Replay<'_> {
                     StructuralTypeShape::ElementView {
                         element: actual, ..
                     } if actual == *element => {
-                        for origin in
-                            self.read_incoming_contents(machine, state, &query, depth)?
-                        {
+                        for origin in self.read_incoming_contents(machine, state, &query, depth)? {
                             targets.extend(self.view_element_targets(
                                 machine,
                                 state,
@@ -1088,9 +1081,9 @@ impl Replay<'_> {
             _ => {
                 let mut targets = BTreeSet::new();
                 for origin in self.account_value(machine, state, &[origin], depth)? {
-                    targets.extend(self.view_element_targets(
-                        machine, state, origin, source.1, suffix, depth,
-                    )?);
+                    targets.extend(
+                        self.view_element_targets(machine, state, origin, source.1, suffix, depth)?,
+                    );
                 }
                 Some(targets)
             }
@@ -1170,15 +1163,10 @@ impl Replay<'_> {
                 }
                 let state = self.live_state(machine, state, depth)?;
                 let _live = depth.capture(None);
-                return self
-                    .contents_targets_at(machine, state, &location, &steps, depth, None);
+                return self.contents_targets_at(machine, state, &location, &steps, depth, None);
             }
-            Origin::Incoming(location) => {
-                Some(DescriptorContentsQuery::from_location(&location))
-            }
-            Origin::IncomingContents(query, projection)
-                if projection == Projection::new(&[]) =>
-            {
+            Origin::Incoming(location) => Some(DescriptorContentsQuery::from_location(&location)),
+            Origin::IncomingContents(query, projection) if projection == Projection::new(&[]) => {
                 Some(query)
             }
             Origin::IncomingContents(..) | Origin::CapturedStorage(_) => return None,
@@ -1242,8 +1230,7 @@ impl Replay<'_> {
             {
                 after.contents_invalidated = true;
             }
-            let incoming =
-                self.read_contents_with_depth(machine, before, &transfer.source, reads);
+            let incoming = self.read_contents_with_depth(machine, before, &transfer.source, reads);
             if self
                 .contents_replacements_with_depth(
                     machine,
@@ -1388,10 +1375,7 @@ impl Replay<'_> {
                     location,
                     completed: None,
                 } => {
-                    state
-                        .slots_mut()
-                        .retain(|stored, _| stored == &location || !location.contains(stored));
-                    state.slots_mut().insert(location, value);
+                    state.slots_mut().replace_subtree(location, value);
                 }
                 DescriptorPayloadTarget::Storage {
                     completed: Some(_), ..

@@ -184,12 +184,21 @@ pub(crate) mod equality {
                 scan_expression(program, block.tail)
             }
             ExpressionNode::Match(dispatch) => {
-                scan_expression(program, dispatch.subject)?;
+                for subject in expressions.match_subject_values(*dispatch) {
+                    scan_expression(program, subject)?;
+                }
                 for arm in expressions.match_arms(dispatch.arms) {
-                    if let resolved::expression::MatchPattern::Value(pattern) = arm.pattern {
-                        check_equality_operand(program, dispatch.subject)?;
-                        check_equality_operand(program, pattern)?;
-                        scan_expression(program, pattern)?;
+                    for (subject, pattern) in expressions
+                        .match_subject_values(*dispatch)
+                        .zip(expressions.match_patterns(arm.patterns))
+                    {
+                        if let resolved::expression::MatchPattern::Value(pattern) = *pattern {
+                            check_equality_operand(program, subject)?;
+                            check_equality_operand(program, pattern)?;
+                        }
+                    }
+                    for operand in expressions.match_row_dependencies(arm) {
+                        scan_expression(program, operand)?;
                     }
                     scan_expression(program, arm.value)?;
                 }

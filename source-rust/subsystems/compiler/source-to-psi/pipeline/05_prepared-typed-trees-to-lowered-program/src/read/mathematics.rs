@@ -107,20 +107,64 @@ pub(super) fn is_level_type_reference(
     )
 }
 
+pub(super) fn sort_level(
+    typed: &crate::source_state::TypedTrees,
+    argument: &TypeReferenceNode,
+    binders: &[SymbolHandle],
+) -> Option<mathematical_kernel::Level> {
+    use mathematical_kernel::Level;
+    let parameter = |symbol| {
+        binders
+            .iter()
+            .position(|&binder| binder == symbol)
+            .map(|index| Level::Parameter(index as u32))
+    };
+    fn expression_level(
+        typed: &crate::source_state::TypedTrees,
+        handle: ExpressionHandle,
+        parameter: &impl Fn(SymbolHandle) -> Option<Level>,
+    ) -> Option<Level> {
+        let expressions = &typed.expression_table;
+        if !expressions.expression_is_valid(handle) {
+            return None;
+        }
+        match expressions.expression(handle) {
+            ExpressionNode::Integer(n) => {
+                Some(Level::Constant(u32::try_from(n.value_u64()?).ok()?))
+            }
+            ExpressionNode::Name(path) => parameter(path.symbol),
+            ExpressionNode::Call(call) => {
+                let function = typed
+                    .symbols
+                    .builtin_function_for_symbol(call.target_symbol)?;
+                let arguments = expressions.expression_handles(call.arguments);
+                let level = |child| expression_level(typed, child, parameter);
+                match (function, arguments) {
+                    (BuiltinFunction::LevelMaximum, [a, b]) => Some(level(*a)?.maximum(level(*b)?)),
+                    (BuiltinFunction::LevelSuccessor, [a]) => level(*a)?.successor(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+    match argument {
+        TypeReferenceNode::Named { symbol, .. } => parameter(*symbol),
+        TypeReferenceNode::ConstExpression(expression) => {
+            expression_level(typed, *expression, &parameter)
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn closed_level(
     typed: &crate::source_state::TypedTrees,
     argument: &TypeReferenceNode,
 ) -> Option<u32> {
-    let TypeReferenceNode::ConstExpression(expression) = argument else {
-        return None;
-    };
-    if !typed.expression_table.expression_is_valid(*expression) {
-        return None;
+    match sort_level(typed, argument, &[])? {
+        mathematical_kernel::Level::Constant(level) => Some(level),
+        _ => None,
     }
-    let ExpressionNode::Integer(level) = typed.expression_table.expression(*expression) else {
-        return None;
-    };
-    u32::try_from(level.value_u64()?).ok()
 }
 
 pub(super) fn universe(
@@ -382,8 +426,8 @@ impl<'t> Program<'t> {
                                 _ => None,
                             })
                             .chain(identity.float_sources())
-                            .map(|term| (parameter.symbol, term.clone()));
-                        self.retain_call_arguments(id, scalars)?;
+                            .cloned();
+                        self.retain_term_formation(id, scalars)?;
                     }
                     MathematicalPredicateBody::Proposition(_)
                         if parameter.relevance == language_core::BindingRelevance::Relevant => {}
@@ -1021,6 +1065,7 @@ mod address_context_tests {
                     operator: BinaryOperator::Add,
                     right: length,
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                 }));
         let body = typed
@@ -1030,6 +1075,7 @@ mod address_context_tests {
                 operator: BinaryOperator::LessOrEqual,
                 right: bound,
                 policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
                 negation: false,
             }));
         let base = name(&mut typed, parameters[1][0], "base");

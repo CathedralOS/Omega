@@ -4214,6 +4214,19 @@ pub(crate) mod execution {
                                             self.execute_native_code_layout(operation, machine)?;
                                             OperationFlow::Advance
                                         }
+                                        OperationKind::FixedArrayLength { .. } => {
+                                            let machine = self.program.machine(self.current_machine)?;
+                                            let length = terminal_semantics::fixed_array_length(self.structural_types().values(), machine, operation)
+                                                .ok().and_then(terminal_psi::ArrayExtent::literal)
+                                                .ok_or(crate::boundary::errors::malformed())?;
+                                            let result = operation.result.expect_scalar();
+                                            let integer = result.scalar_type.as_integer().ok_or(crate::boundary::errors::malformed())?;
+                                            self.values.insert(result.id, TerminalScalarValue::Integer {
+                                                scalar_type: integer,
+                                                value: semantic_vocabulary::IntegerValue::Unsigned(length.into()),
+                                            })?;
+                                            OperationFlow::Advance
+                                        }
                                         OperationKind::StorageAlignment { ref source } => {
                                             self.execute_storage_alignment(operation, source)?;
                                             OperationFlow::Advance

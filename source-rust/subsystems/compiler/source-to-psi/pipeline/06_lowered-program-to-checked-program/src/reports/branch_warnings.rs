@@ -22,13 +22,8 @@ use crate::{ImpossibleArm, ProofSearchActivity, hypotheses, prove};
 /// Repeated requests reuse the warning results and release the prepared inputs.
 #[derive(Default)]
 pub(crate) struct Deferred {
-    pending: std::sync::Mutex<Option<Prepared>>,
+    pending: std::sync::Mutex<Option<std::sync::Arc<crate::MachineStructure>>>,
     impossible: std::sync::OnceLock<Vec<ImpossibleArm>>,
-}
-
-struct Prepared {
-    context: PropositionContext,
-    graph: Graph,
 }
 
 impl std::fmt::Debug for Deferred {
@@ -41,9 +36,9 @@ impl std::fmt::Debug for Deferred {
 }
 
 impl Deferred {
-    pub(crate) fn new(graph: Graph, context: PropositionContext) -> Self {
+    pub(crate) fn new(structure: std::sync::Arc<crate::MachineStructure>) -> Self {
         Self {
-            pending: std::sync::Mutex::new(Some(Prepared { context, graph })),
+            pending: std::sync::Mutex::new(Some(structure)),
             impossible: std::sync::OnceLock::new(),
         }
     }
@@ -254,6 +249,7 @@ fn refutation(
         activity,
     );
     let proof = prover.prove(&Proposition::Falsehood).ok()?;
+    artifacts::compile_timings::counters::record_kernel_verification();
     let accepted = verify_obligation(
         context,
         &Obligation {

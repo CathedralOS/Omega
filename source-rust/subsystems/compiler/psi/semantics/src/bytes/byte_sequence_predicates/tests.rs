@@ -1,11 +1,11 @@
 use super::*;
 use semantic_vocabulary::{
-    BlockId, ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId,
-    OperationId, ScalarType, ValueId,
+    BlockId, ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, OperationId,
+    ScalarType, ValueId,
 };
 use terminal_psi::{
-    Block, MachineContract, Operation, OperationKind, OperationResult,
-    RegisterTargetApplicability, TerminalMachine, Terminator, ValueDeclaration,
+    Block, MachineContract, Operation, OperationKind, OperationResult, RegisterTargetApplicability,
+    TerminalMachine, Terminator, ValueDeclaration,
 };
 
 fn value(raw: u64, scalar_type: ScalarType) -> ValueDeclaration {
@@ -28,8 +28,7 @@ fn constant(raw: u64, scalar_type: ScalarType, kind: OperationKind) -> Operation
 fn whole_byte_windows_require_zero_and_their_own_immediate_measurement() {
     let count = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let root = PlaceId::new(1).unwrap();
-    let source =
-        terminal_psi::StructuralArgument::whole(root, StructuralAccess::SharedBorrow);
+    let source = terminal_psi::StructuralArgument::whole(root, StructuralAccess::SharedBorrow);
     let mut entry = Block::plain(
         BlockId::new(1).unwrap(),
         Vec::new(),
@@ -101,8 +100,7 @@ fn whole_byte_windows_require_zero_and_their_own_immediate_measurement() {
     assert!(!whole(&partial), "a UTF-8 codepoint may cross the cut");
 
     let mut foreign = machine.clone();
-    let OperationKind::ByteSequenceLength { source } =
-        &mut foreign.blocks[0].operations[1].kind
+    let OperationKind::ByteSequenceLength { source } = &mut foreign.blocks[0].operations[1].kind
     else {
         unreachable!()
     };
@@ -278,11 +276,20 @@ fn completion_operands_must_have_one_runtime_definition_dominating_the_exit() {
         },
     ));
     let index = MachineScalarIndex::new(&machine);
-    assert_eq!(index.scalar_type_at_block_end(sent, right), Some(ScalarType::Boolean));
-    assert_eq!(index.scalar_type_at_block_end(received, left), Some(ScalarType::Boolean));
+    assert_eq!(
+        index.scalar_type_at_block_end(sent, right),
+        Some(ScalarType::Boolean)
+    );
+    assert_eq!(
+        index.scalar_type_at_block_end(received, left),
+        Some(ScalarType::Boolean)
+    );
     assert_eq!(index.scalar_type_at_block_end(received, first), None);
     assert_eq!(index.scalar_type_at_block_end(received, right), None);
-    assert_eq!(index.scalar_type_at_block_end(ValueId::new(99).unwrap(), left), None);
+    assert_eq!(
+        index.scalar_type_at_block_end(ValueId::new(99).unwrap(), left),
+        None
+    );
 
     let duplicate = machine.blocks[0].operations[0].clone();
     machine.blocks[1].operations.push(duplicate);
@@ -445,23 +452,22 @@ fn prepared_scalar_ids_refuse_duplicates_and_keep_sparse_ids_bounded() {
 #[test]
 fn mixed_boolean_incoming_values_do_not_prove_a_constant() {
     for equal in [false, true] {
-        let actual =
-            ScalarConstants::for_values((1..=3).map(|raw| ValueId::new(raw).unwrap()))
-                .value(ValueId::new(3).unwrap(), |value| match value.get() {
-                    1 => Some(ScalarConstantOrigin::Literal(
-                        ScalarType::Boolean,
-                        IntegerValue::Unsigned(1),
-                    )),
-                    2 => Some(ScalarConstantOrigin::Literal(
-                        ScalarType::Boolean,
-                        IntegerValue::Unsigned(u128::from(u8::from(equal))),
-                    )),
-                    3 => Some(ScalarConstantOrigin::Incoming(vec![
-                        ValueId::new(1).unwrap(),
-                        ValueId::new(2).unwrap(),
-                    ])),
-                    _ => None,
-                });
+        let actual = ScalarConstants::for_values((1..=3).map(|raw| ValueId::new(raw).unwrap()))
+            .value(ValueId::new(3).unwrap(), |value| match value.get() {
+                1 => Some(ScalarConstantOrigin::Literal(
+                    ScalarType::Boolean,
+                    IntegerValue::Unsigned(1),
+                )),
+                2 => Some(ScalarConstantOrigin::Literal(
+                    ScalarType::Boolean,
+                    IntegerValue::Unsigned(u128::from(u8::from(equal))),
+                )),
+                3 => Some(ScalarConstantOrigin::Incoming(vec![
+                    ValueId::new(1).unwrap(),
+                    ValueId::new(2).unwrap(),
+                ])),
+                _ => None,
+            });
         assert_eq!(
             actual,
             equal.then_some((ScalarType::Boolean, IntegerValue::Unsigned(1)))

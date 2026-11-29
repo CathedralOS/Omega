@@ -1,10 +1,8 @@
 //! Canonical semantic tags and judgments for Terminal Psi operations.
 
-
 use crate::scalars::scalar_leaf_schema::goal_free_scalar_leaf;
 use crate::{
-    GoalFreeScalarLeafSchema, ScalarLeafDenotation, ScalarLeafOperandShape,
-    ScalarLeafResultShape,
+    GoalFreeScalarLeafSchema, ScalarLeafDenotation, ScalarLeafOperandShape, ScalarLeafResultShape,
 };
 use semantic_vocabulary::{IntegerType, PropositionError, ScalarType, ValueId};
 use terminal_psi::OperationKind;
@@ -157,6 +155,7 @@ operation_semantic_rows! {
     BorrowAt => ("schema:operation:borrow-at", LeafDenotation, None),
     UpgradeMutability => ("schema:operation:upgrade-mutability", LeafDenotation, None),
     StorageAlignment => ("schema:operation:storage-alignment", LeafDenotation, None),
+    FixedArrayLength => ("schema:operation:fixed-array-length", LeafDenotation, None),
     EstablishAccessReference => ("schema:operation:establish-placed-reference", LeafDenotation, None),
     EstablishReference => ("schema:operation:establish-reference", LeafDenotation, None),
     ReleaseReference => ("schema:operation:release-reference", LeafDenotation, None),

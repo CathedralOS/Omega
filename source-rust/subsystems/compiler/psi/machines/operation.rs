@@ -141,6 +141,11 @@ pub enum OperationKind {    ActivateTaskRegister {
     StorageAlignment {
         source: StructuralArgument,
     },
+    /// Read the declared element count of the selected live array. Runtime
+    /// selectors in its path retain their ordinary bounds obligations.
+    FixedArrayLength {
+        source: StructuralArgument,
+    },
     GlobalDescriptorTable {
         service: ServiceId,
         operation: language_core::inline_assembly::AsmGlobalDescriptorTableOperation,

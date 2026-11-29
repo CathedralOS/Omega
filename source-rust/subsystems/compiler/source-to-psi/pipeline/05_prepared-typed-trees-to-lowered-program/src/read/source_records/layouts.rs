@@ -37,13 +37,10 @@ impl Program<'_> {
         }
         // Only actual applications participate in these joins. Prepare their
         // ordered coordinates once instead of scanning every plan per record.
-        let mut plans = typed
-            .plan_laid_layouts
-            .iter()
-            .enumerate()
-            .map(|(ordinal, plan)| (typed.normalized_type_identity(plan.application), ordinal))
-            .collect::<Vec<_>>();
-        plans.sort_unstable_by_key(|(identity, _)| *identity);
+        let plans = &self.shared.layout_plans;
+        if plans.len() != typed.plan_laid_layouts.len() {
+            return Err(malformed(machine, "layout plan has no application"));
+        }
         if plans.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(malformed(
                 machine,

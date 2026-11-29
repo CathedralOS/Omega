@@ -518,7 +518,8 @@ fn collect_requirement_instances(
             requirement.arguments.clone()
         } else {
             let snapshot = syntax.clone();
-            let arguments = supplied_arguments(syntax, &snapshot, substitution, ItemHandle::invalid());
+            let arguments =
+                supplied_arguments(syntax, &snapshot, substitution, ItemHandle::invalid());
             syntax.copy_type_arguments_with_bindings(&snapshot, &requirement.arguments, arguments)
         };
         let required_substitution = required_trait

@@ -78,13 +78,21 @@ fn write_scalar_row(writer: &mut Writer, term: &ScalarTerm) -> Result<(), CodecE
             }
             writer.u8(42);
             encode_scalar_type(writer, *scalar_type)?;
-            writer.boolean(declaration.supplier.is_some());
-            if let Some((slot, generation)) = declaration.supplier {
-                writer.u32(slot);
-                writer.u32(generation);
+            match declaration {
+                semantic_vocabulary::ClauseDeclaration::Source { supplier, member } => {
+                    writer.boolean(supplier.is_some());
+                    if let Some((slot, generation)) = supplier {
+                        writer.u32(*slot);
+                        writer.u32(*generation);
+                    }
+                    writer.u32(member.0);
+                    writer.u32(member.1);
+                }
+                semantic_vocabulary::ClauseDeclaration::Selected(selection) => {
+                    writer.u8(2);
+                    writer.bytes(selection);
+                }
             }
-            writer.u32(declaration.member.0);
-            writer.u32(declaration.member.1);
             writer.len("erased declaration arguments", arguments.len())?;
         }
         ScalarTerm::Application {

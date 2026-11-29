@@ -77,11 +77,7 @@ fn equal_selectors_do_not_share_bounds_between_different_extents() {
         ))],
     );
     let mut elaboration = elaborate_over(vec![program], &array_types());
-    let result = discharge(
-        &mut elaboration,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .unwrap();
+    let result = discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap();
     let actual = verdicts(&elaboration, &result, 1, safety);
     assert_eq!(actual.len(), 2);
     assert_kernel_checked(&elaboration, 1, actual[0].0, certificate(actual[0].1));
@@ -121,11 +117,8 @@ fn every_bound_in_a_long_short_circuit_guard_reaches_its_array_read() {
             vec![guarded(guard, read), returns(unsigned(0))],
         );
         let mut elaboration = elaborate_over(vec![program], &array_types());
-        let result = discharge(
-            &mut elaboration,
-            &mut crate::ProofSearchActivity::default(),
-        )
-        .unwrap();
+        let result =
+            discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap();
         let obligations = verdicts(&elaboration, &result, 1, safety);
         assert_eq!(obligations.len(), selector_count);
         for (position, (obligation, verdict)) in obligations.into_iter().enumerate() {
@@ -286,12 +279,14 @@ fn an_indexed_match_reuses_its_captured_selector_in_the_arm() {
             Vec::new(),
             vec![returns(of_type(
                 ExpressionKind::Match {
-                    capture: Some(capture),
-                    subject: Box::new(index(
-                        place(0, array(6)),
-                        strict(Strict::Add, unsigned(0), unsigned(0)),
-                        array(5),
-                    )),
+                    subjects: vec![crate::lowering::MatchOperand {
+                        capture,
+                        value: index(
+                            place(0, array(6)),
+                            strict(Strict::Add, unsigned(0), unsigned(0)),
+                            array(5),
+                        ),
+                    }],
                     arms: vec![(
                         Selector::Case(CaseSelector::tag(0)),
                         of_type(

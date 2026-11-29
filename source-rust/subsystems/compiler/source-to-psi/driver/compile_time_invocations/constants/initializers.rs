@@ -112,6 +112,8 @@ struct Job<'scope> {
 /// their value; each of the others is a job.
 pub(in super::super) struct Initializers<'scope> {
     jobs: Vec<Job<'scope>>,
+    /// The complete requested realization set shares each folded constant.
+    providers: crate::compile_time_invocations::ConstantProviderInputs<'scope>,
     /// The inputs stage 04 prepares for every demanded constant, sorted by
     /// constant.
     values: Vec<ValueInputs>,
@@ -125,6 +127,7 @@ impl<'scope> Initializers<'scope> {
         program: &TypedTrees,
         selected: &DeclarationSelection,
         scopes: &'scope [FixedLayoutTargetScope],
+        providers: crate::compile_time_invocations::ConstantProviderInputs<'scope>,
         dependencies: &ComputationDependencyRows,
     ) -> Result<Self, Vec<Diagnostic>> {
         let mut demanded = program
@@ -200,6 +203,7 @@ impl<'scope> Initializers<'scope> {
         if found.is_empty() {
             return Ok(Self {
                 jobs: Vec::new(),
+                providers,
                 values,
             });
         }
@@ -239,6 +243,7 @@ impl<'scope> Initializers<'scope> {
         }
         Ok(Self {
             jobs,
+            providers,
             values,
         })
     }
@@ -270,12 +275,17 @@ impl<'scope> Initializers<'scope> {
             .map(|scope| (scope.target.as_str(), scope.facts.as_ref()))
             .collect::<Vec<_>>();
         let plan = round.calls().plan_entry(symbol, entry, &[])?;
-        let invocation = round.calls().demand_entry(&plan, judged)?;
+        let mut invocation = round.calls().demand_entry(&plan, judged)?;
+        use crate::compile_time_invocations::PreparedBuildMachineEntry;
+        let dispatch = super::providers::bind(
+            &format!("constant `{}`", program.symbols.name(symbol)),
+            round.calls(),
+            &mut invocation,
+            self.providers,
+        )?;
         let module = invocation.accepted().module();
         let applications = module.scalars.scalar_applications.declarations();
-        // A scalar produced with target inputs belongs to that deployment.
-        // Publish the initializer so each use closes it with its own facts.
-        use crate::compile_time_invocations::PreparedBuildMachineEntry;
+        // A scalar produced with target layout inputs belongs to that deployment.
         let observes_target = PreparedBuildMachineEntry::uses_target_layout(module);
         let scalar_result = matches!(module.entry,
             Some(terminal_psi::TargetMachineCallable::Machine(entry))
@@ -287,7 +297,7 @@ impl<'scope> Initializers<'scope> {
                     terminal_psi::ScalarApplication::Evaluate { .. }
                 )
             })
-            || PreparedBuildMachineEntry::needs_selected_provider(module)
+            || matches!(dispatch, super::providers::Dispatch::AwaitingTarget)
         {
             // The checked initializer is the recipe until a deployment
             // supplies its layout facts or selects its implementation.
@@ -301,7 +311,7 @@ impl<'scope> Initializers<'scope> {
         }
         let first_receipt = accounting.receipts().len();
         let outcomes = invocation
-            .invoke_recorded_in_targets(&targets, accounting)
+            .invoke_recorded_in_targets(dispatch.target(), &targets, accounting)
             .map_err(invocation_error)?;
         // The final receipt join compares what the invocation read with the
         // program as it then stands. Values settle between the two, so the

@@ -2,8 +2,8 @@
 //! publication and execution. This is a sequential wake oracle, not a claim
 //! about concurrent interrupt delivery or native retry-loop timing.
 
-use super::*;
 use super::build_purpose::execute_unit as execute;
+use super::*;
 
 const WAKE: &str = r#"
 // A timer interrupt records an observation and wakes ordinary kernel code.
@@ -173,10 +173,12 @@ fn atomic_events_reject_plain_cells_illegal_orderings_and_mismatched_widths() {
     };
     assert!(
         violations.iter().any(|violation| {
-            violation.statement.contains("this call has no visible declaration in its source scope")
-                && violation.site.is_some_and(|site| {
-                    plain.get(site.span.start..site.span.end) == Some("store")
-                })
+            violation
+                .statement
+                .contains("this call has no visible declaration in its source scope")
+                && violation
+                    .site
+                    .is_some_and(|site| plain.get(site.span.start..site.span.end) == Some("store"))
         }),
         "{violations:?}"
     );

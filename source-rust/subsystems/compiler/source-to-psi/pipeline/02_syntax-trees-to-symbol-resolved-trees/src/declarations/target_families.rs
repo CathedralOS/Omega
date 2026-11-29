@@ -90,8 +90,11 @@ pub(crate) fn normalize(
             name: &machine.name,
             target,
             file,
-            module: file.map(SourceFile::directory_namespace).transpose()
-                .map_err(|reason| vec![Diagnostic::error(reason)])?.unwrap_or_default(),
+            module: file
+                .map(SourceFile::directory_namespace)
+                .transpose()
+                .map_err(|reason| vec![Diagnostic::error(reason)])?
+                .unwrap_or_default(),
         });
     }
     members.sort_by(|left, right| {

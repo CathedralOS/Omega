@@ -56,8 +56,7 @@ fn type_mutation<'types>(
         StructuralTypeShape::ByteSequence(carrier) => byte_mutation(*carrier),
         StructuralTypeShape::Reference { referent, access } => {
             if *access != StructuralAccess::SharedBorrow
-                || type_mutation(declarations.clone(), *referent, active)
-                    != SharedMutation::None
+                || type_mutation(declarations.clone(), *referent, active) != SharedMutation::None
             {
                 SharedMutation::Unbounded
             } else {
@@ -119,9 +118,7 @@ fn field_mutation<'types>(
         StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_) => {
             SharedMutation::Inline
         }
-        StructuralFieldType::Structural(identity) => {
-            type_mutation(declarations, *identity, active)
-        }
+        StructuralFieldType::Structural(identity) => type_mutation(declarations, *identity, active),
         StructuralFieldType::ByteSequence(carrier)
         | StructuralFieldType::PredicateByteSequence { carrier, .. } => byte_mutation(*carrier),
         StructuralFieldType::Scalar(_)

@@ -637,13 +637,15 @@ impl<'b> Walk<'b> {
             // One arm runs: the match completes when its subject does and
             // some arm does, and every arm's causes are reachable.
             ExpressionKind::Match {
-                subject,
+                subjects,
                 arms,
                 default,
                 ..
             } => {
-                if !self.expression(machine, subject)? {
-                    return Ok(false);
+                for subject in subjects {
+                    if !self.expression(machine, &subject.value)? {
+                        return Ok(false);
+                    }
                 }
                 let mut completes = false;
                 let mut ended_cases =
@@ -679,7 +681,10 @@ impl<'b> Walk<'b> {
             }
             // Operands in authored order; the establishment itself cannot
             // crash or fail to complete.
-            ExpressionKind::PackedInteger { operands: elements, .. } | ExpressionKind::Array { elements } => {
+            ExpressionKind::PackedInteger {
+                operands: elements, ..
+            }
+            | ExpressionKind::Array { elements } => {
                 for element in elements {
                     if !self.expression(machine, element)? {
                         return Ok(false);

@@ -608,11 +608,9 @@ impl<'base> ConstantSelection<'base> {
             )
             .unwrap_or_else(symbols::SymbolHandle::invalid);
         selected.is_valid()
-            || self
-                .reachable_domain_candidates(&[selected])
-                .any(|symbol| {
-                    self.domain_symbol_is_reachable(symbol, selected, authored, reference)
-                })
+            || self.reachable_domain_candidates(&[selected]).any(|symbol| {
+                self.domain_symbol_is_reachable(symbol, selected, authored, reference)
+            })
     }
 
     /*
@@ -1988,13 +1986,21 @@ mod retained_namespace_tests {
     #[test]
     fn early_declaration_selection_retains_directory_namespace_names() {
         let mut files = SourceMap::default();
-        let source = files.add_with_metadata(
-            "package/example/definitions.omg".into(), "imported".into(), "package".into(),
-            None, source_admission::SourceOrigin::User,
-        ).source_id;
+        let source = files
+            .add_with_metadata(
+                "package/example/definitions.omg".into(),
+                "imported".into(),
+                "package".into(),
+                None,
+                source_admission::SourceOrigin::User,
+            )
+            .source_id;
         let syntax = SyntaxTrees::new(source);
         let selection = ConstantSelection::new(&syntax, Some(Arc::new(files)), Vec::new()).unwrap();
         let symbols = selection.header_symbols();
-        assert_eq!(symbols.display_path(symbols.source_module(source), "::"), "example");
+        assert_eq!(
+            symbols.display_path(symbols.source_module(source), "::"),
+            "example"
+        );
     }
 }

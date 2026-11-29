@@ -1,11 +1,10 @@
 use super::{
-    DescriptorAnalysis, DescriptorContentsQuery, DescriptorMachine,
-    DescriptorPayloadTarget, descriptor_machine,
+    DescriptorAnalysis, DescriptorContentsQuery, DescriptorMachine, DescriptorPayloadTarget,
+    descriptor_machine,
 };
 use crate::descriptors::descriptor_lifetimes::{
     DescriptorFlowStep, DescriptorLocation, DescriptorPosition,
 };
-use crate::exactly_one::exactly_one;
 use semantic_vocabulary::MachineId;
 use semantic_vocabulary::ValueId;
 use std::collections::{BTreeMap, VecDeque};
@@ -143,8 +142,7 @@ impl ScalarCaptureAnalysis {
                         .parameters
                         .iter()
                         .any(|value| values.binary_search(value).is_ok());
-                let joined =
-                    self.versions[edge.target].map_or(arrival, |old| old && arrival);
+                let joined = self.versions[edge.target].map_or(arrival, |old| old && arrival);
                 if self.versions[edge.target] != Some(joined) {
                     self.versions[edge.target] = Some(joined);
                     if !self.queued[edge.target] {
@@ -184,9 +182,7 @@ pub fn unchanged_payload_producer(
         },
     ] = targets.as_slice()
     else {
-        return Err(
-            "produced payload borrow does not resolve to one original storage home",
-        );
+        return Err("produced payload borrow does not resolve to one original storage home");
     };
     let mut producers = machine
         .payload_producers
@@ -368,8 +364,7 @@ pub fn require_unchanged_entry_storage(
     if !analysis.uses_source_graph(types, graph) {
         return Err("entry storage analysis belongs to another immutable source graph");
     }
-    let machine =
-        descriptor_machine(graph, identity).ok_or("entry payload machine is absent")?;
+    let machine = descriptor_machine(graph, identity).ok_or("entry payload machine is absent")?;
     require_unchanged_from(
         machine,
         analysis,
@@ -442,11 +437,9 @@ fn require_preserved_from(
 ) -> Result<(), &'static str> {
     let identity = machine.id;
     let relevant = match incoming {
-        Some(incoming) => super::payload_reachability::predecessors_with_incoming(
-            machine,
-            incoming,
-            observation,
-        ),
+        Some(incoming) => {
+            super::payload_reachability::predecessors_with_incoming(machine, incoming, observation)
+        }
         None => super::payload_reachability::predecessors(machine, observation),
     }
     .ok_or("produced payload observation has unresolved control flow")?;
@@ -507,8 +500,7 @@ fn require_preserved_from(
                 if machine.payload_producers.get(&position) == Some(&destination.root) {
                     continue;
                 }
-                let Some(destinations) =
-                    analysis.storage_origins(identity, position, destination)
+                let Some(destinations) = analysis.storage_origins(identity, position, destination)
                 else {
                     return Ok(true);
                 };
@@ -527,9 +519,7 @@ fn require_preserved_from(
     if unchanged {
         Ok(())
     } else {
-        Err(
-            "produced payload is absent, replaced or possibly modified before this observation",
-        )
+        Err("produced payload is absent, replaced or possibly modified before this observation")
     }
 }
 
@@ -572,13 +562,8 @@ fn version_flow_from(
     start: VersionStart,
     observation: DescriptorPosition,
     includes_edge: impl Fn(DescriptorPosition, usize) -> bool,
-    mut modifies: impl FnMut(
-        DescriptorPosition,
-        &DescriptorFlowStep,
-    ) -> Result<bool, &'static str>,
-    replaces_on_arrival: impl Fn(
-        &crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge,
-    ) -> bool,
+    mut modifies: impl FnMut(DescriptorPosition, &DescriptorFlowStep) -> Result<bool, &'static str>,
+    replaces_on_arrival: impl Fn(&crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge) -> bool,
 ) -> Result<bool, &'static str> {
     let positions = flow.keys().copied().collect::<Vec<_>>();
     let position_index = |position| {
@@ -601,8 +586,7 @@ fn version_flow_from(
             .get(&current)
             .ok_or("payload version flow lost its step")?;
         let before = versions[current_index].ok_or("payload version arrival is absent")?;
-        let after = if matches!(start, VersionStart::Completed(producer) if current == producer)
-        {
+        let after = if matches!(start, VersionStart::Completed(producer) if current == producer) {
             true
         } else if before || matches!(start, VersionStart::Before(position) if current == position) {
             let modifies = match writes[current_index] {
@@ -728,17 +712,16 @@ pub fn projected_stored_sources_in<'rows, Source: Ord>(
             continue;
         }
         for (written, id) in actual_writes(producer) {
-            let destinations =
-                if machine.payload_producers.get(&producer) == Some(&written.root) {
-                    vec![written.clone()]
-                } else {
-                    let Some(destination) = direct_owned_storage(types, machine, &written)
-                        .or_else(|| analysis.location(identity, producer, &written))
-                    else {
-                        continue;
-                    };
-                    vec![destination]
+            let destinations = if machine.payload_producers.get(&producer) == Some(&written.root) {
+                vec![written.clone()]
+            } else {
+                let Some(destination) = direct_owned_storage(types, machine, &written)
+                    .or_else(|| analysis.location(identity, producer, &written))
+                else {
+                    continue;
                 };
+                vec![destination]
+            };
             let [destination] = destinations.as_slice() else {
                 continue;
             };
@@ -771,7 +754,7 @@ fn direct_owned_storage(
     machine: &DescriptorMachine,
     location: &DescriptorLocation,
 ) -> Option<DescriptorLocation> {
-    let place = exactly_one(machine.places.iter(), |row| row.place == location.root)?;
+    let place = machine.unique_place(location.root)?;
     if !matches!(place.definition, super::DescriptorDefinition::Local) {
         return None;
     }

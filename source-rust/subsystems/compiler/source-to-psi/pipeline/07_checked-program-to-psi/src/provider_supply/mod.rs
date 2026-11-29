@@ -129,7 +129,15 @@ pub struct PreparedTargetSupply {
     requirements: Vec<DemandedRequirement>,
 }
 
+/// A product must also realize explicit Build obligations and native primitives.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SupplyPurpose {
+    Product,
+    CompilerInvocation,
+}
+
 pub struct TargetSupplyRequest<'a> {
+    pub purpose: SupplyPurpose,
     pub source: &'a crate::source_state::TypedTrees,
     /// The accepted module and the requirements it declares
     /// (`AcceptedTerminalSource::{module, boundary_requirements_declared}`).
@@ -193,6 +201,7 @@ impl PreparedTargetSupply {
         matches_application: impl Fn(BoundaryMachineId, MachineId, &str) -> bool,
     ) -> Result<Self, Vec<Diagnostic>> {
         let TargetSupplyRequest {
+            purpose,
             source,
             module,
             declared,
@@ -205,8 +214,10 @@ impl PreparedTargetSupply {
             numeric_support,
         } = request;
         let scope = target.unwrap_or("<unscoped>");
-        let mut refusals = unplanned_demands(module)
+        let mut refusals = (purpose == SupplyPurpose::Product)
+            .then(|| unplanned_demands(module))
             .into_iter()
+            .flatten()
             .map(|demand| refuse(scope, demand))
             .collect::<Vec<_>>();
         // Sealed direct primitives retain their own boundary declarations,
@@ -225,7 +236,10 @@ impl PreparedTargetSupply {
             ));
         }
         let defect = |reason: String| vec![refuse(scope, &format!("a call graph ({reason})"))];
-        let selected_requirements = explicit_build_requirements(declared, build, target);
+        let selected_requirements = match purpose {
+            SupplyPurpose::Product => explicit_build_requirements(declared, build, target),
+            SupplyPurpose::CompilerInvocation => Vec::new(),
+        };
         let mut roots = roots.to_vec();
         // Every boundary the walk has met, demanded or refused, so each is
         // decided once; `resolved` holds the ones the walk continues through.
@@ -262,7 +276,8 @@ impl PreparedTargetSupply {
                 if let Some(declaration) = module.boundary_machine(boundary)
                     && is_direct_compiler_primitive(declaration)
                 {
-                    if declaration.numeric_intrinsic.is_some()
+                    if purpose == SupplyPurpose::Product
+                        && declaration.numeric_intrinsic.is_some()
                         && let Some(target) = target
                         && let Err(diagnostics) =
                             require_numeric_support(module, declaration, target, numeric_support)
@@ -605,6 +620,7 @@ pub(crate) fn is_direct_compiler_primitive(
             terminal_psi::CheckedBoundaryExecution::HostedPrimitive { .. }
                 | terminal_psi::CheckedBoundaryExecution::NumericPrimitive
                 | terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts
+                | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
                 | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
         )
     })

@@ -6,9 +6,7 @@ fn case_write_addresses_remain_exact_without_narrowing_alias_bounds() {
     let root = Some(PlaceId::new(1).unwrap());
     let path = |case| {
         vec![
-            StructuralPathSegment::Case(
-                semantic_vocabulary::StructuralCaseId::new(case).unwrap(),
-            ),
+            StructuralPathSegment::Case(semantic_vocabulary::StructuralCaseId::new(case).unwrap()),
             StructuralPathSegment::Field(TerminalIdentityIndex(7)),
         ]
     };
@@ -75,14 +73,15 @@ fn a_stripped_element_selector_keeps_the_storage_after_it() {
             }])
             .at(at),
         );
-    let absolute = within_window
-        .clone()
-        .without_runtime_coordinates_with(|id| match id.get() {
+    let absolute = within_window.clone().without_runtime_coordinates_with(
+        |id| match id.get() {
             1 => Some(4),
             2 => Some(8),
             3 => Some(2),
             _ => None,
-        }, |_| true);
+        },
+        |_| true,
+    );
     assert!(absolute.exact);
     assert_eq!(
         absolute.captured_storage_path(),
@@ -151,7 +150,10 @@ fn captured_address_prefix_keeps_field_extensions_and_each_selector_capture() {
     let nested_child = nested.then(&Projection::new(std::slice::from_ref(&field)));
     assert_eq!(
         nested_child.index_captures().collect::<Vec<_>>(),
-        [(ValueId::new(1).unwrap(), first), (ValueId::new(2).unwrap(), second)]
+        [
+            (ValueId::new(1).unwrap(), first),
+            (ValueId::new(2).unwrap(), second)
+        ]
     );
     assert!(parent.captured_address_is_prefix_of(&nested_child));
     assert!(nested.captured_address_is_prefix_of(&nested_child));
@@ -180,11 +182,9 @@ fn captured_address_prefix_refuses_missing_erased_and_non_path_accounts() {
         Projection::new(&[selector]),
         parent.clone().without_captured_address(),
         parent.clone().without_runtime_coordinates(),
-        parent.clone().with_window(
-            ValueId::new(2).unwrap(),
-            ValueId::new(3).unwrap(),
-            first,
-        ),
+        parent
+            .clone()
+            .with_window(ValueId::new(2).unwrap(), ValueId::new(3).unwrap(), first),
         parent.then(&Projection::new(&[StructuralPathSegment::AllElements])),
         parent.then(&Projection::new(&[StructuralPathSegment::FixedRange {
             start: 0,

@@ -500,7 +500,7 @@ impl DescriptorMachine {
             .flat_map(|(position, calls)| calls.iter().flatten().map(move |call| (position, call)))
     }
 
-    pub(crate) fn producer(&self, root: PlaceId) -> Option<DescriptorPosition> {
+    pub(crate) fn unique_place(&self, root: PlaceId) -> Option<&DescriptorPlace> {
         let index = self
             .places
             .binary_search_by_key(&root, |row| row.place)
@@ -516,7 +516,11 @@ impl DescriptorMachine {
         {
             return None;
         }
-        self.places[index].producer
+        Some(&self.places[index])
+    }
+
+    pub(crate) fn producer(&self, root: PlaceId) -> Option<DescriptorPosition> {
+        self.unique_place(root)?.producer
     }
 
     pub(crate) fn place_definition(&self, place: PlaceId) -> Option<&DescriptorDefinition> {

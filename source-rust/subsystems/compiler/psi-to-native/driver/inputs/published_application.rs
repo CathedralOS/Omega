@@ -1,4 +1,5 @@
 //! Receive source and saved Psi publications for the ordinary native driver.
+use artifacts::compile_timings::{CompileTimings, StageMeta};
 use diagnostics::Diagnostic;
 use provider_realization::published_application::{
     NativeApplicationSettings, bind_published_application,
@@ -62,7 +63,7 @@ pub struct SavedProgramTarget<'a> {
     pub installation: host_provider_inputs::TargetProviderInstallation,
     pub application: target::NativeApplicationMetadata,
     pub optimizations: &'a optimization_core::OptimizationSelections,
-    pub behavior_exclusions: &'a [build_model::behavior_exclusions::AuthoredBehaviorExclusion],
+    pub behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
     pub x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
 }
 
@@ -81,7 +82,7 @@ pub struct SourceNativeTarget<'a> {
 pub fn prepare_source_program(
     authorization: psi_authorization::AuthorizedTerminalArtifact,
     publication: provider_demand::PublishedTargetProviders,
-    exclusions: &[build_model::behavior_exclusions::AuthoredBehaviorExclusion],
+    exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
     publish: impl FnMut(
         semantic_vocabulary::PackageKeyIdentity,
         target::TargetProfile,
@@ -89,15 +90,43 @@ pub fn prepare_source_program(
     target: SourceNativeTarget<'_>,
     receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
+    prepare_source_program_with_timings(
+        authorization,
+        publication,
+        exclusions,
+        publish,
+        target,
+        &mut Default::default(),
+        receive,
+    )
+}
+
+pub fn prepare_source_program_with_timings(
+    authorization: psi_authorization::AuthorizedTerminalArtifact,
+    publication: provider_demand::PublishedTargetProviders,
+    exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
+    publish: impl FnMut(
+        semantic_vocabulary::PackageKeyIdentity,
+        target::TargetProfile,
+    ) -> Result<super::components::ComponentSourcePublication, Vec<Diagnostic>>,
+    target: SourceNativeTarget<'_>,
+    timings: &mut CompileTimings,
+    receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
+) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
     let packages = publication
         .independent_packages()
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
-    let issued = source_demand(
-        &authorization,
-        publication,
-        target.profile,
-        target.package_permissions,
-        target.semantic_bindings,
+    let issued = timings.record_result(
+        StageMeta::new("Native 00 demand", "PublishedPsi", "IssuedDemand"),
+        || {
+            source_demand(
+                &authorization,
+                publication,
+                target.profile,
+                target.package_permissions,
+                target.semantic_bindings,
+            )
+        },
     )?;
     let supplied = super::components::verify(packages, target.profile, publish)?;
     let program = prepare_issued_program(
@@ -109,6 +138,7 @@ pub fn prepare_source_program(
         exclusions,
         target.installation_assumptions,
         target.isolated_execution_grant,
+        timings,
     )?;
     receive(&program)?;
     Ok(program)
@@ -189,7 +219,15 @@ pub fn prepare_saved_program(
     authorization: psi_authorization::AuthorizedTerminalArtifact,
     target: SavedProgramTarget<'_>,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
-    prepare_admitted_saved_program(authorization.into(), target)
+    prepare_saved_program_with_timings(authorization, target, &mut Default::default())
+}
+
+pub fn prepare_saved_program_with_timings(
+    authorization: psi_authorization::AuthorizedTerminalArtifact,
+    target: SavedProgramTarget<'_>,
+    timings: &mut CompileTimings,
+) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
+    prepare_admitted_saved_program(authorization.into(), target, timings)
 }
 
 /// Prepare saved Psi the host admitted only for contained interpretation.
@@ -199,12 +237,13 @@ pub fn prepare_contained_saved_program(
     contained: psi_authorization::ContainedTerminalArtifact,
     target: SavedProgramTarget<'_>,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
-    prepare_admitted_saved_program(contained.into(), target)
+    prepare_admitted_saved_program(contained.into(), target, &mut Default::default())
 }
 
 fn prepare_admitted_saved_program(
     authorization: psi_authorization::AdmittedTerminalArtifact,
     target: SavedProgramTarget<'_>,
+    timings: &mut CompileTimings,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
     let issued = provider_demand::IssuedProviderDemand::from_saved_program(
         authorization.shared_artifact(),
@@ -225,6 +264,7 @@ fn prepare_admitted_saved_program(
         target.behavior_exclusions,
         Vec::new(),
         None,
+        timings,
     )
 }
 
@@ -236,18 +276,29 @@ fn prepare_issued_program<Publisher>(
     issued: provider_demand::IssuedProviderDemand<Publisher>,
     components: super::components::VerifiedSuppliers,
     settings: NativeApplicationSettings<'_>,
-    behavior_exclusions: &[build_model::behavior_exclusions::AuthoredBehaviorExclusion],
+    behavior_exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
     installation_assumptions: Vec<installation_conditions::InstallationEnvironmentAssumption>,
     isolated_execution_grant: Option<provider_admission::IsolatedExecutionGrant>,
+    timings: &mut CompileTimings,
 ) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
-    let admitted = native_inputs::admit(authorization, issued)
+    let admitted = timings
+        .record_result(
+            StageMeta::new(
+                "Native 00 admission",
+                "IssuedDemand",
+                "AdmittedNativeInputs",
+            ),
+            || native_inputs::admit(authorization, issued),
+        )
         .map_err(|error| vec![Diagnostic::error(error.to_string())])?;
     let descriptions = components
         .iter()
         .map(|(&package, supplier)| (package, Arc::clone(&supplier.component)))
         .collect();
-    let (terminal, permissions) =
-        bind_published_application(admitted, settings, descriptions, behavior_exclusions)?;
+    let (terminal, permissions) = timings.record_result(
+        StageMeta::new("Native 01 binding", "AdmittedNativeInputs", "BoundProgram"),
+        || bind_published_application(admitted, settings, descriptions, behavior_exclusions),
+    )?;
     Ok(crate::NativeProgram {
         terminal,
         policy_source,

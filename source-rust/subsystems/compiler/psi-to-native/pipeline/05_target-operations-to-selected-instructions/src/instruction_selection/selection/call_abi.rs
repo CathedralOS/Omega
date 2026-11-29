@@ -15,9 +15,7 @@ use selected_instructions::{SelectedConstraintKeys, SelectedInstructionKind};
 use semantic_vocabulary::{IntegerSign, ScalarType, ValueId};
 use terminal_psi::StructuralAccess;
 pub(crate) mod borrowed_argument {
-    use super::{
-        LegalizedScalarArgument, LegalizedScalarCall, StructuralAccess, ValueShape, scalar_shape,
-    };
+    use super::{LegalizedScalarArgument, LegalizedScalarCall, StructuralAccess, ValueShape};
     use crate::instruction_selection::selection::established_view_input::{
         accepts_at, accepts_view_loan, completed_descriptor, element_view_type, view_access,
     };
@@ -84,7 +82,7 @@ pub(crate) mod borrowed_argument {
                 .iter()
                 .zip(&source.call_plan.parameters)
                 .any(|(parameter, placement)| {
-                    scalar_shape(parameter.scalar_type) != Some(placement.shape)
+                    ValueShape::for_internal_scalar(parameter.scalar_type) != Some(placement.shape)
                         || parameter.placement != *placement
                 })
         {
@@ -1753,7 +1751,8 @@ pub(crate) fn accepts_stack_parameter_entry(
                 .zip(&source.call_plan.parameters)
                 .all(|(parameter, placement)| {
                     parameter.placement == *placement
-                        && scalar_shape(parameter.scalar_type) == Some(placement.shape)
+                        && ValueShape::for_internal_scalar(parameter.scalar_type)
+                            == Some(placement.shape)
                 }))
         || source.structural.as_ref().is_some_and(|signature| {
             let parameters = parameter_views(signature);
@@ -2314,11 +2313,32 @@ pub(crate) fn integer_carrier_normalization(
                 (IntegerSign::Signed, 8) => SelectedInstructionKind::SignExtendI8,
                 (IntegerSign::Signed, 16) => SelectedInstructionKind::SignExtendI16,
                 (IntegerSign::Signed, 32) => SelectedInstructionKind::SignExtendI32,
-                _ => SelectedInstructionKind::CopyI64,
+                _ => selected_instructions::IntegerWordExtension::for_integer(integer).map_or(
+                    SelectedInstructionKind::CopyI64,
+                    SelectedInstructionKind::ExtendIntegerWord,
+                ),
             }
         }
         _ => SelectedInstructionKind::CopyI64,
     }
+}
+
+pub(crate) fn normalization_constraint(
+    kind: SelectedInstructionKind,
+    keys: &SelectedConstraintKeys,
+) -> RegisterConstraintKey {
+    match kind {
+        SelectedInstructionKind::ExtendIntegerWord(_) => keys.extend_integer_word,
+        _ => keys.copy_i64,
+    }
+}
+
+pub(crate) fn integer_carrier_transfer(
+    scalar_type: semantic_vocabulary::ClosedScalarType,
+    keys: &SelectedConstraintKeys,
+) -> (SelectedInstructionKind, RegisterConstraintKey) {
+    let kind = integer_carrier_normalization(scalar_type);
+    (kind, normalization_constraint(kind, keys))
 }
 
 pub(crate) fn incoming_float_transfer(
@@ -2375,7 +2395,7 @@ fn scalar_argument_shape(
 ) -> Option<ValueShape> {
     let declared = scalar_value_type(source, argument.value)?;
     (declared.as_checking() == argument.scalar_type).then_some(())?;
-    scalar_shape(declared)
+    ValueShape::for_internal_scalar(declared)
 }
 
 fn scalar_value_type(

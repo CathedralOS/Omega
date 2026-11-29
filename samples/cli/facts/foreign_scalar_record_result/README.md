@@ -9,7 +9,7 @@ The consumer passes the first whole record twice, calls C again with different
 inputs, then reads all original, copied and later fields. The comparisons are
 runtime oracles; they introduce no static quotient/remainder refinement.
 Each reject twin removes only `[copy]` and must reject the second whole-value
-use with `holds no value`. Thus the static obligation is copy custody, not a
+use because the first argument consumed the record. Thus the static obligation is copy custody, not a
 post-hoc equality guard or an invented opaque-provider guarantee.
 
 The nine places are [local](local/main.omg), [field](field/main.omg),

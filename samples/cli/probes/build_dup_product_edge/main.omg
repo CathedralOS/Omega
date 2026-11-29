@@ -1,6 +1,16 @@
+// Expected exit: 0.
 use {k1}/main.omg as k1;
 use {k2}/main.omg as k2;
 
 machine entry() -> i32 {
     |k1|::value() + |k2|::value()
+}
+
+public machine main() crashes Trap {
+    transition entry() == 14 {
+        true -> done(),
+        false -> wrong_result()
+    }
+    machine done() {}
+    machine wrong_result() crashes Trap { crash Trap; }
 }

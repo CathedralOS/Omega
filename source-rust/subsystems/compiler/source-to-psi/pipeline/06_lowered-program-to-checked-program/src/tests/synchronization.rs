@@ -1,8 +1,8 @@
 //! Source-level synchronization judgments and the execution of their accepted twins.
 
-mod finite_branches;
 mod borrowed_cells;
 mod computed_predicates;
+mod finite_branches;
 mod indexed_cells;
 mod multiple_cells;
 mod periodic_updates;
@@ -12,6 +12,7 @@ mod suspending_calls;
 mod threshold_waits;
 
 mod callbacks;
+mod worker_capacity;
 
 use super::build_purpose::{execute_unit, judge_build};
 use crate::RouteVerdict;

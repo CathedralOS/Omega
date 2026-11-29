@@ -1,9 +1,6 @@
-
 use super::{OriginTraversal, local_roots};
 use semantic_vocabulary::{BlockId, ClaimId, ContentProjectionIdentity, PlaceId};
-use terminal_psi::{
-    StructuralAccess, StructuralPathSegment, TerminalMachine, TerminalModule,
-};
+use terminal_psi::{StructuralAccess, StructuralPathSegment, TerminalMachine, TerminalModule};
 
 fn source_claim(
     machine: &TerminalMachine,
@@ -80,13 +77,14 @@ pub(crate) fn roots(
     if entries.next().is_some() {
         return Err("content arrival has ambiguous destination claim declarations");
     }
-    let mut parameters = machine.blocks.iter().flat_map(|block| {
-        block.structural_parameters.iter().enumerate().filter_map(
-            move |(position, parameter)| {
-                (parameter.place == entry.input).then_some((block, position, parameter))
-            },
-        )
-    });
+    let mut parameters =
+        machine.blocks.iter().flat_map(|block| {
+            block.structural_parameters.iter().enumerate().filter_map(
+                move |(position, parameter)| {
+                    (parameter.place == entry.input).then_some((block, position, parameter))
+                },
+            )
+        });
     let (destination, position, parameter) = parameters
         .next()
         .ok_or("content arrival lacks its destination formal")?;
@@ -99,9 +97,7 @@ pub(crate) fn roots(
     for predecessor in &machine.blocks {
         traversal.visit()?;
         let arguments = predecessor.terminator.successor_block_arguments();
-        for (index, (_, target)) in
-            predecessor.terminator.successor_edges().iter().enumerate()
-        {
+        for (index, (_, target)) in predecessor.terminator.successor_edges().iter().enumerate() {
             traversal.visit()?;
             if *target != destination.id {
                 continue;

@@ -1,0 +1,58 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data List<T> { case Nil; case Cons(head: T, tail: List<T>); }
+
+let map<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(f: A -> B, xs: List<A>): List<B> =
+    match xs {
+        List::Nil -> List::Nil,
+        List::Cons { head, tail } -> List::Cons { head: f(head), tail: map::<A, B>(f, tail) }
+    };
+
+let cons<u: |proof|::Level, A: |proof|::Type<u>>(a: A, xs: List<A>): List<A> =
+    List::Cons { head: a, tail: xs };
+
+let maps_cons<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(): |proof|::Type<max(u, v)> =
+    (f: A -> B) -> (a: A) -> (xs: List<A>) -> |proof|::Identity::<List<B>>(
+        map::<A, B>(f, cons::<A>(a, xs)),
+        cons::<B>(f(a), map::<A, B>(f, xs)));
+
+public machine map_cons<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>()
+ensures maps_cons::<A, B>()
+{}
+
+let identity<u: |proof|::Level, A: |proof|::Type<u>>(x: A): A = x;
+
+let map_id_statement<u: |proof|::Level, A: |proof|::Type<u>>(xs: List<A>): |proof|::Type<u> =
+    |proof|::Identity::<List<A>>(
+        map::<A, A>(identity::<A>(), xs),
+        xs);
+
+public machine map_id<u: |proof|::Level, A: |proof|::Type<u>>(xs [erased]: List<A>)
+terminates by xs
+ensures map_id_statement::<A>(xs)
+{
+    transition xs {
+        List::Nil -> {},
+        List::Cons { head, tail } -> { map_id::<u, A>(tail); }
+    }
+}
+
+let compose<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(g: B -> C, f: A -> B, x: A): C = g(f(x));
+
+let map_map_statement<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(xs: List<A>): |proof|::Type<max(max(u, v), w)> =
+    (f: A -> B) -> (g: B -> C) -> |proof|::Identity::<List<C>>(
+        map::<B, C>(g, map::<A, B>(f, xs)),
+        map::<A, C>(compose::<A, B, C>(g, f), xs));
+
+public machine map_map<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+    A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(xs [erased]: List<A>)
+terminates by xs
+ensures map_map_statement::<A, B, C>(xs)
+{
+    transition xs {
+        List::Nil -> {},
+        List::Cons { head, tail } -> { map_map::<u, v, w, A, B, C>(tail); }
+    }
+}

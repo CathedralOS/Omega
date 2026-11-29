@@ -307,16 +307,19 @@ fn rule_coverage_of_a_mathematical_goal_is_read_from_its_form() {
     // still establish a compound goal using bounds from the caller.
     let closed = sum(integer(9), integer(90));
     assert!(crate::has_rules_for(&within(closed.clone(), 99)));
-    assert!(crate::has_rules_for(
-        &Proposition::IntegerMathEqual(closed.clone(), integer(99))
-    ));
+    assert!(crate::has_rules_for(&Proposition::IntegerMathEqual(
+        closed.clone(),
+        integer(99)
+    )));
     let open = sum(embedded(1), embedded(2));
-    assert!(crate::has_rules_for(
-        &Proposition::IntegerMathEqual(open.clone(), open)
-    ));
-    assert!(crate::has_rules_for(
-        &Proposition::IntegerMathLessThan(closed, integer(100))
-    ));
+    assert!(crate::has_rules_for(&Proposition::IntegerMathEqual(
+        open.clone(),
+        open
+    )));
+    assert!(crate::has_rules_for(&Proposition::IntegerMathLessThan(
+        closed,
+        integer(100)
+    )));
     assert!(crate::has_rules_for(&within(
         sum(embedded(1), embedded(2)),
         300
@@ -350,15 +353,17 @@ fn rule_coverage_of_a_mathematical_goal_is_read_from_its_form() {
     // a false one have a rule. Distinct unknown subjects above still do not.
     let first = sum(embedded(1), integer(1));
     let second = sum(embedded(1), integer(2));
-    assert!(crate::has_rules_for(
-        &Proposition::IntegerMathLessThan(first.clone(), second.clone())
-    ));
-    assert!(crate::has_rules_for(
-        &Proposition::IntegerMathLessThan(second.clone(), first.clone())
-    ));
-    assert!(crate::has_rules_for(
-        &Proposition::IntegerMathEqual(first, second)
-    ));
+    assert!(crate::has_rules_for(&Proposition::IntegerMathLessThan(
+        first.clone(),
+        second.clone()
+    )));
+    assert!(crate::has_rules_for(&Proposition::IntegerMathLessThan(
+        second.clone(),
+        first.clone()
+    )));
+    assert!(crate::has_rules_for(&Proposition::IntegerMathEqual(
+        first, second
+    )));
 }
 
 #[test]

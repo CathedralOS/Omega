@@ -2677,9 +2677,10 @@ pub(crate) mod declaration_foundations {
     }
 
     pub(crate) fn validate_boundary_machine(
-        module: &TerminalModule,
+        analyses: &terminal_semantics::ModuleAnalyses<'_>,
         boundary: &BoundaryMachineDeclaration,
     ) -> Result<(), CodecError> {
+        let module = analyses.module();
         terminal_psi::validate_numeric_intrinsic_signature(
             boundary,
             &module.types.structural_types,
@@ -2713,7 +2714,7 @@ pub(crate) mod declaration_foundations {
             boundary,
         )
         .map_err(CodecError::MalformedStructuralFoundation)?;
-        super::scalar_observations::boundary(module, boundary)?;
+        super::scalar_observations::boundary(analyses, boundary)?;
         if let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result {
             if !has_structural_type(module, result.structural_type) {
                 return malformed("boundary result references an unknown structural type");
@@ -3625,7 +3626,7 @@ pub(crate) mod machine_foundations {
         }
         validate_structural_parameters(module, &machine.structural_parameters)?;
         super::call_foundations::validate_outcome_subjects(module, machine)?;
-        super::scalar_observations::machine(module, machine)?;
+        super::scalar_observations::machine(analyses, machine)?;
         structural_result_wire::validate_reference_sources(analyses, machine)?;
         for block in &machine.blocks {
             validate_block_parameters(module, machine, block)?;
@@ -5942,9 +5943,10 @@ pub(crate) mod scalar_observations {
     use terminal_semantics::{canonical_structural_path_tip, structural_read_scalar_type};
 
     pub(crate) fn machine(
-        module: &TerminalModule,
+        analyses: &terminal_semantics::ModuleAnalyses<'_>,
         machine: &TerminalMachine,
     ) -> Result<(), CodecError> {
+        let module = analyses.module();
         let root = |place| {
             let parameter = machine
                 .structural_parameters
@@ -5979,7 +5981,13 @@ pub(crate) mod scalar_observations {
             .iter()
             .filter(|row| row.machine == machine.id)
         {
-            validate(module, &invariant.predicate, &root, &value)?;
+            validate(
+                analyses,
+                Some(machine.id),
+                &invariant.predicate,
+                &root,
+                &value,
+            )?;
         }
         for operation in machine.operations() {
             use terminal_psi::OperationKind;
@@ -6029,7 +6037,13 @@ pub(crate) mod scalar_observations {
             )?;
             for route in routes.iter().flat_map(|row| &row.alternatives) {
                 if let terminal_psi::CrashRouteGuard::Predicate(predicate) = route {
-                    validate(module, predicate.proposition(), &root, &value)?;
+                    validate(
+                        analyses,
+                        Some(machine.id),
+                        predicate.proposition(),
+                        &root,
+                        &value,
+                    )?;
                 }
             }
         }
@@ -6052,7 +6066,13 @@ pub(crate) mod scalar_observations {
                     .flat_map(|row| &row.alternatives)
                 {
                     if let terminal_psi::CrashRouteGuard::Predicate(predicate) = route {
-                        validate(module, predicate.proposition(), &root, &value)?;
+                        validate(
+                            analyses,
+                            Some(machine.id),
+                            predicate.proposition(),
+                            &root,
+                            &value,
+                        )?;
                     }
                 }
             }
@@ -6071,7 +6091,13 @@ pub(crate) mod scalar_observations {
                     .collect(),
                 Terminator::Crash { site_guard, .. } => {
                     for predicate in site_guard {
-                        validate(module, predicate.proposition(), &root, &value)?;
+                        validate(
+                            analyses,
+                            Some(machine.id),
+                            predicate.proposition(),
+                            &root,
+                            &value,
+                        )?;
                     }
                     Vec::new()
                 }
@@ -6088,7 +6114,7 @@ pub(crate) mod scalar_observations {
     }
 
     pub(crate) fn boundary(
-        module: &TerminalModule,
+        analyses: &terminal_semantics::ModuleAnalyses<'_>,
         boundary: &BoundaryMachineDeclaration,
     ) -> Result<(), CodecError> {
         let input_place = |place| {
@@ -6112,13 +6138,14 @@ pub(crate) mod scalar_observations {
                     _ => None,
                 }),
         ) {
-            validate(module, proposition, &input_place, &input_value)?;
+            validate(analyses, None, proposition, &input_place, &input_value)?;
         }
         let structural_result = boundary.structural_contract_result();
         let scalar_result = boundary.scalar_contract_result();
         for guarantee in &boundary.scalar_ensures {
             validate(
-                module,
+                analyses,
+                None,
                 guarantee,
                 &|place| {
                     input_place(place).or_else(|| {
@@ -6141,11 +6168,13 @@ pub(crate) mod scalar_observations {
     }
 
     pub(super) fn validate(
-        module: &TerminalModule,
+        analyses: &terminal_semantics::ModuleAnalyses<'_>,
+        owner: Option<semantic_vocabulary::MachineId>,
         proposition: &Proposition,
         root_type: &impl Fn(PlaceId) -> Option<StructuralTypeId>,
         value_type: &impl Fn(ValueId) -> Option<ScalarType>,
     ) -> Result<(), CodecError> {
+        let module = analyses.module();
         let mut propositions = vec![proposition];
         let mut scalars = Vec::new();
         while let Some(proposition) = propositions.pop() {
@@ -6198,6 +6227,17 @@ pub(crate) mod scalar_observations {
                                         "Identity input disagrees with its exact data carrier",
                                     );
                                 }
+                            }
+                            (
+                                carrier,
+                                ClauseOperand::Application {
+                                    declaration,
+                                    arguments,
+                                },
+                            ) => {
+                                terminal_semantics::closed_conformances::validate_clause_application(
+                                    analyses, owner, *declaration, arguments, &clause.values, carrier,
+                                ).map_err(CodecError::MalformedStructuralFoundation)?;
                             }
                             (_, ClauseOperand::Scalar(term)) => scalars.push((term, false)),
                             // Its rows passed their catalog checks when the
@@ -11779,9 +11819,11 @@ fn declaration_identity_references(
 // whether the module also contains its body. In particular, an entry-time
 // field read needs an actual input; a result has no invocation-entry value.
 fn validate_contract_formals(
-    module: &TerminalModule,
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+    owner: Option<semantic_vocabulary::MachineId>,
     contract: &terminal_psi::MachineContract,
 ) -> Result<(), CodecError> {
+    let module = analyses.module();
     use semantic_vocabulary::{PropositionContext, StructuralPlaceKind};
     use terminal_psi::TerminalMachineResult;
 
@@ -11826,7 +11868,7 @@ fn validate_contract_formals(
         requires
             .validate(proposition)
             .map_err(CodecError::MalformedProposition)?;
-        scalar_observations::validate(module, proposition, &input_root, &input_value)
+        scalar_observations::validate(analyses, owner, proposition, &input_root, &input_value)
     };
     for proposition in contract
         .requires
@@ -11878,7 +11920,8 @@ fn validate_contract_formals(
             .validate(proposition)
             .map_err(CodecError::MalformedProposition)?;
         scalar_observations::validate(
-            module,
+            analyses,
+            owner,
             proposition,
             &|place| {
                 input_root(place).or_else(|| {
@@ -11937,7 +11980,10 @@ mod declaration_observation_tests;
 
 // Bodyless declarations retain descriptive source identities. Their absence
 // of code adds no trust to the promises shared with executable contracts.
-fn validate_callable_contracts(module: &TerminalModule) -> Result<(), CodecError> {
+fn validate_callable_contracts(
+    analyses: &terminal_semantics::ModuleAnalyses<'_>,
+) -> Result<(), CodecError> {
+    let module = analyses.module();
     // Existing bodies are addressed by MachineId, even when an older producer
     // reused a contract coordinate. A new declaration-only coordinate must
     // never alias one of those body-owned contracts.
@@ -11959,14 +12005,33 @@ fn validate_callable_contracts(module: &TerminalModule) -> Result<(), CodecError
     {
         return malformed("a physical body contract carries an invocation-specific selection");
     }
-    for (contract, application) in module.execution.declaration_contracts.iter()
-        .map(|contract| (contract, None))
-        .chain(module.machines.iter().map(|machine| (
-            &machine.contract, machine.closed_reach_application.as_ref(),
-        )))
+    for (contract, application, owner) in module
+        .execution
+        .declaration_contracts
+        .iter()
+        .map(|contract| {
+            (
+                contract,
+                None,
+                contract
+                    .selected_application
+                    .as_ref()
+                    .map(|selected| selected.realization),
+            )
+        })
+        .chain(module.machines.iter().map(|machine| {
+            (
+                &machine.contract,
+                machine.closed_reach_application.as_ref(),
+                Some(machine.id),
+            )
+        }))
     {
         let [suspension, blocking] =
-            terminal_semantics::calls::operational_dependencies::fixed_ceilings(contract, application);
+            terminal_semantics::calls::operational_dependencies::fixed_ceilings(
+                contract,
+                application,
+            );
         if contract
             .declared_service_reach
             .as_ref()
@@ -12000,7 +12065,7 @@ fn validate_callable_contracts(module: &TerminalModule) -> Result<(), CodecError
                 .as_deref()
                 .unwrap_or_default(),
         )?;
-        validate_contract_formals(module, contract)?;
+        validate_contract_formals(analyses, owner, contract)?;
     }
     for contract in &module.execution.declaration_contracts {
         contract
@@ -12164,7 +12229,7 @@ pub(crate) fn validate_structural_foundation(
         .map_err(CodecError::MalformedStructuralFoundation)?;
     terminal_semantics::callable_envelopes::validate_callable_operational_refinements(module)
         .map_err(CodecError::MalformedStructuralFoundation)?;
-    validate_callable_contracts(module)?;
+    validate_callable_contracts(analyses)?;
     terminal_semantics::calls::callable_refinement::validate_callable_result_refinements_in(
         analyses,
     )
@@ -12294,7 +12359,7 @@ pub(crate) fn validate_structural_foundation(
     unoptimized_behavior::validate(module)?;
     declaration_foundations::validate_calling_signatures(module)?;
     for boundary in &module.interfaces.boundary_machines {
-        declaration_foundations::validate_boundary_machine(module, boundary)?;
+        declaration_foundations::validate_boundary_machine(analyses, boundary)?;
         terminal_semantics::content_transformations::declarations::boundary(module, boundary)
             .map_err(CodecError::MalformedStructuralFoundation)?;
     }
@@ -12895,6 +12960,24 @@ fn validate_operation_foundation(
             storage_foundations::validate_establish_mutable_element_view(
                 analyses, machine, operation,
             )?
+        }
+        OperationKind::FixedArrayLength { source } => {
+            terminal_semantics::fixed_array_length(analyses.types(), machine, operation)
+                .map_err(CodecError::MalformedStructuralFoundation)?;
+            let owner = terminal_semantics::structural_argument_source(machine, source.place, 0)
+                .ok_or(CodecError::MalformedStructuralFoundation(
+                    "fixed-array length has no source declaration",
+                ))?;
+            if !terminal_semantics::reference_source_projection_accessible(
+                module.types.structural_types.iter(),
+                owner.structural_type,
+                owner.multiplicity,
+                owner.access,
+                &source.path,
+                source.access,
+            ) {
+                return malformed("fixed-array length source does not permit the requested read");
+            }
         }
         OperationKind::ElementViewLength { .. } => {
             storage_foundations::validate_element_view_length(module, machine, operation)?

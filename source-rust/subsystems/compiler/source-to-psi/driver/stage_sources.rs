@@ -1,9 +1,9 @@
 //! The parser output, capture and import bindings supplied to one Build or Product.
 
+use crate::driver::resolve_and_type::ResolveAndTypeRequest;
 use crate::source_inputs::SourceMap;
 use crate::source_symbols::SourceScopedTopLevelBinding;
-use crate::driver::resolve_and_type::ResolveAndTypeRequest;
-use crate::{SourceInput, SourceSyntax, CompileTimings};
+use crate::{CompileTimings, SourceInput, SourceSyntax};
 use diagnostics::Diagnostic;
 use source_files::{LoadedSource, LoadedSources};
 use source_text::SourceId;

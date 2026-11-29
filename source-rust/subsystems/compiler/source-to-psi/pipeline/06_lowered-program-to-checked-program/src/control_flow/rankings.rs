@@ -124,13 +124,49 @@ impl Bindings {
     }
 }
 
-pub(crate) fn admit<'source>(
+/// Control-flow and rank identities are fixed by lowering. A rank that
+/// observes a borrowed descriptor also depends on the currently published
+/// callee write effects, so keep the exact interval that must preserve it.
+struct DescriptorInterval {
+    source: StructuralArgument,
+    block: BlockId,
+    from: usize,
+    until: usize,
+    refusal: &'static str,
+}
+
+pub(crate) struct Plan {
+    bindings: std::sync::Arc<Bindings>,
+    descriptors: Vec<DescriptorInterval>,
+}
+
+impl Plan {
+    pub(crate) fn admit<'source>(
+        &self,
+        storage: &Storage<'source>,
+        references: &mut DescriptorAnalysis<'source>,
+    ) -> Checked<std::sync::Arc<Bindings>> {
+        for interval in &self.descriptors {
+            if !storage.rank_descriptor_kept(
+                references,
+                &interval.source,
+                interval.block,
+                interval.from,
+                interval.until,
+            )? {
+                return Err(foreign(self.bindings.machine, interval.refusal));
+            }
+        }
+        Ok(self.bindings.clone())
+    }
+}
+
+pub(crate) fn form(
     machine: &TerminalMachine,
     tables: &MachineTables,
     graph: &Graph,
-    storage: &Storage<'source>,
-    references: &mut DescriptorAnalysis<'source>,
-) -> Checked<Bindings> {
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+) -> Checked<Plan> {
     let ranked = cycles(machine);
     let actual = if machine.ranked_scc.is_some()
         || machine.contract.termination == semantic_vocabulary::Termination::Terminates
@@ -176,12 +212,13 @@ pub(crate) fn admit<'source>(
         ));
     }
     let mut expected = Vec::new();
+    let mut descriptors = Vec::new();
     let mut normalizer = Normalize {
+        declarations,
         machine,
         tables,
         graph,
-        storage,
-        references,
+        descriptors: &mut descriptors,
         arguments: &arguments,
     };
     for (cycle_index, (cycle, members)) in ranked.iter().zip(&actual).enumerate() {
@@ -380,7 +417,10 @@ pub(crate) fn admit<'source>(
             "ranking is missing an exact relation or edge obligation",
         ));
     }
-    Ok(bindings)
+    Ok(Plan {
+        bindings: std::sync::Arc::new(bindings),
+        descriptors,
+    })
 }
 
 type EdgeArguments<'a> = (EdgeId, &'a [ValueId], &'a [StructuralArgument]);
@@ -719,6 +759,7 @@ pub(crate) fn goal(
 enum RankValue {
     Scalar(ValueId),
     Integer(IntegerValue),
+    Application(semantic_vocabulary::ScalarApplicationId),
     Difference {
         left: Box<RankValue>,
         right: Box<RankValue>,
@@ -730,16 +771,16 @@ enum RankValue {
     ),
 }
 
-struct Normalize<'a, 'storage> {
+struct Normalize<'a> {
+    declarations: &'a [terminal_psi::StructuralTypeDeclaration],
     machine: &'a TerminalMachine,
     tables: &'a MachineTables,
     graph: &'a Graph,
-    storage: &'a Storage<'storage>,
-    references: &'a mut DescriptorAnalysis<'storage>,
+    descriptors: &'a mut Vec<DescriptorInterval>,
     arguments: &'a [EdgeArguments<'a>],
 }
 
-impl Normalize<'_, '_> {
+impl Normalize<'_> {
     fn typed(&self, rank: TerminalIntegerRankValue) -> Checked<()> {
         if self.tables.values.get(rank.value).is_none_or(|row| {
             row.rigid.is_some() || row.scalar_type != ScalarType::Integer(rank.integer_type)
@@ -878,6 +919,38 @@ impl Normalize<'_, '_> {
                     .ok_or_else(|| foreign(self.machine.id, "rank producer is absent"))?;
                 match &operation.kind {
                     OperationKind::IntegerConstant { value } => Ok(RankValue::Integer(*value)),
+                    OperationKind::FixedArrayLength { .. } => {
+                        let extent = terminal_semantics::fixed_array_length(
+                            self.declarations.iter(),
+                            machine,
+                            operation,
+                        )
+                        .map_err(|reason| {
+                            crate::refusal(
+                                RefusalReason::ForeignIdentity,
+                                machine.id,
+                                Construct::Operation(operation.id),
+                                reason,
+                            )
+                        })?;
+                        match extent {
+                            terminal_psi::ArrayExtent::Literal(length) => {
+                                Ok(RankValue::Integer(IntegerValue::Unsigned(length.into())))
+                            }
+                            terminal_psi::ArrayExtent::Application(application) => {
+                                Ok(RankValue::Application(application))
+                            }
+                            terminal_psi::ArrayExtent::Parameter { owner, value }
+                                if owner == machine.id =>
+                            {
+                                self.value(value, substitution, used, budget)
+                            }
+                            terminal_psi::ArrayExtent::Parameter { .. } => Err(foreign(
+                                machine.id,
+                                "fixed-array rank has another machine's extent",
+                            )),
+                        }
+                    }
                     OperationKind::ExactIntegerSubtract { left, right, .. }
                     | OperationKind::SaturatingIntegerSubtract { left, right } => {
                         Ok(RankValue::Difference {
@@ -903,20 +976,19 @@ impl Normalize<'_, '_> {
                     | OperationKind::ElementViewLength { source } => {
                         let mut source = source.clone();
                         if let Some((target, edge, _)) = substitution {
-                            if before.0 != target
-                                || !self.storage.rank_descriptor_kept(
-                                    self.references,
-                                    &source,
-                                    target,
-                                    0,
-                                    before.1 - 1,
-                                )?
-                            {
+                            if before.0 != target {
                                 return Err(foreign(
                                     self.machine.id,
                                     "target rank descriptor changes before its observation",
                                 ));
                             }
+                            self.descriptors.push(DescriptorInterval {
+                                source: source.clone(),
+                                block: target,
+                                from: 0,
+                                until: before.1 - 1,
+                                refusal: "target rank descriptor changes before its observation",
+                            });
                             if let semantic_vocabulary::StructuralPlaceKind::BlockParameter {
                                 block,
                                 position,
@@ -955,20 +1027,19 @@ impl Normalize<'_, '_> {
                                 .operations
                                 .len()
                                 .min(last);
-                            if before.0 != block
-                                || !self.storage.rank_descriptor_kept(
-                                    self.references,
-                                    &source,
-                                    block,
-                                    before.1,
-                                    end,
-                                )?
-                            {
+                            if before.0 != block {
                                 return Err(foreign(
                                     self.machine.id,
                                     "successor descriptor changed after its rank observation",
                                 ));
                             }
+                            self.descriptors.push(DescriptorInterval {
+                                source: source.clone(),
+                                block,
+                                from: before.1,
+                                until: end,
+                                refusal: "successor descriptor changed after its rank observation",
+                            });
                         }
                         Ok(RankValue::Length(source.place, source.path))
                     }

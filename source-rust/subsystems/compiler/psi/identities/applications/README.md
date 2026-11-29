@@ -8,3 +8,8 @@ Source typing writes the canonical type, constant, conformance and callback iden
 - [Constant values](src/const_value.rs) and [type identities](src/type_identity.rs) encode and read the canonical identity forms.
 
 The encoding checks establish framing and commitments over the supplied bytes. Source selection, evaluation and application approval belong to their compiler stages.
+
+A suffixed integer operation in a callable contract records its policy and
+both signed or unsigned operand widths before its two operands. This lets the
+reader distinguish Wrapping, Saturating and Trapping operations. A shift's
+count has its own carrier. Other arithmetic requires matching carriers.

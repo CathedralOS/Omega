@@ -2893,20 +2893,27 @@ pub(crate) mod open_terms {
         })
     }
 
-    pub(crate) fn equal_modulo(
+    pub(crate) fn compare_modulo(
         left: &IntegerMathTerm,
         right: &IntegerMathTerm,
         bits: u16,
+        allow_opposite: bool,
     ) -> Result<bool, ClosedIntegerEvaluationError> {
         check_integer_math_term_size(left, right)?;
         let mut normalizer = Normalizer {
             modulus: Some(BigInt::from_u64(1).shl_bits(usize::from(bits))),
             ..Normalizer::default()
         };
-        let mut difference = normalizer.normalize(left)?;
+        let mut left = normalizer.normalize(left)?;
         let right = normalizer.normalize(right)?;
-        normalizer.merge(&mut difference, &right, true)?;
-        Ok(difference.is_empty())
+        if left == right {
+            return Ok(true);
+        }
+        if !allow_opposite {
+            return Ok(false);
+        }
+        normalizer.merge(&mut left, &right, false)?;
+        Ok(left.is_empty())
     }
 
     pub(crate) fn constant_difference_ordering(
@@ -3118,7 +3125,38 @@ pub(crate) mod wrapping_equality {
         let Some(bits) = carrier.bits() else {
             return Ok(false);
         };
-        open_terms::equal_modulo(&left, &right, bits)
+        open_terms::compare_modulo(&left, &right, bits, false)
+    }
+
+    /// On the same word carrier, equality is equivalent to a zero modular
+    /// difference. A premise also proves a conclusion with the opposite
+    /// difference because negating zero preserves zero at every width.
+    pub(crate) fn implies(
+        premise: &semantic_vocabulary::Proposition,
+        conclusion: &semantic_vocabulary::Proposition,
+    ) -> Result<bool, ClosedIntegerEvaluationError> {
+        let (Some((a, b)), Some((c, d))) = (premise.as_equal(), conclusion.as_equal()) else {
+            return Ok(false);
+        };
+        let Some(carrier) = a.scalar_type().as_integer() else {
+            return Ok(false);
+        };
+        let Some(bits) = carrier.bits() else {
+            return Ok(false);
+        };
+        if carrier.is_address() {
+            return Ok(false);
+        }
+        let mut remaining = MAXIMUM_NODES;
+        let mut operand = |term| project(term, carrier, &mut remaining, 0);
+        let (Some(a), Some(b), Some(c), Some(d)) =
+            (operand(a)?, operand(b)?, operand(c)?, operand(d)?)
+        else {
+            return Ok(false);
+        };
+        let difference = IntegerMathTerm::Subtract(Box::new(a), Box::new(b));
+        let goal = IntegerMathTerm::Subtract(Box::new(c), Box::new(d));
+        open_terms::compare_modulo(&difference, &goal, bits, true)
     }
 
     fn project(
@@ -3143,6 +3181,20 @@ pub(crate) mod wrapping_equality {
             }
             ScalarTerm::Integer { value, .. } if carrier.admits(*value) => {
                 return Ok(Some(IntegerMathTerm::literal(*value)));
+            }
+            ScalarTerm::IntegerBitwiseNot { operand, .. } => {
+                // Complement flips every bit, so x + ~x is the all-ones
+                // residue for both signed and unsigned interpretations.
+                return Ok(
+                    project(operand, carrier, remaining, depth + 1)?.map(|operand| {
+                        IntegerMathTerm::Subtract(
+                            Box::new(IntegerMathTerm::literal(
+                                semantic_vocabulary::IntegerValue::Signed(-1),
+                            )),
+                            Box::new(operand),
+                        )
+                    }),
+                );
             }
             ScalarTerm::WrappingIntegerAdd { left, right, .. }
             | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
@@ -3222,6 +3274,57 @@ pub(crate) mod wrapping_equality {
                 rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
             }
         }
+        #[test]
+        fn wrapping_equality_implications_preserve_modular_zero_without_division() {
+            for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
+                let word = carrier(sign, 3);
+                let x = value(word, 1);
+                let y = value(word, 2);
+                let z = value(word, 3);
+                let equation = Proposition::Equal(x.clone(), y.clone());
+                let sum =
+                    Proposition::Equal(add(word, x.clone(), z.clone()), add(word, y.clone(), z));
+                let opposite = Proposition::Equal(y.clone(), x.clone());
+                assert_eq!(super::implies(&sum, &equation), Ok(true));
+                assert_eq!(super::implies(&sum, &opposite), Ok(true));
+                let doubled = Proposition::Equal(
+                    multiply(word, literal(word, 2), x),
+                    multiply(word, literal(word, 2), y),
+                );
+                assert_eq!(super::implies(&doubled, &equation), Ok(false));
+                let ty = ScalarType::Integer(word);
+                let subjects = (1..=3)
+                    .map(|n| (ValueId::new(n).unwrap(), ty))
+                    .collect::<Vec<_>>();
+                let theorem = Proposition::Implication {
+                    premise: Box::new(sum),
+                    conclusion: Box::new(equation),
+                };
+                let node = ProofNode {
+                    conclusion: theorem.clone(),
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                };
+                let mut proof = crate::verify_bounded_theorem(
+                    &subjects,
+                    &[],
+                    &[],
+                    &theorem,
+                    &[],
+                    &[],
+                    &node,
+                    &mut mathematical_kernel::Budget::default(),
+                )
+                .unwrap()
+                .denotation;
+                mathematical_kernel::verify_mathematical_certificate(
+                    &mut proof.arena,
+                    &proof.certificate,
+                    &mut mathematical_kernel::Budget::default(),
+                )
+                .unwrap();
+            }
+        }
+
         fn gauss(carrier: IntegerType, wrong_step: bool) -> Proposition {
             let count = value(carrier, 1);
             let accumulated = value(carrier, 2);

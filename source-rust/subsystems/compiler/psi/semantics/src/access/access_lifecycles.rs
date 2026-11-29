@@ -1,4 +1,3 @@
-
 use terminal_psi::{
     BoundaryDeclarationRole, BoundaryMachineResult, StructuralAccess, StructuralTypeShape,
     TerminalAccessLifecycleExecution, TerminalAccessLifecycleOperation, TerminalModule,
@@ -100,9 +99,7 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
                     Some(profile_type) => {
                         let expected = plan.operation.profile_operands().len();
                         if profile_requirements.len() != expected {
-                            return Err(
-                                "placement operation lost its exact supply-role roster",
-                            );
+                            return Err("placement operation lost its exact supply-role roster");
                         }
                         for requirement in profile_requirements {
                             let supply = module.boundary_machine(requirement.boundary).ok_or(
@@ -124,8 +121,7 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
                                     .text(requirement.callable)
                                     .filter(|identity| !identity.is_empty())
                                     .is_none_or(|identity| {
-                                        module.identities.text(supply.identity)
-                                            != Some(identity)
+                                        module.identities.text(supply.identity) != Some(identity)
                                     })
                                 || !supply.scalar_parameters.is_empty()
                                 || storage.structural_type != plan.storage.carrier
@@ -302,9 +298,7 @@ pub fn validate_access_view_content(
 ) -> Result<(), &'static str> {
     fn scalar(value: semantic_vocabulary::ScalarType) -> Result<(), &'static str> {
         match value {
-            semantic_vocabulary::ScalarType::Integer(integer) if !integer.is_address() => {
-                Ok(())
-            }
+            semantic_vocabulary::ScalarType::Integer(integer) if !integer.is_address() => Ok(()),
             _ => Err("nonresident access View requires total scalar decoding evidence"),
         }
     }
@@ -324,9 +318,7 @@ pub fn validate_access_view_content(
             || declaration.quotient_carrier.is_some()
             || declaration.scalar_restriction.is_some()
         {
-            return Err(
-                "nonresident access View requires content validity or custody evidence",
-            );
+            return Err("nonresident access View requires content validity or custody evidence");
         }
         active.push(identity);
         match &declaration.shape {
@@ -496,7 +488,8 @@ fn validate_storage(
             }
             if let Some(singleton) = singleton
                 && !module
-                    .types.structural_domains
+                    .types
+                    .structural_domains
                     .iter()
                     .any(|domain| domain.id == singleton && domain.carrier == carrier)
             {
@@ -509,9 +502,7 @@ fn validate_storage(
     let content = match plan.operation {
         TerminalAccessLifecycleOperation::View => {
             if storage.vacant.is_some() || storage.resident.is_some() {
-                return Err(
-                    "borrowed placement cannot declare owned content qualification roles",
-                );
+                return Err("borrowed placement cannot declare owned content qualification roles");
             }
             None
         }
@@ -536,7 +527,8 @@ fn validate_storage(
             .any(|(previous, _)| previous == identity)
     }) || domains.iter().any(|(identity, carrier)| {
         !module
-            .types.structural_domains
+            .types
+            .structural_domains
             .iter()
             .any(|domain| domain.id == *identity && domain.carrier == *carrier)
     }) {

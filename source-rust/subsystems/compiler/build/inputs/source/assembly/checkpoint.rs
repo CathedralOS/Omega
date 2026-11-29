@@ -37,7 +37,7 @@ impl DeferredProductSources {
         declarations: &[Arc<ProductDeclarationRequest>],
         build_providers: &crate::InterpretedProviderSelections,
         timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(usize, AssembledSyntax), Vec<Diagnostic>> {
         let mut checkpoint = self.checkpoint;
         checkpoint.join_product_inputs(package_inputs, timings, catalogue)?;
@@ -230,7 +230,7 @@ impl ImmutableSourceParseCheckpoint {
         &mut self,
         package_inputs: Option<&PackageCompilationInputs>,
         timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(), Vec<Diagnostic>> {
         let Some(inputs) = package_inputs.filter(|_| self.package_source_inputs.is_none()) else {
             return self.validate_child(package_inputs);
@@ -252,17 +252,13 @@ impl ImmutableSourceParseCheckpoint {
             .transpose()?;
         self.admit_product_inputs(Some(inputs))?;
         let storage = Arc::make_mut(&mut self.source_storage);
-        let loaded = storage.reselect_current_sources(catalogue)?;
+        let loaded = storage.reselect_current_sources(&mut catalogue.admission)?;
         storage
             .sources
             .retain_product_dependency_scope(inputs.dependencies());
-        let parsed = parse_admitted(storage, loaded.into_iter().collect(), timings)?;
-        let (discovered, _) = discover_package_imports(
-            &parsed,
-            inputs,
-            PackageImportPhase::FrozenView,
-            storage,
-        )?;
+        let parsed = parse_admitted(storage, loaded.into_iter().collect(), timings, catalogue)?;
+        let (discovered, _) =
+            discover_package_imports(&parsed, inputs, PackageImportPhase::FrozenView, storage)?;
         storage.attach_parsed(parsed);
         let mut imports = ImportQueue::default();
         for file in storage.sources.selected_files() {
@@ -321,7 +317,7 @@ impl ImmutableSourceParseCheckpoint {
         package_sources: Option<Arc<crate::PackageCompilationSourceInputs>>,
         source_capture: Option<&crate::CapturedLocalSource>,
         timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<Self, Vec<Diagnostic>> {
         let package_inputs = package_sources
             .map(|sources| PackageCompilationInputs::from_parts(sources, Default::default()))
@@ -346,12 +342,16 @@ impl ImmutableSourceParseCheckpoint {
         package_inputs: Option<&PackageCompilationInputs>,
         source_capture: Option<&crate::CapturedLocalSource>,
         timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<Self, Vec<Diagnostic>> {
         entry.check_capture(package_inputs, source_capture)?;
         let root_path = entry.path();
-        let mut source_storage =
-            SourceStorage::prepare(root_path, package_inputs, source_capture, catalogue)?;
+        let mut source_storage = SourceStorage::prepare(
+            root_path,
+            package_inputs,
+            source_capture,
+            &mut catalogue.admission,
+        )?;
         if let CapturedBuildEntry::Successor { source_owner, .. } = entry {
             source_storage.build_owner = source_owner.map(|source| source.owner());
         }
@@ -403,7 +403,7 @@ impl ImmutableSourceParseCheckpoint {
         current: &source_compiler::representations::source_inputs::SourceMap,
         package_inputs: Option<&PackageCompilationInputs>,
         timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(), Vec<Diagnostic>> {
         let previous = &self.source_storage.sources;
         let selected = previous
@@ -454,7 +454,7 @@ impl ImmutableSourceParseCheckpoint {
         storage.syntax_trees = SourceSyntax::new(primary);
         storage.source_roots = Default::default();
         storage.resolved_imports.clear();
-        let parsed = parse_admitted(storage, loaded, timings)?;
+        let parsed = parse_admitted(storage, loaded, timings, catalogue)?;
         let (discovered, mut requests) = match package_inputs {
             Some(inputs) => discover_package_imports(
                 &parsed,
@@ -462,10 +462,7 @@ impl ImmutableSourceParseCheckpoint {
                 PackageImportPhase::CapturedPrefix,
                 storage,
             )?,
-            None => (
-                discover_imports(&parsed, storage)?,
-                Vec::new(),
-            ),
+            None => (discover_imports(&parsed, storage)?, Vec::new()),
         };
         storage.attach_parsed(parsed);
         let mut imports = ImportQueue::default();

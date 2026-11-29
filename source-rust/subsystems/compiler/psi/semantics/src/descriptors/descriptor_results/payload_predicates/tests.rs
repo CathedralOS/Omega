@@ -1,7 +1,6 @@
 use super::*;
 use semantic_vocabulary::{
-    ByteSequencePredicate, IntegerSign, IntegerType, IntegerValue, PlaceId,
-    StructuralTypeId,
+    ByteSequencePredicate, IntegerSign, IntegerType, IntegerValue, PlaceId, StructuralTypeId,
 };
 use std::slice::from_ref;
 use terminal_psi::{StructuralTypeShape, TerminalIdentityIndex};
@@ -51,8 +50,7 @@ fn byte_predicate_observations_require_complete_current_typed_contents() {
             .map(|(index, value)| PayloadScalarObservation {
                 path: vec![DescriptorPathSegment::FixedIndex(index as u64)],
                 value: Some(
-                    ScalarTerm::integer(integer, IntegerValue::Unsigned(value.into()))
-                        .unwrap(),
+                    ScalarTerm::integer(integer, IntegerValue::Unsigned(value.into())).unwrap(),
                 ),
                 entry: None,
             })

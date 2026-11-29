@@ -64,6 +64,35 @@ fn a_const_argument_still_owes_its_declared_requirement() {
 }
 
 #[test]
+fn a_generic_default_helper_keeps_the_public_service_ceiling_of_a_pure_implementation() {
+    let source = "
+        public boundary trait Console {}
+        trait Step { machine next(value: u64) -> u64 reaches Console; }
+        trait Relay: Step {
+            machine run() -> u64 reaches Console {
+                forward::<bool>()
+                machine forward<U>() -> u64 reaches HELPER_REACH { next(7u64) }
+            }
+        }
+        Numbers satisfies Relay { machine next(value: u64) -> u64 reaches none { value } }
+        machine main() reaches Console { _ = Numbers::run(); }
+    ";
+    let (output, report) =
+        program::invoke(&source.replace("HELPER_REACH", "Console"), &["--check"]);
+    assert!(output.status.success(), "{report}");
+
+    let (output, report) = program::invoke(&source.replace("HELPER_REACH", "none"), &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains(
+            "machine `forward` reaches `none` but its call of `Numbers::next` contributes"
+        ) && report.contains("Console")
+            && !report.contains("static reach call has no exact public contract"),
+        "{report}"
+    );
+}
+
+#[test]
 fn default_helpers_cannot_capture_an_enclosing_value() {
     let (output, report) = program::check_fixture(&fixture_path("fail", "trait_default_helpers"));
     assert!(!output.status.success(), "{report}");
