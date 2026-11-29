@@ -638,9 +638,10 @@ impl Program<'_> {
                             .find(|(_, (symbol, _))| *symbol == path.symbol)
                             .map(|(position, (_, literal))| (position, literal.clone()))
                             .ok_or_else(|| unavailable("value parameter binding"))?;
-                        self.use_unfolded_argument(id, scope.owner, position)?;
+                        let qualification =
+                            self.use_unfolded_argument(id, scope.owner, position)?;
                         let scalar_type = literal.scalar_type();
-                        (literal, ValueType::plain(scalar_type))
+                        (literal, ValueType::Scalar(scalar_type, qualification))
                     }
                     ExpressionNode::Member(member)
                         if matches!(
@@ -2549,8 +2550,14 @@ impl Program<'_> {
             return Err(unavailable("clause application lost its selected call"));
         };
         let unfolded = self.unfold(id, scope, call)?;
-        let (term, used) =
-            self.within_unfolding(id, unfolded.machine, unfolded.bound.len(), |program| {
+        let (term, used) = self.within_unfolding(
+            id,
+            super::clause_calls::Unfolding::new(
+                unfolded.machine,
+                unfolded.bound.len(),
+                unfolded.qualifications,
+            ),
+            |program| {
                 let callee = ClauseScope {
                     slots: &unfolded.callee_slots,
                     values: &[],
@@ -2602,7 +2609,8 @@ impl Program<'_> {
                         Ok(ClauseTerm::Scalar(value, ValueType::plain(unfolded.result)))
                     }
                 }
-            })?;
+            },
+        )?;
         // A scalar term still contains each used argument. Reading a
         // predicate may discard a branch, so all its arguments must form.
         self.retain_call_arguments(
