@@ -713,6 +713,19 @@ pub(super) fn spin_observation(
         })
 }
 
+/// An entry may poll until a worker is free, then dispatch work on the exit.
+/// Only the read-only retry is summarized here. The checker still executes the exit.
+pub(super) fn leading_retry(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+) -> Option<(OperationId, SpinWait)> {
+    if !may_spin(machine) {
+        return None;
+    }
+    observations::leading_retry(module, machine)
+        .map(|(site, predicate)| (site, SpinWait(WaitRule::Observations(predicate))))
+}
+
 fn single_cell_wait(
     module: &TerminalModule,
     machine: &TerminalMachine,

@@ -20,7 +20,10 @@ and which storage they receive. For an atomic wait on a private cell, the
 checker follows the initial value and the callee’s retry condition. An entry
 requirement can prove that the wait returns. When a runtime callback can select
 several known handlers, the checker follows each handler on the caller’s actual
-storage and checks waits that follow its return. When progress remains unproved,
+storage and checks waits that follow its return. A dispatcher can poll for a free
+worker and run a queued job on the branch that leaves the loop. The checker
+tests whether the poll can exit, then follows that branch to see which job
+actually completes. When progress remains unproved,
 the diagnostic points to the call. A known permanently blocked call receives
 a deadlock diagnostic. [Synchronization checking](../../../psi/semantics/src/synchronization.rs)
 
