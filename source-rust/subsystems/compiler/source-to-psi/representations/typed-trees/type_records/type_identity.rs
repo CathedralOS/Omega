@@ -1491,120 +1491,156 @@ pub(crate) mod identity_context {
             context: &TypeIdentityContext<'_>,
         ) -> String {
             let table = &program.expression_table;
-            if !table.expression_is_valid(dispatch.subject) {
+            let captures = table.match_captures(*dispatch);
+            if captures.is_empty() {
                 return unavailable(context);
             }
-            let subject = normalize_index_expression(program, dispatch.subject, context);
-            let mut subjects = context.match_subjects.to_vec();
-            if dispatch.capture.is_valid() {
-                if !table.contains_value_capture(dispatch.capture)
-                    || table.value_capture(dispatch.capture).subject != dispatch.subject
-                    || table.value_capture(dispatch.capture).definition != expression
-                    || subjects.contains(&dispatch.capture)
+            let mut scope = context.match_subjects.to_vec();
+            let mut values = Vec::with_capacity(captures.len());
+            for &capture in captures {
+                if !table.contains_value_capture(capture) || scope.contains(&capture) {
+                    return unavailable(context);
+                }
+                let completed = table.value_capture(capture);
+                if completed.definition != expression
+                    || !table.expression_is_valid(completed.subject)
                 {
                     return unavailable(context);
                 }
-                subjects.push(dispatch.capture);
-            } else if table
-                .match_arms(dispatch.arms)
-                .iter()
-                .any(|arm| matches!(arm.pattern, MatchPattern::Destructure(_)))
-            {
-                return unavailable(context);
+                values.push(normalize_index_expression(
+                    program,
+                    completed.subject,
+                    context,
+                ));
+                scope.push(capture);
             }
             let nested = TypeIdentityContext {
-                match_subjects: &subjects,
+                match_subjects: &scope,
                 ..*context
             };
-            compound(
-                IndexForm::Match,
-                std::iter::once(subject).chain(table.match_arms(dispatch.arms).iter().map(|arm| {
-                    let pattern = match arm.pattern {
-                        MatchPattern::Value(value) => {
-                            normalize_index_expression(program, value, &nested)
-                        }
-                        // A match without a subject is no index term.
-                        MatchPattern::Guard(_) => {
-                            crate::source_state::type_identity::substitution::rejected(&nested)
-                        }
-                        MatchPattern::Wildcard => bare(PatternForm::Wildcard),
-                        MatchPattern::Destructure(pattern) => {
-                            let fields = table.match_fields(pattern.fields).iter().map(|field| {
-                                let action = match &field.action {
-                                    MatchFieldAction::Bind(_) => bare(
-                                        if field.component == language_core::PatternComponent::Case
-                                        {
-                                            FieldActionForm::BindCase
-                                        } else {
-                                            FieldActionForm::Bind
-                                        },
+            let subjects = if values.len() == 1 {
+                values.pop().expect("one match subject")
+            } else {
+                compound(Label::Subjects, values)
+            };
+            let rows = table.match_arms(dispatch.arms).iter().map(|arm| {
+                let components = table.match_patterns(arm.patterns);
+                if !components.is_empty() && components.len() != captures.len() {
+                    return unavailable(&nested);
+                }
+                let mut guard = arm.guard;
+                let pattern = match components {
+                    [] => bare(PatternForm::Wildcard),
+                    [MatchPattern::Destructure(pattern)]
+                        if guard.is_valid() && !pattern.guard.is_valid() =>
+                    {
+                        // Keep the identity of existing single-subject destructuring arms.
+                        let mut pattern = *pattern;
+                        pattern.guard = guard;
+                        guard = ExpressionHandle::invalid();
+                        normalize_pattern(program, MatchPattern::Destructure(pattern), &nested)
+                    }
+                    [one] => normalize_pattern(program, *one, &nested),
+                    many => compound(
+                        PatternForm::Components,
+                        many.iter()
+                            .map(|&pattern| normalize_pattern(program, pattern, &nested)),
+                    ),
+                };
+                let pattern = if guard.is_valid() {
+                    compound(
+                        PatternForm::Guarded,
+                        [pattern, normalize_index_expression(program, guard, &nested)],
+                    )
+                } else {
+                    pattern
+                };
+                compound(
+                    Label::Arm,
+                    [
+                        pattern,
+                        normalize_index_expression(program, arm.value, &nested),
+                    ],
+                )
+            });
+            compound(IndexForm::Match, std::iter::once(subjects).chain(rows))
+        }
+
+        fn normalize_pattern(
+            program: &TypedTrees,
+            component: MatchPattern,
+            context: &TypeIdentityContext<'_>,
+        ) -> String {
+            let table = &program.expression_table;
+            match component {
+                MatchPattern::Value(value) => normalize_index_expression(program, value, context),
+                MatchPattern::Wildcard => bare(PatternForm::Wildcard),
+                MatchPattern::Destructure(pattern) => {
+                    let fields = table.match_fields(pattern.fields).iter().map(|field| {
+                        let action = match &field.action {
+                            MatchFieldAction::Bind(_) => bare(
+                                if field.component == language_core::PatternComponent::Case {
+                                    FieldActionForm::BindCase
+                                } else {
+                                    FieldActionForm::Bind
+                                },
+                            ),
+                            MatchFieldAction::Equal(value) => compound(
+                                FieldActionForm::Equal,
+                                [normalize_index_expression(program, *value, context)],
+                            ),
+                            MatchFieldAction::Waive => bare(
+                                if field.component == language_core::PatternComponent::Case {
+                                    FieldActionForm::WaiveCase
+                                } else {
+                                    FieldActionForm::Waive
+                                },
+                            ),
+                        };
+                        compound(
+                            Label::Field,
+                            [
+                                atom(
+                                    Label::Name,
+                                    &context.name(
+                                        program,
+                                        field.field_symbol,
+                                        field.member.as_str(),
                                     ),
-                                    MatchFieldAction::Equal(value) => compound(
-                                        FieldActionForm::Equal,
-                                        [normalize_index_expression(program, *value, &nested)],
-                                    ),
-                                    MatchFieldAction::Waive => bare(
-                                        if field.component == language_core::PatternComponent::Case
-                                        {
-                                            FieldActionForm::WaiveCase
-                                        } else {
-                                            FieldActionForm::Waive
-                                        },
-                                    ),
-                                };
-                                compound(
-                                    Label::Field,
-                                    [
-                                        atom(
-                                            Label::Name,
-                                            &context.name(
-                                                program,
-                                                field.field_symbol,
-                                                field.member.as_str(),
-                                            ),
-                                        ),
-                                        action,
-                                    ],
-                                )
-                            });
-                            let selectors = table
-                                .match_proof_selectors(pattern.proof_selectors)
-                                .iter()
-                                .enumerate()
-                                .map(|(ordinal, selector)| {
-                                    compound(
-                                        Label::ProofSelector,
-                                        [
-                                            atom(Label::Field, selector.output_field.as_str()),
-                                            atom(Label::Binding, &ordinal.to_string()),
-                                        ],
-                                    )
-                                });
+                                ),
+                                action,
+                            ],
+                        )
+                    });
+                    let selectors = table
+                        .match_proof_selectors(pattern.proof_selectors)
+                        .iter()
+                        .enumerate()
+                        .map(|(ordinal, selector)| {
                             compound(
-                                PatternForm::Destructure,
+                                Label::ProofSelector,
                                 [
-                                    normalize_index_expression(program, pattern.head, &nested),
-                                    compound(Label::Fields, fields),
-                                    atom(Label::Rest, if pattern.has_rest { "yes" } else { "no" }),
-                                    if pattern.guard.is_valid() {
-                                        normalize_index_expression(program, pattern.guard, &nested)
-                                    } else {
-                                        bare(Label::NoGuard)
-                                    },
-                                    compound(Label::ProofSelectors, selectors),
+                                    atom(Label::Field, selector.output_field.as_str()),
+                                    atom(Label::Binding, &ordinal.to_string()),
                                 ],
                             )
-                        }
-                    };
+                        });
                     compound(
-                        Label::Arm,
+                        PatternForm::Destructure,
                         [
-                            pattern,
-                            normalize_index_expression(program, arm.value, &nested),
+                            normalize_index_expression(program, pattern.head, context),
+                            compound(Label::Fields, fields),
+                            atom(Label::Rest, if pattern.has_rest { "yes" } else { "no" }),
+                            if pattern.guard.is_valid() {
+                                normalize_index_expression(program, pattern.guard, context)
+                            } else {
+                                bare(Label::NoGuard)
+                            },
+                            compound(Label::ProofSelectors, selectors),
                         ],
                     )
-                })),
-            )
+                }
+            }
         }
 
         pub(crate) fn normalize_saved_subject(
@@ -1612,12 +1648,9 @@ pub(crate) mod identity_context {
             saved: &TableSavedSubject,
             context: &TypeIdentityContext<'_>,
         ) -> String {
-            if !program
-                .expression_table
-                .contains_value_capture(saved.capture)
-                || !program
-                    .expression_table
-                    .expression_is_valid(saved.pattern_head)
+            let table = &program.expression_table;
+            if !table.contains_value_capture(saved.capture)
+                || (saved.pattern_head.is_valid() && !table.expression_is_valid(saved.pattern_head))
             {
                 return unavailable(context);
             }
@@ -1629,6 +1662,16 @@ pub(crate) mod identity_context {
             else {
                 return unavailable(context);
             };
+            if !saved.pattern_head.is_valid() {
+                return if saved.component == language_core::PatternComponent::Fields {
+                    compound(
+                        IndexForm::SavedSubject,
+                        [atom(Label::Depth, &depth.to_string())],
+                    )
+                } else {
+                    unavailable(context)
+                };
+            }
             let identity = compound(
                 IndexForm::SavedSubject,
                 [
@@ -5339,7 +5382,6 @@ pub(crate) mod package_policy_reading_tests {
         node_kinds!(PatternKind, pattern_kind for MatchPattern {
             Value => MatchPattern::Value(_),
             Destructure => MatchPattern::Destructure(_),
-            Guard => MatchPattern::Guard(_),
             Wildcard => MatchPattern::Wildcard,
         });
 
@@ -5841,24 +5883,42 @@ pub(crate) mod package_policy_reading_tests {
                 fixture.name("WIDTH"),
                 fixture.integer(1),
             );
-            let arms = fixture.program.expression_table.insert_match_arms([
+            let table = &mut fixture.program.expression_table;
+            let capture = table.insert_match_subject(subject);
+            let subjects = table.insert_match_captures([capture]);
+            let patterns = table.insert_match_patterns([MatchPattern::Value(wanted)]);
+            let arms = table.insert_match_arms([
                 TableMatchArm {
-                    pattern: MatchPattern::Value(wanted),
+                    patterns,
                     value: chosen,
-                    source_span: SourceSpan::default(),
+                    ..Default::default()
                 },
                 TableMatchArm {
-                    pattern: MatchPattern::Wildcard,
                     value: otherwise,
-                    source_span: SourceSpan::default(),
+                    ..Default::default()
                 },
             ]);
             let dispatch = fixture.expression(ExpressionNode::Match(TableMatchExpression {
-                subject,
+                subjects,
                 arms,
-                ..TableMatchExpression::default()
             }));
             add(fixture, "match on values", dispatch, &[2, 3]);
+            let table = &mut fixture.program.expression_table;
+            let captures = [subject, chosen].map(|value| table.insert_match_subject(value));
+            let subjects = table.insert_match_captures(captures);
+            let patterns =
+                table.insert_match_patterns([MatchPattern::Value(wanted), MatchPattern::Wildcard]);
+            let arms = table.insert_match_arms([TableMatchArm {
+                patterns,
+                guard: subject,
+                value: chosen,
+                ..Default::default()
+            }]);
+            let dispatch = fixture.expression(ExpressionNode::Match(TableMatchExpression {
+                subjects,
+                arms,
+            }));
+            add(fixture, "guarded match on two values", dispatch, &[2, 3]);
 
             let subject = fixture.name("LIMIT");
             let capture = fixture
@@ -5905,38 +5965,37 @@ pub(crate) mod package_policy_reading_tests {
                     output_field: Identifier::generated("left"),
                     binding: Identifier::generated("bound"),
                 }]);
-            let unguarded = fixture.program.expression_table.insert_match_arms([
+            let table = &mut fixture.program.expression_table;
+            let subjects = table.insert_match_captures([capture]);
+            let guarded =
+                table.insert_match_patterns([MatchPattern::Destructure(TableDestructurePattern {
+                    head,
+                    fields,
+                    has_rest: true,
+                    proof_selectors: selectors,
+                    ..Default::default()
+                })]);
+            let bare =
+                table.insert_match_patterns([MatchPattern::Destructure(TableDestructurePattern {
+                    head,
+                    ..Default::default()
+                })]);
+            let arms = table.insert_match_arms([
                 TableMatchArm {
-                    pattern: MatchPattern::Destructure(TableDestructurePattern {
-                        application_type: Default::default(),
-                        head,
-                        fields,
-                        has_rest: true,
-                        guard,
-                        condition: ExpressionHandle::invalid(),
-                        proof_selectors: selectors,
-                    }),
+                    patterns: guarded,
+                    guard,
                     value: saved,
-                    source_span: SourceSpan::default(),
+                    ..Default::default()
                 },
                 TableMatchArm {
-                    pattern: MatchPattern::Destructure(TableDestructurePattern {
-                        application_type: Default::default(),
-                        head,
-                        fields: Default::default(),
-                        has_rest: false,
-                        guard: ExpressionHandle::invalid(),
-                        condition: ExpressionHandle::invalid(),
-                        proof_selectors: Default::default(),
-                    }),
+                    patterns: bare,
                     value: head,
-                    source_span: SourceSpan::default(),
+                    ..Default::default()
                 },
             ]);
             let destructuring = fixture.expression(ExpressionNode::Match(TableMatchExpression {
-                subject,
-                capture,
-                arms: unguarded,
+                subjects,
+                arms,
             }));
             add(
                 fixture,
@@ -6264,10 +6323,15 @@ pub(crate) mod package_policy_reading_tests {
                 }
                 ExpressionNode::Match(dispatch) => {
                     for arm in table.match_arms(dispatch.arms) {
-                        patterns.insert(pattern_kind(&arm.pattern));
-                        if let MatchPattern::Destructure(pattern) = &arm.pattern {
-                            for field in table.match_fields(pattern.fields) {
-                                actions.insert(action_kind(&field.action));
+                        if table.match_patterns(arm.patterns).is_empty() {
+                            patterns.insert(pattern_kind(&MatchPattern::Wildcard));
+                        }
+                        for component in table.match_patterns(arm.patterns) {
+                            patterns.insert(pattern_kind(component));
+                            if let MatchPattern::Destructure(pattern) = component {
+                                for field in table.match_fields(pattern.fields) {
+                                    actions.insert(action_kind(&field.action));
+                                }
                             }
                         }
                     }
@@ -6286,16 +6350,7 @@ pub(crate) mod package_policy_reading_tests {
                 .collect()
         );
         assert_eq!(operators, OperatorKind::ALL.iter().copied().collect());
-        // A condition arm belongs to a match without a subject, which
-        // normalization refuses like a block.
-        assert_eq!(
-            patterns,
-            PatternKind::ALL
-                .iter()
-                .copied()
-                .filter(|kind| *kind != PatternKind::Guard)
-                .collect()
-        );
+        assert_eq!(patterns, PatternKind::ALL.iter().copied().collect());
         assert_eq!(actions, ActionKind::ALL.iter().copied().collect());
     }
 

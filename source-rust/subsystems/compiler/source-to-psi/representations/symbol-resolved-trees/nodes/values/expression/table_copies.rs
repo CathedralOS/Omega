@@ -95,34 +95,38 @@ impl ExpressionTable {
         let compiler_partition = origin.compiler_selection_partition(expression);
         let copied = match origin.expression(expression).clone() {
             ExpressionNode::Match(dispatch) => {
-                let subject = self.copy_graph(source, dispatch.subject, copies);
-                let capture = self.copy_match_subject(source, dispatch.capture, copies);
+                let originals = source.table(self).match_captures(dispatch).to_vec();
+                let captures = originals
+                    .into_iter()
+                    .map(|capture| self.copy_match_subject(source, capture, copies))
+                    .collect::<Vec<_>>();
+                let subjects = self.insert_match_captures(captures);
                 let source_arms = source.table(self).match_arms(dispatch.arms).to_vec();
                 let mut arms = Vec::with_capacity(source_arms.len());
                 for arm in source_arms {
-                    let pattern = match arm.pattern {
-                        MatchPattern::Value(value) => {
-                            MatchPattern::Value(self.copy_graph(source, value, copies))
-                        }
-                        MatchPattern::Guard(condition) => {
-                            MatchPattern::Guard(self.copy_graph(source, condition, copies))
-                        }
-                        MatchPattern::Wildcard => MatchPattern::Wildcard,
-                        MatchPattern::Destructure(pattern) => MatchPattern::Destructure(
-                            self.copy_destructure_pattern(source, pattern, copies),
-                        ),
-                    };
-                    let value = self.copy_graph(source, arm.value, copies);
+                    let components = source.table(self).match_patterns(arm.patterns).to_vec();
+                    let patterns = components
+                        .into_iter()
+                        .map(|component| match component {
+                            MatchPattern::Value(value) => {
+                                MatchPattern::Value(self.copy_graph(source, value, copies))
+                            }
+                            MatchPattern::Wildcard => MatchPattern::Wildcard,
+                            MatchPattern::Destructure(pattern) => MatchPattern::Destructure(
+                                self.copy_destructure_pattern(source, pattern, copies),
+                            ),
+                        })
+                        .collect::<Vec<_>>();
                     arms.push(TableMatchArm {
-                        pattern,
-                        value,
+                        patterns: self.insert_match_patterns(patterns),
+                        guard: self.copy_graph(source, arm.guard, copies),
+                        value: self.copy_graph(source, arm.value, copies),
                         source_span: arm.source_span,
                     });
                 }
                 let arms = self.insert_match_arms(arms);
                 self.insert(ExpressionNode::Match(TableMatchExpression {
-                    subject,
-                    capture,
+                    subjects,
                     arms,
                 }))
             }

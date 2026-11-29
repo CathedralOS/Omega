@@ -5,7 +5,7 @@ operation positions for ordering within a block. Extra table edges participate
 even when no terminator owns them: they conservatively remove availability.
 */
 
-use semantic_vocabulary::{BlockId, MachineId};
+use semantic_vocabulary::{BlockId, EdgeId, MachineId};
 use terminal_check_tables::edges::Destination;
 use terminal_check_tables::{
     Checked, Construct, MachineTables, ProgramPoint, Refusal, RefusalReason,
@@ -22,11 +22,12 @@ mod tests;
 pub(crate) struct Graph {
     machine: MachineId,
     dominance: Vec<DominanceInterval>,
-    immediate_dominators: Vec<Option<BlockId>>,
     /// Block and index of each operation, indexed by `OperationId - 1`.
     operations: Vec<Option<(BlockId, usize)>>,
     /// Every incoming edge is counted, including repeated sources.
     predecessors: Vec<Vec<BlockId>>,
+    incoming_offsets: Vec<usize>,
+    incoming_edges: Vec<EdgeId>,
     ordered: Vec<BlockId>,
     entry: BlockId,
     tables_edges: Vec<(BlockId, Destination)>,
@@ -89,6 +90,22 @@ impl Graph {
             }
             tables_edges.push((edge.source, edge.destination));
         }
+        // Retain every incoming edge in table order, including parallel edges.
+        // Join inference walks only the arrivals at its own destination.
+        let mut incoming_offsets = Vec::with_capacity(count + 1);
+        incoming_offsets.push(0);
+        for block in &predecessors {
+            incoming_offsets.push(incoming_offsets.last().copied().unwrap() + block.len());
+        }
+        let mut cursor = incoming_offsets[..count].to_vec();
+        let mut incoming_edges = vec![EdgeId::new(1).unwrap(); incoming_offsets[count]];
+        for (id, edge) in tables.edges.iter() {
+            if let Destination::Block(target) = edge.destination {
+                let slot = &mut cursor[index(target.get())];
+                incoming_edges[*slot] = id;
+                *slot += 1;
+            }
+        }
         let mut cleanup_counts = vec![0; tables_edges.len()];
         for block in &lowered.blocks {
             for (edge, actions) in block.terminator.cleanup_rosters() {
@@ -140,30 +157,14 @@ impl Graph {
             .collect();
         let dominance = dominance_forest(&incoming_positions, &ordered_positions, &roots)
             .ok_or_else(|| refuse("control graph has no complete dominance forest"))?;
-        let mut by_preorder = (0..count).collect::<Vec<_>>();
-        by_preorder.sort_unstable_by_key(|&slot| dominance[slot].traversal_start());
-        let mut immediate_dominators = vec![None; count];
-        let mut dominator_stack: Vec<usize> = Vec::with_capacity(count);
-        for slot in by_preorder {
-            while let Some(&parent) = dominator_stack.last() {
-                if dominance[parent].dominates(&dominance[slot]) {
-                    break;
-                }
-                dominator_stack.pop();
-            }
-            if let Some(&parent) = dominator_stack.last() {
-                immediate_dominators[slot] =
-                    Some(BlockId::new(parent as u64 + 1).expect("dense block identity"));
-            }
-            dominator_stack.push(slot);
-        }
         let cyclic_blocks = cyclic_blocks(&predecessors, &successors, &ordered);
         Ok(Self {
             machine,
             dominance,
-            immediate_dominators,
             operations,
             predecessors,
+            incoming_offsets,
+            incoming_edges,
             ordered,
             entry: lowered.entry,
             tables_edges,
@@ -206,6 +207,14 @@ impl Graph {
             .get(index(block.get()))
             .map(Vec::as_slice)
             .ok_or_else(|| self.refuse(Construct::Block(block)))
+    }
+    pub(crate) fn incoming_edges(&self, block: BlockId) -> Checked<&[EdgeId]> {
+        let slot = index(block.get());
+        let end = self
+            .incoming_offsets
+            .get(slot.saturating_add(1))
+            .ok_or_else(|| self.refuse(Construct::Block(block)))?;
+        Ok(&self.incoming_edges[self.incoming_offsets[slot]..*end])
     }
     /// Preserve the entry-first DFS forest's reverse finish order. Consumers
     /// borrow the prepared order instead of reconstructing table-edge topology.
@@ -340,10 +349,10 @@ impl Graph {
     }
 
     pub(crate) fn immediate_dominator(&self, block: BlockId) -> Checked<Option<BlockId>> {
-        self.immediate_dominators
-            .get(index(block.get()))
-            .copied()
-            .ok_or_else(|| self.refuse(Construct::Block(block)))
+        Ok(self
+            .dominance_of(block)?
+            .immediate_dominator()
+            .map(|slot| BlockId::new(slot as u64 + 1).expect("dense block identity")))
     }
 
     pub(crate) fn dominance_of(&self, block: BlockId) -> Checked<&DominanceInterval> {

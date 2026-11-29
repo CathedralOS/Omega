@@ -576,7 +576,7 @@ fn failed_invocations_and_observation_decoding_retain_the_actual_charge() {
     let entry = prepared
         .entry(symbol, symbol, &[BuildTimeValue::Bool(true)])
         .unwrap();
-    let produced = Arc::new(entry.produce_invocation().unwrap());
+    let produced = entry.produce_invocation().unwrap();
     let module = produced.view().module();
     let Some(semantic_vocabulary::TargetMachineCallable::Machine(caller)) = module.entry else {
         panic!("the generated invocation has a machine entry");
@@ -715,7 +715,7 @@ fn completed_invocations_release_the_generated_caller_and_program() {
         let entry = prepared
             .entry(symbol, symbol, std::slice::from_ref(&value))
             .unwrap();
-        let program = Arc::new(entry.produce_invocation().unwrap());
+        let program = entry.produce_invocation().unwrap();
         owners.push((
             Arc::downgrade(entry.accepted().source()),
             Arc::downgrade(&program),

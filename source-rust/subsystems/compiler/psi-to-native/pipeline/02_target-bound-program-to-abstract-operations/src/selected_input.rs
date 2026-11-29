@@ -74,8 +74,8 @@ mod establishment {
 
     use super::ArtifactLoweringError;
     use std::collections::BTreeSet;
-    use terminal_semantics::entry_values::TerminalStructuralValue;
     use terminal_psi::{StructuralAccess, TerminalModule};
+    use terminal_semantics::entry_values::TerminalStructuralValue;
 
     const fn exclusive(access: StructuralAccess) -> bool {
         matches!(access, terminal_psi::exclusive_borrow_pair_pattern!())
@@ -92,7 +92,8 @@ mod establishment {
         establishments: &[TerminalAccessViewEstablishment],
     ) -> Result<Vec<TerminalAccessViewEstablishment>, ArtifactLoweringError> {
         let entry_rows = module
-            .access.access_view_inputs
+            .access
+            .access_view_inputs
             .iter()
             .filter(|row| row.machine == entry)
             .collect::<Vec<_>>();
@@ -166,9 +167,9 @@ mod establishment {
 mod native {
     use super::ArtifactLoweringError;
     use abstract_operations::AbstractOperationPlan;
-    use std::borrow::Cow;
-    use psi_target_layouts::TerminalTargetContext;
     use psi_scalar_applications::AdmittedScalarApplications;
+    use psi_target_layouts::TerminalTargetContext;
+    use std::borrow::Cow;
     use terminal_semantics::entry_values::TerminalAccessViewEstablishment;
     use verified_optimization_input::{
         VerifiedPsiOptimizationContext, VerifiedPsiOptimizationInput,
@@ -229,7 +230,10 @@ mod native {
             let module = artifact.semantic_module();
             let selections = selection.scope.map_or_else(
                 || {
-                    psi_target_layouts::terminal_target_context(artifact.view(), profile.target_name())
+                    psi_target_layouts::terminal_target_context(
+                        artifact.view(),
+                        profile.target_name(),
+                    )
                 },
                 |scope| scope.reach().target_context().clone(),
             );
@@ -269,8 +273,10 @@ mod native {
                 let layouts =
                     psi_target_layouts::admit_target_layouts(artifact.view(), &selections, &facts)
                         .map_err(|error| ArtifactLoweringError::TargetContext(error.to_string()))?;
-                let demand = target_bound_program::TargetBoundReach::full_module_scalar_demand(module, &layouts)
-                    .map_err(ArtifactLoweringError::TargetContext)?;
+                let demand = target_bound_program::TargetBoundReach::full_module_scalar_demand(
+                    module, &layouts,
+                )
+                .map_err(ArtifactLoweringError::TargetContext)?;
                 (Cow::Owned(layouts), Cow::Owned(demand))
             };
             Ok(Self {
@@ -356,7 +362,7 @@ mod native {
                 *declaration = resolved.clone();
             }
             let plan = crate::operations::lower_selected_module(
-                module,
+                artifact.closed_module(),
                 entry,
                 structural_types,
                 scope.map(crate::NativeExecutionScope::reach),
@@ -621,7 +627,8 @@ mod native {
             };
             let row = artifact
                 .semantic_module()
-                .access.access_view_inputs
+                .access
+                .access_view_inputs
                 .iter()
                 .find(|row| row.machine == entry)
                 .expect("actual direct placed row")
@@ -811,7 +818,8 @@ mod native {
         fn graph() -> TerminalModule {
             let mut module = TerminalModule::for_entry(machine_id(1));
             let application = module
-                .scalars.scalar_applications
+                .scalars
+                .scalar_applications
                 .insert(terminal_psi::ScalarApplication::Evaluate {
                     entry: terminal_psi::TargetMachineCallable::Machine(machine_id(1)),
                     scalar_type: scalar_type(),
@@ -853,7 +861,7 @@ mod native {
             for site in [None, Some(crossing)] {
                 module.machines[0].blocks[0].operations[0].suspension_crossing = site;
                 let plan = crate::operations::lower_selected_module(
-                    &module,
+                    &terminal_codec::ClosedTerminalModule::new(module.clone()).unwrap(),
                     entry,
                     Vec::new(),
                     None,
@@ -1245,8 +1253,8 @@ mod native {
     }
 }
 mod scalar_applications {
-    use psi_target_layouts::{AdmittedTargetLayouts, TerminalTargetContext};
     use psi_scalar_applications::AdmittedScalarApplications;
+    use psi_target_layouts::{AdmittedTargetLayouts, TerminalTargetContext};
 
     pub struct NativeScalarApplications<'request> {
         pub completed: &'request AdmittedScalarApplications,
@@ -1329,10 +1337,7 @@ mod scalar_applications {
                     "native scalar closure differs from exact provider installation custody".into(),
                 );
             }
-            let full_adapters =
-                provider_admission::retain_selected_provider_adapters(
-                    plans,
-                )?;
+            let full_adapters = provider_admission::retain_selected_provider_adapters(plans)?;
             if scalar_providers
                 .iter()
                 .any(|adapter| !full_adapters.contains(adapter))

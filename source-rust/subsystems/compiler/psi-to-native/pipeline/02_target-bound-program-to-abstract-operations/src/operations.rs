@@ -9,7 +9,7 @@
   retaining canonical Terminal identity.
 */
 use abstract_operations::AbstractOperationPlan;
-use terminal_codec::terminal_psi_identity;
+use rayon::prelude::*;
 mod error {
     use semantic_vocabulary::{BlockId, MachineId};
     use terminal_codec::CodecError;
@@ -857,13 +857,18 @@ mod machine {
                     | OperationKind::CallMachine { .. } => {
                         calls::lower(operation, machine, module, packages)
                     }
-                    OperationKind::StorageAddress { source } | OperationKind::StorageAlignment { source } => {
-                        let query = if matches!(operation.kind, OperationKind::StorageAddress { .. }) {
-                            terminal_psi::StorageLocationQuery::Address
-                        } else {
-                            terminal_psi::StorageLocationQuery::Alignment
-                        };
-                        let result = operation.result.scalar().filter(|result| query.admits_result(result.scalar_type))
+                    OperationKind::StorageAddress { source }
+                    | OperationKind::StorageAlignment { source } => {
+                        let query =
+                            if matches!(operation.kind, OperationKind::StorageAddress { .. }) {
+                                terminal_psi::StorageLocationQuery::Address
+                            } else {
+                                terminal_psi::StorageLocationQuery::Alignment
+                            };
+                        let result = operation
+                            .result
+                            .scalar()
+                            .filter(|result| query.admits_result(result.scalar_type))
                             .ok_or(LoweringError::UnsupportedReferenceCustody(operation.id))?;
                         if source.access != terminal_psi::StructuralAccess::SharedBorrow {
                             return Err(LoweringError::UnsupportedReferenceCustody(operation.id));
@@ -1325,7 +1330,9 @@ mod machine {
                     | OperationKind::CallStructuralScalar { .. }
                     | terminal_psi::call_structural_pair_pattern!(..)
                     | OperationKind::BoundaryCall { .. }
-                    | OperationKind::Call { .. } => calls::lower(operation, machine, module, packages),
+                    | OperationKind::Call { .. } => {
+                        calls::lower(operation, machine, module, packages)
+                    }
                     OperationKind::PortWrite { .. }
                     | OperationKind::RegisterAccess { .. }
                     | OperationKind::ActivateTaskRegister { .. }
@@ -1407,7 +1414,10 @@ mod machine {
                             subject: subject.clone(),
                         })
                     }
-                    OperationKind::PackedIntegerUnary { operation: unary, source } => {
+                    OperationKind::PackedIntegerUnary {
+                        operation: unary,
+                        source,
+                    } => {
                         let result = operation.result.structural().ok_or(
                             LoweringError::InvalidOwnedValueTransfer {
                                 machine: machine.id,
@@ -1422,7 +1432,11 @@ mod machine {
                             source: source.clone(),
                         })
                     }
-                    OperationKind::PackedIntegerBinary { operation: binary, left, right } => {
+                    OperationKind::PackedIntegerBinary {
+                        operation: binary,
+                        left,
+                        right,
+                    } => {
                         let result = operation.result.structural().ok_or(
                             LoweringError::InvalidOwnedValueTransfer {
                                 machine: machine.id,
@@ -1520,8 +1534,8 @@ mod machine {
         use terminal_psi::TerminalMachine;
 
         use super::{LoweredAffineLocal, StructuralLiteral};
-        use crate::operations::structural_result;
         use crate::operations::LoweringError;
+        use crate::operations::structural_result;
         use semantic_vocabulary::{IntegerSign, IntegerType, OperationId, ScalarType};
 
         fn unsigned_scalar(
@@ -1998,16 +2012,15 @@ mod machine {
 pub use error::LoweringError;
 
 use machine::lower_machine;
-use terminal_psi::TerminalModule;
-
 pub(crate) fn lower_selected_module(
-    module: &TerminalModule,
+    closed: &terminal_codec::ClosedTerminalModule,
     entry: semantic_vocabulary::MachineId,
     structural_types: Vec<terminal_psi::StructuralTypeDeclaration>,
     scope: Option<&target_bound_program::TargetBoundReach>,
     scalar_applications: Option<&psi_scalar_applications::ScalarApplicationValues>,
     layouts: Option<&psi_target_layouts::AdmittedTargetLayouts>,
 ) -> Result<AbstractOperationPlan, LoweringError> {
+    let module = closed.module();
     if !module.scalars.scalar_applications.conditions.is_empty() && scalar_applications.is_none() {
         return Err(LoweringError::UnclosedScalarConditions);
     }
@@ -2016,7 +2029,8 @@ pub(crate) fn lower_selected_module(
     }
     if layouts.is_none()
         && module
-            .access.access_lifecycle_plans
+            .access
+            .access_lifecycle_plans
             .iter()
             .any(|plan| plan.target.is_some())
     {
@@ -2030,7 +2044,8 @@ pub(crate) fn lower_selected_module(
         layouts.resolved_lifecycles()
     });
     for boundary in module
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter()
         .filter(|boundary| scope.is_some_and(|scope| scope.contains_boundary(boundary.id)))
     {
@@ -2050,10 +2065,8 @@ pub(crate) fn lower_selected_module(
     }
     let owned_sequence_bounds = match scope {
         Some(scope) => scope.owned_sequence_bounds().to_vec(),
-        None => target_bound_program::TargetBoundReach::full_module_owned_sequence_bounds(
-            module,
-        )
-        .map_err(|reason| {
+        None => target_bound_program::TargetBoundReach::full_module_owned_sequence_bounds(module)
+            .map_err(|reason| {
             LoweringError::SemanticIdentity(
                 terminal_codec::CodecError::MalformedStructuralFoundation(reason),
             )
@@ -2064,22 +2077,31 @@ pub(crate) fn lower_selected_module(
             reason,
         ))
     })?;
-    let functions = module
+    let machines: Vec<_> = module
         .machines
         .iter()
         .filter(|machine| scope.is_none_or(|scope| scope.contains_machine(machine.id)))
-        .map(|machine| {
-            lower_machine(
-                module,
-                machine,
-                &structural_types,
-                scalar_applications,
-                &packages,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
+    let lower = |machine: &terminal_psi::TerminalMachine| {
+        lower_machine(
+            module,
+            machine,
+            &structural_types,
+            scalar_applications,
+            &packages,
+        )
+    };
+    let functions = if machines.len() > 1 && worker_budget::current_workers() > 1 {
+        let rows: Vec<_> = machines.into_par_iter().map(lower).collect();
+        rows.into_iter().collect::<Result<Vec<_>, _>>()?
+    } else {
+        machines
+            .into_iter()
+            .map(lower)
+            .collect::<Result<Vec<_>, _>>()?
+    };
     Ok(AbstractOperationPlan {
-        psi: terminal_psi_identity(module).map_err(LoweringError::SemanticIdentity)?,
+        psi: closed.identity(),
         entry,
         structural_types: abstract_operations::StructuralTypeCatalog::new(
             structural_types,
@@ -2094,13 +2116,15 @@ pub(crate) fn lower_selected_module(
         .with_owned_sequence_bounds(owned_sequence_bounds)
         .with_package_witnesses(&module.execution.packages),
         boundary_machines: module
-            .interfaces.boundary_machines
+            .interfaces
+            .boundary_machines
             .iter()
             .filter(|boundary| scope.is_none_or(|scope| scope.contains_boundary(boundary.id)))
             .cloned()
             .collect(),
         provider_candidates: module
-            .interfaces.provider_candidates
+            .interfaces
+            .provider_candidates
             .iter()
             .enumerate()
             .filter(|(position, _)| {

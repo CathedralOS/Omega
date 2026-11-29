@@ -26,3 +26,38 @@ pub struct AuthoredBehaviorExclusion {
     pub selecting_machine: SymbolHandle,
     pub source_span: source_text::SourceSpan,
 }
+
+/// The checked constraint carried from source publication into native admission.
+/// The source checker has already authenticated the selecting machine and enum case.
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct PublishedBehaviorExclusion {
+    pub kind: PublishedBehaviorExclusionKind,
+    pub source_span: source_text::SourceSpan,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub enum PublishedBehaviorExclusionKind {
+    CrashCause(CrashCause),
+    PhysicalAuthorityClass(TerminalAuthorityClass),
+    Service(String),
+}
+
+impl From<&AuthoredBehaviorExclusion> for PublishedBehaviorExclusion {
+    fn from(request: &AuthoredBehaviorExclusion) -> Self {
+        let kind = match &request.kind {
+            AuthoredBehaviorExclusionKind::CrashCause { cause, .. } => {
+                PublishedBehaviorExclusionKind::CrashCause(*cause)
+            }
+            AuthoredBehaviorExclusionKind::PhysicalAuthorityClass { class, .. } => {
+                PublishedBehaviorExclusionKind::PhysicalAuthorityClass(*class)
+            }
+            AuthoredBehaviorExclusionKind::Service { identity, .. } => {
+                PublishedBehaviorExclusionKind::Service(identity.clone())
+            }
+        };
+        Self {
+            kind,
+            source_span: request.source_span,
+        }
+    }
+}

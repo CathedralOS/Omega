@@ -1,0 +1,24 @@
+data Command {
+    command_id: u64;
+    op: data Operation {
+        case GetUser(user_id: u64);
+        case CountUsers;
+    };
+}
+machine inspect(command: @Command) -> u64 {
+    match (command.command_id, command.op) {
+        (0, _) -> 0u64,
+        (_, Command::Operation::GetUser { user_id }) -> user_id,
+        (_, Command::Operation::CountUsers) -> 1u64,
+    }
+}
+machine main() crashes Trap {
+    let zero: Command = Command { command_id: 0u64, op: Command::Operation::GetUser { user_id: 9u64 } };
+    let lookup: Command = Command { command_id: 2u64, op: Command::Operation::GetUser { user_id: 9u64 } };
+    let count: Command = Command { command_id: 2u64, op: Command::Operation::CountUsers };
+    transition inspect(@zero) == 0u64 && inspect(@lookup) == 9u64 && inspect(@count) == 1u64 {
+        true -> done(), false -> wrong(),
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

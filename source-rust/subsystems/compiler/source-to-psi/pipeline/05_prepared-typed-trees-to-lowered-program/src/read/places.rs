@@ -195,7 +195,7 @@ impl Program<'_> {
         reference: crate::source_state::types::TypeReferenceHandle,
     ) -> Checked<ValueType> {
         let typed = self.typed;
-        let semantic = super::source_records::semantic_reference(typed, reference, id)?;
+        let semantic = self.semantic_reference(reference, id)?;
         // The canonical layout links to a natural semantic schema. Discover
         // that same record first, with its own identity and field namespace.
         if semantic != reference {
@@ -215,7 +215,7 @@ impl Program<'_> {
         if data.quotient.is_some() && data.generic_instance.is_some() {
             return self.record_definition(id, data, None);
         }
-        let application = self.source_record_application(data, reference, id)?;
+        let application = self.source_record_application(data, reference, semantic, id)?;
         let regions = self.applied_record_regions(id, data, semantic, &application)?;
         self.record_definition(id, data, Some(application))
             .map(|value_type| with_regions(value_type, regions))
@@ -1880,8 +1880,7 @@ impl Program<'_> {
                 // A layout storage application holds its semantic record's
                 // fields; the literal names that record and builds the
                 // storage representation.
-                let semantic =
-                    super::source_records::semantic_reference(self.typed, reference, id)?;
+                let semantic = self.semantic_reference(reference, id)?;
                 let selected = self
                     .typed
                     .data_application_definition(semantic)
@@ -2347,7 +2346,7 @@ impl Program<'_> {
         if !conditional
             && !super::expressions::same_computation(
                 &condition,
-                &super::expressions::case_condition(subject, case),
+                &super::dispatch::case_condition(subject, case),
             )
         {
             return Err(refuse_at(

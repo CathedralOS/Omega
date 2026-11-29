@@ -8,6 +8,7 @@ version.workspace = true
 path = "compiler.rs"
 
 [dependencies]
+artifacts = { path = "foundation/measurements" }
 language-core = { path = "foundation/language-core" }
 source-admission = { path = "source-to-psi/representations/source-files/custody" }
 source-provenance = { path = "foundation/source-provenance" }

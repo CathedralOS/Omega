@@ -931,7 +931,7 @@ pub(crate) fn retain(
             continue;
         }
         visited.push(expression);
-        use syntax_trees::expression::{ExpressionNode, MatchPattern};
+        use syntax_trees::expression::ExpressionNode;
         match syntax.expressions.expression(expression) {
             ExpressionNode::Integer(_)
             | ExpressionNode::Boolean(_)
@@ -1007,11 +1007,9 @@ pub(crate) fn retain(
             ExpressionNode::Match(dispatch) => {
                 for arm in syntax.expressions.match_arms(dispatch.arms).iter().rev() {
                     pending.push(arm.value);
-                    if let MatchPattern::Value(pattern) = arm.pattern {
-                        pending.push(pattern);
-                    }
+                    pending.extend(syntax.expressions.match_row_dependencies(arm));
                 }
-                pending.push(dispatch.subject);
+                pending.extend(syntax.expressions.match_subject_values(*dispatch));
             }
             _ => {
                 return Err(error(

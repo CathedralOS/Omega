@@ -314,8 +314,7 @@ machine entry() -> i32 reaches ErrorState invokes ErrorState {
     };
     assert!(conflicts.iter().any(|conflict| matches!(
         conflict.conflict,
-        crate::LoanConflict::ExclusiveAndShared
-            | crate::LoanConflict::ChangeWhileBorrowed
+        crate::LoanConflict::ExclusiveAndShared | crate::LoanConflict::ChangeWhileBorrowed
     )));
 }
 
@@ -412,8 +411,7 @@ machine entry() reaches Fs invokes Fs {
     assert!(
         conflicts.iter().any(|conflict| matches!(
             conflict.conflict,
-            crate::LoanConflict::ExclusiveAndShared
-                | crate::LoanConflict::ChangeWhileBorrowed
+            crate::LoanConflict::ExclusiveAndShared | crate::LoanConflict::ChangeWhileBorrowed
         )),
         "changing the retained Token input must conflict: {conflicts:?}"
     );
@@ -840,8 +838,10 @@ fn provider_reference_has_no_captured_address(source: &str) {
         })
         .expect("the original read borrows the provider's returned referent");
     let graph = terminal_borrowed_storage_graph_from(&input.module, [machine.id], &[]).unwrap();
-    let mut analysis =
-        DescriptorAnalysis::with_borrowed_storage_slots(&input.module.types.structural_types, &graph);
+    let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(
+        &input.module.types.structural_types,
+        &graph,
+    );
     let descriptor =
         terminal_semantics::descriptor_lifetimes::DescriptorLocation::whole(actual.place);
     let origins = analysis
@@ -966,8 +966,7 @@ machine entry() -> i32 reaches Source invokes Source {
     };
     assert!(conflicts.iter().any(|conflict| matches!(
         conflict.conflict,
-        crate::LoanConflict::ExclusiveAndShared
-            | crate::LoanConflict::ChangeWhileBorrowed
+        crate::LoanConflict::ExclusiveAndShared | crate::LoanConflict::ChangeWhileBorrowed
     )));
 }
 
@@ -988,7 +987,8 @@ fn boundary_reference_completion_validates_its_provider_frontier() {
     let referent = boundary.structural_parameters[0].structural_type;
     baseline
         .module
-        .types.structural_types
+        .types
+        .structural_types
         .iter_mut()
         .find(|row| row.id == result_type)
         .unwrap()
@@ -1088,8 +1088,11 @@ fn boundary_result_lifetime_metadata_is_independently_validated() {
         }]
     );
     assert!(
-        terminal_semantics::boundary_result_lifetimes(&baseline.module.types.structural_types, boundary,)
-            .is_ok()
+        terminal_semantics::boundary_result_lifetimes(
+            &baseline.module.types.structural_types,
+            boundary,
+        )
+        .is_ok()
     );
     let caller = baseline
         .module
@@ -1164,10 +1167,7 @@ fn boundary_result_lifetime_metadata_is_independently_validated() {
             "corruption {corruption}"
         );
         assert!(
-            !matches!(
-                crate::judge(Ok(malformed)),
-                Ok(RouteVerdict::Accepted(_))
-            ),
+            !matches!(crate::judge(Ok(malformed)), Ok(RouteVerdict::Accepted(_))),
             "the sole checker accepted corruption {corruption}"
         );
     }
@@ -1296,7 +1296,8 @@ machine entry() reaches Fs invokes Fs {
     assert_ne!(original, relocated);
     right.identities = identities.build();
     let record = right
-        .types.structural_types
+        .types
+        .structural_types
         .iter_mut()
         .find(|row| row.id == result.structural_type)
         .unwrap();

@@ -82,17 +82,19 @@ pub(super) fn infer(
     let machines = &scope.source().tables.machines;
     let mut incoming = machines.map(|_, _| Vec::new());
     let mut transfers = Transfers(machines.map(|_, _| Vec::new()));
+    let analyses = std::sync::OnceLock::new();
     for caller in machines.keys() {
-        describe_calls(
+        let arrivals = describe_calls(
             scope,
+            &analyses,
             caller,
             sites,
-            Some(&mut transfers),
-            &mut incoming,
+            true,
             unreached,
             inhabitation,
             activity,
         )?;
+        super::record_arrivals(arrivals, &mut incoming, unreached, Some(&mut transfers))?;
     }
 
     // Every arrival counts, including ordinary calls from outside the component.

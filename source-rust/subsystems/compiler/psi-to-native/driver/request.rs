@@ -1,10 +1,8 @@
-use verified_optimization_input::TerminalNativeRealizationProposal;
 use diagnostics::Diagnostic;
 use optimization_core::OptimizationWorkBudget;
-use provider_admission::{
-    TerminalAuthorityPermissionPolicy, TerminalAuthorityPolicy,
-};
+use provider_admission::{TerminalAuthorityPermissionPolicy, TerminalAuthorityPolicy};
 use target::ExecutableImageEmissionRequest;
+use verified_optimization_input::TerminalNativeRealizationProposal;
 
 /// Per-pass traversal and validation ceilings for the reference extent (2^16 units).
 pub(crate) fn native_optimization_budget() -> OptimizationWorkBudget {
@@ -20,8 +18,7 @@ pub(crate) struct NativeCompileRequest<'request> {
     pub private_entry_ram: &'request [psi_entry_memory::PrivateEntryRamInitialization],
     pub installation_assumptions:
         &'request [installation_conditions::InstallationEnvironmentAssumption],
-    pub isolated_execution_grant:
-        Option<&'request provider_admission::IsolatedExecutionGrant>,
+    pub isolated_execution_grant: Option<&'request provider_admission::IsolatedExecutionGrant>,
     pub terminal_authority_policy: TerminalAuthorityPolicy,
     pub accepted_package_terminal_authority_permission_policy: TerminalAuthorityPermissionPolicy,
     pub terminal_authority_permission_policy: Option<TerminalAuthorityPermissionPolicy>,

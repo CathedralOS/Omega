@@ -237,10 +237,7 @@ impl<'scope> Initializers<'scope> {
                 reached: Vec::new(),
             });
         }
-        Ok(Self {
-            jobs,
-            values,
-        })
+        Ok(Self { jobs, values })
     }
 
     /// The inputs stage 04 prepares for every demanded constant, and the

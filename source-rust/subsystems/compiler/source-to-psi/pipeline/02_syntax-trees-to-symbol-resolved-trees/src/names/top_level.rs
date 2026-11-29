@@ -184,7 +184,8 @@ mod data {
                         data_definition.predicate_subject_symbol,
                     );
                 }
-                let public_parameters = local_type_parameters.iter()
+                let public_parameters = local_type_parameters
+                    .iter()
                     .filter(|parameter| !matches!(parameter.kind, TypeParameterKind::SomeType));
                 data_definition.predicate_subject_type =
                     if !data_definition.predicate_subject_symbol.is_valid()

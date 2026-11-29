@@ -1,7 +1,7 @@
 //! Direct lowering of controlled fixtures without a published deployment selection.
-use super::admit_providers::artifact_lowering_error;
 #[cfg(test)]
 use super::ArtifactLoweringError;
+use super::admit_providers::artifact_lowering_error;
 use super::{
     AdmittedNativeRealization, NativeAdmissionRequest, VerifiedNativeArtifactInput,
     admit_prepared_native_realization,
@@ -22,7 +22,7 @@ pub(crate) fn lower_default_entry(
         return Err(ArtifactLoweringError::TargetSelectionRequired);
     };
     let plan = super::operations::lower_selected_module(
-        module,
+        authorization.artifact().closed_module(),
         entry,
         module.types.structural_types.clone(),
         None,

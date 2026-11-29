@@ -26,10 +26,7 @@ struct Sibling {
     Runs after every other symbol assignment and selection pass: later passes
     re-derive call targets from names, which cannot see a sibling.
 */
-pub(crate) fn bind_sibling_calls(
-    program: &mut SymbolResolvedTrees,
-    work: &[SymbolHandle],
-) {
+pub(crate) fn bind_sibling_calls(program: &mut SymbolResolvedTrees, work: &[SymbolHandle]) {
     let symbols = std::mem::take(&mut program.symbols);
     bind_sibling_calls_with(program, &symbols, work);
     program.symbols = symbols;

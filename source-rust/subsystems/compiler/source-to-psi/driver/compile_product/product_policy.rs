@@ -43,18 +43,11 @@ pub(crate) fn capture_package_native_bindings(
             )]);
         };
         typed_trees::product_operand::formation::prepare_product_requirement_operand(
-            typed,
-            &lookups,
-            operand,
-            author,
-            None,
+            typed, &lookups, operand, author, None,
         )?;
     }
     crate::compile_product::native_binding_declarations::capture_package_intents(
-        typed,
-        package,
-        formations,
-        executed,
+        typed, package, formations, executed,
     )
 }
 
@@ -65,14 +58,15 @@ pub(super) fn admit_product_policy(
     test: Option<&crate::registered_tests::TestRoot>,
 ) -> Result<AdmittedProductPolicy, Vec<Diagnostic>> {
     use crate::declaration_selection::BuildOperation;
-    let formations = provider_requests::product_formation_authors(typed, request.declared, |request| {
-        matches!(
-            request.operation,
-            BuildOperation::NativeBinding
-                | BuildOperation::ServiceAudit
-                | BuildOperation::TestGroupRegistration
-        ) || super::provider_requests::has_product_application(request)
-    })?;
+    let formations =
+        provider_requests::product_formation_authors(typed, request.declared, |request| {
+            matches!(
+                request.operation,
+                BuildOperation::NativeBinding
+                    | BuildOperation::ServiceAudit
+                    | BuildOperation::TestGroupRegistration
+            ) || super::provider_requests::has_product_application(request)
+        })?;
     // A test product obtains its provider events from the exact registered group.
     // Its groups must therefore close their own applications before that choice.
     provider_requests::prepare_product_applications(
@@ -86,8 +80,7 @@ pub(super) fn admit_product_policy(
         .filter(|(request, _)| {
             matches!(
                 request.operation,
-                BuildOperation::ServiceAudit
-                    | BuildOperation::TestGroupRegistration
+                BuildOperation::ServiceAudit | BuildOperation::TestGroupRegistration
             )
         })
         .cloned()
@@ -138,11 +131,7 @@ pub(super) fn admit_product_policy(
                 )]);
             };
             typed_trees::product_operand::formation::prepare_product_requirement_operand(
-                typed,
-                &lookups,
-                operand,
-                *author,
-                None,
+                typed, &lookups, operand, *author, None,
             )?;
         }
     }

@@ -335,9 +335,10 @@ impl DescriptorContentsQuery {
 
     pub(crate) fn is_symbolic_location(&self) -> bool {
         self.retains_selector()
-            && self.steps.iter().all(|step| {
-                !matches!(step, DescriptorContentsStep::Element { selector: None, .. })
-            })
+            && self
+                .steps
+                .iter()
+                .all(|step| !matches!(step, DescriptorContentsStep::Element { selector: None, .. }))
     }
 
     /// Whether each step stays inside the selected value's own
@@ -379,11 +380,8 @@ impl DescriptorContentsQuery {
                         })
                 }
                 DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(_))
-                | DescriptorContentsStep::Element { .. } => {
-                    container().is_some_and(|shape| {
-                        matches!(shape, StructuralTypeShape::FixedArray { .. })
-                    })
-                }
+                | DescriptorContentsStep::Element { .. } => container()
+                    .is_some_and(|shape| matches!(shape, StructuralTypeShape::FixedArray { .. })),
             });
             match step {
                 DescriptorContentsStep::Address(segment) => path.push(*segment),
@@ -540,13 +538,11 @@ impl DescriptorContentsQuery {
             self.validate(types, root_type)?;
             return Some(self.clone());
         }
-        let selected =
-            self.selected_type_using(types, root_type, |carrier, path, _| {
-                descriptor_path(types, carrier, path)?;
-                Some(descriptor_location_type(types, carrier, path))
-            })??;
-        let suffix =
-            descriptor_contents_query(types, self.root, selected, &projection.path, None)?;
+        let selected = self.selected_type_using(types, root_type, |carrier, path, _| {
+            descriptor_path(types, carrier, path)?;
+            Some(descriptor_location_type(types, carrier, path))
+        })??;
+        let suffix = descriptor_contents_query(types, self.root, selected, &projection.path, None)?;
         let mut query = self.clone();
         query.steps.extend(suffix.steps);
         query.validate(types, root_type)?;
@@ -559,8 +555,7 @@ impl DescriptorContentsQuery {
         root_type: StructuralTypeId,
     ) -> Option<Projection> {
         let prefix = self.observation();
-        let mut projection =
-            Projection::new(&descriptor_path(types, root_type, &prefix.path)?);
+        let mut projection = Projection::new(&descriptor_path(types, root_type, &prefix.path)?);
         projection.exact = false;
         projection.indirect = true;
         Some(projection.without_captured_address())
@@ -633,14 +628,10 @@ pub(crate) fn descriptor_storage_use_source(
             let query = (|| {
                 let (index, obligation) = match operation {
                     terminal_psi::OperationKind::ElementViewRead {
-                        index,
-                        obligation,
-                        ..
+                        index, obligation, ..
                     }
                     | terminal_psi::OperationKind::ElementViewWrite {
-                        index,
-                        obligation,
-                        ..
+                        index, obligation, ..
                     } => (*index, *obligation),
                     _ => return None,
                 };
@@ -682,12 +673,8 @@ pub(crate) fn descriptor_storage_use_source(
                 let source_path = descriptor_path(types, carrier, path)?;
                 let selected = descriptor_location_type(types, carrier, path);
                 if selected.is_none()
-                    && crate::primitive_read_projection_type(
-                        types.iter(),
-                        carrier,
-                        &source_path,
-                    )
-                    .is_none()
+                    && crate::primitive_read_projection_type(types.iter(), carrier, &source_path)
+                        .is_none()
                 {
                     return None;
                 }
@@ -695,14 +682,9 @@ pub(crate) fn descriptor_storage_use_source(
             })
             .is_some_and(|selected| {
                 selected.is_none_or(|selected| {
-                    terminal_psi::find_structural_type(types, selected).is_some_and(
-                        |declaration| {
-                            !matches!(
-                                declaration.shape,
-                                StructuralTypeShape::ByteSequence(_)
-                            )
-                        },
-                    )
+                    terminal_psi::find_structural_type(types, selected).is_some_and(|declaration| {
+                        !matches!(declaration.shape, StructuralTypeShape::ByteSequence(_))
+                    })
                 })
             })
     });
@@ -741,9 +723,9 @@ pub fn descriptor_contents_query_with(
             let selector = select(*index);
             let fixed = inline_selected_index(&declaration.shape, selector.as_ref());
             query.steps.push(match fixed {
-                Some(index) => DescriptorContentsStep::Address(
-                    DescriptorPathSegment::FixedIndex(index),
-                ),
+                Some(index) => {
+                    DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(index))
+                }
                 None => DescriptorContentsStep::Element {
                     element,
                     selector: selector.map(Box::new),
@@ -986,12 +968,11 @@ pub(crate) fn select_payload_memberships(
 ) -> Option<PayloadMembershipContract> {
     let path = descriptor_path(types, contract.carrier, address)?;
     let carrier = crate::qualification_path_carrier(types.iter(), contract.carrier, &path)?;
-    let (mut qualifications, projected_qualifications) =
-        StructuralPathQualification::select(
-            &contract.qualifications,
-            &contract.projected_qualifications,
-            &path,
-        );
+    let (mut qualifications, projected_qualifications) = StructuralPathQualification::select(
+        &contract.qualifications,
+        &contract.projected_qualifications,
+        &path,
+    );
     if let Some(predicates) =
         crate::shared_byte_field_copy_predicates(types.iter(), contract.carrier, &path)
     {
@@ -1032,12 +1013,9 @@ pub(crate) fn payload_memberships(
             DescriptorPayloadTarget::Storage {
                 location,
                 completed: None,
-            } => select_payload_memberships(
-                types,
-                domains,
-                &source(location.root)?,
-                &location.path,
-            )?,
+            } => {
+                select_payload_memberships(types, domains, &source(location.root)?, &location.path)?
+            }
             DescriptorPayloadTarget::Storage {
                 completed: Some(_), ..
             } => return None,
@@ -1086,8 +1064,7 @@ pub(crate) fn contents_membership_path(
             DescriptorContentsStep::Element { element, .. } => {
                 let prefix = descriptor_path(types, carrier, &address)?;
                 path.extend(prefix.iter().cloned());
-                carrier =
-                    crate::qualification_path_carrier(types.iter(), carrier, &prefix)?;
+                carrier = crate::qualification_path_carrier(types.iter(), carrier, &prefix)?;
                 match terminal_psi::find_structural_type(types, carrier)?.shape {
                     StructuralTypeShape::FixedArray {
                         element: actual, ..
@@ -1165,9 +1142,7 @@ fn admit_declared_scalar_refinement(
         .iter()
         .find(|row| row.id == contract.carrier)
         .and_then(|row| match &row.scalar_restriction {
-            Some(terminal_psi::StructuralFieldType::RefinedScalar(refinement)) => {
-                Some(refinement)
-            }
+            Some(terminal_psi::StructuralFieldType::RefinedScalar(refinement)) => Some(refinement),
             _ => None,
         })
     else {
@@ -1316,9 +1291,10 @@ fn normalize_boolean_comparison(proposition: &mut semantic_vocabulary::Propositi
                     left.as_ref().clone(),
                     right.as_ref().clone(),
                 )),
-                ScalarTerm::IntegerLessThan { left, right, .. } => Some(
-                    Proposition::LessThan(left.as_ref().clone(), right.as_ref().clone()),
-                ),
+                ScalarTerm::IntegerLessThan { left, right, .. } => Some(Proposition::LessThan(
+                    left.as_ref().clone(),
+                    right.as_ref().clone(),
+                )),
                 ScalarTerm::IntegerLessOrEqual { left, right, .. } => Some(
                     Proposition::LessOrEqual(left.as_ref().clone(), right.as_ref().clone()),
                 ),
@@ -1357,10 +1333,11 @@ fn implied_predicate_memberships(
                 && (domain
                     .missing_membership_requirements(domains, qualifications)
                     .is_some_and(|missing| missing.is_empty())
-                    || introduction_predicate(types, domains, domain, qualifications)
-                        .is_some_and(|predicate| {
+                    || introduction_predicate(types, domains, domain, qualifications).is_some_and(
+                        |predicate| {
                             predicate.proposition == semantic_vocabulary::Proposition::Truth
-                        }))
+                        },
+                    ))
         })
         .map(|domain| domain.id)
         .collect::<Vec<_>>();

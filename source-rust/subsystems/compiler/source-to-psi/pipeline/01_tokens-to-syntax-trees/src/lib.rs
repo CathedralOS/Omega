@@ -93,7 +93,6 @@ mod statements {
 }
 mod transitions {
     pub(crate) mod blocks;
-    pub(crate) mod guards;
     pub(crate) mod targets;
 }
 mod contracts {
@@ -162,6 +161,7 @@ mod patterns {
     pub(crate) mod bindings;
     pub(crate) mod fields;
     pub(crate) mod positional;
+    pub(crate) mod rows;
 }
 mod types {
     pub(crate) mod properties;
@@ -190,9 +190,9 @@ use test_support::{parse_syntax_trees, parse_syntax_trees_with_id};
 #[cfg(test)]
 use crate as parsing;
 #[cfg(test)]
-use source_lexer as lexing;
-#[cfg(test)]
 use source_files::LoadedSource;
+#[cfg(test)]
+use source_lexer as lexing;
 #[cfg(test)]
 #[path = "../../../../../../../tests/support/frontend_operations.rs"]
 mod frontend_fixture;

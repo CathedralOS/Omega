@@ -26,16 +26,15 @@ impl AcceptedTerminalSource {
         if site.request_source.identity.get() != self.source().identity.get() {
             return Err("source invocation belongs to a different requesting program".into());
         }
-        let entry = self
-            .entry()
-            .ok_or("evaluation receipt lost its accepted entry")?;
+        let entry = site.entry;
         let caller = *self
             .closure()
             .elaboration()
             .machines
             .get(entry)
             .ok_or("evaluation receipt lost its actual caller")?;
-        if !self.is_invocation()
+        if !self.correspondence.entries.contains(&caller)
+            || !self.is_invocation()
             || self.source_records() != program.source_records()
             || &self.closure().elaboration().module != program.view().module()
         {
@@ -74,13 +73,14 @@ fn call_node<'a>(
 }
 fn invocation<'program>(
     program: &'program ProducedTerminalProgram,
+    entry: MachineId,
     call_site: Option<(MachineId, InvocationSite)>,
 ) -> Result<Option<terminal_psi::ModuleInvocation<'program>>, String> {
     let Some((caller, site)) = call_site else {
         return Ok(None);
     };
     let module = program.view().module();
-    if module.entry != Some(semantic_vocabulary::TargetMachineCallable::Machine(caller)) {
+    if caller != entry {
         return Err("source invocation receipt names another canonical caller".into());
     }
     let invocation = module
@@ -153,7 +153,7 @@ fn check_call(
     } else {
         caller_symbol
     };
-    if let Some(invocation) = invocation(program, call_site)? {
+    if let Some(invocation) = invocation(program, site.entry, call_site)? {
         let module = program.view().module();
         let body = module
             .machine(invocation.inputs.callee)
