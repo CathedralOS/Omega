@@ -58,12 +58,7 @@ pub(super) fn plan_callable(
             .providers
             .settlements
             .iter()
-            .map(
-                |settlement| crate::driver::runtime::TerminalRuntimeHostProvision {
-                    boundary: settlement.boundary,
-                    realization: settlement.realization.clone(),
-                },
-            )
+            .filter_map(crate::driver::runtime::TerminalRuntimeHostProvision::from_settlement)
             .collect(),
         admitted.input.optimization_input().runtime_input(),
         admission.providers.selected_provider_plans,

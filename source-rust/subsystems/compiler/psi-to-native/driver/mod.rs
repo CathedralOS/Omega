@@ -247,10 +247,7 @@ fn admit_realization<'execution>(
                 providers
                     .settlements
                     .iter()
-                    .map(|settlement| runtime::TerminalRuntimeHostProvision {
-                        boundary: settlement.boundary,
-                        realization: settlement.realization.clone(),
-                    })
+                    .filter_map(runtime::TerminalRuntimeHostProvision::from_settlement)
                     .collect(),
                 execution,
                 runtime::NativeBindingRuntimeInputs {
