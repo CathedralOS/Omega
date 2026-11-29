@@ -79,8 +79,8 @@ use terminal_psi::{ContractClause, InvocationReturnValue, TerminalMachine, Termi
 use terminal_semantics::CanonicalScalarGoal;
 
 use crate::{
-    Bindings, Unbound, decide, entry_inputs, hypotheses, joins, prove, refusal,
-    returned_for_result, terminal_machine,
+    Bindings, Unbound, decide, entry_inputs, joins, prove, refusal, returned_for_result,
+    terminal_machine,
 };
 
 /// Adds a proved result summary to the contract of each machine in
@@ -697,11 +697,23 @@ fn summarize<'module>(
     let mut choices = Some(Vec::new());
     let mut lowest = Some(None);
     let mut highest = Some(None);
+    let mut knowledge = crate::KnowledgeIndex::new(&prepared.graph, &scratch)?;
+    let mut seed_values: Vec<ValueId> = lowered.parameters.iter().map(|p| p.id).collect();
+    let param_len = seed_values.len();
     for (edge, value) in &exits {
         let point = ProgramPoint::Edge(*edge);
-        let known =
-            entry_inputs::known_at(&scratch, &prepared.graph, &prepared.context, id, point)?;
         let returned = value.scalar().zip(result.as_ref().map(|(_, term)| term));
+        seed_values.truncate(param_len);
+        seed_values.extend(returned.map(|(id, _)| id));
+        let known = entry_inputs::known_at_indexed(
+            &scratch,
+            &prepared.graph,
+            &mut knowledge,
+            &prepared.context,
+            id,
+            point,
+            &seed_values,
+        )?;
         let crossing =
             returned.map(|(id, term)| (term.clone(), ScalarTerm::value(id, term.scalar_type())));
         let parts = normal_facts(
@@ -718,8 +730,14 @@ fn summarize<'module>(
             // a cast, a sum or a shift of bounded formals has no fact of its own
             // to project, only the bounds its definition gives it.
             if let ScalarType::Integer(integer) = result.scalar_type() {
-                let Ok(known) = hypotheses(&prepared.graph, &scratch, id, row_identity(0)?, point)
-                else {
+                let Ok(known) = knowledge.narrowed_for_values(
+                    &prepared.graph,
+                    &scratch,
+                    id,
+                    Construct::Obligation(row_identity(0)?),
+                    point,
+                    &[value],
+                ) else {
                     return Ok(None);
                 };
                 let mut prover = prove::Prover::new(

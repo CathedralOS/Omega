@@ -65,6 +65,13 @@ argument. Its independently re-decided conclusion uses the existing primitive
 decision bridge into the mathematical core; wrapping operations retain their
 policy-specific denotation.
 
+An equality premise can establish another equality on the same carrier when
+both endpoint differences have the same polynomial residue, up to sign.
+For example, the difference of `x +% z` and `y +% z` is the difference of
+`x` and `y`, including when either sum wraps. A common factor of two does
+not justify cancellation: two distinct words can have the same double.
+The receiver rechecks the complete implication with its subjects bound.
+
 ## Bounded bitwise comparisons
 
 A primitive decision can compare same-width AND, OR, XOR and complement
