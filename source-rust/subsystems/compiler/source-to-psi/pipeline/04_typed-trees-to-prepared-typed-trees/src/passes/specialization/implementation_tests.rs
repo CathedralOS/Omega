@@ -670,6 +670,21 @@ fn an_implementation_with_no_machine_for_a_requirement_is_refused_on_its_holder_
 }
 
 #[test]
+fn a_record_identity_includes_every_declared_value_field() {
+    let Source {
+        mut program,
+        step,
+        hold,
+        ..
+    } = source_with_typed_record(true);
+    assert!(program.canonical_operation_record_value(hold, &[]).is_ok());
+    program
+        .symbols
+        .append_children(step, [(SymbolKind::Field, SymbolNameRef::Static("state"))]);
+    assert!(program.canonical_operation_record_value(hold, &[]).is_err());
+}
+
+#[test]
 fn a_typed_const_record_keeps_its_value_binding_and_exact_named_call() {
     let Source {
         mut program,

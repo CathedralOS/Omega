@@ -1,10 +1,22 @@
 //! Resolve names of closed static operation records in their typed declaration scopes.
 
-use super::AppliedTraitScope;
+use super::{AppliedTraitScope, TraitDefinition};
 use crate::source_state::expression::ExpressionNode;
 use crate::source_state::{TypedTrees, constant::ConstDeclaration};
 use application_identity::const_value::CanonicalConstValue;
 use symbols::SymbolHandle;
+
+impl TraitDefinition {
+    /// Both ordinary and erased fields contribute to the value of an operation record.
+    pub fn has_value_fields(&self, program: &TypedTrees) -> bool {
+        program
+            .symbols
+            .child_handles(self.symbol)
+            .into_iter()
+            .flatten()
+            .any(|field| program.symbols.get(field).kind == symbols::SymbolKind::Field)
+    }
+}
 
 /// The exact named implementation selected by a static value and the constants
 /// through which it was selected. Its member contracts are checked at construction.
