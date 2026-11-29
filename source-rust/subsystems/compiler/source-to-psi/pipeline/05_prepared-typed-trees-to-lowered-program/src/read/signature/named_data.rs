@@ -1,7 +1,7 @@
 //! An application of a plain inductive type in a mathematical definition.
 //! Open type arguments remain terms in the definition's own telescope.
 
-use super::named_definitions::NamedBinder;
+use super::named_definitions::{NamedBinder, NamedBinding};
 use super::*;
 use crate::source_state::data::{DataMember, DataProperties, DataVariant, TypeParameterKind};
 use crate::source_state::expression::{
@@ -10,7 +10,7 @@ use crate::source_state::expression::{
 };
 
 pub(super) struct AppliedSum {
-    shape: usize,
+    pub(super) shape: usize,
     pub(super) source: SymbolHandle,
     pub(super) first: u32,
     pub(super) arguments: Vec<TermHandle>,
@@ -265,9 +265,9 @@ impl Converter<'_, '_> {
         id: MachineId,
         scope: &[NamedBinder],
         levels: &[SymbolHandle],
-        expression: ExpressionHandle,
-        matched: TableMatchExpression,
+        (expression, matched): (ExpressionHandle, TableMatchExpression),
         expected: Option<TermHandle>,
+        definition: Option<SymbolHandle>,
     ) -> Checked<TermHandle> {
         let result =
             expected.ok_or_else(|| unserved(id, "mathematical match needs its result type"))?;
@@ -369,16 +369,6 @@ impl Converter<'_, '_> {
                     "match binds a field outside the constructor payload",
                 ));
             }
-            if self.generic[sum.shape]
-                .2
-                .fields(at)
-                .is_some_and(|fields| fields.contains(&GenericPlainField::Recursive))
-            {
-                return Err(unserved(
-                    id,
-                    "recursive match arm needs its induction arguments",
-                ));
-            }
             let domains = self.named_payload_types(id, &sum, ty, at)?;
             let mut under_case = scope.to_owned();
             for (i, (field, domain)) in fields.into_iter().zip(domains).enumerate() {
@@ -403,7 +393,43 @@ impl Converter<'_, '_> {
                         SymbolHandle::default()
                     },
                     ty,
-                    field_of,
+                    binding: field_of.map_or(NamedBinding::Parameter, |(capture, pattern)| {
+                        NamedBinding::Field(capture, pattern)
+                    }),
+                });
+            }
+            // Every recursive field contributes a result, including when the
+            // arm ignores it. Only an outer match on a definition parameter
+            // computes the definition itself at the smaller field.
+            let recursive = self.generic[sum.shape]
+                .2
+                .fields(at)
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter_map(|(field, kind)| {
+                    (*kind == GenericPlainField::Recursive).then_some(field)
+                });
+            for field in recursive {
+                let binding = match (definition, self.signature.arena.get(subject)) {
+                    (Some(definition), Term::Variable(i)) => NamedBinding::RecursiveResult {
+                        definition,
+                        subject: scope.len() - 1 - i as usize,
+                        field: scope.len() + field,
+                        parameters: scope.len(),
+                    },
+                    _ => NamedBinding::Parameter,
+                };
+                let ty = shift(
+                    &mut self.signature.arena,
+                    result,
+                    0,
+                    index(id, under_case.len() - scope.len())?,
+                );
+                under_case.push(NamedBinder {
+                    symbol: SymbolHandle::default(),
+                    ty,
+                    binding,
                 });
             }
             let added = &under_case[scope.len()..];

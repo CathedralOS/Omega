@@ -42,6 +42,9 @@ Stage 05 uses the same inductive declaration for open type parameters and
 closed types. Each constructor takes those types in declaration order. A
 match supplies one branch per case and binds its declared payload fields.
 The kernel checks the branch results at the function's declared type.
+For each recursive field the branch also binds the result of recursion on
+that field. A named definition matching a parameter can use that result when
+it calls itself on the field at the same universe, type and remaining arguments.
 Recursion follows the fields of the original data declaration. Instantiating
 a payload with the same sum at a smaller type argument, as in
 `Option<Option<T>>`, preserves each layer’s constructor and payload type.

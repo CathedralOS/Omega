@@ -476,13 +476,15 @@ pub enum LawProof {
 }
 
 /// A branch of an applied sum's eliminator. Its goal and source operands
-/// are expressed under the theorem parameters and then the payload fields.
+/// are expressed under the theorem parameters, payload fields and hypotheses.
 #[derive(Debug, Clone)]
 pub struct AppliedLawCase {
     pub name: String,
     pub domains: Vec<TermHandle>,
     pub goal: TermHandle,
     pub operands: Vec<TermHandle>,
+    /// The induction hypothesis at each recursive payload, available when cited.
+    pub hypotheses: Vec<Option<TermHandle>>,
     pub script: LawCase,
 }
 
