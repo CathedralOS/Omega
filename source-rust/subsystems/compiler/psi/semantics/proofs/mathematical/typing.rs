@@ -85,12 +85,9 @@ impl Context {
     }
 
     pub fn lookup(&self, arena: &mut TermArena, index: u32) -> Option<TermHandle> {
-        let position = self
-            .bindings
-            .len()
-            .checked_sub(usize::try_from(index).ok()?.checked_add(1)?)?;
+        let (position, distance) = binding_position(self.bindings.len(), index)?;
         let stored = self.bindings[position];
-        Some(shift(arena, stored, 0, index + 1))
+        Some(shift(arena, stored, 0, distance))
     }
 
     pub fn len(&self) -> usize {
@@ -100,6 +97,14 @@ impl Context {
     pub fn is_empty(&self) -> bool {
         self.bindings.is_empty()
     }
+}
+
+/// The binding lies this many slots behind the end of the context. Shifting
+/// its stored type needs the same distance in the kernel's variable width.
+fn binding_position(depth: usize, index: u32) -> Option<(usize, u32)> {
+    let distance = index.checked_add(1)?;
+    let position = depth.checked_sub(usize::try_from(distance).ok()?)?;
+    Some((position, distance))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3227,5 +3232,30 @@ mod inference_reuse_tests {
             ));
             check_type(&mut arena, &context, zero, two, &mut Budget::default()).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod context_lookup_tests {
+    use super::*;
+
+    #[test]
+    fn a_context_lookup_selects_and_shifts_the_stored_domain() {
+        let mut arena = TermArena::new();
+        let ty = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+        let previous = arena.insert(Term::Variable(0));
+        let context = Context::empty().extend(ty).extend(previous).extend(ty);
+        let selected = context.lookup(&mut arena, 1).unwrap();
+        assert_eq!(arena.get(selected), Term::Variable(2));
+        assert_eq!(context.lookup(&mut arena, 2), Some(ty));
+        assert_eq!(context.lookup(&mut arena, 3), None);
+    }
+
+    #[test]
+    fn a_context_lookup_requires_a_representable_shift_distance() {
+        assert_eq!(binding_position(usize::MAX, u32::MAX), None);
+        let largest = usize::try_from(u32::MAX).unwrap();
+        assert_eq!(binding_position(largest, u32::MAX - 1), Some((0, u32::MAX)));
+        assert_eq!(binding_position(largest - 1, u32::MAX - 1), None);
     }
 }
