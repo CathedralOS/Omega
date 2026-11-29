@@ -2138,32 +2138,25 @@ fn validate_change(
                 "a structural qualification change adds an absent domain",
             );
         };
-        let partitioned = if declared.content_projection.is_some() {
-            let casts = places.partition_casts.get_or_init(|| {
-                crate::content_transformations::partition::checked_casts(module, places.machine)
-            });
-            let casts = casts
+        let membership = facts.structural_on_edge(module, change, *referent, *id);
+        let conserved = declared.content_projection.is_some();
+        // A cast on the same current value can reuse its membership. A different
+        // value needs the conservation law that transfers this projection.
+        let forwarded = if conserved && !*referent && membership != Some(true) {
+            places
+                .partition_casts
+                .get_or_init(|| {
+                    crate::content_transformations::partition::checked_casts(module, places.machine)
+                })
                 .as_ref()
                 .map_err(|detail| StructuralQualificationError {
                     machine,
                     detail,
                     violation: None,
-                })?;
-            if *referent || !casts.contains(&(change.edge, change.destination, *id)) {
-                return malformed(
-                    machine,
-                    "a structural cast needs a proved transfer of this exact content projection",
-                );
-            }
-            if change.establishments.iter().any(|row| row.domain == *id) {
-                return malformed(
-                    machine,
-                    "transferring conserved content cannot also introduce it",
-                );
-            }
-            true
+                })?
+                .contains(&(change.edge, change.destination, *id))
         } else {
-            false
+            membership == Some(true)
         };
         // `value as +D` proves the predicates of `D` of the operand on the
         // edge into the block the cast continues in: that block's invariant
@@ -2204,9 +2197,13 @@ fn validate_change(
                 );
             }
         }
-        let membership = facts.structural_on_edge(module, change, *referent, *id);
-        let forwarded = membership == Some(true) || partitioned;
         let establishment = change.establishments.iter().find(|row| row.domain == *id);
+        if conserved && establishment.is_some() {
+            return malformed(
+                machine,
+                "transferring conserved content cannot also introduce it",
+            );
+        }
         match (&declared.establishment_routes, establishment) {
             (None, None) => {}
             (None, Some(_)) => {
@@ -2254,6 +2251,12 @@ fn validate_change(
                     );
                 }
             }
+        }
+        if conserved && (*referent || !forwarded) {
+            return malformed(
+                machine,
+                "a structural cast needs a proved transfer of this exact content projection",
+            );
         }
     }
     if change
