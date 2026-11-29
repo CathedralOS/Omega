@@ -1,14 +1,10 @@
 //! Bind a provider demand to the exact Psi artifact authorized by the receiving host.
 #![forbid(unsafe_code)]
 
+pub use admitted_native_inputs::AdmittedProviderDemand;
+use admitted_native_inputs_issuer::ADMITTER;
 use provider_demand::{IssuedProviderDemand, ProviderDemandInputs};
 use psi_authorization::{AdmittedTerminalArtifact, ArtifactTrustError};
-
-/// Stage 01 consumes the demand together with the authorization checked here.
-pub struct AdmittedProviderDemand<Publisher> {
-    demand: IssuedProviderDemand<Publisher>,
-    authorization: AdmittedTerminalArtifact,
-}
 
 pub fn admit<Publisher>(
     authorization: AdmittedTerminalArtifact,
@@ -19,20 +15,11 @@ pub fn admit<Publisher>(
         ProviderDemandInputs::Target { origins, .. } => origins.artifact(),
     };
     authorization.require_artifact(artifact)?;
-    Ok(AdmittedProviderDemand {
+    Ok(AdmittedProviderDemand::from_admitted(
+        ADMITTER,
         demand,
         authorization,
-    })
-}
-
-impl<Publisher> AdmittedProviderDemand<Publisher> {
-    pub fn inputs(&self) -> &ProviderDemandInputs {
-        self.demand.inputs()
-    }
-
-    pub fn into_parts(self) -> (IssuedProviderDemand<Publisher>, AdmittedTerminalArtifact) {
-        (self.demand, self.authorization)
-    }
+    ))
 }
 
 #[cfg(test)]

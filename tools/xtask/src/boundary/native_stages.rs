@@ -10,7 +10,6 @@ macro_rules! native {
 }
 
 pub(super) const DRIVER: &str = native!("");
-const HOST_PROVIDERS: &str = native!("/pipeline/00_psi-to-admitted-native-inputs/host-providers");
 const ANALYSES: &str =
     native!("/pipeline/06_selected-instructions-to-selected-instructions/analyses");
 const IMAGE: &str = native!("/pipeline/15_objects-to-image/image");
@@ -21,6 +20,9 @@ pub(super) const IMAGE_EMISSION: &str = native!("/pipeline/15_objects-to-image/i
 pub(super) const NATIVE_ARTIFACT: &str = native!("/pipeline/15_objects-to-image/native-artifact");
 pub(super) const OBJECT_REPLAY: &str = native!("/verification/published-objects");
 pub(super) const PRODUCT_PUBLICATION: &str = "source-rust/subsystems/compiler/build/publication";
+const ADMITTED_NATIVE_INPUTS: &str = native!("/representations/admitted-native-inputs");
+const ADMITTED_NATIVE_INPUTS_ISSUER: &str =
+    native!("/representations/admitted-native-inputs/issuer");
 const TARGET_BOUND_PROGRAM: &str = native!("/representations/target-bound-program");
 const TARGET_BOUND_PROGRAM_ISSUER: &str = native!("/representations/target-bound-program/issuer");
 const BODY_PLAN: &str = native!("/representations/target-operations/body-plan");
@@ -56,7 +58,6 @@ const EARLIER_FORMS: [&str; 5] = [
 pub(super) fn scoped_readers() -> Vec<Allowance> {
     let stages = &NATIVE_STAGES;
     let mut readers = vec![
-        ("source-rust/subsystems/package-manager", HOST_PROVIDERS),
         (
             "source-rust/subsystems/interpreter/host/native-sponsor",
             IMAGE_EMISSION,
@@ -103,6 +104,27 @@ pub(super) fn rules() -> Vec<Rule> {
             allowed,
         });
     }
+    rules.push(Rule {
+        owners: vec![stages[1]],
+        forbidden: vec![stages[0]],
+        forbidden_packages: vec![],
+        reason: "target binding consumes the issued admitted-native-inputs representation, not stage 00 input admission",
+        except_package: None,
+        except_owners: vec![],
+        allowed: vec![],
+    });
+    rules.push(Rule {
+        owners: vec![""],
+        forbidden: vec![],
+        forbidden_packages: vec![ADMITTED_NATIVE_INPUTS_ISSUER],
+        reason: "only stage 00 input admission may issue an admitted provider demand",
+        except_package: Some(ADMITTED_NATIVE_INPUTS),
+        except_owners: vec![],
+        allowed: vec![Allowance {
+            owner: stages[0],
+            dependency: ADMITTED_NATIVE_INPUTS_ISSUER,
+        }],
+    });
     rules.push(Rule {
         owners: vec![stages[2]],
         forbidden: vec![stages[1]],
@@ -337,6 +359,29 @@ mod tests {
     use super::*;
     use crate::boundary::tests::pkg;
     use crate::boundary::{Metadata, forbidden_dependency_violations};
+
+    #[test]
+    fn target_binding_reads_admitted_native_inputs_without_stage_00_or_issuer() {
+        for (owner, dependency, permitted) in [
+            (NATIVE_STAGES[1], ADMITTED_NATIVE_INPUTS, true),
+            (NATIVE_STAGES[1], NATIVE_STAGES[0], false),
+            (NATIVE_STAGES[1], ADMITTED_NATIVE_INPUTS_ISSUER, false),
+            (DRIVER, ADMITTED_NATIVE_INPUTS_ISSUER, false),
+            (NATIVE_STAGES[0], ADMITTED_NATIVE_INPUTS_ISSUER, true),
+            (ADMITTED_NATIVE_INPUTS, ADMITTED_NATIVE_INPUTS_ISSUER, true),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg("reader", owner, &[("dependency", dependency, None)])],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {dependency}: {violations:?}"
+            );
+        }
+    }
 
     #[test]
     fn abstract_lowering_reads_target_bound_program_without_stage_01_or_issuer() {

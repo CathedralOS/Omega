@@ -26,11 +26,11 @@ provider-correspondence = { path = "verification/provider-correspondence" }
 psi-scalar-applications = { path = "../psi/execution-inputs/scalar-applications" }
 psi-provider-selections = { path = "../psi/execution-inputs/providers" }
 psi-entry-memory = { path = "../psi/execution-inputs/entry-memory" }
-provider-demand = { path = "pipeline/00_psi-to-admitted-native-inputs/provider-demand" }
-host-provider-inputs = { path = "pipeline/00_psi-to-admitted-native-inputs/host-providers" }
+provider-demand = { path = "representations/admitted-native-inputs/provider-demand" }
+host-provider-inputs = { path = "representations/admitted-native-inputs/host-providers" }
 native-inputs = { package = "psi-to-admitted-native-inputs", path = "pipeline/00_psi-to-admitted-native-inputs" }
 declaration-scope = { path = "../foundation/declaration-scope" }
-native-scalar-inputs = { path = "pipeline/00_psi-to-admitted-native-inputs/scalar-applications" }
+native-scalar-inputs = { path = "pipeline/01_admitted-native-inputs-to-target-bound-program/scalar-applications" }
 published-object-verification = { path = "verification/published-objects" }
 artifact-lowering = { package = "target-bound-program-to-abstract-operations", path = "pipeline/02_target-bound-program-to-abstract-operations" }
 entry-planning = { path = "pipeline/09_post-allocation-machine-to-framed-machine/entry-planning" }

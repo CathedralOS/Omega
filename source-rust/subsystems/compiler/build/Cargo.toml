@@ -63,4 +63,4 @@ filesystem-authority = { path = "evaluation/authority/filesystem" }
 terminal-interpreter = { path = "../../interpreter" }
 package-manager = { path = "../../package-manager" }
 terminal-codec = { path = "../psi/artifact/codec" }
-host-provider-inputs = { path = "../psi-to-native/pipeline/00_psi-to-admitted-native-inputs/host-providers" }
+host-provider-inputs = { path = "../psi-to-native/representations/admitted-native-inputs/host-providers" }
