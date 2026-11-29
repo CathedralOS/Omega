@@ -207,15 +207,21 @@ fn a_member_inherited_from_a_parent_trait_calls_the_row_that_supplies_it() {
             "trait Q {{ machine id(x: u8) -> u8; }} trait C: Q {{}}
 machine same(x: u8) -> u8 {{ x }} machine twice(x: u8) -> u8 {{ x }}
 Selected satisfies C {{ Q::id = {supplied}; }}
-machine call(x: u8) -> u8 {{ Selected::id(x) }}"
+machine call(x: u8) -> u8 {{ Selected::id(x) }}
+machine via<const Record: C>(x: u8) -> u8 {{ Record::id(x) }}
+machine indirect(x: u8) -> u8 {{ via::<Selected>(x) }}"
         ));
-        let call = program::the_operation(program.machine("call"), |kind| {
-            matches!(kind, OperationKind::Call { .. })
-        });
-        let OperationKind::Call { callee, .. } = call.kind else {
-            unreachable!()
+        let callee = |caller: &str| {
+            let call = program::the_operation(program.machine(caller), |kind| {
+                matches!(kind, OperationKind::Call { .. })
+            });
+            let OperationKind::Call { callee, .. } = call.kind else {
+                unreachable!()
+            };
+            program.machine_named(callee)
         };
-        assert_eq!(program.machine_named(callee), supplied);
+        assert_eq!(callee("call"), supplied);
+        assert_eq!(callee(&callee("indirect")), supplied);
         program.judged(|_| {}).accepted();
     }
 }
