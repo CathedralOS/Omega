@@ -1541,6 +1541,7 @@ pub(crate) fn check<'a>(
     machine: &Machine<'_, 'a>,
     tables: &mut MachineTables,
     mut decided: Option<&mut [Option<Checked<Discharged>>]>,
+    mut counterexamples: Option<&mut Vec<(ObligationId, crate::prove::OrderCounterexample)>>,
     activity: &mut crate::ProofSearchActivity,
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
 ) -> Checked<Vec<BlockId>> {
@@ -1660,6 +1661,7 @@ pub(crate) fn check<'a>(
                         &machine.plan.verified_arrivals,
                         slot,
                         activity,
+                        counterexamples.as_deref_mut(),
                     )
                     .map(Discharged::Certificate)
                 };

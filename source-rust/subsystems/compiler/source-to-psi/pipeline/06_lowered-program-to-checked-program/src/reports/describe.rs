@@ -639,6 +639,182 @@ pub(crate) fn owner(names: Option<&MachineNames>, site: SourceOrigin) -> String 
     owner
 }
 
+/// Format a validated order counterexample using the machine's authored formal
+/// and local names wherever they are available.
+pub(crate) fn counterexample(
+    elaboration: &Elaboration,
+    machine: MachineId,
+    tables: &MachineTables,
+    counterexample: &crate::prove::OrderCounterexample,
+) -> String {
+    let names = elaboration.names.get(machine);
+    let lowered = elaboration.module.machine(machine);
+    let sources = elaboration.sources.get(machine);
+    let place_formal_name = |root: semantic_vocabulary::PlaceId| -> Option<String> {
+        let lowered = lowered?;
+        let names = names?;
+        let erased_positions: Vec<usize> = lowered
+            .contract
+            .erased_scalar_formals
+            .iter()
+            .filter_map(|formal| match tables.values.get(formal.id)?.origin {
+                terminal_check_tables::values::ValueOrigin::MachineParameter { position } => {
+                    usize::try_from(position).ok()
+                }
+                _ => None,
+            })
+            .collect();
+        let total = lowered.parameter_order.len() + lowered.contract.erased_scalar_formals.len();
+        let mut runtime_positions = (0..total).filter(|pos| !erased_positions.contains(pos));
+        let mut structural = lowered.structural_parameters.iter();
+        for kind in &lowered.parameter_order {
+            let position = runtime_positions.next()?;
+            if matches!(kind, terminal_psi::BoundaryParameterKind::Structural) {
+                let formal = structural.next()?;
+                if formal.place == root {
+                    return names.formals.get(position).cloned();
+                }
+            }
+        }
+        None
+    };
+    let format_subject = |subject: &crate::prove::CounterexampleSubject| -> String {
+        match subject {
+            crate::prove::CounterexampleSubject::Value(id) => {
+                if let Some(row) = tables.values.get(*id) {
+                    match row.origin {
+                        terminal_check_tables::values::ValueOrigin::MachineParameter {
+                            position,
+                        } => {
+                            if let Some(name) = names.and_then(|names| {
+                                usize::try_from(position)
+                                    .ok()
+                                    .and_then(|p| names.formals.get(p))
+                            }) {
+                                return name.clone();
+                            }
+                        }
+                        terminal_check_tables::values::ValueOrigin::MachineResult => {
+                            return String::from("result");
+                        }
+                        terminal_check_tables::values::ValueOrigin::Operation(op) => {
+                            if let Some(Binder::Local(name)) = sources
+                                .and_then(|sources| sources.operations.get(op))
+                                .and_then(|origin| origin.span())
+                                .and_then(|span| names.and_then(|names| names.binder(span)))
+                            {
+                                return name.clone();
+                            }
+                        }
+                        terminal_check_tables::values::ValueOrigin::StorageContent {
+                            place,
+                            ..
+                        } => {
+                            let mut current = place;
+                            let mut segments = Vec::new();
+                            let mut root_place = None;
+                            while let Some(place_row) = tables.places.get(current) {
+                                match place_row.origin {
+                                    terminal_check_tables::bindings::PlaceOrigin::Root(root) => {
+                                        root_place = Some(root);
+                                        break;
+                                    }
+                                    terminal_check_tables::bindings::PlaceOrigin::Projection {
+                                        parent,
+                                        segment,
+                                    } => {
+                                        segments.push(segment);
+                                        current = parent;
+                                    }
+                                }
+                            }
+                            if let Some(root) = root_place
+                                && let Some(mut rendered) = place_formal_name(root)
+                            {
+                                for segment in segments.into_iter().rev() {
+                                    match segment {
+                                        terminal_check_tables::bindings::Segment::Field(field) => {
+                                            rendered.push_str(&format!(".field_{}", field.get()));
+                                        }
+                                        terminal_check_tables::bindings::Segment::FixedIndex(
+                                            idx,
+                                        ) => {
+                                            rendered.push_str(&format!("[{idx}]"));
+                                        }
+                                        terminal_check_tables::bindings::Segment::RuntimeIndex {
+                                            ..
+                                        } => {
+                                            rendered.push_str("[*]");
+                                        }
+                                        terminal_check_tables::bindings::Segment::Case(case) => {
+                                            rendered.push_str(&format!("::case_{}", case.get()));
+                                        }
+                                        terminal_check_tables::bindings::Segment::Extent => {
+                                            rendered.push_str(".length");
+                                        }
+                                        terminal_check_tables::bindings::Segment::Referent
+                                        | terminal_check_tables::bindings::Segment::RepresentationView { .. }
+                                        | terminal_check_tables::bindings::Segment::UnknownContents => {}
+                                    }
+                                }
+                                return rendered;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                format!("v{}", id.get())
+            }
+            crate::prove::CounterexampleSubject::Read(
+                semantic_vocabulary::ScalarTerm::StructuralRead { root, path, .. },
+            ) => {
+                let mut rendered =
+                    place_formal_name(*root).unwrap_or_else(|| format!("place_{}", root.get()));
+                for step in path {
+                    match step {
+                        semantic_vocabulary::ScalarReadProjection::Extent => {
+                            rendered.push_str(".length");
+                        }
+                        semantic_vocabulary::ScalarReadProjection::Alignment => {
+                            rendered.push_str(".alignment");
+                        }
+                        semantic_vocabulary::ScalarReadProjection::Referent => {}
+                        semantic_vocabulary::ScalarReadProjection::Static(
+                            semantic_vocabulary::CanonicalStructuralPathSegment::Field(field),
+                        ) => {
+                            rendered.push_str(&format!(".field_{}", field.get()));
+                        }
+                        semantic_vocabulary::ScalarReadProjection::Static(
+                            semantic_vocabulary::CanonicalStructuralPathSegment::FixedIndex(idx),
+                        ) => {
+                            rendered.push_str(&format!("[{idx}]"));
+                        }
+                        semantic_vocabulary::ScalarReadProjection::Static(
+                            semantic_vocabulary::CanonicalStructuralPathSegment::Case(case),
+                        ) => {
+                            rendered.push_str(&format!("::case_{}", case.get()));
+                        }
+                        semantic_vocabulary::ScalarReadProjection::Static(
+                            semantic_vocabulary::CanonicalStructuralPathSegment::Referent,
+                        ) => {}
+                        semantic_vocabulary::ScalarReadProjection::Index(_) => {
+                            rendered.push_str("[*]");
+                        }
+                    }
+                }
+                rendered
+            }
+            crate::prove::CounterexampleSubject::Read(other) => format!("{other:?}"),
+        }
+    };
+    counterexample
+        .assignments
+        .iter()
+        .map(|(subject, value)| format!("{} = {value}", format_subject(subject)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// A scalar type as Omega spells it.
 fn primitive(scalar_type: ScalarType) -> String {
     match scalar_type {

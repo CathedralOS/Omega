@@ -92,6 +92,7 @@ pub struct ProductSourceInputs<'a> {
     pub native_bindings: NativeBindingInputs<'a>,
     pub optimizations: optimization::PsiOptimizationSelections,
     pub proof_index_expansion_terms: u64,
+    pub automatic_discharge: crate::AutomaticDischargeMode,
 }
 
 pub(crate) struct CompletedProductSource {
@@ -405,7 +406,8 @@ pub(crate) fn prepare_lower_and_check(
                 pass.inputs.optimizations.clone(),
                 lowered_program_to_checked_program::ProofWorkPolicy::with_index_expansion_terms(
                     pass.inputs.proof_index_expansion_terms,
-                ),
+                )
+                .with_automatic_discharge(pass.inputs.automatic_discharge),
                 pass.timings,
             )?,
         );

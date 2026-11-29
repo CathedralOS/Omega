@@ -35,6 +35,7 @@ pub struct ProductStage<'a> {
     defaults: Vec<RetainedProviderSelection>,
     native: Vec<PackageNativeBindings<'a>>,
     proof_index_expansion_terms: u64,
+    automatic_discharge: source_compiler::AutomaticDischargeMode,
 }
 
 /// Shared source publication and the Build that supplied its target rows.
@@ -203,6 +204,7 @@ impl PlannedProduct {
                 .config
                 .settings
                 .proof_index_expansion_terms,
+            automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
         })
     }
 }
@@ -254,6 +256,10 @@ impl<'a> ProductStage<'a> {
                 .optimizations,
         );
         self.rollback.clone()
+    }
+
+    pub fn set_automatic_discharge(&mut self, mode: source_compiler::AutomaticDischargeMode) {
+        self.automatic_discharge = mode;
     }
 
     pub fn artifact_only(&self) -> bool {
@@ -334,6 +340,7 @@ impl<'a> ProductStage<'a> {
                     .selections()
                     .clone(),
                 proof_index_expansion_terms: self.proof_index_expansion_terms,
+                automatic_discharge: self.automatic_discharge,
             },
         }
     }

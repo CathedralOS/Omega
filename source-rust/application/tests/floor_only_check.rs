@@ -1,0 +1,152 @@
+//! End-to-end CLI tests for `omega --check --floor-only`
+//! (`wiki/spec/build/command_line.md#checker-conformance`,
+//! `wiki/spec/proofs/contracts.md#required-automatic-discharge`).
+
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+
+fn write_project(test: &str, main_source: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("omega-floor-only-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let build_source = "\
+use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: \"floor_check\" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}
+";
+    std::fs::write(dir.join("build.omg"), build_source).unwrap();
+    std::fs::write(dir.join("main.omg"), main_source).unwrap();
+    dir
+}
+
+fn run_omega(dir: &PathBuf, args: &[&str]) -> (Output, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .expect("omega binary runs");
+    let console = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    (output, console)
+}
+
+#[test]
+fn floor_only_without_check_is_a_usage_error() {
+    let dir = write_project("usage", "public machine main() {}");
+    let (output, console) = run_omega(&dir, &["--floor-only", "main.omg"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(output.status.code(), Some(64), "{console}");
+    assert!(
+        console.contains("--floor-only requires --check"),
+        "{console}"
+    );
+}
+
+#[test]
+fn floor_corpus_passes_under_omega_check_floor_only() {
+    let source = "\
+machine get(items: @[u8], i: u64, n: u64) -> u8
+requires i < n && n <= items.length
+{
+    items[i]
+}
+
+machine area(count: u32, size: u32) -> u32
+requires count <= 1000u32 && size <= 1000u32
+ensures result <= 1000000u32
+{
+    count * size
+}
+
+machine chain(a: u64, b: u64, c: u64, d: u64) -> u64
+requires a < b && b <= c && c < d
+ensures a < d && a != d
+{
+    a
+}
+
+machine split(x: u64) -> u64
+requires x == 1u64 || x == 2u64 || x == 3u64
+ensures result <= 10u64
+{
+    x + 7u64
+}
+
+public machine main() {
+    let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let _b: u8 = get(@bytes[..], 1u64, 3u64);
+    let _a: u32 = area(10u32, 20u32);
+    let _c: u64 = chain(1u64, 2u64, 3u64, 4u64);
+    let _s: u64 = split(2u64);
+}
+";
+    let dir = write_project("floor-pass", source);
+    let (output, console) = run_omega(&dir, &["--check", "--floor-only", "main.omg"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(output.status.success(), "{console}");
+}
+
+#[test]
+fn unproved_order_goal_reports_counterexample_under_floor_only() {
+    let source = "\
+machine bad_get(items: @[u8], i: u64, n: u64) -> u8
+requires i <= n && n <= items.length
+{
+    items[i]
+}
+
+public machine main() {
+    let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let _b: u8 = bad_get(@bytes[..], 1u64, 3u64);
+}
+";
+    let dir = write_project("counterexample", source);
+    let (output, console) = run_omega(&dir, &["--check", "--floor-only", "main.omg"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(output.status.code(), Some(1), "{console}");
+    assert!(
+        console.contains("does not follow from the premises in scope")
+            && console.contains("counterexample:"),
+        "{console}"
+    );
+}
+
+#[test]
+fn beyond_floor_obligation_passes_default_check_and_rejects_under_floor_only() {
+    let source = "\
+machine cancel_addend(a: u64, b: u64) -> u64
+requires a <= 1000u64 && b <= 1000u64
+ensures result == a
+{
+    (a + b) - b
+}
+
+public machine main() {
+    let _r: u64 = cancel_addend(3u64, 4u64);
+}
+";
+    let dir = write_project("beyond-floor", source);
+    let (default_out, default_console) = run_omega(&dir, &["--check", "main.omg"]);
+    let (floor_out, floor_console) = run_omega(&dir, &["--check", "--floor-only", "main.omg"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(default_out.status.success(), "{default_console}");
+    assert_eq!(floor_out.status.code(), Some(1), "{floor_console}");
+    assert!(
+        floor_console.contains("beyond the required automatic discharge floor"),
+        "{floor_console}"
+    );
+    assert!(
+        floor_console.contains("main.omg"),
+        "diagnostic must report source location: {floor_console}"
+    );
+}

@@ -146,11 +146,24 @@ use storage::{generic_storage, owned_cleanup, places};
 /// expansion (`wiki/spec/build/configuration.md#proof-work-policy`).
 pub const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: usize = equality::MAX_SUMMANDS;
 
+/// Automatic discharge mode for proof checking
+/// (`wiki/spec/proofs/contracts.md#required-automatic-discharge`,
+/// `wiki/spec/build/command_line.md#checker-conformance`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AutomaticDischargeMode {
+    /// Run the required automatic floor first, then optional beyond-floor automation.
+    #[default]
+    Default,
+    /// Restrict automatic discharge to the required automatic proof floor only.
+    FloorOnly,
+}
+
 /// Proof-work policy admitted by the root Build for checking one Product
 /// (`wiki/spec/build/configuration.md#proof-work-policy`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProofWorkPolicy {
     pub index_expansion_terms: usize,
+    pub automatic_discharge: AutomaticDischargeMode,
 }
 
 impl ProofWorkPolicy {
@@ -158,7 +171,17 @@ impl ProofWorkPolicy {
         let limit = usize::try_from(limit).unwrap_or(usize::MAX).max(1);
         Self {
             index_expansion_terms: limit,
+            automatic_discharge: AutomaticDischargeMode::Default,
         }
+    }
+
+    pub fn with_automatic_discharge(mut self, mode: AutomaticDischargeMode) -> Self {
+        self.automatic_discharge = mode;
+        self
+    }
+
+    pub const fn floor_only(self) -> bool {
+        matches!(self.automatic_discharge, AutomaticDischargeMode::FloorOnly)
     }
 }
 
@@ -166,6 +189,7 @@ impl Default for ProofWorkPolicy {
     fn default() -> Self {
         Self {
             index_expansion_terms: DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+            automatic_discharge: AutomaticDischargeMode::Default,
         }
     }
 }
@@ -411,6 +435,9 @@ pub struct MachineDischarge {
     /// Each loan that may not be formed, with what it conflicts with. Its
     /// row's verdict is the `Conflict` refusal.
     pub conflicts: Vec<places::ConflictingLoan>,
+    /// Validated order counterexamples for unproved order obligations, rendered
+    /// with authored names during diagnostic conclusion.
+    pub(crate) counterexamples: Vec<(ObligationId, prove::OrderCounterexample)>,
     /// Prepared warning inputs are consumed only by accepted diagnostics.
     /// They never decide a mandatory obligation or storage/loan judgment.
     branch_warnings: branch_warnings::Deferred,
@@ -810,6 +837,7 @@ pub(crate) fn finish_discharge<'m>(
                     windows: Vec::new(),
                     weakened_joins: Vec::new(),
                     conflicts: Vec::new(),
+                    counterexamples: Vec::new(),
                     branch_warnings: branch_warnings::Deferred::default(),
                 });
             }
@@ -1104,9 +1132,11 @@ fn check_prepared_machine(
     // downstream obligations."). A declared one holds because every arrival
     // proves it, and the closure is accepted only when every obligation is
     // discharged (`judge`).
+    let mut counterexamples = Vec::new();
     let weakened_joins = prepared.check_joins(
         tables,
         Some(&mut decided),
+        Some(&mut counterexamples),
         unreached,
         law_instances,
         activity,
@@ -1259,6 +1289,7 @@ fn check_prepared_machine(
                     goal,
                     unreached,
                     activity,
+                    Some(&mut counterexamples),
                 )
                 .map(Discharged::Certificate)
             };
@@ -1470,6 +1501,7 @@ fn check_prepared_machine(
                 goal,
                 unreached,
                 activity,
+                Some(&mut counterexamples),
             )
         },
     )?;
@@ -1632,6 +1664,7 @@ fn check_prepared_machine(
                 goal,
                 unreached,
                 activity,
+                None,
             )
         });
         let verdict = match proved {
@@ -1682,6 +1715,7 @@ fn check_prepared_machine(
         windows: closures,
         weakened_joins,
         conflicts,
+        counterexamples,
         branch_warnings: branch_warnings::Deferred::default(),
     })
 }
@@ -2218,6 +2252,7 @@ impl PreparedMachine<'_, '_> {
         &mut self,
         tables: &mut MachineTables,
         decided: Option<&mut [Option<Checked<Discharged>>]>,
+        counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
         unreached: &[ValueId],
         law_instances: equality::LawScope<'_>,
         activity: &mut ProofSearchActivity,
@@ -2239,6 +2274,7 @@ impl PreparedMachine<'_, '_> {
             },
             tables,
             decided,
+            counterexamples,
             activity,
             self.references,
         )
@@ -2266,6 +2302,7 @@ impl PreparedMachine<'_, '_> {
         }
         self.check_joins(
             tables,
+            None,
             None,
             &beyond,
             equality::LawScope {
@@ -3435,6 +3472,8 @@ fn decide(
             &narrowed.axioms_for(&goal),
             unreached,
             activity,
+            None,
+            false,
         )
     {
         return verify(context, id, obligation, goal, narrowed, certificate);
@@ -3449,6 +3488,8 @@ fn decide(
         &hypotheses.axioms_for(&goal),
         unreached,
         activity,
+        None,
+        true,
     )?;
     verify(context, id, obligation, goal, hypotheses, certificate)
 }
@@ -3546,10 +3587,21 @@ pub(crate) fn decide_indexed_cached(
     cache: &std::sync::Mutex<Vec<Option<CachedArrivalEvidence>>>,
     slot: usize,
     activity: &mut ProofSearchActivity,
+    counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
 ) -> Checked<Evidence> {
     if goal == Proposition::Truth {
         return decide_indexed(
-            context, graph, tables, knowledge, id, obligation, point, goal, unreached, activity,
+            context,
+            graph,
+            tables,
+            knowledge,
+            id,
+            obligation,
+            point,
+            goal,
+            unreached,
+            activity,
+            counterexamples,
         );
     }
     let lookup = |goal: &Proposition, hypotheses: &Hypotheses| -> Option<Evidence> {
@@ -3601,6 +3653,8 @@ pub(crate) fn decide_indexed_cached(
                 &narrowed.axioms_for(&goal),
                 unreached,
                 activity,
+                None,
+                false,
             ) {
                 let goal_copy = goal.clone();
                 let narrowed_copy = narrowed.clone();
@@ -3622,6 +3676,8 @@ pub(crate) fn decide_indexed_cached(
                 &full.axioms_for(&goal),
                 unreached,
                 activity,
+                counterexamples,
+                true,
             )?;
             let goal_copy = goal.clone();
             let full_copy = full.clone();
@@ -3643,6 +3699,8 @@ pub(crate) fn decide_indexed_cached(
                 &hypotheses.axioms_for(&goal),
                 unreached,
                 activity,
+                counterexamples,
+                true,
             )?;
             let goal_copy = goal.clone();
             let hypotheses_copy = hypotheses.clone();
@@ -3665,6 +3723,7 @@ fn decide_indexed(
     goal: Proposition,
     unreached: &[ValueId],
     activity: &mut ProofSearchActivity,
+    counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
 ) -> Checked<Evidence> {
     let concerns = Construct::Obligation(obligation);
     match knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)? {
@@ -3679,6 +3738,8 @@ fn decide_indexed(
                 &narrowed.axioms_for(&goal),
                 unreached,
                 activity,
+                None,
+                false,
             ) {
                 return verify(context, id, obligation, goal, narrowed, certificate);
             }
@@ -3693,6 +3754,8 @@ fn decide_indexed(
                 &full.axioms_for(&goal),
                 unreached,
                 activity,
+                counterexamples,
+                true,
             )?;
             verify(context, id, obligation, goal, full, certificate)
         }
@@ -3707,6 +3770,8 @@ fn decide_indexed(
                 &hypotheses.axioms_for(&goal),
                 unreached,
                 activity,
+                counterexamples,
+                true,
             )?;
             verify(context, id, obligation, goal, hypotheses, certificate)
         }
@@ -4646,6 +4711,33 @@ fn connected(goal: &Proposition, hypotheses: &Hypotheses) -> Option<Hypotheses> 
     .then_some(narrowed)
 }
 
+fn record_counterexample(
+    counterexamples: &mut Vec<(ObligationId, prove::OrderCounterexample)>,
+    obligation: ObligationId,
+    counterexample: prove::OrderCounterexample,
+) {
+    if let Some((_, existing)) = counterexamples
+        .iter_mut()
+        .find(|(existing_id, _)| *existing_id == obligation)
+    {
+        *existing = counterexample;
+    } else {
+        counterexamples.push((obligation, counterexample));
+    }
+}
+
+fn format_raw_counterexample(counterexample: &prove::OrderCounterexample) -> String {
+    counterexample
+        .assignments
+        .iter()
+        .map(|(subject, value)| match subject {
+            prove::CounterexampleSubject::Value(id) => format!("v{} = {value}", id.get()),
+            prove::CounterexampleSubject::Read(term) => format!("{term:?} = {value}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Declaration formation and executable obligations search the same proof
 /// rules. Their callers provide the exact typed inputs and independent facts;
 /// the resulting certificate still needs the kernel's acceptance.
@@ -4660,6 +4752,8 @@ fn search_certificate(
     axioms: &[Proposition],
     unreached: &[ValueId],
     activity: &mut ProofSearchActivity,
+    counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
+    diagnose: bool,
 ) -> Checked<CertificateEnvelope> {
     let mut prover = prove::Prover::new(context, assumptions, axioms, values, activity);
     let proof = prover.prove(goal).map_err(|reason| {
@@ -4667,18 +4761,73 @@ fn search_certificate(
         // last, so the outcome does not depend on search order: the form as
         // written, and the form of the operations that define the values it
         // names (`prove::reach`).
-        let cause = if prover.steps_exhausted() {
-            UnprovedCause::GoalStepsExhausted {
-                limit: prover.step_limit(),
-            }
-        } else if prover.establishes_opposite_boolean(goal) {
+        if prover.steps_exhausted() {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::GoalStepsExhausted {
+                    limit: prover.step_limit(),
+                },
+                reason.to_owned(),
+            );
+        }
+        if prover.establishes_opposite_boolean(goal) {
             return unproved(
                 id,
                 obligation,
                 UnprovedCause::NoDerivation,
                 "the established Boolean value is the opposite of the required value".to_owned(),
             );
-        } else if prover.has_rules_for(goal) && !prover.beyond_rules(goal, unreached) {
+        }
+        if prover.proves_modular_offset(goal) {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                "the two sides differ by a proved nonzero offset at the declared integer width"
+                    .to_owned(),
+            );
+        }
+        if diagnose {
+            if let Some(counterexample) = prover.order_counterexample(goal) {
+                let detail = match counterexamples {
+                    Some(out) => {
+                        record_counterexample(out, obligation, counterexample);
+                        "does not follow from the premises in scope".to_owned()
+                    }
+                    None => format!(
+                        "does not follow from the premises in scope (counterexample: {})",
+                        format_raw_counterexample(&counterexample)
+                    ),
+                };
+                return unproved(id, obligation, UnprovedCause::NoDerivation, detail);
+            }
+            if prover.floor_only() {
+                let mut probe_activity = ProofSearchActivity::default();
+                let mut probe_prover =
+                    prove::Prover::new(context, assumptions, axioms, values, &mut probe_activity);
+                if let Ok(default_proof) = probe_prover.prove(goal)
+                    && proof_admission::accept_certificate(
+                        context,
+                        goal,
+                        assumptions,
+                        axioms,
+                        &default_proof,
+                    )
+                    .is_ok()
+                {
+                    return unproved(
+                        id,
+                        obligation,
+                        UnprovedCause::NoDerivation,
+                        "requires automation beyond the required automatic discharge floor; \
+                         cite a lemma, branch, or strengthen premises"
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+        let cause = if prover.has_rules_for(goal) && !prover.beyond_rules(goal, unreached) {
             UnprovedCause::NoDerivation
         } else if prover.has_input_counterexample(goal, unreached) {
             return unproved(
@@ -4686,14 +4835,6 @@ fn search_certificate(
                 obligation,
                 UnprovedCause::NoDerivation,
                 "an input allowed by the stated premises violates this obligation".to_owned(),
-            );
-        } else if prover.proves_modular_offset(goal) {
-            return unproved(
-                id,
-                obligation,
-                UnprovedCause::NoDerivation,
-                "the two sides differ by a proved nonzero offset at the declared integer width"
-                    .to_owned(),
             );
         } else {
             UnprovedCause::NoRuleForGoalForm
@@ -5563,6 +5704,37 @@ pub(crate) fn derive_theorem_obligation(
     let mut prover =
         prove::Prover::new(context, &[], &[], &values, activity).over_data(data_subjects);
     let proof = prover.prove(goal).map_err(|detail| {
+        if !prover.steps_exhausted() && prover.floor_only() {
+            let mut probe_activity = ProofSearchActivity::default();
+            let mut probe_prover =
+                prove::Prover::new(context, &[], &[], &values, &mut probe_activity)
+                    .over_data(data_subjects);
+            if let Ok(default_proof) = probe_prover.prove(goal) {
+                let accepted = if data_subjects.is_empty() {
+                    proof_admission::accept_certificate(context, goal, &[], &[], &default_proof)
+                        .is_ok()
+                } else {
+                    proof_admission::accept_certificate_over_data(
+                        context,
+                        goal,
+                        data_subjects,
+                        &default_proof,
+                    )
+                    .is_ok()
+                };
+                if accepted {
+                    return Refusal {
+                        obligation: Some(obligation),
+                        ..Refusal::at(
+                            RefusalReason::Unproved(UnprovedCause::NoDerivation),
+                            site,
+                            "requires automation beyond the required automatic discharge floor; \
+                             cite a lemma, branch, or strengthen premises",
+                        )
+                    };
+                }
+            }
+        }
         let cause = if prover.steps_exhausted() {
             UnprovedCause::GoalStepsExhausted {
                 limit: prover.step_limit(),

@@ -20,11 +20,20 @@ impl Prover<'_> {
                 continue;
             }
             for (base, sum, extend_right) in [(left, right, true), (right, left, false)] {
-                let translated =
-                    IntegerMathTerm::Add(Box::new(base.clone()), Box::new(offset.clone()));
-                if compare_integer_math_terms(&translated, sum).ok().flatten()
-                    != Some(Ordering::Equal)
-                {
+                let matches = if self.floor_only() {
+                    matches!(
+                        sum,
+                        IntegerMathTerm::Add(first, second)
+                            if (first.as_ref() == base && second.as_ref() == offset)
+                                || (first.as_ref() == offset && second.as_ref() == base)
+                    )
+                } else {
+                    let translated =
+                        IntegerMathTerm::Add(Box::new(base.clone()), Box::new(offset.clone()));
+                    compare_integer_math_terms(&translated, sum).ok().flatten()
+                        == Some(Ordering::Equal)
+                };
+                if !matches {
                     continue;
                 }
                 let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));

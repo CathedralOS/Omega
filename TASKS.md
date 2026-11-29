@@ -138,8 +138,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **NAMED-DOMAIN-CASTS.** Implement [casts](wiki/drafts/designs/named_domain_casts.md).
 
-- **REQUIRED-AUTOMATIC-DISCHARGE.** Implement the [required automatic discharge rules](wiki/spec/proofs/contracts.md#required-automatic-discharge) in the lowered-form checker and expose [`--check --floor-only`](wiki/spec/build/command_line.md#checker-conformance). Exercise obligations at the specified floor without hints or extra search and preserve the distinction from stronger optional proof.
-
 - **PUBLISHED-WRITE-FRAMES.** Publish inferred [write frames](wiki/drafts/designs/published_write_frames.md) in interface identity.
 
 - **RECORD-OR-SUM-DATA.** Complete [record or sum data](wiki/drafts/designs/record_or_sum_data.md), including record decomposition and `let Pattern = expr`. Migrate the sample and test customers.

@@ -875,6 +875,8 @@ impl Scope<'_, '_> {
             &self.facts.equations,
             &[],
             self.activity,
+            None,
+            true,
         )
         .map_err(unproved)?;
         crate::verify_certificate(

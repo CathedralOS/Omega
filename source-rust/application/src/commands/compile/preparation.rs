@@ -38,6 +38,9 @@ impl<'a> PreparedProduct<'a> {
         timeline: &std::cell::RefCell<Timeline>,
     ) -> Result<(Vec<Self>, Option<OptimizationRollbackReceipt>), Vec<Diagnostic>> {
         let mut stage = planned.product_stage(deployments)?;
+        if arguments.floor_only {
+            stage.set_automatic_discharge(project_build::AutomaticDischargeMode::FloorOnly);
+        }
         let rollback = stage.apply_rollback(&arguments.optimization_rollback);
         let products = if stage.artifact_only() {
             let stage = Rc::new(stage);

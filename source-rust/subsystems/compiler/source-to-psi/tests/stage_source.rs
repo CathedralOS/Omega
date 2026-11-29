@@ -68,6 +68,7 @@ fn product<'a>(
             optimizations: Default::default(),
             proof_index_expansion_terms:
                 lowered_program_to_checked_program::DEFAULT_PROOF_INDEX_EXPANSION_TERMS as u64,
+            automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
         },
     })
 }
@@ -428,7 +429,7 @@ fn replacing_a_borrowed_field_retires_its_old_extent() {
     assert!(
         errors.iter().any(|error| error
             .message
-            .contains("the bounds do not decide the comparison")),
+            .contains("does not follow from the premises in scope")),
         "{errors:?}",
     );
 }

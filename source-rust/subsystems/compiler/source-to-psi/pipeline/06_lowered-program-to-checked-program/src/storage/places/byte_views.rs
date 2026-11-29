@@ -1584,11 +1584,8 @@ impl<'a> Storage<'a> {
                                     continue;
                                 }
                                 super::Reached::Value(value) => {
-                                    let actual = tables.values.checked(
-value,
-                                        self.machine,
-                                        concerns,
-                                    )?;
+                                    let actual =
+                                        tables.values.checked(value, self.machine, concerns)?;
                                     if actual.scalar_type != scalar {
                                         return Err(self.foreign(
                                             concerns,
