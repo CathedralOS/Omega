@@ -187,3 +187,33 @@ fn a_nested_finite_sum_keeps_its_constructor_payload_type() {
         "{verdicts:?}"
     );
 }
+
+#[test]
+fn a_projected_field_keeps_its_bound_identity_carrier() {
+    let source = include_str!(
+        "../../tests/fixtures/named_mathematical_definitions/pass/product_field/main.omg"
+    );
+    verified_law(source, "fst_swap", 2);
+
+    // In a homogeneous pair both projections have the same type and can differ.
+    let homogeneous = source
+        .replace(
+            "Pair<A, B>): |proof|::Type<v>",
+            "Pair<B, B>): |proof|::Type<v>",
+        )
+        .replace(
+            "first::<B, A>(swap::<A, B>(p)), second::<A, B>(p)",
+            "first::<B, B>(swap::<B, B>(p)), second::<B, B>(p)",
+        )
+        .replace("p [erased]: Pair<A, B>", "p [erased]: Pair<B, B>");
+    verified_law(&homogeneous, "fst_swap", 2);
+    let wrong = homogeneous.replace(", second::<B, B>(p));", ", first::<B, B>(p));");
+    let verdicts = judged(&wrong, &[]);
+    assert!(
+        verdicts
+            .iter()
+            .any(|part| matches!(part, RouteVerdict::UnprovedLaws(laws)
+        if laws.iter().any(|law| law.machine == "fst_swap" && law.statement.contains("Mk")))),
+        "{verdicts:?}"
+    );
+}
