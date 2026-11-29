@@ -21,6 +21,7 @@ use symbols::SymbolHandle;
 #[derive(Debug, Clone)]
 pub(super) struct TypedCall {
     pub(super) caller: SymbolHandle,
+    pub(super) schema_type: Option<TypeReferenceHandle>,
     pub(super) call: ExpressionHandle,
     /// Actual backing and issued opaque inputs of the checked probe. Constructed
     /// source values retain their ordinary literal premises.
@@ -40,6 +41,7 @@ pub(super) fn prepare_into(
     arguments: &[BuildTimeValue],
     request_expression: ExpressionHandle,
     selected: Option<(&StaticMachineArgument, SymbolHandle)>,
+    shared_schema: bool,
 ) -> Result<TypedCall, String> {
     if request.authored_machine_application.is_valid()
         && !program
@@ -272,6 +274,7 @@ pub(super) fn prepare_into(
         arguments,
         &input_types,
         layout_schema,
+        shared_schema,
     )?;
     if materialized && !call.machine_arguments.is_empty() {
         call.machine_arguments = supplied.into_boxed_slice();
@@ -290,6 +293,7 @@ pub(super) fn prepare_into(
     probe.retain_call_static_argument_context(concrete, owner)?;
     Ok(TypedCall {
         caller: owner,
+        schema_type: actuals.schema_type,
         call: concrete,
         input_values: actuals.input_values,
     })

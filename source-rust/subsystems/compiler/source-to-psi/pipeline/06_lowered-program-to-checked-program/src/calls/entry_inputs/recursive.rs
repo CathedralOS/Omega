@@ -79,22 +79,95 @@ pub(super) fn infer(
     inhabitation: &Inhabitation,
     activity: &mut ProofSearchActivity,
 ) -> Checked<IdTable<MachineId, Vec<Proposition>>> {
-    let machines = &scope.source().tables.machines;
-    let mut incoming = machines.map(|_, _| Vec::new());
-    let mut transfers = Transfers(machines.map(|_, _| Vec::new()));
+    let callers: Vec<MachineId> = scope.source().tables.machines.keys().collect();
+    let mut incoming = scope.source().tables.machines.map(|_, _| Vec::new());
+    let mut transfers = Transfers(scope.source().tables.machines.map(|_, _| Vec::new()));
+    let (reusable, invalidated) = scope.take_reusable_analyses();
+    let reusable_slot = std::sync::Mutex::new(Some((reusable, invalidated)));
     let analyses = std::sync::OnceLock::new();
-    for caller in machines.keys() {
-        let arrivals = describe_calls(
-            scope,
-            &analyses,
-            caller,
-            sites,
-            true,
-            unreached,
-            inhabitation,
-            activity,
-        )?;
-        super::record_arrivals(arrivals, &mut incoming, unreached, Some(&mut transfers))?;
+    let workers = worker_budget::current_workers().max(1);
+    if workers > 1 && callers.len() > 1 && activity.has_full_search_allowance() {
+        use rayon::prelude::*;
+        let scope_ref: &ReplayScope<'_> = scope;
+        let unreached_ref: &Unreached = unreached;
+        let mut results: Vec<_> = callers
+            .par_iter()
+            .with_max_len(1)
+            .map(|&caller| {
+                let mut searched = activity.continuation();
+                let result = describe_calls(
+                    scope_ref,
+                    &analyses,
+                    &reusable_slot,
+                    caller,
+                    sites,
+                    true,
+                    unreached_ref,
+                    inhabitation,
+                    &mut searched,
+                );
+                (result, searched)
+            })
+            .collect();
+        for (_, searched) in &mut results {
+            activity.record_continuation_work(searched);
+        }
+        let mut first_err = None;
+        for (arrivals, searched) in results {
+            let spent = activity.finish_continuation(searched);
+            match arrivals {
+                Ok(arrivals) => {
+                    if let Err(err) = super::record_arrivals(
+                        arrivals,
+                        &mut incoming,
+                        unreached,
+                        Some(&mut transfers),
+                    ) {
+                        first_err = Some(err);
+                        break;
+                    }
+                }
+                Err(err) => {
+                    first_err = Some(err);
+                    break;
+                }
+            }
+            if spent {
+                break;
+            }
+        }
+        if let Some(Ok(analyses)) = analyses.into_inner() {
+            scope.put_reusable_analyses(analyses.into_reusable());
+        } else if let Some((reusable, invalidated)) =
+            reusable_slot.into_inner().expect("unpoisoned")
+        {
+            scope.restore_reusable_analyses(reusable, invalidated);
+        }
+        if let Some(err) = first_err {
+            return Err(err);
+        }
+    } else {
+        for caller in callers {
+            let arrivals = describe_calls(
+                scope,
+                &analyses,
+                &reusable_slot,
+                caller,
+                sites,
+                true,
+                unreached,
+                inhabitation,
+                activity,
+            )?;
+            super::record_arrivals(arrivals, &mut incoming, unreached, Some(&mut transfers))?;
+        }
+        if let Some(Ok(analyses)) = analyses.into_inner() {
+            scope.put_reusable_analyses(analyses.into_reusable());
+        } else if let Some((reusable, invalidated)) =
+            reusable_slot.into_inner().expect("unpoisoned")
+        {
+            scope.restore_reusable_analyses(reusable, invalidated);
+        }
     }
 
     // Every arrival counts, including ordinary calls from outside the component.

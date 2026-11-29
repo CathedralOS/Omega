@@ -78,22 +78,25 @@ fn required(root: u64) -> Vec<Proposition> {
 fn fixture(second_arrival: u64) -> TerminalModule {
     let byte_type = StructuralTypeId::new(1).unwrap();
     let mut module = TerminalModule::declarations();
-    module.types.structural_types.push(StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        quotient_carrier: None,
-        id: byte_type,
-        identity: TerminalIdentityIndex::ABSENT,
-        owns_linear_claim: false,
-        multiplicity: StructuralMultiplicity::Unrestricted,
-        no_code_affine_cleanup: true,
-        descriptor_cleanup: true,
-        nominal_cleanup: None,
-        scalar_restriction: None,
-        requires: Vec::new(),
-        shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-            access: Some(StructuralAccess::SharedBorrow),
-        }),
-    });
+    module
+        .types
+        .structural_types
+        .push(StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: byte_type,
+            identity: TerminalIdentityIndex::ABSENT,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::SharedBorrow),
+            }),
+        });
     let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
     contract.parameters.push(ValueDeclaration {
         id: ValueId::new(1).unwrap(),
@@ -276,7 +279,8 @@ fn current_payload_facts_lose_byte_membership_after_a_write() {
     let carrier = module.machines[0].structural_parameters[0].structural_type;
     let ascii = semantic_vocabulary::StructuralDomainId::new(1).unwrap();
     module
-        .types.structural_domains
+        .types
+        .structural_domains
         .push(terminal_psi::StructuralDomainDeclaration {
             id: ascii,
             semantic_domain: semantic_vocabulary::DomainSemanticId::new(1).unwrap(),

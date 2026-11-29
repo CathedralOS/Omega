@@ -214,6 +214,34 @@ impl Fact<'_> {
         None
     }
 
+    /// Whether this fact originates from an assumption at or after `start`
+    /// (for example, a local premise introduced after `assumptions.original`).
+    pub(crate) fn derives_from_assumption_at_or_after(&self, facts: &[Fact], start: usize) -> bool {
+        let mut selected = self;
+        for _ in 0..=facts.len() {
+            match &selected.origin {
+                Origin::Assumption(index) => return *index >= start,
+                Origin::Conjunction { parent, .. } => {
+                    let Some(parent) = facts.get(*parent) else {
+                        return false;
+                    };
+                    selected = parent;
+                }
+                Origin::IntegerEquality { premise }
+                | Origin::TypedIntegerIdentity { premise }
+                | Origin::EqualitySymmetry { premise }
+                | Origin::Transport { premise, .. } => {
+                    let Some(parent) = facts.get(*premise) else {
+                        return false;
+                    };
+                    selected = parent;
+                }
+                Origin::SemanticAxiom(_) | Origin::PendingConjunct => return false,
+            }
+        }
+        false
+    }
+
     /// Expand a selected derivation. The checker visits the parent for every use of a conjunct.
     pub(crate) fn proof(&self, facts: &[Fact]) -> ProofNode {
         self.proof_with_work(facts, &mut FactProofWork::default())
@@ -601,21 +629,30 @@ impl<'source> Known<'source> {
                 .rows(None::<usize>);
         for (index, &fact) in result.equations.iter().enumerate() {
             let fact = &result.facts[fact];
-            let Proposition::Equal(ScalarTerm::Value { id, .. }, _) = fact.proposition() else {
+            let Proposition::Equal(ScalarTerm::Value { id, .. }, rhs) = fact.proposition() else {
                 continue;
             };
-            let Some(definition) = defined.get_mut(*id) else {
+            let Some(&existing) = defined.get(*id) else {
                 continue;
             };
-            if let Some(previous) = *definition {
-                let previous = &result.facts[result.equations[previous]];
-                if fact.axiom.is_some()
-                    && previous.axiom.is_none()
-                    && fact.proposition() != previous.proposition()
-                {
-                    *definition = Some(index);
+            let should_set = match existing {
+                Some(previous) => {
+                    let previous = &result.facts[result.equations[previous]];
+                    fact.axiom.is_some()
+                        && previous.axiom.is_none()
+                        && fact.proposition() != previous.proposition()
                 }
-            } else {
+                None => true,
+            };
+            // Symmetric or mutual value equalities (e.g. `a == b` from a loop
+            // entry and `b == a` from a later join) would cycle `defined` and
+            // make `check_value_equality_substitution` reject every fact that
+            // mentions `a` or `b`. Keep `defined` acyclic; the skipped equality
+            // remains in `facts` and both values still normalize to the same root.
+            if should_set
+                && !would_create_cycle(&result.facts, &result.equations, &defined, *id, rhs)
+                && let Some(definition) = defined.get_mut(*id)
+            {
                 *definition = Some(index);
             }
         }
@@ -633,7 +670,9 @@ impl<'source> Known<'source> {
             else {
                 continue;
             };
-            if defined.get(right_id) == Some(&None) {
+            if defined.get(right_id) == Some(&None)
+                && !would_create_cycle(&result.facts, &result.equations, &defined, right_id, &left)
+            {
                 let symmetric = result.facts.len();
                 result.facts.push(Fact {
                     conjunction_proof: OnceCell::new(),
@@ -646,7 +685,9 @@ impl<'source> Known<'source> {
                 if let Some(slot) = defined.get_mut(right_id) {
                     *slot = Some(equation);
                 }
-            } else if defined.get(left_id) == Some(&None) {
+            } else if defined.get(left_id) == Some(&None)
+                && !would_create_cycle(&result.facts, &result.equations, &defined, left_id, &right)
+            {
                 let equation = result.equations.len();
                 result.equations.push(index);
                 if let Some(slot) = defined.get_mut(left_id) {
@@ -694,12 +735,17 @@ impl<'source> Known<'source> {
             {
                 continue;
             }
-            let mut names_subject = false;
-            definition.visit_value_ids(|value| {
-                names_subject |= value == *id;
-                true
-            });
-            if names_subject {
+            let (current_equations, current_defined) = match &extended {
+                Some(table) => (self.arrival_equations.as_slice(), table),
+                None => (self.equations.as_slice(), defined),
+            };
+            if would_create_cycle(
+                &self.facts,
+                current_equations,
+                current_defined,
+                *id,
+                definition,
+            ) {
                 continue;
             }
             let table = extended.get_or_insert_with(|| {
@@ -717,7 +763,44 @@ impl<'source> Known<'source> {
             self.arrival_definitions = table;
         }
     }
+}
 
+/// Returns true when assigning `subject -> definition` in `defined` would form
+/// a directed cycle through existing definitions.
+fn would_create_cycle(
+    facts: &[Fact<'_>],
+    equations: &[usize],
+    defined: &ValueRows<Option<usize>>,
+    subject: ValueId,
+    definition: &ScalarTerm,
+) -> bool {
+    let mut pending = Vec::new();
+    let mut visited = Vec::new();
+    definition.visit_value_ids(|value| {
+        pending.push(value);
+        true
+    });
+    while let Some(value) = pending.pop() {
+        if value == subject {
+            return true;
+        }
+        if visited.contains(&value) {
+            continue;
+        }
+        visited.push(value);
+        if let Some(Some(eq_index)) = defined.get(value)
+            && let Proposition::Equal(_, rhs) = facts[equations[*eq_index]].proposition()
+        {
+            rhs.visit_value_ids(|next| {
+                pending.push(next);
+                true
+            });
+        }
+    }
+    false
+}
+
+impl<'source> Known<'source> {
     /// Selected definitions already supply their equality through transport.
     /// Only other integer facts need an embedding view, including guarantees
     /// nested inside a conjunction or retained as an axiom. Definition lookup

@@ -70,7 +70,14 @@ impl Program<'_> {
     /// fields of other declarations. The declarations it so reaches and that
     /// reach it again are one mutual block with it (`signature::record_block`).
     pub(crate) fn contains_itself(&self, data: &DataDefinition) -> bool {
-        self.reaches(data, data.symbol, &mut Vec::new())
+        // Instantiated fields can mention the same constructor at a smaller
+        // type argument, as in Option<Option<A>>. Recursion is a property of
+        // the declared field types.
+        let declaration = self
+            .typed
+            .unique_data_definition_by_symbol(data.symbol)
+            .unwrap_or(data);
+        self.reaches(declaration, declaration.symbol, &mut Vec::new())
     }
 
     /// Each declaration a field of `data`, or of one of its cases, names.
@@ -411,16 +418,13 @@ impl Program<'_> {
         })
     }
 
-    /// Higher-order propositions quantify over mathematical functions. Their
-    /// definitions and erased theorems share the kernel's dependent functions.
-    pub(crate) fn higher_order_proposition(
+    /// A law observing an inductive value or a value of a bound type needs
+    /// the same kernel terms for its inputs, definition and erased proof.
+    pub(crate) fn kernel_term_proposition(
         &self,
         definition: &crate::source_state::mathematical::MathematicalDefinition,
     ) -> bool {
         use crate::source_state::mathematical::{MathematicalBody, MathematicalType};
-        let MathematicalBody::DependentArrow { binders, .. } = definition.body else {
-            return false;
-        };
         if !self.typed.mathematical_types.is_valid(definition.result) {
             return false;
         }
@@ -431,16 +435,61 @@ impl Program<'_> {
         self.typed
             .mathematical_sort_argument(*reference)
             .is_some_and(|(sort, _)| sort == symbols::FixedCoreDeclaration::Type)
-            && self
-                .typed
-                .mathematical_parameters(binders)
-                .iter()
-                .any(|parameter| {
-                    matches!(
-                        self.typed.mathematical_type(parameter.ty),
-                        MathematicalType::Arrow { .. }
-                    )
-                })
+            && match definition.body {
+                MathematicalBody::DependentArrow { binders, .. } => self
+                    .typed
+                    .mathematical_parameters(binders)
+                    .iter()
+                    .any(|parameter| {
+                        matches!(
+                            self.typed.mathematical_type(parameter.ty),
+                            MathematicalType::Arrow { .. }
+                        )
+                    }),
+                MathematicalBody::Definition(body) => {
+                    use crate::source_state::expression::ExpressionNode;
+                    let ExpressionNode::Call(call) = self.typed.expression_table.expression(body)
+                    else {
+                        return false;
+                    };
+                    let [carrier] = call.machine_arguments.as_ref() else {
+                        return false;
+                    };
+                    if self
+                        .typed
+                        .symbols
+                        .fixed_core_declaration_for_symbol(call.target_symbol)
+                        != Some(symbols::FixedCoreDeclaration::Identity)
+                    {
+                        return false;
+                    }
+                    if self.names_data(carrier.type_reference).is_some() {
+                        return true;
+                    }
+                    let binders = self
+                        .typed
+                        .data_type_parameters
+                        .span_or_empty(definition.binders);
+                    self.typed
+                        .mathematical_parameters(definition.parameters)
+                        .iter()
+                        .any(|input| {
+                            let MathematicalType::Ordinary(reference) =
+                                self.typed.mathematical_type(input.ty)
+                            else {
+                                return false;
+                            };
+                            self.names_data(*reference).is_some()
+                                || (reference.is_valid()
+                                    && matches!(
+                                        self.typed.type_reference_table.type_reference(*reference),
+                                        TypeReferenceNode::Named { symbol, .. }
+                                            if binders.iter().any(|binder| binder.symbol == *symbol)
+                                    ))
+                        })
+                }
+                MathematicalBody::Assumption => false,
+            }
     }
 
     pub(super) fn mathematical_binder(
@@ -503,7 +552,7 @@ impl Program<'_> {
         };
         let (_, definition) = self.mathematical_definition(call.target_symbol)?;
         (contract.kind == SignatureContractKind::Ensures
-            && self.higher_order_proposition(definition))
+            && self.kernel_term_proposition(definition))
         .then_some(expression)
     }
 

@@ -523,8 +523,7 @@ pub(crate) fn transport<'locations>(
         if !transfer.transports_value(machine, source, destination) {
             continue;
         }
-        let Some(actual_source) = replay.canonical_storage(machine, before, source, None)
-        else {
+        let Some(actual_source) = replay.canonical_storage(machine, before, source, None) else {
             continue;
         };
         let actual_destination = match position {
@@ -545,11 +544,10 @@ pub(crate) fn transport<'locations>(
                 active.extend_into(assigned.entry(target).or_default());
             }
         }
-        let distinct_assignment =
-            derivations.iter().all(|(other_source, other_destination)| {
-                (*other_source == *source && *other_destination == *destination)
-                    || !values::overlaps(other_destination, destination)
-            });
+        let distinct_assignment = derivations.iter().all(|(other_source, other_destination)| {
+            (*other_source == *source && *other_destination == *destination)
+                || !values::overlaps(other_destination, destination)
+        });
         let source_home = DescriptorLocation::whole(actual_source.root);
         let established_source = before.slots.get(&source_home).is_some_and(|value| {
             value.as_ref().is_some_and(|origins| {

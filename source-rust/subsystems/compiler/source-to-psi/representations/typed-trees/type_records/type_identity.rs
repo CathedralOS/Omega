@@ -2902,7 +2902,7 @@ pub(crate) mod identity_context {
                         matches!(
                             parameter.kind,
                             crate::source_state::data::TypeParameterKind::Machine { .. }
-                        )
+                        ) && program.trait_argument_uses_index_value(&parameter.kind, *argument)
                     })
                 {
                     return IdentityPart::Text(
@@ -6998,8 +6998,7 @@ pub(crate) mod portable_machine_applications {
                     application_scopes: supplying,
                     ..*context
                 };
-                let operand = if parameter.kind.is_const_or_value()
-                    || matches!(parameter.kind, TypeParameterKind::Machine { .. })
+                let operand = if program.trait_argument_uses_index_value(&parameter.kind, reference)
                 {
                     IndexIdentityArgument::TypeReference(reference)
                 } else {
@@ -9866,10 +9865,13 @@ impl TypedTrees {
                     &path, &callable,
                 )
             }
-            // A value and a static call owner can share a file member name.
-            // Keep the constant's role in its published declaration identity.
+            // A named implementation can share its file member name with a
+            // type or a constant. Preserve the selected declaration's role.
             None if self.symbols.get(symbol).kind == symbols::SymbolKind::Const => {
                 atom(CoordinateTag::Const, &path)
+            }
+            None if self.symbols.get(symbol).kind == symbols::SymbolKind::Conformance => {
+                atom(CoordinateTag::Conformance, &path)
             }
             None if self.symbols.get(symbol).kind == symbols::SymbolKind::CallableContract => {
                 self.callable_contract_source_path(symbol, path)?
@@ -10178,11 +10180,37 @@ impl TypedTrees {
         substitutions: &[(SymbolHandle, TypeReferenceHandle)],
         scope_starts: &[usize],
     ) -> Result<String, &'static str> {
+        let parts = self.canonical_domain_arguments(
+            declaration,
+            identity,
+            toolchain_sources,
+            substitutions,
+            scope_starts,
+        )?;
+        if parts.is_empty() {
+            return Ok(declaration_identity.to_owned());
+        }
+        Ok(compound(
+            TypeForm::Generic,
+            std::iter::once(atom(Label::Name, declaration_identity)).chain(parts),
+        ))
+    }
+
+    /// Canonical arguments of the selected domain family in declaration order.
+    /// This includes the implicit carrier and any declared type or value indices.
+    pub fn canonical_domain_arguments(
+        &self,
+        declaration: SymbolHandle,
+        identity: semantic_vocabulary::SemanticDomainId,
+        toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+        substitutions: &[(SymbolHandle, TypeReferenceHandle)],
+        scope_starts: &[usize],
+    ) -> Result<Vec<String>, &'static str> {
         let arguments = self
             .domain_arguments_for_instance(declaration, identity)
             .ok_or("domain identity lost its complete application")?;
         if arguments.is_empty() {
-            return Ok(declaration_identity.to_owned());
+            return Ok(Vec::new());
         }
         let definition = self
             .domain_definition(declaration)
@@ -10207,15 +10235,12 @@ impl TypedTrees {
             .zip(arguments)
             .map(|(parameter, argument)| {
                 normalized_domain_index(self, parameter, *argument, &context)
-            });
-        let application = compound(
-            TypeForm::Generic,
-            std::iter::once(atom(Label::Name, declaration_identity)).chain(parts),
-        );
+            })
+            .collect();
         if invalid.get() {
             return Err("domain identity has an unresolved or unowned application argument");
         }
-        Ok(application)
+        Ok(parts)
     }
 
     pub fn validate_runtime_membership_application(
@@ -10997,7 +11022,7 @@ mod closed_requirement_declaration_tests {
     use symbols::{SymbolHandle, SymbolKind};
 
     #[test]
-    fn a_constant_and_a_named_implementation_can_publish_the_same_file_name() {
+    fn a_named_implementation_can_share_its_file_name_with_a_type_or_a_constant() {
         use crate::source_inputs::SourceMap;
         use crate::source_state::TypedTrees;
         use crate::source_symbols::SymbolTableBuilder;
@@ -11016,39 +11041,40 @@ mod closed_requirement_declaration_tests {
                 SourceOrigin::User,
             )
             .source_id;
-        let mut symbols = SymbolTableBuilder::with_sources(Some(std::sync::Arc::new(sources)));
-        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
-        let declarations = symbols.insert_children(
-            root,
-            [
-                (
-                    SymbolKind::Const,
-                    SymbolNameRef::Source(SourceSpan::new(source, Span::new(0, 6))),
-                ),
-                (
-                    SymbolKind::Conformance,
-                    SymbolNameRef::Source(SourceSpan::new(source, Span::new(7, 13))),
-                ),
-            ],
-        );
-        let program = TypedTrees {
-            symbols: symbols.finish(),
-            ..TypedTrees::default()
-        };
-        let constant = declarations.handle_at(0);
-        let implementation = declarations.handle_at(1);
-        assert_eq!(
-            program.authored_declaration_path(constant).unwrap(),
-            program.authored_declaration_path(implementation).unwrap()
-        );
-        assert_ne!(
-            program
-                .normalized_hermetic_symbol_identity(constant)
-                .unwrap(),
-            program
-                .normalized_hermetic_symbol_identity(implementation)
-                .unwrap()
-        );
+        let sources = std::sync::Arc::new(sources);
+        for other_kind in [SymbolKind::Data, SymbolKind::Const] {
+            let mut symbols = SymbolTableBuilder::with_sources(Some(sources.clone()));
+            let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+            let declarations = symbols.insert_children(
+                root,
+                [
+                    (
+                        other_kind,
+                        SymbolNameRef::Source(SourceSpan::new(source, Span::new(0, 6))),
+                    ),
+                    (
+                        SymbolKind::Conformance,
+                        SymbolNameRef::Source(SourceSpan::new(source, Span::new(7, 13))),
+                    ),
+                ],
+            );
+            let program = TypedTrees {
+                symbols: symbols.finish(),
+                ..TypedTrees::default()
+            };
+            let other = declarations.handle_at(0);
+            let implementation = declarations.handle_at(1);
+            assert_eq!(
+                program.authored_declaration_path(other).unwrap(),
+                program.authored_declaration_path(implementation).unwrap()
+            );
+            assert_ne!(
+                program.normalized_hermetic_symbol_identity(other).unwrap(),
+                program
+                    .normalized_hermetic_symbol_identity(implementation)
+                    .unwrap()
+            );
+        }
     }
 
     #[test]

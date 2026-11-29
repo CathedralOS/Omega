@@ -420,7 +420,12 @@ fn only_the_declaring_domain_owns_a_core_content_projection() {
         SourceOrigin::User,
     )])
     .expect("a user trait with the same name has its ordinary conformance rules");
-    assert!(ordinary.machines.iter().all(|machine| !machine.attached_domain_symbol.is_valid()));
+    assert!(
+        ordinary
+            .machines
+            .iter()
+            .all(|machine| !machine.attached_domain_symbol.is_valid())
+    );
 }
 
 #[test]

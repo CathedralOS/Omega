@@ -76,69 +76,75 @@ pub(crate) fn infer(
     // the inputs its other incoming edges admit.
     let mut incoming = loop_inputs;
     let workers = worker_budget::current_workers().max(1);
-    while let Some(&first) = ready.front() {
-        if let Some(predicate) = input_requirement(&sites, &mut incoming, first)? {
-            scope.require(first, predicate, &sites, activity)?;
+    while !ready.is_empty() {
+        // Every machine currently in `ready` has had all of its callers
+        // processed, so none of them can call another ready private helper.
+        // Install their pending entry requirements up front so the whole ready
+        // frontier can describe its outgoing calls in parallel against one
+        // shared `ModuleAnalyses` snapshot.
+        let wave_len = if workers > 1 && activity.has_full_search_allowance() {
+            ready.len()
+        } else {
+            1
+        };
+        for &id in ready.iter().take(wave_len) {
+            if let Some(predicate) = input_requirement(&sites, &mut incoming, id)? {
+                scope.require(id, predicate, &sites, activity)?;
+            }
         }
+        let (reusable, invalidated) = scope.take_reusable_analyses();
+        let reusable_slot = std::sync::Mutex::new(Some((reusable, invalidated)));
         let analyses = std::sync::OnceLock::new();
-        loop {
-            // A callee enters the queue only after every caller has contributed.
-            // Ready callers may share a snapshot up to the next private contract edit.
-            let width = 1 + ready
-                .iter()
-                .skip(1)
-                .take(workers - 1)
-                .take_while(|&&id| {
-                    sites.private.get(id) != Some(&true)
-                        || incoming.get(id).is_some_and(Vec::is_empty)
-                })
-                .count();
-            let batch = &ready.make_contiguous()[..width];
-            let describe = |id: &MachineId| {
-                let mut searched = activity.continuation();
-                let result = describe_calls(
-                    scope,
-                    &analyses,
-                    *id,
-                    &sites,
-                    false,
-                    unreached,
-                    inhabitation,
-                    &mut searched,
-                );
-                (result, searched)
-            };
-            let mut results = if width == 1 {
-                vec![describe(&batch[0])]
-            } else {
-                batch.par_iter().map(describe).collect()
-            };
-            for (_, searched) in &mut results {
-                activity.record_continuation_work(searched);
-            }
-            for (description, searched) in results {
-                let id = ready.pop_front().expect("batch follows ready order");
-                let spent = activity.finish_continuation(searched);
-                record_arrivals(description?, &mut incoming, unreached, None)?;
-                for &site in
-                    terminal_check_tables::row(&sites.outgoing, id, id, Construct::Machine)?
-                {
-                    let callee = sites.arrivals[site].callee;
-                    let remaining = machine_row_mut(&mut waiting, callee, id)?;
-                    *remaining -= 1;
-                    if *remaining == 0 && bodies.get(callee) == Some(&true) {
-                        ready.push_back(callee);
-                    }
-                }
-                // Later searches must see the allowance left by an exhausted goal.
-                if spent {
-                    break;
+        let width = if workers > 1 && activity.has_full_search_allowance() {
+            wave_len
+        } else {
+            1
+        };
+        let batch = &ready.make_contiguous()[..width];
+        let describe = |id: &MachineId| {
+            let mut searched = activity.continuation();
+            let result = describe_calls(
+                scope,
+                &analyses,
+                &reusable_slot,
+                *id,
+                &sites,
+                false,
+                unreached,
+                inhabitation,
+                &mut searched,
+            );
+            (result, searched)
+        };
+        let mut results = if width == 1 {
+            vec![describe(&batch[0])]
+        } else {
+            batch.par_iter().with_max_len(1).map(describe).collect()
+        };
+        if let Some(Ok(analyses)) = analyses.into_inner() {
+            scope.put_reusable_analyses(analyses.into_reusable());
+        } else if let Some((reusable, invalidated)) =
+            reusable_slot.into_inner().expect("unpoisoned")
+        {
+            scope.restore_reusable_analyses(reusable, invalidated);
+        }
+        for (_, searched) in &mut results {
+            activity.record_continuation_work(searched);
+        }
+        for (description, searched) in results {
+            let id = ready.pop_front().expect("batch follows ready order");
+            let spent = activity.finish_continuation(searched);
+            record_arrivals(description?, &mut incoming, unreached, None)?;
+            for &site in terminal_check_tables::row(&sites.outgoing, id, id, Construct::Machine)? {
+                let callee = sites.arrivals[site].callee;
+                let remaining = machine_row_mut(&mut waiting, callee, id)?;
+                *remaining -= 1;
+                if *remaining == 0 && bodies.get(callee) == Some(&true) {
+                    ready.push_back(callee);
                 }
             }
-            let Some(&next) = ready.front() else { break };
-            if sites.private.get(next) == Some(&true)
-                && incoming.get(next).is_some_and(|rows| !rows.is_empty())
-            {
+            // Later searches must see the allowance left by an exhausted goal.
+            if spent {
                 break;
             }
         }
@@ -165,6 +171,12 @@ fn input_requirement(
 fn describe_calls<'module>(
     scope: &'module crate::ReplayScope<'_>,
     analyses: &std::sync::OnceLock<crate::InferenceAnalyses<'module>>,
+    reusable_slot: &std::sync::Mutex<
+        Option<(
+            Option<terminal_semantics::ReusableModuleAnalyses>,
+            Vec<usize>,
+        )>,
+    >,
     id: MachineId,
     sites: &CallSites,
     recursive: bool,
@@ -201,7 +213,14 @@ fn describe_calls<'module>(
     let mut tables = original.clone();
     let (_, arrivals) = with_prepared_machine(
         scope.formed(),
-        Some(analyses.get_or_init(|| terminal_semantics::ModuleAnalyses::new(&elaboration.module))),
+        Some(analyses.get_or_init(|| {
+            let (reusable, invalidated) = reusable_slot
+                .lock()
+                .expect("unpoisoned")
+                .take()
+                .unwrap_or((None, Vec::new()));
+            crate::ReplayScope::build_analyses(&elaboration.module, reusable, &invalidated)
+        })),
         id,
         &mut tables,
         inhabitation,
@@ -1403,11 +1422,11 @@ pub(crate) fn require(
     predicate: Proposition,
     sites: &CallSites,
     activity: &mut crate::ProofSearchActivity,
-) -> Checked<()> {
+) -> Checked<Vec<MachineId>> {
     // An inferred condition becomes a premise for later callers in this
     // pass. Its arithmetic must form before publishing that new contract.
     let Some(predicate) = formed(elaboration, callee, predicate, activity)? else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     // Formation can retain a subset of the proposed conjunction. Publish its
     // wire order even when proof search grouped candidates in structural order.
@@ -1454,8 +1473,10 @@ pub(crate) fn require(
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
     keyed.dedup_by(|left, right| left.0 == right.0);
     let clauses: Vec<_> = keyed.into_iter().map(|(_, clause)| clause).collect();
+    let mut changed = Vec::new();
     if clauses != previous {
         changed_contracts.insert(callee);
+        changed.push(callee);
         target.contract.requires.clone_from(&clauses);
     }
     // Only a newly inserted clause belongs to this inference. An identical
@@ -1725,7 +1746,7 @@ pub(crate) fn require(
     // and the existing arrival judgment checks every edge before using it.
     let heads = terminal_check_tables::row(&sites.heads, callee, callee, Construct::Machine)?;
     if heads.is_empty() {
-        return Ok(());
+        return Ok(changed);
     }
     let invariants = &mut elaboration.module.proofs.scalar_block_invariants;
     invariants.sort_by_key(|row| (row.machine, row.header));
@@ -1799,10 +1820,12 @@ pub(crate) fn require(
             )?;
             if combined != invariant.predicate {
                 changed_contracts.insert(head.caller);
+                changed.push(head.caller);
                 invariant.predicate = combined;
             }
         } else {
             changed_contracts.insert(head.caller);
+            changed.push(head.caller);
             added.push(terminal_psi::ScalarBlockInvariant {
                 machine: head.caller,
                 header: head.block,
@@ -1813,5 +1836,5 @@ pub(crate) fn require(
     }
     invariants.extend(added);
     invariants.sort_by_key(|row| (row.machine, row.header));
-    Ok(())
+    Ok(changed)
 }

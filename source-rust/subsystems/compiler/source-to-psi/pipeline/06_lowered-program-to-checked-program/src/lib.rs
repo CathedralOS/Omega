@@ -566,6 +566,8 @@ pub(crate) struct ElaborationView<'a> {
 
 pub(crate) struct PreparedDischarge<'l> {
     structures: Option<MachineStructures>,
+    reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
+    invalidated_analyses: Vec<usize>,
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     unreached: Unreached,
     law_instances: Vec<MachineId>,
@@ -687,9 +689,14 @@ pub(crate) fn prepare_discharge<'l>(
         .collect();
     let identities =
         identities.map(|table| equality::check_identity_table(&scope.source().module, table));
-    let (inferred_calls, inferred_results, structures) = scope.into_inferred();
+    let (inferred_calls, inferred_results, structures, reusable_analyses, mut invalidated_analyses) =
+        scope.into_inferred();
+    invalidated_analyses.sort_unstable();
+    invalidated_analyses.dedup();
     Ok(PreparedDischarge {
         structures,
+        reusable_analyses,
+        invalidated_analyses,
         inhabitation,
         unreached,
         law_instances,
@@ -712,6 +719,8 @@ pub(crate) fn finish_discharge<'m>(
 ) -> Checked<Discharge> {
     let PreparedDischarge {
         structures,
+        reusable_analyses: _,
+        invalidated_analyses: _,
         inhabitation,
         unreached,
         law_instances,
@@ -858,9 +867,12 @@ pub(crate) fn discharge_inner(
     laws: &[laws::LawJudgment],
     activity: &mut ProofSearchActivity,
 ) -> Checked<Discharge> {
-    let prepared = prepare_discharge(elaboration, laws, None, activity)?;
+    let mut prepared = prepare_discharge(elaboration, laws, None, activity)?;
+    let reusable = prepared.reusable_analyses.take();
+    let invalidated = std::mem::take(&mut prepared.invalidated_analyses);
     let module = &elaboration.module;
-    let analyses = terminal_semantics::ModuleAnalyses::new(module).map_err(|error| {
+    let analyses =
+        ReplayScope::build_analyses(module, reusable, &invalidated).map_err(|error| {
         refusal(
             RefusalReason::Unsupported,
             error.machine(),
@@ -1724,7 +1736,7 @@ fn form_body_facts<'a>(
                 .read_premises(references, tables, operation)?
                 .into_iter()
                 .chain(storage.returned_type_premises(references, tables, operation)?)
-                .chain(storage.subslice_predicate_premises(references, operation)?)
+                .chain(storage.subslice_predicate_premises(references, tables, operation)?)
             {
                 push_knowledge(
                     tables,
@@ -4168,6 +4180,77 @@ impl<'a> KnowledgeIndex<'a> {
             Ok(NarrowedKnowledge::All(hypotheses))
         }
     }
+
+    /// The dominating hypotheses connected to `values` (plus value-free facts).
+    /// Used by `joins::argument_bounds` so large machines do not build a
+    /// `Prover` over hundreds of unrelated facts on every join arrival.
+    pub(crate) fn narrowed_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<Hypotheses> {
+        self.check_bad_rows(graph, tables, id, concerns, point)?;
+        let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+        let used_start = used_dom.traversal_start();
+        if self.stamp == u32::MAX {
+            self.visited_val.fill(0);
+            self.visited_row.fill(0);
+            self.stamp = 1;
+        } else {
+            self.stamp += 1;
+        }
+        let stamp = self.stamp;
+        self.queue.clear();
+        self.kept_rows.clear();
+        for &val in values {
+            if let Some(dense) = self.lookup_val(val)
+                && self.visited_val[dense as usize] != stamp
+            {
+                self.visited_val[dense as usize] = stamp;
+                self.queue.push(dense);
+            }
+        }
+        while let Some(dense) = self.queue.pop() {
+            let (start, end) = self.val_row_ranges[dense as usize];
+            let entries = &self.val_rows[start as usize..end as usize];
+            let limit = entries.partition_point(|entry| {
+                (entry.traversal_start, entry.pos) <= (used_start, used_pos)
+            });
+            for entry in &entries[..limit] {
+                let row_idx = entry.row_idx as usize;
+                if self.visited_row[row_idx] == stamp {
+                    continue;
+                }
+                self.visited_row[row_idx] = stamp;
+                if !self.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
+                    continue;
+                }
+                self.kept_rows.push(entry.row_idx);
+                let (val_start, val_end) = self.row_val_ranges[row_idx];
+                for &other_val in &self.row_vals[val_start as usize..val_end as usize] {
+                    if self.visited_val[other_val as usize] != stamp {
+                        self.visited_val[other_val as usize] = stamp;
+                        self.queue.push(other_val);
+                    }
+                }
+            }
+        }
+        for &row_idx in &self.always_kept {
+            let idx = row_idx as usize;
+            if self.visited_row[idx] != stamp
+                && self.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
+            {
+                self.visited_row[idx] = stamp;
+                self.kept_rows.push(row_idx);
+            }
+        }
+        self.kept_rows.sort_unstable();
+        Ok(self.materialize(&self.kept_rows))
+    }
 }
 
 /// The hypotheses that share a value with `goal`, directly or through a
@@ -4483,6 +4566,7 @@ fn verify_certificate(
     axioms: &[Proposition],
     certificate: &CertificateEnvelope,
 ) -> Checked<AcceptedFact> {
+    artifacts::compile_timings::counters::record_kernel_verification();
     verify_obligation(
         context,
         &Obligation {

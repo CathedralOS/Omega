@@ -89,7 +89,8 @@ fn body_service_reaches_with<Program: ServiceProgram>(
         .windows(2)
         .any(|rows| rows[0].id >= rows[1].id)
         || module
-            .interfaces.services
+            .interfaces
+            .services
             .windows(2)
             .any(|rows| rows[0].id >= rows[1].id)
     {
@@ -109,7 +110,8 @@ fn body_service_reaches_with<Program: ServiceProgram>(
     };
     let service_position = |service| {
         module
-            .interfaces.services
+            .interfaces
+            .services
             .binary_search_by_key(&service, |row| row.id)
             .map_err(|_| "body service row names an absent service")
     };
@@ -199,7 +201,8 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                 }
                 CallableInvocationTarget::Value(_, contract) => {
                     let contract = module
-                        .execution.callables
+                        .execution
+                        .callables
                         .contract(contract)
                         .ok_or("body service invocation names a missing callable contract")?;
                     union(&mut rows[position], &contract.envelope.service_reach);
@@ -253,7 +256,10 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                         continue;
                     }
                     retained[service] = true;
-                    union(&mut rows[position], &[module.interfaces.services[service].id]);
+                    union(
+                        &mut rows[position],
+                        &[module.interfaces.services[service].id],
+                    );
                     pending.extend_from_slice(&parent_positions[service]);
                 }
             }

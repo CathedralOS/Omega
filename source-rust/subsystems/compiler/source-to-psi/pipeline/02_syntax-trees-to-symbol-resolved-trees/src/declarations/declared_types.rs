@@ -20,194 +20,8 @@ use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{Item, TypeAliasDefinition, TypeParameterKind};
 use syntax_trees::types::{TypeAliasApplicationOrigin, TypeReferenceHandle, TypeReferenceNode};
 
-mod expression_bindings {
-    /*
-        Alias-formal occurrences substitute supplying expressions before resolution.
-        No operator runs here. The original alias application still owns argument
-        carrier/formation admission, and ordinary checking admits the copied RHS.
-    */
+mod bindings;
 
-    use super::{
-        Diagnostic, SyntaxTrees, TypeAliasDefinition, TypeParameterKind, TypeReferenceHandle,
-    };
-    use crate::resolution::declarations::declaration_selection::ConstantSelection;
-    use crate::resolution::declarations::generic_data::{
-        collect_expression_handles, visit_expression_type_inputs,
-    };
-    use arena::HandleSpan;
-    use source_text::SourceSpan;
-    use std::collections::{HashMap, HashSet};
-    use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
-    use syntax_trees::identifier::Identifier;
-    use syntax_trees::types::TypeReferenceNode;
-
-    #[derive(Default)]
-    pub(super) struct ExpressionBindings {
-        pub(super) uses: Vec<(ExpressionHandle, TypeReferenceHandle)>,
-        pub(super) declaration_references: Vec<SourceSpan>,
-        pub(super) unresolved: Vec<ExpressionHandle>,
-    }
-
-    pub(super) fn bind_const_expression(
-        templates: &SyntaxTrees,
-        selection: &ConstantSelection<'_>,
-        root: ExpressionHandle,
-        alias: &TypeAliasDefinition,
-        arguments: &[TypeReferenceHandle],
-        bindings: &mut ExpressionBindings,
-        callable_scope: Option<(&super::SignatureInputs, usize)>,
-    ) -> Vec<TypeReferenceHandle> {
-        let mut expressions = HashSet::new();
-        collect_expression_handles(templates, root, &mut expressions);
-        let proofs = super::static_operands::proof_bindings(templates, &expressions);
-        let mut expressions = expressions.into_iter().collect::<Vec<_>>();
-        expressions.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
-        let parameters = templates.items.type_parameters(alias.type_parameters);
-        let mut children = Vec::new();
-        for expression in expressions {
-            visit_expression_type_inputs(templates, expression, &mut |reference| {
-                children.push(reference)
-            });
-            match templates.expressions.expression(expression) {
-                ExpressionNode::Name {
-                    members: path,
-                    application: path_application,
-                } if path_application.is_none() => {
-                    let [name] = templates
-                        .expressions
-                        .identifier_path_members(path.to_owned())
-                    else {
-                        bindings.unresolved.push(expression);
-                        continue;
-                    };
-                    let shadowed = proofs.get(&expression).is_some_and(|bindings| {
-                        bindings
-                            .iter()
-                            .any(|binding| binding.as_str() == name.as_str(templates))
-                    });
-                    if callable_scope.is_some_and(|(inputs, scope)| {
-                        shadowed
-                            || name.as_str(templates) == "result"
-                            || inputs.hides_value(scope, name.as_str(templates))
-                    }) {
-                        continue;
-                    }
-                    let bound_parameter = parameters.iter().any(|parameter| {
-                        parameter.name.as_str(templates) == name.as_str(templates)
-                    });
-                    let parameter = (!shadowed)
-                        .then(|| {
-                            parameters.iter().position(|parameter| {
-                                matches!(&parameter.kind, TypeParameterKind::Const { .. })
-                                    && parameter.name.as_str(templates) == name.as_str(templates)
-                            })
-                        })
-                        .flatten();
-                    if let Some(position) = parameter {
-                        bindings.uses.push((expression, arguments[position]));
-                    } else if !shadowed
-                        && !bound_parameter
-                        && declaration_constant(templates, selection, expression)
-                    {
-                        bindings
-                            .declaration_references
-                            .push(templates.expressions.source_span(expression));
-                    } else {
-                        bindings.unresolved.push(expression);
-                    }
-                }
-                ExpressionNode::Name { .. } | ExpressionNode::Call(_) => {
-                    bindings.unresolved.push(expression)
-                }
-                _ => {}
-            }
-        }
-        children
-    }
-
-    fn declaration_constant(
-        syntax: &SyntaxTrees,
-        selection: &ConstantSelection<'_>,
-        expression: ExpressionHandle,
-    ) -> bool {
-        let ExpressionNode::Name {
-            members: path,
-            application: path_application,
-        } = syntax.expressions.expression(expression)
-        else {
-            return false;
-        };
-        if path_application.is_some() {
-            return false;
-        }
-        let name = syntax
-            .expressions
-            .identifier_path_members(path.to_owned())
-            .iter()
-            .map(|member| member.as_str(syntax))
-            .collect::<Vec<_>>()
-            .join("::");
-        selection.selects_const(
-            syntax,
-            &Identifier::new(name, syntax.expressions.source_span(expression)),
-        )
-    }
-
-    pub(super) fn supplied_expressions(
-        syntax: &mut SyntaxTrees,
-        uses: &[(ExpressionHandle, TypeReferenceHandle)],
-    ) -> Result<Vec<(ExpressionHandle, ExpressionHandle)>, Diagnostic> {
-        let mut actuals: HashMap<TypeReferenceHandle, ExpressionHandle> = HashMap::new();
-        let mut substitutions = Vec::with_capacity(uses.len());
-        for &(source, argument) in uses {
-            let actual = if let Some(actual) = actuals.get(&argument) {
-                *actual
-            } else {
-                let owner = syntax
-                    .type_references
-                    .supplied_operand_owner(argument)
-                    .map_err(Diagnostic::error)?;
-                if owner.is_valid() {
-                    return Err(Diagnostic::error(
-                        "transparent alias RHS expression cannot yet preserve explicitly supplied declaration custody",
-                    ));
-                }
-                let expression = match syntax.type_references.type_reference(argument).clone() {
-                    TypeReferenceNode::ConstExpression(expression) => expression,
-                    TypeReferenceNode::Named(name) => {
-                        let span = name.source_span();
-                        let members = name
-                            .as_str(syntax)
-                            .split("::")
-                            .map(|member| Identifier::new(member, span))
-                            .collect::<Vec<_>>();
-                        let mut path = HandleSpan::empty();
-                        for member in members {
-                            syntax
-                                .expressions
-                                .append_identifier_path_member_to_span(&mut path, member);
-                        }
-                        let expression = syntax.expressions.insert(ExpressionNode::Name {
-                            members: path,
-                            application: None,
-                        });
-                        syntax.expressions.set_source_span(expression, span);
-                        expression
-                    }
-                    _ => {
-                        return Err(Diagnostic::error(
-                            "transparent alias Const expression requires a value argument",
-                        ));
-                    }
-                };
-                actuals.insert(argument, expression);
-                expression
-            };
-            substitutions.push((source, actual));
-        }
-        Ok(substitutions)
-    }
-}
 mod static_operands {
     /*
         Static alias selections enter the same type-use expansion as annotations.
@@ -909,12 +723,18 @@ impl Expansion<'_, '_> {
                 let public = parameters
                     .iter()
                     .filter(|&&role| role != GenericParameterRole::PackageWitness);
-                let is_opening = |argument: &TypeReferenceHandle| matches!(
-                    syntax.type_references.type_reference(*argument), TypeReferenceNode::SomeOpening(_)
-                );
+                let is_opening = |argument: &TypeReferenceHandle| {
+                    matches!(
+                        syntax.type_references.type_reference(*argument),
+                        TypeReferenceNode::SomeOpening(_)
+                    )
+                };
                 if arguments.iter().any(is_opening) {
                     super::declaration_selection::package_opening_positions(
-                        syntax, &head, &parameters, &arguments
+                        syntax,
+                        &head,
+                        &parameters,
+                        &arguments,
                     )?;
                     arguments.retain(|argument| !is_opening(argument));
                 } else if parameters.contains(&GenericParameterRole::PackageWitness) {
@@ -927,7 +747,12 @@ impl Expansion<'_, '_> {
                     }
                 }
                 for (argument, role) in arguments.iter().zip(public) {
-                    if *role == GenericParameterRole::Type {
+                    if *role == GenericParameterRole::Type
+                        || matches!(
+                            syntax.type_references.type_reference(*argument),
+                            TypeReferenceNode::ConstExpression(_)
+                        )
+                    {
                         self.reference(syntax, *argument, bound)?;
                     }
                 }
@@ -945,6 +770,9 @@ impl Expansion<'_, '_> {
             }
         }
         match node {
+            TypeReferenceNode::ConstExpression(expression) => {
+                self.expression_static_operands(syntax, expression, bound)?
+            }
             TypeReferenceNode::StaticSelection(mut selection) => {
                 self.static_arguments(syntax, std::slice::from_mut(&mut selection), bound)?;
                 syntax.type_references.replace_type_reference(
@@ -1048,46 +876,18 @@ impl Expansion<'_, '_> {
             )
             .with_source_span(name.source_span()));
         }
-        let mut types = Vec::new();
-        let mut lifetime_uses = Vec::new();
-        let mut undeclared_lifetimes = Vec::new();
-        let mut static_name_uses = Vec::new();
-        let mut expressions = expression_bindings::ExpressionBindings::default();
-        bind_type_occurrences(
+        let bindings::Expansion {
+            expanded,
+            supplied_copies,
+            declaration_references,
+        } = bindings::instantiate(
+            syntax,
             forest,
-            self.selection,
-            alias.authored_expansion,
             alias,
             arguments,
             lifetimes,
-            &mut types,
-            &mut lifetime_uses,
-            &mut undeclared_lifetimes,
-            &mut static_name_uses,
-            &mut expressions,
-            None,
-        );
-        // lifetimes.md: named applications "use binders declared in the
-        // lexical owner. Duplicate binders and undeclared tags reject."
-        // The alias is the lexical owner of every lifetime its expansion
-        // writes. A tag it does not declare is rejected here, before
-        // substitution copies the spelling into the use site, where the
-        // receiving declaration's own binders would otherwise answer it.
-        if let Some(tag) = undeclared_lifetimes.first() {
-            return Err(Diagnostic::error(format!(
-                "type alias `{}` names the lifetime `'{}`, which it does not declare: \
-                     undeclared lifetime tags reject",
-                alias.name.as_str(forest),
-                tag.as_str(forest).trim_start_matches('\''),
-            ))
-            .with_source_span(tag.source_span()));
-        }
-        if let Some(operand) = expressions.unresolved.first() {
-            return Err(Diagnostic::error("transparent alias expansion cannot yet retain the declaration and supplying scopes of this expression operand").with_source_span(forest.expressions.source_span(*operand)));
-        }
-        let supplied_expressions =
-            expression_bindings::supplied_expressions(syntax, &expressions.uses)
-                .map_err(|diagnostic| diagnostic.with_source_span(name.source_span()))?;
+            name.source_span(),
+        )?;
         let authored = syntax.type_references.type_reference(reference).clone();
         let raw = syntax.type_references.insert(authored);
         let scoped = syntax
@@ -1101,14 +901,6 @@ impl Expansion<'_, '_> {
         syntax
             .type_references
             .retain_copied_operand_owner(reference, raw);
-        let (expanded, supplied_copies) = syntax.instantiate_type_reference_from(
-            forest,
-            alias.authored_expansion,
-            &types,
-            &supplied_expressions,
-            &lifetime_uses,
-            &static_name_uses,
-        );
         self.active.push(declaration);
         let prior_supplied = self.supplied.len();
         self.supplied.extend_from_slice(arguments);
@@ -1127,7 +919,7 @@ impl Expansion<'_, '_> {
             .type_references
             .replace_type_occurrence(reference, expanded);
         let mut definition_references = definition_reference_spans(forest, alias);
-        definition_references.extend(expressions.declaration_references);
+        definition_references.extend(declaration_references);
         syntax
             .type_references
             .retain_type_alias_application(TypeAliasApplicationOrigin {
@@ -1177,260 +969,6 @@ fn definition_reference_spans(
         }
     }
     references
-}
-
-fn bind_type_occurrences(
-    templates: &SyntaxTrees,
-    selection: &ConstantSelection<'_>,
-    reference: TypeReferenceHandle,
-    alias: &TypeAliasDefinition,
-    arguments: &[TypeReferenceHandle],
-    lifetimes: &[Identifier],
-    types: &mut Vec<(TypeReferenceHandle, TypeReferenceHandle)>,
-    lifetime_uses: &mut Vec<(SourceSpan, String, Identifier)>,
-    undeclared_lifetimes: &mut Vec<Identifier>,
-    static_name_uses: &mut Vec<(SourceSpan, String, TypeReferenceHandle)>,
-    expressions: &mut expression_bindings::ExpressionBindings,
-    callable_scope: Option<(&SignatureInputs, usize)>,
-) {
-    for application in templates.type_references.type_alias_applications(reference) {
-        bind_type_occurrences(
-            templates,
-            selection,
-            application.application,
-            alias,
-            arguments,
-            lifetimes,
-            types,
-            lifetime_uses,
-            undeclared_lifetimes,
-            static_name_uses,
-            expressions,
-            callable_scope,
-        );
-    }
-    let mut lifetime = |name: &Identifier| {
-        if callable_scope
-            .is_some_and(|(inputs, scope)| inputs.hides_lifetime(scope, name.as_str(templates)))
-        {
-            return;
-        }
-        if let Some(position) = alias
-            .lifetime_parameters
-            .iter()
-            .position(|parameter| parameter.as_str(templates) == name.as_str(templates))
-        {
-            lifetime_uses.push((
-                name.source_span(),
-                name.as_str(templates).to_owned(),
-                lifetimes[position].clone(),
-            ));
-        } else {
-            undeclared_lifetimes.push(name.clone());
-        }
-    };
-    let children = match templates.type_references.type_reference(reference) {
-        TypeReferenceNode::Named(name) => {
-            if !callable_scope
-                .is_some_and(|(inputs, scope)| inputs.hides_type(scope, name.as_str(templates)))
-                && let Some(position) = templates
-                    .items
-                    .type_parameters(alias.type_parameters)
-                    .iter()
-                    .position(|parameter| {
-                        parameter.name.as_str(templates) == name.as_str(templates)
-                    })
-            {
-                types.push((reference, arguments[position]));
-            }
-            Vec::new()
-        }
-        TypeReferenceNode::Reference {
-            referee,
-            lifetime: region,
-            ..
-        } => {
-            if let Some(region) = region {
-                lifetime(region);
-            }
-            vec![*referee]
-        }
-        TypeReferenceNode::Generic {
-            lifetime_arguments,
-            arguments,
-            ..
-        } => {
-            for region in lifetime_arguments {
-                lifetime(region);
-            }
-            templates
-                .type_references
-                .type_reference_handles(*arguments)
-                .to_vec()
-        }
-        TypeReferenceNode::StaticSelection(path) => {
-            let mut children = Vec::new();
-            let mut pending = vec![(path, false)];
-            while let Some((part, operand)) = pending.pop() {
-                if part.type_reference.is_valid() {
-                    children.push(part.type_reference);
-                } else if operand
-                    && part.application.is_none()
-                    && part.evidence_projection.is_none()
-                    && let [name] = part.path.as_ref()
-                    && !callable_scope.is_some_and(|(inputs, scope)| {
-                        inputs.hides_type(scope, name.as_str(templates))
-                    })
-                    && let Some(position) = templates
-                        .items
-                        .type_parameters(alias.type_parameters)
-                        .iter()
-                        .position(|parameter| {
-                            parameter.name.as_str(templates) == name.as_str(templates)
-                        })
-                {
-                    static_name_uses.push((
-                        name.source_span(),
-                        name.as_str(templates).to_owned(),
-                        arguments[position],
-                    ));
-                }
-                if let Some(application) = &part.application {
-                    for region in &application.lifetime_arguments {
-                        lifetime(region);
-                    }
-                    pending.extend(
-                        application
-                            .arguments
-                            .iter()
-                            .map(|argument| (argument, true)),
-                    );
-                    if let Some(member) = templates.expressions.static_member(application.member) {
-                        pending.push((member, false));
-                    }
-                }
-            }
-            children
-        }
-        TypeReferenceNode::ConstExpression(expression) => {
-            expression_bindings::bind_const_expression(
-                templates,
-                selection,
-                *expression,
-                alias,
-                arguments,
-                expressions,
-                callable_scope,
-            )
-        }
-        TypeReferenceNode::Constrained {
-            base_type,
-            constraints,
-        } => {
-            let mut children = vec![*base_type];
-            for constraint in templates.type_references.constraints(*constraints) {
-                if let syntax_trees::types::TypeConstraintNode::Domain(domain) = constraint {
-                    children.extend_from_slice(
-                        templates
-                            .type_references
-                            .type_reference_handles(domain.arguments),
-                    );
-                }
-            }
-            children
-        }
-        TypeReferenceNode::FixedArray {
-            element_type,
-            length,
-        } => {
-            let mut children = vec![*element_type];
-            match length {
-                syntax_trees::types::FixedArrayLength::Expression(reference) => {
-                    children.push(*reference)
-                }
-                syntax_trees::types::FixedArrayLength::ConstParameter(name) => {
-                    if !callable_scope.is_some_and(|(inputs, scope)| {
-                        inputs.hides_value(scope, name.as_str(templates))
-                    }) && let Some(position) = templates
-                        .items
-                        .type_parameters(alias.type_parameters)
-                        .iter()
-                        .position(|parameter| {
-                            parameter.name.as_str(templates) == name.as_str(templates)
-                        })
-                    {
-                        static_name_uses.push((
-                            name.source_span(),
-                            name.as_str(templates).to_owned(),
-                            arguments[position],
-                        ));
-                    }
-                }
-                _ => {}
-            }
-            children
-        }
-        TypeReferenceNode::Callable { signature } => {
-            let inputs =
-                SignatureInputs::of(templates, templates.items.state_signature(*signature));
-            let mut children = inputs.types.clone();
-            for &(scope, expression) in &inputs.expressions {
-                let prior_unresolved = expressions.unresolved.len();
-                let references = expression_bindings::bind_const_expression(
-                    templates,
-                    selection,
-                    expression,
-                    alias,
-                    arguments,
-                    expressions,
-                    Some((&inputs, scope)),
-                );
-                // A fact may call a predicate or select a qualified declaration.
-                // Retain its authored scope for ordinary signature resolution.
-                for reference in expressions.unresolved.drain(prior_unresolved..) {
-                    expressions
-                        .declaration_references
-                        .push(templates.expressions.source_span(reference));
-                }
-                children.extend(references.into_iter().map(|reference| (scope, reference)));
-            }
-            for (scope, child) in children {
-                bind_type_occurrences(
-                    templates,
-                    selection,
-                    child,
-                    alias,
-                    arguments,
-                    lifetimes,
-                    types,
-                    lifetime_uses,
-                    undeclared_lifetimes,
-                    static_name_uses,
-                    expressions,
-                    Some((&inputs, scope)),
-                );
-            }
-            Vec::new()
-        }
-        TypeReferenceNode::Slice { element_type } => vec![*element_type],
-        _ => Vec::new(),
-    };
-    for child in children {
-        bind_type_occurrences(
-            templates,
-            selection,
-            child,
-            alias,
-            arguments,
-            lifetimes,
-            types,
-            lifetime_uses,
-            undeclared_lifetimes,
-            static_name_uses,
-            expressions,
-            callable_scope,
-        );
-    }
 }
 
 /*

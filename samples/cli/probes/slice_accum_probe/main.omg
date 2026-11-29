@@ -40,7 +40,7 @@ terminates by s -> Slice::Length
 {
     transition s.length > 0 {
         true -> sum_ints(walker, s[1..], acc + s[0]),
-        false -> (acc as i32)
+        false -> (acc as -Wrapping)
     }
 }
 
@@ -50,66 +50,66 @@ terminates by s -> Slice::Length
 {
     transition s.length > 0 {
         true -> sum_entries(walker, s[1..], acc + s[0].value),
-        false -> (acc as i32)
+        false -> (acc as -Wrapping)
     }
 }
 
 machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("slice_accum_probe: tail-recursive accumulation over i32 and struct slices");
-    main.ints[0] = 8;
-    main.ints[1] = 12;
-    main.ints[2] = 10;
-    main.ints[3] = 5;
-    main.ints[4] = 15;
-    main.ints[5] = 10;
-    main.ints[6] = 10;
+    main.ints[0] = 8i32 as +Wrapping;
+    main.ints[1] = 12i32 as +Wrapping;
+    main.ints[2] = 10i32 as +Wrapping;
+    main.ints[3] = 5i32 as +Wrapping;
+    main.ints[4] = 15i32 as +Wrapping;
+    main.ints[5] = 10i32 as +Wrapping;
+    main.ints[6] = 10i32 as +Wrapping;
 
-    main.entries[0].value = 8;
-    main.entries[1].value = 12;
-    main.entries[2].value = 10;
-    main.entries[3].value = 5;
-    main.entries[4].value = 15;
-    main.entries[5].value = 10;
-    main.entries[6].value = 10;
+    main.entries[0].value = 8i32 as +Wrapping;
+    main.entries[1].value = 12i32 as +Wrapping;
+    main.entries[2].value = 10i32 as +Wrapping;
+    main.entries[3].value = 5i32 as +Wrapping;
+    main.entries[4].value = 15i32 as +Wrapping;
+    main.entries[5].value = 10i32 as +Wrapping;
+    main.entries[6].value = 10i32 as +Wrapping;
 
     // Probe A.
     let si: @[i32 in Wrapping] = @main.ints[..];
-    let a: i32 = sum_ints(@mutable main.walker, si, 0);
+    let a: i32 = sum_ints(@mutable main.walker, si, 0i32 as +Wrapping);
 
     // Probe B.
     let se: @[Entry] = @main.entries[..];
-    let b: i32 = sum_entries(@mutable main.walker, se, 0);
+    let b: i32 = sum_entries(@mutable main.walker, se, 0i32 as +Wrapping);
 
     transition a == 70 {
-        true -> check_b(main, b),
-        _ -> bad_a(main)
+        true -> block check_b(main, b),
+        _ -> block bad_a(main)
     }
 
     machine bad_a(main: @mutable Main) {
         |console|::Console::write_line("FAIL: probe A (i32 slice) sum did not equal 70 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
     machine check_b(main: @mutable Main, b: i32) {
         transition b == 70 {
-            true -> good(main),
-            _ -> bad_b(main)
+            true -> block good(main),
+            _ -> block bad_b(main)
         }
     }
 
     machine bad_b(main: @mutable Main) {
         |console|::Console::write_line("FAIL: probe B (struct slice) sum did not equal 70 (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 
     machine good(main: @mutable Main) {
         |console|::Console::write_line("PASS: both slice accumulations summed to 70 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 }

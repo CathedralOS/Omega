@@ -670,12 +670,6 @@ impl<'t> Program<'t> {
         {
             return Err(refusal.clone());
         }
-        if self.type_purpose == super::storage_metadata::TypePurpose::StorageDescription {
-            return Err(refuse_at(
-                self.next_identity()?,
-                Unserved::Declaration("machine admission after storage metadata"),
-            ));
-        }
         if self.unapplied_map_body(symbol) && !(self.rigid && self.symbols.is_empty()) {
             return Err(refuse_at(
                 self.next_identity()?,
@@ -736,6 +730,14 @@ impl<'t> Program<'t> {
             {
                 return Ok(id);
             }
+        }
+        // Storage metadata may refer back to a previously checked predicate
+        // helper. Its roster is closed to new machine declarations.
+        if self.type_purpose == super::storage_metadata::TypePurpose::StorageDescription {
+            return Err(refuse_at(
+                diagnostic,
+                Unserved::Declaration("machine admission after storage metadata"),
+            ));
         }
         let id = diagnostic;
         let alternative = if self.symbols.is_empty() {
@@ -2737,27 +2739,6 @@ impl<'t> Program<'t> {
             return Err(unserved(
                 "declared requirement needs its complete trait application",
             ));
-        }
-        // The trait header has checked the constant carrier. Both a static
-        // value and an unconstrained type have already been substituted in
-        // the requirement above; an implementation binder owes separate proof.
-        if span(
-            |span| typed.data_type_parameters.span(span),
-            definition.type_parameters,
-            id,
-            "trait type parameter span",
-        )?
-        .iter()
-        .any(|parameter| {
-            !matches!(
-                parameter.kind,
-                crate::source_state::data::TypeParameterKind::Type
-                    | crate::source_state::data::TypeParameterKind::Const { .. }
-                    | crate::source_state::data::TypeParameterKind::Value { .. }
-                    | crate::source_state::data::TypeParameterKind::Proposition { .. }
-            ) || parameter.bounds != crate::source_state::data::DataProperties::default()
-        }) {
-            return Err(unserved("applied trait parameter eligibility"));
         }
         if machine.is_public && !definition.is_public {
             return Err(unserved("conformer is more visible than its requirement"));

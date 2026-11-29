@@ -100,3 +100,31 @@ fn named_sorts_accept_compound_universe_levels() {
     let verdicts = judged(&different_level, &[]);
     assert!(verdicts.iter().any(|v| matches!(v, RouteVerdict::UnprovedLaws(laws) if laws.iter().any(|law| law.machine == "use_keep" && law.cause == terminal_check_tables::UnprovedCause::KernelRefused))), "{verdicts:?}");
 }
+
+#[test]
+fn preorder_transitivity_uses_the_two_edges_at_their_exact_endpoints() {
+    let source =
+        include_str!("../../tests/fixtures/named_mathematical_definitions/pass/preorder/main.omg");
+    let good = judged(source, &[]);
+    assert!(
+        good.iter()
+            .all(|v| matches!(v, RouteVerdict::Accepted(_) | RouteVerdict::Laws(_))),
+        "{good:?}"
+    );
+    assert!(
+        good.iter()
+            .any(|v| matches!(v, RouteVerdict::Laws(l) if l.declarations >= 2))
+    );
+    for (original, replacement, owner) in [
+        (
+            "transitive(a, b, c, ab, bc)",
+            "transitive(a, b, c, ab, ab)",
+            "use_trans",
+        ),
+        ("): r(a, c) = order", "): r(c, a) = order", "project_trans"),
+    ] {
+        let bad = judged(&source.replace(original, replacement), &[]);
+        assert!(bad.iter().any(|v| matches!(v, RouteVerdict::UnprovedLaws(laws)
+            if laws.iter().any(|law| law.machine == owner && law.cause == terminal_check_tables::UnprovedCause::KernelRefused))), "{bad:?}");
+    }
+}

@@ -222,6 +222,7 @@ pub(crate) mod expression {
             }
             let expanded = expand_domain_reference(
                 program,
+                target,
                 domain_symbol,
                 vec![domain_definition.name.clone()],
             )?;
@@ -232,11 +233,10 @@ pub(crate) mod expression {
                     target,
                     value,
                     atom.symbol,
-                    atom.applying_alias
-                        .and_then(|alias| target.domain_definition(alias))
-                        .map(|alias| alias.target_type)
-                        .or(carrier),
-                    arguments,
+                    atom.carrier.or(carrier),
+                    atom.application
+                        .as_ref()
+                        .map_or(arguments, |(_, indices)| indices.as_slice()),
                 )?);
             }
             let predicate = combine_conjunction(target, lowered)?;
@@ -2597,10 +2597,25 @@ pub(crate) mod expression {
                             .program
                             .filter(|_| operand.symbol.is_valid())
                             .map(|program| program.symbols.get(operand.symbol).kind);
-                        match self.layout_query_operand_type(operand)? {
-                            Some(type_reference) => lowered.type_reference = type_reference,
-                            None => {
-                                return Err(Diagnostic::error(match operand_kind {
+                        if matches!(
+                            operand_kind,
+                            Some(
+                                symbols::SymbolKind::Data
+                                    | symbols::SymbolKind::BuiltinType
+                                    | symbols::SymbolKind::TypeParameter
+                            )
+                        ) {
+                            lowered.type_reference = self
+                                .target_trees
+                                .static_operand_type_reference(&lowered)
+                                .map_err(|reason| {
+                                    Diagnostic::error(format!(
+                                        "`{spelling}` cannot form its type operand: {reason}"
+                                    ))
+                                    .with_source_span(call.target.source_span())
+                                })?;
+                        } else {
+                            return Err(Diagnostic::error(match operand_kind {
                         Some(symbols::SymbolKind::Machine | symbols::SymbolKind::State) => {
                             format!(
                                 "`{spelling}` takes a data type; a machine declaration is not a data carrier"
@@ -2620,82 +2635,11 @@ pub(crate) mod expression {
                         _ => format!("`{spelling}` requires a resolved data type operand"),
                     })
                     .with_source_span(call.target.source_span()));
-                            }
                         }
                     }
                     Ok(Some(typed::expression::DataLayoutQueryRequest::Type {
                         kind,
                         operand: lowered,
-                    }))
-                }
-
-                fn layout_query_operand_type(
-                    &mut self,
-                    operand: &resolved::expression::StaticMachineArgument,
-                ) -> Result<Option<typed::types::TypeReferenceHandle>, Diagnostic> {
-                    if operand.const_literal.is_some() || operand.evidence_projection.is_some() {
-                        return Ok(None);
-                    }
-                    let program = self.program.ok_or_else(|| {
-                        Diagnostic::error("layout query requires its resolved program")
-                    })?;
-                    if operand.type_reference.is_valid() {
-                        return lower_type_reference_into_trees_with_exposure(
-                            program,
-                            self.target_trees,
-                            program.child_type_reference(operand.type_reference),
-                            None,
-                        )
-                        .map(Some);
-                    }
-                    if !operand.symbol.is_valid() {
-                        return Ok(None);
-                    }
-                    if !matches!(
-                        program.symbols.get(operand.symbol).kind,
-                        symbols::SymbolKind::Data
-                            | symbols::SymbolKind::BuiltinType
-                            | symbols::SymbolKind::TypeParameter
-                    ) {
-                        return Ok(None);
-                    }
-                    let Some(base_name) = operand.path.last() else {
-                        return Ok(None);
-                    };
-                    let base_name = lower_name(base_name);
-                    Ok(Some(match &operand.application {
-                        None => self.target_trees.type_reference_table.insert(
-                            typed::types::TypeReferenceNode::Named {
-                                symbol: operand.symbol,
-                                name: base_name,
-                            },
-                        ),
-                        Some(application) => {
-                            let mut arguments = Vec::with_capacity(application.arguments.len());
-                            for argument in application.arguments.iter() {
-                                let Some(argument) = self.layout_query_operand_type(argument)?
-                                else {
-                                    return Ok(None);
-                                };
-                                arguments.push(argument);
-                            }
-                            let arguments = self
-                                .target_trees
-                                .type_reference_table
-                                .insert_type_reference_handles(arguments);
-                            self.target_trees.type_reference_table.insert(
-                                typed::types::TypeReferenceNode::Generic {
-                                    base_symbol: operand.symbol,
-                                    base_name,
-                                    lifetime_arguments: application
-                                        .lifetime_arguments
-                                        .iter()
-                                        .map(lower_name)
-                                        .collect(),
-                                    arguments,
-                                },
-                            )
-                        }
                     }))
                 }
 
@@ -4412,14 +4356,15 @@ pub(crate) mod expression {
             captured.extend(std::mem::take(&mut application.arguments));
             application.arguments = captured.into_boxed_slice();
         }
+        // Keep the applied type on the operand so every receiving binder reads the same reference.
         if !selected.type_reference.is_valid()
             && selected
                 .application
                 .as_ref()
-                .is_none_or(|application| !application.member.is_valid())
+                .is_some_and(|application| !application.member.is_valid())
             && selected.symbol.is_valid()
-            && target.symbols.get(selected.symbol).kind == symbols::SymbolKind::Data
-            && selected.application.is_some()
+            && (target.symbols.get(selected.symbol).kind == symbols::SymbolKind::Data
+                || target.symbols.integer_family(selected.symbol).is_some())
         {
             let type_reference = target
                 .static_operand_type_reference(&selected)

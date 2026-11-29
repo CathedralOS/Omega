@@ -160,6 +160,71 @@ fn canonical_const_carriers_check_inactive_payloads_and_cycles() {
 }
 
 #[test]
+fn a_qualified_array_snapshot_keeps_its_declared_type() {
+    use crate::source_state::types::{
+        DomainConstraint, DomainConstraintSubject, TypeConstraintNode,
+    };
+    use application_identity::const_value::DecodedCanonicalConstValue;
+
+    let mut symbols = SymbolTableBuilder::new();
+    let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let children = symbols.insert_children(
+        root,
+        crate::source_symbols::builtin_type_symbols()
+            .into_iter()
+            .chain([(SymbolKind::Domain, SymbolNameRef::Static("Marked"))]),
+    );
+    let mut program = TypedTrees {
+        symbols: symbols.finish(),
+        ..Default::default()
+    };
+    let element = program
+        .type_reference_table
+        .insert(TypeReferenceNode::Named {
+            name: "bool".into(),
+            symbol: children.handle_at(symbols::BuiltinTypeAtom::Bool.ordinal() as u32),
+        });
+    let array = program
+        .type_reference_table
+        .insert(TypeReferenceNode::FixedArray {
+            element_type: element,
+            length: FixedArrayLength::Literal(1),
+        });
+    let constraints =
+        program
+            .type_reference_table
+            .insert_constraints([TypeConstraintNode::Domain(DomainConstraint {
+                name: "Marked".into(),
+                symbol: children.handle_at(symbols::BUILTIN_TYPE_COUNT as u32),
+                subject: DomainConstraintSubject::Declared,
+                ..Default::default()
+            })]);
+    let qualified = program
+        .type_reference_table
+        .insert(TypeReferenceNode::Constrained {
+            base_type: array,
+            constraints,
+        });
+    let snapshot = |type_name| DecodedCanonicalConstValue::Array {
+        type_name,
+        values: vec![DecodedCanonicalConstValue::Boolean(true)],
+    };
+    let marked = snapshot(program.display_type_reference(qualified));
+    let plain = snapshot(program.display_type_reference(array));
+    let node = program
+        .materialize_canonical_const_value(qualified, &marked)
+        .unwrap();
+    let expression = program.expression_table.insert(node);
+    assert!(program.canonical_const_materialization_matches(qualified, expression, &marked));
+    assert!(!program.canonical_const_materialization_matches(qualified, expression, &plain));
+    assert!(
+        program
+            .materialize_canonical_const_value(qualified, &plain)
+            .is_none()
+    );
+}
+
+#[test]
 fn a_materialized_float_keeps_its_exact_carrier_and_representation() {
     use application_identity::const_value::DecodedCanonicalConstValue;
     use numeric_literals::FloatFormat;

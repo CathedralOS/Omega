@@ -254,9 +254,13 @@ mod statement_nodes {
                         syntax::root_bindings::root_binding_declaration(syntax_trees, call)?;
                     return lower_root_binding(lowerer, syntax_trees, &binding);
                 }
-                let build_declaration = BuildOperation::from_call_target(call.target.as_str(syntax_trees))
-                    .is_some_and(|operation| operation.selects_product_declarations()
-                        && operation != BuildOperation::NativeBinding);
+                let build_declaration = BuildOperation::from_call_target(
+                    call.target.as_str(syntax_trees),
+                )
+                .is_some_and(|operation| {
+                    operation.selects_product_declarations()
+                        && operation != BuildOperation::NativeBinding
+                });
                 let receiver_path = syntax_trees.expression_identifier_path(call.receiver);
                 // A static qualifier may carry type arguments. A runtime projection
                 // keeps its place (including indexes) in the complete callee below.

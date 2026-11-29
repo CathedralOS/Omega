@@ -1,3 +1,4 @@
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
@@ -16,12 +17,10 @@ use {system}/console.omg;
 // Expected output contains: 150
 
 
-domain [u8]::Utf8
-requires
-    valid_utf8(self);
 domain [u8; 3]::Utf8
 requires
-    valid_utf8(self);
+    |bytes|::valid_utf8(@self[..]);
+domain [u8; 3]::Ascii requires |bytes|::ascii_only(@self[..]);
 data Main
 requires self.i >= 0 && self.i <= 5
 {
@@ -33,7 +32,7 @@ requires self.i >= 0 && self.i <= 5
     i: i32;
     elem: i32 in Wrapping;
     sum: i32 in Wrapping;
-    out: [u8; 3] in Utf8;
+    out: [u8; 3] in Utf8 & Ascii;
     digit: i32 in Wrapping;
     ch: u8;
     pause: [u8; 256];
@@ -69,40 +68,34 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    // Convert the total to three decimal-digit characters and print them.
-    //
-    // Each digit char is computed (`value % 10 + '0'`), so it arrives as a plain
-    // `u8` carrying no range facts: `digit` is `in Wrapping`, which is a
-    // write-side admission obligation and supplies no interval, and the trapping
-    // narrowing yields all of `0..=255`. Writing such a byte into a carrier whose
-    // domain `requires valid_utf8(bytes)` cannot re-establish that domain, so each
-    // write is dominated by a guard proving the byte is ASCII. A literal write
-    // (`main.out[0] = 0x31`) needs no guard -- the literal proves itself.
+    // Render each decimal digit into the same three-byte UTF-8 string. The
+    // buffer starts with ASCII digits. Each guard proves the replacement
+    // byte is ASCII, so updating one position preserves both requirements.
     machine render(main: @mutable Main) {
-        main.out = "000" as +Utf8;
+        main.out = "000" as +Utf8 +Ascii;
         main.digit = main.sum / 100;
         main.digit = main.digit + 0x30;
-        main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as i32);
+        main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as -Wrapping);
         transition main.ch < 0x80 { true -> block hundreds(main), _ -> block bad(main) }
     }
     machine hundreds(main: @mutable Main) {
-        main.out[0] = main.ch;
+        (@mutable main.out as -Utf8 -Ascii)[0] = main.ch;
         main.digit = main.sum / 10;
         main.digit = main.digit % 10;
         main.digit = main.digit + 0x30;
-        main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as i32);
+        main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as -Wrapping);
         transition main.ch < 0x80 { true -> block tens(main), _ -> block bad(main) }
     }
     machine tens(main: @mutable Main) {
-        main.out[1] = main.ch;
+        (@mutable main.out as -Utf8 -Ascii)[1] = main.ch;
         main.digit = main.sum % 10;
         main.digit = main.digit + 0x30;
-        main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as i32);
+        main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as -Wrapping);
         transition main.ch < 0x80 { true -> block ones(main), _ -> block bad(main) }
     }
     machine ones(main: @mutable Main) {
-        main.out[2] = main.ch;
-        |console|::Console::write_line(main.out);
+        (@mutable main.out as -Utf8 -Ascii)[2] = main.ch;
+        |console|::Console::write_line((@main.out as -Utf8 -Ascii)[..]);
         |console|::Console::write_line("PASS: the sum 150 printed above (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = block |console|::Console::read_line(@mutable main.pause[..]);

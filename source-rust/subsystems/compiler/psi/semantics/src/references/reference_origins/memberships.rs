@@ -79,15 +79,16 @@ impl<'module, 'r> ReferenceResultMemberships<'module, 'r> {
         {
             return Err("reference call result disagrees with its public carrier");
         }
-        let mut positions =
-            caller.blocks.iter().flat_map(|block| {
-                block.operations.iter().enumerate().filter_map(
-                    move |(ordinal, candidate)| {
-                        (candidate.id == operation.id && candidate == operation)
-                            .then_some((block.id, ordinal))
-                    },
-                )
-            });
+        let mut positions = caller.blocks.iter().flat_map(|block| {
+            block
+                .operations
+                .iter()
+                .enumerate()
+                .filter_map(move |(ordinal, candidate)| {
+                    (candidate.id == operation.id && candidate == operation)
+                        .then_some((block.id, ordinal))
+                })
+        });
         let (block, ordinal) = positions
             .next()
             .ok_or("reference call has no current-body cut")?;
@@ -175,11 +176,9 @@ fn preserve_call_memberships<'input>(
         {
             return Err("returned reference membership repeats an output leaf");
         }
-        let Some(leaf) = crate::runtime_structural_path_tip(
-            types.iter(),
-            result.structural_type,
-            &mapping.path,
-        ) else {
+        let Some(leaf) =
+            crate::runtime_structural_path_tip(types.iter(), result.structural_type, &mapping.path)
+        else {
             return Err("returned reference membership has no typed leaf");
         };
         let StructuralTypeShape::Reference {
@@ -196,8 +195,7 @@ fn preserve_call_memberships<'input>(
                 if candidate.extent != ReferenceOriginExtent::Projected {
                     return None;
                 }
-                let ReferenceCallOrigin::Parameter { source: actual, .. } =
-                    &candidate.origin
+                let ReferenceCallOrigin::Parameter { source: actual, .. } = &candidate.origin
                 else {
                     return None;
                 };
@@ -205,15 +203,11 @@ fn preserve_call_memberships<'input>(
                 let mut path = actual.path.clone();
                 path.extend(candidate.suffix.iter().map(|projection| match projection {
                     ReferenceOriginProjection::Exact(segment) => segment.clone(),
-                    ReferenceOriginProjection::Element => {
-                        StructuralPathSegment::AllElements
-                    }
+                    ReferenceOriginProjection::Element => StructuralPathSegment::AllElements,
                 }));
                 if let Some((StructuralPathSegment::Referent, prefix)) = path.split_last()
                     && crate::qualification_path_carrier(types.iter(), root.carrier, prefix)
-                        .and_then(|carrier| {
-                            terminal_psi::find_structural_type(types, carrier)
-                        })
+                        .and_then(|carrier| terminal_psi::find_structural_type(types, carrier))
                         .is_some_and(|row| {
                             !matches!(row.shape, StructuralTypeShape::Reference { .. })
                         })

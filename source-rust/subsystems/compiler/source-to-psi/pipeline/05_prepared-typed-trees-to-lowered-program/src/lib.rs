@@ -871,39 +871,58 @@ pub(crate) struct CalleeSummary {
     pub envelope: publication::reach::SourceEnvelope,
     pub crash_routes: Vec<terminal_psi::CrashRouteBucket>,
     pub completes_normally: bool,
+    pub fixed_inputs_and_full_write_ceiling: bool,
+    pub fixed_root_body: Option<MachineId>,
 }
 
 #[derive(Default)]
-pub(crate) struct CalleeSummaries(arena::HandleKeyMap<SymbolHandle, Option<CalleeSummary>>);
+pub(crate) struct CalleeSummaries {
+    rows: arena::HandleKeyMap<SymbolHandle, Option<CalleeSummary>>,
+    mutable_stubs: Option<std::sync::atomic::AtomicBool>,
+}
 
 impl CalleeSummaries {
-    pub(crate) fn insert(&mut self, symbol: SymbolHandle, summary: CalleeSummary) {
-        match self.0.get_mut(&symbol) {
+    pub(crate) fn insert(&mut self, symbol: SymbolHandle, mut summary: CalleeSummary) {
+        match self.rows.get_mut(&symbol) {
             Some(slot @ Some(_)) => {
-                if slot.as_ref() != Some(&summary) {
+                // Different input precision restricts mutable stubbing only.
+                let known = slot.as_mut().expect("matched summary");
+                known.fixed_inputs_and_full_write_ceiling &=
+                    summary.fixed_inputs_and_full_write_ceiling;
+                summary.fixed_inputs_and_full_write_ceiling =
+                    known.fixed_inputs_and_full_write_ceiling;
+                if known.fixed_root_body != summary.fixed_root_body {
+                    known.fixed_root_body = None;
+                    summary.fixed_root_body = None;
+                }
+                if *known != summary {
                     *slot = None;
                 }
             }
             Some(None) => {}
             None => {
-                self.0.insert(symbol, Some(summary));
+                self.rows.insert(symbol, Some(summary));
             }
         }
     }
 
+    pub(crate) fn block(&mut self, symbol: SymbolHandle) {
+        self.rows.insert(symbol, None);
+    }
+
     pub(crate) fn merge(&mut self, other: Self) {
-        for (symbol, entry) in other.0 {
+        for (symbol, entry) in other.rows {
             match entry {
                 Some(summary) => self.insert(symbol, summary),
                 None => {
-                    self.0.insert(symbol, None);
+                    self.rows.insert(symbol, None);
                 }
             }
         }
     }
 
     pub(crate) fn get(&self, symbol: SymbolHandle) -> Option<&CalleeSummary> {
-        self.0.get(&symbol).and_then(Option::as_ref)
+        self.rows.get(&symbol).and_then(Option::as_ref)
     }
 }
 
@@ -2191,7 +2210,7 @@ fn lower_program_with_parallel<'source>(
         }
         Ok(lowered)
     };
-    let lowered_machines: Vec<Checked<lower::Lowered>> = if parallel && bodies.len() >= 2 {
+    let lowered_machines: Vec<Checked<lower::Lowered>> = if parallel && bodies.len() >= 32 {
         use rayon::prelude::*;
         (0..bodies.len())
             .into_par_iter()
@@ -2263,15 +2282,14 @@ fn lower_program_with_parallel<'source>(
                 source
                     .applied_operations
                     .iter()
-                    .filter(|(machine, _, _)| *machine == lowered_id)
-                    .filter_map(|(_, callee, statement)| {
-                        let callee = source
-                            .symbols
-                            .iter()
-                            .find_map(|(id, symbol)| (symbol == callee).then_some(id))?;
+                    .filter(|applied| applied.owner == lowered_id)
+                    .filter_map(|applied| {
+                        let callee = source.symbols.iter().find_map(|(id, symbol)| {
+                            (*symbol == applied.realization).then_some(id)
+                        })?;
                         Some(terminal_check_tables::AppliedOperation {
                             callee,
-                            statement: statement.clone(),
+                            statement: applied.statement.clone(),
                         })
                     }),
             );
@@ -2490,6 +2508,7 @@ fn lower_program_with_parallel<'source>(
             private_inputs: Vec::new(),
             local_results: local_summaries.map_or_else(Vec::new, |local| local.result_contracts),
             requirements: requirements.to_vec(),
+            root_witness_callees: Vec::new(),
             requirement_ceilings,
             selections: Vec::new(),
             applications: Vec::new(),
@@ -2572,7 +2591,7 @@ fn finish_storage(
         further.append(&mut unsupported);
         return Err(first);
     }
-    lower::publish_write_frames(module)?;
+    lower::publish_write_frames(module, tables)?;
     publication::claims::publish(diagnostic, module, parallel)?;
     // This is the emitted behavior before proving or publication. Keeping its
     // inventory here lets product consumers retain the exact judged module.
@@ -2688,7 +2707,9 @@ fn storage_plan(
 }
 
 /// Install the store dispositions and cleanup `plan` reconstructed.
-/// Returns `Ok(true)` iff `machine` was mutated.
+/// Returns `Ok(true)` iff any edge cleanup roster was mutated; store
+/// dispositions (`StoreStructuralField::disposition`) are never read by
+/// descriptor replay and cannot change another machine's plan.
 fn install_storage_plan(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
@@ -2703,7 +2724,7 @@ fn install_storage_plan(
     // independently reconstructs these modes and the disposal schedule.
     let update_stores = !plan.stores.is_empty();
     let update_rosters = has_scheduled_roots || !plan.cleanup.is_empty();
-    let mut changed = false;
+    let mut rosters_changed = false;
     for block in &mut machine.blocks {
         if update_stores {
             for operation in &mut block.operations {
@@ -2715,7 +2736,6 @@ fn install_storage_plan(
                     && *disposition != plan.stores[position].1
                 {
                     *disposition = plan.stores[position].1;
-                    changed = true;
                 }
             }
         }
@@ -2725,19 +2745,19 @@ fn install_storage_plan(
                     let before = actions.len();
                     actions.retain(|action| !plan.scheduled_roots.contains(action.place()));
                     if actions.len() != before {
-                        changed = true;
+                        rosters_changed = true;
                     }
                 }
                 if let Ok(position) = plan.cleanup.binary_search_by_key(&edge, |(edge, _)| *edge)
                     && !plan.cleanup[position].1.is_empty()
                 {
                     actions.extend(plan.cleanup[position].1.iter().cloned());
-                    changed = true;
+                    rosters_changed = true;
                 }
             }
         }
     }
-    Ok(changed)
+    Ok(rosters_changed)
 }
 
 #[cfg(test)]

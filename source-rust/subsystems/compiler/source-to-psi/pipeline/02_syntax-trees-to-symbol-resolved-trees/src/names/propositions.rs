@@ -200,6 +200,20 @@ fn assign_expression_symbols_in_role(
     local_type_parameters: &[TypeParameter],
     (expression, role): (ExpressionHandle, NameRole),
 ) {
+    let local = |name: &str| {
+        local_type_parameters
+            .iter()
+            .rev()
+            .find(|binding| {
+                binding.name.as_str() == name
+                    && binding.symbol.is_valid()
+                    && matches!(
+                        symbols.get(binding.symbol).kind,
+                        SymbolKind::Local | SymbolKind::Parameter
+                    )
+            })
+            .map(|binding| binding.symbol)
+    };
     macro_rules! recurse {
         ($expression:expr) => {
             assign_expression_symbols(
@@ -328,16 +342,18 @@ fn assign_expression_symbols_in_role(
             } else if call.receiver.is_valid() {
                 SymbolHandle::invalid()
             } else {
-                let parameter = child_symbol_by_kinds(
-                    symbols,
-                    owner_symbol,
-                    &[
-                        SymbolKind::Parameter,
-                        SymbolKind::PropositionParameter,
-                        SymbolKind::MachineParameter,
-                    ],
-                    call.target.as_str(),
-                );
+                let parameter = local(call.target.as_str()).unwrap_or_else(|| {
+                    child_symbol_by_kinds(
+                        symbols,
+                        owner_symbol,
+                        &[
+                            SymbolKind::Parameter,
+                            SymbolKind::PropositionParameter,
+                            SymbolKind::MachineParameter,
+                        ],
+                        call.target.as_str(),
+                    )
+                });
                 if parameter.is_valid() {
                     parameter
                 } else {
@@ -428,28 +444,34 @@ fn assign_expression_symbols_in_role(
         }
         ExpressionNode::Name(path) => {
             let members = expressions.name_path_members(path.members);
-            let (head_symbol, symbol) = if let [name] = members {
-                let symbol = child_symbol_by_kinds(
-                    symbols,
-                    owner_symbol,
-                    &[
-                        SymbolKind::Parameter,
-                        SymbolKind::TypeParameter,
-                        SymbolKind::PropositionMachineParameter,
-                    ],
-                    name.as_str(),
-                );
-                (symbol, symbol)
-            } else {
-                resolve_state_scoped_table_path(
-                    symbols,
-                    owner_symbol,
-                    SymbolHandle::invalid(),
-                    expressions,
-                    &path,
-                    None,
-                )
+            let parameter = match members {
+                [name] => local(name.as_str()).unwrap_or_else(|| {
+                    child_symbol_by_kinds(
+                        symbols,
+                        owner_symbol,
+                        &[
+                            SymbolKind::Parameter,
+                            SymbolKind::TypeParameter,
+                            SymbolKind::PropositionMachineParameter,
+                        ],
+                        name.as_str(),
+                    )
+                }),
+                _ => SymbolHandle::invalid(),
             };
+            let (head_symbol, symbol) =
+                if parameter.is_valid() || (members.len() == 1 && role == NameRole::Value) {
+                    (parameter, parameter)
+                } else {
+                    resolve_state_scoped_table_path(
+                        symbols,
+                        owner_symbol,
+                        SymbolHandle::invalid(),
+                        expressions,
+                        &path,
+                        None,
+                    )
+                };
             let member_count = members.len();
             // Mathematical bodies and proof formulas construct the same case
             // values as machine expressions. Resolve the lexical head first so

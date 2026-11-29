@@ -937,6 +937,9 @@ pub(crate) struct Prover<'a> {
     bounds: ValueRows<[Slot; 2]>,
     /// Each branch indexes its own facts, including the assumption added on entry.
     bound_facts: BoundFacts,
+    /// All order facts stay fixed within one branch. Repeated failed goals
+    /// share the result of looking for a positive cycle among those facts.
+    order_contradiction: std::cell::OnceCell<Option<Box<ProofNode>>>,
     /// Whether a failed goal may split over a disjunctive fact. Guard
     /// contradiction search disables this to avoid re-entering itself.
     case_split: bool,
@@ -1097,6 +1100,31 @@ fn boolean_value_literal(proposition: &Proposition) -> Option<(ValueId, bool)> {
         ) => Some((*id, *value)),
         _ => None,
     }
+}
+
+fn reserve_cases(available: &mut usize, exhausted: &mut bool, count: usize) -> Option<usize> {
+    // A k-way split turns this goal's one combination into k.
+    let Some(remaining) = (*available).checked_sub(count.saturating_sub(1)) else {
+        *exhausted = true;
+        return None;
+    };
+    Some(std::mem::replace(available, remaining))
+}
+
+fn boolean_tests(alternative: &Proposition) -> impl Iterator<Item = (ValueId, bool)> + '_ {
+    let terms = match alternative {
+        Proposition::Conjunction(parts) => parts.as_slice(),
+        term => std::slice::from_ref(term),
+    };
+    terms.iter().filter_map(|term| match term {
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } if matches!(**conclusion, Proposition::Falsehood) => {
+            boolean_value_literal(premise).map(|(id, value)| (id, !value))
+        }
+        _ => boolean_value_literal(term),
+    })
 }
 
 fn collect_proposition_values(proposition: &Proposition, out: &mut Vec<ValueId>) {
@@ -1492,6 +1520,7 @@ impl<'a> Prover<'a> {
             transport,
             bounds,
             bound_facts,
+            order_contradiction: std::cell::OnceCell::new(),
             case_split: true,
             remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
             case_combinations_exhausted: false,
@@ -2014,8 +2043,13 @@ impl<'a> Prover<'a> {
 
     fn prove_goal(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
         let direct = self.prove_direct(goal);
+        // A disjunct can contain a negation. Proving it introduces a premise
+        // whose alternatives may each contradict the facts on this path.
+        let refutes_local_premise = matches!(goal, Proposition::Falsehood)
+            && !self.assumptions.local.is_empty()
+            && !self.refuting;
         if direct.is_ok()
-            || !self.case_split
+            || (!self.case_split && !refutes_local_premise)
             || !matches!(
                 goal,
                 // A split may establish an integer relation even when direct
@@ -2040,6 +2074,18 @@ impl<'a> Prover<'a> {
         {
             return direct;
         }
+        if !self.case_split {
+            return self
+                .unreachable_with_scope(goal, true)
+                .or_else(|| self.split_with_scope(goal, true))
+                .ok_or(if self.case_combinations_exhausted {
+                    "the bounded disjunction search was exhausted"
+                } else if self.steps_exhausted {
+                    STEPS_EXHAUSTED
+                } else {
+                    direct.err().unwrap_or("no proof")
+                });
+        }
         if self.assumptions.local.is_empty()
             && self
                 .facts
@@ -2053,6 +2099,7 @@ impl<'a> Prover<'a> {
             return Ok(split);
         }
         self.unreachable(goal)
+            .or_else(|| self.split_boolean_alternatives(goal))
             .ok_or(if self.case_combinations_exhausted {
                 "the bounded disjunction search was exhausted"
             } else if self.steps_exhausted {
@@ -2068,10 +2115,23 @@ impl<'a> Prover<'a> {
     /// "contradiction of an unreachable path"). Each search ends in
     /// `ex_falso`: a closed mathematical comparison proved false, an order
     /// chained with its opposite (`refute`, which needs a literal endpoint),
-    /// or a taken guard whose negation is provable (`refute_guard`). This
+    /// a taken guard whose negation is provable (`refute_guard`), or a
+    /// positive cycle among the valid integer orders (`inconsistent_orders`). This
     /// search is tried last, so a reachable point pays for it only when its
     /// goal is otherwise unproved.
+    fn is_local_fact(&self, fact: &Fact<'_>) -> bool {
+        fact.derives_from_assumption_at_or_after(&self.facts, self.assumptions.original.len())
+    }
+
     fn unreachable(&mut self, goal: &Proposition) -> Option<ProofNode> {
+        self.unreachable_with_scope(goal, false)
+    }
+
+    fn unreachable_with_scope(
+        &mut self,
+        goal: &Proposition,
+        local_only: bool,
+    ) -> Option<ProofNode> {
         if std::mem::replace(&mut self.refuting, true) {
             return None;
         }
@@ -2079,23 +2139,41 @@ impl<'a> Prover<'a> {
         {
             self.activity.contradiction_searches += 1;
         }
-        let absurd = self.contradiction(goal);
+        let absurd = self.contradiction(goal, local_only);
         self.refuting = false;
         absurd
     }
 
-    fn contradiction(&mut self, goal: &Proposition) -> Option<ProofNode> {
-        if let Some(absurd) = self
-            .refute_closed_relation(goal)
-            .or_else(|| self.refute_ieee_relations(goal))
-        {
+    fn contradiction(&mut self, goal: &Proposition, local_only: bool) -> Option<ProofNode> {
+        if let Some(absurd) = self.refute_closed_relation(goal, local_only).or_else(|| {
+            (!local_only)
+                .then(|| self.refute_ieee_relations(goal))
+                .flatten()
+        }) {
             return Some(absurd);
         }
         // Facts stay fixed during this search. Build a candidate's proof
         // only after its opposite succeeds; a failed search cannot use it.
         // Keep orders, literal equalities and guards in the same order.
+        let mut local_has_order = false;
         for index in 0..self.facts.len() {
             let fact = &self.facts[index];
+            if local_only && !self.is_local_fact(fact) {
+                continue;
+            }
+            if local_only
+                && matches!(
+                    fact.proposition(),
+                    Proposition::LessOrEqual(..)
+                        | Proposition::LessThan(..)
+                        | Proposition::Equal(..)
+                        | Proposition::IntegerMathLessOrEqual(..)
+                        | Proposition::IntegerMathLessThan(..)
+                        | Proposition::IntegerMathEqual(..)
+                )
+            {
+                local_has_order = true;
+            }
             if fact.axiom.is_some() || order_with_closed_endpoint(fact.proposition()).is_none() {
                 continue;
             }
@@ -2112,6 +2190,9 @@ impl<'a> Prover<'a> {
         // contradict another bound, so try each before the next equality.
         for index in 0..self.facts.len() {
             let fact = &self.facts[index];
+            if local_only && !self.is_local_fact(fact) {
+                continue;
+            }
             if fact.axiom.is_some()
                 || !matches!(fact.proposition(), Proposition::Equal(left, right)
                     if left.integer_value().is_some() != right.integer_value().is_some())
@@ -2144,6 +2225,9 @@ impl<'a> Prover<'a> {
         }
         for index in 0..self.facts.len() {
             let fact = &self.facts[index];
+            if local_only && !self.is_local_fact(fact) {
+                continue;
+            }
             if fact.axiom.is_some() || !is_branch_fact(fact.proposition()) {
                 continue;
             }
@@ -2156,15 +2240,25 @@ impl<'a> Prover<'a> {
                 return Some(refuted);
             }
         }
-        None
+        if local_only && !local_has_order {
+            return None;
+        }
+        self.inconsistent_orders(goal)
     }
 
     /// A closed false scalar or mathematical assumption makes a path unreachable.
     /// Retain its exact value equations in the proof; the kernel independently
     /// evaluates the negated comparison and checks the transport back.
-    fn refute_closed_relation(&mut self, goal: &Proposition) -> Option<ProofNode> {
+    fn refute_closed_relation(
+        &mut self,
+        goal: &Proposition,
+        local_only: bool,
+    ) -> Option<ProofNode> {
         for index in 0..self.facts.len() {
             if self.facts[index].axiom.is_some() {
+                continue;
+            }
+            if local_only && !self.is_local_fact(&self.facts[index]) {
                 continue;
             }
             // Substitution can leave an impossible literal comparison as the
@@ -2323,37 +2417,27 @@ impl<'a> Prover<'a> {
     /// order proves the goal: what an arm assumes only adds premises. The
     /// exception is running out of combinations, which is reported as such.
     fn split(&mut self, goal: &Proposition) -> Option<ProofNode> {
-        let index = self.split_candidate(goal)?;
+        self.split_with_scope(goal, false)
+    }
+
+    fn split_with_scope(&mut self, goal: &Proposition, local_only: bool) -> Option<ProofNode> {
+        let index = self.split_candidate(goal, local_only)?;
         let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
             unreachable!("a split candidate is a disjunctive fact");
         };
-        // A k-way split turns this goal's one combination into k.
-        let Some(remaining) = self
-            .remaining_case_combinations
-            .checked_sub(parts.len().saturating_sub(1))
-        else {
-            self.case_combinations_exhausted = true;
-            return None;
-        };
+        let before = reserve_cases(
+            &mut self.remaining_case_combinations,
+            &mut self.case_combinations_exhausted,
+            parts.len(),
+        )?;
         let parts = parts.clone();
-        let before = self.remaining_case_combinations;
-        self.remaining_case_combinations = remaining;
         self.active_cuts.push(ActiveCut {
             proposition: self.facts[index].proposition().clone(),
             origin: self.facts[index].disjunction_origin(&self.facts),
         });
-        let mut branches = Vec::with_capacity(parts.len());
-        for part in &parts {
-            let Some(branch) = self.branch(part, goal) else {
-                break;
-            };
-            branches.push(branch);
-        }
+        let branches = self.prove_alternatives(&parts, goal, before);
         self.active_cuts.pop();
-        if branches.len() != parts.len() {
-            self.remaining_case_combinations = before;
-            return None;
-        }
+        let branches = branches?;
         // Failed cuts need no owned derivation of the disjunction. Facts
         // stay fixed while branches are checked, so expand this exact
         // selected source only after every alternative has proved the goal.
@@ -2371,8 +2455,79 @@ impl<'a> Prover<'a> {
         ))
     }
 
+    fn prove_alternatives(
+        &mut self,
+        parts: &[Proposition],
+        goal: &Proposition,
+        before: usize,
+    ) -> Option<Vec<ProofNode>> {
+        let mut branches = Vec::with_capacity(parts.len());
+        for part in parts {
+            let Some(branch) = self.branch(part, goal) else {
+                break;
+            };
+            branches.push(branch);
+        }
+        if branches.len() != parts.len() {
+            self.remaining_case_combinations = before;
+            return None;
+        }
+        Some(branches)
+    }
+
+    /// A Boolean equality can describe two cases for the same result. If neither
+    /// alternative follows alone, prove both under the result's two possible values.
+    fn split_boolean_alternatives(&mut self, goal: &Proposition) -> Option<ProofNode> {
+        let Proposition::Disjunction(alternatives) = goal else {
+            return None;
+        };
+        let [left, right] = alternatives.as_slice() else {
+            return None;
+        };
+        let mut opposite: Vec<_> = boolean_tests(right).collect();
+        if opposite.is_empty() {
+            return None;
+        }
+        opposite.sort_unstable();
+        let id = boolean_tests(left).find_map(|(id, polarity)| {
+            if opposite.binary_search(&(id, !polarity)).is_err() {
+                return None;
+            }
+            let subject = ScalarTerm::value(id, ScalarType::Boolean);
+            let fixed = [false, true].into_iter().any(|literal| {
+                let value = ScalarTerm::Boolean(literal);
+                self.exact_fact(&Proposition::Equal(subject.clone(), value.clone()))
+                    .is_some()
+                    || self
+                        .exact_fact(&Proposition::Equal(value, subject.clone()))
+                        .is_some()
+            });
+            (!fixed).then_some(id)
+        })?;
+        let value = ScalarTerm::value(id, ScalarType::Boolean);
+        let parts = [false, true]
+            .map(|literal| Proposition::Equal(value.clone(), ScalarTerm::Boolean(literal)));
+        let before = reserve_cases(
+            &mut self.remaining_case_combinations,
+            &mut self.case_combinations_exhausted,
+            parts.len(),
+        )?;
+        let branches = self.prove_alternatives(&parts, goal, before)?;
+        let cases = node(
+            Proposition::Disjunction(parts.into()),
+            ProofRule::StructuralCaseExhaustion,
+        );
+        Some(node(
+            goal.clone(),
+            ProofRule::DisjunctionElimination {
+                disjunction: Box::new(cases),
+                branches,
+            },
+        ))
+    }
+
     /// The disjunctive fact `split` cuts for `goal`, if any.
-    fn split_candidate(&mut self, goal: &Proposition) -> Option<usize> {
+    fn split_candidate(&mut self, goal: &Proposition, local_only: bool) -> Option<usize> {
         let mut connected_values: Option<Vec<ValueId>> = None;
         // `None` for `Falsehood`: every disjunction is a candidate.
         let subjects = (!matches!(goal, Proposition::Falsehood)).then(|| {
@@ -2388,6 +2543,9 @@ impl<'a> Prover<'a> {
             let Proposition::Disjunction(parts) = fact.proposition() else {
                 continue;
             };
+            if local_only && !self.is_local_fact(fact) {
+                continue;
+            }
             let origin = fact.disjunction_origin(&self.facts);
             // An active cut supplies no new information.
             if self.active_cuts.iter().any(|active| {
@@ -4060,7 +4218,8 @@ impl<'a> Prover<'a> {
             self.activity.sign_queries += 1;
         }
         let zero = ScalarTerm::integer(integer, integer.zero()).ok()?;
-        self.prove(&Proposition::LessThan(zero, term.clone())).ok()
+        self.prove_direct_subgoal(&Proposition::LessThan(zero, term.clone()))
+            .ok()
     }
 
     /// A proof of `0 <= term`.
@@ -4070,7 +4229,7 @@ impl<'a> Prover<'a> {
             self.activity.sign_queries += 1;
         }
         let zero = ScalarTerm::integer(integer, integer.zero()).ok()?;
-        self.prove(&Proposition::LessOrEqual(zero, term.clone()))
+        self.prove_direct_subgoal(&Proposition::LessOrEqual(zero, term.clone()))
             .ok()
     }
 

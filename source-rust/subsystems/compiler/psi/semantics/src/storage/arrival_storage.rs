@@ -79,8 +79,7 @@ pub fn borrowed_view_payload_parameter<'types>(
     parameter: &StructuralParameterDeclaration,
     declarations: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration>,
 ) -> bool {
-    let Some(declaration) =
-        exactly_one(declarations, |row| row.id == parameter.structural_type)
+    let Some(declaration) = exactly_one(declarations, |row| row.id == parameter.structural_type)
     else {
         return false;
     };
@@ -130,8 +129,7 @@ pub fn descriptor_parameter_access<'types>(
         Some(parameter.access)
     } else if declarations.clone().any(|row| {
         row.id == parameter.structural_type
-            && crate::references::reference_views::descriptor_declared_access(&row.shape)
-                .is_some()
+            && crate::references::reference_views::descriptor_declared_access(&row.shape).is_some()
     }) {
         borrowed_storage_reference_ceiling(parameter, declarations)
     } else {
@@ -208,8 +206,7 @@ pub fn structural_argument_source(
         return Some(std::borrow::Cow::Borrowed(parameter));
     }
     let root = exactly_one(machine.structural_places.iter(), |root| root.id == place)?;
-    let (structural_type, multiplicity, qualifications, projected, additional) = match root.kind
-    {
+    let (structural_type, multiplicity, qualifications, projected, additional) = match root.kind {
         StructuralPlaceKind::OperationResult {
             producer,
             structural_type,
@@ -235,8 +232,7 @@ pub fn structural_argument_source(
                 |operation| matches!(operation.kind, terminal_psi::OperationKind::EstablishByteSequenceLiteral { destination, .. } if destination == place),
             )?;
             let terminal_psi::OperationKind::EstablishByteSequenceLiteral {
-                qualifications,
-                ..
+                qualifications, ..
             } = &operation.kind
             else {
                 return None;
@@ -366,12 +362,8 @@ pub fn structural_projection_authority(
         let prefix = &argument.path[..position];
         if *step == terminal_psi::StructuralPathSegment::Referent {
             let terminal_psi::StructuralTypeShape::Reference { access: parent, .. } =
-                &crate::runtime_structural_path_tip(
-                    types.iter(),
-                    source.structural_type,
-                    prefix,
-                )?
-                .shape
+                &crate::runtime_structural_path_tip(types.iter(), source.structural_type, prefix)?
+                    .shape
             else {
                 return None;
             };

@@ -1067,7 +1067,8 @@ fn evaluate_indexed_const_domain(
                 Some(domain)
                     if matches.next().is_none()
                         && !domain.type_parameters.is_empty()
-                        && module_path(selection, domain.name.source_span().source_id).is_none() =>
+                        && module_path(selection, domain.name.source_span().source_id)
+                            .is_none() =>
                 {
                     Some(domain)
                 }

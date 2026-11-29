@@ -225,7 +225,10 @@ fn a_case_test_beside_an_alternative_is_a_proposition_over_the_entry_case() {
             .nth(1),
         "the twin differs in the argument's case"
     );
-    assert_eq!(one_call_requirement(ALTERNATIVE_BAD), UNPROVED_BOOLEAN);
+    assert_eq!(
+        one_call_requirement(ALTERNATIVE_BAD),
+        "the established Boolean value is the opposite of the required value"
+    );
     // Without `!flag` the disjunction alone does not give `take` its case.
     assert_eq!(
         one_call_requirement(&alternative(" requires !flag", "")),
@@ -416,4 +419,25 @@ fn a_guarded_payload_guarantee_is_known_in_the_arm_that_selects_its_case() {
         one_call_requirement(&program(">=")),
         "the bounds do not decide the comparison"
     );
+}
+
+#[test]
+fn both_truth_values_of_an_integer_comparison_can_establish_an_equivalence() {
+    let template =
+        include_str!("../../tests/fixtures/clause_terms/pass/integer_order_equivalence/build.omg");
+    let strict = "(x < y) == (x <= y && x != y)";
+    for (equivalence, wrong) in [
+        (strict, "(x < y) == (x <= y && x == y)"),
+        (
+            "(x <= y) == (x < y || x == y)",
+            "(x < y) == (x < y || x == y)",
+        ),
+        (
+            "(x == y) == (x <= y && y <= x)",
+            "(x == y) == (x <= y && x <= y)",
+        ),
+    ] {
+        accepted(&template.replace(strict, equivalence));
+        assert!(!unproved(&template.replace(strict, wrong)).is_empty());
+    }
 }

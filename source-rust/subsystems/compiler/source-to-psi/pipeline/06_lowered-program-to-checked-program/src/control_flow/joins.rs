@@ -86,6 +86,11 @@ struct CheckedJoinFacts {
     premises: Vec<(terminal_check_tables::values::KnowledgeRow, Proposition)>,
     additions: Vec<(terminal_check_tables::values::KnowledgeRow, Proposition)>,
     declared: Vec<(BlockId, Proposition)>,
+    /// Kernel-verified `Discharged::Certificate` verdicts from the inference
+    /// pass when every arrival was discharged by a bounded certificate (none
+    /// depended on `law_instances`). Reused directly by `finish_discharge`
+    /// whenever `restore` confirms identical premises and `unreached`.
+    verdicts: Option<Vec<(usize, Discharged)>>,
 }
 
 impl CheckedJoinFacts {
@@ -243,6 +248,7 @@ impl JoinPlan {
     }
 
     pub(crate) fn discard_checked(&self) {
+        artifacts::compile_timings::counters::record_join_plan_discard();
         self.checked.lock().expect("join facts").take();
     }
 
@@ -632,11 +638,31 @@ fn infer<'a>(
             continue;
         }
         let declared = predicate_row(tables, join.id);
-        // A single forward arrival binds its values even inside a larger loop.
-        let dominating_bindings =
-            (declared.is_none() || candidate.edges.len() == 1 || !candidate.cyclic)
-                .then_some(graph);
+        let declared_is_truth = declared.is_some_and(|row| {
+            tables
+                .knowledge
+                .get(row)
+                .and_then(|k| tables.propositions.get(k.proposition))
+                .as_ref()
+                == Some(&Proposition::Truth)
+        });
+        let dominating_facts = (declared.is_none() || !candidate.cyclic).then_some(graph);
+        // A qualification edge (declaring Truth) with a single forward arrival
+        // binds its supplied values even inside a larger loop, without
+        // republishing dominating facts across declared loop states.
+        let binding_scope = dominating_facts
+            .or_else(|| (declared_is_truth && candidate.edges.len() == 1).then_some(graph));
         let skip = candidate.skip;
+        let has_int_params = !skip
+            && join
+                .parameters
+                .iter()
+                .any(|parameter| matches!(parameter.scalar_type, ScalarType::Integer(_)));
+        let mut knowledge = if has_int_params {
+            Some(crate::KnowledgeIndex::new(graph, tables)?)
+        } else {
+            None
+        };
         let mut disjuncts = Vec::new();
         for &(edge, source) in &plan.incoming[candidate.edges.clone()] {
             let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
@@ -644,12 +670,12 @@ fn infer<'a>(
             let at_edge = ProgramPoint::Edge(edge);
             // A later backedge or dispatch arm discards the whole predicate.
             // Keep validating the preceding arrivals even in that case.
-            let bounds = if skip {
-                Vec::new()
-            } else {
+            let bounds = if let Some(knowledge) = &mut knowledge {
                 argument_bounds(
-                    id, tables, graph, context, join, at_edge, arguments, activity,
+                    id, tables, graph, knowledge, context, join, edge, at_edge, arguments, activity,
                 )
+            } else {
+                Vec::new()
             };
             let mut snapshot_bindings = Vec::new();
             if !snapshots.is_empty() {
@@ -697,7 +723,8 @@ fn infer<'a>(
                 context,
                 join,
                 at_edge,
-                dominating_bindings,
+                dominating_facts,
+                binding_scope,
                 arguments,
                 snapshot_bindings,
                 bounds,
@@ -841,24 +868,29 @@ fn argument_bounds(
     id: MachineId,
     tables: &MachineTables,
     graph: &Graph,
+    knowledge: &mut crate::KnowledgeIndex<'_>,
     context: &PropositionContext,
     join: &terminal_psi::Block,
+    edge: EdgeId,
     at_edge: ProgramPoint,
     arguments: &[ValueId],
     activity: &mut crate::ProofSearchActivity,
 ) -> Vec<Proposition> {
     let mut bounds = Vec::new();
-    if !join
+    let int_args: Vec<ValueId> = join
         .parameters
         .iter()
-        .any(|parameter| matches!(parameter.scalar_type, ScalarType::Integer(_)))
-    {
+        .zip(arguments)
+        .filter_map(|(parameter, &argument)| {
+            matches!(parameter.scalar_type, ScalarType::Integer(_)).then_some(argument)
+        })
+        .collect();
+    if int_args.is_empty() {
         return bounds;
     }
-    let Some(identity) = ObligationId::new(1) else {
-        return bounds;
-    };
-    let Ok(known) = crate::hypotheses(graph, tables, id, identity, at_edge) else {
+    let Ok(known) =
+        knowledge.narrowed_for_values(graph, tables, id, Construct::Edge(edge), at_edge, &int_args)
+    else {
         return bounds;
     };
     let mut prover = crate::prove::Prover::new(
@@ -899,11 +931,14 @@ fn describe(
     join: &terminal_psi::Block,
     at_edge: ProgramPoint,
     dominating_bindings: Option<&Graph>,
+    binding_scope: Option<&Graph>,
     arguments: &[ValueId],
     snapshot_bindings: Vec<Proposition>,
     bounds: Vec<Proposition>,
 ) -> Checked<Proposition> {
     let entry = ProgramPoint::BlockEntry(join.id);
+    let in_binding_scope =
+        |proposition: &Proposition| in_scope(lowered, tables, binding_scope, join.id, proposition);
     let in_scope = |proposition: &Proposition| {
         in_scope(lowered, tables, dominating_bindings, join.id, proposition)
     };
@@ -1042,6 +1077,7 @@ fn describe(
         named
     };
     let mut parts = bounds;
+    parts.retain(|part| *part != Proposition::Falsehood && in_scope(part));
     let renaming: Vec<_> = arguments
         .iter()
         .copied()
@@ -1067,7 +1103,9 @@ fn describe(
             && let Ok(defined) = definitions.substitute(&binding)
             && defined != binding
         {
-            parts.push(defined);
+            if in_binding_scope(&defined) {
+                parts.push(defined);
+            }
             // A cyclic parameter is rebound. Its expanded arrival describes
             // that iteration; the incoming identity must not shadow it when
             // checking arithmetic on the next visit to a ranked head.
@@ -1075,7 +1113,9 @@ fn describe(
                 continue;
             }
         }
-        parts.push(binding);
+        if in_binding_scope(&binding) {
+            parts.push(binding);
+        }
     }
     for (justification, proposition, path) in &available {
         // A dominating fact about an argument is not yet a fact about the
@@ -1129,7 +1169,7 @@ fn describe(
     // A part outside the scope, or one this route does not state (a
     // contradiction, which would make the disjunct unprovable here), is left
     // out: that weakens the disjunct, never strengthens it.
-    parts.retain(|part| *part != Proposition::Falsehood && in_scope(part));
+    parts.retain(|part| *part != Proposition::Falsehood);
     Ok(connective(parts, true))
 }
 
@@ -1315,20 +1355,38 @@ pub(crate) fn check<'a>(
     let restored = if reuse {
         let checked = machine.plan.checked.lock().expect("join facts");
         checked.as_ref().and_then(|facts| {
-            facts
-                .restore(tables, machine.unreached)
-                .then(|| facts.declared.clone())
+            facts.restore(tables, machine.unreached).then(|| {
+                (
+                    facts.declared.clone(),
+                    decided.is_some().then(|| facts.verdicts.clone()).flatten(),
+                )
+            })
         })
     } else {
         None
     };
-    let declared = if let Some(declared) = restored {
+    let declared = if let Some((declared, cached_verdicts)) = restored {
         if decided.is_none() {
             return Ok(Vec::new());
         }
-        // Final discharge must issue each arrival's verdict in its final law scope.
+        if let (Some(verdicts), Some(cached)) = (decided.as_deref_mut(), cached_verdicts) {
+            for (index, discharged) in cached {
+                let slot = verdicts.get_mut(index).ok_or_else(|| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine.id,
+                        Construct::Machine,
+                        "cached join verdict is past the end of the verdicts",
+                    )
+                })?;
+                *slot = Some(Ok(discharged));
+            }
+            return Ok(Vec::new());
+        }
+        // Final discharge must issue identity verdicts in the final law scope.
         declared
     } else {
+        artifacts::compile_timings::counters::record_join_prepare();
         prepare(
             machine.plan,
             machine.lowered,
@@ -1345,6 +1403,9 @@ pub(crate) fn check<'a>(
     let mut all_proved = true;
     let mut weakened = Vec::new();
     let mut changed_since = 0;
+    let save_verdicts = reuse && decided.is_none();
+    let mut saved_verdicts =
+        save_verdicts.then(|| Vec::with_capacity(machine.plan.obligations.len()));
     loop {
         // An arrival wave reads one set of predicates. A failed arrival can change
         // a predicate only after all arrivals in this wave have been decided.
@@ -1449,6 +1510,15 @@ pub(crate) fn check<'a>(
                     .get_mut(index)
                     .ok_or_else(|| refuse("the obligation is past the end of the verdicts"))? =
                     Some(verdict);
+            } else if let Some(saved) = &mut saved_verdicts {
+                match verdict {
+                    Ok(discharged @ Discharged::Certificate(_)) => {
+                        saved.push((index, discharged));
+                    }
+                    _ => {
+                        saved_verdicts = None;
+                    }
+                }
             }
         }
         changed_since = weakened.len();
@@ -1505,6 +1575,7 @@ pub(crate) fn check<'a>(
                         premises,
                         additions,
                         declared,
+                        verdicts: saved_verdicts,
                     });
                 }
             }

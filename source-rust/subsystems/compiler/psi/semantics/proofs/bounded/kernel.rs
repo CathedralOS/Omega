@@ -15,6 +15,8 @@ use semantic_vocabulary::{IntegerMathTerm, Proposition, PropositionContext, Scal
 use std::cmp::Ordering;
 pub use terminal_psi::PrimitiveJudgment;
 
+mod bitwise_equality;
+
 pub fn decide_primitive(
     context: &PropositionContext,
     proposition: &Proposition,
@@ -67,6 +69,8 @@ pub fn decide_primitive(
             } else if let Some((left, right)) = proposition.as_equal() {
                 crate::integer_rules::wrapping_equality::equal(left, right)
                     .map_err(KernelError::ClosedIntegerEvaluation)?
+                    || bitwise_equality::equal(left, right)
+                        .map_err(KernelError::ClosedIntegerEvaluation)?
             } else {
                 false
             }
