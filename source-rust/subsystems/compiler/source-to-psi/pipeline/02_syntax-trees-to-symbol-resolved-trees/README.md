@@ -32,7 +32,9 @@ mathematical definition or machine signature. The resolver records the
 selected core universe sort in the local scope before resolving later
 parameters. Their type references select the local binder even when a
 package type has the same name. A scalar value binder occupies only the
-value role.
+value role. Inside a foundation sort such as `Type<max(u, succ(v))>`, the
+resolver selects the universe operations and the lexical binders for `u` and
+`v`. Typing preserves those selections for the proof reader.
 
 A mathematical match binds each payload to the field selected by its case.
 References in the arm carry that field symbol and the captured subject, just
