@@ -2643,6 +2643,14 @@ impl Program<'_> {
         if let ExpressionNode::Member(member) = table.expression(expression)
             && matches!(usage, ClauseUse::Value(_))
         {
+            // An admitted storage projection was read at its own place above.
+            // A formal or result reaching this path has no constructed fields to unpack.
+            if let ExpressionNode::Name(path) = table.expression(member.receiver)
+                && (path.reserved_result_of.is_valid()
+                    || scope.slots.iter().any(|slot| slot.symbol == path.symbol))
+            {
+                return Err(unavailable("clause that projects a formal or result"));
+            }
             let receiver = self.clause_term(id, scope, member.receiver, ClauseUse::Value(None))?;
             let ClauseTerm::Constructed(ValueType::Record(record, _, _), mut fields) = receiver
             else {
