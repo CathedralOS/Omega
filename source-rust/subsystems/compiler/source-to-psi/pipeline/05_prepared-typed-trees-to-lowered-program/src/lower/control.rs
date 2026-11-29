@@ -5,6 +5,8 @@ A record value returns through `ReturnStructural`, naming the root that
 holds it.
 */
 
+mod conditions;
+
 use semantic_vocabulary::{
     BlockId, CrashCause, EdgeId, MachineId, ObligationId, PlaceId, Proposition, ScalarTerm,
     ScalarType, ValueId,
@@ -669,82 +671,16 @@ impl Lowering<'_> {
         }
     }
 
-    /// Branch directly on each conjunct. A successful arm is dominated by
-    /// the actual membership tests that make its payload reads valid. Every
-    /// first-false edge continues at the next arm with the observed result.
     fn guarded_arm(
         &mut self,
         guard: &Expression,
         target: &Target,
         source: SourceOrigin,
     ) -> Evaluation<()> {
-        let mut tests = logical_operands(guard, true);
-        let mut test = tests.next().expect("a guard has at least one operand");
-        let mut condition = continuing!(self.scalar(test));
-        let decided_in = self.current()?;
-        let mut next = tests.next();
-        let destination_source = |more| {
-            if more {
-                SourceOrigin::Unpositioned(Unpositioned::ShortCircuitRight)
-            } else {
-                source
-            }
-        };
-        let mut destination = self.block(destination_source(next.is_some()));
-        let rest = self.block(SourceOrigin::Unpositioned(
-            Unpositioned::DispatchContinuation,
-        ));
-        let joined = if next.is_some() {
-            let value = self.value(
-                ScalarType::Boolean,
-                ValueOrigin::BlockParameter {
-                    block: rest,
-                    position: 0,
-                },
-            );
-            self.parameter(rest, value, ScalarType::Boolean)?;
-            Some(value)
-        } else {
-            None
-        };
-        let continuation = |condition| (rest, joined.map(|_| condition).into_iter().collect());
-        let not_taken = self.decision(joined.unwrap_or(condition), false)?;
-        let path_len = self.path.len();
-        let fallthrough = self.owns_body.then_some(crate::Branch {
-            block: rest,
-            decided_in,
-            arm: source.into(),
-            condition: guard.source.into(),
-        });
-        self.fallthrough = None;
-        loop {
-            self.branch(
-                condition,
-                (destination, Vec::new()),
-                continuation(condition),
-                test.source,
-            )?;
-            self.enter(destination);
-            self.path.push(self.decision(condition, true)?);
-            let Some(next_test) = next else {
-                self.authored_arm(destination, decided_in, source, guard.source);
-                let bound = self.slots.clone();
-                self.complete(target, source)?;
-                self.slots = bound;
-                break;
-            };
-            test = next_test;
-            let Reached::Value(value) = self.scalar(test)? else {
-                break;
-            };
-            condition = value;
-            next = tests.next();
-            destination = self.block(destination_source(next.is_some()));
-        }
-        self.path.truncate(path_len);
-        self.fallthrough = fallthrough;
-        self.enter(rest);
-        self.path.push(not_taken);
+        let remaining = continuing!(self.branch_condition_chain(guard, true, source, |this, _| {
+            this.complete(target, source)
+        }));
+        self.fallthrough = self.owns_body.then_some(remaining.branch);
         Ok(Reached::Value(()))
     }
 
@@ -947,6 +883,24 @@ impl Lowering<'_> {
         capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
         mut finish: impl FnMut(&mut Self, &Expression, Option<PlaceId>) -> Checked<()>,
     ) -> Evaluation<()> {
+        if let ExpressionKind::ShortCircuit { conjunction, .. } = &subject.kind
+            && let [(Selector::Value(pattern), first)] = arms
+            && let ExpressionKind::Boolean(expected) = pattern.kind
+            && let Some(other) = default
+        {
+            let (selected, remaining) = if expected == *conjunction {
+                (first, other)
+            } else {
+                (other, first)
+            };
+            return self.match_condition(
+                subject,
+                *conjunction,
+                (selected, remaining),
+                capture,
+                finish,
+            );
+        }
         if let Some(ValueType::Scalar(subject_type, _)) = subject.result {
             // A match without a subject tests only its conditions.
             let tested = if capture.is_none()
