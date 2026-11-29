@@ -415,3 +415,35 @@ machine build_entry() -> u32 {{
         );
     }
 }
+
+#[test]
+fn short_circuit_results_satisfy_their_boolean_contracts() {
+    for op in ["&&", "||"] {
+        let source = format!(
+            "public machine evaluate(a: bool, b: bool) -> bool
+            ensures result == (a {op} b) {{ a {op} b }}"
+        );
+        let accepted = super::entryless::judged(&source, false);
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "{accepted:?}"
+        );
+        for wrong in [
+            source.replace("ensures result ==", "ensures result !="),
+            source.replace(&format!("{{ a {op} b }}"), "{ a }"),
+        ] {
+            let refused = super::entryless::judged(&wrong, false);
+            let failures = match refused {
+                RouteVerdict::Rejected { unproved, .. } | RouteVerdict::Incomplete(unproved) => {
+                    unproved
+                }
+                verdict => panic!("expected refusal of the opposite result: {verdict:?}"),
+            };
+            assert!(failures.iter().any(|failure| matches!(
+                failure.kind,
+                ObligationKind::NormalGuarantee { .. }
+            )
+                && failure.statement.contains("exit from evaluate")));
+        }
+    }
+}
