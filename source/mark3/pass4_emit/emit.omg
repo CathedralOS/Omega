@@ -430,6 +430,38 @@ machine emit_log_not(out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, a0: u
     }
 }
 
+// Deref field read through `@Record` / `@mutable Record`:
+//   mov rax, [rbp - slot*8]; mov rax, [rax - f_idx*8] (48 8B 80 disp32); mov [dst], rax
+machine emit_deref_field_read(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, borrow_p: u64, f_idx: u64) -> bool {
+    transition p_slots <= 64 && dst_v > 0 && dst_v <= 128 && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < 64 && f_idx < 64 {
+        true -> do_dfr(ir, out, p_slots, dst_v, borrow_p, f_idx),
+        _ -> false
+    }
+    machine do_dfr(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, borrow_p: u64, f_idx: u64) -> bool
+    requires p_slots <= 64, dst_v <= 128, borrow_p < 64, f_idx < 64 {
+        emit_rbp_op(out, 139, place_slot(ir, borrow_p))
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 128) // 48 8B 80: mov rax, [rax + disp32]
+            && push_u32_le(out, neg_disp32((f_idx * 8) as u32))
+            && emit_rbp_op(out, 137, p_slots + dst_v)
+    }
+}
+
+// Deref field write through `@mutable Record`:
+//   mov rcx, [rbp - slot*8]; mov rax, [src_v]; mov [rcx - f_idx*8], rax (48 89 81 disp32)
+machine emit_deref_field_write(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, borrow_p: u64, src_v: u64, f_idx: u64) -> bool {
+    transition p_slots <= 64 && src_v > 0 && src_v <= 128 && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < 64 && f_idx < 64 {
+        true -> do_dfw(ir, out, p_slots, borrow_p, src_v, f_idx),
+        _ -> false
+    }
+    machine do_dfw(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, borrow_p: u64, src_v: u64, f_idx: u64) -> bool
+    requires p_slots <= 64, src_v <= 128, borrow_p < 64, f_idx < 64 {
+        emit_rbp_reg_op(out, 139, 141, place_slot(ir, borrow_p)) // mov rcx, [borrow_p]
+            && emit_rbp_op(out, 139, p_slots + src_v)            // mov rax, [src_v]
+            && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 129) // 48 89 81: mov [rcx + disp32], rax
+            && push_u32_le(out, neg_disp32((f_idx * 8) as u32))
+    }
+}
+
 // Bare ADD (0x03) or SUB (0x2B) — zero overflow/underflow branch!
 machine emit_binop(out: @mutable OutputBuffer, p_cnt: u64, dst_v: u64, a0: u64, a1: u64, alu_op: u8) -> bool {
     transition p_cnt <= 64 && dst_v > 0 && dst_v <= 128 && a0 > 0 && a0 <= 128 && a1 > 0 && a1 <= 128 {
@@ -773,8 +805,10 @@ public machine emit_x64_append(ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out: 
             ins.op == |fir|::OP_SHR         -> emit_shift(out, p_slots, ins.dst, ins.arg0, ins.arg1, true),
             ins.op == |fir|::OP_LOG_AND     -> emit_binop(out, p_slots, ins.dst, ins.arg0, ins.arg1, 35),
             ins.op == |fir|::OP_LOG_OR      -> emit_binop(out, p_slots, ins.dst, ins.arg0, ins.arg1, 11),
-            ins.op == |fir|::OP_LOG_NOT     -> emit_log_not(out, p_slots, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_RETURN      -> emit_return(out, p_slots, ins.arg0),
+            ins.op == |fir|::OP_LOG_NOT           -> emit_log_not(out, p_slots, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_DEREF_FIELD_READ  -> emit_deref_field_read(ir, out, p_slots, ins.dst, ins.arg0, ins.imm),
+            ins.op == |fir|::OP_DEREF_FIELD_WRITE -> emit_deref_field_write(ir, out, p_slots, ins.dst, ins.arg0, ins.imm),
+            ins.op == |fir|::OP_RETURN            -> emit_return(out, p_slots, ins.arg0),
             _                               -> false
         }
     }

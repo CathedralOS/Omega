@@ -90,18 +90,22 @@ public const OP_SHR: u8 = 27;         // dst = ValId, arg0 >> arg1 (proves arg1_
 public const OP_LOG_AND: u8 = 28;     // dst = ValId (bool), arg0 && arg1
 public const OP_LOG_OR: u8 = 29;      // dst = ValId (bool), arg0 || arg1
 public const OP_LOG_NOT: u8 = 30;     // dst = ValId (bool), !arg0
+public const OP_DEREF_FIELD_READ: u8 = 31;  // dst = ValId, arg0 = borrow PlaceId, imm = field_index
+public const OP_DEREF_FIELD_WRITE: u8 = 32; // dst = borrow PlaceId, arg0 = ValId, imm = field_index
+public const OP_ADD_WRAP: u8 = 33;    // dst = ValId, wrapping add (no overflow obligation)
+public const OP_SUB_WRAP: u8 = 34;    // dst = ValId, wrapping sub (no underflow obligation)
 
 // --- Flat POD records ---
 
 public data Place [copy] {
     kind: u8;         // PLACE_* constant; 0 = None (ZII).
-    mutable_flag: u8; // 1 = mutable (`let mutable`), 0 = immutable.
+    mutable_flag: u8; // 1 = mutable (`let mutable` or `@mutable`), 0 = immutable.
     type_id: u16;     // TY_* scalar/array/borrow type or TY_DATA_BASE + decl_id.
-    elem_type: u16;   // Element scalar TypeId for TY_ARRAY (0 otherwise).
+    elem_type: u16;   // Element scalar TypeId for TY_ARRAY, or pointee TypeId for TY_BORROW*.
     name_start: u64;  // Byte offset of binding name in src.
     name_len: u64;
     slot_offset: u64; // 1-based starting 8-byte frame slot (1..63).
-    field_count: u64; // 1 for scalars; member_count for `data`; N for `[T; N]`.
+    field_count: u64; // 1 for scalars/borrows; member_count for `data`; N for `[T; N]`.
 }
 
 public data Val [copy] {

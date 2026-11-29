@@ -467,20 +467,30 @@ requires m_idx < 509 {
 
     machine p_parse(src: @[u8], ts: @|lex|::TokenStream, p_idx: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires p_idx < 512 {
-        transition p_idx < 509 && p_cnt < 128 && tok_kind(ts, p_idx + 1) == |lex|::TOK_COLON && tok_kind(ts, p_idx + 2) == |lex|::TOK_IDENT {
-            true -> p_push(src, ts, p_idx, name_idx, flags, first_p, p_cnt, prog),
+        transition p_idx < 508 && p_cnt < 128 && tok_kind(ts, p_idx + 1) == |lex|::TOK_COLON {
+            true -> p_scan_ty(src, ts, p_idx, p_idx + 2, name_idx, flags, first_p, p_cnt, prog),
             _ -> fail_zero(prog, ts.tokens[p_idx].start)
         }
     }
 
-    machine p_push(src: @[u8], ts: @|lex|::TokenStream, p_idx: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, prog: @mutable |arena|::ProgramArena) -> u64
-    requires p_idx < 509, p_cnt < 128 {
+    machine p_scan_ty(src: @[u8], ts: @|lex|::TokenStream, p_idx: u64, cur: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires p_idx < 508, p_cnt < 128 {
+        let k: u16 = tok_kind(ts, cur);
+        transition {
+            (k == |lex|::TOK_COMMA || k == |lex|::TOK_RPAREN) && cur > p_idx + 2 -> p_push(src, ts, p_idx, cur, name_idx, flags, first_p, p_cnt, prog),
+            cur <= ts.count && cur < 511 -> p_scan_ty(src, ts, p_idx, cur + 1, name_idx, flags, first_p, p_cnt, prog),
+            _ -> fail_zero(prog, ts.tokens[p_idx].start)
+        }
+    }
+
+    machine p_push(src: @[u8], ts: @|lex|::TokenStream, p_idx: u64, end_i: u64, name_idx: u64, flags: u8, first_p: u64, p_cnt: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires p_idx < 508, p_cnt < 128, end_i > p_idx + 2 {
         let p_s: u64 = ts.tokens[p_idx].start;
         let p_l: u64 = ts.tokens[p_idx].len;
         let t_s: u64 = tok_start(ts, p_idx + 2);
-        let t_e: u64 = tok_end(ts, p_idx + 2);
+        let t_e: u64 = tok_end(ts, end_i - 1);
         transition t_e >= t_s {
-            true -> do_param(src, ts, p_idx + 3, name_idx, flags, first_p, p_cnt, p_s, p_l, t_s, t_e - t_s, prog),
+            true -> do_param(src, ts, end_i, name_idx, flags, first_p, p_cnt, p_s, p_l, t_s, t_e - t_s, prog),
             _ -> fail_zero(prog, p_s)
         }
     }

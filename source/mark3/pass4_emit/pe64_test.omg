@@ -126,6 +126,26 @@ machine test_elf64_same_output_buffer(
         && elf.bytes[132] == 15 && elf.bytes[133] == 5 // syscall (SYS_exit)
 }
 
+machine test_pe64_mutable_borrow_param(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive twin: mutating caller's Point.x through `@mutable Point` across a call + releasing the call loan!
+    let pos: [u8; 183] = "data Point { x: u8; y: u8; } machine set_x(p: @mutable Point, v: u8) { p.x = v; } machine main() -> u8 { let mutable pt: Point = Point { x: 10, y: 20 }; set_x(@mutable pt, 77); pt.x }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 1536;
+
+    // Negative twin: writing through shared `@Point` -> MUST REJECT!
+    let neg: [u8; 155] = "data Point { x: u8; y: u8; } machine bad(p: @Point, v: u8) { p.x = v; } machine main() -> u8 { let pt: Point = Point { x: 10, y: 20 }; bad(@pt, 77); pt.x }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -141,4 +161,5 @@ public machine run_all(
         && test_pe64_multi_file_modules(ts, prog, ir, cs, out, img)
         && test_pe64_nested_tail_loop_and_match(ts, prog, ir, cs, out, img)
         && test_elf64_same_output_buffer(ts, prog, ir, cs, out, img)
+        && test_pe64_mutable_borrow_param(ts, prog, ir, cs, out, img)
 }
