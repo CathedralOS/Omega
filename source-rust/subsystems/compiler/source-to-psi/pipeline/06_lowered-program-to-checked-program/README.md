@@ -264,6 +264,13 @@ conversion steps of a 65,536 budget for associativity, 1,660 and 1,659 for the
 two distributivity laws, 1,105 for commutativity. The largest law of
 `core/nat.omg` takes 5,628.
 
+For a finite sum applied to the theorem's type parameters, the checker
+proves each constructor case under its payload binders. A function binder
+in a goal introduces an arbitrary function of its declared type. The kernel
+checks the resulting case analysis and function abstractions at the theorem's
+declared universe levels. Its producer certificate retains those levels for
+independent verification inside the checker.
+
 When that finds no proof, the search tries again with products expanded over
 sums under the distributivity laws the conformance declares, so both sides
 reach one polynomial form. A product whose sum is on the side its law states

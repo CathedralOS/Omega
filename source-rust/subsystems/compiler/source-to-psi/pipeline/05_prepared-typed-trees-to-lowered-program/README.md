@@ -33,6 +33,12 @@ closed types. Each constructor takes those types in declaration order. A
 match supplies one branch per case and binds its declared payload fields.
 The kernel checks the branch results at the function's declared type.
 
+A theorem can inspect an erased sum to prove a named proposition about
+arbitrary mathematical functions. Stage 05 reads its ordinary transition
+arms and records the goal at each constructor. The statement binds the
+declared universe levels, carrier types and erased value. Executable machines
+still require an available value for a dispatch.
+
 Data that contains itself by value has no storage, so a machine over it never
 runs. Such declarations take a second route: [mathematics.rs](src/mathematics.rs)
 reads them with the same reader, in a reader of its own so none of them is

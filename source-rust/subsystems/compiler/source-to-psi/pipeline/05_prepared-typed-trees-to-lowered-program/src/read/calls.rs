@@ -3518,6 +3518,11 @@ impl<'t> Program<'t> {
         {
             return Ok(None);
         }
+        // The theorem and this lexical step share the very same mathematical
+        // binders. Its open declaration checks the step at those binders.
+        if self.open_type_template(machine) && self.in_named_law(machine) {
+            return Ok(None);
+        }
         self.application_arguments(
             id,
             caller,
