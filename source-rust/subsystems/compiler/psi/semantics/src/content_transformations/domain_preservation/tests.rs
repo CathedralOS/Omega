@@ -4,8 +4,8 @@ use semantic_vocabulary::{
     StructuralFieldId,
 };
 use terminal_psi::{
-    BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
-    StructuralFieldType, StructuralTypeShape, TerminalIdentityIndex,
+    BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,
+    StructuralTypeShape, TerminalIdentityIndex,
 };
 
 #[test]
@@ -24,11 +24,9 @@ fn extent_predicates_keep_the_exact_subject_carrier_and_storage_dependency() {
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: true,
         nominal_cleanup: None,
-        shape: StructuralTypeShape::ByteSequence(
-            terminal_psi::ByteSequenceCarrier::BorrowedView {
-                access: Some(terminal_psi::StructuralAccess::SharedBorrow),
-            },
-        ),
+        shape: StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+            access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+        }),
         scalar_restriction: None,
     }];
     let predicate = |root, path, scalar_type| StructuralDomainPredicate {
@@ -126,9 +124,7 @@ fn case_tests_and_payload_reads_close_over_the_subjects_declared_case() {
                             id: low,
                             identity: TerminalIdentityIndex(5),
                             relevance: BindingRelevance::Relevant,
-                            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
-                                integer,
-                            )),
+                            field_type: StructuralFieldType::Scalar(ScalarType::Integer(integer)),
                             storage: None,
                         }],
                     },
@@ -140,9 +136,8 @@ fn case_tests_and_payload_reads_close_over_the_subjects_declared_case() {
         subject,
         proposition,
     };
-    let closed = |proposition| {
-        domain_predicate_is_closed(types.iter(), carrier, &predicate(proposition))
-    };
+    let closed =
+        |proposition| domain_predicate_is_closed(types.iter(), carrier, &predicate(proposition));
     let membership = |root, case| Proposition::StructuralCaseMembership {
         subject: StructuralCaseSubject::new(root, Vec::new()),
         case: case_id(case),

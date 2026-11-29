@@ -89,7 +89,7 @@ pub(crate) fn install(
     parallel: bool,
 ) -> Checked<()> {
     let mut unsupported: Vec<terminal_check_tables::Refusal> = Vec::new();
-    let (candidates, advance) = {
+    let (candidates, advance, carried) = {
         let module = &*module;
         let walks = ModuleWalks::new(module, nominal_calls);
         let candidates = walks
@@ -134,7 +134,7 @@ pub(crate) fn install(
                     })
                     .collect()
             };
-        (candidates, advance)
+        (candidates, advance, walks.into_reusable())
     };
     let sources_ref = &*sources;
     let mut pending_sources: Vec<(MachineId, Vec<terminal_check_tables::program::SourceOrigin>)> =
@@ -146,6 +146,7 @@ pub(crate) fn install(
         module,
         nominal_calls,
         advance,
+        carried,
         |walks, machine| plan_machine_reference_ends(walks, machine, &candidates, sources_ref),
         |planned| match planned {
             Ok(Some(plan)) => Some(plan.graphed_machines.as_slice()),

@@ -79,11 +79,10 @@ fn unresolved_views_keep_loans_without_becoming_reference_authority() {
         crate::reference_result_contents(&types, &[], &declaration, &contents),
         Err("reference result retains an unresolved spatial origin")
     );
-    types[1].shape = StructuralTypeShape::ByteSequence(
-        terminal_psi::ByteSequenceCarrier::BorrowedView {
+    types[1].shape =
+        StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
             access: Some(StructuralAccess::SharedBorrow),
-        },
-    );
+        });
     assert_eq!(
         crate::reference_result_contents(&types, &[], &declaration, &contents),
         Ok(Vec::new())
@@ -231,8 +230,7 @@ fn observe(
 
 #[test]
 fn undemanded_rows_still_reject_malformed_mappings_without_a_graph() {
-    let (types, mut result, declaration) =
-        declarations(StructuralAccess::MutableBorrow);
+    let (types, mut result, declaration) = declarations(StructuralAccess::MutableBorrow);
     let repeated = [
         mapping(ReferenceOriginExtent::Projected),
         mapping(ReferenceOriginExtent::Projected),

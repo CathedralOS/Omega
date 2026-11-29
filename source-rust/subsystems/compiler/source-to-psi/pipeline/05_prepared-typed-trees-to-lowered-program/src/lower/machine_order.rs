@@ -19,8 +19,8 @@ use semantic_vocabulary::MachineId;
 use terminal_check_tables::program::{MachineSources, SourceOrigin};
 use terminal_check_tables::{Construct, RefusalReason};
 use terminal_psi::{TerminalMachine, TerminalModule};
-use terminal_semantics::ModuleAnalyses;
 use terminal_semantics::plain_affine::{self, MachineAffine, Site};
+use terminal_semantics::{ModuleAnalyses, ReusableModuleAnalyses};
 
 /// What every affine walk over one unchanged module shares. A round borrows
 /// the module, so nothing can edit the module while the round exists. A pass
@@ -41,12 +41,29 @@ impl<'m> ModuleWalks<'m> {
         module: &'m TerminalModule,
         nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
     ) -> Self {
+        Self::from_reusable(module, nominal_calls, None, &[])
+    }
+
+    pub(crate) fn into_reusable(self) -> Option<ReusableModuleAnalyses> {
+        self.analyses.map(ModuleAnalyses::into_reusable)
+    }
+
+    pub(crate) fn from_reusable(
+        module: &'m TerminalModule,
+        nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
+        carried: Option<ReusableModuleAnalyses>,
+        mutated_slots: &[usize],
+    ) -> Self {
+        let analyses = match carried {
+            Some(carried) => ModuleAnalyses::from_reusable(module, carried, mutated_slots),
+            None => ModuleAnalyses::new(module),
+        }
+        .map(|analyses| analyses.with_nominal_calls(nominal_calls))
+        .ok();
         Self {
             module,
             nominal_calls,
-            analyses: ModuleAnalyses::new(module)
-                .map(|a| a.with_nominal_calls(nominal_calls))
-                .ok(),
+            analyses,
         }
     }
 
@@ -128,23 +145,26 @@ pub(crate) fn plan_then_apply_with<Plan: Send, Error>(
     mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<bool, Error>,
 ) -> Result<(), Error> {
     let count = module.machines.len();
-    let advance: Vec<Option<Plan>> = if parallel && count >= 2 {
-        use rayon::prelude::*;
-        let module = &*module;
-        let walks = ModuleWalks::new(module, nominal_calls);
-        module
-            .machines
-            .par_iter()
-            .with_max_len(1)
-            .map(|machine| Some(plan(&walks, machine)))
-            .collect()
-    } else {
-        (0..count).map(|_| None).collect()
-    };
+    let (advance, carried): (Vec<Option<Plan>>, Option<ReusableModuleAnalyses>) =
+        if parallel && count >= 2 {
+            use rayon::prelude::*;
+            let module = &*module;
+            let walks = ModuleWalks::new(module, nominal_calls);
+            let advance = module
+                .machines
+                .par_iter()
+                .with_max_len(1)
+                .map(|machine| Some(plan(&walks, machine)))
+                .collect();
+            (advance, walks.into_reusable())
+        } else {
+            ((0..count).map(|_| None).collect(), None)
+        };
     plan_then_apply_from_advance(
         module,
         nominal_calls,
         advance,
+        carried,
         plan,
         reads,
         |machine, _, planned| apply(machine, planned),
@@ -155,6 +175,7 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     mut advance: Vec<Option<Plan>>,
+    mut carried: Option<ReusableModuleAnalyses>,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(
@@ -167,8 +188,8 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
     // When every machine has an advance plan with a known read set, apply in
     // callees-first topological waves: a machine waits until all of its callees
     // are finalized, then is re-planned at most once (in parallel with its
-    // wave) against those final callees instead of triggering one sequential
-    // `ModuleWalks` rebuild per mutated helper.
+    // wave) against one shared `ModuleWalks` that reuses unchanged descriptor
+    // rows from the previous wave.
     let can_wave = count >= 2
         && worker_budget::current_workers() > 1
         && advance
@@ -180,6 +201,7 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
             unapplied.insert(machine.id);
         }
         let mut mutated = arena::IdSet::new();
+        let mut dirty_slots: Vec<usize> = Vec::new();
         let mut remaining: Vec<usize> = (0..count).collect();
         while !remaining.is_empty() {
             let mut wave = Vec::new();
@@ -213,10 +235,18 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
                 })
                 .collect();
             if !stale.is_empty() {
-                let refreshed: Vec<(usize, Plan)> = {
+                let (refreshed, next_carried): (
+                    Vec<(usize, Plan)>,
+                    Option<ReusableModuleAnalyses>,
+                ) = {
                     let module = &*module;
-                    let walks = ModuleWalks::new(module, nominal_calls);
-                    if stale.len() >= 2 {
+                    let walks = ModuleWalks::from_reusable(
+                        module,
+                        nominal_calls,
+                        carried.take(),
+                        &dirty_slots,
+                    );
+                    let refreshed = if stale.len() >= 2 {
                         use rayon::prelude::*;
                         stale
                             .into_par_iter()
@@ -228,8 +258,11 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
                             .into_iter()
                             .map(|index| (index, plan(&walks, &module.machines[index])))
                             .collect()
-                    }
+                    };
+                    (refreshed, walks.into_reusable())
                 };
+                carried = next_carried;
+                dirty_slots.clear();
                 for (index, planned) in refreshed {
                     advance[index] = Some(planned);
                 }
@@ -243,6 +276,7 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
                     planned,
                 )? {
                     mutated.insert(id);
+                    dirty_slots.push(index);
                 }
                 unapplied.remove(id);
             }

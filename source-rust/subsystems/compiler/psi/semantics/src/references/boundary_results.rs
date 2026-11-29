@@ -127,7 +127,8 @@ fn provider_reference_outputs(rows: &DescriptorRowSource<'_, '_>) -> Result<(), 
 
     let module = rows.module();
     let candidates = module
-        .interfaces.provider_candidates
+        .interfaces
+        .provider_candidates
         .iter()
         .filter_map(|candidate| {
             let boundary = module.boundary_machine(candidate.boundary)?;

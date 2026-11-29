@@ -44,7 +44,8 @@ fn required_domains(module: &TerminalModule, domain: Domain) -> Option<Vec<Domai
                     .collect()
             }),
         Domain::Structural(id) => module
-            .types.structural_domains
+            .types
+            .structural_domains
             .iter()
             .find(|domain| domain.id == id)
             .and_then(|domain| domain.required_domain_closure(&module.types.structural_domains))
@@ -79,8 +80,11 @@ fn declared_scalar_domains<'module>(
     {
         crate::scalar_qualifications::field_qualifications(module, field.id)
     } else {
-        let tip =
-            crate::runtime_structural_path_tip(module.types.structural_types.iter(), carrier, &path)?;
+        let tip = crate::runtime_structural_path_tip(
+            module.types.structural_types.iter(),
+            carrier,
+            &path,
+        )?;
         crate::scalar_qualifications::primitive_qualifications(module, tip.id)
     };
     crate::scalar_qualifications::qualification_domains(module, set)
@@ -773,13 +777,19 @@ fn structural_declaration(
         facts.push(Fact {
             subject: Subject::Storage {
                 version: ContentPlaceVersion::Current,
-                location: descriptor_location(&module.types.structural_types, root, ty, &row.path, None)
-                    .ok_or_else(|| {
-                        unavailable(
-                            machine,
-                            "declared membership lost its concrete structural path",
-                        )
-                    })?,
+                location: descriptor_location(
+                    &module.types.structural_types,
+                    root,
+                    ty,
+                    &row.path,
+                    None,
+                )
+                .ok_or_else(|| {
+                    unavailable(
+                        machine,
+                        "declared membership lost its concrete structural path",
+                    )
+                })?,
             },
             domain: Domain::Structural(row.domain),
         });
@@ -1090,7 +1100,8 @@ fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, ReturnPro
     // Pure predicates are still ordinary postconditions. Retain their header
     // rows, but do not invent an additional issuer obligation for their bodies.
     let predicates = module
-        .types.scalar_qualifications
+        .types
+        .scalar_qualifications
         .domains
         .iter()
         .filter(|domain| {
@@ -1099,7 +1110,8 @@ fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, ReturnPro
         .map(|domain| Domain::Scalar(domain.id))
         .chain(
             module
-                .types.structural_domains
+                .types
+                .structural_domains
                 .iter()
                 .filter(|domain| domain.is_pure_predicate() && domain.byte_predicate.is_none())
                 .map(|domain| Domain::Structural(domain.id)),
@@ -1235,7 +1247,8 @@ fn prepare_promises(module: &TerminalModule) -> Judged<Vec<(MachineId, ReturnPro
     }
     for descriptor in &module.execution.callables.descriptors {
         let contract = module
-            .execution.callables
+            .execution
+            .callables
             .contract(descriptor.contract)
             .ok_or_else(|| {
                 unavailable(
@@ -1573,7 +1586,8 @@ fn validate_predicates<'a>(
                     Domain::Structural(domain),
                 ) => {
                     let domain = module
-                        .types.structural_domains
+                        .types
+                        .structural_domains
                         .iter()
                         .find(|row| row.id == domain)
                         .ok_or_else(|| {
@@ -2140,7 +2154,8 @@ fn analyze_observations(
             "membership checking names an absent body",
         ));
     }
-    let mut storage = DescriptorAnalysis::with_reference_slots(&module.types.structural_types, &graphs);
+    let mut storage =
+        DescriptorAnalysis::with_reference_slots(&module.types.structural_types, &graphs);
     for machine in &module.machines {
         if bodies.binary_search(&machine.id).is_err() {
             continue;
@@ -2293,7 +2308,10 @@ fn analyze_observations(
             .collect();
         for test in tests {
             if !flow.contains_key(&test.position) {
-                return Err(unavailable(machine.id, "membership test has no execution point"));
+                return Err(unavailable(
+                    machine.id,
+                    "membership test has no execution point",
+                ));
             }
             edge_facts.entry(test.position).or_insert(None);
         }
@@ -2532,7 +2550,8 @@ fn analyze_observations(
             ));
         }
         for change in module
-            .types.structural_qualification_changes
+            .types
+            .structural_qualification_changes
             .iter()
             .filter(|change| change.machine == machine.id)
         {
@@ -2574,7 +2593,8 @@ fn analyze_observations(
                 },
             };
             if let Some(Some(available)) = edge_facts.get(&test.position)
-                && let Some((fact, _)) = observe(module, machine, &mut storage, test.position, query)
+                && let Some((fact, _)) =
+                    observe(module, machine, &mut storage, test.position, query)
             {
                 *answer = available.proves(module, &fact);
             }
@@ -3021,7 +3041,8 @@ mod tests {
         let mut module = TerminalModule::declarations();
         module.identities = vec![String::new(), "exact-domain-application".into()].into();
         module
-            .types.scalar_qualifications
+            .types
+            .scalar_qualifications
             .domains
             .push(terminal_psi::ScalarDomainDeclaration {
                 required_memberships: Some(Vec::new()),
@@ -3094,10 +3115,8 @@ mod tests {
         );
         let mut module = TerminalModule::declarations();
         for id in 1..=3 {
-            module
-                .types.scalar_qualifications
-                .domains
-                .push(terminal_psi::ScalarDomainDeclaration {
+            module.types.scalar_qualifications.domains.push(
+                terminal_psi::ScalarDomainDeclaration {
                     required_memberships: Some(if id == 2 {
                         vec![semantic_vocabulary::DomainSemanticId::new(1).unwrap()]
                     } else {
@@ -3109,11 +3128,13 @@ mod tests {
                     identity: terminal_psi::TerminalIdentityIndex(id as u32),
                     carrier,
                     establishment_routes: Some(Vec::new()),
-                });
+                },
+            );
         }
         let set = semantic_vocabulary::ScalarQualificationSetId::new(1);
         module
-            .types.scalar_qualifications
+            .types
+            .scalar_qualifications
             .sets
             .push(terminal_psi::ScalarQualificationSet {
                 id: set,
@@ -3196,45 +3217,49 @@ mod tests {
         let ty = StructuralTypeId::new(1).unwrap();
         let case = StructuralCaseId::new(1).unwrap();
         let field = StructuralFieldId::new(1).unwrap();
-        module.types.structural_types.push(StructuralTypeDeclaration {
-            declaration_identity: TerminalIdentityIndex(1),
-            quotient_carrier: None,
-            id: ty,
-            identity: TerminalIdentityIndex(1),
-            owns_linear_claim: false,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            requires: Vec::new(),
-            shape: StructuralTypeShape::Sum {
-                cases: vec![
-                    StructuralCaseDeclaration {
-                        declaration_identity: TerminalIdentityIndex(2),
-                        id: case,
-                        identity: TerminalIdentityIndex(2),
-                        fields: vec![StructuralFieldDeclaration {
-                            declaration_identity: TerminalIdentityIndex(3),
-                            inline_carrier: None,
-                            id: field,
-                            identity: TerminalIdentityIndex(3),
-                            relevance: language_core::BindingRelevance::Relevant,
-                            field_type: StructuralFieldType::Scalar(carrier),
-                            storage: None,
-                        }],
-                    },
-                    StructuralCaseDeclaration {
-                        declaration_identity: TerminalIdentityIndex(6),
-                        id: StructuralCaseId::new(2).unwrap(),
-                        identity: TerminalIdentityIndex(6),
-                        fields: Vec::new(),
-                    },
-                ],
-            },
-        });
         module
-            .types.scalar_qualifications
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: TerminalIdentityIndex(1),
+                quotient_carrier: None,
+                id: ty,
+                identity: TerminalIdentityIndex(1),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                requires: Vec::new(),
+                shape: StructuralTypeShape::Sum {
+                    cases: vec![
+                        StructuralCaseDeclaration {
+                            declaration_identity: TerminalIdentityIndex(2),
+                            id: case,
+                            identity: TerminalIdentityIndex(2),
+                            fields: vec![StructuralFieldDeclaration {
+                                declaration_identity: TerminalIdentityIndex(3),
+                                inline_carrier: None,
+                                id: field,
+                                identity: TerminalIdentityIndex(3),
+                                relevance: language_core::BindingRelevance::Relevant,
+                                field_type: StructuralFieldType::Scalar(carrier),
+                                storage: None,
+                            }],
+                        },
+                        StructuralCaseDeclaration {
+                            declaration_identity: TerminalIdentityIndex(6),
+                            id: StructuralCaseId::new(2).unwrap(),
+                            identity: TerminalIdentityIndex(6),
+                            fields: Vec::new(),
+                        },
+                    ],
+                },
+            });
+        module
+            .types
+            .scalar_qualifications
             .fields
             .push(terminal_psi::ScalarFieldQualification {
                 field,
@@ -3298,7 +3323,8 @@ mod tests {
         cases[0].fields[0].field_type = StructuralFieldType::Structural(nested);
         let domain = StructuralDomainId::new(1).unwrap();
         module
-            .types.structural_domains
+            .types
+            .structural_domains
             .push(terminal_psi::StructuralDomainDeclaration {
                 required_memberships: Some(Vec::new()),
                 complete_predicate_theory: true,

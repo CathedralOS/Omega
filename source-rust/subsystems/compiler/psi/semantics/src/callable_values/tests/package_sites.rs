@@ -1270,9 +1270,7 @@ fn a_saved_callback_at_a_join_requires_both_paths_to_keep_the_same_package() {
         },
     );
     // A receiver can serialize the join before its predecessor.
-    machine
-        .blocks
-        .push(Block::plain(join, vec![], returned));
+    machine.blocks.push(Block::plain(join, vec![], returned));
     machine.blocks[1].operations.push(last_store);
     machine.blocks.push(Block::plain(
         branch,

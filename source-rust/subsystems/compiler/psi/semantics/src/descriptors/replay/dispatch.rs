@@ -97,9 +97,7 @@ pub(crate) fn join(mut joined: Summary, summaries: &[Arc<Summary>]) -> Summary {
                 .observed()
                 .expect("unobserved effects joined above")
                 .iter()
-                .find(|source| {
-                    source.parameter == effect.parameter && source.steps == effect.steps
-                })
+                .find(|source| source.parameter == effect.parameter && source.steps == effect.steps)
             {
                 effect.origins.extend(source.origins.iter().cloned());
             } else {

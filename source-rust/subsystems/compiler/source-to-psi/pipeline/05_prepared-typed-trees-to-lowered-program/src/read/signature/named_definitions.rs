@@ -4,7 +4,9 @@
 use super::*;
 use crate::read::mathematics::{is_level_type_reference, sort_level};
 use crate::source_state::data::TypeParameterKind;
-use crate::source_state::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
+use crate::source_state::expression::{
+    ExpressionHandle, ExpressionNode, StaticMachineArgument, TableCallExpression,
+};
 use crate::source_state::mathematical::{
     MathematicalBody, MathematicalType, MathematicalTypeHandle,
 };
@@ -15,10 +17,24 @@ use symbols::{BuiltinTypeAtom, FixedCoreDeclaration};
 pub(super) struct NamedBinder {
     pub(super) symbol: SymbolHandle,
     pub(super) ty: TermHandle,
-    pub(super) field_of: Option<(
+    pub(super) binding: NamedBinding,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NamedBinding {
+    Parameter,
+    Field(
         arena::Handle<crate::source_state::expression::CompletedValueCapture>,
         ExpressionHandle,
-    )>,
+    ),
+    // The kernel places the recursive result after the constructor fields.
+    // The positions here are counted from the outside of the branch telescope.
+    RecursiveResult {
+        definition: SymbolHandle,
+        subject: usize,
+        field: usize,
+        parameters: usize,
+    },
 }
 
 impl Converter<'_, '_> {
@@ -59,14 +75,22 @@ impl Converter<'_, '_> {
             scope.push(NamedBinder {
                 symbol: formal.symbol,
                 ty,
-                field_of: None,
+                binding: NamedBinding::Parameter,
             });
         }
         let mut ty = self.named_type(id, &scope, &levels, declaration.result)?;
         let mut term = match declaration.body {
-            MathematicalBody::Definition(body) => {
-                self.named_term(id, &scope, &levels, body, Some(ty))?
-            }
+            MathematicalBody::Definition(body) => match typed.expression_table.expression(body) {
+                ExpressionNode::Match(matched) => self.named_match(
+                    id,
+                    &scope,
+                    &levels,
+                    (body, *matched),
+                    Some(ty),
+                    Some(symbol),
+                )?,
+                _ => self.named_term(id, &scope, &levels, body, Some(ty))?,
+            },
             MathematicalBody::DependentArrow { binders, body } => {
                 let outer = scope.len();
                 for binder in typed.mathematical_parameters(binders) {
@@ -74,7 +98,7 @@ impl Converter<'_, '_> {
                     scope.push(NamedBinder {
                         symbol: binder.symbol,
                         ty: domain,
-                        field_of: None,
+                        binding: NamedBinding::Parameter,
                     });
                 }
                 let mut conclusion = self.named_term(id, &scope, &levels, body, None)?;
@@ -151,7 +175,7 @@ impl Converter<'_, '_> {
             scope.push(NamedBinder {
                 symbol: binder.symbol,
                 ty: domain,
-                field_of: None,
+                binding: NamedBinding::Parameter,
             });
         }
         Ok((levels, scope))
@@ -264,7 +288,9 @@ impl Converter<'_, '_> {
             .iter()
             .rev()
             .position(|binder| {
-                binder.symbol == symbol && binder.field_of.is_none() && symbol.is_valid()
+                binder.symbol == symbol
+                    && binder.binding == NamedBinding::Parameter
+                    && symbol.is_valid()
             })
             .map(|index| self.variable(index as u32))
             .ok_or_else(|| unserved(id, "unbound variable in mathematical value definition"))
@@ -285,7 +311,7 @@ impl Converter<'_, '_> {
                 return self.named_constructor(id, scope, levels, literal, expected);
             }
             ExpressionNode::Match(matched) => {
-                return self.named_match(id, scope, levels, expression, *matched, expected);
+                return self.named_match(id, scope, levels, (expression, *matched), expected, None);
             }
             ExpressionNode::Member(member) => {
                 if let ExpressionNode::SavedSubject(saved) =
@@ -296,7 +322,7 @@ impl Converter<'_, '_> {
                         .iter()
                         .rev()
                         .position(|binder| {
-                            binder.field_of == Some((saved.capture, saved.pattern_head))
+                            binder.binding == NamedBinding::Field(saved.capture, saved.pattern_head)
                                 && binder.symbol == field
                         })
                         .ok_or_else(|| {
@@ -355,6 +381,11 @@ impl Converter<'_, '_> {
                 right,
             }));
         }
+        if let Some(call) = call && scope.iter().any(|binder|
+            matches!(binder.binding, NamedBinding::RecursiveResult { definition, .. } if definition == symbol))
+        {
+            return self.named_recursive_call(id, scope, levels, symbol, call);
+        }
         let mut term = if scope.iter().any(|binder| binder.symbol == symbol) {
             if call.is_some_and(|call| !call.machine_arguments.is_empty()) {
                 return Err(unserved(
@@ -401,8 +432,25 @@ impl Converter<'_, '_> {
         symbol: SymbolHandle,
         arguments: &[StaticMachineArgument],
     ) -> Checked<TermHandle> {
-        let typed = self.program.typed;
         let entry = self.named_definition(id, symbol)?;
+        let (applied_levels, values) =
+            self.named_arguments(id, scope, levels, symbol, arguments)?;
+        let constant = self.signature.arena.insert(Term::Constant {
+            declaration: entry,
+            levels: applied_levels,
+        });
+        Ok(self.signature.arena.apply_arguments(constant, &values))
+    }
+
+    fn named_arguments(
+        &mut self,
+        id: MachineId,
+        scope: &[NamedBinder],
+        levels: &[SymbolHandle],
+        symbol: SymbolHandle,
+        arguments: &[StaticMachineArgument],
+    ) -> Checked<(Vec<Level>, Vec<TermHandle>)> {
+        let typed = self.program.typed;
         let (_, definition) = self
             .program
             .mathematical_definition(symbol)
@@ -481,10 +529,60 @@ impl Converter<'_, '_> {
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| unserved(id, "undetermined mathematical universe level"))?;
-        let constant = self.signature.arena.insert(Term::Constant {
-            declaration: entry,
-            levels: applied_levels,
-        });
-        Ok(self.signature.arena.apply_arguments(constant, &values))
+        Ok((applied_levels, values))
+    }
+
+    fn named_recursive_call(
+        &mut self,
+        id: MachineId,
+        scope: &[NamedBinder],
+        levels: &[SymbolHandle],
+        symbol: SymbolHandle,
+        call: &TableCallExpression,
+    ) -> Checked<TermHandle> {
+        // The recursor computed this definition at a particular field with
+        // the surrounding arguments. Substituting its result for any other
+        // call would change the equation the source defines.
+        let (universes, mut arguments) =
+            self.named_arguments(id, scope, levels, symbol, &call.machine_arguments)?;
+        if !universes
+            .iter()
+            .enumerate()
+            .all(|(i, level)| *level == Level::Parameter(i as u32))
+        {
+            return Err(unserved(
+                id,
+                "recursive mathematical call changes its universes",
+            ));
+        }
+        let table = &self.program.typed.expression_table;
+        for &arg in table.expression_handles(call.arguments) {
+            arguments.push(self.named_term(id, scope, levels, arg, None)?);
+        }
+        for (index, binder) in scope.iter().rev().enumerate() {
+            let NamedBinding::RecursiveResult {
+                definition,
+                subject,
+                field,
+                parameters,
+            } = binder.binding
+            else {
+                continue;
+            };
+            if definition == symbol
+                && arguments.len() == parameters
+                && arguments.iter().enumerate().all(|(i, argument)| {
+                    let position = if i == subject { field } else { i };
+                    matches!(self.signature.arena.get(*argument), Term::Variable(v)
+                        if v as usize == scope.len() - 1 - position)
+                })
+            {
+                return Ok(self.variable(index as u32));
+            }
+        }
+        Err(unserved(
+            id,
+            "recursive mathematical call must use a recursive field and its original parameters",
+        ))
     }
 }

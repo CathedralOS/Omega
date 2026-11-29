@@ -227,10 +227,9 @@ enum Definition {
     },
     /// Any other body: an abbreviation, unfolded where it is met.
     Abbreviation,
-    /// The recursor of a member of a mutual block of data. A definition by
-    /// mutual recursion is an abbreviation of it, so it is left to the
-    /// kernel, which computes it on a case.
-    MutualRecursor,
+    /// The kernel reduces recursors of generic and mutually recursive data
+    /// on their own constructors, with the supplied universe parameters.
+    KernelEncoding,
 }
 
 pub(crate) fn spine(arena: &TermArena, term: TermHandle) -> (TermHandle, Vec<TermHandle>) {
@@ -284,9 +283,13 @@ impl Definitions {
                 .iter()
                 .map(|entry| match &entry.kind {
                     SignatureEntryKind::Encoding { data }
-                        if shape(*data).is_some_and(|shape| shape.is_mutual()) =>
+                        if shape(*data).is_some_and(|shape| shape.is_mutual())
+                            || matches!(
+                                entries.get(*data as usize).map(|entry| &entry.kind),
+                                Some(SignatureEntryKind::GenericData { .. })
+                            ) =>
                     {
-                        Definition::MutualRecursor
+                        Definition::KernelEncoding
                     }
                     SignatureEntryKind::Data { .. }
                     | SignatureEntryKind::Record { .. }
@@ -610,7 +613,7 @@ pub(crate) fn normal(
         &|declaration| {
             !matches!(
                 definitions.get(declaration),
-                Definition::Abbreviation | Definition::MutualRecursor
+                Definition::Abbreviation | Definition::KernelEncoding
             )
         },
     )?;
