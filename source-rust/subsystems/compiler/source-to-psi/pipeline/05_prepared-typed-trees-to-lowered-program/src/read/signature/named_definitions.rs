@@ -238,11 +238,20 @@ impl Converter<'_, '_> {
                 "unsupported type in mathematical value definition",
             ));
         };
-        if typed.symbols.builtin_type_atom(*symbol) == Some(BuiltinTypeAtom::Bool) {
+        self.named_type_symbol(id, scope, *symbol)
+    }
+
+    fn named_type_symbol(
+        &mut self,
+        id: MachineId,
+        scope: &[NamedBinder],
+        symbol: SymbolHandle,
+    ) -> Checked<TermHandle> {
+        if self.program.typed.symbols.builtin_type_atom(symbol) == Some(BuiltinTypeAtom::Bool) {
             let entry = self.boolean(id)?;
             return Ok(self.constant(entry));
         }
-        self.named_variable(id, scope, *symbol)
+        self.named_variable(id, scope, symbol)
     }
 
     fn named_variable(
@@ -380,7 +389,7 @@ impl Converter<'_, '_> {
         if argument.type_reference.is_valid() {
             self.named_reference(id, scope, levels, argument.type_reference)
         } else {
-            self.named_variable(id, scope, argument.symbol)
+            self.named_type_symbol(id, scope, argument.symbol)
         }
     }
 
