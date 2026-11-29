@@ -11,6 +11,9 @@ path = "psi_to_native.rs"
 test-support = ["artifact-lowering/test-support"]
 
 [dependencies]
+artifacts = { path = "../foundation/measurements" }
+rayon = "1.11"
+worker-budget = { path = "../foundation/worker-budget" }
 build-providers = { path = "../build/providers" }
 build-model = { path = "../build/model" }
 wire = { path = "../../../foundation/wire" }

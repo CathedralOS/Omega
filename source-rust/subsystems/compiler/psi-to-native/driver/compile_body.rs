@@ -4,6 +4,7 @@
 
 use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
 use artifact_lowering::VerifiedNativeArtifactInput;
+use artifacts::compile_timings::StageMeta;
 use entry_planning::installation_binding;
 use function_layout::FunctionRelativeOptimizationRealizationError;
 use instruction_selection::OptimizedSelectionPipelineError;
@@ -29,13 +30,33 @@ pub fn plan_native_body(
     retain_original: bool,
 ) -> Result<NativeBodyPlan, NativeBodyPlanningError> {
     observation.enter(NativePipelineStage::AbstractToTarget);
-    let body = target_lowering::admit_abstract_body(
-        input.into_optimization_input(),
-        selections.selections(),
-        budget,
-    )
-    .map_err(NativeBodyPlanningError::AbstractInput)?;
-    target_lowering::lower_native_body(body, target, retain_original)
+    let body = observation
+        .timings
+        .measure(
+            StageMeta::new(
+                "Native 04 abstract admission",
+                "AbstractOperations",
+                "AdmittedBody",
+            ),
+            || {
+                target_lowering::admit_abstract_body(
+                    input.into_optimization_input(),
+                    selections.selections(),
+                    budget,
+                )
+            },
+        )
+        .map_err(NativeBodyPlanningError::AbstractInput)?;
+    observation
+        .timings
+        .measure(
+            StageMeta::new(
+                "Native 04 target lowering",
+                "AdmittedBody",
+                "TargetOperations",
+            ),
+            || target_lowering::lower_native_body(body, target, retain_original),
+        )
         .map_err(NativeBodyPlanningError::Target)
 }
 
@@ -143,12 +164,18 @@ pub(crate) fn prepare_physical_body(
     let body_error =
         |reason| BodyEmissionError::Object(vec![diagnostics::Diagnostic::error(reason)]);
     observation.enter(NativePipelineStage::InstructionSelection);
-    let selected =
-        instruction_selection::select_instructions(instruction_selection::SelectionInput {
-            body: target,
-            entry_execution,
-            stack: requirements,
-        })
+    let selected = observation
+        .timings
+        .measure(
+            StageMeta::new("Native 05", "TargetOperations", "SelectedInstructions"),
+            || {
+                instruction_selection::select_instructions(instruction_selection::SelectionInput {
+                    body: target,
+                    entry_execution,
+                    stack: requirements,
+                })
+            },
+        )
         .map_err(|error| match error {
             OptimizedSelectionPipelineError::RegisterEnvironment(reason) => {
                 OptimizedVerifiedPhysicalPipelineError::RegisterEnvironment(reason).into()
@@ -160,17 +187,37 @@ pub(crate) fn prepare_physical_body(
             other => OptimizedVerifiedPhysicalPipelineError::Selection(other).into(),
         })?;
     observation.enter(NativePipelineStage::SelectedOptimization);
-    let optimized = selected_rewrites::optimize_selected_instructions(selected)
+    let optimized = observation
+        .timings
+        .measure(
+            StageMeta::new("Native 06", "SelectedInstructions", "OptimizedInstructions"),
+            || selected_rewrites::optimize_selected_instructions(selected),
+        )
         .map_err(OptimizedVerifiedPhysicalPipelineError::SelectedOptimization)?;
     observation.enter(NativePipelineStage::RegisterAllocation);
     let selected_optimization = optimized.replay;
-    let allocation = allocation::stage_register_allocation(optimized.program)
+    let allocation = observation
+        .timings
+        .measure(
+            StageMeta::new("Native 07", "OptimizedInstructions", "RegisterHomes"),
+            || allocation::stage_register_allocation(optimized.program),
+        )
         .map_err(OptimizedVerifiedPhysicalPipelineError::RegisterAllocation)?;
     observation.enter(NativePipelineStage::PostAllocationMachine);
-    let machine = machine::stage_optimized_post_allocation_machine_plan(&allocation.program)
+    let machine = observation
+        .timings
+        .measure(
+            StageMeta::new("Native 08", "RegisterHomes", "PostAllocationMachine"),
+            || machine::stage_optimized_post_allocation_machine_plan(&allocation.program),
+        )
         .map_err(OptimizedVerifiedPhysicalPipelineError::PostAllocationMachine)?;
-    let (frame, original_machine) =
-        frame_planning::plan_function_frame(machine).map_err(|error| match error {
+    let (frame, original_machine) = observation
+        .timings
+        .measure(
+            StageMeta::new("Native 09 frame", "PostAllocationMachine", "FramedMachine"),
+            || frame_planning::plan_function_frame(machine),
+        )
+        .map_err(|error| match error {
             frame_planning::PhysicalFrameError::CalleeSaveStorage(error) => {
                 FunctionRelativeOptimizationRealizationError::CalleeSaveStorage(error)
             }
@@ -196,7 +243,13 @@ pub(crate) fn prepare_physical_body(
             ]));
         }
     };
-    let stage = entry_planning::imports::plan_function_body(frame).map_err(body_error)?;
+    let stage = observation
+        .timings
+        .measure(
+            StageMeta::new("Native 09 entry", "FramedMachine", "PreparedBody"),
+            || entry_planning::imports::plan_function_body(frame),
+        )
+        .map_err(body_error)?;
     Ok(PreparedPhysicalBody { stage, originals })
 }
 
@@ -260,8 +313,13 @@ pub(crate) fn encode_physical_body(
             );
         }
     }
-    let program =
-        native_encoding::encode_bound_function_body(stage).map_err(|error| match error {
+    let program = observation
+        .timings
+        .measure(
+            StageMeta::new("Native 11", "BoundBody", "EncodedBody"),
+            || native_encoding::encode_bound_function_body(stage),
+        )
+        .map_err(|error| match error {
             native_encoding::FunctionBodyEncodingError::Encoding(error) => {
                 OptimizedVerifiedPhysicalPipelineError::Encoding(error).into()
             }
@@ -298,7 +356,12 @@ pub(crate) fn layout_encoded_body(
     let placement::LayoutResolution {
         layout: output,
         baseline_for_audit,
-    } = placement::resolve_program(program)
+    } = observation
+        .timings
+        .measure(
+            StageMeta::new("Native 12", "EncodedBody", "ResolvedLayout"),
+            || placement::resolve_program(program),
+        )
         .map_err(OptimizedVerifiedPhysicalPipelineError::Layout)?;
     let retained = match (originals, baseline_for_audit) {
         (Some((earlier, encoding)), Some(baseline_layout)) => Some(Box::new(
@@ -329,16 +392,25 @@ pub(crate) fn layout_encoded_body(
             ),
         ]));
     }
-    let placed = function_layout::place_function_text(
-        output,
-        observation.counter(NativePipelineStage::FragmentEmission),
-    )
-    .map_err(|error| match error {
-        function_layout::FunctionTextLayoutError::Realization(error) => {
-            BodyEmissionError::from(error)
-        }
-        error => BodyEmissionError::Object(vec![diagnostics::Diagnostic::error(error.to_string())]),
-    })?;
+    let placed = observation
+        .timings
+        .measure(
+            StageMeta::new("Native 13", "ResolvedLayout", "PlacedFunctions"),
+            || {
+                function_layout::place_function_text(
+                    output,
+                    observation.counter(NativePipelineStage::FragmentEmission),
+                )
+            },
+        )
+        .map_err(|error| match error {
+            function_layout::FunctionTextLayoutError::Realization(error) => {
+                BodyEmissionError::from(error)
+            }
+            error => {
+                BodyEmissionError::Object(vec![diagnostics::Diagnostic::error(error.to_string())])
+            }
+        })?;
     Ok(LaidOutBody {
         fixed_activations,
         originals: retained,

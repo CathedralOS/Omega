@@ -1,0 +1,423 @@
+//! An application of a plain inductive type in a mathematical definition.
+//! Open type arguments remain terms in the definition's own telescope.
+
+use super::named_definitions::NamedBinder;
+use super::*;
+use crate::source_state::data::{DataMember, DataProperties, DataVariant, TypeParameterKind};
+use crate::source_state::expression::{
+    BinaryOperator, ExpressionNode, MatchFieldAction, MatchPattern, TableDestructurePattern,
+    TableMatchExpression, TableStructLiteral,
+};
+
+pub(super) struct AppliedSum {
+    shape: usize,
+    pub(super) source: SymbolHandle,
+    pub(super) first: u32,
+    pub(super) arguments: Vec<TermHandle>,
+    pub(super) levels: Vec<Level>,
+}
+
+impl Converter<'_, '_> {
+    pub(super) fn named_data_type(
+        &mut self,
+        id: MachineId,
+        scope: &[NamedBinder],
+        level_arity: u32,
+        symbol: SymbolHandle,
+        arguments: &[TermHandle],
+    ) -> Checked<TermHandle> {
+        let typed = self.program.typed;
+        let data = typed
+            .unique_data_definition_by_symbol(symbol)
+            .ok_or_else(|| {
+                unserved(
+                    id,
+                    "mathematical type application needs its data declaration",
+                )
+            })?;
+        // A constrained case or an indexed family has additional obligations
+        // when constructed. Only the plain sum's introduction rule applies here.
+        let parameters = typed.data_type_parameters(data);
+        if data.supply_mode != language_core::DataSupplyMode::CheckedShape
+            || data.predicate_subject_type.is_valid()
+            || data.zero_gated
+            || data.generic_instance.is_some()
+            || !data.requires_facts.is_empty()
+            || data.quotient.is_some()
+            || data.cleanup_selection.is_some()
+            || !data.conformance_bounds.is_empty()
+            || !data.lifetime_parameters.is_empty()
+            || !data.package_parameters.is_empty()
+            || data.properties != DataProperties::default()
+            || parameters.len() != arguments.len()
+            || !parameters.iter().all(|param|
+                matches!(param.kind, TypeParameterKind::Type) && param.bounds == DataProperties::default())
+            || !typed.data_members(data).iter().all(|member|
+                matches!(member, DataMember::Variant(case) if case.requires_facts.is_empty()))
+        {
+            return Err(unserved(id, "mathematical type application needs the full unconstrained sum"));
+        }
+        let (parameters, fields) = self
+            .program
+            .generic_template_fields(symbol)
+            .map_err(|why| unserved(id, why))?;
+        let cases = fields
+            .into_iter()
+            .map(|fields| {
+                fields
+                    .into_iter()
+                    .map(|field| match field {
+                        TemplateField::Recursive => Ok(GenericPlainField::Recursive),
+                        TemplateField::Parameter(position) => {
+                            Ok(GenericPlainField::Parameter(position))
+                        }
+                        TemplateField::Closed => {
+                            Err(unserved(id, "closed field needs its mathematical type"))
+                        }
+                    })
+                    .collect::<Checked<Vec<_>>>()
+            })
+            .collect::<Checked<Vec<_>>>()?;
+        let (first, _) = self.generic_block(id, symbol, parameters, cases)?;
+        let domains = scope.iter().map(|binder| binder.ty).collect::<Vec<_>>();
+        let levels = arguments
+            .iter()
+            .map(|&ty| self.domain_level(id, level_arity, &domains, ty))
+            .collect::<Checked<Vec<_>>>()?;
+        let former = self.signature.arena.insert(Term::Constant {
+            declaration: first,
+            levels,
+        });
+        Ok(self.signature.arena.apply_arguments(former, arguments))
+    }
+
+    /// Recover the exact nominal family and its type arguments. A constructor
+    /// of another sum has no introduction rule at this expected type.
+    pub(super) fn applied_sum(&self, id: MachineId, mut ty: TermHandle) -> Checked<AppliedSum> {
+        let mut arguments = Vec::new();
+        while let Term::Apply { function, argument } = self.signature.arena.get(ty) {
+            arguments.push(argument);
+            ty = function;
+        }
+        arguments.reverse();
+        let Term::Constant {
+            declaration,
+            levels,
+        } = self.signature.arena.get(ty)
+        else {
+            return Err(unserved(id, "sum needs its expected inductive type"));
+        };
+        let Some((shape, (source, _, generic))) = self
+            .generic
+            .iter()
+            .enumerate()
+            .find(|(_, (_, first, _))| *first == declaration)
+        else {
+            return Err(unserved(
+                id,
+                "sum needs its declared generic inductive family",
+            ));
+        };
+        if levels.len() != arguments.len() || arguments.len() != generic.parameters() as usize {
+            return Err(unserved(id, "sum has another parameter telescope"));
+        }
+        Ok(AppliedSum {
+            shape,
+            source: *source,
+            first: declaration,
+            arguments,
+            levels,
+        })
+    }
+}
+
+impl Converter<'_, '_> {
+    fn named_case_index(
+        &self,
+        id: MachineId,
+        sum: &AppliedSum,
+        symbol: SymbolHandle,
+    ) -> Checked<(usize, &DataVariant)> {
+        let typed = self.program.typed;
+        let data = typed
+            .unique_data_definition_by_symbol(sum.source)
+            .ok_or_else(|| unserved(id, "case has no declaring inductive family"))?;
+        typed
+            .data_members(data)
+            .iter()
+            .enumerate()
+            .find_map(|(position, member)| {
+                let DataMember::Variant(case) = member else {
+                    return None;
+                };
+                (case.symbol == symbol).then_some((position, case))
+            })
+            .ok_or_else(|| unserved(id, "case belongs to a different inductive family"))
+    }
+
+    /// Instantiate each constructor argument at the actual element types.
+    /// The inductive declaration supplies the parameter correspondence.
+    pub(super) fn named_payload_types(
+        &mut self,
+        id: MachineId,
+        sum: &AppliedSum,
+        ty: TermHandle,
+        case: usize,
+    ) -> Checked<Vec<TermHandle>> {
+        let fields = self.generic[sum.shape]
+            .2
+            .fields(case)
+            .ok_or_else(|| unserved(id, "sum has no such constructor"))?;
+        Ok(fields
+            .iter()
+            .map(|kind| match *kind {
+                GenericPlainField::Recursive => ty,
+                GenericPlainField::Parameter(at) => sum.arguments[at as usize],
+                GenericPlainField::Closed(ty) => ty,
+            })
+            .collect())
+    }
+
+    pub(super) fn named_constructor(
+        &mut self,
+        id: MachineId,
+        scope: &[NamedBinder],
+        levels: &[SymbolHandle],
+        literal: &TableStructLiteral,
+        expected: Option<TermHandle>,
+    ) -> Checked<TermHandle> {
+        let ty = expected
+            .ok_or_else(|| unserved(id, "constructor needs its expected mathematical type"))?;
+        let sum = self.applied_sum(id, ty)?;
+        let symbol = literal
+            .case_symbol
+            .ok_or_else(|| unserved(id, "a sum value needs a case"))?;
+        let (at, declaration) = self.named_case_index(id, &sum, symbol)?;
+        if literal.type_symbol != sum.source
+            || literal.package.is_some()
+            || literal.zero_omitted_fields
+            || literal.application_type.is_valid()
+        {
+            return Err(unserved(
+                id,
+                "case construction has explicit indices, hidden fields or defaults",
+            ));
+        }
+        let typed = self.program.typed;
+        let fields: Vec<_> = typed
+            .data_payload_fields(declaration)
+            .iter()
+            .map(|field| field.symbol)
+            .collect();
+        let supplied = typed.expression_table.struct_fields(literal.fields);
+        if supplied.len() != fields.len() {
+            return Err(unserved(
+                id,
+                "case construction must supply each payload field",
+            ));
+        }
+        let domains = self.named_payload_types(id, &sum, ty, at)?;
+        let mut arguments = sum.arguments;
+        for (field, domain) in fields.into_iter().zip(domains) {
+            let source = supplied
+                .iter()
+                .find(|given| given.field_symbol == field)
+                .ok_or_else(|| unserved(id, "constructor needs its declared payload fields"))?;
+            arguments.push(self.named_term(id, scope, levels, source.value, Some(domain))?);
+        }
+        let constructor = self.signature.arena.insert(Term::Constant {
+            declaration: sum.first + 1 + at as u32,
+            levels: sum.levels,
+        });
+        Ok(self
+            .signature
+            .arena
+            .apply_arguments(constructor, &arguments))
+    }
+
+    /// Typing includes the case test in the arm condition. The inductive
+    /// eliminator implements that test, and cannot skip a field test or guard.
+    fn unconditional_case(
+        &self,
+        matched: &TableMatchExpression,
+        pattern: &TableDestructurePattern,
+    ) -> bool {
+        let table = &self.program.typed.expression_table;
+        if pattern.application_type.is_valid()
+            || pattern.guard.is_valid()
+            || !pattern.proof_selectors.is_empty()
+            || !table.expression_is_valid(pattern.condition)
+        {
+            return false;
+        }
+        matches!(table.expression(pattern.condition), ExpressionNode::Binary(b)
+            if b.operator == BinaryOperator::And && !b.negation
+            && matches!(table.expression(b.right), ExpressionNode::Boolean(true))
+            && matches!(table.expression(b.left), ExpressionNode::Binary(tag)
+                if tag.operator == BinaryOperator::CaseMembership && !tag.negation && tag.right == pattern.head
+                && matches!(table.expression(tag.left), ExpressionNode::SavedSubject(saved)
+                    if saved.capture == matched.capture && saved.pattern_head == pattern.head
+                    && self.program.typed.saved_value_source(saved) == Some(matched.subject))))
+    }
+
+    pub(super) fn named_match(
+        &mut self,
+        id: MachineId,
+        scope: &[NamedBinder],
+        levels: &[SymbolHandle],
+        matched: TableMatchExpression,
+        expected: Option<TermHandle>,
+    ) -> Checked<TermHandle> {
+        let result =
+            expected.ok_or_else(|| unserved(id, "mathematical match needs its result type"))?;
+        let typed = self.program.typed;
+        let table = &typed.expression_table;
+        if !table.contains_value_capture(matched.capture)
+            || table.value_capture(matched.capture).owner
+                != crate::source_state::expression::ValueCaptureOwner::Match
+            || table.value_capture(matched.capture).subject != matched.subject
+        {
+            return Err(unserved(
+                id,
+                "match without its exact completed subject capture",
+            ));
+        }
+        let subject = self.named_term(id, scope, levels, matched.subject, None)?;
+        let context = self.term_context(
+            index(id, levels.len())?,
+            scope.iter().map(|binder| binder.ty),
+        );
+        let ty = mathematical_kernel::infer_type(
+            &mut self.signature.arena,
+            &context,
+            subject,
+            &mut Default::default(),
+        )
+        .map_err(|_| unserved(id, "mathematical match needs the type of its subject"))?;
+        let sum = self.applied_sum(id, ty)?;
+        let count = self.generic[sum.shape].2.cases();
+        let mut branches = vec![None; count];
+        for arm in table.match_arms(matched.arms) {
+            let (pattern_head, listed, has_rest) = match arm.pattern {
+                MatchPattern::Value(head) => (head, &[][..], false),
+                MatchPattern::Destructure(pattern)
+                    if self.unconditional_case(&matched, &pattern)
+                        && table.match_fields(pattern.fields).iter().all(|f| {
+                            matches!(
+                                f.action,
+                                MatchFieldAction::Bind(_) | MatchFieldAction::Waive
+                            )
+                        }) =>
+                {
+                    (
+                        pattern.head,
+                        table.match_fields(pattern.fields),
+                        pattern.has_rest,
+                    )
+                }
+                _ => {
+                    return Err(unserved(
+                        id,
+                        "mathematical match needs unguarded constructor arms",
+                    ));
+                }
+            };
+            let case_symbol = self
+                .program
+                .named_case(pattern_head)
+                .ok_or_else(|| unserved(id, "match pattern has no declared constructor"))?;
+            let (at, declaration) = self.named_case_index(id, &sum, case_symbol)?;
+            if branches[at].is_some() {
+                return Err(unserved(id, "mathematical match repeats a constructor arm"));
+            }
+            let fields: Vec<_> = typed
+                .data_payload_fields(declaration)
+                .iter()
+                .map(|field| field.symbol)
+                .collect();
+            if listed.iter().any(|given| {
+                given.component != language_core::PatternComponent::Fields
+                    || !fields.contains(&given.field_symbol)
+            }) {
+                return Err(unserved(
+                    id,
+                    "match binds a field outside the constructor payload",
+                ));
+            }
+            if self.generic[sum.shape]
+                .2
+                .fields(at)
+                .is_some_and(|fields| fields.contains(&GenericPlainField::Recursive))
+            {
+                return Err(unserved(
+                    id,
+                    "recursive match arm needs its induction arguments",
+                ));
+            }
+            let domains = self.named_payload_types(id, &sum, ty, at)?;
+            let mut under_case = scope.to_owned();
+            for (i, (field, domain)) in fields.into_iter().zip(domains).enumerate() {
+                let mut selected = listed.iter().filter(|given| given.field_symbol == field);
+                let bound = match (selected.next().map(|given| &given.action), selected.next()) {
+                    (Some(MatchFieldAction::Bind(_)), None) => true,
+                    (Some(MatchFieldAction::Waive), None) => false,
+                    (None, None) if has_rest => false,
+                    _ => {
+                        return Err(unserved(
+                            id,
+                            "mathematical match needs each payload field once",
+                        ));
+                    }
+                };
+                let field_of = bound.then_some((matched.capture, pattern_head));
+                let ty = shift(&mut self.signature.arena, domain, 0, index(id, i)?);
+                under_case.push(NamedBinder {
+                    symbol: if field_of.is_some() {
+                        field
+                    } else {
+                        SymbolHandle::default()
+                    },
+                    ty,
+                    field_of,
+                });
+            }
+            let added = &under_case[scope.len()..];
+            let arm_type = shift(
+                &mut self.signature.arena,
+                result,
+                0,
+                index(id, added.len())?,
+            );
+            let mut body = self.named_term(id, &under_case, levels, arm.value, Some(arm_type))?;
+            for binder in added.iter().rev() {
+                body = self.signature.arena.insert(Term::Lambda {
+                    domain: binder.ty,
+                    body,
+                });
+            }
+            branches[at] = Some(body);
+        }
+        let motive_body = shift(&mut self.signature.arena, result, 0, 1);
+        let motive = self.signature.arena.insert(Term::Lambda {
+            domain: ty,
+            body: motive_body,
+        });
+        let mut arguments = sum.arguments;
+        arguments.push(motive);
+        for branch in branches {
+            arguments.push(
+                branch.ok_or_else(|| unserved(id, "mathematical match omits a constructor arm"))?,
+            );
+        }
+        arguments.push(subject);
+        let domains = scope.iter().map(|binder| binder.ty).collect::<Vec<_>>();
+        let motive_level = self.domain_level(id, index(id, levels.len())?, &domains, result)?;
+        let mut eliminator_levels = sum.levels;
+        eliminator_levels.push(motive_level);
+        let eliminator = self.signature.arena.insert(Term::Constant {
+            declaration: sum.first + 1 + count as u32,
+            levels: eliminator_levels,
+        });
+        Ok(self.signature.arena.apply_arguments(eliminator, &arguments))
+    }
+}

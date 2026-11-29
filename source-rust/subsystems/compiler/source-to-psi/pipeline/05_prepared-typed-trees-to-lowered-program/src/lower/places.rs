@@ -1184,7 +1184,10 @@ fn expression_homes<'b>(
         | ExpressionKind::IsCase {
             subject: operand, ..
         } => expression_homes(operand, slots, homes),
-        ExpressionKind::PackedInteger { operands: elements, .. } | ExpressionKind::Array { elements } => {
+        ExpressionKind::PackedInteger {
+            operands: elements, ..
+        }
+        | ExpressionKind::Array { elements } => {
             for element in elements {
                 expression_homes(element, slots, homes);
             }
@@ -1217,12 +1220,14 @@ fn expression_homes<'b>(
             }
         }
         ExpressionKind::Match {
-            subject,
+            subjects,
             arms,
             default,
             ..
         } => {
-            expression_homes(subject, slots, homes);
+            for subject in subjects {
+                expression_homes(&subject.value, slots, homes);
+            }
             for (selector, arm) in arms {
                 if let Some(condition) = selector.test() {
                     expression_homes(condition, slots, homes);
@@ -1325,9 +1330,22 @@ impl Records<'_> {
         // this transport path neither erases membership nor proves its bytes.
         // A reference's source qualification belongs to its referent. The
         // same path also carries the referent's field qualifications.
-        if let StorageShape::Reference { referent, .. } = declaration.shape
-            && !self.is_primitive_home(referent)
-        {
+        if let StorageShape::Reference { referent, .. } = declaration.shape {
+            if let Some((value_type, _)) = self.primitive_types().find(|(_, id)| *id == referent) {
+                // The scalar qualification catalog publishes the complete
+                // referent type. A structural domain would name a different
+                // carrier; accept the scalar row only on exact type agreement.
+                if value_type.qualification() != qualification {
+                    return Err(refuse(
+                        machine,
+                        Construct::Machine,
+                        Unserved::Type(
+                            "scalar reference differs from its qualified referent storage",
+                        ),
+                    ));
+                }
+                return Ok(());
+            }
             prefix.push(StructuralPathSegment::Referent);
             self.collect_memberships(
                 referent,
@@ -3133,14 +3151,27 @@ impl<'a> Lowering<'a> {
                     fresh: true,
                 }))
             }
-            ExpressionKind::PackedInteger { operation: primitive, operands } => {
+            ExpressionKind::PackedInteger {
+                operation: primitive,
+                operands,
+            } => {
                 let mut captured = Vec::with_capacity(operands.len());
                 let mut homes = Vec::new();
                 for (position, operand) in operands.iter().enumerate() {
-                    let ExpressionKind::Borrow { access: language_core::ReferenceAccess::Shared, place, .. } = &operand.kind else {
-                        return Err(self.internal("packed arithmetic requires a shared loan for each input"));
+                    let ExpressionKind::Borrow {
+                        access: language_core::ReferenceAccess::Shared,
+                        place,
+                        ..
+                    } = &operand.kind
+                    else {
+                        return Err(self
+                            .internal("packed arithmetic requires a shared loan for each input"));
                     };
-                    let lent = continuing!(self.lend(place, language_core::ReferenceAccess::Shared, position + 1 < operands.len()));
+                    let lent = continuing!(self.lend(
+                        place,
+                        language_core::ReferenceAccess::Shared,
+                        position + 1 < operands.len()
+                    ));
                     captured.push(lent.argument);
                     homes.extend(lent.temporary);
                 }
@@ -3149,19 +3180,36 @@ impl<'a> Lowering<'a> {
                 let arguments = self.structural_arguments(captured, site, expression.source)?;
                 let kind = match primitive {
                     crate::body::PackedIntegerOperation::Unary(primitive) => {
-                        let [source] = arguments.try_into().map_err(|_| self.internal("packed unary operation requires one array"))?;
-                        OperationKind::PackedIntegerUnary { operation: *primitive, source }
+                        let [source] = arguments.try_into().map_err(|_| {
+                            self.internal("packed unary operation requires one array")
+                        })?;
+                        OperationKind::PackedIntegerUnary {
+                            operation: *primitive,
+                            source,
+                        }
                     }
                     crate::body::PackedIntegerOperation::Binary(primitive) => {
-                        let [left, right] = arguments.try_into().map_err(|_| self.internal("packed binary operation requires two arrays"))?;
-                        OperationKind::PackedIntegerBinary { operation: *primitive, left, right }
+                        let [left, right] = arguments.try_into().map_err(|_| {
+                            self.internal("packed binary operation requires two arrays")
+                        })?;
+                        OperationKind::PackedIntegerBinary {
+                            operation: *primitive,
+                            left,
+                            right,
+                        }
                     }
                 };
                 let (root, place) = self.produce(operation, value_type, kind)?;
                 self.unknown_contents(place, operation)?;
                 self.name_contents(place, value_type)?;
                 self.retire_homes(&homes, expression.source)?;
-                Ok(Reached::Value(Located { root, place, path: Vec::new(), record, fresh: true }))
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
             }
             ExpressionKind::Call {
                 callee,
@@ -3199,8 +3247,7 @@ impl<'a> Lowering<'a> {
                 }
             }
             ExpressionKind::Match {
-                capture,
-                subject,
+                subjects,
                 arms,
                 default,
             } => {
@@ -3208,12 +3255,11 @@ impl<'a> Lowering<'a> {
                     .result
                     .ok_or_else(|| self.internal("a data match has no complete result type"))?;
                 let Value::Record(root) = continuing!(self.match_value(
-                    subject,
+                    subjects,
                     arms,
                     default.as_deref(),
                     Some(result_type),
                     expression.source,
-                    *capture,
                 )) else {
                     return Err(
                         self.internal("a data match did not produce its structural parameter")
@@ -3345,18 +3391,9 @@ impl<'a> Lowering<'a> {
                     )?,
                     access: lent.argument.2,
                 };
-                // Scalar homes carry their own qualification. A record
-                // descriptor publishes the qualification at its referent.
-                let qualification = match place.result {
-                    Some(ValueType::Record(..)) => qualification,
-                    _ => Qualification::NONE,
-                };
-                let reference_type = value_type.qualified(qualification).ok_or_else(|| {
-                    self.internal("a reference has no qualified structural carrier")
-                })?;
                 let (root, place) = self.produce(
                     operation,
-                    reference_type,
+                    value_type,
                     OperationKind::EstablishReference { source, storage },
                 )?;
                 self.write(
@@ -4623,6 +4660,22 @@ impl<'a> Lowering<'a> {
     ) -> Evaluation<CaseSelection> {
         let at = continuing!(self.located(subject));
         self.select_at(at, arms, wildcard, source, capture)
+    }
+
+    pub(super) fn capture_match_place(
+        &mut self,
+        operand: &crate::body::MatchOperand,
+    ) -> Evaluation<Option<PlaceId>> {
+        let at = continuing!(self.located(&operand.value));
+        let temporary = at.fresh.then_some(at.root);
+        let place = at.place;
+        self.selected.push(Chosen {
+            capture: Some((operand.capture, at)),
+            place,
+            case: None,
+            parameters: Vec::new(),
+        });
+        Ok(Reached::Value(temporary))
     }
 
     fn select_at(

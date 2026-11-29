@@ -21,8 +21,9 @@ pub fn component_spin_wait(
     candidate: MachineId,
 ) -> Option<SpinWait> {
     let body = producer.machine(candidate)?;
-    selected_spin_wait(producer, candidate, |_| None)?
-        .map_subjects(|subject| translate_subject(producer, body, receiver, receiving, subject))
+    let mut wait = selected_spin_wait(producer, candidate, |_| None)?;
+    wait.map_subjects(|subject| translate_subject(producer, body, receiver, receiving, subject))?;
+    Some(wait)
 }
 
 /// Translate only events established by the exact selected exported body.

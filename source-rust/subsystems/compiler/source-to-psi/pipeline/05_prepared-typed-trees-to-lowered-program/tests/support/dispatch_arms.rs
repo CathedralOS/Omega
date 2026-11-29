@@ -187,7 +187,7 @@ pub fn subjectless_matches(trees: &TypedTrees) -> Vec<(ExpressionHandle, TableMa
         .iter_expressions()
         .filter_map(|(handle, node)| match node {
             ExpressionNode::Match(matched)
-                if !trees.expression_table.expression_is_valid(matched.subject) =>
+                if trees.expression_table.match_captures(*matched).is_empty() =>
             {
                 Some((handle, *matched))
             }

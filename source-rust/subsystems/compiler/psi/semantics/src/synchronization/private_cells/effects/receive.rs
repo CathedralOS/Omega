@@ -122,7 +122,7 @@ impl NormalReturn {
                         return self
                             .events
                             .iter()
-                            .any(|event| matches!(event, Effect::Acquire(_)))
+                            .any(Effect::requires_progress)
                             .then_some(Err(ProgressFailure::UnprovedImport));
                     };
                     let prior = memory.get(&place);
@@ -140,6 +140,19 @@ impl NormalReturn {
                         .after_observation(*scalar_type, *update, |operand| operand.binding(scalar))
                     {
                         memory.set(&place, next);
+                    }
+                }
+                Effect::Wait(wait) => {
+                    if let Err(cause) = super::super::wait::apply(
+                        wait,
+                        bindings,
+                        memory,
+                        actuals,
+                        scalar,
+                        requirements,
+                        scope,
+                    ) {
+                        return Some(Err(cause));
                     }
                 }
                 Effect::Acquire(acquisition) => {
@@ -164,12 +177,12 @@ impl NormalReturn {
                 }
                 Effect::Write(write) => {
                     let Some(place) = locate(memory, &write.subject) else {
-                        // The caller still owes outstanding acquisitions. A write alone has no
+                        // The caller still owes the waits in this sequence. A write alone has no
                         // progress premise and can instead obscure a later wait.
                         return self
                             .events
                             .iter()
-                            .any(|e| matches!(e, Effect::Acquire(_)))
+                            .any(Effect::requires_progress)
                             .then_some(Err(ProgressFailure::UnprovedImport));
                     };
                     let value = write.value.binding(scalar);

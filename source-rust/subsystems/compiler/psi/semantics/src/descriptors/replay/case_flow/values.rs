@@ -191,8 +191,8 @@ pub(crate) struct Storage {
 
 impl Storage {
     pub(crate) fn new(replay: &Replay<'_>, machine: &DescriptorMachine) -> Self {
-        let produced: BTreeSet<_> = machine.payload_producers.values().copied().collect();
         let mut roots = Vec::with_capacity(machine.places.len());
+        let local_roots = std::cell::LazyCell::new(|| owned_local_roots(machine));
         let mut ordinary_types = BTreeMap::new();
         let mut case_types = BTreeMap::new();
         for row in &machine.places {
@@ -205,7 +205,7 @@ impl Storage {
                     access == StructuralAccess::Owned
                 }
                 DescriptorDefinition::Local => {
-                    produced.contains(&row.place) || owned_arrival(machine, row.place)
+                    local_roots.binary_search(&row.place).is_ok()
                 }
                 DescriptorDefinition::Literal => true,
             };
@@ -309,26 +309,53 @@ pub(crate) fn transported_subject(
     (location_type(replay, machine, &target) == Some(source_type)).then_some(target)
 }
 
-fn owned_arrival(machine: &DescriptorMachine, root: PlaceId) -> bool {
-    let parameter = DescriptorLocation::whole(root);
-    let mut found = false;
+/// A local place starts with owned storage if an operation produces it or
+/// every incoming edge naming the whole place binds it exactly once by ownership.
+fn owned_local_roots(machine: &DescriptorMachine) -> Vec<PlaceId> {
+    let mut arrivals = Vec::new();
+    let mut bindings = Vec::new();
     for edge in machine.flow.values().flat_map(|step| &step.successors) {
-        if !edge.parameters.contains(&parameter) {
+        if edge.parameters.is_empty() {
             continue;
         }
-        found = true;
-        let mut bindings = edge
-            .bindings
+        bindings.clear();
+        bindings.extend(
+            edge.bindings
+                .iter()
+                .filter(|binding| binding.parameter.path.is_empty())
+                .map(|binding| {
+                    (
+                        binding.parameter.root,
+                        binding.access == StructuralAccess::Owned,
+                    )
+                }),
+        );
+        bindings.sort_unstable();
+        for parameter in edge
+            .parameters
             .iter()
-            .filter(|binding| binding.parameter == parameter);
-        let Some(binding) = bindings.next() else {
-            return false;
-        };
-        if bindings.next().is_some() || binding.access != StructuralAccess::Owned {
-            return false;
+            .filter(|parameter| parameter.path.is_empty())
+        {
+            let first = bindings.partition_point(|(root, _)| *root < parameter.root);
+            let owned = bindings.get(first) == Some(&(parameter.root, true))
+                && bindings
+                    .get(first + 1)
+                    .is_none_or(|(root, _)| *root != parameter.root);
+            arrivals.push((parameter.root, owned));
         }
     }
-    found
+    // False sorts first, so a missing, shared or repeated binding on any
+    // contributing edge disqualifies that arrival root.
+    arrivals.sort_unstable();
+    arrivals.dedup_by_key(|(root, _)| *root);
+    let mut roots: Vec<_> = arrivals
+        .into_iter()
+        .filter_map(|(root, owned)| owned.then_some(root))
+        .chain(machine.payload_producers.values().copied())
+        .collect();
+    roots.sort_unstable();
+    roots.dedup();
+    roots
 }
 
 pub(crate) fn contains_case(
@@ -346,13 +373,10 @@ pub(crate) fn contains_case(
     let Some(declaration) = find_structural_type(types, structural_type) else {
         return false;
     };
-    let mut child =
-        |field: &terminal_psi::StructuralFieldDeclaration| match field.field_type {
-            StructuralFieldType::Structural(child) => {
-                contains_case(types, child, complete, active)
-            }
-            _ => false,
-        };
+    let mut child = |field: &terminal_psi::StructuralFieldDeclaration| match field.field_type {
+        StructuralFieldType::Structural(child) => contains_case(types, child, complete, active),
+        _ => false,
+    };
     let result = match &declaration.shape {
         StructuralTypeShape::Record { fields, .. } => fields
             .iter()
@@ -380,19 +404,16 @@ fn ordinary_type(
     structural_type: StructuralTypeId,
     active: &mut BTreeSet<StructuralTypeId>,
 ) -> bool {
-    if !plain_owned_shape(replay.types.iter(), structural_type)
-        || !active.insert(structural_type)
-    {
+    if !plain_owned_shape(replay.types.iter(), structural_type) || !active.insert(structural_type) {
         return false;
     }
     let Some(declaration) = replay.type_index.find(structural_type) else {
         return false;
     };
-    let mut child =
-        |field: &terminal_psi::StructuralFieldDeclaration| match field.field_type {
-            StructuralFieldType::Structural(child) => ordinary_type(replay, child, active),
-            _ => true,
-        };
+    let mut child = |field: &terminal_psi::StructuralFieldDeclaration| match field.field_type {
+        StructuralFieldType::Structural(child) => ordinary_type(replay, child, active),
+        _ => true,
+    };
     let ordinary = match &declaration.shape {
         StructuralTypeShape::Record {
             storage, fields, ..
@@ -410,9 +431,7 @@ fn ordinary_type(
         StructuralTypeShape::Sum { cases } => {
             cases.iter().flat_map(|case| &case.fields).all(&mut child)
         }
-        StructuralTypeShape::FixedArray { element, .. } => {
-            ordinary_type(replay, *element, active)
-        }
+        StructuralTypeShape::FixedArray { element, .. } => ordinary_type(replay, *element, active),
         _ => true,
     };
     active.remove(&structural_type);

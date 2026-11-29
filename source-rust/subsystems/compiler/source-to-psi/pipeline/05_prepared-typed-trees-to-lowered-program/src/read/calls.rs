@@ -1878,21 +1878,18 @@ impl<'t> Program<'t> {
                 premises: Vec::new(),
             };
         }
-        let required_contract = self.declaration_signatures.push(required);
-        if self.declaration_envelopes.push(envelope) != required_contract {
-            return unserved("selected contract lost its complete envelope coordinate");
-        }
-        if self.declaration_sources.push(required_source) != required_contract
-            || self.declaration_selections.push(Some((
-                id,
-                callee,
-                dispatch.clone(),
+        let required_contract = self.declarations.push(super::DeclarationContract {
+            signature: required,
+            source: required_source,
+            envelope,
+            selection: Some(super::DeclarationSelection {
+                caller: id,
+                body: callee,
+                dispatch: dispatch.clone(),
                 operand,
-                operand_owner,
-            ))) != required_contract
-        {
-            return unserved("selected contract lost its declaration coordinate");
-        }
+                owner: operand_owner,
+            }),
+        });
         let read = self.call_of(
             id,
             slots,
@@ -2333,6 +2330,24 @@ impl<'t> Program<'t> {
             // Only the generic source check calls this rigid header. Closed
             // applications still dispatch through their selected boundary.
             self.applied_requirement(id, requirement, arguments.types, arguments.type_sources)?
+        } else if self
+            .typed
+            .sealed_callable(target)
+            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
+        {
+            // The generic caller proves the primitive's declared contract at
+            // its own type arguments. The closed call names the checked boundary.
+            let (_, header) = self
+                .typed
+                .bodyless_machine_signature(target)
+                .map_err(|reason| crate::read::unavailable(id, reason))?
+                .ok_or_else(|| {
+                    refuse_at(
+                        id,
+                        Unserved::Call("compiler operation lost its declared header"),
+                    )
+                })?;
+            self.applied_requirement(id, &header, arguments.types, arguments.type_sources)?
         } else if matches!(
             self.typed
                 .compiler_primitive_schema(target)
@@ -3521,6 +3536,11 @@ impl<'t> Program<'t> {
         {
             return Ok(None);
         }
+        // The theorem and this lexical step share the very same mathematical
+        // binders. Its open declaration checks the step at those binders.
+        if self.open_type_template(machine) && self.in_named_law(machine) {
+            return Ok(None);
+        }
         self.application_arguments(
             id,
             caller,
@@ -3722,7 +3742,9 @@ impl<'t> Program<'t> {
         required_contract: Option<semantic_vocabulary::ContractId>,
     ) -> Checked<&Signature> {
         if let Some(required) = required_contract {
-            let Some(Some((caller, body, ..))) = self.declaration_selections.get(required) else {
+            let contract =
+                terminal_check_tables::row(&self.declarations, required, id, Construct::Machine)?;
+            let Some(super::DeclarationSelection { caller, body, .. }) = &contract.selection else {
                 return Err(refuse_at(
                     id,
                     Unserved::Call("selected call has no exact public declaration association"),
@@ -3734,12 +3756,7 @@ impl<'t> Program<'t> {
                     Unserved::Call("selected call changes its public contract body or caller"),
                 ));
             }
-            return terminal_check_tables::row(
-                &self.declaration_signatures,
-                required,
-                id,
-                Construct::Machine,
-            );
+            return Ok(&contract.signature);
         }
         match callee {
             CallTarget::Machine(machine) => {
@@ -3902,9 +3919,9 @@ impl<'t> Program<'t> {
     ) -> Checked<Expression> {
         let (free, mut bound) = if let Some(required) = required_contract {
             let signature = self
-                .declaration_sources
+                .declarations
                 .get(required)
-                .copied()
+                .map(|contract| contract.source)
                 .ok_or_else(|| {
                     refuse_at(
                         id,
@@ -5101,17 +5118,21 @@ impl Touches<'_> {
             }
             ExpressionKind::Block { .. } => Ok(!self.lent.is_empty()),
             ExpressionKind::Match {
-                capture,
-                subject,
+                subjects,
                 arms,
                 default,
             } => {
-                if self.expression(subject, changes, captures)? {
-                    return Ok(true);
+                for operand in subjects {
+                    if self.expression(&operand.value, changes, captures)? {
+                        return Ok(true);
+                    }
                 }
-                if let Some(capture) = capture {
-                    captures.push((*capture, subject));
-                }
+                let outer = captures.len();
+                captures.extend(
+                    subjects
+                        .iter()
+                        .map(|operand| (operand.capture, &operand.value)),
+                );
                 let result = (|| {
                     for (selector, arm) in arms {
                         if let Some(pattern) = selector.test()
@@ -5128,9 +5149,7 @@ impl Touches<'_> {
                         None => Ok(false),
                     }
                 })();
-                if capture.is_some() {
-                    captures.pop();
-                }
+                captures.truncate(outer);
                 result
             }
             ExpressionKind::TestMembership {

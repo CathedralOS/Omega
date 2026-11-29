@@ -146,6 +146,11 @@ pub(super) fn prepare_roster(
         normalization: Default::default(),
     };
     let preparation_compilation = roster.preparation_compilation()?;
+    let mut details = if pass.timings.is_enabled() {
+        crate::CompileTimings::enabled()
+    } else {
+        Default::default()
+    };
     let source = pass
         .timings
         .record_result(artifacts::compile_timings::source::PREPARE, || {
@@ -155,8 +160,9 @@ pub(super) fn prepare_roster(
                 compilation: preparation_compilation,
                 accounting: pass.initial_accounting.clone(),
             }
-            .prepare()
+            .prepare_with_timings(&mut details)
         });
+    pass.timings.extend(&details);
     let prepared = match source {
         Ok(source) => {
             pass.accounting.append(source.accounting);

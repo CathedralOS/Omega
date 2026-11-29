@@ -147,6 +147,26 @@ fn collect_callee_summaries(
     if prepared.has_type_alternative {
         return;
     }
+    // Scalar facts inferred from a private helper's returns are available
+    // to exact calls in the same package. The operational summary carries
+    // only effects and termination, so a witness must read that helper's
+    // body to obtain and check the same result facts.
+    for &id in &prepared.program.local_results {
+        if prepared
+            .outcomes
+            .get(id)
+            .is_some_and(|outcome| outcome.completes_normally)
+            && module.machine(id).is_some_and(|machine| {
+                matches!(
+                    machine.result,
+                    terminal_psi::TerminalMachineResult::Scalar(_)
+                )
+            })
+            && let Some(&symbol) = prepared.program.machines.get(id)
+        {
+            summaries.0.insert(symbol, None);
+        }
+    }
     let mut requirements = prepared.program.requirements.clone();
     requirements.sort_unstable();
     for (id, outcome) in prepared.outcomes.iter() {
@@ -393,6 +413,7 @@ pub(crate) fn prepare_closure<'source>(
             }
         };
     let mut source = crate::SourceCorrespondence {
+        entries: compilation.entries.to_vec(),
         forms: vec![primary_source],
     };
     let mut templates = Vec::new();
@@ -647,8 +668,7 @@ fn prepare_witnesses<'source>(
                         purpose,
                         outcome_subjects: Some(subjects),
                         callee_summaries: Some(callee_summaries),
-                        parallel_machines: worker_budget::current_workers() > 1
-                            && wave_end - next < 2,
+                        parallel_machines: worker_budget::current_workers() > 1,
                     },
                 )?;
                 // A witness can use the same generic declaration as the selected

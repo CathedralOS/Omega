@@ -339,13 +339,15 @@ impl Scope<'_> {
             ));
         }
         if let ExpressionNode::Match(dispatch) = node {
-            self.blocks(dispatch.subject)?;
+            for subject in program.expression_table.match_subject_values(*dispatch) {
+                self.blocks(subject)?;
+            }
             // A replacement in one arm affects code after the dispatch, but it
             // cannot invalidate a local while a mutually exclusive arm runs.
             let arms = program.expression_table.match_arms(dispatch.arms);
             let mut after = self.bindings.clone();
             for arm in arms {
-                for operand in program.expression_table.match_pattern_operands(arm.pattern) {
+                for operand in program.expression_table.match_row_operands(arm) {
                     self.blocks(operand)?;
                 }
                 let before = self.bindings.clone();

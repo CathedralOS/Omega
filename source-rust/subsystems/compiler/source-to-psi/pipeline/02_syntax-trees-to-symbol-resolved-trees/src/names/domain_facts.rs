@@ -332,7 +332,8 @@ pub(super) fn assign_domain_fact_symbols(program: &mut SymbolResolvedTrees, symb
                             .iter()
                             .find(|domain| domain.symbol == membership.domain_symbol)
                         {
-                            let binders = data_type_parameters.span_or_empty(family.type_parameters);
+                            let binders =
+                                data_type_parameters.span_or_empty(family.type_parameters);
                             bind_named_value_arguments(
                                 family.index_binders(binders),
                                 child_type_references,
@@ -758,23 +759,32 @@ impl ProofExpressionContext<'_> {
             // Typing refuses a block value in a fact.
             ExpressionNode::Block(_) => {}
             ExpressionNode::Match(dispatch) => {
-                self.assign(dispatch.subject);
+                for subject in self
+                    .expression_table
+                    .match_subject_values(dispatch)
+                    .collect::<Vec<_>>()
+                {
+                    self.assign(subject);
+                }
                 for arm in self.expression_table.match_arms(dispatch.arms).to_vec() {
                     for pattern in self
                         .expression_table
-                        .match_pattern_dependencies(arm.pattern)
+                        .match_row_dependencies(&arm)
                         .collect::<Vec<_>>()
                     {
                         self.assign(pattern);
                     }
-                    if let crate::source_resolved::expression::MatchPattern::Destructure(pattern) =
-                        arm.pattern
-                    {
-                        super::expression_paths::assign_pattern_field_symbols(
-                            self.symbols,
-                            self.expression_table,
+                    for component in self.expression_table.match_patterns(arm.patterns).to_vec() {
+                        if let crate::source_resolved::expression::MatchPattern::Destructure(
                             pattern,
-                        );
+                        ) = component
+                        {
+                            super::expression_paths::assign_pattern_field_symbols(
+                                self.symbols,
+                                self.expression_table,
+                                pattern,
+                            );
+                        }
                     }
                     self.assign(arm.value);
                 }

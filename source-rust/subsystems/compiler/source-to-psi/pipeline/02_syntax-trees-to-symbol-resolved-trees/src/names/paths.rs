@@ -218,9 +218,9 @@ pub(super) fn resolve_path_members_from_head(
     resolved
 }
 
-/// The constant is selected by its complete name. Its carrier and any
-/// enclosing path members still identify declarations at this use.
-pub(crate) fn constant_owner_path(
+/// A declaration selected by its complete name still has a carrier and
+/// enclosing path members which identify declarations at this use.
+pub(crate) fn qualified_declaration_owners(
     symbols: &SymbolTable,
     members: &[crate::source_resolved::name::DiagnosticName],
     head: SymbolHandle,

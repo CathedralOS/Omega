@@ -77,3 +77,72 @@ fn two_invocations_of_one_service_keep_their_individual_callback_selections() {
     );
     execute_unit(&read_only);
 }
+
+fn runtime_choice() -> String {
+    let source = SYNCHRONOUS_HANDLER
+        .replace("machine build_entry()", "machine build_entry(input: u32)")
+        .replace("= auxiliary_handler;", "= choose(input);");
+    format!(
+        "{source}
+        machine choose(input: u32) -> Handler {{
+            transition input == 0 {{ true -> first(), _ -> second() }}
+            machine first() -> Handler {{ primary_handler }}
+            machine second() -> Handler {{ auxiliary_handler }}
+        }}"
+    )
+}
+
+#[test]
+fn a_runtime_callback_choice_checks_each_handler_on_the_callers_locks() {
+    let source = runtime_choice();
+    super::expect_unproved_progress_at(&source, "acquire");
+    let released = source.replace(
+        "handler(locks);\n    locks.primary.word.store(0, Publish);",
+        "locks.primary.word.store(0, Publish);\n    handler(locks);",
+    );
+    for input in [0, 1] {
+        super::execute_with_input(&released, input);
+    }
+}
+
+#[test]
+fn a_wait_after_dispatch_accounts_for_writes_by_every_selected_handler() {
+    let source = runtime_choice()
+        .replace(
+            "acquire(@locks.primary);\n    locks.primary.word.store(0, Publish);",
+            "locks.primary.word.store(0, Publish);",
+        )
+        .replace(
+            "acquire(@locks.auxiliary);",
+            "locks.primary.word.store(0, Publish);",
+        )
+        .replace(
+            "handler(locks);",
+            "handler(locks);\n    acquire(@locks.primary);",
+        );
+    for input in [0, 1] {
+        super::execute_with_input(&source, input);
+    }
+    let retains_primary = source.replace(
+        "locks.primary.word.store(0, Publish);\n    locks.auxiliary.word.store(0, Publish);",
+        "locks.auxiliary.word.store(0, Publish);",
+    );
+    super::expect_unproved_progress_at(&retains_primary, "acquire");
+}
+
+#[test]
+fn an_unknown_callback_cannot_discharge_a_later_local_wait() {
+    let (service, _) = SYNCHRONOUS_HANDLER
+        .split_once("machine build_entry")
+        .unwrap();
+    let source = format!(
+        "{service}
+        machine build_entry(handler: Handler) {{
+            let mutable locks: Locks;
+            locks.primary.word.store(1, Publish);
+            handler(@locks);
+            acquire(@locks.primary);
+        }}"
+    );
+    super::expect_unproved_progress_at(&source, "acquire");
+}

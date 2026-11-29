@@ -138,27 +138,18 @@ fn accept_compilation(
                 if before == diagnostics.len() {
                     diagnostics.push(route_defect("a rejection names no failure"));
                 }
+                diagnostics.extend(
+                    unproved
+                        .iter()
+                        .filter(|entry| entry.cause.is_incomplete())
+                        .map(incomplete_diagnostic),
+                );
             }
             Ok(RouteVerdict::Incomplete(unproved)) => {
                 if unproved.is_empty() {
                     diagnostics.push(route_defect("an incomplete verdict names no goal"));
                 }
-                diagnostics.extend(unproved.iter().map(|entry| {
-                    let mut diagnostic = entry.reject_diagnostic();
-                    let note = match entry.cause {
-                        UnprovedCause::BudgetExhausted | UnprovedCause::GoalStepsExhausted { .. } => {
-                            "proof search ran out of steps, so the checker could not judge it either way"
-                        }
-                        _ => "the checker could not judge it either way",
-                    };
-                    diagnostic.message =
-                        format!("not supported yet: {}; {note}", diagnostic.message);
-                    let row = match entry.source {
-                        crate::ObligationSource::Lowered(row) => Some(row),
-                        crate::ObligationSource::SynchronizationProgress(_) => None,
-                    };
-                    goal_form_provision(diagnostic, entry.cause, row)
-                }));
+                diagnostics.extend(unproved.iter().map(incomplete_diagnostic));
             }
             // The signature publishes nothing executable. Its tables are
             // written into the root module once every part is accepted.
@@ -230,6 +221,22 @@ fn accept_compilation(
         closure,
         additional,
     })
+}
+
+fn incomplete_diagnostic(entry: &crate::UnprovedObligation) -> Diagnostic {
+    let mut diagnostic = entry.reject_diagnostic();
+    let note = match entry.cause {
+        UnprovedCause::BudgetExhausted | UnprovedCause::GoalStepsExhausted { .. } => {
+            "proof search ran out of steps, so the checker could not judge it either way"
+        }
+        _ => "the checker could not judge it either way",
+    };
+    diagnostic.message = format!("not supported yet: {}; {note}", diagnostic.message);
+    let row = match entry.source {
+        crate::ObligationSource::Lowered(row) => Some(row),
+        crate::ObligationSource::SynchronizationProgress(_) => None,
+    };
+    goal_form_provision(diagnostic, entry.cause, row)
 }
 
 /// A goal whose form the prover has no rule for, or whose search ran out of

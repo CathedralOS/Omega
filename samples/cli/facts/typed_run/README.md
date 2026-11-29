@@ -17,7 +17,7 @@ exit 0. This rung does not complete the runtime-count fact or generic Vec.
 It also splits an authorized zero-byte prefix, constructs an empty live run, and forwards that
 run alongside the occupied singleton. The following machines require its zero count, zero byte
 length and original base; runtime checks observe the same descriptor. The positive then consumes
-the empty run with `Run::release_empty`, checks that its returned vacant extent has the original
+the empty run with `release_empty`, checks that its returned vacant extent has the original
 base and zero length, and retains the singleton's cleanup oracle. Process exit abandons the
 returned backing claims; this tests empty-run release, not return to an allocator.
 

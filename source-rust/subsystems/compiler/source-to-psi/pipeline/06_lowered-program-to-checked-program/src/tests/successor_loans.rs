@@ -72,7 +72,7 @@ fn a_structural_successor_owes_its_arrival_even_without_scalar_arguments() {
     let mut input = duplicated_borrow();
     let tables = input.tables.machines.get_mut(id(1)).unwrap();
     assert_eq!(tables.obligations.len(), 1);
-    tables.obligations = IdTable::default();
+    *tables.obligations = IdTable::default();
     input.sources.get_mut(id(1)).unwrap().obligations = IdTable::default();
     let refusal = judge(Ok(input)).unwrap_err();
     assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
@@ -827,8 +827,10 @@ fn loop_windows_keep_the_exact_original_input_permission() {
         &[],
     )
     .unwrap_or_else(|error| panic!("{}", error.in_module(&input.module)));
-    let mut analysis =
-        DescriptorAnalysis::with_borrowed_storage_slots(&input.module.types.structural_types, &graph);
+    let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(
+        &input.module.types.structural_types,
+        &graph,
+    );
     let mut checked = 0;
     for machine in &input.module.machines {
         for block in &machine.blocks {
@@ -1095,8 +1097,10 @@ requires index < 2 {
         .unwrap()
     };
     let graph = graph_from_source();
-    let mut analysis =
-        DescriptorAnalysis::with_borrowed_storage_slots(&input.module.types.structural_types, &graph);
+    let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(
+        &input.module.types.structural_types,
+        &graph,
+    );
     let machine = input
         .module
         .machines
@@ -1170,8 +1174,10 @@ requires index < 2 {
         }
     }
     assert!(removed > 0);
-    let mut missing =
-        DescriptorAnalysis::with_borrowed_storage_slots(&input.module.types.structural_types, &missing);
+    let mut missing = DescriptorAnalysis::with_borrowed_storage_slots(
+        &input.module.types.structural_types,
+        &missing,
+    );
     assert!(
         terminal_semantics::borrowed_loan_source(
             &input.module,
@@ -1206,8 +1212,10 @@ requires index < 2 {
         }
     }
     assert!(changed > 0);
-    let mut stale =
-        DescriptorAnalysis::with_borrowed_storage_slots(&input.module.types.structural_types, &stale);
+    let mut stale = DescriptorAnalysis::with_borrowed_storage_slots(
+        &input.module.types.structural_types,
+        &stale,
+    );
     assert!(
         stale
             .captured_storage_family(machine.id, *at, descriptor)
@@ -1266,8 +1274,10 @@ requires index < 2 {
         }
     }
     assert!(crossed > 0);
-    let mut ambiguous =
-        DescriptorAnalysis::with_borrowed_storage_slots(&input.module.types.structural_types, &ambiguous);
+    let mut ambiguous = DescriptorAnalysis::with_borrowed_storage_slots(
+        &input.module.types.structural_types,
+        &ambiguous,
+    );
     assert!(
         terminal_semantics::borrowed_loan_source(
             &input.module,
@@ -1302,8 +1312,10 @@ requires index < 2 {
     // Calling a nested machine directly gives it its own input references.
     // On a later cycle, shape can come from shapes[index]. Both must permit
     // forwarding without becoming one parent loan.
-    let mut transported =
-        DescriptorAnalysis::with_borrowed_storage_slots(&input.module.types.structural_types, &graph);
+    let mut transported = DescriptorAnalysis::with_borrowed_storage_slots(
+        &input.module.types.structural_types,
+        &graph,
+    );
     let mut multiple_sources = 0;
     for candidate in &input.module.machines {
         for block in &candidate.blocks {

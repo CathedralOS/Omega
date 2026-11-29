@@ -1,0 +1,142 @@
+use super::fuel_recursion::judged;
+use super::*;
+
+const COMPOSITION: &str = include_str!(
+    "../../tests/fixtures/named_mathematical_definitions/pass/map_composition/main.omg"
+);
+
+#[test]
+fn erased_option_case_analysis_proves_map_composition_for_arbitrary_functions() {
+    let verdicts = judged(COMPOSITION, &[]);
+    assert!(
+        verdicts
+            .iter()
+            .all(|part| matches!(part, RouteVerdict::Accepted(_) | RouteVerdict::Laws(_))),
+        "{verdicts:?}"
+    );
+    let law = verdicts
+        .iter()
+        .find_map(|verdict| match verdict {
+            RouteVerdict::Laws(signature) => {
+                signature.laws.iter().find(|law| law.machine == "map_map")
+            }
+            _ => None,
+        })
+        .expect("the producer checks the erased machine’s law");
+    let mut proof = terminal_codec::decode_mathematical_certificate(&law.certificate)
+        .expect("the serialized mathematical certificate");
+    assert_eq!(proof.certificate.level_arity, 3);
+    assert!(proof.certificate.context.is_empty());
+    assert!(
+        proof_admission::certificate_assumption_closure(&proof.arena, &proof.certificate)
+            .is_empty()
+    );
+    let mut statement = proof.certificate.expected;
+    for level in 0..3 {
+        let proof_admission::Term::Pi { domain, codomain } = proof.arena.get(statement) else {
+            panic!("the theorem quantifies each carrier type");
+        };
+        assert_eq!(
+            proof.arena.get(domain),
+            proof_admission::Term::Sort(proof_admission::Sort::Type(
+                proof_admission::Level::Parameter(level)
+            ))
+        );
+        statement = codomain;
+    }
+    // Opening the named proposition must leave both maps arbitrary.
+    let proof_admission::Term::Pi { codomain, .. } = proof.arena.get(statement) else {
+        panic!("the theorem quantifies the Option value");
+    };
+    let mut budget = Default::default();
+    let signature = proof_admission::check_signature(
+        &mut proof.arena,
+        &proof.certificate.signature,
+        &mut budget,
+    )
+    .unwrap();
+    let mut functions =
+        proof_admission::weak_head_normalize(&mut proof.arena, &signature, codomain, &mut budget)
+            .unwrap();
+    for name in ["f: A -> B", "g: B -> C"] {
+        let proof_admission::Term::Pi { domain, codomain } = proof.arena.get(functions) else {
+            panic!("the theorem must quantify {name}");
+        };
+        let proof_admission::Term::Pi {
+            domain,
+            codomain: result,
+        } = proof.arena.get(domain)
+        else {
+            panic!("{name} must have a mathematical function type");
+        };
+        // In each successive context, the domain and result carrier both
+        // sit three binders out, counting the function argument in the result.
+        assert_eq!(proof.arena.get(domain), proof_admission::Term::Variable(3));
+        assert_eq!(proof.arena.get(result), proof_admission::Term::Variable(3));
+        functions = codomain;
+    }
+    assert!(matches!(
+        proof.arena.get(functions),
+        proof_admission::Term::Id { .. }
+    ));
+    proof_admission::verify_mathematical_certificate(
+        &mut proof.arena,
+        &proof.certificate,
+        &mut Default::default(),
+    )
+    .expect("an independent checker verifies the quantified proof");
+}
+
+#[test]
+fn a_lexical_proof_step_inherits_the_theorems_universes_and_carriers() {
+    let source = COMPOSITION
+        .replace("-> {}", "-> done()")
+        .replace("\n    }\n}", "\n    }\n    machine done() {}\n}");
+    let verdicts = judged(&source, &[]);
+    assert!(
+        verdicts
+            .iter()
+            .any(|part| matches!(part, RouteVerdict::Laws(signature)
+        if signature.laws.iter().any(|law| law.machine == "map_map"))),
+        "{verdicts:?}"
+    );
+    assert!(
+        verdicts
+            .iter()
+            .all(|part| matches!(part, RouteVerdict::Accepted(_) | RouteVerdict::Laws(_))),
+        "{verdicts:?}"
+    );
+}
+
+#[test]
+fn two_maps_can_produce_a_present_value() {
+    let source = COMPOSITION.replace(
+        "map::<A, C>(compose::<A, B, C>(g, f), x));",
+        "Option::None);",
+    );
+    let verdicts = judged(&source, &[]);
+    assert!(
+        verdicts
+            .iter()
+            .any(|part| matches!(part, RouteVerdict::UnprovedLaws(laws)
+        if laws.iter().any(|law| law.machine == "map_map" && law.statement.contains("Some")))),
+        "{verdicts:?}"
+    );
+}
+
+#[test]
+fn a_runtime_result_cannot_inspect_an_erased_option() {
+    let source = format!(
+        "{COMPOSITION}\npublic machine classify<A>(x [erased]: Option<A>) -> bool {{
+        transition x {{ Option::None -> true, Option::Some {{ value }} -> false }}
+    }}"
+    );
+    let verdicts = judged(&source, &[]);
+    assert!(
+        verdicts
+            .iter()
+            .any(|part| matches!(part, RouteVerdict::FallBack(refusal)
+        if refusal.detail.contains("erased parameter of a data type"))),
+        "{verdicts:?}"
+    );
+}

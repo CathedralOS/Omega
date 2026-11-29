@@ -422,6 +422,7 @@ pub(crate) fn is_branch_fact(proposition: &Proposition) -> bool {
 }
 
 impl<'source> Known<'source> {
+    #[cfg(test)]
     pub(crate) fn new(
         context: &PropositionContext,
         assumptions: impl IntoIterator<Item = &'source Proposition>,
@@ -436,7 +437,7 @@ impl<'source> Known<'source> {
         assumptions: impl Iterator<Item = &'source Proposition>,
         axioms: impl IntoIterator<Item = &'source Proposition>,
         values: &dyn ProofValues,
-        mut branch: Option<&mut BranchPreparation<'_>>,
+        branch: Option<&mut BranchPreparation<'_>>,
     ) -> Self {
         let mut facts = Vec::new();
         let mut conjuncts = Vec::new();
@@ -461,6 +462,45 @@ impl<'source> Known<'source> {
                 &mut conjuncts,
             );
         }
+        Self::finish(context, facts, assumption_count, conjuncts, values, branch)
+    }
+
+    /// The machine arena has already split conjunctions in declaration order.
+    pub(crate) fn from_leaves(
+        context: &PropositionContext,
+        assumptions: Vec<Proposition>,
+        axioms: Vec<Proposition>,
+        values: &dyn ProofValues,
+    ) -> Self {
+        let assumption_count = assumptions.len();
+        let mut facts = Vec::with_capacity(assumption_count + axioms.len());
+        for (index, proposition) in assumptions.into_iter().enumerate() {
+            facts.push(Fact {
+                proposition: Cow::Owned(proposition),
+                origin: Origin::Assumption(index),
+                conjunction_proof: OnceCell::new(),
+                axiom: None,
+            });
+        }
+        for (index, proposition) in axioms.into_iter().enumerate() {
+            facts.push(Fact {
+                proposition: Cow::Owned(proposition),
+                origin: Origin::SemanticAxiom(index),
+                conjunction_proof: OnceCell::new(),
+                axiom: Some(index),
+            });
+        }
+        Self::finish(context, facts, assumption_count, Vec::new(), values, None)
+    }
+
+    fn finish(
+        context: &PropositionContext,
+        mut facts: Vec<Fact<'source>>,
+        assumption_count: usize,
+        mut conjuncts: Vec<usize>,
+        values: &dyn ProofValues,
+        mut branch: Option<&mut BranchPreparation<'_>>,
+    ) -> Self {
         let declared_count = facts.len();
         // Only the exact integer subjects of an identity compare equal.
         // Keep the original fact so reconstructing this arithmetic premise

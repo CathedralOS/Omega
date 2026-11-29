@@ -1,6 +1,5 @@
-// Two exact operations whose range the prover cannot establish from the many
-// path facts of the matches above them. Each bound it tries asks for the sign
-// of another term, which asks for further bounds.
+// The unsigned subtraction takes at most `shift` away from `shift`. The signed
+// subtraction can underflow when `max_bits` is already at its minimum.
 data Decoder [copy] {
     value: u32;
     range: u32;

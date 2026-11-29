@@ -16,15 +16,13 @@ impl Reachability {
         previous: &Self,
         flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     ) -> Option<VecDeque<DescriptorPosition>> {
-        if !previous.positions.is_subset(&self.positions)
-            || !previous.edges.is_subset(&self.edges)
+        if !previous.positions.is_subset(&self.positions) || !previous.edges.is_subset(&self.edges)
         {
             return None;
         }
         for &(position, ordinal) in &self.edges {
             let edge = flow.get(&position)?.successors.get(ordinal)?;
-            if previous.contains(edge.target) && !previous.includes_edge(position, ordinal)
-            {
+            if previous.contains(edge.target) && !previous.includes_edge(position, ordinal) {
                 return None;
             }
         }
@@ -52,8 +50,7 @@ impl Reachability {
     ) -> Option<VecDeque<DescriptorPosition>> {
         for &(position, ordinal) in &self.edges {
             let edge = flow.get(&position)?.successors.get(ordinal)?;
-            if previous.contains(edge.target) && !previous.includes_edge(position, ordinal)
-            {
+            if previous.contains(edge.target) && !previous.includes_edge(position, ordinal) {
                 return None;
             }
         }
@@ -90,17 +87,12 @@ impl Reachability {
         self.positions.contains(&position)
     }
 
-    pub(crate) fn includes_edge(
-        &self,
-        position: DescriptorPosition,
-        ordinal: usize,
-    ) -> bool {
+    pub(crate) fn includes_edge(&self, position: DescriptorPosition, ordinal: usize) -> bool {
         self.edges.contains(&(position, ordinal))
     }
 }
 
-pub(crate) type IncomingFlow =
-    BTreeMap<DescriptorPosition, Vec<(DescriptorPosition, usize)>>;
+pub(crate) type IncomingFlow = BTreeMap<DescriptorPosition, Vec<(DescriptorPosition, usize)>>;
 
 pub(crate) fn incoming_flow(
     flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
@@ -227,8 +219,7 @@ impl QueryFlow<'_> {
             .and_then(|edges| edges.get(ordinal))
         {
             match (left, right) {
-                (ScalarTerm::Boolean(polarity), term)
-                | (term, ScalarTerm::Boolean(polarity)) => {
+                (ScalarTerm::Boolean(polarity), term) | (term, ScalarTerm::Boolean(polarity)) => {
                     require(&mut before, term, *polarity)?
                 }
                 _ => {}
@@ -241,11 +232,7 @@ impl QueryFlow<'_> {
     }
 }
 
-fn require(
-    conditions: &mut Conditions,
-    mut term: &ScalarTerm,
-    mut polarity: bool,
-) -> Option<()> {
+fn require(conditions: &mut Conditions, mut term: &ScalarTerm, mut polarity: bool) -> Option<()> {
     for _ in 0..64 {
         match term {
             ScalarTerm::Boolean(value) => return (*value == polarity).then_some(()),

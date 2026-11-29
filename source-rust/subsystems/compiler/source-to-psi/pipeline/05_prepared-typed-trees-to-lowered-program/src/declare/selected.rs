@@ -3,6 +3,7 @@
 //! establish refinement, and invocation admission still establishes permission.
 
 use super::{nominal, requirement_application};
+use crate::read::{DeclarationSelection, Program};
 use crate::source_state::TypedTrees;
 use semantic_vocabulary::ContractId;
 use terminal_psi::{
@@ -23,9 +24,27 @@ type HeaderLink = (
     Option<Vec<terminal_psi::DeclaredResultLifetime>>,
 );
 
+/// The reader has already selected the physical body before its callable
+/// commitment and the portable conformance record can be published.
+pub(super) fn source_selection<'r>(
+    program: &'r Program<'_>,
+    required: ContractId,
+) -> Result<(ContractId, &'r DeclarationSelection), &'static str> {
+    let original = *program
+        .declaration_representatives
+        .get(required)
+        .ok_or("selected public contract lost its construction representative")?;
+    let selected = program
+        .declarations
+        .get(original)
+        .and_then(|contract| contract.selection.as_ref())
+        .ok_or("selected public contract lost its source application")?;
+    Ok((original, selected))
+}
+
 pub(super) fn publish(
     typed: &TypedTrees,
-    program: &crate::read::Program<'_>,
+    program: &Program<'_>,
     sources: &[(source_text::SourceId, [u8; 32])],
     module: &mut TerminalModule,
     identities: &mut TerminalIdentityTableBuilder,
@@ -36,15 +55,13 @@ pub(super) fn publish(
             let Some(required) = invocation.inputs.required_contract else {
                 continue;
             };
-            let original = *program
-                .declaration_representatives
-                .get(required)
-                .ok_or("selected public contract lost its construction representative")?;
-            let (_, body, _, operand, owner) = program
-                .declaration_selections
-                .get(original)
-                .and_then(Option::as_ref)
-                .ok_or("selected public contract lost its source application")?;
+            let (original, selected) = source_selection(program, required)?;
+            let DeclarationSelection {
+                body,
+                operand,
+                owner,
+                ..
+            } = selected;
             if *body != invocation.inputs.callee {
                 return Err("selected public contract names another physical implementation");
             }
@@ -314,11 +331,15 @@ pub(super) fn publish(
         });
         let application_index = module.proofs.closed_conformance_applications.len();
         for (_, required, original, body, _, _) in group {
-            let (_, _, dispatch, _, _) = program
-                .declaration_selections
+            let contract = program
+                .declarations
                 .get(*original)
-                .and_then(Option::as_ref)
-                .ok_or("selected header lost its source dispatch")?;
+                .ok_or("selected header lost its public contract")?;
+            let dispatch = &contract
+                .selection
+                .as_ref()
+                .ok_or("selected header lost its source dispatch")?
+                .dispatch;
             let source_schema = source_schemas
                 .binary_search_by_key(
                     &(
@@ -371,10 +392,7 @@ pub(super) fn publish(
                     .map(|specialization| &specialization.commitment),
             );
             let callable = identities.intern(&callable);
-            let source = *program
-                .declaration_sources
-                .get(*original)
-                .ok_or("selected header lost its applied source signature")?;
+            let source = contract.source;
             let arguments = match typed.closed_requirement_application(source.symbol) {
                 Some(closed) => requirement_application(typed, sources, &closed, identities)?.1,
                 // A lifetime-only method still has an open schema: its
@@ -384,13 +402,9 @@ pub(super) fn publish(
                 None if schema.parameter_kinds.is_empty() => Vec::new(),
                 None => return Err("selected generic member lost its actual closed application"),
             };
-            let public_signature = program
-                .declaration_signatures
-                .get(*original)
-                .ok_or("selected header lost its prepared public signature")?;
             let result_lifetimes = program.declared_result_lifetimes(
                 *body,
-                public_signature,
+                &contract.signature,
                 &module.types.structural_types,
             )?;
             let result = match &machine.result {

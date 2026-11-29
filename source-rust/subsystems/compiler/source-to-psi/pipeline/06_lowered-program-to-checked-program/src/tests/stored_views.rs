@@ -39,7 +39,8 @@ fn stored_fields(accepted: &crate::AcceptedClosure) -> Vec<bool> {
     accepted
         .elaboration
         .module
-        .types.structural_types
+        .types
+        .structural_types
         .iter()
         .filter_map(|declared| match &declared.shape {
             StructuralTypeShape::Record { fields, .. } => Some(fields),

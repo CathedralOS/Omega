@@ -530,7 +530,15 @@ pub(crate) mod borrowed_argument {
             return None;
         }
         if semantic.path.is_empty()
-            && target.structural_type == root.structural_type
+            && (root.structural_type == target.structural_type
+                || terminal_semantics::descriptor_reborrow_matches(
+                    signature.structural_types.iter(),
+                    root.structural_type,
+                    root.access,
+                    Some(root.access),
+                    target.structural_type,
+                    semantic.access,
+                ))
             && let target_vocabulary::TargetStructuralArgumentSource::Placement(placement) =
                 &target.source
         {

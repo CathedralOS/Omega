@@ -454,6 +454,26 @@ fn a_closure_reaching_a_failed_or_undeclared_machine_is_refused_as_the_free_clos
 }
 
 #[test]
+fn callable_projection_preserves_every_body_and_missing_target_in_table_order() {
+    for dynamic in [false, true] {
+        let module = module(dynamic);
+        let analyses = ModuleAnalyses::new(&module).unwrap();
+        let roots = module.machines.iter().map(|body| body.id);
+        let expected = analyses.closure_rows(
+            DescriptorSlotKind::References,
+            roots,
+            &[],
+            GenericCallInputs::default(),
+        );
+        assert!(expected.iter().any(Result::is_err));
+        assert_eq!(
+            row_results(&analyses.callable_reference_rows()),
+            row_results(&expected)
+        );
+    }
+}
+
+#[test]
 fn a_module_that_declares_one_machine_twice_is_refused_as_the_free_closure_refuses_it() {
     let mut module = module(false);
     module.machines.push(machine(LEAF, Vec::new()));

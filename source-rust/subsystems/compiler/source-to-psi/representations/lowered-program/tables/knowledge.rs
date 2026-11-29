@@ -1,0 +1,68 @@
+//! Static knowledge rows occupy the same IDs in each inference phase. Append
+//! the current contracts and join predicates after that immutable body prefix.
+use super::{KnowledgeId, NumericId, values::KnowledgeRow};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Default)]
+pub struct MachineKnowledge {
+    body: Option<Arc<Vec<KnowledgeRow>>>,
+    phase: Vec<KnowledgeRow>,
+}
+
+impl MachineKnowledge {
+    fn body(&self) -> &[KnowledgeRow] {
+        self.body.as_deref().map(Vec::as_slice).unwrap_or_default()
+    }
+
+    pub fn share_body(&mut self) {
+        assert!(self.body.is_none(), "machine body facts already published");
+        self.body = Some(Arc::new(std::mem::take(&mut self.phase)));
+    }
+
+    /// Facts added since this machine's immutable body facts were shared.
+    pub fn contract_and_join_rows(&self) -> Option<&[KnowledgeRow]> {
+        self.body.as_ref().map(|_| self.phase.as_slice())
+    }
+
+    pub fn len(&self) -> usize {
+        self.body().len() + self.phase.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.body().is_empty() && self.phase.is_empty()
+    }
+
+    pub fn push(&mut self, row: KnowledgeRow) -> KnowledgeId {
+        self.phase.push(row);
+        KnowledgeId::new(self.len() as u64).expect("issued row identities are nonzero")
+    }
+
+    pub fn values(&self) -> impl DoubleEndedIterator<Item = &KnowledgeRow> {
+        self.body().iter().chain(&self.phase)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (KnowledgeId, &KnowledgeRow)> {
+        self.values()
+            .enumerate()
+            .map(|(i, row)| (KnowledgeId::new(i as u64 + 1).expect("dense row"), row))
+    }
+
+    pub fn get(&self, id: KnowledgeId) -> Option<&KnowledgeRow> {
+        let position = usize::try_from(id.get() - 1).ok()?;
+        let base = self.body();
+        if position < base.len() {
+            base.get(position)
+        } else {
+            self.phase.get(position - base.len())
+        }
+    }
+
+    pub fn get_mut(&mut self, id: KnowledgeId) -> Option<&mut KnowledgeRow> {
+        let position = usize::try_from(id.get() - 1).ok()?;
+        let prefix = self.body().len();
+        if position < prefix {
+            Arc::make_mut(self.body.as_mut()?).get_mut(position)
+        } else {
+            self.phase.get_mut(position - prefix)
+        }
+    }
+}

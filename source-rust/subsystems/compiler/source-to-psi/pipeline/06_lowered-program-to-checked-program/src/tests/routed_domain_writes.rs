@@ -104,7 +104,10 @@ fn only_storage_beneath_the_qualified_value_is_protected() {
     };
     accepted(&program("", "stub.count = 2u32;"));
     accepted(&program(", next: Ticket in Stamped", "stub.ticket = next;"));
-    rejected(&program("", "stub.ticket.amount = 9u32;"), "Ticket::Stamped");
+    rejected(
+        &program("", "stub.ticket.amount = 9u32;"),
+        "Ticket::Stamped",
+    );
 }
 
 /// The callee sees only the inner record, so the machine that lends it out
