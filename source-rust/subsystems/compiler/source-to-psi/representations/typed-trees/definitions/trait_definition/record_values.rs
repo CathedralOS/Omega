@@ -1,8 +1,9 @@
 //! Resolve names of closed static operation records in their typed declaration scopes.
 
 use super::AppliedTraitScope;
-use crate::source_state::TypedTrees;
 use crate::source_state::expression::ExpressionNode;
+use crate::source_state::{TypedTrees, constant::ConstDeclaration};
+use application_identity::const_value::CanonicalConstValue;
 use symbols::SymbolHandle;
 
 /// The exact named implementation selected by a static value and the constants
@@ -13,6 +14,35 @@ pub struct NamedRecordSelection {
 }
 
 impl TypedTrees {
+    /// A closed named record has its canonical fields before any code is run.
+    /// The lowered checker must still judge the selected conformance.
+    pub fn named_record_constant_value(
+        &self,
+        constant: &ConstDeclaration,
+    ) -> Result<Option<(NamedRecordSelection, CanonicalConstValue)>, &'static str> {
+        if self
+            .static_record_schema(constant.declared_type, constant.symbol)
+            .is_none()
+            || !self
+                .expression_table
+                .expression_is_valid(constant.authored_initializer)
+            || !matches!(
+                self.expression_table
+                    .expression(constant.authored_initializer),
+                ExpressionNode::Name(_)
+            )
+        {
+            return Ok(None);
+        }
+        let selected = self.named_record_selection(constant.symbol)?;
+        let sources = source_admission::source_identity::toolchain_source_identities(
+            self.symbols.source_files(),
+        )
+        .map_err(|_| "static operation record lost its source inventory")?;
+        let value = self.canonical_operation_record_value(selected.implementation, &sources)?;
+        Ok(Some((selected, value)))
+    }
+
     pub fn named_record_selection(
         &self,
         mut symbol: SymbolHandle,

@@ -200,6 +200,32 @@ impl Program<'_> {
         constant: &ConstDeclaration,
     ) -> Checked<()> {
         let unserved = |what| refuse_at(id, Unserved::Declaration(what));
+        if let Some((selected, value)) = self
+            .typed
+            .named_record_constant_value(constant)
+            .map_err(unserved)?
+        {
+            if constant.evaluation_entry.is_valid()
+                || constant.evaluation_expression.is_valid()
+                || constant.pending_target_observation
+                || constant.materialized_initializer != constant.authored_initializer
+                || constant
+                    .evaluated_value
+                    .as_ref()
+                    .and_then(numeric_literals::EvaluatedConstant::encoding)
+                    != Some(value.encoding.as_str())
+            {
+                return Err(unserved(
+                    "constant operation record differs from its selected fields",
+                ));
+            }
+            if !self.conformance_declaration(id, selected.implementation)? {
+                return Err(unserved(
+                    "constant operation record has no checked implementation",
+                ));
+            }
+            return Ok(());
+        }
         let carrier = self.value_type(id, constant.declared_type)?;
         if self.typed.stored_value_multiplicity(constant.declared_type)
             != language_core::Multiplicity::Unrestricted

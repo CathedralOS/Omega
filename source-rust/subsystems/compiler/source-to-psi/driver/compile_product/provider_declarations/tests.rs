@@ -502,7 +502,7 @@ fn retained_provider_choices_rejoin_the_same_declarations_in_another_typing() {
 #[test]
 fn forwarded_provider_record_keeps_the_constructor_and_each_constant() {
     let product = format!(
-        "{PRODUCT}\npublic const Pick: Service = First;\npublic const Forward: Service = Pick;"
+        "{PRODUCT}\npublic const Forward: Service = Pick;\npublic const Pick: Service = First;"
     );
     let build = TWO_CHOICES.replace("|app|::First>", "|app|::Forward>");
     let fixture = Fixture::new(&build, &product, None);
@@ -521,6 +521,20 @@ fn forwarded_provider_record_keeps_the_constructor_and_each_constant() {
             .collect::<Vec<_>>(),
         ["Forward", "Pick"]
     );
+    for &constant in &row.record_constants {
+        let declaration = fixture.typed.const_declaration_by_symbol(constant).unwrap();
+        let (selection, value) = fixture
+            .typed
+            .named_record_constant_value(declaration)
+            .unwrap()
+            .unwrap();
+        assert_eq!(selection.implementation, row.provider_type.symbol);
+        assert_eq!(
+            declaration.evaluated_value.as_ref().unwrap().encoding(),
+            Some(value.encoding.as_str())
+        );
+        assert!(!declaration.evaluation_entry.is_valid());
+    }
     let retained = super::capture_provider_selection(&fixture.typed, row).unwrap();
     let mut consumer = Fixture::new(&build, &product, None).typed;
     let rejoined =

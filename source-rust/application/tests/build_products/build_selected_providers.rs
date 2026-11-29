@@ -89,6 +89,24 @@ fn provider_constant_requires_the_schema_declared_at_each_name() {
     );
 }
 
+#[test]
+fn provider_constant_keeps_the_implementation_contract_obligation() {
+    let source = referenced("12u32") + "\nconst Pick: Service = Native;";
+    let build = BUILD.replace("|app|::Native>", "|app|::Pick>");
+    let (status, report) = run_fixture(
+        Invocation::Interpret,
+        "invalid-provider-constant",
+        &source,
+        &build,
+    );
+    assert!(
+        !status.success()
+            && report.contains("cannot prove ensures")
+            && report.contains("result <= 11"),
+        "{report}"
+    );
+}
+
 #[derive(Clone, Copy)]
 enum Invocation {
     Interpret,
