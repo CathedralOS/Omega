@@ -17,6 +17,12 @@ Each emitted Psi machine carries the instruction catalog target required by its 
 
 For a supplier export, this stage records which checked implementation supplies each member of the exported requirement. A target's private provider selection is separate, even when the two records satisfy the same requirement.
 
+A named mathematical function can return a value of the carrier its author
+declared. Stage 05 adds its parameter types, result type and body to the
+mathematical signature. The kernel checks the definition even if no caller
+uses it. Applying the first arguments of a function leaves a term of the
+remaining function type. [Named mathematical definitions](../../../../../../wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)
+
 Data that contains itself by value has no storage, so a machine over it never
 runs. Such declarations take a second route: [mathematics.rs](src/mathematics.rs)
 reads them with the same reader, in a reader of its own so none of them is
@@ -1113,6 +1119,11 @@ local `Terminates` summary".
 
 ### Records
 
+The `fields` query consumes the prepared type operand and constructs the same
+immutable schema graph as `schema`. Both operations check the lexical
+author's authority for the selected type. The core library reads the graph's
+field descriptions in declaration order. [Reflection lowering](src/read/reflection.rs)
+
 A formal, a local, a result, a field and an argument may also be a
 plain record whose fields are builtin integers, `bool` or other such records.
 A `[copy]` declaration permits copying; ordinary data remains affine. On such values the subset
@@ -1142,7 +1153,9 @@ serves:
   shape, so the arm takes every value as `_` does and the dispatch has no
   case terminator: lowering jumps to the arm's block with the subject saved
   for the field reads its bindings became. The pattern must name each field
-  at most once, and all of them unless it ends in `..`;
+  at most once, and all of them unless it ends in `..`. A domain head such as
+  `Header::Selected` tests the resolved membership predicate on that saved
+  subject. The wildcard receives values for which the predicate is false;
 - a `requires` on the declaration, over `self` and its fields
   ([Data `requires`](#data-requires)).
 

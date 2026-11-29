@@ -461,10 +461,8 @@ impl<'machine> TerminalScalarExpressions<'machine> {
         })
     }
 
-    pub(crate) fn expression(
-        &self,
-        value: semantic_vocabulary::ValueId,
-    ) -> Option<ScalarTerm> {
+    /// Expand a scalar through its checked defining operations, retaining opaque SSA leaves.
+    pub fn expression(&self, value: semantic_vocabulary::ValueId) -> Option<ScalarTerm> {
         let index = &self.index;
         let types = &self.types;
         scalar_payload_expression(value, &|value| {

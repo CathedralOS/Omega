@@ -130,7 +130,7 @@ pub(crate) fn bind_constant_uses(
         }
         let head = path.head_symbol;
         let members = path.members;
-        let owner_path = crate::resolution::names::constant_owner_path(
+        let owner_path = crate::resolution::names::qualified_declaration_owners(
             &program.symbols,
             expressions.name_path_members(members),
             head,

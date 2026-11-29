@@ -196,3 +196,13 @@ fn each_computed_subject_releases_its_owner_after_the_selected_value() {
         "{report}"
     );
 }
+
+#[test]
+fn record_domain_patterns_test_membership_in_both_dispatch_forms() {
+    let source = include_str!("fixtures/patterns/run/record_domain/main.omg");
+    program::assert_silent_return(source);
+    let wrong_carrier = source.replace("Header::Selected ->", "Other::Selected ->");
+    let (output, report) = program::invoke(&wrong_carrier, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(report.contains("requires carrier `Other`"), "{report}");
+}

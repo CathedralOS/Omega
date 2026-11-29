@@ -13,8 +13,8 @@ use crate::synchronization::progress::entry_scalars;
 use crate::synchronization::selected::SelectedCall;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use terminal_psi::{
-    AtomicAccessEvent, OperationKind, StructuralArgument, TargetMachineCallable,
-    TerminalAffineCleanupAction, TerminalModule, Terminator,
+    AtomicAccessEvent, OperationKind, TargetMachineCallable, TerminalAffineCleanupAction,
+    TerminalModule, Terminator,
 };
 
 pub(super) fn effects_in_body(
@@ -101,14 +101,25 @@ fn effects_on_path(
                 let TargetMachineCallable::Machine(id) = call.callee else {
                     return None;
                 };
+                let remap = |value| {
+                    let Operand::Parameter {
+                        position,
+                        scalar_type,
+                    } = value
+                    else {
+                        return Some(value);
+                    };
+                    let actual = call.arguments.get(position)?;
+                    let operand = operand(machine, *frame.bindings.values.get(actual)?)?;
+                    (operand.scalar_type() == scalar_type).then_some(operand)
+                };
                 let project = |subject: &Subject| {
-                    substitute(
-                        subject,
-                        call.structural_arguments,
-                        &frame.bindings,
-                        &memory,
-                        &roots,
-                    )
+                    let actual = call.structural_arguments.get(subject.parameter)?;
+                    let root = memory.locate(&frame.bindings, actual.place, &actual.path)?;
+                    let parent = subject_of(&roots, &root)?;
+                    let mut result = subject.clone();
+                    result.forwarded(&parent, remap)?;
+                    Some(result)
                 };
                 if !matches!(op.result, terminal_psi::OperationResult::Structural(_)) {
                     let mut nested = completed.get(&id)?.as_ref()?.clone();
@@ -116,18 +127,7 @@ fn effects_on_path(
                         *subject = project(subject)?;
                         Some(())
                     })?;
-                    nested.map_operands(|value| {
-                        let Operand::Parameter {
-                            position,
-                            scalar_type,
-                        } = value
-                        else {
-                            return Some(value);
-                        };
-                        let actual = call.arguments.get(position)?;
-                        let operand = operand(machine, *frame.bindings.values.get(actual)?)?;
-                        (operand.scalar_type() == scalar_type).then_some(operand)
-                    })?;
+                    nested.map_operands(remap)?;
                     if let Some(result) = op.result.as_scalar() {
                         let returned = match nested.returned_scalar(decide)? {
                             ReturnedScalar::Operand(operand) => operand.binding(&|index| {
@@ -338,18 +338,6 @@ fn operand(machine: &terminal_psi::TerminalMachine, fact: ScalarFact) -> Option<
     })
 }
 
-fn substitute(
-    subject: &Subject,
-    actuals: &[StructuralArgument],
-    bindings: &Bindings<'_>,
-    memory: &Storage,
-    roots: &[(usize, Location)],
-) -> Option<Subject> {
-    let actual = actuals.get(subject.parameter)?;
-    let root = memory.locate(bindings, actual.place, &actual.path)?;
-    let target = memory.project(root, &subject.fixed_path()?)?;
-    subject_of(roots, &target)
-}
 fn subject_of(roots: &[(usize, Location)], target: &Location) -> Option<Subject> {
     roots
         .iter()

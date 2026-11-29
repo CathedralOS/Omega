@@ -79,15 +79,14 @@ impl Program<'_> {
         // Multiple subjects and guarded wildcards use ordered predicates over
         // completed captures, including the case fact needed to read a payload.
         let direct = subjects.len() == 1
-            && rows.iter().all(|row| {
-                !row.guard.is_valid()
-                    || matches!(
-                        table.match_patterns(row.patterns),
-                        [crate::source_state::expression::MatchPattern::Destructure(
-                            _
-                        )]
-                    )
-            });
+            && rows
+                .iter()
+                .all(|row| match table.match_patterns(row.patterns) {
+                    [crate::source_state::expression::MatchPattern::Destructure(pattern)] => {
+                        !self.names_domain(pattern)
+                    }
+                    _ => !row.guard.is_valid(),
+                });
         let mut arms = Vec::new();
         let mut default = None;
         let mut result = ArmsDeliver::expected(expected);
@@ -245,7 +244,8 @@ impl Program<'_> {
                     )?))))
                 }
                 MatchPattern::Destructure(pattern)
-                    if self.data_type(id, record.record())?.cases().is_empty() =>
+                    if self.data_type(id, record.record())?.cases().is_empty()
+                        || self.names_domain(&pattern) =>
                 {
                     Ok(self
                         .record_arm(id, slots, record, &pattern, at)?

@@ -1,4 +1,5 @@
 use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/option.omg;
 
 // An explicitly retained, immutable graph in this program's own constant data.
 // Its bytes contain descriptive identities, never compiler pointers or access
@@ -46,66 +47,50 @@ public machine schema_image_length(graph: @TypeSchema) -> u64 reaches none termi
 // existing semantic graph. These ordinary readers cannot authorize a query,
 // project a value, establish a domain, or select a layout from supplied bytes.
 machine schema_word(bytes: @[u8], start: u64) -> u64 crashes Trap {
-    transition bytes.length >= 8u64 {
-        true -> extent(bytes, start),
+    transition start <= bytes.length {
+        true -> extent(@bytes[start..]),
         false -> bad()
     }
-    machine extent(bytes: @[u8], start: u64) -> u64 {
-        transition start <= bytes.length - 8u64 {
-            true -> read(bytes, start),
+    machine extent(tail: @[u8]) -> u64 {
+        transition tail.length >= 8u64 {
+            true -> read(tail),
             false -> bad()
         }
     }
-    machine read(bytes: @[u8], start: u64) -> u64 {
-        let i1: u64 = start + 1u64;
-        let i2: u64 = start + 2u64;
-        let i3: u64 = start + 3u64;
-        let i4: u64 = start + 4u64;
-        let i5: u64 = start + 5u64;
-        let i6: u64 = start + 6u64;
-        let i7: u64 = start + 7u64;
-        (bytes[start] as u64) | ((bytes[i1] as u64) << 8u64)
-            | ((bytes[i2] as u64) << 16u64) | ((bytes[i3] as u64) << 24u64)
-            | ((bytes[i4] as u64) << 32u64) | ((bytes[i5] as u64) << 40u64)
-            | ((bytes[i6] as u64) << 48u64) | ((bytes[i7] as u64) << 56u64)
+    machine read(word: @[u8]) -> u64
+    requires word.length >= 8u64
+    {
+        (word[0u64] as u64) | ((word[1u64] as u64) << 8u64)
+            | ((word[2u64] as u64) << 16u64) | ((word[3u64] as u64) << 24u64)
+            | ((word[4u64] as u64) << 32u64) | ((word[5u64] as u64) << 40u64)
+            | ((word[6u64] as u64) << 48u64) | ((word[7u64] as u64) << 56u64)
     }
     machine bad() -> u64 { crash Trap; }
 }
 
 machine schema_span<'bytes>(bytes: @'bytes [u8], start: u64) -> @'bytes [u8] crashes Trap {
-    transition bytes.length >= 16u64 {
-        true -> extent(bytes, start),
+    transition start <= bytes.length {
+        true -> descriptor(bytes, @bytes[start..]),
         false -> bad(bytes)
     }
-    machine extent(bytes: @'bytes [u8], start: u64) -> @'bytes [u8] {
-        transition start <= bytes.length - 16u64 {
-            true -> descriptor(bytes, start),
-            false -> bad(bytes)
-        }
-    }
-    machine descriptor(bytes: @'bytes [u8], start: u64) -> @'bytes [u8] {
-        let next: u64 = start + 8u64;
-        let offset: u64 = schema_word(bytes, start);
-        let length: u64 = schema_word(bytes, next);
+    machine descriptor(bytes: @'bytes [u8], item: @[u8]) -> @'bytes [u8] {
+        let offset: u64 = schema_word(item, 0u64);
+        let length: u64 = schema_word(item, 8u64);
         transition offset <= bytes.length {
-            true -> remaining(bytes, offset, length),
+            true -> remaining(@bytes[offset..], length),
             false -> bad(bytes)
         }
     }
-    machine remaining(bytes: @'bytes [u8], offset: u64, length: u64) -> @'bytes [u8] {
-        transition length <= bytes.length - offset {
-            true -> view(bytes, offset, length),
+    machine remaining(bytes: @'bytes [u8], length: u64) -> @'bytes [u8] {
+        transition length <= bytes.length {
+            true -> (@bytes[..length]),
             false -> bad(bytes)
         }
-    }
-    machine view(bytes: @'bytes [u8], offset: u64, length: u64) -> @'bytes [u8] {
-        let end: u64 = offset + length;
-        @bytes[offset..end]
     }
     machine bad(bytes: @'bytes [u8]) -> @'bytes [u8] { crash Trap; }
 }
 
-public machine schema_node<'graph>(graph: @'graph TypeSchema, handle: u64) -> SchemaNode<'graph> crashes Trap {
+public machine schema_node<'graph>(graph: @TypeSchema<'graph>, handle: u64) -> SchemaNode<'graph> crashes Trap {
     graph_node(graph.storage, handle)
 }
 
@@ -128,25 +113,25 @@ machine graph_node<'graph>(graph: @'graph [u8], handle: u64) -> SchemaNode<'grap
     machine select(graph: @'graph [u8], handle: u64, count: u64) -> SchemaNode<'graph> {
         transition handle < count {
             true -> read(graph, handle),
-            false -> read(graph, 0u64)
+            false -> bad(graph)
         }
     }
     machine read(graph: @'graph [u8], handle: u64) -> SchemaNode<'graph> {
-        let offset: u64 = 64u64 + handle * 16u64;
+        let offset: u64 = ((64u64 as +Trapping) + (handle as +Trapping) * 16u64) as -Trapping;
         let storage: @'graph [u8] = schema_span(graph, offset);
         SchemaNode { graph: graph, storage: storage }
     }
     machine bad(graph: @'graph [u8]) -> SchemaNode<'graph> { crash Trap; }
 }
 
-public machine schema_root<'graph>(graph: @'graph TypeSchema) -> SchemaNode<'graph> crashes Trap {
+public machine schema_root<'graph>(graph: @TypeSchema<'graph>) -> SchemaNode<'graph> crashes Trap {
     let root: u64 = schema_word(graph.storage, 16u64);
     schema_node(graph, root)
 }
-public machine schema_revision<'graph>(graph: @'graph TypeSchema) -> u64 crashes Trap {
+public machine schema_revision<'graph>(graph: @TypeSchema<'graph>) -> u64 crashes Trap {
     schema_word(graph.storage, 24u64)
 }
-public machine schema_requester<'graph>(graph: @'graph TypeSchema) -> @'graph [u8] crashes Trap {
+public machine schema_requester<'graph>(graph: @TypeSchema<'graph>) -> @'graph [u8] crashes Trap {
     schema_span(graph.storage, 40u64)
 }
 public machine node_role<'graph>(node: @SchemaNode<'graph>) -> u64 crashes Trap { schema_word(node.storage, 0u64) }
@@ -180,7 +165,7 @@ public machine node_retired_number<'graph>(node: @SchemaNode<'graph>, index: u64
         false -> bad()
     }
     machine read(numbers: @'graph [u8], index: u64) -> u64 {
-        let offset: u64 = index * 8u64;
+        let offset: u64 = ((index as +Trapping) * 8u64) as -Trapping;
         schema_word(numbers, offset)
     }
     machine bad() -> u64 { crash Trap; }
@@ -194,11 +179,11 @@ public machine node_members<'graph>(node: @SchemaNode<'graph>) -> SchemaMembers<
 public machine node_nominal_references<'graph>(node: @SchemaNode<'graph>) -> SchemaMembers<'graph> crashes Trap {
     SchemaMembers { graph: node.graph, handles: schema_span(node.storage, 224u64), role: 0u64 }
 }
-public machine schema_fields<'graph>(graph: @'graph TypeSchema) -> SchemaMembers<'graph> crashes Trap {
+public machine schema_fields<'graph>(graph: @TypeSchema<'graph>) -> SchemaMembers<'graph> crashes Trap {
     let root: SchemaNode<'graph> = schema_root(graph);
     SchemaMembers { graph: graph.storage, handles: schema_span(root.storage, 192u64), role: 2u64 }
 }
-public machine schema_cases<'graph>(graph: @'graph TypeSchema) -> SchemaMembers<'graph> crashes Trap {
+public machine schema_cases<'graph>(graph: @TypeSchema<'graph>) -> SchemaMembers<'graph> crashes Trap {
     let root: SchemaNode<'graph> = schema_root(graph);
     SchemaMembers { graph: graph.storage, handles: schema_span(root.storage, 192u64), role: 3u64 }
 }
@@ -227,30 +212,40 @@ public machine members_count<'graph>(members: @SchemaMembers<'graph>) -> u64 cra
         }
     }
 }
-public machine members_get<'graph>(members: @SchemaMembers<'graph>, index: u64) -> SchemaNode<'graph> crashes Trap {
+// Schema node zero is reserved. Return a handle while walking the roster so
+// only a successful lookup needs to borrow and return a node from the graph.
+machine member_handle<'graph>(members: @SchemaMembers<'graph>, index: u64) -> u64 crashes Trap {
     transition { _ -> scan(members.graph, members.handles, members.role, index) }
-    machine scan(graph: @'graph [u8], handles: @'graph [u8], role: u64, index: u64) -> SchemaNode<'graph> {
+    machine scan(graph: @'graph [u8], handles: @'graph [u8], role: u64, index: u64) -> u64 {
         transition handles.length >= 8u64 {
             true -> item(graph, handles, role, index),
-            false -> graph_node(graph, 0u64)
+            false -> 0u64
         }
     }
-    machine item(graph: @'graph [u8], handles: @'graph [u8], role: u64, index: u64) -> SchemaNode<'graph> {
+    machine item(graph: @'graph [u8], handles: @'graph [u8], role: u64, index: u64) -> u64 {
         let handle: u64 = schema_word(handles, 0u64);
         let node: SchemaNode<'graph> = graph_node(graph, handle);
         let selected: u64 = node_role(@node);
         let tail: @'graph [u8] = @handles[8u64..];
         transition role == 0u64 || role == selected {
-            true -> matched(graph, tail, role, index, node),
+            true -> matched(graph, tail, role, index, handle),
             false -> scan(graph, tail, role, index)
         }
     }
-    machine matched(graph: @'graph [u8], tail: @'graph [u8], role: u64, index: u64, node: SchemaNode<'graph>) -> SchemaNode<'graph> {
+    machine matched(graph: @'graph [u8], tail: @'graph [u8], role: u64, index: u64, handle: u64) -> u64 {
         transition index == 0u64 {
-            true -> node,
+            true -> handle,
             false -> scan(graph, tail, role, index - 1u64)
         }
     }
+}
+public machine members_get<'graph>(members: @SchemaMembers<'graph>, index: u64) -> SchemaNode<'graph> crashes Trap {
+    let handle: u64 = member_handle(members, index);
+    transition handle == 0u64 {
+        true -> missing(),
+        false -> graph_node(members.graph, handle)
+    }
+    machine missing() -> SchemaNode<'graph> { crash Trap; }
 }
 
 // Descriptive context for one typed field invocation. Text is immutable
@@ -267,6 +262,59 @@ public data FieldInfo<'text> {
     is_erased: bool;
     stable_number: u64;
     source_revision: @'text [u8];
+}
+
+// A collection borrows the immutable graph the query retained. Looking up a
+// field reads its description, including the application and source revision
+// of the owning declaration, from that same graph.
+public data FieldCollection<'graph> [copy] { storage: @'graph [u8]; }
+
+public machine fields(subject: ()) -> FieldCollection crashes Trap { crash Trap; }
+
+public machine fields_from_schema<'graph>(schema: @TypeSchema<'graph>) -> FieldCollection<'graph> {
+    FieldCollection { storage: schema.storage }
+}
+
+public machine fields_count<'graph>(fields: @FieldCollection<'graph>) -> u64 crashes Trap {
+    let schema: TypeSchema<'graph> = TypeSchema { storage: fields.storage };
+    let members: SchemaMembers<'graph> = schema_fields(@schema);
+    members_count(@members)
+}
+
+public machine fields_get<'graph>(fields: @FieldCollection<'graph>, index: u64) -> |option|::Optional<FieldInfo<'graph>> crashes Trap {
+    let schema: TypeSchema<'graph> = TypeSchema { storage: fields.storage };
+    let members: SchemaMembers<'graph> = schema_fields(@schema);
+    let handle: u64 = member_handle(@members, index);
+    transition handle == 0u64 {
+        true -> |option|::Optional::None,
+        false -> describe(fields.storage, handle)
+    }
+    machine describe(graph: @'graph [u8], handle: u64) -> |option|::Optional<FieldInfo<'graph>> {
+        let field: SchemaNode<'graph> = graph_node(graph, handle);
+        let root: SchemaNode<'graph> = graph_node(graph, schema_word(graph, 16u64));
+        let revision_length: u64 = schema_word(graph, 56u64);
+        transition revision_length > 0u64 && revision_length <= graph.length {
+            true -> found(@field, @root, @graph[graph.length - revision_length..]),
+            false -> bad()
+        }
+    }
+    machine found(field: @SchemaNode<'graph>, root: @SchemaNode<'graph>, revision: @'graph [u8]) -> |option|::Optional<FieldInfo<'graph>> {
+        let value: FieldInfo<'graph> = FieldInfo {
+            member_identity: node_identity(field),
+            case_identity: "",
+            owner_identity: node_identity(root),
+            owner_application: node_application_identity(root),
+            name: node_name(field),
+            qualified_type: node_qualified_type(field),
+            declaration_position: node_declaration_position(field),
+            has_stable_number: node_has_stable_number(field),
+            is_erased: node_is_erased(field),
+            stable_number: node_stable_number(field),
+            source_revision: revision
+        };
+        |option|::Optional::Some { value: value }
+    }
+    machine bad() -> |option|::Optional<FieldInfo<'graph>> { crash Trap; }
 }
 
 // A checked declaration query must produce the field description. If this

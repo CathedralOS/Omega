@@ -1665,7 +1665,36 @@ pub(super) fn binary_selection(
 /// equal slots, literal values, operators and callee identities, ignoring
 /// only where each came from. Nothing here is text.
 pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
-    let both = |a: &Expression, b: &Expression| same_computation(a, b);
+    same_under_captures(left, right, None)
+}
+
+type Capture = arena::Handle<crate::source_state::expression::CompletedValueCapture>;
+
+/// Two reads of a predicate allocate separate names for the value it saves.
+/// Only the arms of the corresponding match can equate those bound names.
+struct CaptureScope<'a> {
+    pairs: Vec<(Capture, Capture)>,
+    outer: Option<&'a CaptureScope<'a>>,
+}
+
+fn same_capture(left: Capture, right: Capture, mut scope: Option<&CaptureScope<'_>>) -> bool {
+    while let Some(bindings) = scope {
+        for &(a, b) in &bindings.pairs {
+            if left == a || right == b {
+                return left == a && right == b;
+            }
+        }
+        scope = bindings.outer;
+    }
+    left == right
+}
+
+fn same_under_captures(
+    left: &Expression,
+    right: &Expression,
+    scope: Option<&CaptureScope<'_>>,
+) -> bool {
+    let both = |a: &Expression, b: &Expression| same_under_captures(a, b, scope);
     left.result == right.result
         && match (&left.kind, &right.kind) {
             (ExpressionKind::TheoremApplication { .. } | ExpressionKind::Applied { .. }, _) => false,
@@ -1688,8 +1717,8 @@ pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
             (
                 ExpressionKind::TestMembership { subject: a, domain: ad, predicate: ap },
                 ExpressionKind::TestMembership { subject: b, domain: bd, predicate: bp },
-            ) => ad == bd && same_computation(a, b) && same_computation(ap, bp),
-            (ExpressionKind::SavedSubject(a), ExpressionKind::SavedSubject(b)) => a == b,
+            ) => ad == bd && both(a, b) && both(ap, bp),
+            (ExpressionKind::SavedSubject(a), ExpressionKind::SavedSubject(b)) => same_capture(*a, *b, scope),
             (
                 ExpressionKind::Strict {
                     operation: a,
@@ -1825,8 +1854,15 @@ pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
                     default: b_default,
                 },
             ) => {
-                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.capture == b.capture && both(&a.value, &b.value))
-                    && a_arms.len() == b_arms.len()
+                if a.len() != b.len() || !a.iter().zip(b).all(|(a, b)| both(&a.value, &b.value)) {
+                    return false;
+                }
+                let bindings = CaptureScope {
+                    pairs: a.iter().zip(b).map(|(a, b)| (a.capture, b.capture)).collect(),
+                    outer: scope,
+                };
+                let both = |a: &Expression, b: &Expression| same_under_captures(a, b, Some(&bindings));
+                a_arms.len() == b_arms.len()
                     && a_arms
                         .iter()
                         .zip(b_arms)
@@ -2092,6 +2128,27 @@ mod tests {
 
     fn carrier() -> ScalarType {
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap())
+    }
+
+    #[test]
+    fn match_captures_only_correspond_in_their_binding_scope() {
+        let local = |index| super::Capture::from_parts(index, 1);
+        let outer = super::CaptureScope {
+            pairs: vec![(local(1), local(2)), (local(6), local(7))],
+            outer: None,
+        };
+        let inner = super::CaptureScope {
+            pairs: vec![(local(3), local(4))],
+            outer: Some(&outer),
+        };
+        assert!(super::same_capture(local(1), local(2), Some(&inner)));
+        assert!(super::same_capture(local(3), local(4), Some(&inner)));
+        assert!(super::same_capture(local(6), local(7), Some(&inner)));
+        assert!(!super::same_capture(local(1), local(7), Some(&inner)));
+        assert!(!super::same_capture(local(3), local(2), Some(&inner)));
+        assert!(!super::same_capture(local(1), local(1), Some(&inner)));
+        assert!(!super::same_capture(local(3), local(4), Some(&outer)));
+        assert!(super::same_capture(local(5), local(5), Some(&inner)));
     }
 
     #[test]

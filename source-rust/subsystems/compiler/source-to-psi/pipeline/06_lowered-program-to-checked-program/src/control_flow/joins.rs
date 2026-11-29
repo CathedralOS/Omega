@@ -47,7 +47,8 @@ by the kernel. When some arrival cannot be proved, the inferred facts are
 discarded and the join is reported in `MachineDischarge::weakened_joins`.
 The original declared predicate, if any, stays mandatory and its arrivals are
 checked again. A join that dominates one of its arrivals needs an induction
-hypothesis. This inference skips it. A dispatch arm's payload parameters are
+hypothesis. A ranked recursive head may take the input expression of a return
+equality as a candidate, checked on entry and on every backedge. A dispatch arm's payload parameters are
 bound by `DispatchBinding` rows, and lowering mints no arrival for them.
 
 Nothing here reads a name or text: values are compared by identity.
@@ -510,22 +511,19 @@ pub(crate) fn infer<'a>(
         }
         let entry = ProgramPoint::BlockEntry(join.id);
         let declared = predicate_row(tables, join.id);
-        // Acyclic arrivals can retain dominating values beside the checked
-        // declaration, including when a qualification edge declares Truth.
-        // At a declared cyclic head only the inductive telescope is available.
-        let dominating_bindings =
-            (declared.is_none() || !graph.in_cycle(join.id)?).then_some(graph);
         arrivals.clear();
         // A block entered by a cycle, or by an edge that passes no arguments
         // (a dispatch arm, whose parameters the payload binds through
         // `Justification::DispatchBinding`), gets no inferred predicate.
         let mut skip = false;
+        let mut backedge = false;
         for (edge, row) in tables.edges.iter() {
             if row.destination != Destination::Block(join.id) {
                 continue;
             }
             let at_edge = ProgramPoint::Edge(edge);
             if graph.dominates(entry, at_edge)? {
+                backedge = true;
                 skip = true;
                 break;
             }
@@ -535,6 +533,13 @@ pub(crate) fn infer<'a>(
             };
             arrivals.push((edge, arguments));
         }
+        // A block with a single forward arrival binds the value supplied
+        // on that edge, even inside a larger loop. A back edge to the
+        // destination itself was excluded above. Keep the inductive
+        // telescope for cyclic joins with several incoming alternatives.
+        let dominating_bindings =
+            (declared.is_none() || arrivals.len() == 1 || !graph.in_cycle(join.id)?)
+                .then_some(graph);
         let mut disjuncts = Vec::new();
         for &(edge, arguments) in &arrivals {
             let at_edge = ProgramPoint::Edge(edge);
@@ -599,18 +604,24 @@ pub(crate) fn infer<'a>(
                 bounds,
             )?);
         }
-        if skip || disjuncts.is_empty() {
-            continue;
-        }
-        // Qualifications are conclusions at the destination, never premises
-        // on the edges that introduce them. The same arrival obligation
-        // substitutes these templates onto each actual and proves them there.
-        let predicate = connective(
-            std::iter::once(joined_predicate(disjuncts))
-                .chain(byte_predicates)
-                .collect(),
-            true,
-        );
+        let predicate = if skip || disjuncts.is_empty() {
+            if !backedge {
+                continue;
+            }
+            let Some(candidate) = recurrence_input_invariant(lowered, tables, join) else {
+                continue;
+            };
+            candidate
+        } else {
+            // Qualifications are conclusions at the destination. The arrival
+            // obligation checks them on their actual incoming values.
+            connective(
+                std::iter::once(joined_predicate(disjuncts))
+                    .chain(byte_predicates)
+                    .collect(),
+                true,
+            )
+        };
         if predicate != Proposition::Truth {
             if let Some(row) = declared {
                 let previous = tables
@@ -638,6 +649,83 @@ pub(crate) fn infer<'a>(
         }
     }
     Ok(())
+}
+
+/// A tail call can change each input while preserving the expression on the
+/// input side of a return guarantee. Propose that equality on the recursive
+/// head. Its initial binding and every recursive arrival must prove it.
+fn recurrence_input_invariant(
+    machine: &TerminalMachine,
+    tables: &MachineTables,
+    head: &terminal_psi::Block,
+) -> Option<Proposition> {
+    machine.ranked_scc.as_ref()?;
+    let terminal_psi::Terminator::Jump {
+        target, arguments, ..
+    } = &machine.block(&machine.entry)?.terminator
+    else {
+        return None;
+    };
+    if *target != head.id || arguments.len() != head.parameters.len() {
+        return None;
+    }
+    // A dispatch payload is bound by its own evidence. It cannot establish
+    // a predicate on a scalar telescope using ordinary arrival substitution.
+    if tables.edges.iter().any(|(edge, row)| {
+        row.destination == Destination::Block(head.id)
+            && arrival(machine, edge)
+                .is_none_or(|(_, actual)| actual.len() != head.parameters.len())
+    }) {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    for clause in &machine.ensures {
+        let Proposition::Equal(left, right) = &clause.proposition else {
+            continue;
+        };
+        for side in [left, right] {
+            if side.scalar_type().as_integer().is_none() {
+                continue;
+            }
+            let mut pending = vec![side];
+            let mut closed = true;
+            while let Some(term) = pending.pop() {
+                match term {
+                    ScalarTerm::Value { .. } | semantic_vocabulary::scalar_integer_literal!() => {}
+                    ScalarTerm::WrappingIntegerAdd { left, right, .. }
+                    | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
+                    | ScalarTerm::WrappingIntegerMultiply { left, right, .. }
+                    | ScalarTerm::ExactIntegerAdd { left, right, .. }
+                    | ScalarTerm::ExactIntegerSubtract { left, right, .. }
+                    | ScalarTerm::ExactIntegerMultiply { left, right, .. } => {
+                        pending.push(left);
+                        pending.push(right);
+                    }
+                    _ => {
+                        closed = false;
+                        break;
+                    }
+                }
+            }
+            if !closed {
+                continue;
+            }
+            let mut current = side.clone();
+            let mut bound = true;
+            current.remap_value_ids(|v| {
+                if let Some(pos) = arguments.iter().position(|a| *a == v) {
+                    head.parameters[pos].id
+                } else {
+                    bound = false;
+                    v
+                }
+            });
+            if bound && current != *side {
+                candidates.push(Proposition::Equal(current, side.clone()));
+            }
+        }
+    }
+    (!candidates.is_empty()).then(|| connective(candidates, true))
 }
 
 /// The literal range of each integer argument an arrival passes, stated on

@@ -501,7 +501,14 @@ impl Program<'_> {
                 Some(input)
             } else if self.wholly_anonymous(value) {
                 result.scalar().map(ValueType::plain)
-            } else if self.byte_literal_operand(value) || self.array_literal_operand(value) {
+            } else if matches!(
+                self.node(id, value)?,
+                ExpressionNode::String(_)
+                    | ExpressionNode::ArrayLiteral(_)
+                    | ExpressionNode::StructLiteral(_)
+            ) {
+                // A literal forms its bare carrier at the cast's inferred regions.
+                // Its borrowed fields must still fit those regions.
                 result.qualified(Qualification::NONE)
             } else {
                 None
@@ -1017,32 +1024,6 @@ impl Program<'_> {
             }
         }
         Ok(())
-    }
-}
-
-impl Program<'_> {
-    /// Whether `expression` is a quoted byte literal, by the node typing
-    /// recorded for it.
-    fn byte_literal_operand(
-        &self,
-        expression: crate::source_state::expression::ExpressionHandle,
-    ) -> bool {
-        expression.is_valid()
-            && matches!(
-                self.typed.expression_table.expression(expression),
-                crate::source_state::expression::ExpressionNode::String(_)
-            )
-    }
-
-    fn array_literal_operand(
-        &self,
-        expression: crate::source_state::expression::ExpressionHandle,
-    ) -> bool {
-        expression.is_valid()
-            && matches!(
-                self.typed.expression_table.expression(expression),
-                crate::source_state::expression::ExpressionNode::ArrayLiteral(_)
-            )
     }
 }
 
