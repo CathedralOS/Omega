@@ -1,0 +1,200 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-28)
+
+This file is the anchor for MARK III's Linux x86-64 ELF64 executable emitter
+(`pass4_emit/elf64.omg`). It wraps the exact same verified, fixup-patched
+`OutputBuffer` from `pass4_emit/emit.omg` into a standalone static Linux x86-64
+ELF64 binary with zero external assembler, zero external linker, and zero libc.
+
+Exact ELF64 layout (load address 0x400000):
+  - 0x000..0x040 (64 B): ELF64 File Header (`\x7FELF`, 64-bit LE, ET_EXEC,
+    EM_X86_64, `e_entry = 0x400078`, 1 program header at offset 64).
+  - 0x040..0x078 (56 B): Single `PT_LOAD` Program Header (`PF_R | PF_X`,
+    `p_offset = 0`, `p_vaddr = 0x400000`, `p_filesz = p_memsz = total_len`).
+  - 0x078..0x086 (14 B): `_start` entry stub:
+      E8 <rel32>        call main (rel = 9 + main_off)
+      89 C7             mov edi, eax   (exit code -> Linux syscall arg0)
+      B8 3C 00 00 00    mov eax, 60    (SYS_exit)
+      0F 05             syscall
+  - 0x086..total_len: `OutputBuffer.bytes[0..out.len]` verbatim (all internal
+    branch and call fixups are PC-relative `rel32`, so zero relocations).
+*/
+
+/*
+Scope Boundary
+
+Emits a single-segment static Linux x86-64 ELF64 binary (up to 512 bytes of
+machine code, total <= 646 bytes) whose exit status is `main()`'s return value.
+*/
+
+/*
+Provenance
+
+Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
+Tested in `source/mark3/pass4_emit/elf64_test.omg`.
+*/
+
+use lex/lexer.omg as lex;
+use arena/program.omg as arena;
+use arena/flat_ir.omg as fir;
+use pass1_index/index.omg as index;
+use pass2_lower/lower.omg as lower;
+use pass3_check/check.omg as chk;
+use pass4_emit/emit.omg as emit;
+
+public data Elf64Image {
+    bytes: [u8; 768]; // ELF64 header (64) + Phdr (56) + _start (14) + code (<= 512).
+    len: u64;         // Exact file length (134 + out.len) when ok == true, 0 otherwise.
+    ok: bool;
+}
+
+public machine reset_elf64(img: @mutable Elf64Image) {
+    img.len = 0;
+    img.ok = false;
+    zero(img, 0);
+    machine zero(img: @mutable Elf64Image, i: u64) {
+        transition i < 768 {
+            true -> step(img, i),
+            _ -> {}
+        }
+    }
+    machine step(img: @mutable Elf64Image, i: u64)
+    requires i < 768 {
+        img.bytes[i] = 0;
+        transition { _ -> zero(img, i + 1) }
+    }
+}
+
+machine put_u8(img: @mutable Elf64Image, pos: u64, v: u8)
+requires pos < 768 {
+    img.bytes[pos] = v;
+}
+
+machine put_u16(img: @mutable Elf64Image, pos: u64, v: u16)
+requires pos < 767 {
+    img.bytes[pos]     = (v & 255) as u8;
+    img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
+}
+
+machine put_u32(img: @mutable Elf64Image, pos: u64, v: u32)
+requires pos < 765 {
+    img.bytes[pos]     = (v & 255) as u8;
+    img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
+    img.bytes[pos + 2] = ((v >> 16) & 255) as u8;
+    img.bytes[pos + 3] = ((v >> 24) & 255) as u8;
+}
+
+machine put_u64(img: @mutable Elf64Image, pos: u64, v: u64)
+requires pos < 761 {
+    put_u32(img, pos, (v & 4294967295) as u32);
+    put_u32(img, pos + 4, ((v >> 32) & 4294967295) as u32);
+}
+
+machine write_elf_headers(img: @mutable Elf64Image, total_len: u64) {
+    // e_ident: 7F 'E' 'L' 'F', ELFCLASS64 (2), ELFDATA2LSB (1), EV_CURRENT (1)
+    put_u8(img, 0, 127);
+    put_u8(img, 1, 69);
+    put_u8(img, 2, 76);
+    put_u8(img, 3, 70);
+    put_u8(img, 4, 2);
+    put_u8(img, 5, 1);
+    put_u8(img, 6, 1);
+
+    put_u16(img, 16, 2);       // e_type = ET_EXEC
+    put_u16(img, 18, 62);      // e_machine = EM_X86_64 (0x3E)
+    put_u32(img, 20, 1);       // e_version = EV_CURRENT
+    put_u64(img, 24, 4194424); // e_entry = 0x400078
+    put_u64(img, 32, 64);      // e_phoff = 64
+    put_u16(img, 52, 64);      // e_ehsize = 64
+    put_u16(img, 54, 56);      // e_phentsize = 56
+    put_u16(img, 56, 1);       // e_phnum = 1
+
+    // Program Header 0 at offset 64 (PT_LOAD, PF_R | PF_X)
+    put_u32(img, 64, 1);         // p_type = PT_LOAD
+    put_u32(img, 68, 5);         // p_flags = PF_R | PF_X
+    put_u64(img, 72, 0);         // p_offset = 0
+    put_u64(img, 80, 4194304);   // p_vaddr = 0x400000
+    put_u64(img, 88, 4194304);   // p_paddr = 0x400000
+    put_u64(img, 96, total_len); // p_filesz
+    put_u64(img, 104, total_len); // p_memsz
+    put_u64(img, 112, 4096);     // p_align = 0x1000
+}
+
+machine write_start_and_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, main_off: u64) -> bool {
+    transition out.ok && out.len <= 512 && main_off < out.len {
+        true -> do_write(img, out, main_off),
+        _ -> false
+    }
+    machine do_write(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, main_off: u64) -> bool
+    requires out.len <= 512, main_off < out.len {
+        // 14-byte `_start` at offset 120 (0x78):
+        //   0..5:   E8 <rel32>        call main (target = 14 + main_off, next_pc = 5 => rel = 9 + main_off)
+        //   5..7:   89 C7             mov edi, eax
+        //   7..12:  B8 3C 00 00 00    mov eax, 60 (SYS_exit)
+        //  12..14:  0F 05             syscall
+        put_u8(img, 120, 232);
+        put_u32(img, 121, (9 + main_off) as u32);
+        put_u8(img, 125, 137); put_u8(img, 126, 199);
+        put_u8(img, 127, 184); put_u32(img, 128, 60);
+        put_u8(img, 132, 15);  put_u8(img, 133, 5);
+        copy_code(img, out, 0);
+        true
+    }
+    machine copy_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires out.len <= 512 {
+        transition i < out.len && i < 512 {
+            true -> step(img, out, i),
+            _ -> {}
+        }
+    }
+    machine step(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires out.len <= 512, i < 512 {
+        img.bytes[134 + i] = out.bytes[i];
+        transition { _ -> copy_code(img, out, i + 1) }
+    }
+}
+
+public machine emit_elf64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Elf64Image) -> bool {
+    reset_elf64(img);
+    transition out.ok && out.len <= 512 && main_decl_id > 0 && main_decl_id < 64 {
+        true -> check_main(out, main_decl_id, img),
+        _ -> false
+    }
+    machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable Elf64Image) -> bool
+    requires out.len <= 512, did < 64 {
+        transition out.decl_emitted[did] == 1 {
+            true -> build_img(out, out.decl_offsets[did], img),
+            _ -> false
+        }
+    }
+    machine build_img(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable Elf64Image) -> bool
+    requires out.len <= 512 {
+        let total: u64 = 134 + out.len;
+        write_elf_headers(img, total);
+        transition write_start_and_code(img, out, main_off) {
+            true -> mark_ok(img, total),
+            _ -> false
+        }
+    }
+    machine mark_ok(img: @mutable Elf64Image, total: u64) -> bool {
+        img.len = total;
+        img.ok = true;
+        true
+    }
+}
+
+public machine lifecycle_example() -> bool {
+    let mutable ts: |lex|::TokenStream;
+    let mutable prog: |arena|::ProgramArena;
+    let mutable ir: |fir|::FlatIR;
+    let mutable cs: |chk|::CheckState;
+    let mutable out: |emit|::OutputBuffer;
+    let mutable img: Elf64Image;
+    let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    let ok: bool = |index|::scan_file(@src[..], @mutable ts, @mutable prog)
+        && |lower|::lower_machine(@src[..], @prog, 1, @mutable ts, @mutable ir)
+        && |chk|::check_machine(@prog, @ir, @mutable cs)
+        && |emit|::emit_x64(@ir, @cs, @mutable out)
+        && emit_elf64(@out, 1, @mutable img);
+    ok && img.ok && img.len == 212 && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[132] == 15 && img.bytes[133] == 5
+}
