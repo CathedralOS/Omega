@@ -1,0 +1,75 @@
+// Support file: Layer 6 (Windows x86-64 PE32+ Executable Emission & Determinism Tests).
+
+use lex/lexer.omg as lex;
+use arena/program.omg as arena;
+use arena/flat_ir.omg as fir;
+use pass3_check/check.omg as chk;
+use pass4_emit/emit.omg as emit;
+use pass4_emit/pe64.omg as pe64;
+
+machine images_equal(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image) -> bool {
+    transition a.ok && b.ok && a.len == 1536 && b.len == 1536 {
+        true -> walk(a, b, 0),
+        _ -> false
+    }
+    machine walk(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, i: u64) -> bool {
+        transition i < 1536 {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+    machine step(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, i: u64) -> bool
+    requires i < 1536 {
+        transition a.bytes[i] == b.bytes[i] {
+            true -> walk(a, b, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine test_pe64_multi_machine_and_determinism(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img1: @mutable |pe64|::Pe64Image
+) -> bool {
+    let mutable img2: |pe64|::Pe64Image;
+    let src: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
+    let ok1: bool = |pe64|::compile_program_to_pe64(@src[..], ts, prog, ir, cs, out, img1);
+    let ok2: bool = ok1 && |pe64|::compile_program_to_pe64(@src[..], ts, prog, ir, cs, out, @mutable img2);
+    ok2
+        && img1.ok && img1.len == 1536
+        && img1.bytes[0] == 77 && img1.bytes[1] == 90       // "MZ"
+        && img1.bytes[128] == 80 && img1.bytes[129] == 69   // "PE"
+        && img1.bytes[512] == 72 && img1.bytes[516] == 232  // sub rsp, 40; call main
+        && img1.bytes[523] == 255 && img1.bytes[524] == 21  // call [rip + IAT]
+        && images_equal(img1, @img2)
+}
+
+machine test_pe64_neg_rejects_bad_program(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Precondition violation (150 > 100) -> MUST refuse and emit 0 bytes!
+    let bad: [u8; 94] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(150) }";
+    !|pe64|::compile_program_to_pe64(@bad[..], ts, prog, ir, cs, out, img) && !img.ok && img.len == 0
+}
+
+public machine run_all(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    |pe64|::lifecycle_example()
+        && test_pe64_multi_machine_and_determinism(ts, prog, ir, cs, out, img)
+        && test_pe64_neg_rejects_bad_program(ts, prog, ir, cs, out, img)
+}

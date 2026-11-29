@@ -1,0 +1,347 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-28)
+
+This file is the anchor for MARK III's Windows x86-64 PE32+ executable emitter
+(`pass4_emit/pe64.omg`). It wraps a verified, fixup-patched `OutputBuffer`
+from `pass4_emit/emit.omg` into a standalone 1,536-byte (3-sector) Windows
+console executable with zero external assembler and zero external linker.
+
+Exact 3-sector PE32+ layout (FileAlignment = 0x200, SectionAlignment = 0x1000):
+  - Sector 0 (0x000..0x200): DOS header ("MZ", e_lfanew = 0x80), PE\0\0,
+    COFF header (AMD64, 2 sections), PE32+ Optional Header (ImageBase
+    0x140000000, EntryPoint 0x1000, Console subsystem), `.text` and `.idata`
+    section headers.
+  - Sector 1 (0x200..0x400, RVA 0x1000): 18-byte `_start` entry stub that
+    reserves Win64 shadow space (`sub rsp, 40`), calls `main`, moves `eax`
+    into `ecx`, and calls `KERNEL32.dll!ExitProcess` via the IAT at RVA 0x2038,
+    followed verbatim by `OutputBuffer.bytes[0..len]`. Because all intra- and
+    inter-machine jumps/calls in `OutputBuffer` are PC-relative `rel32`,
+    shifting the code blob by +18 bytes requires zero relocations.
+  - Sector 2 (0x400..0x600, RVA 0x2000): `.idata` section containing one
+    Import Directory entry for `KERNEL32.dll`, ILT at 0x2028, IAT at 0x2038,
+    DLL name at 0x2048, and Hint/Name `ExitProcess` at 0x2058.
+*/
+
+/*
+Scope Boundary
+
+Emits a single-code-sector (<= 494 bytes of machine code) Windows x86-64 PE32+
+console executable whose exit code is the return value of `main()`. Multi-sector
+`.text` and additional imports (`WriteFile`, `ReadFile`, `CreateFileA`) will
+expand Sector 1/2 capacities when the self-hosting CLI driver needs file I/O.
+*/
+
+/*
+Provenance
+
+Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
+Tested in `source/mark3/pass4_emit/pe64_test.omg` and executed natively on
+Windows x86-64.
+*/
+
+use lex/lexer.omg as lex;
+use arena/program.omg as arena;
+use arena/flat_ir.omg as fir;
+use pass1_index/index.omg as index;
+use pass2_lower/lower.omg as lower;
+use pass3_check/check.omg as chk;
+use pass4_emit/emit.omg as emit;
+
+public data Pe64Image {
+    bytes: [u8; 1536]; // Fixed 3-sector PE32+ image (0x600 bytes).
+    len: u64;          // Always 1536 when ok == true, 0 when ok == false.
+    ok: bool;
+}
+
+public machine reset_pe64(img: @mutable Pe64Image) {
+    img.len = 0;
+    img.ok = false;
+    zero(img, 0);
+    machine zero(img: @mutable Pe64Image, i: u64) {
+        transition i < 1536 {
+            true -> step(img, i),
+            _ -> {}
+        }
+    }
+    machine step(img: @mutable Pe64Image, i: u64)
+    requires i < 1536 {
+        img.bytes[i] = 0;
+        transition { _ -> zero(img, i + 1) }
+    }
+}
+
+machine put_u8(img: @mutable Pe64Image, pos: u64, v: u8)
+requires pos < 1536 {
+    img.bytes[pos] = v;
+}
+
+machine put_u16(img: @mutable Pe64Image, pos: u64, v: u16)
+requires pos < 1535 {
+    img.bytes[pos]     = (v & 255) as u8;
+    img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
+}
+
+machine put_u32(img: @mutable Pe64Image, pos: u64, v: u32)
+requires pos < 1533 {
+    img.bytes[pos]     = (v & 255) as u8;
+    img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
+    img.bytes[pos + 2] = ((v >> 16) & 255) as u8;
+    img.bytes[pos + 3] = ((v >> 24) & 255) as u8;
+}
+
+machine put_u64(img: @mutable Pe64Image, pos: u64, v: u64)
+requires pos < 1529 {
+    put_u32(img, pos, (v & 4294967295) as u32);
+    put_u32(img, pos + 4, ((v >> 32) & 4294967295) as u32);
+}
+
+machine copy_slice(img: @mutable Pe64Image, dst_pos: u64, src: @[u8]) {
+    walk(img, dst_pos, src, 0);
+    machine walk(img: @mutable Pe64Image, dst_pos: u64, src: @[u8], i: u64) {
+        transition i < src.length && dst_pos < 1536 && i < 1536 - dst_pos {
+            true -> step(img, dst_pos, src, i),
+            _ -> {}
+        }
+    }
+    machine step(img: @mutable Pe64Image, dst_pos: u64, src: @[u8], i: u64)
+    requires i < src.length, dst_pos < 1536, i < 1536 - dst_pos {
+        img.bytes[dst_pos + i] = src[i];
+        transition { _ -> walk(img, dst_pos, src, i + 1) }
+    }
+}
+
+machine write_headers(img: @mutable Pe64Image) {
+    // DOS header ("MZ" + e_lfanew = 0x80)
+    put_u8(img, 0, 77);  // 'M'
+    put_u8(img, 1, 90);  // 'Z'
+    put_u32(img, 60, 128);
+
+    // PE signature ("PE\0\0") at 0x80
+    put_u8(img, 128, 80); // 'P'
+    put_u8(img, 129, 69); // 'E'
+
+    // COFF File Header at 0x84 (20 bytes)
+    put_u16(img, 132, 34404); // 0x8664 = IMAGE_FILE_MACHINE_AMD64
+    put_u16(img, 134, 2);     // NumberOfSections = 2 (.text, .idata)
+    put_u16(img, 148, 240);   // SizeOfOptionalHeader = 0xF0 (PE32+)
+    put_u16(img, 150, 34);    // 0x0022 = EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+
+    // Optional Header (PE32+) at 0x98 (152..392)
+    put_u16(img, 152, 523);          // 0x020B = PE32+ magic
+    put_u32(img, 156, 512);          // SizeOfCode
+    put_u32(img, 160, 512);          // SizeOfInitializedData
+    put_u32(img, 168, 4096);         // AddressOfEntryPoint = 0x1000
+    put_u32(img, 172, 4096);         // BaseOfCode = 0x1000
+    put_u64(img, 176, 5368709120);   // ImageBase = 0x140000000
+    put_u32(img, 184, 4096);         // SectionAlignment = 0x1000
+    put_u32(img, 188, 512);          // FileAlignment = 0x200
+    put_u16(img, 192, 6);            // MajorOperatingSystemVersion = 6
+    put_u16(img, 200, 6);            // MajorSubsystemVersion = 6
+    put_u32(img, 208, 12288);        // SizeOfImage = 0x3000 (3 pages)
+    put_u32(img, 212, 512);          // SizeOfHeaders = 0x200
+    put_u16(img, 220, 3);            // Subsystem = 3 (WINDOWS_CUI)
+    put_u16(img, 222, 33120);        // DllCharacteristics = 0x8160
+    put_u64(img, 224, 1048576);      // SizeOfStackReserve = 1 MiB
+    put_u64(img, 232, 4096);         // SizeOfStackCommit = 4 KiB
+    put_u64(img, 240, 1048576);      // SizeOfHeapReserve = 1 MiB
+    put_u64(img, 248, 4096);         // SizeOfHeapCommit = 4 KiB
+    put_u32(img, 260, 16);           // NumberOfRvaAndSizes = 16
+
+    // DataDirectory[1] (Import Table) at 0x98 + 112 + 8 = 272 (0x110)
+    put_u32(img, 272, 8192);         // RVA 0x2000
+    put_u32(img, 276, 40);           // Size = 2 entries (40 bytes)
+    // DataDirectory[12] (IAT) at 0x98 + 112 + 96 = 360 (0x168)
+    put_u32(img, 360, 8248);         // RVA 0x2038
+    put_u32(img, 364, 16);           // Size = 16 bytes
+
+    // Section 1: ".text" at 0x188 (392..432)
+    let s_text: [u8; 5] = ".text";
+    copy_slice(img, 392, @s_text[..]);
+    put_u32(img, 400, 512);          // VirtualSize
+    put_u32(img, 404, 4096);         // VirtualAddress = 0x1000
+    put_u32(img, 408, 512);          // SizeOfRawData = 0x200
+    put_u32(img, 412, 512);          // PointerToRawData = 0x200
+    put_u32(img, 428, 1610612768);   // 0x60000020 = CODE | EXECUTE | READ
+
+    // Section 2: ".idata" at 0x1B0 (432..472)
+    let s_idata: [u8; 6] = ".idata";
+    copy_slice(img, 432, @s_idata[..]);
+    put_u32(img, 440, 512);          // VirtualSize
+    put_u32(img, 444, 8192);         // VirtualAddress = 0x2000
+    put_u32(img, 448, 512);          // SizeOfRawData = 0x200
+    put_u32(img, 452, 1024);         // PointerToRawData = 0x400
+    put_u32(img, 468, 3221225536);   // 0xC0000040 = INITIALIZED_DATA | READ | WRITE
+}
+
+machine write_idata(img: @mutable Pe64Image) {
+    // Sector 2 starts at file offset 0x400 (1024), RVA 0x2000 (8192).
+    // Import Directory Entry 0 (KERNEL32.dll):
+    put_u32(img, 1024, 8232);        // OriginalFirstThunk (ILT) = 0x2028
+    put_u32(img, 1036, 8264);        // Name RVA = 0x2048
+    put_u32(img, 1040, 8248);        // FirstThunk (IAT) = 0x2038
+
+    // ILT at 0x428 (1064, RVA 0x2028) & IAT at 0x438 (1080, RVA 0x2038):
+    put_u64(img, 1064, 8280);        // Hint/Name RVA = 0x2058
+    put_u64(img, 1080, 8280);        // Hint/Name RVA = 0x2058
+
+    // DLL Name at 0x448 (1096, RVA 0x2048):
+    let dll_name: [u8; 12] = "KERNEL32.dll";
+    copy_slice(img, 1096, @dll_name[..]);
+
+    // Hint/Name at 0x458 (1112, RVA 0x2058): u16(0) + "ExitProcess\0"
+    let fn_name: [u8; 11] = "ExitProcess";
+    copy_slice(img, 1114, @fn_name[..]);
+}
+
+machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off: u64) -> bool {
+    transition out.ok && out.len <= 494 && main_off < out.len {
+        true -> do_write(img, out, main_off),
+        _ -> false
+    }
+    machine do_write(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off: u64) -> bool
+    requires out.len <= 494, main_off < out.len {
+        // 18-byte `_start` stub at 0x200 (RVA 0x1000):
+        //   0..4:  48 83 EC 28          sub rsp, 40
+        //   4..9:  E8 <rel32>           call main (target = 18 + main_off, next_pc = 9 => rel = 9 + main_off)
+        //   9..11: 89 C1                mov ecx, eax
+        //  11..17: FF 15 27 10 00 00    call [rip + 0x1027]  (0x1011 + 0x1027 = 0x2038 = IAT[ExitProcess])
+        //  17:     CC                   int3
+        put_u8(img, 512, 72); put_u8(img, 513, 131); put_u8(img, 514, 236); put_u8(img, 515, 40);
+        put_u8(img, 516, 232);
+        put_u32(img, 517, (9 + main_off) as u32);
+        put_u8(img, 521, 137); put_u8(img, 522, 193);
+        put_u8(img, 523, 255); put_u8(img, 524, 21);
+        put_u32(img, 525, 4135); // 0x1027 = 0x2038 - 0x1011
+        put_u8(img, 529, 204);   // 0xCC = int3
+        copy_code(img, out, 0);
+        true
+    }
+    machine copy_code(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires out.len <= 494 {
+        transition i < out.len && i < 494 {
+            true -> step(img, out, i),
+            _ -> {}
+        }
+    }
+    machine step(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires out.len <= 494, i < 494 {
+        img.bytes[530 + i] = out.bytes[i];
+        transition { _ -> copy_code(img, out, i + 1) }
+    }
+}
+
+public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Pe64Image) -> bool {
+    reset_pe64(img);
+    transition out.ok && main_decl_id > 0 && main_decl_id < 64 {
+        true -> check_main(out, main_decl_id, img),
+        _ -> false
+    }
+    machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable Pe64Image) -> bool
+    requires did < 64 {
+        transition out.decl_emitted[did] == 1 {
+            true -> build_img(out, out.decl_offsets[did], img),
+            _ -> false
+        }
+    }
+    machine build_img(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable Pe64Image) -> bool {
+        write_headers(img);
+        write_idata(img);
+        transition write_text(img, out, main_off) {
+            true -> mark_ok(img),
+            _ -> false
+        }
+    }
+    machine mark_ok(img: @mutable Pe64Image) -> bool {
+        img.len = 1536;
+        img.ok = true;
+        true
+    }
+}
+
+// --- Full multi-machine program driver: source -> PE32+ executable ---
+
+machine is_main_name(src: @[u8], s: u64, l: u64) -> bool {
+    let want: [u8; 4] = "main";
+    transition l == 4 && s <= 1000000000 && s <= src.length && 4 <= src.length - s {
+        true -> cmp(src, @want[..], s, 0),
+        _ -> false
+    }
+    machine cmp(src: @[u8], want: @[u8], s: u64, i: u64) -> bool
+    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4 {
+        transition i < 4 {
+            true -> step(src, want, s, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], want: @[u8], s: u64, i: u64) -> bool
+    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4, i < 4 {
+        transition src[s + i] == want[i] {
+            true -> cmp(src, want, s, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine compile_program_to_pe64(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable Pe64Image
+) -> bool {
+    |emit|::reset_output(out);
+    reset_pe64(img);
+    transition |index|::scan_file(src, ts, prog) {
+        true -> emit_all(src, ts, prog, 1, 0, ir, cs, out, img),
+        _ -> false
+    }
+
+    machine emit_all(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @|arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
+        transition did <= prog.decl_count && did < 64 {
+            true -> step_decl(src, ts, prog, did, main_id, ir, cs, out, img),
+            _ -> finish(main_id, out, img)
+        }
+    }
+
+    machine step_decl(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @|arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool
+    requires did < 64 {
+        let d: |arena|::Decl = prog.decls[did];
+        transition d.kind == |arena|::DECL_MACHINE {
+            true -> compile_one(src, ts, prog, did, d, main_id, ir, cs, out, img),
+            _ -> emit_all(src, ts, prog, did + 1, main_id, ir, cs, out, img)
+        }
+    }
+
+    machine compile_one(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @|arena|::ProgramArena, did: u64, d: |arena|::Decl, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool
+    requires did < 64 {
+        let next_main: u64 = match is_main_name(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
+        let ok: bool = |lower|::lower_machine(src, prog, did, ts, ir)
+            && |chk|::check_machine(prog, ir, cs)
+            && |emit|::emit_x64_append(ir, cs, out);
+        transition ok {
+            true -> emit_all(src, ts, prog, did + 1, next_main, ir, cs, out, img),
+            _ -> false
+        }
+    }
+
+    machine finish(main_id: u64, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
+        transition main_id > 0 && |emit|::patch_call_fixups(out) {
+            true -> emit_pe64(out, main_id, img),
+            _ -> false
+        }
+    }
+}
+
+public machine lifecycle_example() -> bool {
+    let mutable ts: |lex|::TokenStream;
+    let mutable prog: |arena|::ProgramArena;
+    let mutable ir: |fir|::FlatIR;
+    let mutable cs: |chk|::CheckState;
+    let mutable out: |emit|::OutputBuffer;
+    let mutable img: Pe64Image;
+    let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    compile_program_to_pe64(@src[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out, @mutable img)
+        && img.ok && img.len == 1536 && img.bytes[0] == 77 && img.bytes[1] == 90
+}
