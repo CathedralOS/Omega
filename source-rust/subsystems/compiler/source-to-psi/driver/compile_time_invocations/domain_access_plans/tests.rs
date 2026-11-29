@@ -375,6 +375,21 @@ fn preparing_a_child_names_its_worker_and_returns_the_rejected_backing() {
     );
 }
 
+fn fixture_entry(
+    typed: &crate::source_state::TypedTrees,
+    package: semantic_vocabulary::PackageKeyIdentity,
+    name: &str,
+) -> symbols::SymbolHandle {
+    let mut matches = typed.machines().iter().filter(|machine| {
+        machine.target.is_none()
+            && machine.name.as_str() == name
+            && typed.symbols.symbol_package_identity(machine.symbol) == Some(package)
+    });
+    let entry = matches.next().expect("the authored fixture root").symbol;
+    assert!(matches.next().is_none(), "ambiguous fixture root {name}");
+    entry
+}
+
 fn judge_activation(
     source: &str,
     roots: &[&str],
@@ -389,16 +404,7 @@ fn judge_activation(
     .map_err(|detail| vec![diagnostics::Diagnostic::error(detail)])?;
     let entries = roots
         .iter()
-        .map(|name| {
-            let mut matches = typed.machines().iter().filter(|machine| {
-                machine.target.is_none()
-                    && machine.name.as_str() == *name
-                    && typed.symbols.symbol_package_identity(machine.symbol) == Some(package)
-            });
-            let selected = matches.next().expect("the authored fixture root");
-            assert!(matches.next().is_none(), "ambiguous fixture root {name}");
-            selected.symbol
-        })
+        .map(|name| fixture_entry(&typed, package, name))
         .collect::<Vec<_>>();
     let request = production::TerminalSourceCompilation {
         calling: None,
@@ -1706,7 +1712,8 @@ fn with_selected_access_module(
     inspect: impl FnOnce(&terminal_psi::TerminalModule),
 ) {
     let mut typed = typed_source(source);
-    let entries = [typed.realized_machine_named(entry).unwrap().symbol];
+    let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0xA1; 32]).unwrap();
+    let entries = [fixture_entry(&typed, package, entry)];
     let request = production::TerminalSourceCompilation {
         calling: None,
         providers: None,
