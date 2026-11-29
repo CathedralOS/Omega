@@ -101,12 +101,18 @@ pub(crate) fn prepare_function_signature(
                 .result
                 .scalar()
                 .map(|result| {
-                    super::scalar::scalar_shape(
-                        result.value,
-                        result.scalar_type,
-                        false,
-                        structural_types,
-                    )
+                    let closed = structural_types
+                        .closed_scalar(result.scalar_type)
+                        .ok_or(LoweringError::ValueTypeMismatch(result.value))?;
+                    match ValueShape::for_internal_scalar(closed) {
+                        Some(carrier) => Ok(carrier),
+                        None => super::scalar::scalar_shape(
+                            result.value,
+                            result.scalar_type,
+                            false,
+                            structural_types,
+                        ),
+                    }
                 })
                 .transpose()?,
         },

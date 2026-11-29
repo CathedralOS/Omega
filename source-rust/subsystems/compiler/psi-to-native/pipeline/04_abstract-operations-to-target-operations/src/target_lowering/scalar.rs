@@ -2264,15 +2264,22 @@ mod expressions {
         let scalar_type = types
             .closed_scalar(scalar_type)
             .ok_or(LoweringError::ValueTypeMismatch(value))?;
+        if require_native_parameter {
+            return ValueShape::for_internal_scalar(scalar_type).ok_or_else(|| {
+                match scalar_type.as_integer() {
+                    Some(integer) => LoweringError::ParameterWidthNotNativelySupported {
+                        value,
+                        bits: integer.bits(),
+                    },
+                    None => LoweringError::ValueTypeMismatch(value),
+                }
+            });
+        }
         let bytes = match scalar_type {
             semantic_vocabulary::ClosedScalarType::Callable(_) => 8,
             semantic_vocabulary::ClosedScalarType::Boolean => 1,
             semantic_vocabulary::ClosedScalarType::Integer(integer_type) => {
-                let bits = integer_type.bits();
-                if require_native_parameter && !matches!(bits, 8 | 16 | 32 | 64) {
-                    return Err(LoweringError::ParameterWidthNotNativelySupported { value, bits });
-                }
-                bits.div_ceil(8)
+                integer_type.bits().div_ceil(8)
             }
             semantic_vocabulary::ClosedScalarType::IeeeFloat(format) => {
                 return Ok(ValueShape::float(format.byte_size()));
@@ -3021,15 +3028,23 @@ mod width_tests {
         let shape = super::scalar_shape(value, scalar, false, &types).unwrap();
         assert_eq!(shape.byte_size, 2);
         assert_eq!(shape.alignment, 2);
-        assert!(matches!(
-            super::scalar_shape(value, scalar, true, &types),
-            Err(
-                crate::target_lowering::LoweringError::ParameterWidthNotNativelySupported {
-                    bits: 13,
-                    ..
-                }
-            )
-        ));
+        assert_eq!(
+            super::scalar_shape(value, scalar, true, &types).unwrap(),
+            shape
+        );
+        let partial_word = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 24).unwrap());
+        assert_eq!(
+            super::scalar_shape(value, partial_word, false, &types)
+                .unwrap()
+                .byte_size,
+            3
+        );
+        assert_eq!(
+            super::scalar_shape(value, partial_word, true, &types)
+                .unwrap()
+                .byte_size,
+            4
+        );
         let symbolic = ScalarType::Integer(IntegerType::parameterized(
             IntegerSign::Unsigned,
             WidthParameter {

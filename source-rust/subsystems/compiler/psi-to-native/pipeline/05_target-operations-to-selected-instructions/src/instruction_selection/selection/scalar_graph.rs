@@ -7288,24 +7288,9 @@ pub(crate) fn select_function(
         else {
             return Err(invalid());
         };
-        if *byte_size
-            != match parameter.scalar_type {
-                semantic_vocabulary::ClosedScalarType::Callable(_) => 8,
-                semantic_vocabulary::ClosedScalarType::Boolean => 1,
-                semantic_vocabulary::ClosedScalarType::IeeeFloat(
-                    semantic_vocabulary::IeeeFloatFormat::Binary32,
-                ) => 4,
-                semantic_vocabulary::ClosedScalarType::IeeeFloat(
-                    semantic_vocabulary::IeeeFloatFormat::Binary64,
-                ) => 8,
-                semantic_vocabulary::ClosedScalarType::Integer(integer)
-                    if matches!(integer.bits(), 8 | 16 | 32 | 64) =>
-                {
-                    u32::from(integer.bits() / 8)
-                }
-                _ => return Err(invalid()),
-            }
-        {
+        if calling_conventions::ValueShape::for_internal_scalar(parameter.scalar_type).is_none_or(
+            |carrier| carrier.byte_size != *byte_size || carrier != parameter.placement.shape,
+        ) {
             return Err(invalid());
         }
         let fixed = fixed_input_constraint(
