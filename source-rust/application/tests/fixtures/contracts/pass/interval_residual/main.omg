@@ -1,0 +1,24 @@
+use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/content.omg as content;
+use {omega}/language/core/nat.omg as nat;
+
+data Pieces {
+    low: |extent|::Extent in |extent|::Extent::Granted;
+    middle: |extent|::Extent in |extent|::Extent::Granted;
+    high: |extent|::Extent in |extent|::Extent::Granted;
+}
+machine cut(whole: |extent|::Extent in |extent|::Extent::Granted) -> Pieces
+requires whole.base == 0, whole.length == 8u64
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)),
+    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))
+{
+    let { base as start, length as previous_length } = whole;
+    Pieces {
+        low: |extent|::Extent { base: start, length: 2u64 } as + |extent|::Extent::Granted,
+        middle: |extent|::Extent { base: 2, length: 4u64 } as + |extent|::Extent::Granted,
+        high: |extent|::Extent { base: 6, length: 2u64 } as + |extent|::Extent::Granted,
+    }
+}
+machine main() {}

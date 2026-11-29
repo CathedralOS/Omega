@@ -56,8 +56,18 @@ impl Program<'_> {
             scope.owner,
         )
         .map_err(|_| unavailable(id, "content equation lost the written algebra application"))?;
-        let (left, algebra) = self.content_term(id, scope, &expected, left)?;
-        let (right, other) = self.content_term(id, scope, &expected, right)?;
+        // In either algebra, r = residual(w, k) is exactly w = separate(k, r).
+        // The existing separation proof establishes containment as well as equality.
+        let (mut whole, mut parts) = match self.residual_operands(id, right)? {
+            Some([prior, kept]) => (prior, vec![left, kept]),
+            None => (left, vec![right]),
+        };
+        while let Some([prior, kept]) = self.residual_operands(id, whole)? {
+            whole = prior;
+            parts.push(kept);
+        }
+        let (left, algebra) = self.content_term(id, scope, &expected, whole)?;
+        let (right, other) = self.content_parts(id, scope, &expected, &parts)?;
         if algebra != other {
             return Err(unavailable(
                 id,
@@ -70,6 +80,57 @@ impl Program<'_> {
             right,
             text: self.clause_text(scope.slots, *expression),
         }))
+    }
+
+    fn residual_operands(
+        &self,
+        id: MachineId,
+        expression: ExpressionHandle,
+    ) -> Checked<Option<[ExpressionHandle; 2]>> {
+        let table = &self.typed.expression_table;
+        let ExpressionNode::Call(call) = table.expression(expression) else {
+            return Ok(None);
+        };
+        if !self.builtin_call(call, symbols::BuiltinFunction::ContentResidual) {
+            return Ok(None);
+        }
+        self.content_call(id, call)?;
+        let &[whole, kept] = table.expression_handles(call.arguments) else {
+            return Err(unavailable(
+                id,
+                "content residual requires a whole and a kept part",
+            ));
+        };
+        Ok(Some([whole, kept]))
+    }
+
+    fn content_parts(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        expected: &str,
+        parts: &[ExpressionHandle],
+    ) -> Checked<(ProjectedContent, ContentAlgebra)> {
+        let Some((&first, others)) = parts.split_first() else {
+            return Err(unavailable(id, "empty content separation"));
+        };
+        let (first, algebra) = self.content_term(id, scope, expected, first)?;
+        if others.is_empty() {
+            return Ok((first, algebra));
+        }
+        let mut terms = Vec::with_capacity(parts.len());
+        terms.push(first);
+        for &part in others {
+            let (term, other) = self.content_term(id, scope, expected, part)?;
+            if other != algebra {
+                return Err(unavailable(
+                    id,
+                    "separation operands must share their content algebra application",
+                ));
+            }
+            terms.push(term);
+        }
+        Ok((ProjectedContent::Separate(terms), algebra))
     }
 
     fn content_term(
@@ -96,22 +157,12 @@ impl Program<'_> {
                     "content separation needs at least two operands",
                 ));
             }
-            let mut terms = Vec::with_capacity(arguments.len());
-            let mut common = None;
-            for &argument in arguments {
-                let (term, algebra) = self.content_term(id, scope, expected, argument)?;
-                if common.as_ref().is_some_and(|previous| previous != &algebra) {
-                    return Err(unavailable(
-                        id,
-                        "separation operands must share their content algebra application",
-                    ));
-                }
-                common = Some(algebra);
-                terms.push(term);
-            }
-            return Ok((
-                ProjectedContent::Separate(terms),
-                common.expect("at least two operands"),
+            return self.content_parts(id, scope, expected, arguments);
+        }
+        if self.builtin_call(call, symbols::BuiltinFunction::ContentResidual) {
+            return Err(unavailable(
+                id,
+                "this residual requires an independent containment proof inside a content expression",
             ));
         }
         let [subject] = arguments else {
