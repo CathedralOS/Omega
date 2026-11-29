@@ -76,69 +76,66 @@ pub(crate) fn infer(
     // the inputs its other incoming edges admit.
     let mut incoming = loop_inputs;
     let workers = worker_budget::current_workers().max(1);
-    while let Some(&first) = ready.front() {
-        if let Some(predicate) = input_requirement(&sites, &mut incoming, first)? {
-            scope.require(first, predicate, &sites, activity)?;
+    while !ready.is_empty() {
+        // Every machine currently in `ready` has had all of its callers
+        // processed, so none of them can call another ready private helper.
+        // Install their pending entry requirements up front so the whole ready
+        // frontier can describe its outgoing calls in parallel against one
+        // shared `ModuleAnalyses` snapshot.
+        let wave_len = if workers > 1 && activity.has_full_search_allowance() {
+            ready.len()
+        } else {
+            1
+        };
+        for index in 0..wave_len {
+            let id = ready[index];
+            if let Some(predicate) = input_requirement(&sites, &mut incoming, id)? {
+                scope.require(id, predicate, &sites, activity)?;
+            }
         }
         let analyses = std::sync::OnceLock::new();
-        loop {
-            // A callee enters the queue only after every caller has contributed.
-            // Ready callers may share a snapshot up to the next private contract edit.
-            let width = 1 + ready
-                .iter()
-                .skip(1)
-                .take(workers - 1)
-                .take_while(|&&id| {
-                    sites.private.get(id) != Some(&true)
-                        || incoming.get(id).is_some_and(Vec::is_empty)
-                })
-                .count();
-            let batch = &ready.make_contiguous()[..width];
-            let describe = |id: &MachineId| {
-                let mut searched = activity.continuation();
-                let result = describe_calls(
-                    scope,
-                    &analyses,
-                    *id,
-                    &sites,
-                    false,
-                    unreached,
-                    inhabitation,
-                    &mut searched,
-                );
-                (result, searched)
-            };
-            let mut results = if width == 1 {
-                vec![describe(&batch[0])]
-            } else {
-                batch.par_iter().map(describe).collect()
-            };
-            for (_, searched) in &mut results {
-                activity.record_continuation_work(searched);
-            }
-            for (description, searched) in results {
-                let id = ready.pop_front().expect("batch follows ready order");
-                let spent = activity.finish_continuation(searched);
-                record_arrivals(description?, &mut incoming, unreached, None)?;
-                for &site in
-                    terminal_check_tables::row(&sites.outgoing, id, id, Construct::Machine)?
-                {
-                    let callee = sites.arrivals[site].callee;
-                    let remaining = machine_row_mut(&mut waiting, callee, id)?;
-                    *remaining -= 1;
-                    if *remaining == 0 && bodies.get(callee) == Some(&true) {
-                        ready.push_back(callee);
-                    }
-                }
-                // Later searches must see the allowance left by an exhausted goal.
-                if spent {
-                    break;
+        let width = if workers > 1 && activity.has_full_search_allowance() {
+            wave_len
+        } else {
+            1
+        };
+        let batch = &ready.make_contiguous()[..width];
+        let describe = |id: &MachineId| {
+            let mut searched = activity.continuation();
+            let result = describe_calls(
+                scope,
+                &analyses,
+                *id,
+                &sites,
+                false,
+                unreached,
+                inhabitation,
+                &mut searched,
+            );
+            (result, searched)
+        };
+        let mut results = if width == 1 {
+            vec![describe(&batch[0])]
+        } else {
+            batch.par_iter().with_max_len(1).map(describe).collect()
+        };
+        for (_, searched) in &mut results {
+            activity.record_continuation_work(searched);
+        }
+        for (description, searched) in results {
+            let id = ready.pop_front().expect("batch follows ready order");
+            let spent = activity.finish_continuation(searched);
+            record_arrivals(description?, &mut incoming, unreached, None)?;
+            for &site in terminal_check_tables::row(&sites.outgoing, id, id, Construct::Machine)? {
+                let callee = sites.arrivals[site].callee;
+                let remaining = machine_row_mut(&mut waiting, callee, id)?;
+                *remaining -= 1;
+                if *remaining == 0 && bodies.get(callee) == Some(&true) {
+                    ready.push_back(callee);
                 }
             }
-            let Some(&next) = ready.front() else { break };
-            if sites.private.get(next) == Some(&true)
-                && incoming.get(next).is_some_and(|rows| !rows.is_empty())
-            {
+            // Later searches must see the allowance left by an exhausted goal.
+            if spent {
                 break;
             }
         }
