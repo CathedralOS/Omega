@@ -217,3 +217,32 @@ fn a_projected_field_keeps_its_bound_identity_carrier() {
         "{verdicts:?}"
     );
 }
+
+#[test]
+fn boolean_observations_preserve_the_two_carrier_universes() {
+    let source = include_str!(
+        "../../tests/fixtures/named_mathematical_definitions/pass/sum_boolean/main.omg"
+    );
+    verified_law(source, "is_left_inl", 2);
+    verified_law(source, "is_left_swap", 2);
+    for (name, original, replacement) in [
+        (
+            "is_left_inl",
+            "(inl::<A, B>(a)), true",
+            "(inl::<A, B>(a)), false",
+        ),
+        (
+            "is_left_swap",
+            ", is_right::<A, B>(s));",
+            ", is_left::<A, B>(s));",
+        ),
+    ] {
+        let false_goal = source.replace(original, replacement);
+        let verdicts = judged(&false_goal, &[]);
+        assert!(
+            verdicts.iter().any(|part| matches!(part,
+                RouteVerdict::UnprovedLaws(laws) if laws.iter().any(|law| law.machine == name))),
+            "{verdicts:?}"
+        );
+    }
+}

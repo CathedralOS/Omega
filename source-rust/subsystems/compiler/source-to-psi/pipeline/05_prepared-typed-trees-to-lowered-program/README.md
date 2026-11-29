@@ -32,7 +32,10 @@ mathematical signature. The kernel checks the definition even if no caller
 uses it. Applying the first arguments of a function leaves a term of the
 remaining function type. The reader preserves nested maxima and successors in
 universe sorts. When multiple arguments instantiate the same level, the kernel
-checks each against the level inferred from the first. [Named mathematical definitions](../../../../../../wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)
+checks each against the level inferred from the first. An `Identity` observing a value of an inductive
+or bound carrier uses these same kernel terms even when the observation
+returns `bool`. The bare `bool` argument of `Identity` denotes the Boolean
+type used by the observation's result and its literals. [Named mathematical definitions](../../../../../../wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)
 
 A mathematical function can construct a generic sum and match its cases.
 Stage 05 uses the same inductive declaration for open type parameters and

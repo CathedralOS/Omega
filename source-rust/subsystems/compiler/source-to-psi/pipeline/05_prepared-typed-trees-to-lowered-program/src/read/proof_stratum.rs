@@ -418,8 +418,8 @@ impl Program<'_> {
         })
     }
 
-    /// A proposition that quantifies over functions or equates inductive values or their fields
-    /// uses the same kernel terms for its definition and its erased theorem.
+    /// A law observing an inductive value or a value of a bound type needs
+    /// the same kernel terms for its inputs, definition and erased proof.
     pub(crate) fn kernel_term_proposition(
         &self,
         definition: &crate::source_state::mathematical::MathematicalDefinition,
@@ -466,25 +466,27 @@ impl Program<'_> {
                     if self.names_data(carrier.type_reference).is_some() {
                         return true;
                     }
-                    // A projected field may have the type of a binder even when the
-                    // argument it came from is an inductive value.
-                    self.typed
+                    let binders = self
+                        .typed
                         .data_type_parameters
-                        .span_or_empty(definition.binders)
+                        .span_or_empty(definition.binders);
+                    self.typed
+                        .mathematical_parameters(definition.parameters)
                         .iter()
-                        .any(|binder| binder.symbol == carrier.symbol)
-                        && self
-                            .typed
-                            .mathematical_parameters(definition.parameters)
-                            .iter()
-                            .any(|input| {
-                                let MathematicalType::Ordinary(reference) =
-                                    self.typed.mathematical_type(input.ty)
-                                else {
-                                    return false;
-                                };
-                                self.names_data(*reference).is_some()
-                            })
+                        .any(|input| {
+                            let MathematicalType::Ordinary(reference) =
+                                self.typed.mathematical_type(input.ty)
+                            else {
+                                return false;
+                            };
+                            self.names_data(*reference).is_some()
+                                || (reference.is_valid()
+                                    && matches!(
+                                        self.typed.type_reference_table.type_reference(*reference),
+                                        TypeReferenceNode::Named { symbol, .. }
+                                            if binders.iter().any(|binder| binder.symbol == *symbol)
+                                    ))
+                        })
                 }
                 MathematicalBody::Assumption => false,
             }
