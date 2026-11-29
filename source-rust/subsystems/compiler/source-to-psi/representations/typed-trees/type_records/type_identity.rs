@@ -9811,6 +9811,11 @@ impl TypedTrees {
                     &path, &callable,
                 )
             }
+            // A value and a static call owner can share a file member name.
+            // Keep the constant's role in its published declaration identity.
+            None if self.symbols.get(symbol).kind == symbols::SymbolKind::Const => {
+                atom(CoordinateTag::Const, &path)
+            }
             None if self.symbols.get(symbol).kind == symbols::SymbolKind::CallableContract => {
                 self.callable_contract_source_path(symbol, path)?
             }
@@ -10935,6 +10940,61 @@ mod closed_requirement_declaration_tests {
     };
     use crate::source_state::trait_definition::{AppliedTraitScope, TraitDefinition};
     use symbols::{SymbolHandle, SymbolKind};
+
+    #[test]
+    fn a_constant_and_a_named_implementation_can_publish_the_same_file_name() {
+        use crate::source_inputs::SourceMap;
+        use crate::source_state::TypedTrees;
+        use crate::source_symbols::SymbolTableBuilder;
+        use semantic_vocabulary::PackageKeyIdentity;
+        use source_admission::SourceOrigin;
+        use source_text::{SourceSpan, Span};
+        use symbols::SymbolNameRef;
+
+        let mut sources = SourceMap::default();
+        let source = sources
+            .add_with_metadata(
+                "roles/main.omg".into(),
+                "Choice Choice".into(),
+                "roles".into(),
+                PackageKeyIdentity::from_digest([1; 32]),
+                SourceOrigin::User,
+            )
+            .source_id;
+        let mut symbols = SymbolTableBuilder::with_sources(Some(std::sync::Arc::new(sources)));
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let declarations = symbols.insert_children(
+            root,
+            [
+                (
+                    SymbolKind::Const,
+                    SymbolNameRef::Source(SourceSpan::new(source, Span::new(0, 6))),
+                ),
+                (
+                    SymbolKind::Conformance,
+                    SymbolNameRef::Source(SourceSpan::new(source, Span::new(7, 13))),
+                ),
+            ],
+        );
+        let program = TypedTrees {
+            symbols: symbols.finish(),
+            ..TypedTrees::default()
+        };
+        let constant = declarations.handle_at(0);
+        let implementation = declarations.handle_at(1);
+        assert_eq!(
+            program.authored_declaration_path(constant).unwrap(),
+            program.authored_declaration_path(implementation).unwrap()
+        );
+        assert_ne!(
+            program
+                .normalized_hermetic_symbol_identity(constant)
+                .unwrap(),
+            program
+                .normalized_hermetic_symbol_identity(implementation)
+                .unwrap()
+        );
+    }
 
     #[test]
     fn incomplete_machine_declarations_do_not_fall_back_to_a_source_path() {
