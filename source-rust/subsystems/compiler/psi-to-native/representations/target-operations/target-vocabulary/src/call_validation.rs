@@ -75,7 +75,7 @@ impl LegalizedScalarCall {
         {
             if argument.placement() != placement
                 || matches!(argument, LegalizedScalarArgument::Scalar { source, .. }
-                    if !direct_scalar_placement(placement) || ValueShape::for_scalar(source.scalar_type) != Some(placement.shape))
+                    if !direct_scalar_placement(placement) || ValueShape::for_internal_scalar(source.scalar_type) != Some(placement.shape))
             {
                 return Err(Error::ArgumentPlacement { argument: index });
             }

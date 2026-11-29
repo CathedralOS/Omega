@@ -137,6 +137,21 @@ impl ValueShape {
         }
     }
 
+    /// Physical parameter and result of an ordinary Omega call. A fixed integer
+    /// fitting a register travels in the smallest supported whole-word carrier.
+    /// Memory layouts and foreign calling policies select their own shapes.
+    pub fn for_internal_scalar(scalar: impl Into<ScalarType>) -> Option<Self> {
+        let closed = ClosedScalarType::try_from(scalar.into()).ok()?;
+        if let ClosedScalarType::Integer(integer) = closed
+            && integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
+            && integer.bits() <= 64
+        {
+            let bytes = integer.bits().next_power_of_two().max(8) / 8;
+            return Some(Self::integer(u32::from(bytes), bytes));
+        }
+        Self::for_closed_scalar(closed)
+    }
+
     pub const fn borrowed_scalar_reference() -> Self {
         Self {
             class: ValueClass::BorrowedScalarReference,
@@ -742,6 +757,31 @@ mod integer_shape_tests {
                 ValueShape::field_integer(integer),
                 ValueShape::integer(size, field),
                 "field u{bits}"
+            );
+        }
+    }
+
+    #[test]
+    fn internal_calls_place_each_single_word_integer_in_a_whole_carrier() {
+        for sign in [IntegerSign::Unsigned, IntegerSign::Signed] {
+            for bits in 1..=64 {
+                let scalar = ScalarType::Integer(IntegerType::new(sign, bits).unwrap());
+                let bytes = match bits {
+                    1..=8 => 1,
+                    9..=16 => 2,
+                    17..=32 => 4,
+                    _ => 8,
+                };
+                assert_eq!(
+                    ValueShape::for_internal_scalar(scalar),
+                    Some(ValueShape::integer(bytes, bytes as u16))
+                );
+            }
+            assert_eq!(
+                ValueShape::for_internal_scalar(ScalarType::Integer(
+                    IntegerType::new(sign, 65).unwrap()
+                )),
+                None
             );
         }
     }

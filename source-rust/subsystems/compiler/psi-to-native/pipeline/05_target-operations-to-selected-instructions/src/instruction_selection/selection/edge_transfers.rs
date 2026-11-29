@@ -107,9 +107,7 @@ pub(crate) mod construction {
         };
         use crate::instruction_selection::SelectedInstructionError;
         use crate::instruction_selection::selection::scalar_call_abi::load_transfer;
-        use crate::instruction_selection::selection::scalar_call_abi::{
-            integer_carrier_normalization, scalar_shape,
-        };
+        use crate::instruction_selection::selection::scalar_call_abi::scalar_shape;
         use selected_instructions::SelectedSuccessor;
         use selected_instructions::{
             FrameStorageSlotId, SelectedCasePayloadTransport, SelectedLocalStorageSlot,
@@ -349,11 +347,12 @@ pub(crate) mod construction {
                         definition_site: None,
                         entry_fixed_view: None,
                     });
+                    let (kind, key) = crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(closed_scalar, &constraints.keys);
                     instructions.push(
                         crate::instruction_selection::selection::constraints::instruction(
                             normalization,
-                            integer_carrier_normalization(closed_scalar),
-                            constraints.keys.copy_i64,
+                            kind,
+                            key,
                             &[loaded, normalized],
                             provenance(),
                             catalog,

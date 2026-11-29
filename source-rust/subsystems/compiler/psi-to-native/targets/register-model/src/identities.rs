@@ -317,6 +317,7 @@ pub fn target_register_environment_identity(
         selected_keys.materialize_i64,
         selected_keys.materialize_boolean,
         selected_keys.copy_i64,
+        selected_keys.extend_integer_word,
         selected_keys.add_i64,
         selected_keys.add_i64_immediate,
         selected_keys.subtract_i64,
