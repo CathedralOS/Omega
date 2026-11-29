@@ -618,6 +618,14 @@ pub fn realize_target_supply(
             .declaration
             .as_ref()
             .ok_or("reached boundary has no genuine checked declaration")?;
+        // The interpreter runs checked worker operations itself. Native admission
+        // binds them to the selected worker and verifies its target stack transfer.
+        if matches!(
+            declaration.execution,
+            terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+        ) {
+            continue;
+        }
         if !super::boundary_leaf_key(&module.identities, row.kind, declaration)
             .is_some_and(|key| known.binary_search(&key).is_ok())
         {
