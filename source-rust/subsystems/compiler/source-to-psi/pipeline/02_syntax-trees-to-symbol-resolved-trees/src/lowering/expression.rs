@@ -323,6 +323,15 @@ pub(crate) fn lower_expression_into_table(
         )?
     };
     retain_authored_expression(lowerer, lowered, source_span);
+    if lowerer.current_authored_expression_exposure.is_none()
+        && matches!(
+            syntax_trees.expressions.expression(expression),
+            syntax::expression::ExpressionNode::Call(_)
+        )
+        && lowerer.alias_definition_references.contains(&source_span)
+    {
+        lowerer.projected_alias_calls.push(lowered);
+    }
     if let Some(sources) = &mut lowerer.equation_sources {
         sources.expressions.push((expression, lowered));
     }

@@ -152,6 +152,10 @@ pub(crate) struct Lowerer {
         disposition has not yet been classified by its owning declaration.
     */
     pub(crate) pending_authored_expressions: Vec<PendingAuthoredExpression>,
+    // Nested alias expansion retains its declaration tokens until the copied
+    // calls have been identified. Only the authored call can issue selections.
+    pub(crate) alias_definition_references: Vec<source_text::SourceSpan>,
+    pub(crate) projected_alias_calls: Vec<ExpressionHandle>,
     pub(crate) pending_authored_proof_memberships: Vec<PendingAuthoredProofMembership>,
     /*
         Const values disappear during lowering, but their declaration identity
@@ -293,6 +297,8 @@ impl Lowerer {
             pending_machine_service_reaches: Vec::new(),
             pending_signature_service_reaches: Vec::new(),
             pending_authored_expressions: Vec::new(),
+            alias_definition_references: Vec::new(),
+            projected_alias_calls: Vec::new(),
             pending_authored_proof_memberships: Vec::new(),
             completed_machines: Vec::new(),
             pending_const_declarations: Vec::new(),
