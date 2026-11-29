@@ -20,6 +20,8 @@ Stepping enters the selected worker or continues its parked call. A park hands c
 
 The public standalone program file is the portable `.psi` artifact. The historical `OMGNTI41` record captured a native realization proposal for a particular artifact and target. Its reader and writer are retained in [the native derivation archive](../../../../_recycling/source-rust/subsystems/compiler/psi-to-native/native-derivation-record/). [Portable Psi encoding](../psi/artifact/wire/encoding.md)
 
+When Psi runs a caller-owned worker, target preparation retains its selected body, its callees and the storage of its execution owner. Provider admission checks the authority of that body and records the sealed operations the interpreter implements. Image requests must also supply a physical implementation for those operations. [Worker selection](representations/target-bound-program/execution_preparation.rs) · [Provider admission](verification/provider-admission/src/admission.rs)
+
 The image driver plans reachable private callables and emits callback thunks. Runtime admission prepares target ABI adapters for foreign calls. [Callback thunks](driver/image/callback_thunks.rs) · [Foreign adapters](driver/runtime/foreign_adapters.rs) · [Interpreter provisions](driver/runtime/mod.rs)
 
 ## Where code belongs

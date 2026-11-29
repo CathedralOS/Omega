@@ -58,8 +58,17 @@ pub struct NativeProviderSettlement<'execution> {
     pub realization: NativeBoundaryRealization<'execution>,
 }
 
+/// Psi runs its sealed worker operations in the interpreter. Native execution
+/// must also supply a physical implementation for each of those operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutionEngine {
+    Psi,
+    Native,
+}
+
 #[derive(Clone, Copy)]
 pub struct ProviderAdmissionRequest<'request, 'execution> {
+    pub engine: ExecutionEngine,
     pub profile: target::TargetProfile,
     pub bootstrap_entry: semantic_vocabulary::MachineId,
     pub program_provider_context:

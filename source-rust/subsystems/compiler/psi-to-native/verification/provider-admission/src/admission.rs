@@ -185,11 +185,14 @@ pub fn admit_native_providers<'request>(
     let compiler_builtins = compiler_builtins::reached_builtins(input, artifact, request)?;
     let (native_settlements, native_mechanisms) =
         crate::native_binding_settlements::settle(input, request, &compiler_builtins)?;
-    let (fixed_settlements, fixed_mechanisms) = crate::fixed_activations::settle(
-        input,
-        request.profile,
-        request.terminal_authority_policy,
-    )?;
+    let (fixed_settlements, fixed_mechanisms) = match request.engine {
+        crate::ExecutionEngine::Native => crate::fixed_activations::settle(
+            input,
+            request.profile,
+            request.terminal_authority_policy,
+        )?,
+        crate::ExecutionEngine::Psi => (Vec::new(), Vec::new()),
+    };
     let graph = AuthorityGraph::new(
         input,
         analyses.as_ref(),
@@ -270,6 +273,27 @@ pub fn admit_native_providers<'request>(
     mechanisms.extend(fixed_mechanisms);
     settlements.extend(lifecycle_settlements);
     mechanisms.extend(lifecycle_mechanisms);
+    if request.engine == crate::ExecutionEngine::Psi {
+        use native_intrinsics::CompilerIntrinsicExecutionIdentity;
+        // The interpreter implements these declarations itself. Include the
+        // mechanism in the same authority review as the selected worker body.
+        for boundary in &input.plan().boundary_machines {
+            if let Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(operation)) =
+                boundary.declaration.as_ref().map(|row| row.execution)
+            {
+                if artifact.semantic_module().boundary_machine(boundary.id) != Some(boundary) {
+                    return Err(vec![Diagnostic::error(
+                        "interpreted worker operation differs from the canonical declaration",
+                    )]);
+                }
+                let execution = CompilerIntrinsicExecutionIdentity::FixedActivation(operation);
+                mechanisms.push(AdmittedTerminalMechanism {
+                    boundary: boundary.id,
+                    mechanism: execution.into(),
+                });
+            }
+        }
+    }
     let (run_settlements, run_mechanisms) =
         access_lifecycles::settle_empty_releases(input, request.terminal_authority_policy)?;
     settlements.extend(run_settlements);
