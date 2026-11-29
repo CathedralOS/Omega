@@ -148,7 +148,7 @@ requires use_idx < 512 {
     }
 
     machine do_push(next_i: u64, p_s: u64, p_l: u64, a_s: u64, a_l: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
-        let imp: |arena|::Import = |arena|::Import { path_start: p_s, path_len: p_l, alias_start: a_s, alias_len: a_l };
+        let imp: |arena|::Import = |arena|::Import { file_id: 0, path_start: p_s, path_len: p_l, alias_start: a_s, alias_len: a_l };
         transition |arena|::push_import(prog, imp, p_s) {
             true -> next_i,
             _ -> 0
@@ -226,7 +226,7 @@ requires data_idx < 509 {
     machine push_d(next_i: u64, flags: u8, n_s: u64, n_l: u64, first_m: u64, m_cnt: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires m_cnt <= 128 {
         let d: |arena|::Decl = |arena|::Decl {
-            kind: |arena|::DECL_DATA, flags: flags,
+            kind: |arena|::DECL_DATA, flags: flags, file_id: 0,
             name_start: n_s, name_len: n_l,
             body_start: 0, body_len: 0,
             first_param: 0, param_count: 0,
@@ -554,7 +554,7 @@ requires m_idx < 509 {
 
     machine push_m(next_i: u64, flags: u8, n_s: u64, n_l: u64, b_s: u64, b_l: u64, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let d: |arena|::Decl = |arena|::Decl {
-            kind: |arena|::DECL_MACHINE, flags: flags,
+            kind: |arena|::DECL_MACHINE, flags: flags, file_id: 0,
             name_start: n_s, name_len: n_l,
             body_start: b_s, body_len: b_l,
             first_param: first_p, param_count: p_cnt,
@@ -595,7 +595,7 @@ requires idx < 505 {
     }
     machine push_c(next_i: u64, flags: u8, n_s: u64, n_l: u64, t_s: u64, t_l: u64, cv: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let d: |arena|::Decl = |arena|::Decl {
-            kind: |arena|::DECL_CONST, flags: flags,
+            kind: |arena|::DECL_CONST, flags: flags, file_id: 0,
             name_start: n_s, name_len: n_l,
             body_start: 0, body_len: 0,
             first_param: 0, param_count: 0,
@@ -612,14 +612,81 @@ requires idx < 505 {
     }
 }
 
-// --- Entry point ---
+// --- Multi-file token offset shifter & file_id tagger ---
 
-public machine scan_file(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
-    |arena|::reset_program(prog);
-    let lex_ok: bool = |lex|::lex_slice(src, ts);
-    transition lex_ok {
-        true -> run_loop(src, ts, prog),
-        _ -> fail_lex(ts, prog)
+machine shift_tokens(ts: @mutable |lex|::TokenStream, base: u64) {
+    transition base > 0 && base <= 1000000000 {
+        true -> walk(ts, base, 1),
+        _ -> {}
+    }
+    machine walk(ts: @mutable |lex|::TokenStream, base: u64, i: u64)
+    requires base <= 1000000000 {
+        transition i <= ts.count && i < 512 {
+            true -> step(ts, base, i),
+            _ -> {}
+        }
+    }
+    machine step(ts: @mutable |lex|::TokenStream, base: u64, i: u64)
+    requires base <= 1000000000, i < 512 {
+        let s: u64 = ts.tokens[i].start;
+        transition s <= 1000000000 {
+            true -> write_s(ts, base, i, s),
+            _ -> {}
+        }
+    }
+    machine write_s(ts: @mutable |lex|::TokenStream, base: u64, i: u64, s: u64)
+    requires base <= 1000000000, i < 512, s <= 1000000000 {
+        ts.tokens[i].start = base + s;
+        transition { _ -> walk(ts, base, i + 1) }
+    }
+}
+
+machine tag_file_entries(prog: @mutable |arena|::ProgramArena, fid: u64, old_imp: u64, old_decl: u64)
+requires old_imp < 32, old_decl < 64 {
+    tag_imps(prog, fid, old_imp + 1);
+    tag_decls(prog, fid, old_decl + 1);
+    machine tag_imps(prog: @mutable |arena|::ProgramArena, fid: u64, i: u64) {
+        transition i <= prog.import_count && i < 32 {
+            true -> set_i(prog, fid, i),
+            _ -> {}
+        }
+    }
+    machine set_i(prog: @mutable |arena|::ProgramArena, fid: u64, i: u64)
+    requires i < 32 {
+        prog.imports[i].file_id = fid;
+        transition { _ -> tag_imps(prog, fid, i + 1) }
+    }
+    machine tag_decls(prog: @mutable |arena|::ProgramArena, fid: u64, i: u64) {
+        transition i <= prog.decl_count && i < 64 {
+            true -> set_d(prog, fid, i),
+            _ -> {}
+        }
+    }
+    machine set_d(prog: @mutable |arena|::ProgramArena, fid: u64, i: u64)
+    requires i < 64 {
+        prog.decls[i].file_id = fid;
+        transition { _ -> tag_decls(prog, fid, i + 1) }
+    }
+}
+
+// --- Entry points ---
+
+public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_start: u64, src_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+    transition src_start <= src.length && src_len <= src.length - src_start {
+        true -> begin_scan(src, path_start, path_len, src_start, src_len, ts, prog),
+        _ -> |arena|::fail_program(prog, src_start)
+    }
+
+    machine begin_scan(src: @[u8], path_start: u64, path_len: u64, src_start: u64, src_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
+    requires src_start <= src.length, src_len <= src.length - src_start {
+        let fid: u64 = |arena|::push_file(prog, |arena|::SourceFile { path_start: path_start, path_len: path_len, src_start: src_start, src_len: src_len }, src_start);
+        let old_imp: u64 = prog.import_count;
+        let old_decl: u64 = prog.decl_count;
+        let lex_ok: bool = fid > 0 && |lex|::lex_slice(@src[src_start .. src_start + src_len], ts);
+        transition lex_ok && old_imp < 32 && old_decl < 64 {
+            true -> run_loop(src, fid, src_start, old_imp, old_decl, ts, prog),
+            _ -> fail_lex(ts, prog)
+        }
     }
 
     machine fail_lex(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
@@ -628,16 +695,20 @@ public machine scan_file(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mut
         |arena|::fail_program(prog, pos)
     }
 
-    machine run_loop(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+    machine run_loop(src: @[u8], fid: u64, src_start: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
+    requires old_imp < 32, old_decl < 64 {
+        shift_tokens(ts, src_start);
         let ok: bool = loop_items(src, ts, 1, prog);
         |lex|::reset_tokens(ts);
         transition ok {
-            true -> mark_ok(prog),
+            true -> mark_ok(prog, fid, old_imp, old_decl),
             _ -> false
         }
     }
 
-    machine mark_ok(prog: @mutable |arena|::ProgramArena) -> bool {
+    machine mark_ok(prog: @mutable |arena|::ProgramArena, fid: u64, old_imp: u64, old_decl: u64) -> bool
+    requires old_imp < 32, old_decl < 64 {
+        tag_file_entries(prog, fid, old_imp, old_decl);
         prog.ok = true;
         true
     }
@@ -681,4 +752,9 @@ public machine scan_file(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mut
             _                                    -> fail_zero(prog, tok_start(ts, idx))
         }
     }
+}
+
+public machine scan_file(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+    |arena|::reset_program(prog);
+    scan_file_append(src, 0, 0, 0, src.length, ts, prog)
 }

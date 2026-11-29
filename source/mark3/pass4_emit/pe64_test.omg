@@ -3,6 +3,7 @@
 use lex/lexer.omg as lex;
 use arena/program.omg as arena;
 use arena/flat_ir.omg as fir;
+use pass1_index/index.omg as index;
 use pass3_check/check.omg as chk;
 use pass4_emit/emit.omg as emit;
 use pass4_emit/pe64.omg as pe64;
@@ -61,6 +62,34 @@ machine test_pe64_neg_rejects_bad_program(
     !|pe64|::compile_program_to_pe64(@bad[..], ts, prog, ir, cs, out, img) && !img.ok && img.len == 0
 }
 
+machine test_pe64_multi_file_modules(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive twin: 2 files (`math.omg` + `main.omg`), `use math.omg as m; |m|::add_k(42)` -> 1,536-byte PE32+!
+    let pos: [u8; 161] = "math.omgmain.omgpublic const K: u8 = 100; public machine add_k(a: u8) -> u8 requires a <= 100 { a + K }use math.omg as m; machine main() -> u8 { |m|::add_k(42) }";
+    |arena|::reset_program(prog);
+    let ok_p: bool = |index|::scan_file_append(@pos[..], 0, 8, 16, 87, ts, prog)
+        && |index|::scan_file_append(@pos[..], 8, 8, 103, 58, ts, prog)
+        && prog.file_count == 2
+        && |pe64|::compile_indexed_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 1536;
+
+    // Negative twin: calling non-public `secret` across module boundary via `|m|::secret(42)` -> MUST FAIL!
+    let neg: [u8; 108] = "math.omgmain.omgmachine secret(a: u8) -> u8 { a }use math.omg as m; machine main() -> u8 { |m|::secret(42) }";
+    |arena|::reset_program(prog);
+    let ok_n: bool = |index|::scan_file_append(@neg[..], 0, 8, 16, 33, ts, prog)
+        && |index|::scan_file_append(@neg[..], 8, 8, 49, 59, ts, prog)
+        && !|pe64|::compile_indexed_to_pe64(@neg[..], ts, prog, ir, cs, out, img)
+        && !img.ok;
+
+    ok_p && ok_n
+}
+
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -72,4 +101,5 @@ public machine run_all(
     |pe64|::lifecycle_example()
         && test_pe64_multi_machine_and_determinism(ts, prog, ir, cs, out, img)
         && test_pe64_neg_rejects_bad_program(ts, prog, ir, cs, out, img)
+        && test_pe64_multi_file_modules(ts, prog, ir, cs, out, img)
 }

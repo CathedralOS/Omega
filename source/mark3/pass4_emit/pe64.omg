@@ -282,10 +282,10 @@ machine is_main_name(src: @[u8], s: u64, l: u64) -> bool {
     }
 }
 
-public machine compile_program_to_pe64(
+public machine compile_indexed_to_pe64(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @|arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
@@ -293,7 +293,7 @@ public machine compile_program_to_pe64(
 ) -> bool {
     |emit|::reset_output(out);
     reset_pe64(img);
-    transition |index|::scan_file(src, ts, prog) {
+    transition prog.ok {
         true -> emit_all(src, ts, prog, 1, 0, ir, cs, out, img),
         _ -> false
     }
@@ -331,6 +331,26 @@ public machine compile_program_to_pe64(
             true -> emit_pe64(out, main_id, img),
             _ -> false
         }
+    }
+}
+
+public machine compile_program_to_pe64(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable Pe64Image
+) -> bool {
+    transition |index|::scan_file(src, ts, prog) {
+        true -> compile_indexed_to_pe64(src, ts, prog, ir, cs, out, img),
+        _ -> fail_clean(out, img)
+    }
+    machine fail_clean(out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
+        |emit|::reset_output(out);
+        reset_pe64(img);
+        false
     }
 }
 

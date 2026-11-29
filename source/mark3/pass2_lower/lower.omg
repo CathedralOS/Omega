@@ -52,7 +52,7 @@ public machine lifecycle_example() -> bool {
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     // Pass 1 populates Decl[1]; Pass 2 lowers Decl[1] into FlatIR.
     prog.decls[1] = |arena|::Decl {
-        kind: |arena|::DECL_MACHINE, flags: |arena|::FLAG_HAS_BODY,
+        kind: |arena|::DECL_MACHINE, flags: |arena|::FLAG_HAS_BODY, file_id: 1,
         name_start: 8, name_len: 4,
         body_start: 21, body_len: 10,
         first_param: 0, param_count: 0,
@@ -198,6 +198,66 @@ machine lookup_const_decl(src: @[u8], prog: @|arena|::ProgramArena, name_s: u64,
         transition d.kind == |arena|::DECL_CONST && spans_equal(src, d.name_start, d.name_len, name_s, name_l) {
             true -> i,
             _ -> scan(src, prog, name_s, name_l, i + 1)
+        }
+    }
+}
+
+// Resolve `|alias|::name` from cur_fid via ProgramArena.imports[] -> ProgramArena.files[] -> public Decl[].
+machine lookup_file_by_path(src: @[u8], prog: @|arena|::ProgramArena, p_s: u64, p_l: u64) -> u64 {
+    scan(src, prog, p_s, p_l, 1)
+    machine scan(src: @[u8], prog: @|arena|::ProgramArena, p_s: u64, p_l: u64, i: u64) -> u64 {
+        transition i <= prog.file_count && i < 8 {
+            true -> check(src, prog, p_s, p_l, i),
+            _ -> 0
+        }
+    }
+    machine check(src: @[u8], prog: @|arena|::ProgramArena, p_s: u64, p_l: u64, i: u64) -> u64
+    requires i < 8 {
+        let f: |arena|::SourceFile = prog.files[i];
+        transition spans_equal(src, f.path_start, f.path_len, p_s, p_l) {
+            true -> i,
+            _ -> scan(src, prog, p_s, p_l, i + 1)
+        }
+    }
+}
+
+machine resolve_alias_file(src: @[u8], prog: @|arena|::ProgramArena, cur_fid: u64, alias_s: u64, alias_l: u64) -> u64 {
+    scan(src, prog, cur_fid, alias_s, alias_l, 1)
+    machine scan(src: @[u8], prog: @|arena|::ProgramArena, cur_fid: u64, alias_s: u64, alias_l: u64, i: u64) -> u64 {
+        transition i <= prog.import_count && i < 32 {
+            true -> check(src, prog, cur_fid, alias_s, alias_l, i),
+            _ -> 0
+        }
+    }
+    machine check(src: @[u8], prog: @|arena|::ProgramArena, cur_fid: u64, alias_s: u64, alias_l: u64, i: u64) -> u64
+    requires i < 32 {
+        let imp: |arena|::Import = prog.imports[i];
+        transition imp.file_id == cur_fid && spans_equal(src, imp.alias_start, imp.alias_len, alias_s, alias_l) {
+            true -> lookup_file_by_path(src, prog, imp.path_start, imp.path_len),
+            _ -> scan(src, prog, cur_fid, alias_s, alias_l, i + 1)
+        }
+    }
+}
+
+machine lookup_qualified_decl(src: @[u8], prog: @|arena|::ProgramArena, cur_fid: u64, alias_s: u64, alias_l: u64, name_s: u64, name_l: u64, want_kind: u8) -> u64 {
+    let target_fid: u64 = resolve_alias_file(src, prog, cur_fid, alias_s, alias_l);
+    transition target_fid > 0 {
+        true -> scan(src, prog, target_fid, name_s, name_l, want_kind, 1),
+        _ -> 0
+    }
+    machine scan(src: @[u8], prog: @|arena|::ProgramArena, tfid: u64, name_s: u64, name_l: u64, want_kind: u8, i: u64) -> u64 {
+        transition i <= prog.decl_count && i < 64 {
+            true -> check(src, prog, tfid, name_s, name_l, want_kind, i),
+            _ -> 0
+        }
+    }
+    machine check(src: @[u8], prog: @|arena|::ProgramArena, tfid: u64, name_s: u64, name_l: u64, want_kind: u8, i: u64) -> u64
+    requires i < 64 {
+        let d: |arena|::Decl = prog.decls[i];
+        let is_pub: bool = (d.flags & |arena|::FLAG_PUBLIC) != 0;
+        transition d.file_id == tfid && d.kind == want_kind && is_pub && spans_equal(src, d.name_start, d.name_len, name_s, name_l) {
+            true -> i,
+            _ -> scan(src, prog, tfid, name_s, name_l, want_kind, i + 1)
         }
     }
 }
@@ -463,14 +523,10 @@ machine lower_one_call_arg(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|:
     }
 }
 
-// Direct machine call `callee(arg0, arg1, ...)` using leaf arguments (acyclic).
-machine lower_call(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
-requires i < 510 {
-    let pos: u64 = tok_abs_start(ts, i, base);
-    let len: u64 = tok_len(ts, i);
-    let callee_id: u64 = lookup_machine_decl(src, prog, pos, len);
+// Shared call-body lowerer for both direct `callee(args)` and qualified `|alias|::callee(args)`.
+machine lower_call_by_id(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, arg_i: u64, callee_id: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
     transition callee_id > 0 && callee_id < 64 {
-        true -> check_callee(src, prog, ts, i + 2, callee_id, pos, base, expected_ty, ir),
+        true -> check_callee(src, prog, ts, arg_i, callee_id, pos, base, expected_ty, ir),
         _ -> err_expr(ir, pos)
     }
 
@@ -521,6 +577,15 @@ requires i < 510 {
             _ -> ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
         }
     }
+}
+
+// Direct machine call `callee(arg0, arg1, ...)` using leaf arguments (acyclic).
+machine lower_call(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+requires i < 510 {
+    let pos: u64 = tok_abs_start(ts, i, base);
+    let len: u64 = tok_len(ts, i);
+    let callee_id: u64 = lookup_machine_decl(src, prog, pos, len);
+    lower_call_by_id(src, prog, ts, i + 2, callee_id, pos, base, expected_ty, ir)
 }
 
 // Standalone field read `var.field` -> OP_FIELD_READ.
@@ -662,8 +727,73 @@ machine lower_const_ref(src: @[u8], prog: @|arena|::ProgramArena, i: u64, pos: u
     }
 }
 
+// Qualified `|alias|::name` or `|alias|::callee(args...)` atom lowerer.
+machine lower_qualified_atom(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+requires i < 505 {
+    let pos: u64 = tok_abs_start(ts, i, base);
+    let did: u64 = ir.decl_id;
+    transition did > 0 && did < 64
+        && tok_kind(ts, i + 1) == |lex|::TOK_IDENT
+        && tok_kind(ts, i + 2) == |lex|::TOK_PIPE
+        && tok_kind(ts, i + 3) == |lex|::TOK_COLON2
+        && tok_kind(ts, i + 4) == |lex|::TOK_IDENT
+    {
+        true -> dispatch_q(src, prog, ts, i, pos, prog.decls[did].file_id, base, expected_ty, ir),
+        _ -> err_expr(ir, pos)
+    }
+
+    machine dispatch_q(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, pos: u64, cur_fid: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires i < 505 {
+        let a_s: u64 = tok_abs_start(ts, i + 1, base);
+        let a_l: u64 = tok_len(ts, i + 1);
+        let n_s: u64 = tok_abs_start(ts, i + 4, base);
+        let n_l: u64 = tok_len(ts, i + 4);
+        transition tok_kind(ts, i + 5) == |lex|::TOK_LPAREN {
+            true -> do_q_call(src, prog, ts, i + 6, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir),
+            _ -> do_q_const(src, prog, i + 5, pos, cur_fid, a_s, a_l, n_s, n_l, expected_ty, ir)
+        }
+    }
+
+    machine do_q_call(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, arg_i: u64, pos: u64, cur_fid: u64, a_s: u64, a_l: u64, n_s: u64, n_l: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let callee_id: u64 = lookup_qualified_decl(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_MACHINE);
+        lower_call_by_id(src, prog, ts, arg_i, callee_id, pos, base, expected_ty, ir)
+    }
+
+    machine do_q_const(src: @[u8], prog: @|arena|::ProgramArena, next_i: u64, pos: u64, cur_fid: u64, a_s: u64, a_l: u64, n_s: u64, n_l: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let cid: u64 = lookup_qualified_decl(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_CONST);
+        transition cid > 0 && cid < 64 {
+            true -> emit_qc(src, prog, next_i, pos, cid, expected_ty, ir),
+            _ -> err_expr(ir, pos)
+        }
+    }
+
+    machine emit_qc(src: @[u8], prog: @|arena|::ProgramArena, next_i: u64, pos: u64, cid: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires cid < 64 {
+        let d: |arena|::Decl = prog.decls[cid];
+        let cty: u16 = resolve_builtin_type(src, d.ret_type_start, d.ret_type_len);
+        let cur_ic: u64 = ir.inst_count;
+        transition cty != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || cty == expected_ty) && cur_ic < 127 {
+            true -> write_qc(next_i, pos, cur_ic + 1, d.const_val, cty, ir),
+            _ -> err_expr(ir, pos)
+        }
+    }
+
+    machine write_qc(next_i: u64, pos: u64, next_inst_id: u64, cv: u64, ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let vid: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: ty, def_inst: next_inst_id, src_tok: pos }, pos);
+        let iid: u64 = match vid > 0 {
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: ty, dst: vid, arg0: 0, arg1: 0, imm: cv, src_tok: pos }, pos),
+            _ -> 0
+        };
+        transition iid > 0 {
+            true -> ExprResult { val_id: vid, type_id: ty, next_tok: next_i },
+            _ -> ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+        }
+    }
+}
+
 machine lower_atom_base(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
     transition {
+        tok_kind(ts, i) == |lex|::TOK_PIPE && i < 505 -> lower_qualified_atom(src, prog, ts, i, base, expected_ty, ir),
         tok_kind(ts, i) == |lex|::TOK_IDENT && i < 510 && tok_kind(ts, i + 1) == |lex|::TOK_LPAREN -> lower_call(src, prog, ts, i, base, expected_ty, ir),
         tok_kind(ts, i) == |lex|::TOK_IDENT && i < 509 && tok_kind(ts, i + 1) == |lex|::TOK_DOT && tok_kind(ts, i + 2) == |lex|::TOK_IDENT -> lower_field_read(src, prog, ts, i, base, expected_ty, ir),
         tok_kind(ts, i) == |lex|::TOK_IDENT && i < 509 && tok_kind(ts, i + 1) == |lex|::TOK_LBRACKET -> lower_index_read(src, prog, ts, i, base, expected_ty, ir),
