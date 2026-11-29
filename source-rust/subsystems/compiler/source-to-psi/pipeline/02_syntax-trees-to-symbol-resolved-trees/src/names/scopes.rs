@@ -461,7 +461,7 @@ impl BinderRoles {
 */
 pub(super) struct TraitLexicalScopes {
     machine_traits: arena::HandleKeyMap<SymbolHandle, SymbolHandle>,
-    inherited: Vec<(SymbolHandle, Vec<SymbolHandle>)>,
+    inherited: arena::HandleKeyMap<SymbolHandle, Vec<SymbolHandle>>,
 }
 
 impl TraitLexicalScopes {
@@ -525,11 +525,7 @@ impl TraitLexicalScopes {
     pub(super) fn requirements_of(&self, owner: SymbolHandle) -> LexicalRequirements<'_> {
         LexicalRequirements {
             owner,
-            inherited: self
-                .inherited
-                .iter()
-                .find(|(trait_symbol, _)| owner.is_valid() && *trait_symbol == owner)
-                .map_or(&[], |(_, requirements)| requirements.as_slice()),
+            inherited: Some(&self.inherited),
         }
     }
 }
@@ -573,15 +569,15 @@ fn collect_trait_requirements(
 pub(super) struct LexicalRequirements<'program> {
     /* The trait whose own requirements are visible; invalid outside a trait. */
     owner: SymbolHandle,
-    /* Requirements `owner` inherits, each once. */
-    inherited: &'program [SymbolHandle],
+    /* The source declarations inherited by each trait in this assignment batch. */
+    inherited: Option<&'program arena::HandleKeyMap<SymbolHandle, Vec<SymbolHandle>>>,
 }
 
 impl LexicalRequirements<'_> {
     pub(super) fn none() -> Self {
         Self {
             owner: SymbolHandle::invalid(),
-            inherited: &[],
+            inherited: None,
         }
     }
 
@@ -592,16 +588,27 @@ impl LexicalRequirements<'_> {
         parents declare stays with ordinary resolution.
     */
     pub(super) fn select(&self, symbols: &SymbolTable, name: &str) -> SymbolHandle {
-        if !self.owner.is_valid() {
+        self.select_in(symbols, self.owner, name)
+    }
+
+    pub(super) fn select_in(
+        &self,
+        symbols: &SymbolTable,
+        owner: SymbolHandle,
+        name: &str,
+    ) -> SymbolHandle {
+        if !owner.is_valid() {
             return SymbolHandle::invalid();
         }
-        let own = child_symbol_by_kinds(symbols, self.owner, &[symbols::SymbolKind::State], name);
+        let own = child_symbol_by_kinds(symbols, owner, &[symbols::SymbolKind::State], name);
         if own.is_valid() {
             return own;
         }
         let mut matching = self
             .inherited
-            .iter()
+            .and_then(|scopes| scopes.get(&owner))
+            .into_iter()
+            .flatten()
             .copied()
             .filter(|requirement| symbols.name(*requirement) == name);
         match (matching.next(), matching.next()) {

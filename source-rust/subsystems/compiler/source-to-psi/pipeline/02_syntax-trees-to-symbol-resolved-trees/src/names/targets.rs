@@ -2214,14 +2214,16 @@ mod tests {
 
     #[test]
     fn typed_const_record_members_keep_the_declared_schema_requirement() {
-        for body in ["Selected::apply()", "Selected::apply();"] {
-            let text = format!(
-                "trait Step {{ machine apply(); }} trait Other {{ machine apply(); }} machine relay<const Selected: Step>() {{ {body} }}"
-            );
-            let call = resolved_call(&text, "apply");
-            assert_eq!(call.symbols_kind, SymbolKind::State);
-            assert_eq!(call.machine_name, "Step");
-            assert_eq!(call.state_name, "apply");
+        for schema in ["Step", "Child"] {
+            for body in ["Selected::apply()", "Selected::apply();"] {
+                let text = format!(
+                    "trait Step {{ machine apply(); }} trait Child: Step {{}} trait Other {{ machine apply(); }} machine relay<const Selected: {schema}>() {{ {body} }}"
+                );
+                let call = resolved_call(&text, "apply");
+                assert_eq!(call.symbols_kind, SymbolKind::State);
+                assert_eq!(call.machine_name, "Step");
+                assert_eq!(call.state_name, "apply");
+            }
         }
     }
 
