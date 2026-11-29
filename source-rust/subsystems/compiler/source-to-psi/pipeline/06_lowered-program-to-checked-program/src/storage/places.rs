@@ -8652,7 +8652,7 @@ impl<'a> CallObservations<'_, 'a> {
         )
     }
 
-    /// Callee names of the scalar fields and fixed array elements of each
+    /// Callee names of the scalar fields, descriptor lengths and fixed array elements of each
     /// readable structural input, with the caller value each holds at this
     /// arrival.
     ///
@@ -8669,7 +8669,11 @@ impl<'a> CallObservations<'_, 'a> {
     /// input that is not a shared loan and elements of arrays whose length
     /// is not a literal are not walked, and at most a fixed number of leaves
     /// cross per arrival.
-    pub(crate) fn field_crossings(&mut self) -> Vec<(ScalarTerm, ValueId)> {
+    pub(crate) fn field_crossings(&mut self) -> Vec<(ScalarTerm, ScalarTerm)> {
+        enum Read {
+            Scalar(ScalarType),
+            Extent,
+        }
         const MAXIMUM_FIELD_CROSSINGS: usize = 256;
         let mut crossings = Vec::new();
         let types = self.storage.types;
@@ -8702,7 +8706,10 @@ impl<'a> CallObservations<'_, 'a> {
                             match field.field_type {
                                 StructuralFieldType::Scalar(
                                     scalar_type @ (ScalarType::Integer(_) | ScalarType::Boolean),
-                                ) => leaves.push((field_path, scalar_type)),
+                                ) => leaves.push((field_path, Read::Scalar(scalar_type))),
+                                ref field if is_stored_view(field) => {
+                                    leaves.push((field_path, Read::Extent))
+                                }
                                 StructuralFieldType::Structural(nested) => {
                                     pending.push((nested, field_path));
                                 }
@@ -8737,14 +8744,22 @@ impl<'a> CallObservations<'_, 'a> {
                             let mut element_path = path.clone();
                             element_path.push(CanonicalStructuralPathSegment::FixedIndex(position));
                             match scalar {
-                                Some(scalar_type) => leaves.push((element_path, scalar_type)),
+                                Some(scalar_type) => {
+                                    leaves.push((element_path, Read::Scalar(scalar_type)))
+                                }
                                 None => pending.push((*element, element_path)),
                             }
                         }
                     }
+                    Some(shape)
+                        if shape.is_borrowed_byte_view()
+                            || matches!(shape, StructuralTypeShape::ElementView { .. }) =>
+                    {
+                        leaves.push((path, Read::Extent))
+                    }
                     _ => continue,
                 }
-                for (leaf_path, scalar_type) in leaves {
+                for (leaf_path, read) in leaves {
                     if crossings.len() == MAXIMUM_FIELD_CROSSINGS {
                         return crossings;
                     }
@@ -8756,53 +8771,38 @@ impl<'a> CallObservations<'_, 'a> {
                     ) else {
                         continue;
                     };
-                    let Some(ScalarTerm::Value { id, .. }) = self.contents(leaf, scalar_type)
-                    else {
-                        continue;
+                    let (name, held) = match read {
+                        Read::Scalar(ty) => (
+                            crossing_name(declaration.place, leaf_path, ty),
+                            self.contents(leaf, ty)
+                                .filter(|value| matches!(value, ScalarTerm::Value { .. })),
+                        ),
+                        Read::Extent => {
+                            // The descriptor can supply its length without an explicit .length read.
+                            // Every call must prove the inferred clause with the same observation.
+                            let scalar_type = semantic_vocabulary::IntegerType::new(
+                                semantic_vocabulary::IntegerSign::Unsigned,
+                                64,
+                            )
+                            .expect("u64 is valid");
+                            let held = self.held_at(&leaf).extent_of(&leaf, scalar_type).ok();
+                            (
+                                Some(ScalarTerm::ViewExtent {
+                                    root: declaration.place,
+                                    path: leaf_path,
+                                    scalar_type,
+                                }),
+                                held,
+                            )
+                        }
                     };
-                    if let Some(name) = crossing_name(declaration.place, leaf_path, scalar_type) {
-                        crossings.push((name, id));
+                    if let (Some(name), Some(held)) = (name, held) {
+                        crossings.push((name, held));
                     }
                 }
             }
         }
         crossings
-    }
-
-    /// A private helper can receive an exact descriptor length even when its
-    /// caller never measured it. Use the same reaching observation that
-    /// must establish the inferred requirement at each call.
-    pub(crate) fn extent_crossings(&mut self) -> Vec<(ScalarTerm, ScalarTerm)> {
-        let integer =
-            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
-                .expect("u64 is valid");
-        let mut extents = Vec::new();
-        for formal in self.callee_formals {
-            let Ok(actual) = self.readable_actual(formal).cloned() else {
-                continue;
-            };
-            let Some(ty) =
-                terminal_psi::find_structural_type(self.storage.types, formal.structural_type)
-            else {
-                continue;
-            };
-            if !ty.shape.is_borrowed_byte_view()
-                && !matches!(ty.shape, StructuralTypeShape::ElementView { .. })
-            {
-                continue;
-            }
-            if let Ok(held) = self.held_at(&actual).extent_of(&actual, integer) {
-                extents.push((
-                    ScalarTerm::ViewExtent {
-                        root: formal.place,
-                        path: Vec::new(),
-                        scalar_type: integer,
-                    },
-                    held,
-                ));
-            }
-        }
-        extents
     }
 
     pub(crate) fn formal_observation(

@@ -292,7 +292,16 @@ fn describe_arrivals<'calls>(
                 .map(|(formal, actual)| {
                     (ScalarTerm::value(formal.id, formal.scalar_type), actual.id)
                 })
-                .chain(fields.observations().field_crossings())
+                .chain(
+                    fields
+                        .observations()
+                        .field_crossings()
+                        .into_iter()
+                        .filter_map(|(name, held)| match held {
+                            ScalarTerm::Value { id, .. } => Some((name, id)),
+                            _ => None,
+                        }),
+                )
                 .collect::<Vec<_>>();
             heads.push((head, owner, names));
         }
@@ -433,13 +442,11 @@ fn record_arrivals(
 fn describe_arrival<'s, 'a>(
     (known, context, graph): (&'s crate::known::Known<'s>, &'s PropositionContext, &Graph),
     (target, actuals): (&'s TerminalMachine, &'s [ValueId]),
-    mut crossing: Vec<(ScalarTerm, ValueId)>,
+    crossing: Vec<(ScalarTerm, ValueId)>,
     mut fields: crate::places::CallObservations<'s, 'a>,
     heads: &[(BlockId, MachineId, Vec<(ScalarTerm, ValueId)>)],
     point: ProgramPoint,
 ) -> Checked<(Proposition, Option<PreservedInputs>)> {
-    crossing.extend(fields.field_crossings());
-    let extents = fields.extent_crossings();
     let mut crossings = crossing
         .into_iter()
         .map(|(formal, id)| {
@@ -447,7 +454,7 @@ fn describe_arrival<'s, 'a>(
             (formal, value)
         })
         .collect::<Vec<_>>();
-    crossings.extend(extents.iter().cloned());
+    crossings.extend(fields.field_crossings());
     let mut bindings = InputBindings {
         actuals,
         target,
@@ -456,7 +463,6 @@ fn describe_arrival<'s, 'a>(
         context,
         fields,
         equal: None,
-        extents,
     };
     let predicate = describe(known, context, &crossings, &mut bindings);
     let preserved = preserve(graph, heads, point, &mut bindings)?;
@@ -1051,7 +1057,6 @@ struct InputBindings<'s, 'a> {
     known: &'s crate::known::Known<'s>,
     context: &'s semantic_vocabulary::PropositionContext,
     fields: crate::places::CallObservations<'s, 'a>,
-    extents: Vec<(ScalarTerm, ScalarTerm)>,
     /// The caller's value equalities, gathered on the first value that does
     /// not bind directly.
     equal: Option<Vec<(ValueId, ValueId)>>,
@@ -1067,18 +1072,6 @@ impl InputBindings<'_, '_> {
             .and_then(|position| self.target.parameters.get(position))
             .filter(|formal| formal.scalar_type == scalar_type)
             .map(|formal| ScalarTerm::value(formal.id, scalar_type))
-            .or_else(|| {
-                self.extents.iter().find_map(|(name, held)| {
-                    self.known
-                        .same_denotation(
-                            self.context,
-                            held.clone(),
-                            ScalarTerm::value(value, scalar_type),
-                            &mut self.denotation,
-                        )
-                        .then(|| name.clone())
-                })
-            })
             .or_else(|| {
                 self.fields
                     .formal_observation(value, scalar_type, |held, snapshot| {
