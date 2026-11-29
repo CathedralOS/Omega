@@ -39,7 +39,35 @@ pub(super) fn require_nominal_selection(
         .ok_or(unserved(
             "a nominal callback binder needs its call's static arguments",
         ))?;
-    let matches = |scope: &AppliedTraitScope<'_>| scope.same_application(program, &required);
+    let matches = |scope: &AppliedTraitScope<'_>| -> Served<bool> {
+        if scope.declaration.symbol != required.declaration.symbol {
+            return Ok(false);
+        }
+        if scope.same_application(program, &required) {
+            return Ok(true);
+        }
+        // While an ordinary const machine runs, other declarations still
+        // carry their written indices. A mismatch there becomes final only
+        // after the indices in both applications have their values.
+        for applied in [scope, &required] {
+            for parameter in program.trait_type_parameters(applied.declaration) {
+                let argument = applied.parameter_argument(program, parameter.symbol);
+                if program
+                    .type_reference_table
+                    .contains_type_reference(argument)
+                    && crate::source_state::references::type_reference_inputs(program, argument)
+                        .types
+                        .iter()
+                        .any(|&input| program.unevaluated_const_argument(input).is_some())
+                {
+                    return Err(unserved(
+                        "the nominal callback's trait application awaits its const argument",
+                    ));
+                }
+            }
+        }
+        Ok(false)
+    };
     if program.symbols.get(chosen).kind == symbols::SymbolKind::MachineParameter {
         let owner = program.symbols.get(chosen).parent;
         let formals = program.declaration_type_parameters(owner);
@@ -60,7 +88,7 @@ pub(super) fn require_nominal_selection(
             )));
         };
         let scope = receiving_scope(program, chosen, *receiving_trait, receiving_arguments)?;
-        if *supplied != requirement || !matches(&scope) {
+        if *supplied != requirement || !matches(&scope)? {
             return Err(Stop::Rejected(format!(
                 "forwarded callback `{}` has another requirement binding",
                 program.symbols.name(chosen),
@@ -91,7 +119,13 @@ pub(super) fn require_nominal_selection(
         .iter()
         .filter(|row| row.requirement_symbol == requirement)
         .filter_map(|row| AppliedTraitScope::from_machine_conformance(program, callback, row));
-    if owned.into_iter().chain(direct).filter(matches).count() != 1 {
+    let mut exact = 0;
+    for scope in owned.into_iter().chain(direct) {
+        if matches(&scope)? {
+            exact += 1;
+        }
+    }
+    if exact != 1 {
         return Err(Stop::Rejected(format!(
             "callback `{}` must satisfy the exact requirement of `{}` on its selected trait application",
             program.symbols.name(callback.symbol),
