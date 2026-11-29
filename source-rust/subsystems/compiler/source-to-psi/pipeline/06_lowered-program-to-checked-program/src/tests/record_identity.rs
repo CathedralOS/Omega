@@ -778,6 +778,43 @@ First satisfies Choice<{carrier}> {{
 }
 
 #[test]
+fn selected_operations_use_the_value_of_a_literal_argument() {
+    for (carrier, literal, other) in [("bool", "true", "false"), ("u32", "7u32", "8u32")] {
+        let source = format!(
+            "use {{omega}}/language/core/foundation.omg as proof;
+trait Choice<T> {{
+    machine pick(a: T, b: {carrier}) -> {carrier} reaches none crashes none terminates;
+    machine law(a: @T) ensures |proof|::Identity::<{carrier}>(pick($a, {literal}), {literal});
+}}
+Second satisfies Choice<{carrier}> {{
+    machine pick(a: {carrier}, b: {carrier}) -> {carrier}
+    ensures |proof|::Identity::<{carrier}>(result, b) reaches none crashes none terminates {{ b }}
+    machine law(a: @{carrier}) {{ let chosen: {carrier} = Second::pick($a, {literal}); }}
+}}"
+        );
+        let accepted = check_implementation(&source);
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "{accepted:?}"
+        );
+        let wrong = source.replace(&format!("), {literal});"), &format!("), {other});"));
+        let refused = check_implementation(&wrong);
+        let obligations = match refused {
+            RouteVerdict::Rejected { unproved, .. } | RouteVerdict::Incomplete(unproved) => {
+                unproved
+            }
+            other => panic!("expected a refusal of the false identity: {other:?}"),
+        };
+        assert!(obligations.iter().any(|obligation| {
+            obligation.statement.contains("Second::law")
+                && obligation
+                    .statement
+                    .contains(&format!(", {})", other.trim_end_matches("u32")))
+        }));
+    }
+}
+
+#[test]
 fn a_guarded_identity_needs_the_guard_that_excludes_the_other_alternative() {
     let program = "use {omega}/language/core/foundation.omg as proof;
 public machine law(a: bool, b: bool, guard: bool)

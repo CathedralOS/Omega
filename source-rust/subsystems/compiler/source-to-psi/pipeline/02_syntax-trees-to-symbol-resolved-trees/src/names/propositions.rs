@@ -251,16 +251,16 @@ fn assign_expression_symbols_in_role(
                             ),
                         );
                     }
+                    if let MatchPattern::Destructure(pattern) = component {
+                        super::expression_paths::assign_pattern_field_symbols(
+                            symbols,
+                            expressions,
+                            pattern,
+                        );
+                    }
                 }
                 if arm.guard.is_valid() {
                     recurse!(arm.guard);
-                }
-                if let MatchPattern::Destructure(pattern) = arm.pattern {
-                    super::expression_paths::assign_pattern_field_symbols(
-                        symbols,
-                        expressions,
-                        pattern,
-                    );
                 }
                 recurse!(arm.value);
             }
@@ -428,8 +428,8 @@ fn assign_expression_symbols_in_role(
         }
         ExpressionNode::Name(path) => {
             let members = expressions.name_path_members(path.members);
-            let (head_symbol, symbol) = if let [name] = members {
-                let symbol = child_symbol_by_kinds(
+            let parameter = match members {
+                [name] => child_symbol_by_kinds(
                     symbols,
                     owner_symbol,
                     &[
@@ -438,18 +438,22 @@ fn assign_expression_symbols_in_role(
                         SymbolKind::PropositionMachineParameter,
                     ],
                     name.as_str(),
-                );
-                (symbol, symbol)
-            } else {
-                resolve_state_scoped_table_path(
-                    symbols,
-                    owner_symbol,
-                    SymbolHandle::invalid(),
-                    expressions,
-                    &path,
-                    None,
-                )
+                ),
+                _ => SymbolHandle::invalid(),
             };
+            let (head_symbol, symbol) =
+                if parameter.is_valid() || (members.len() == 1 && role == NameRole::Value) {
+                    (parameter, parameter)
+                } else {
+                    resolve_state_scoped_table_path(
+                        symbols,
+                        owner_symbol,
+                        SymbolHandle::invalid(),
+                        expressions,
+                        &path,
+                        None,
+                    )
+                };
             let member_count = members.len();
             // Mathematical bodies and proof formulas construct the same case
             // values as machine expressions. Resolve the lexical head first so

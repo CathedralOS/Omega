@@ -782,6 +782,7 @@ pub(crate) mod contracts {
                             lower_membership_domain_arguments(lowerer, membership, source_span)?;
                         let expanded = expand_domain_reference(
                             lowerer.source_trees,
+                            &lowerer.typed_trees,
                             membership.domain_symbol,
                             authored_path,
                         )?;
@@ -805,6 +806,19 @@ pub(crate) mod contracts {
                                     .domain_path_members
                                     .append_to_span(&mut domain, lower_name(&member));
                             }
+                            let (semantic_domain, domain_arguments) = match atom.application {
+                                Some((identity, indices)) => (
+                                    identity,
+                                    lowerer
+                                        .typed_trees
+                                        .type_reference_table
+                                        .insert_type_reference_handles(indices),
+                                ),
+                                None => (
+                                    semantic_vocabulary::SemanticDomainId::NULL,
+                                    domain_arguments,
+                                ),
+                            };
                             let handle = lowerer.typed_trees.proof_facts.append_to_span(
                                 &mut lowered,
                                 typed::domain::ProofFact::Membership(
@@ -813,8 +827,7 @@ pub(crate) mod contracts {
                                         domain,
                                         domain_symbol: atom.symbol,
                                         domain_arguments,
-                                        semantic_domain:
-                                            semantic_vocabulary::SemanticDomainId::NULL,
+                                        semantic_domain,
                                         authored_domain_selection: membership
                                             .authored_domain_selection,
                                     },
@@ -985,9 +998,11 @@ pub(crate) mod contracts {
                     let identity = typed::domain::expanded_alias_members(program, alias.symbol)
                         .ok()
                         .and_then(|leaves| {
-                            leaves
-                                .into_iter()
-                                .find(|(leaf, _)| leaf.symbol == domain.symbol)
+                            leaves.into_iter().find(|(leaf, identity)| {
+                                leaf.symbol == domain.symbol
+                                    && (!membership.semantic_domain.is_valid()
+                                        || *identity == membership.semantic_domain)
+                            })
                         })
                         .map(|(_, identity)| identity)
                         .unwrap_or_default();

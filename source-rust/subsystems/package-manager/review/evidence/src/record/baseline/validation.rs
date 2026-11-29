@@ -35,6 +35,9 @@ impl PackagePolicyBaseline {
         }
         self.public_api
             .type_aliases_for_version(self.schema_version)?;
+        for domain in &self.public_api.domains {
+            domain.requirements_for_version(self.schema_version)?;
+        }
         self.public_api.validate_canonical_structure(self.package)?;
         self.callables.validate_canonical_structure()?;
         self.selected_providers.validate_canonical_structure()?;

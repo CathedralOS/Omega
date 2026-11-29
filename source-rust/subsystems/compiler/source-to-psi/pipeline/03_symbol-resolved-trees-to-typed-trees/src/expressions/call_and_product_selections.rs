@@ -1452,6 +1452,7 @@ pub(crate) mod construction_destinations {
             machine_frontier,
             &completed,
             &CohortOperandOwners::full,
+            true,
         )
     }
 
@@ -1459,6 +1460,7 @@ pub(crate) mod construction_destinations {
         source: &crate::source_resolved::SymbolResolvedTrees,
         program: &mut TypedTrees,
         cohort: &crate::lowerer::TypingCohort<'_>,
+        final_pass: bool,
     ) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
         let mut completed = cohort
             .completed_machines
@@ -1473,6 +1475,7 @@ pub(crate) mod construction_destinations {
             cohort.typed_machines,
             &completed,
             &|program| CohortOperandOwners::collect(program, cohort),
+            final_pass,
         )
     }
 
@@ -1486,6 +1489,7 @@ pub(crate) mod construction_destinations {
         machine_frontier: usize,
         completed: &[(u32, u32)],
         collect_owners: &dyn Fn(&TypedTrees) -> CohortOperandOwners,
+        final_pass: bool,
     ) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
         let mut destinations = Vec::<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>::new();
         let mut calls = Vec::new();
@@ -1605,10 +1609,16 @@ pub(crate) mod construction_destinations {
                                     )),
                                     None => {
                                         pending_destinations.push(assignment.value);
-                                        unlanded.push((
-                                            machine.symbol,
-                                            program.expression_table.source_span(assignment.value),
-                                        ));
+                                        // A cast can determine the type of a generated local
+                                        // between passes. Only the final lookup can refuse it.
+                                        if final_pass {
+                                            unlanded.push((
+                                                machine.symbol,
+                                                program
+                                                    .expression_table
+                                                    .source_span(assignment.value),
+                                            ));
+                                        }
                                     }
                                 }
                             }
@@ -1821,7 +1831,9 @@ pub(crate) mod construction_destinations {
                 .into_iter()
                 .map(|constructor| (constructor, DeferredRequest::ConstructorFieldSelection)),
         );
-        defer_to_holders(program, collect_owners, deferred)?;
+        if final_pass {
+            defer_to_holders(program, collect_owners, deferred)?;
+        }
         Ok(receiving.cast_destinations)
     }
 

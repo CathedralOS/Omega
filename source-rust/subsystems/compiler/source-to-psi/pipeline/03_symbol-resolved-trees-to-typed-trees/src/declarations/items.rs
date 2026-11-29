@@ -18,11 +18,8 @@ pub(crate) mod conformance {
     ) -> Result<(), Diagnostic> {
         let symbol_resolved_trees = lowerer.source_trees;
         let conformance_exposure = declaration_exposure(conformance.is_public);
-        if symbol_resolved_trees
-            .roots
-            .trait_definition(conformance.trait_symbol)
-            .is_some_and(|definition| definition.refines.is_some())
-        {
+        let trait_definition = symbol_resolved_trees.trait_definition(conformance.trait_symbol);
+        if trait_definition.is_some_and(|definition| definition.refines.is_some()) {
             return Err(Diagnostic::error(format!(
                 "conformance target `{}` is a transparent refinement — a refinement bounds existing conformance evidence, it is not implemented directly",
                 conformance.trait_name.as_str(),
@@ -38,16 +35,22 @@ pub(crate) mod conformance {
         )?;
         let source_type_parameters = conformance.type_parameters;
         let mut arguments = HandleSpan::empty();
-        for argument in symbol_resolved_trees
-            .tables
-            .declarations
-            .child_type_references
-            .span_or_empty(conformance.arguments)
+        let parameters = trait_definition
+            .map(|definition| symbol_resolved_trees.trait_type_parameters(definition))
+            .unwrap_or_default();
+        for (index, argument) in symbol_resolved_trees
+            .child_type_references(conformance.arguments)
+            .iter()
+            .enumerate()
         {
-            let argument =
-                lowerer.with_type_reference_exposure(conformance_exposure, |lowerer| {
-                    crate::types::type_reference::lower_type_reference_into_table(lowerer, argument)
-                })?;
+            let argument = crate::types::type_reference::lower_declared_operand(
+                symbol_resolved_trees,
+                &mut lowerer.typed_trees,
+                lowerer.source_owner,
+                Some(conformance_exposure),
+                argument,
+                parameters.get(index),
+            )?;
             lowerer
                 .typed_trees
                 .type_reference_table

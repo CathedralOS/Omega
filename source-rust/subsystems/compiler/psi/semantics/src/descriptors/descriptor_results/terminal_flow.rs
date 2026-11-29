@@ -824,6 +824,7 @@ fn adapt_flow(
                 OperationKind::SelectMachine { .. }
                 | OperationKind::AtomicAccess { .. }
                 | OperationKind::AtomicFence { .. }
+                | OperationKind::ReadScalarApplication { .. }
                 | OperationKind::StorageAddress { .. }
                 | OperationKind::StorageAlignment { .. }
                 | OperationKind::StructuralLeafCopy { .. }

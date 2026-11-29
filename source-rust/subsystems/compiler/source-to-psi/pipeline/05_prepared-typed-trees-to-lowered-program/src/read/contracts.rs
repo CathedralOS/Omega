@@ -426,6 +426,23 @@ impl Program<'_> {
         }
     }
 
+    /// A field membership in a data requirement contributes the selected
+    /// domain's predicates at that field. A domain with no predicates contributes
+    /// truth only after the reader rules out any separate nominal evidence.
+    pub(super) fn data_requirement(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        fact: &ProofFact,
+    ) -> Checked<Proposition> {
+        if let ProofFact::Membership(membership) = fact {
+            return Ok(self
+                .runtime_membership_clause(id, scope, membership)?
+                .map_or(Proposition::Truth, |(clause, _)| clause));
+        }
+        self.clause(id, scope, self.fact(id, fact)?)
+    }
+
     /// The operands of one connective chain, in authored order.
     fn connective_parts(
         &self,
@@ -537,16 +554,15 @@ impl Program<'_> {
         read.map(|result| (result, arguments))
     }
 
-    pub(super) fn retain_call_arguments(
+    pub(super) fn retain_term_formation(
         &mut self,
         id: MachineId,
-        bound: impl IntoIterator<Item = (SymbolHandle, ScalarTerm)>,
+        terms: impl IntoIterator<Item = ScalarTerm>,
     ) -> Checked<()> {
         // Declared scalar inputs and validated literals are already formed.
         // Projections and computations still need their own formation check.
-        let mut pending = bound
+        let mut pending = terms
             .into_iter()
-            .map(|(_, term)| term)
             .filter(needs_call_argument_formation)
             .peekable();
         if pending.peek().is_none() {
@@ -700,6 +716,7 @@ impl Program<'_> {
                 return match self.clause_term(id, scope, expression, ClauseUse::Proposition)? {
                     ClauseTerm::Proposition(proposition) => Ok(proposition),
                     ClauseTerm::Scalar(..)
+                    | ClauseTerm::Constructed(..)
                     | ClauseTerm::Place(..)
                     | ClauseTerm::Integer(_)
                     | ClauseTerm::Operand(_)

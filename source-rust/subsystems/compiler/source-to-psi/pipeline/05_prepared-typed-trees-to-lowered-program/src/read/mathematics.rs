@@ -426,8 +426,8 @@ impl<'t> Program<'t> {
                                 _ => None,
                             })
                             .chain(identity.float_sources())
-                            .map(|term| (parameter.symbol, term.clone()));
-                        self.retain_call_arguments(id, scalars)?;
+                            .cloned();
+                        self.retain_term_formation(id, scalars)?;
                     }
                     MathematicalPredicateBody::Proposition(_)
                         if parameter.relevance == language_core::BindingRelevance::Relevant => {}

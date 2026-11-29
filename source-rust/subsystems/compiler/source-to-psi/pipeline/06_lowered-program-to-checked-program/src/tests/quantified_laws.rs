@@ -5,9 +5,12 @@ const COMPOSITION: &str = include_str!(
     "../../tests/fixtures/named_mathematical_definitions/pass/map_composition/main.omg"
 );
 
-#[test]
-fn erased_option_case_analysis_proves_map_composition_for_arbitrary_functions() {
-    let verdicts = judged(COMPOSITION, &[]);
+fn verified_law(
+    source: &str,
+    name: &str,
+    levels: u32,
+) -> terminal_codec::DecodedMathematicalCertificate {
+    let verdicts = judged(source, &[]);
     assert!(
         verdicts
             .iter()
@@ -17,20 +20,30 @@ fn erased_option_case_analysis_proves_map_composition_for_arbitrary_functions() 
     let law = verdicts
         .iter()
         .find_map(|verdict| match verdict {
-            RouteVerdict::Laws(signature) => {
-                signature.laws.iter().find(|law| law.machine == "map_map")
-            }
+            RouteVerdict::Laws(signature) => signature.laws.iter().find(|law| law.machine == name),
             _ => None,
         })
         .expect("the producer checks the erased machine’s law");
     let mut proof = terminal_codec::decode_mathematical_certificate(&law.certificate)
         .expect("the serialized mathematical certificate");
-    assert_eq!(proof.certificate.level_arity, 3);
+    assert_eq!(proof.certificate.level_arity, levels);
     assert!(proof.certificate.context.is_empty());
     assert!(
         proof_admission::certificate_assumption_closure(&proof.arena, &proof.certificate)
             .is_empty()
     );
+    proof_admission::verify_mathematical_certificate(
+        &mut proof.arena,
+        &proof.certificate,
+        &mut Default::default(),
+    )
+    .expect("an independent checker verifies the quantified proof");
+    proof
+}
+
+#[test]
+fn erased_option_case_analysis_proves_map_composition_for_arbitrary_functions() {
+    let mut proof = verified_law(COMPOSITION, "map_map", 3);
     let mut statement = proof.certificate.expected;
     for level in 0..3 {
         let proof_admission::Term::Pi { domain, codomain } = proof.arena.get(statement) else {
@@ -79,12 +92,6 @@ fn erased_option_case_analysis_proves_map_composition_for_arbitrary_functions() 
         proof.arena.get(functions),
         proof_admission::Term::Id { .. }
     ));
-    proof_admission::verify_mathematical_certificate(
-        &mut proof.arena,
-        &proof.certificate,
-        &mut Default::default(),
-    )
-    .expect("an independent checker verifies the quantified proof");
 }
 
 #[test]
@@ -137,6 +144,26 @@ fn a_runtime_result_cannot_inspect_an_erased_option() {
             .iter()
             .any(|part| matches!(part, RouteVerdict::FallBack(refusal)
         if refusal.detail.contains("erased parameter of a data type"))),
+        "{verdicts:?}"
+    );
+}
+
+#[test]
+fn identity_over_an_inductive_value_checks_both_constructor_results() {
+    let source = include_str!(
+        "../../tests/fixtures/named_mathematical_definitions/pass/map_identity/main.omg"
+    );
+    verified_law(source, "map_id_apply", 1);
+
+    let wrong = source.replace(
+        "identity::<A>(), x), x);",
+        "identity::<A>(), x), Option::None);",
+    );
+    let verdicts = judged(&wrong, &[]);
+    assert!(
+        verdicts.iter().any(|part| matches!(part,
+        RouteVerdict::UnprovedLaws(laws) if laws.iter().any(|law|
+            law.machine == "map_id_apply" && law.statement.contains("Some")))),
         "{verdicts:?}"
     );
 }

@@ -33,8 +33,9 @@ closed types. Each constructor takes those types in declaration order. A
 match supplies one branch per case and binds its declared payload fields.
 The kernel checks the branch results at the function's declared type.
 
-A theorem can inspect an erased sum to prove a named proposition about
-arbitrary mathematical functions. Stage 05 reads its ordinary transition
+A theorem can inspect an erased sum to prove that two inductive values are
+equal or to prove a proposition about arbitrary mathematical functions.
+Stage 05 reads its ordinary transition
 arms and records the goal at each constructor. The statement binds the
 declared universe levels, carrier types and erased value. Executable machines
 still require an available value for a dispatch.
@@ -1442,6 +1443,12 @@ A scalar reference identifies the complete type of its referent's storage.
 For example, retaining `Small` on a mutable borrow of `u32 in Small` publishes
 the qualifier on the primitive storage row. The reference keeps its own lifetime.
 A domain on a record referent is carried at the path through the reference.
+
+A predicate can read a field from a complete record literal returned by a
+checked call. Lowering selects the field by declaration and retains formation
+of its siblings in the same predicate. The called body still has to establish
+the record invariant. Nested record literals and forwarding calls use the same
+field selection.
 
 ## How identity is fixed
 

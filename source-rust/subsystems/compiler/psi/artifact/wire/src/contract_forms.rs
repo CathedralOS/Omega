@@ -13,6 +13,15 @@ pub enum RepeatedClauses {
 }
 
 pub fn equal(left: ScalarTerm, right: ScalarTerm) -> Result<Proposition, String> {
+    // Binding a scalar formal also reduces closed Boolean equality. Keep
+    // a declared predicate identical to the obligation at its cast edge.
+    if let (ScalarTerm::Boolean(left), ScalarTerm::Boolean(right)) = (&left, &right) {
+        return Ok(if left == right {
+            Proposition::Truth
+        } else {
+            Proposition::Falsehood
+        });
+    }
     if left.scalar_type() == right.scalar_type()
         && [&left, &right]
             .into_iter()
@@ -497,6 +506,17 @@ mod tests {
     use super::*;
     use psi_declaration_encoding::terms::order::validate_canonical_proposition;
     use semantic_vocabulary::ScalarType;
+
+    #[test]
+    fn closed_boolean_equality_agrees_before_and_after_formal_substitution() {
+        for (right, expected) in [(true, Proposition::Truth), (false, Proposition::Falsehood)] {
+            let left = ScalarTerm::Boolean(true);
+            let right = ScalarTerm::Boolean(right);
+            let original = Proposition::Equal(left.clone(), right.clone());
+            assert_eq!(equal(left, right).unwrap(), expected);
+            assert_eq!(substitute(&original, &[]).unwrap(), expected);
+        }
+    }
 
     #[test]
     fn restating_location_alignment_requires_the_same_storage_view() {

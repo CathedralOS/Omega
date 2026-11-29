@@ -4071,26 +4071,38 @@ pub(crate) fn discharge(
         );
         citations.push(row);
     }
-    // A float value defined as a literal or as another value holds exactly
-    // those bits, which is its raw identity (wiki/spec/terminal-psi/mathematical_values.md,
-    // "Float equality and source identity"). A float computed by arithmetic
-    // stays opaque: its NaN payload is not fixed by its operands.
+    // An operation that copies a scalar or loads a literal preserves its
+    // exact identity, including the bits of a floating-point value.
+    // Arithmetic and comparisons have their own proof rules.
     for (&row, axiom) in known.axiom_rows.iter().zip(&known.axioms) {
         let Proposition::Equal(left, right) = axiom else {
             continue;
         };
-        let exact = |term: &ScalarTerm| {
+        let value_or_literal = |term: &ScalarTerm| {
             matches!(
                 term,
-                ScalarTerm::Value { .. } | ScalarTerm::IeeeFloatLiteral(_)
+                ScalarTerm::Value { .. }
+                    | ScalarTerm::Boolean(_)
+                    | semantic_vocabulary::scalar_integer_literal!()
+                    | ScalarTerm::IeeeFloatLiteral(_)
             )
         };
-        if !matches!(
-            left.scalar_type(),
-            semantic_vocabulary::ScalarType::IeeeFloat(_)
-        ) || left.scalar_type() != right.scalar_type()
-            || !exact(left)
-            || !exact(right)
+        if left.scalar_type() != right.scalar_type()
+            || !value_or_literal(left)
+            || !value_or_literal(right)
+        {
+            continue;
+        }
+        // Only bring a non-floating operand into this judgment if the
+        // obligation or one of its hypotheses already names its value.
+        if !matches!(left.scalar_type(), ScalarType::IeeeFloat(_))
+            && [left, right].into_iter().any(|term| {
+                matches!(term, ScalarTerm::Value { .. })
+                    && !declarations
+                        .entries
+                        .iter()
+                        .any(|(name, _)| matches!(name, Named::Scalar(held) if held == term))
+            })
         {
             continue;
         }
