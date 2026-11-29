@@ -443,6 +443,72 @@ fn a_complete_linear_call_transfers_custody_once_without_implicit_disposal() {
 }
 
 #[test]
+fn diagnosing_a_second_move_requires_the_same_owned_field() {
+    use terminal_psi::{
+        Operation, OperationKind, OperationResult, StructuralMultiplicity,
+        StructuralOperationResult, StructuralPlaceDeclaration,
+    };
+    let moved = |op, field, output| {
+        Operation::unsuspended(
+            id(op),
+            OperationResult::Structural(StructuralOperationResult {
+                place: id(output),
+                structural_type: id(2),
+                multiplicity: StructuralMultiplicity::Affine,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            }),
+            OperationKind::MoveStructuralValue {
+                source: field_argument(field),
+            },
+        )
+    };
+    let mut machine = transferring(&[id(1)], &[], Vec::new());
+    for (op, output) in [(1, 2), (2, 3)] {
+        machine.structural_places.push(StructuralPlaceDeclaration {
+            id: id(output),
+            kind: StructuralPlaceKind::OperationResult {
+                producer: id(op),
+                structural_type: id(2),
+            },
+        });
+    }
+    let mut module = terminal_psi::TerminalModule::for_entry(id(1));
+    module.types.structural_types = reconvergence_types().to_vec();
+    let diagnosed = |module: &terminal_psi::TerminalModule, machine: &TerminalMachine| {
+        transferred_input_at(module, machine, Some(id(2))).map(|moved| (moved.place, moved.site))
+    };
+    machine.blocks[0].operations = vec![moved(1, 1, 2), moved(2, 2, 3)];
+    assert_eq!(diagnosed(&module, &machine), None);
+    machine.blocks[0].operations[1] = moved(2, 1, 3);
+    assert_eq!(
+        diagnosed(&module, &machine),
+        Some((id(1), Site::Operation(id(2))))
+    );
+    module.types.structural_types[1].multiplicity = StructuralMultiplicity::Unrestricted;
+    assert_eq!(diagnosed(&module, &machine), None);
+    module.types.structural_types[1].multiplicity = StructuralMultiplicity::Affine;
+    machine.blocks[0].operations.insert(
+        1,
+        Operation::unsuspended(
+            id(3),
+            OperationResult::Unit,
+            OperationKind::StoreStructuralField {
+                disposition: StructuralStoreDisposition::Vacant,
+                destination: id(1),
+                path: Vec::new(),
+                field: Some(id(1)),
+                value: field_argument(2),
+            },
+        ),
+    );
+    assert_eq!(diagnosed(&module, &machine), None);
+}
+
+#[test]
 fn an_unread_linear_value_survives_an_internal_edge_to_a_crash() {
     use terminal_psi::{EntryClaim, StructuralMultiplicity, Terminator};
     let types = transfer_only_types(true);
