@@ -2591,7 +2591,7 @@ fn finish_storage(
         further.append(&mut unsupported);
         return Err(first);
     }
-    lower::publish_write_frames(module)?;
+    lower::publish_write_frames(module, tables)?;
     publication::claims::publish(diagnostic, module, parallel)?;
     // This is the emitted behavior before proving or publication. Keeping its
     // inventory here lets product consumers retain the exact judged module.

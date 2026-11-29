@@ -433,7 +433,8 @@ A closed clause application publishes the supplier, public requirement and
 realization selected during typing. A symbolic use requests the same conformance
 record as an ordinary selected call. The module therefore carries the
 implementation's checked signature even if the operation appears only in an
-`Identity`.
+`Identity`. Lowering also infers its write frame so a receiver can check that
+the operation leaves all arguments unchanged, including scalar inputs.
 
 A clause that names a selected row's operation also records, for the
 machine, what any call of that row returns: the operation applied to the
