@@ -1721,6 +1721,17 @@ fn finish_reading_into<'source>(
             .task_activation_demands
             .push(demand);
     }
+    elaboration
+        .module
+        .execution
+        .task_activation_demands
+        .sort_unstable_by_key(|demand| {
+            (
+                demand.report_fingerprint,
+                demand.machine_callable_identity,
+                demand.entry,
+            )
+        });
     source.review_requirements = program.review_requirements(diagnostic, &elaboration.module);
     program.publish_machine_rows(&mut elaboration);
     elaboration.machines = program.symbols;

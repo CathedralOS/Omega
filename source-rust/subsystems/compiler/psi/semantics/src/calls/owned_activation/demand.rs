@@ -307,6 +307,15 @@ pub fn caller_demand(
             unresolved_calls: Vec::new(),
         });
     }
+    // A caller can reach its helpers in any order. Receivers look up each
+    // frame by its checked identity when they verify the saved report.
+    frames.sort_unstable_by_key(|frame| frame.identity);
+    if frames
+        .windows(2)
+        .any(|pair| pair[0].identity == pair[1].identity)
+    {
+        return Err("prepared frames repeat a frame identity");
+    }
     crossings.sort_unstable_by_key(|c| c.identity);
     if crossings.windows(2).any(|c| c[0].identity == c[1].identity) {
         return Err("prepared frames repeat a suspension occurrence");
