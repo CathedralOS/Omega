@@ -231,6 +231,7 @@ pub(crate) fn finalize_authored_expression_selections(
     work: &[ExpressionHandle],
     pending: &[PendingAuthoredExpression],
     pending_proof_memberships: &[PendingAuthoredProofMembership],
+    projected_alias_calls: &[ExpressionHandle],
 ) -> Result<(), Diagnostic> {
     for pending_expression in pending {
         if body_expressions(program).authored_expression_exposure(pending_expression.expression)
@@ -326,8 +327,7 @@ pub(crate) fn finalize_authored_expression_selections(
     finalize_authored_statement_call_selections(program)?;
 
     finalize_statement_static_argument_selections(program)?;
-
-    Ok(())
+    attach_projected_alias_calls(program, projected_alias_calls)
 }
 
 pub(super) fn normalize_case_membership_facts(
@@ -1653,7 +1653,7 @@ enum ExpressionOrigin {
 
 /// Expressions projected from an alias reuse its original selections. The
 /// copied call has no public or private exposure of its own.
-pub(super) fn attach_projected_alias_calls(
+fn attach_projected_alias_calls(
     program: &mut SymbolResolvedTrees,
     projected: &[ExpressionHandle],
 ) -> Result<(), Diagnostic> {
