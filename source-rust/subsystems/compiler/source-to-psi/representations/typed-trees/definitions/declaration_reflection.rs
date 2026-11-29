@@ -365,13 +365,15 @@ pub mod reflection {
                     "a field query has an unjoined supplying type reference",
                 ));
             }
-            selected_field_description(typed, selected.symbol, declaring_type, scope)
+            let supplier =
+                declaring_type.map(|reference| (reference, SchemaQuery::Authored(author)));
+            selected_field_description(typed, selected.symbol, supplier, scope)
         }
 
         fn selected_field_description(
             typed: &TypedTrees,
             selected: SymbolHandle,
-            declaring_type: Option<TypeReferenceHandle>,
+            supplier: Option<(TypeReferenceHandle, SchemaQuery)>,
             scope: DescriptionAuthor<'_>,
         ) -> Result<semantic_vocabulary::FieldInfoDescription, String> {
             let symbols = typed.symbols.symbols().nodes();
@@ -387,20 +389,10 @@ pub mod reflection {
             if !symbols.is_valid(owner) || typed.symbols.get(owner).kind != SymbolKind::Data {
                 return Err(String::from("a field query has no data declaration owner"));
             }
-            let data = match declaring_type {
-                Some(reference) => {
-                    if typed
-                        .closed_data_constructor_field(reference, owner, selected)
-                        .is_none()
-                    {
-                        return Err(String::from(
-                            "a field query does not belong to its closed owner application",
-                        ));
-                    }
-                    typed.closed_data_definition(reference).ok_or_else(|| {
-                        String::from("a field query lost its closed declaring data")
-                    })?
-                }
+            let data = match &supplier {
+                Some((reference, _)) => typed
+                    .data_constructor_definition(*reference, owner)
+                    .ok_or("a field query does not belong to its selected owner application")?,
                 None => typed
                     .unique_data_definition_by_symbol(owner)
                     .ok_or_else(|| String::from("a field query has no unique declaring data"))?,
@@ -414,12 +406,13 @@ pub mod reflection {
                 ));
             }
             scope.authorize(typed, selected, data.is_public)?;
-            let authority = scope.authority(typed, owner)?;
-            let graph = match declaring_type {
-                Some(reference) => {
-                    construct_semantic_schema_graph_for_type(typed, reference, authority)
+            let graph = match supplier {
+                Some((reference, query)) => {
+                    construct_semantic_schema_graph_for_type(typed, reference, query)
                 }
-                None => construct_semantic_schema_graph(typed, owner, authority),
+                None => {
+                    construct_semantic_schema_graph(typed, owner, scope.authority(typed, owner)?)
+                }
             }?;
             let member = exact_symbol_identity(typed, selected)?.0;
             let mut described = graph
@@ -474,20 +467,25 @@ pub mod reflection {
             owner: TypeReferenceHandle,
             author: SymbolHandle,
         ) -> Result<semantic_vocabulary::FieldInfoDescription, String> {
-            let data = typed.closed_data_definition(owner)
+            let data = typed
+                .closed_data_definition(owner)
                 .ok_or("function field has no closed owner declaration")?;
-            let application = (data.generic_instance.is_some()
+            let scope = DescriptionAuthor {
+                machine: author,
+                product: None,
+            };
+            let supplier = if data.generic_instance.is_some()
                 || !typed.data_type_parameters(data).is_empty()
-                || !data.lifetime_parameters.is_empty()).then_some(owner);
-            selected_field_description(
-                typed,
-                field,
-                application,
-                DescriptionAuthor {
-                    machine: author,
-                    product: None,
-                },
-            )
+                || !data.lifetime_parameters.is_empty()
+            {
+                Some((
+                    owner,
+                    SchemaQuery::Closed(scope.authority(typed, data.symbol)?),
+                ))
+            } else {
+                None
+            };
+            selected_field_description(typed, field, supplier, scope)
         }
 
         pub fn parameter_description_identity(
