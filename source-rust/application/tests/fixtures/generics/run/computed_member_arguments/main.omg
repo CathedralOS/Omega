@@ -1,0 +1,32 @@
+machine identity(index: u64) -> u64 { index }
+machine select<const N: u64>() -> u64 { N }
+machine first<const Unit: u64>(index: u64, other: u64) -> u64 { index }
+
+machine flag(enabled: bool) -> bool { enabled }
+
+data Tagged<const N: u64, const M: u64> [copy] { value: u8; }
+data Stored<const K: u64> [copy] { item: Tagged<identity(K), select::<11u64>()>; }
+data Choice<const K: u64> [copy] { case Empty; case Item(item: Tagged<select::<K>(), first::<5u64>(select::<11u64>(), K)>); }
+
+data Flag<const Enabled: bool> [copy] { active: bool; }
+data Chunk<const Size: u64, const Enabled: bool> [copy] {
+    bytes: [u8; identity(Size)];
+    flag: Flag<flag(Enabled)>;
+}
+
+machine main() crashes Trap {
+    let supplied: Tagged<7u64, 11u64> = Tagged::<7u64, 11u64> { value: 3u8 };
+    let record: Stored<7u64> = Stored::<7u64> { item: supplied };
+    let choice: Choice<7u64> = Choice::<7u64>::Item { item: record.item };
+    let read: u8 = match choice {
+        Choice::Item { item } -> item.value,
+        Choice::Empty -> 0u8
+    };
+    let chunk: Chunk<2u64, true> = Chunk::<2u64, true> {
+        bytes: [1u8, 3u8],
+        flag: Flag::<true> { active: true }
+    };
+    transition read == chunk.bytes[1u64] && chunk.flag.active { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

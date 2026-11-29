@@ -309,11 +309,9 @@ impl CallableApplication {
             types::TypeReferenceNode::ConstExpression(value) => {
                 Ok(program.expression_table.insert_copy(value))
             }
-            types::TypeReferenceNode::Named { symbol, name } if !symbol.is_valid() => {
-                let value = application_identity::const_value::CanonicalConstValue::from_atom(
-                    name.as_str(),
-                )
-                .ok_or("callable expression argument has no represented canonical value")?;
+            types::TypeReferenceNode::Named { symbol, .. } if !symbol.is_valid() => {
+                let value = crate::source_state::canonical_const_argument_value(program, reference)
+                    .ok_or("callable expression argument has no represented canonical value")?;
                 let decoded = value
                     .decode_encoding()
                     .ok_or("callable canonical value is malformed")?;
