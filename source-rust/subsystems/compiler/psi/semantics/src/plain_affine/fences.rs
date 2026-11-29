@@ -115,11 +115,23 @@ pub(crate) struct CallFences<'m> {
     tables: OnceLock<Tables>,
 }
 
+pub(crate) struct ReusableCallFences {
+    tables: Option<Tables>,
+}
+
+struct MachineSummary {
+    local_fence: Option<CallFence>,
+    callees: Vec<usize>,
+}
+
 struct Tables {
     /// By machine slot; `None` is a machine that may run in a window.
     machines: Vec<Option<CallFence>>,
     /// Sorted by requirement.
     boundaries: Vec<(BoundaryMachineId, Option<CallFence>)>,
+    /// Per-machine local fence and sorted deduplicated callee slots, used to
+    /// verify in O(mutated) whether edited machine bodies affect any fence.
+    summaries: Vec<MachineSummary>,
 }
 
 impl<'m> CallFences<'m> {
@@ -130,13 +142,55 @@ impl<'m> CallFences<'m> {
         }
     }
 
+    pub(crate) fn into_reusable(self) -> ReusableCallFences {
+        ReusableCallFences {
+            tables: self.tables.into_inner(),
+        }
+    }
+
+    /// Rebind detached fence tables to `module` after editing only
+    /// `mutated_slots`. If every edited machine keeps its exact local fence
+    /// and callee set, the propagated fence table stays exact with no
+    /// full-module rescan.
+    pub(crate) fn from_reusable(
+        module: &'m TerminalModule,
+        carried: ReusableCallFences,
+        mutated_slots: &[usize],
+    ) -> Self {
+        let Some(tables) = carried.tables else {
+            return Self::new(module);
+        };
+        if tables.summaries.len() != module.machines.len() {
+            return Self::new(module);
+        }
+        let unchanged = mutated_slots.iter().all(|&slot| {
+            let Some(machine) = module.machines.get(slot) else {
+                return false;
+            };
+            let current = machine_summary(&module.machines, slot, machine, &tables.boundaries);
+            let prev = &tables.summaries[slot];
+            current.local_fence == prev.local_fence && current.callees == prev.callees
+        });
+        if unchanged {
+            let cell = OnceLock::new();
+            let _ = cell.set(tables);
+            Self {
+                module,
+                tables: cell,
+            }
+        } else {
+            Self::new(module)
+        }
+    }
+
     fn tables(&self) -> &Tables {
         self.tables.get_or_init(|| {
             let boundaries = boundary_fences(self.module);
-            let machines = machine_fences(&self.module.machines, &boundaries);
+            let (machines, summaries) = machine_fences(&self.module.machines, &boundaries);
             Tables {
                 machines,
                 boundaries,
+                summaries,
             }
         })
     }
@@ -227,6 +281,75 @@ fn slot(machines: &[TerminalMachine], machine: MachineId) -> Option<usize> {
         .filter(|slot| machines.get(*slot).is_some_and(|row| row.id == machine))
 }
 
+fn machine_summary(
+    machines: &[TerminalMachine],
+    caller: usize,
+    machine: &TerminalMachine,
+    boundaries: &[(BoundaryMachineId, Option<CallFence>)],
+) -> MachineSummary {
+    let contract = &machine.contract;
+    let mut fence = if machine.blocks.is_empty() || slot(machines, machine.id) != Some(caller) {
+        Some(CallFence::UnknownAccess)
+    } else if contract
+        .declared_synchronous_entries
+        .as_ref()
+        .is_some_and(|entries| !entries.is_empty())
+        || !contract.published_synchronous_entries.is_empty()
+    {
+        Some(CallFence::Callback)
+    } else if contract
+        .declared_service_reach
+        .as_ref()
+        .is_some_and(|reach| !reach.is_empty())
+        || !contract.published_service_ceiling.is_empty()
+    {
+        Some(CallFence::ServiceReach)
+    } else {
+        None
+    };
+    let mut callees = Vec::new();
+    let mut call = |callee: MachineId, fence: &mut Option<CallFence>| match slot(machines, callee) {
+        Some(callee) => callees.push(callee),
+        None => {
+            fence.get_or_insert(CallFence::UnknownAccess);
+        }
+    };
+    for block in &machine.blocks {
+        let reached = block
+            .operations
+            .iter()
+            .map(|operation| self::operation(&operation.kind))
+            .chain([terminator(&block.terminator)]);
+        for reach in reached {
+            match reach {
+                Reach::Plain => {}
+                Reach::Calls(callee) => call(callee, &mut fence),
+                Reach::Boundary(boundary) => {
+                    if let Some(found) = boundary_fence(boundaries, boundary) {
+                        fence.get_or_insert(found);
+                    }
+                }
+                Reach::Fenced(found) => {
+                    fence.get_or_insert(found);
+                }
+            }
+        }
+        for (_, actions) in block.terminator.cleanup_rosters() {
+            for action in actions {
+                if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
+                    call(cleanup.cleanup_machine, &mut fence);
+                }
+            }
+        }
+    }
+    callees.sort_unstable();
+    callees.dedup();
+    MachineSummary {
+        local_fence: fence,
+        callees,
+    }
+}
+
 /// A machine may run in a window when its own contract and body reach
 /// nothing fenced and every machine it calls, including owned cleanup, may
 /// too. A fence spreads from each fenced machine to its callers over one
@@ -234,71 +357,22 @@ fn slot(machines: &[TerminalMachine], machine: MachineId) -> Option<usize> {
 fn machine_fences(
     machines: &[TerminalMachine],
     boundaries: &[(BoundaryMachineId, Option<CallFence>)],
-) -> Vec<Option<CallFence>> {
+) -> (Vec<Option<CallFence>>, Vec<MachineSummary>) {
     let mut fences = vec![None; machines.len()];
+    let mut summaries = Vec::with_capacity(machines.len());
     // (callee slot, caller slot)
     let mut calls = Vec::new();
     let mut pending = Vec::new();
     for (caller, machine) in machines.iter().enumerate() {
-        let contract = &machine.contract;
-        let mut fence = if machine.blocks.is_empty() || slot(machines, machine.id) != Some(caller) {
-            Some(CallFence::UnknownAccess)
-        } else if contract
-            .declared_synchronous_entries
-            .as_ref()
-            .is_some_and(|entries| !entries.is_empty())
-            || !contract.published_synchronous_entries.is_empty()
-        {
-            Some(CallFence::Callback)
-        } else if contract
-            .declared_service_reach
-            .as_ref()
-            .is_some_and(|reach| !reach.is_empty())
-            || !contract.published_service_ceiling.is_empty()
-        {
-            Some(CallFence::ServiceReach)
-        } else {
-            None
-        };
-        let mut call =
-            |callee: MachineId, fence: &mut Option<CallFence>| match slot(machines, callee) {
-                Some(callee) => calls.push((callee, caller)),
-                None => {
-                    fence.get_or_insert(CallFence::UnknownAccess);
-                }
-            };
-        for block in &machine.blocks {
-            let reached = block
-                .operations
-                .iter()
-                .map(|operation| self::operation(&operation.kind))
-                .chain([terminator(&block.terminator)]);
-            for reach in reached {
-                match reach {
-                    Reach::Plain => {}
-                    Reach::Calls(callee) => call(callee, &mut fence),
-                    Reach::Boundary(boundary) => {
-                        if let Some(found) = boundary_fence(boundaries, boundary) {
-                            fence.get_or_insert(found);
-                        }
-                    }
-                    Reach::Fenced(found) => {
-                        fence.get_or_insert(found);
-                    }
-                }
-            }
-            for (_, actions) in block.terminator.cleanup_rosters() {
-                for action in actions {
-                    if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
-                        call(cleanup.cleanup_machine, &mut fence);
-                    }
-                }
-            }
+        let summary = machine_summary(machines, caller, machine, boundaries);
+        for &callee in &summary.callees {
+            calls.push((callee, caller));
         }
-        if fence.is_some() {
-            fences[caller] = fence;
+        if let Some(fence) = summary.local_fence {
+            fences[caller] = Some(fence);
             pending.push(caller);
         }
+        summaries.push(summary);
     }
     calls.sort_unstable();
     calls.dedup();
@@ -312,5 +386,5 @@ fn machine_fences(
             }
         }
     }
-    fences
+    (fences, summaries)
 }

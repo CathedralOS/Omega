@@ -14,7 +14,7 @@ mod fences;
 mod index_relations;
 
 pub use fences::CallFence;
-pub(crate) use fences::CallFences;
+pub(crate) use fences::{CallFences, ReusableCallFences};
 pub use index_relations::{IndexRelation, IndexRelations, IndexSelector};
 
 use arena::IdSet;

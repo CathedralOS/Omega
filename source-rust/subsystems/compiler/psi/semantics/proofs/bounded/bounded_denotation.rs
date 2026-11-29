@@ -2707,9 +2707,6 @@ impl Denotation {
 
     fn positive_order(&mut self, lo: u128, hi: u128) -> Result<TermHandle, BoundedDenotationError> {
         debug_assert!(lo < hi);
-        if lo == 0 {
-            return self.zero_less_than_positive(hi);
-        }
         let (lh, hh) = (
             self.binary_term(false, lo / 2)?,
             self.binary_term(false, hi / 2)?,
@@ -2744,51 +2741,11 @@ impl Denotation {
             }
             ev
         };
-        Ok(ev)
-    }
-
-    /// Proves `0 < hi` for `hi > 0` by stepping directly through `hi`'s bits
-    /// without emitting `Double(0)` or `IdElim` rewrites at every bit.
-    fn zero_less_than_positive(&mut self, hi: u128) -> Result<TermHandle, BoundedDenotationError> {
-        debug_assert!(hi > 0);
-        let zero_decl = self.numeral_zero()?;
-        let zero = self.constant(zero_decl);
-        let one = self.binary_integer(false, 1)?;
-        let one_term = self.constant(one);
-        let zero_lt_one = {
-            let ev = self.law(CoreLaw::EvenBeforeOdd, &[zero])?;
-            self.rewrite_zero_prefix(NumeralCtor::Double, CoreLaw::DoubleZero, true, one_term, ev)?
-        };
-        let bits = u128::BITS - hi.leading_zeros();
-        let mut prefix = one;
-        let mut positive = zero_lt_one;
-        for shift in (0..bits - 1).rev() {
-            let bit = (hi >> shift) & 1 != 0;
-            let previous = self.constant(prefix);
-            let even = self.numeral_prefix(NumeralCtor::Double, prefix)?;
-            let doubled = self.constant(even);
-            let one_lt_even = self.law(CoreLaw::OddBeforeNextEven, &[zero, previous, positive])?;
-            positive = self.ord_trans(
-                true,
-                true,
-                zero,
-                one_term,
-                doubled,
-                zero_lt_one,
-                one_lt_even,
-            )?;
-            if bit {
-                let odd = self.numeral_prefix(NumeralCtor::Odd, prefix)?;
-                let next = self.constant(odd);
-                let even_lt_odd = self.law(CoreLaw::EvenBeforeOdd, &[previous])?;
-                positive =
-                    self.ord_trans(true, true, zero, doubled, next, positive, even_lt_odd)?;
-                prefix = odd;
-            } else {
-                prefix = even;
-            }
+        if lo != 0 {
+            return Ok(ev);
         }
-        Ok(positive)
+        let ht = self.binary_term(false, hi)?;
+        self.rewrite_zero_prefix(NumeralCtor::Double, CoreLaw::DoubleZero, true, ht, ev)
     }
 
     fn literal_order(
