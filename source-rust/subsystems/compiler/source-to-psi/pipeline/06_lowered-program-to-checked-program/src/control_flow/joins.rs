@@ -74,6 +74,10 @@ use crate::{Discharged, goal, push_knowledge, refusal};
 /// Lowering fixes the candidate headers, incoming edges and obligations.
 pub(crate) struct JoinPlan {
     checked: std::sync::Mutex<Option<CheckedJoinFacts>>,
+    /// Per-obligation kernel-verified arrival evidence that survives
+    /// `discard_checked()`. When a caller is re-checked after a callee
+    /// contract change, unchanged arrivals reuse their verified certificate.
+    verified_arrivals: std::sync::Mutex<Vec<Option<crate::CachedArrivalEvidence>>>,
     candidates: Vec<Candidate>,
     incoming: Vec<(EdgeId, usize)>,
     obligations: Vec<(usize, ObligationId, EdgeId, ProgramPoint)>,
@@ -190,7 +194,7 @@ impl JoinPlan {
                 snapshots[position].push((value, row.scalar_type));
             }
         }
-        let obligations = tables
+        let obligations: Vec<_> = tables
             .obligations
             .iter()
             .enumerate()
@@ -239,8 +243,11 @@ impl JoinPlan {
                 skip,
             });
         }
+        let verified_arrivals =
+            std::sync::Mutex::new((0..obligations.len()).map(|_| None).collect());
         Ok(Self {
             checked: Default::default(),
+            verified_arrivals,
             candidates,
             incoming,
             obligations,
@@ -1412,7 +1419,8 @@ pub(crate) fn check<'a>(
         let mut knowledge = None;
         let changes = &weakened[changed_since..];
         let mut failed = Vec::new();
-        for &(index, obligation, edge, point) in &machine.plan.obligations {
+        for (slot, &(index, obligation, edge, point)) in machine.plan.obligations.iter().enumerate()
+        {
             if !changes.is_empty() {
                 let (target, _, _) = machine
                     .storage
@@ -1450,7 +1458,7 @@ pub(crate) fn check<'a>(
                             knowledge.insert(crate::KnowledgeIndex::new(machine.graph, tables)?)
                         }
                     };
-                    crate::decide_indexed(
+                    crate::decide_indexed_cached(
                         machine.context,
                         machine.graph,
                         tables,
@@ -1460,6 +1468,8 @@ pub(crate) fn check<'a>(
                         point,
                         goal,
                         machine.unreached,
+                        &machine.plan.verified_arrivals,
+                        slot,
                         activity,
                     )
                     .map(Discharged::Certificate)
