@@ -4,6 +4,25 @@
     `traversal` walks every expression a statement, signature or contract owns.
 */
 
+/// Resolution may visit an arm again after it has added a membership test.
+pub(super) fn leading_domain_membership(
+    table: &crate::source_resolved::expression::ExpressionTable,
+    mut condition: crate::source_resolved::expression::ExpressionHandle,
+    domain: symbols::SymbolHandle,
+) -> Option<&crate::source_resolved::expression::TableMembershipExpression> {
+    use crate::source_resolved::expression::{BinaryOperator, ExpressionNode};
+    while table.expression_is_valid(condition) {
+        match table.expression(condition) {
+            ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::And => {
+                condition = binary.left;
+            }
+            ExpressionNode::Membership(test) if test.domain_symbol == domain => return Some(test),
+            _ => break,
+        }
+    }
+    None
+}
+
 mod references {
     use crate::source_symbols::{JoinedPath, SymbolTable};
     use symbols::{SymbolHandle, SymbolKind};
@@ -500,6 +519,12 @@ mod references {
                     crate::resolution::names::membership_selection(symbols, &joined, reference)
                 {
                     symbol = domain;
+                    member_symbols = super::super::paths::qualified_declaration_owners(
+                        symbols,
+                        members,
+                        head_symbol,
+                    );
+                    member_symbols.push(domain);
                 }
             }
         }
@@ -530,7 +555,7 @@ mod references {
             symbol = path.symbol;
             let members = expression_table.name_path_members(path.members);
             member_symbols =
-                super::super::paths::constant_owner_path(symbols, members, head_symbol);
+                super::super::paths::qualified_declaration_owners(symbols, members, head_symbol);
             member_symbols.push(symbol);
         }
         if symbol.is_valid()
@@ -1370,26 +1395,18 @@ mod traversal {
                 Err(_) => SymbolHandle::invalid(),
                 _ => return,
             };
-            if let Some(previous) = previous {
-                let mut condition = previous.condition;
-                while let ExpressionNode::Binary(binary) =
-                    self.expression_table.expression(condition)
-                {
-                    if binary.operator != BinaryOperator::And {
-                        break;
-                    }
-                    condition = binary.left;
-                }
-                if let ExpressionNode::Membership(membership) =
-                    self.expression_table.expression(condition)
-                    && membership.domain_symbol == domain
-                    && let ExpressionNode::SavedSubject(saved) =
-                        self.expression_table.expression(membership.value)
-                    && saved.capture == dispatch.capture
-                    && saved.pattern_head == head
-                {
-                    return;
-                }
+            if let Some(previous) = previous
+                && let Some(membership) = super::leading_domain_membership(
+                    self.expression_table,
+                    previous.condition,
+                    domain,
+                )
+                && let ExpressionNode::SavedSubject(saved) =
+                    self.expression_table.expression(membership.value)
+                && saved.capture == dispatch.capture
+                && saved.pattern_head == head
+            {
+                return;
             }
             if let ExpressionNode::Name(path) = self.expression_table.expression_mut(head) {
                 path.symbol = domain;

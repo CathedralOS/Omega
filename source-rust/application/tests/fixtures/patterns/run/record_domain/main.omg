@@ -1,0 +1,25 @@
+data Header [copy] { version: u8; }
+data Other [copy] { version: u8; }
+domain Header::Selected requires self.version >= 3u8;
+domain Other::Selected requires self.version >= 3u8;
+
+machine choose(header: @Header) -> bool {
+    match header { Header::Selected -> true, _ -> false }
+}
+machine route(header: @Header) -> bool {
+    transition header {
+        Header::Selected -> result(true),
+        _ -> result(false),
+    }
+    machine result(selected: bool) -> bool { selected }
+}
+
+machine main() crashes Trap {
+    let below: Header = Header { version: 2u8 };
+    let at: Header = Header { version: 3u8 };
+    transition !choose(@below) && !route(@below) && choose(@at) && route(@at) {
+        true -> done(), false -> wrong(),
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
