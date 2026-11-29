@@ -2,7 +2,7 @@ use {omega}/language/core/content.omg as algebra;
 use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/nat.omg as nat;
 data Bytes {}
-data Bundle { count: u64; }
+data Bundle [linear] { count: u64; }
 domain Bundle::Owned;
 machine Owned::measure(subject: @Bundle) -> |algebra|::CountedQuantity<Bytes>
 satisfies |algebra|::Content<Bundle, |algebra|::CountedQuantity<Bytes>>::project {

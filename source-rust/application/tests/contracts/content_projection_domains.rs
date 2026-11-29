@@ -569,6 +569,13 @@ fn counted_exchange_preserves_the_total_and_the_distinct_claims() {
         );
     }
 
+    let unclaimed = source.replace("Bundle [linear]", "Bundle");
+    let (output, report) = program::invoke(&unclaimed, &inspect);
+    assert!(
+        !output.status.success() && report.contains("original content claim"),
+        "{report}"
+    );
+
     let duplicate = source.replace("old(@right)", "old(@left)");
     let (output, report) = program::invoke(&duplicate, &inspect);
     assert!(!output.status.success(), "{report}");
