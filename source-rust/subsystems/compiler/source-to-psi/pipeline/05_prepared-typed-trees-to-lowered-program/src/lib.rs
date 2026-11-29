@@ -2282,15 +2282,14 @@ fn lower_program_with_parallel<'source>(
                 source
                     .applied_operations
                     .iter()
-                    .filter(|(machine, _, _)| *machine == lowered_id)
-                    .filter_map(|(_, callee, statement)| {
-                        let callee = source
-                            .symbols
-                            .iter()
-                            .find_map(|(id, symbol)| (symbol == callee).then_some(id))?;
+                    .filter(|applied| applied.owner == lowered_id)
+                    .filter_map(|applied| {
+                        let callee = source.symbols.iter().find_map(|(id, symbol)| {
+                            (*symbol == applied.realization).then_some(id)
+                        })?;
                         Some(terminal_check_tables::AppliedOperation {
                             callee,
-                            statement: statement.clone(),
+                            statement: applied.statement.clone(),
                         })
                     }),
             );

@@ -634,6 +634,7 @@ pub(crate) fn declare(
             .execution
             .declaration_contracts
             .is_empty()
+            && program.applied_operations.is_empty()
         {
             return Ok(());
         }

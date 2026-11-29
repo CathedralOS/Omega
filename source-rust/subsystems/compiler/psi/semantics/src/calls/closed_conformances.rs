@@ -725,6 +725,175 @@ pub(crate) fn identity_package(
     Ok(owner.package)
 }
 
+/// Repeated uses of a symbolic operation across contracts share the same
+/// selected declaration and signature. Build the sorted index once per
+/// received module, on its first contract with such an operation.
+type ClauseOperationKey = (
+    semantic_vocabulary::MachineId,
+    semantic_vocabulary::ClauseDeclaration,
+);
+
+pub(crate) struct ClauseOperations(
+    Vec<(ClauseOperationKey, Option<semantic_vocabulary::MachineId>)>,
+);
+
+impl ClauseOperations {
+    pub(crate) fn from_module(module: &TerminalModule) -> Result<Self, &'static str> {
+        let mut bindings = Vec::new();
+        for application in &module.proofs.closed_conformance_applications {
+            if !application.telescope.is_empty() {
+                continue;
+            }
+            for selected in &application.static_applications {
+                let Some(schema) = application.schemas.iter().find(|schema| {
+                    schema.kind == ClosedConformanceSchemaKind::Nongeneric
+                        && schema.public_requirement_identity
+                            == selected.public_requirement_identity
+                        && schema.realization_identity == selected.realization_identity
+                }) else {
+                    continue;
+                };
+                let key = semantic_vocabulary::ClauseDeclaration::selected(
+                    identity(module, application.declaration_identity)?,
+                    identity(module, schema.requirement_declaration.identity())?,
+                    identity(module, schema.realization_identity)?,
+                );
+                let body = match selected.callable {
+                    TargetMachineCallable::Machine(body)
+                        if module
+                            .machine(body)
+                            .and_then(|machine| machine.declaration.as_ref())
+                            .is_some_and(|declared| {
+                                declared.machine.identity() == schema.realization_identity
+                            }) =>
+                    {
+                        Some(body)
+                    }
+                    _ => None,
+                };
+                bindings.push(((application.owner, key), body));
+            }
+        }
+        bindings.sort_unstable();
+        bindings.dedup();
+        Ok(Self(bindings))
+    }
+
+    fn resolve(
+        &self,
+        owner: semantic_vocabulary::MachineId,
+        declaration: semantic_vocabulary::ClauseDeclaration,
+    ) -> Result<semantic_vocabulary::MachineId, &'static str> {
+        let declaration = (owner, declaration);
+        let position = self.0.partition_point(|(known, _)| *known < declaration);
+        let Some(&(key, body)) = self.0.get(position).filter(|(key, _)| *key == declaration) else {
+            return Err("clause operation has no matching closed conformance member");
+        };
+        if self
+            .0
+            .get(position + 1)
+            .is_some_and(|(next, _)| *next == key)
+        {
+            return Err("selected clause operation has conflicting implementations");
+        }
+        body.ok_or("selected clause operation names a different implementation")
+    }
+}
+
+pub fn validate_clause_application(
+    analyses: &crate::ModuleAnalyses<'_>,
+    owner: Option<semantic_vocabulary::MachineId>,
+    operation: semantic_vocabulary::ClauseDeclaration,
+    arguments: &[u32],
+    values: &[semantic_vocabulary::ClauseValue],
+    result: semantic_vocabulary::ClauseCarrier,
+) -> Result<(), &'static str> {
+    use semantic_vocabulary::{ClauseCarrier, Termination};
+    use terminal_psi::{
+        BoundaryParameterKind, StructuralAccess, StructuralTypeShape, TerminalMachineResult,
+    };
+    let module = analyses.module();
+    let owner = owner.ok_or("selected clause operation has no owning declaration")?;
+    let body = analyses.clause_operations()?.resolve(owner, operation)?;
+    let machine = module
+        .machine(body)
+        .ok_or("selected clause operation has no body")?;
+    let contract = &machine.contract;
+    if contract.termination != Termination::Terminates
+        || contract.declared_service_reach.as_deref() != Some(&[])
+        || contract.declared_crash_routes.as_deref() != Some(&[])
+        || !contract.published_synchronous_entries.is_empty()
+        || contract.published_may_suspend
+        || contract.published_may_block
+        || !contract.requires.is_empty()
+        || !contract.source_checked_requires.is_empty()
+        || !contract.membership_requires.is_empty()
+        || !contract.entry_claims.is_empty()
+        || !contract.content_entry_claims.is_empty()
+        || !contract.erased_proof_formals.is_empty()
+        || !contract.erased_scalar_formals.is_empty()
+        || contract.published_writes.as_deref() != Some(&[])
+    {
+        return Err("selected clause operation must be unconditionally pure and total");
+    }
+    if contract.parameter_order.len() != arguments.len() {
+        return Err("selected clause operation has another arity");
+    }
+    let mut scalars = contract.parameters.iter();
+    let mut places = contract.structural_parameters.iter();
+    for (kind, argument) in contract.parameter_order.iter().zip(arguments) {
+        let carrier = match kind {
+            BoundaryParameterKind::Scalar => {
+                let scalar = scalars
+                    .next()
+                    .ok_or("selected clause operation has no scalar parameter")?;
+                if !scalar.qualifications.is_empty() {
+                    return Err("selected clause operation requires a qualified scalar");
+                }
+                ClauseCarrier::Scalar(scalar.scalar_type)
+            }
+            BoundaryParameterKind::Structural => {
+                let parameter = places
+                    .next()
+                    .ok_or("selected clause operation has no structural parameter")?;
+                if !matches!(
+                    parameter.access,
+                    StructuralAccess::Owned | StructuralAccess::SharedBorrow
+                ) || !parameter.is_unqualified_root()
+                    || !parameter.additional_input_qualifications.is_empty()
+                {
+                    return Err(
+                        "selected clause operation does not observe an unconditional input",
+                    );
+                }
+                let declared = module
+                    .structural_type(parameter.structural_type)
+                    .ok_or("selected clause operation has no structural carrier")?;
+                match declared.shape {
+                    StructuralTypeShape::PrimitiveScalar(ty) => ClauseCarrier::Scalar(ty),
+                    _ => ClauseCarrier::Structural(parameter.structural_type),
+                }
+            }
+        };
+        if values.get(*argument as usize).map(|value| value.carrier) != Some(carrier) {
+            return Err("selected clause operation argument has another carrier");
+        }
+    }
+    match (&contract.result, result) {
+        (TerminalMachineResult::Scalar(value), ClauseCarrier::Scalar(ty))
+            if value.scalar_type == ty =>
+        {
+            Ok(())
+        }
+        (TerminalMachineResult::Structural(value), ClauseCarrier::Structural(record))
+            if value.structural_type == record =>
+        {
+            Ok(())
+        }
+        _ => Err("selected clause operation result has another carrier"),
+    }
+}
+
 pub fn validate_closed_conformances(module: &TerminalModule) -> Result<(), &'static str> {
     for boundary in &module.interfaces.boundary_machines {
         validate_boundary_callable(module, boundary)?;

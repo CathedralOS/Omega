@@ -455,6 +455,7 @@ pub struct ModuleAnalyses<'m> {
     zeroed_cases: ZeroedCases<'m>,
     /// Positions of bodies that contain a dynamic call, ascending.
     dynamic_slots: OnceLock<Box<[usize]>>,
+    clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
     rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
     /// Borrowed-storage replay summaries, shared by the analyses this bundle
     /// builds over its borrowed-storage family. Built on the first such
@@ -492,6 +493,7 @@ impl<'m> ModuleAnalyses<'m> {
             roster,
             zeroed_cases: ZeroedCases::new(&module.types.structural_types),
             dynamic_slots: OnceLock::new(),
+            clause_operations: OnceLock::new(),
             rows: Default::default(),
             replays: OnceLock::new(),
             fences: crate::plain_affine::CallFences::new(module),
@@ -511,6 +513,15 @@ impl<'m> ModuleAnalyses<'m> {
 
     pub fn module(&self) -> &'m TerminalModule {
         self.module
+    }
+
+    pub(crate) fn clause_operations(
+        &self,
+    ) -> Result<&crate::closed_conformances::ClauseOperations, &'static str> {
+        self.clause_operations
+            .get_or_init(|| crate::closed_conformances::ClauseOperations::from_module(self.module))
+            .as_ref()
+            .map_err(|reason| *reason)
     }
 
     pub fn machine_slots(&self) -> &MachineSlots {

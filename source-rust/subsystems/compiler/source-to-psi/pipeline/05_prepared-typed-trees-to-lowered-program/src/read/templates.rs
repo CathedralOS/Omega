@@ -258,7 +258,7 @@ impl<'t> Program<'t> {
         values.push(ClauseValue {
             carrier: ClauseCarrier::Structural(record),
             operand: ClauseOperand::Application {
-                declaration: ClauseDeclaration {
+                declaration: ClauseDeclaration::Source {
                     member: (member.arena_index(), member.generation()),
                     supplier: None,
                 },
