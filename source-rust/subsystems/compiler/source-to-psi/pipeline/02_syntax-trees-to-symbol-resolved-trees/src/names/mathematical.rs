@@ -61,23 +61,20 @@ pub(super) fn assign_mathematical_expression_symbols(
     };
 
     for definition in definitions {
-        let local_type_parameters = data_type_parameters
-            .span_or_empty(definition.binders)
-            .to_vec();
-
+        let mut local_type_parameters = Vec::with_capacity(definition.binders.len());
         for binder in data_type_parameters.span_mut_or_empty(definition.binders) {
-            let type_reference = match &mut binder.kind {
-                TypeParameterKind::Const { type_reference }
-                | TypeParameterKind::Value { type_reference } => type_reference,
-                _ => continue,
-            };
-            assign_type_reference_symbol_with_locals_and_constraints(
-                symbols,
-                child_type_references,
-                type_constraints,
-                &local_type_parameters,
-                type_reference,
-            );
+            if let TypeParameterKind::Const { type_reference }
+            | TypeParameterKind::Value { type_reference } = &mut binder.kind
+            {
+                assign_type_reference_symbol_with_locals_and_constraints(
+                    symbols,
+                    child_type_references,
+                    type_constraints,
+                    &local_type_parameters,
+                    type_reference,
+                );
+            }
+            local_type_parameters.push(binder.clone());
         }
 
         let mut worklist = vec![definition.result];

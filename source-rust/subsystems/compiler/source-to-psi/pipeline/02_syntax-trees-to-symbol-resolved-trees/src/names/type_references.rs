@@ -1276,7 +1276,11 @@ mod assignment {
         local_type_parameters
             .iter()
             .find(|parameter| {
-                parameter.name.as_str() == name.as_str() && !introduces_value(&parameter.kind)
+                parameter.name.as_str() == name.as_str()
+                    && (!introduces_value(&parameter.kind)
+                        || matches!(&parameter.kind, TypeParameterKind::Value {
+                            type_reference: TypeReference::Generic(application),
+                        } if symbols.universe_sort_for_symbol(application.base_symbol).is_some()))
             })
             .map(|parameter| parameter.symbol)
             .unwrap_or_else(|| top_level_type_symbol_for_source(symbols, name))
