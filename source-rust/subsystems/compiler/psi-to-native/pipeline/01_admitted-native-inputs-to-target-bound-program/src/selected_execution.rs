@@ -144,13 +144,23 @@ impl SelectedExecution {
         artifact: terminal_codec::TerminalArtifactView<'_>,
         optimization_selection: optimization_selections::OptimizationSelectionIdentity,
     ) -> Option<target_provider_admission::TerminalTargetProviderProposal> {
-        let target = self.target_profile?.target_name();
+        self.realization
+            .provider_proposal(artifact, optimization_selection)
+    }
+}
+
+impl crate::SelectedProviderRealization {
+    pub(crate) fn provider_proposal(
+        &self,
+        artifact: terminal_codec::TerminalArtifactView<'_>,
+        optimization_selection: optimization_selections::OptimizationSelectionIdentity,
+    ) -> Option<target_provider_admission::TerminalTargetProviderProposal> {
+        let target = self.target()?;
         let selection = self
-            .realization
             .require_program(artifact.identity())
             .and_then(|()| {
                 target_provider_admission::TerminalTargetProviderSelection::from_plans(
-                    self.realization.provider_declarations().to_vec(),
+                    self.provider_declarations().to_vec(),
                     artifact,
                 )
             })

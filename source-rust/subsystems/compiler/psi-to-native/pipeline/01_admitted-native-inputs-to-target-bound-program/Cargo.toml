@@ -21,6 +21,7 @@ native-intrinsics = { path = "../../targets/intrinsics" }
 target-provider-admission = { path = "../../verification/target-providers" }
 psi-provider-selections = { path = "../../../psi/execution-inputs/providers" }
 psi-target-layouts = { path = "../../../psi/execution-inputs/target-layouts" }
+native-scalar-inputs = { path = "../00_psi-to-admitted-native-inputs/scalar-applications" }
 provider-demand = { path = "../00_psi-to-admitted-native-inputs/provider-demand" }
 host-provider-inputs = { path = "../00_psi-to-admitted-native-inputs/host-providers" }
 native-inputs = { package = "psi-to-admitted-native-inputs", path = "../00_psi-to-admitted-native-inputs" }
@@ -48,6 +49,3 @@ terminal-psi = { path = "../../../psi" }
 terminal-semantics = { path = "../../../psi/semantics" }
 terminal-work = { path = "../../../psi/semantics/work" }
 wire = { path = "../../../../../foundation/wire" }
-
-[dev-dependencies]
-native-scalar-inputs = { path = "../00_psi-to-admitted-native-inputs/scalar-applications" }
