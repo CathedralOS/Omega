@@ -10,6 +10,17 @@ device identifiers and the reserved tail through byte 143. Both system and these
 consumers import [the same ABI definitions](../../../../source/library/system/macos_arm64_filesystem_abi.omg).
 No sample duplicates the Omega struct and no test-only public accessor is added.
 
+
+On an ARM64 Mac, build the shared library from the repository root and run
+its C self-test against the installed SDK. The command prints the SDK version
+and library digest. All nine examples use the same library.
+
+```sh
+python3 samples/cli/facts/darwin_stat_abi/fixture/prepare.py --output "$PWD/build/darwin-stat-fixture"
+export DYLD_LIBRARY_PATH="$PWD/build/darwin-stat-fixture${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+mbx xtask sample-gate --filter samples/cli/facts/darwin_stat_abi --target macos_arm64 < /dev/null
+```
+
 The C fixture fills and verifies all 23 scalar field components. Each guard
 also reads those components in Omega, including all nanoseconds, high unsigned
 bits, negative signed values and both reserved array elements. C sizeof and
