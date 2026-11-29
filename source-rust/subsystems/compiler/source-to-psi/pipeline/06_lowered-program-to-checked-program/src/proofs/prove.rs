@@ -2043,8 +2043,13 @@ impl<'a> Prover<'a> {
 
     fn prove_goal(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
         let direct = self.prove_direct(goal);
+        // A disjunct can contain a negation. Proving it introduces a premise
+        // whose alternatives may each contradict the facts on this path.
+        let refutes_local_premise = matches!(goal, Proposition::Falsehood)
+            && !self.assumptions.local.is_empty()
+            && !self.refuting;
         if direct.is_ok()
-            || !self.case_split
+            || (!self.case_split && !refutes_local_premise)
             || !matches!(
                 goal,
                 // A split may establish an integer relation even when direct
