@@ -426,30 +426,6 @@ fn judge_activation(
 }
 
 #[test]
-fn a_machine_index_selects_an_opaque_owner_without_giving_a_field_record_runtime_layout() {
-    let source = r"
-        data Worker = machine(x: u8) -> u8 reaches none crashes none;
-        machine identity(x: u8) -> u8 reaches none crashes none { x }
-        boundary data Owner<const F: Worker> [linear];
-        machine preserve(x: Owner<identity>) -> Owner<identity> { move x }
-    ";
-    judge_activation(source, &["preserve"]).unwrap_or_else(|errors| panic!("{errors:?}"));
-
-    let record = source.replace(
-        "boundary data Owner<const F: Worker> [linear];",
-        "data Owner<const F: Worker> { value: u8; }",
-    );
-    let refused = judge_activation(&record, &["preserve"])
-        .expect_err("a finite field record cannot declare a machine binder");
-    assert!(
-        refused
-            .iter()
-            .any(|error| error.message.contains("mathematical")),
-        "{refused:?}"
-    );
-}
-
-#[test]
 fn park_requires_the_source_revision_of_its_nominal_reply() {
     use language_core::sealed_intrinsics::ActivationOperation::Park;
     use terminal_psi::{CheckedBoundaryExecution, ClosedReachArgument};
@@ -946,6 +922,65 @@ fn two_ready_owners_need_independent_live_backing() {
             );
         }
     }
+}
+
+#[test]
+fn access_plans_can_describe_issuers_that_take_each_others_domains() {
+    let source = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+public data First { number: u32; }
+public data Second { number: u32; }
+public domain First::Ready access FirstIssuance;
+public domain Second::Done access SecondIssuance;
+FirstIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none crashes none terminates {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(make_first)] })
+    }
+}
+SecondIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none crashes none terminates {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(make_second)] })
+    }
+}
+public machine make_first(source: Second in Done) -> First in Ready {
+    First { number: source.number } as +First::Ready
+}
+public machine make_second(source: First in Ready) -> Second in Done {
+    Second { number: source.number } as +Second::Done
+}
+machine main() {}
+"#;
+    let mut typed = schema_customer_source::source_with_core(
+        &fixture_repository::root().join("source/library"),
+        source,
+        semantic_vocabulary::PackageKeyIdentity::from_digest([0xA1; 32]).unwrap(),
+        &[],
+    )
+    .unwrap();
+    let entries = [
+        typed.realized_machine_named("make_first").unwrap().symbol,
+        typed.realized_machine_named("make_second").unwrap().symbol,
+    ];
+    evaluate(
+        &mut typed,
+        production::TerminalSourceCompilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("both access policies describe the issuers without running them");
 }
 
 #[test]

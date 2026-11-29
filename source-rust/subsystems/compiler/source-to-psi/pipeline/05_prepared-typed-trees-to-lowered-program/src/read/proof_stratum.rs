@@ -4,8 +4,9 @@ has no layout, so no value of it is stored and no machine over it runs: such a
 machine is a definition or a law, read into the compilation's mathematical
 signature (`crate::mathematics`) and never lowered to operations.
 Data with a field of such a type has no layout either, so it is mathematical
-too, however many declarations lie between, and so is data that takes a
-static machine parameter. An erased field is not one of
+too, however many declarations lie between. A static machine parameter
+indexes a proof family on declared fields and cases, or selects an executable
+worker on an opaque provider type. An erased field is not one of
 those: it has no layout of its own, so it gives its record none either.
 
 The test reads the declaration as written. A field or payload field that

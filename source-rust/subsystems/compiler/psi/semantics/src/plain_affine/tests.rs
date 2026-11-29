@@ -1356,6 +1356,26 @@ fn availability_is_owned_by_the_region_not_its_scalar_leaves() {
 }
 
 #[test]
+fn reading_a_sum_tag_after_moving_a_payload_still_requires_the_sum_itself() {
+    let sum = [field(1)];
+    let payload = [field(1), Segment::Case(id(1)), field(2)];
+    let sibling = [field(1), Segment::Case(id(1)), field(3)];
+    let mut record = Region::new(true);
+    record.set(&payload, false);
+    assert!(record.tag_available(&sum));
+    assert!(!record.available(&sum));
+    assert!(!record.available(&payload));
+    assert!(record.available(&sibling));
+
+    record.set(&sum, false);
+    assert!(!record.tag_available(&sum));
+    record.set(&payload, true);
+    assert!(!record.tag_available(&sum));
+    record.set(&sum, true);
+    assert!(record.tag_available(&sum));
+}
+
+#[test]
 fn partial_moves_preserve_siblings_and_exact_replacement_restores_the_parent() {
     let mut value = Region::new(true);
     value.set(&[field(1), field(2)], false);

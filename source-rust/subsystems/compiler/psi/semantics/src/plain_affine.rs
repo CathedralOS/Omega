@@ -243,14 +243,22 @@ impl Region {
     }
 
     fn available(&self, path: &[Segment]) -> bool {
+        self.available_for(path, |region| region.whole)
+    }
+
+    fn tag_available(&self, path: &[Segment]) -> bool {
+        self.available_for(path, |region| region.mode == Mode::Value && region.base)
+    }
+
+    fn available_for(&self, path: &[Segment], at: fn(&Region) -> bool) -> bool {
         let Some((head, tail)) = path.split_first() else {
-            return self.whole;
+            return at(self);
         };
         match self
             .children
             .binary_search_by_key(head, |(segment, _)| *segment)
         {
-            Ok(position) => self.children[position].1.available(tail),
+            Ok(position) => self.children[position].1.available_for(tail, at),
             Err(_) => self.base,
         }
     }
@@ -3127,17 +3135,32 @@ impl<'a> Analysis<'a> {
             self.end_references(&mut state, at, site)?;
         }
         match &block.terminator {
-            Terminator::StructuralCase { source, path, .. } => {
-                self.argument(
-                    &mut state,
-                    &StructuralArgument {
-                        place: *source,
-                        path: path.clone(),
-                        access: StructuralAccess::SharedBorrow,
-                    },
-                    site,
-                    false,
-                )?;
+            Terminator::StructuralCase {
+                source,
+                path,
+                cases,
+            } => {
+                if self.root(*source)?.is_some() {
+                    let (mut selected, exact) = self.observed(*source, path)?;
+                    if exact {
+                        // Moving a payload field leaves its sum's tag intact. Each arm
+                        // still needs the scalar fields it passes to its successor.
+                        self.read_available(&state, *source, site, |region| {
+                            region.tag_available(&selected)
+                        })?;
+                        for case in cases {
+                            selected.push(Segment::Case(case.case));
+                            for field in &case.payload_fields {
+                                selected.push(Segment::Field(*field));
+                                self.read(&state, *source, &selected, Site::Edge(case.edge))?;
+                                selected.pop();
+                            }
+                            selected.pop();
+                        }
+                    } else {
+                        self.read(&state, *source, &selected, site)?;
+                    }
+                }
             }
             Terminator::EliminateEmpty { source, path, .. } => {
                 let observed = crate::inhabitation::observed_storage_path(path);
@@ -5014,6 +5037,16 @@ impl<'a> Analysis<'a> {
         path: &[Segment],
         site: Site,
     ) -> Result<(), Error> {
+        self.read_available(state, place, site, |region| region.available(path))
+    }
+
+    fn read_available(
+        &mut self,
+        state: &State,
+        place: PlaceId,
+        site: Site,
+        available: impl FnOnce(&Region) -> bool,
+    ) -> Result<(), Error> {
         if self.root(place)?.is_none() {
             return Ok(());
         }
@@ -5021,7 +5054,7 @@ impl<'a> Analysis<'a> {
             .regions
             .get(index(place.get())?)
             .and_then(Option::as_ref)
-            .is_some_and(|region| region.available(path))
+            .is_some_and(available)
         {
             let last = &mut self.unavailable_roots[index(place.get())?];
             if *last != Some(site) {
