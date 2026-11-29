@@ -5,6 +5,9 @@
 //! definitions remain a separate analysis. The producer uses the resulting
 //! edge schedule; a checker reconstructs it from the same unsealed operations.
 
+mod transferred_inputs;
+pub use transferred_inputs::transferred_input_at;
+
 mod claims;
 pub use claims::{ClaimLocation, ClaimsPlan, publish_callable_claims, publish_contract_claims};
 mod fences;
@@ -1382,13 +1385,13 @@ impl<'s> MachineAffine<'s> {
         }
     }
 
-    fn analyze(
+    fn walk(
         &self,
         bound_output: bool,
         reference_candidates: Option<&crate::reference_ends::Candidates>,
         claim_mode: Option<claims::Mode>,
-    ) -> Result<Plan, Error> {
-        analyze(
+    ) -> Result<Walked, Error> {
+        walk(
             self.machine,
             &self.module.types.structural_types,
             bound_output,
@@ -1396,6 +1399,24 @@ impl<'s> MachineAffine<'s> {
             reference_candidates,
             claim_mode,
         )
+        .map_err(|error| {
+            if matches!(error, Error::Unconsumed { .. })
+                && let Some(moved) = transferred_input_at(self.module, self.machine, None)
+            {
+                return Error::Unavailable(moved);
+            }
+            error
+        })
+    }
+
+    fn analyze(
+        &self,
+        bound_output: bool,
+        reference_candidates: Option<&crate::reference_ends::Candidates>,
+        claim_mode: Option<claims::Mode>,
+    ) -> Result<Plan, Error> {
+        self.walk(bound_output, reference_candidates, claim_mode)
+            .map(|walked| walked.plan)
     }
 
     /// Resolve destructive reference paths with the same descriptor graph as
@@ -1455,14 +1476,7 @@ impl<'s> MachineAffine<'s> {
     /// stays the one it gives alone.
     pub fn verify_with_claims(&self) -> Result<(Plan, Result<ClaimsPlan, Error>), Error> {
         let owned_cleanup = self.has_owned_cleanup();
-        let walked = walk(
-            self.machine,
-            &self.module.types.structural_types,
-            true,
-            Some(self),
-            None,
-            Some(claims::Mode::Verify),
-        );
+        let walked = self.walk(true, None, Some(claims::Mode::Verify));
         let Walked {
             mut plan,
             stops_without_claims,
