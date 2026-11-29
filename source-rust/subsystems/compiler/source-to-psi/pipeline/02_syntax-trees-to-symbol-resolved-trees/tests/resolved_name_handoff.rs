@@ -372,3 +372,24 @@ fn a_copied_trait_default_reads_its_static_binder_even_beside_a_matching_constan
         "{reads:?}"
     );
 }
+
+#[test]
+fn a_runtime_binding_in_a_copied_default_cannot_redeclare_its_trait_value_parameter() {
+    for member in [
+        "machine value(Count: u64) -> u64 { Count }",
+        "machine value() -> u64 { let Count: u64 = 1u64; Count }",
+    ] {
+        let source = format!(
+            "trait Stamp<const Count: u64> {{ {member} }} Selected satisfies Stamp<7u64> {{}}"
+        );
+        let Err(errors) = resolve(super::source_request(&source)) else {
+            panic!("accepted a runtime binding that repeats the trait value parameter");
+        };
+        assert!(
+            errors.iter().any(|error| error
+                .message
+                .contains("a static value with this name is still visible")),
+            "{errors:?}"
+        );
+    }
+}
