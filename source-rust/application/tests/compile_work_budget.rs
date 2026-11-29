@@ -17,14 +17,14 @@ mod support;
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-// Baselines measured on `main` (78ccee613107b, 2026-11-29) on cold
+// Baselines measured on `main` (2026-11-29) on cold
 // `public_values/build.omg --target linux_x86_64`:
-//   kernel_verifications   = 22_352
-//   join_prepares          =  3_269
-//   join_plan_discards     =  1_805
-//   result_summary_evals   =  2_529
+//   kernel_verifications   = 22_258
+//   join_prepares          =  3_139
+//   join_plan_discards     =  1_357
+//   result_summary_evals   =  2_525
 //   compile_time_judgments =      2
-//   lowered_machines       =  1_249
+//   lowered_machines       =  1_247
 const BUDGETS: [(&str, u64, &str); 6] = [
     (
         "kernel_verifications",
@@ -33,12 +33,12 @@ const BUDGETS: [(&str, u64, &str); 6] = [
     ),
     (
         "join_prepares",
-        3_800,
+        3_600,
         "join-plan cache misses or repeated join replay in Stage 06",
     ),
     (
         "join_plan_discards",
-        2_200,
+        1_600,
         "over-broad join-plan invalidation in Stage 06 formation",
     ),
     (
