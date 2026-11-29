@@ -8769,6 +8769,42 @@ impl<'a> CallObservations<'_, 'a> {
         crossings
     }
 
+    /// A private helper can receive an exact descriptor length even when its
+    /// caller never measured it. Use the same reaching observation that
+    /// must establish the inferred requirement at each call.
+    pub(crate) fn extent_crossings(&mut self) -> Vec<(ScalarTerm, ScalarTerm)> {
+        let integer =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64 is valid");
+        let mut extents = Vec::new();
+        for formal in self.callee_formals {
+            let Ok(actual) = self.readable_actual(formal).cloned() else {
+                continue;
+            };
+            let Some(ty) =
+                terminal_psi::find_structural_type(self.storage.types, formal.structural_type)
+            else {
+                continue;
+            };
+            if !ty.shape.is_borrowed_byte_view()
+                && !matches!(ty.shape, StructuralTypeShape::ElementView { .. })
+            {
+                continue;
+            }
+            if let Ok(held) = self.held_at(&actual).extent_of(&actual, integer) {
+                extents.push((
+                    ScalarTerm::ViewExtent {
+                        root: formal.place,
+                        path: Vec::new(),
+                        scalar_type: integer,
+                    },
+                    held,
+                ));
+            }
+        }
+        extents
+    }
+
     pub(crate) fn formal_observation(
         &mut self,
         value: ValueId,
