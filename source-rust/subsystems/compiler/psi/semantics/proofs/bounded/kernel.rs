@@ -15,6 +15,8 @@ use semantic_vocabulary::{IntegerMathTerm, Proposition, PropositionContext, Scal
 use std::cmp::Ordering;
 pub use terminal_psi::PrimitiveJudgment;
 
+mod additive_comparison;
+pub use additive_comparison::{MAX_GUARDED_WORD_GUARDS, MAX_GUARDED_WORD_INPUTS};
 mod bitwise_relation;
 
 pub fn decide_primitive(
@@ -95,6 +97,14 @@ pub fn decide_primitive(
         ) if premise.as_equal().is_some() && conclusion.as_equal().is_some() => {
             crate::integer_rules::wrapping_equality::implies(premise, conclusion)
                 .map_err(KernelError::ClosedIntegerEvaluation)?
+        }
+        (PrimitiveJudgment::ClosedIntegerRelation, Proposition::Implication { conclusion, .. })
+            if matches!(
+                **conclusion,
+                Proposition::LessThan(..) | Proposition::LessOrEqual(..)
+            ) =>
+        {
+            additive_comparison::establishes(proposition) == Some(true)
         }
         (PrimitiveJudgment::ClosedIntegerRelation, relation) => {
             closed_mathematical_relation(relation)? == Some(true)
