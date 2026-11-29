@@ -2162,15 +2162,11 @@ mod tests {
         );
         let wrong = fixture.apply(first, second);
         let data = fixture.typed.data_application_definition(wrong).unwrap();
-        let refusal = checked_source_application(
-            &fixture.typed,
-            data,
-            wrong,
-            machine(),
-            Default::default(),
-            true,
-        )
-        .unwrap_err();
+        let program = Program::new(&fixture.typed, false);
+        let semantic = program.semantic_reference(wrong, machine()).unwrap();
+        let refusal = program
+            .source_record_application(data, wrong, semantic, machine())
+            .unwrap_err();
         assert!(
             refusal.detail.contains("substituted member roster"),
             "{refusal:?}"
