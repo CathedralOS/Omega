@@ -1318,7 +1318,6 @@ pub(crate) mod signatures {
     pub(crate) mod evidence {
         use crate::lowerer::Lowerer;
         use crate::lowerer::name::lower_name;
-        use crate::types::type_reference::lower_type_reference_into_table;
         use diagnostics::Diagnostic;
 
         pub(crate) fn lower_conformance_bounds<'source>(
@@ -1331,10 +1330,11 @@ pub(crate) mod signatures {
             bounds
                 .into_iter()
                 .map(|bound| {
-                    let mut arguments = Vec::new();
-                    for argument in lowerer.source_trees.child_type_references(bound.arguments) {
-                        arguments.push(lower_type_reference_into_table(lowerer, argument)?);
-                    }
+                    let arguments = crate::types::type_reference::lower_trait_arguments(
+                        lowerer,
+                        bound.trait_symbol,
+                        bound.arguments,
+                    )?;
                     Ok(crate::source_state::machine::GenericConformanceBound {
                         binder: bound.binder,
                         binder_name: lower_name(&bound.binder_name),
@@ -1604,13 +1604,12 @@ pub(crate) mod signatures {
                                 lowerer.type_reference_exposure,
                                 "nominal machine-parameter requirement",
                             )?;
-                            let mut lowered_arguments = Vec::new();
-                            for argument in
-                                lowerer.source_trees.child_type_references(*trait_arguments)
-                            {
-                                lowered_arguments
-                                    .push(lower_type_reference_into_table(lowerer, argument)?);
-                            }
+                            let lowered_arguments =
+                                crate::types::type_reference::lower_trait_arguments(
+                                    lowerer,
+                                    *trait_definition,
+                                    *trait_arguments,
+                                )?;
                             typed::data::MachineParameterContract::Nominal {
                                 receiving_trait: *trait_definition,
                                 receiving_arguments: lowered_arguments.clone(),
