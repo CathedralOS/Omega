@@ -124,6 +124,16 @@ impl Edge {
         }
     }
 
+    pub fn positive_start(&self) -> Option<ValueId> {
+        match self.required().cmp(&BigInt::zero()) {
+            std::cmp::Ordering::Greater => Some(self.left.subject.id),
+            std::cmp::Ordering::Less if self.relation == Relation::Equal => {
+                Some(self.right.subject.id)
+            }
+            _ => None,
+        }
+    }
+
     pub fn outgoing(&self, at: ValueId) -> impl Iterator<Item = (ValueId, BigInt, bool)> {
         let forward =
             (self.left.subject.id == at).then(|| (self.right.subject.id, self.required(), false));
