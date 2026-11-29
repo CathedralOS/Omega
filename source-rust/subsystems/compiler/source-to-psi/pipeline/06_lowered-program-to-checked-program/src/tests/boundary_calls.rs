@@ -137,6 +137,35 @@ fn judge_boundary_package(source: &str) -> Vec<Result<RouteVerdict, crate::Compi
 }
 
 #[test]
+fn a_named_boundary_operator_checks_the_contract_of_its_trait_member() {
+    let source = r#"
+data Meter [copy] { raw: u32; }
+boundary trait Ops {
+    machine + sum(left: Meter, right: Meter) -> u32 reaches none terminates
+        ensures result == 12u32 crashes none;
+}
+machine add(left: Meter, right: Meter) -> u32 satisfies Ops::sum { 12u32 }
+Choice satisfies Ops { Ops::sum = add; }
+machine entry() -> u32 ensures result == 12u32 {
+    Ops::sum(Meter { raw: 9u32 }, Meter { raw: 3u32 })
+}
+"#;
+    let accepted = judge_boundary_package(source);
+    assert!(
+        accepted
+            .iter()
+            .all(|row| matches!(row, Ok(RouteVerdict::Accepted(_)))),
+        "{accepted:?}"
+    );
+    let refused = judge_boundary_package(&source.replace("{ 12u32 }", "{ 0u32 }"));
+    assert!(
+        refused.iter().any(|row| matches!(row, Ok(RouteVerdict::Rejected { unproved, .. })
+            if unproved.iter().any(|item| matches!(item.kind, ObligationKind::NormalGuarantee { .. })))),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn a_record_index_and_a_machine_argument_name_the_same_enum_case() {
     let source = include_str!("../../tests/fixtures/enum_case_record_index/pass/matching/main.omg");
     let check = |source: &str| {
