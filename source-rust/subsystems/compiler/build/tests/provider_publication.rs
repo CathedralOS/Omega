@@ -1451,6 +1451,8 @@ public boundary trait Framed<Frame> {
     machine send<const Count: u64>(text: @[u8; Count]) -> u64
     requires Count > 0 requires text[Count - 1] == 0 reaches none crashes none;
 }
+public data Socket [linear] dropped by close_socket { handle: u64; }
+machine close_socket(socket: Socket) { let Socket { handle } = move socket; }
 public boundary trait ReferenceOrder {
     machine compare(first: @u64, second: @u64) requires $first < $second reaches none crashes none;
 }
@@ -1465,6 +1467,21 @@ public boundary trait ReferenceOrder {
     policy
         .validate_package_membership(|owner| owner == policy.package, Default::default())
         .unwrap();
+    assert!(
+        policy
+            .canonical_text()
+            .unwrap()
+            .contains("main.omg::close_socket")
+    );
+    let socket = policy
+        .public_data()
+        .iter()
+        .find(|data| data.identity.path == "main.omg::Socket")
+        .unwrap();
+    assert_eq!(
+        socket.cleanup.as_ref().unwrap().path,
+        "main.omg::close_socket"
+    );
     let reference_order = policy
         .public_api
         .traits

@@ -6,6 +6,10 @@ values, and publishes the execution plan instruction selection reads. Start at
 flow, values, storage, calls and boundary data; this stage assigns no
 registers or frame offsets.
 
+For a primitive store, the selected storage path includes every reference
+crossing. A write through a reference field uses that field's address and
+preserves the containing owner's claims.
+
 ## The stage's output is one execution plan
 
 `lower_native_body` prepares the plan with

@@ -219,15 +219,26 @@ pub(in crate::encoding::recovery) fn operator_shape(
 pub(in crate::encoding::recovery) fn data_shape(
     reader: &mut Reader<'_>,
 ) -> Result<PackagePolicyDataShape, Error> {
+    let identity = nominal(reader)?;
+    let tag = reader.byte()?;
+    let (tag, cleanup) = if tag == 2 {
+        let cleanup = nominal(reader)?;
+        (reader.byte()?, Some(cleanup))
+    } else {
+        (tag, None)
+    };
+    let kind = match tag {
+        0 => PackageReviewDataKind::Ordinary,
+        1 => PackageReviewDataKind::Quotient {
+            carrier: type_identity(reader)?,
+            relation: nominal(reader)?,
+        },
+        _ => return Err(Error::InvalidValue),
+    };
     Ok(PackagePolicyDataShape {
-        identity: nominal(reader)?,
-        kind: super::tag!(reader => {
-            0 => PackageReviewDataKind::Ordinary,
-            1 => PackageReviewDataKind::Quotient {
-                carrier: type_identity(reader)?,
-                relation: nominal(reader)?,
-            },
-        }),
+        identity,
+        kind,
+        cleanup,
         supply: super::tag!(reader => {
             0 => language_core::DataSupplyMode::CheckedShape,
             1 => language_core::DataSupplyMode::BoundaryOpaque,

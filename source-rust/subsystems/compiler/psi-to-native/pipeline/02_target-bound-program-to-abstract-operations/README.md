@@ -244,6 +244,10 @@ native graph implements fixed 8/16/32/64-bit integer, Boolean, and IEEE
 binary32/binary64 locals and their borrowed calls, with exact-width reads and
 unchanged payload bits.
 
+A primitive store through a stored reference writes its backing. Native lowering
+retains the reference crossing in the access path, checks write authority there,
+and keeps the containing value's multiplicity and claims intact.
+
 Unranked modules take the same ordinary verification and abstract route without
 claiming progress. Scalar cycles go through the shared
 [target control graph](../04_abstract-operations-to-target-operations/src/target_lowering/README.md)
