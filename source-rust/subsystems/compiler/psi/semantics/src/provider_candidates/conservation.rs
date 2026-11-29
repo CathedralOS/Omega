@@ -14,7 +14,7 @@ pub fn verify(
     candidate: &ProviderCandidateConformance,
 ) -> Result<(), &'static str> {
     if let Some(machine) = match_declared_guarantees(module, candidate)? {
-        forwarding::checked_returns(module, machine)?;
+        forwarding::checked_returns(module, machine).map_err(|refusal| refusal.detail)?;
     }
     Ok(())
 }

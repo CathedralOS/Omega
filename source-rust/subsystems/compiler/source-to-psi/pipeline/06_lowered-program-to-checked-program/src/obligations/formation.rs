@@ -162,6 +162,10 @@ pub fn prepare_replay<'source>(
                     QualificationViolation::Establishment(denied) => {
                         denied_domain_cast(elaboration, denied)
                     }
+                    QualificationViolation::Conservation {
+                        machine,
+                        obligation,
+                    } => crate::unproved_conservation(machine, obligation, error.detail),
                     QualificationViolation::Operation { machine, operation } => crate::refusal(
                         RefusalReason::Violation,
                         machine,

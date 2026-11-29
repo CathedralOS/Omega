@@ -59,6 +59,10 @@ pub struct StructuralQualificationError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QualificationViolation {
     Establishment(DeniedEstablishment),
+    Conservation {
+        machine: MachineId,
+        obligation: semantic_vocabulary::ObligationId,
+    },
     Operation {
         machine: MachineId,
         operation: OperationId,
@@ -154,8 +158,12 @@ pub fn formal_domains_cover_requirements(
 
 struct Declared<'a> {
     machine: &'a TerminalMachine,
-    partition_casts:
-        std::cell::OnceCell<Result<crate::content_transformations::partition::Casts, &'static str>>,
+    partition_casts: std::cell::OnceCell<
+        Result<
+            crate::content_transformations::partition::Casts,
+            crate::content_transformations::ConservationRefusal,
+        >,
+    >,
     /// Every root place that declares memberships, by place identity.
     declared: Vec<(PlaceId, StructuralTypeId, Memberships)>,
 }
@@ -2149,10 +2157,15 @@ fn validate_change(
                     crate::content_transformations::partition::checked_casts(module, places.machine)
                 })
                 .as_ref()
-                .map_err(|detail| StructuralQualificationError {
+                .map_err(|failure| StructuralQualificationError {
                     machine,
-                    detail,
-                    violation: None,
+                    detail: failure.detail,
+                    violation: failure.unproved.map(|obligation| {
+                        QualificationViolation::Conservation {
+                            machine: places.machine.id,
+                            obligation,
+                        }
+                    }),
                 })?
                 .contains(&(change.edge, change.destination, *id))
         } else {

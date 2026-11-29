@@ -342,7 +342,8 @@ fn independently_qualified_intervals_cover_the_consumed_range_on_every_return() 
         let claim = machine.content_entry_claims[0].claim;
         let returns = terminal_semantics::content_transformations::forwarding::checked_returns(
             module, machine,
-        )?;
+        )
+        .map_err(|refusal| refusal.detail.to_owned())?;
         assert_eq!(returns, [(0, vec![claim]), (1, vec![claim])]);
         terminal_semantics::structural_qualifications::validate_shape_for_bodies(
             module,
@@ -439,7 +440,8 @@ ensures
         assert_ne!(claims[0], claims[1]);
         let returns = terminal_semantics::content_transformations::forwarding::checked_returns(
             module, machine,
-        )?;
+        )
+        .map_err(|refusal| refusal.detail.to_owned())?;
         assert_eq!(returns, [(0, claims.clone()), (1, claims)]);
         terminal_semantics::structural_qualifications::validate_shape_for_bodies(
             module,

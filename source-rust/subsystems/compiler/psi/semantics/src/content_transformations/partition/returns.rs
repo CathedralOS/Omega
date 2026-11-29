@@ -463,7 +463,7 @@ pub(super) fn check(
     inputs: &[PlaceId],
     paths: &[Vec<Path>],
     projection: &ContentProjectionExpression,
-) -> Checked<BTreeSet<(EdgeId, PlaceId)>> {
+) -> Result<BTreeSet<(EdgeId, PlaceId)>, super::Failure> {
     let mut initial = Flow::default();
     for param in &machine.parameters {
         if matches!(param.scalar_type, ScalarType::Integer(_)) {
@@ -502,7 +502,7 @@ pub(super) fn check(
     let mut lost = BTreeSet::new();
     while let Some((current, mut flow, mut visited)) = pending.pop() {
         if !visited.insert(current) {
-            return Err("content partition requires a loop invariant");
+            return Err("content partition requires a loop invariant".into());
         }
         let block = machine
             .block(&current)
@@ -518,7 +518,7 @@ pub(super) fn check(
             .cleanup_rosters()
             .any(|(_, actions)| actions.iter().any(|a| a.invoked_machine().is_some()))
         {
-            return Err("content partition crosses an unexamined cleanup call");
+            return Err("content partition crosses an unexamined cleanup call".into());
         }
         match &block.terminator {
             Terminator::ReturnStructural {
@@ -527,7 +527,9 @@ pub(super) fn check(
                 ..
             } => {
                 if inputs.iter().any(|input| !flow.opened.contains(*input)) {
-                    return Err("content partition did not consume its promised original input");
+                    return Err(
+                        "content partition did not consume its promised original input".into(),
+                    );
                 }
                 let mut pieces = Measurements::new(projection)?;
                 let mut origins = BTreeSet::new();
@@ -535,14 +537,16 @@ pub(super) fn check(
                     if crate::exactly_one::exactly_one(returned_claims.iter(), |r| r.path == *path)
                         .is_none()
                     {
-                        return Err("partition output lacks its actual returned claim");
+                        return Err("partition output lacks its actual returned claim".into());
                     }
                     let record = flow.record(module, *source, path)?;
                     let Fields::Built(origin, _) = &record.fields else {
-                        return Err("partition output has no constructed child");
+                        return Err("partition output has no constructed child".into());
                     };
                     if !origins.insert(*origin) {
-                        return Err("partition returns the same constructed child more than once");
+                        return Err(
+                            "partition returns the same constructed child more than once".into(),
+                        );
                     }
                     pieces.observe(&mut flow, module, &record)?;
                 }
@@ -585,7 +589,7 @@ pub(super) fn check(
                     if scalars.len() != dest.parameters.len()
                         || records.len() != dest.structural_parameters.len()
                     {
-                        return Err("partition arrival changes parameter arity");
+                        return Err("partition arrival changes parameter arity".into());
                     }
                     // A branch copies the retained value origins along its path.
                     remaining = remaining
@@ -633,11 +637,11 @@ pub(super) fn check(
                     pending.push((target, next, visited.clone()));
                 }
             }
-            _ => return Err("content partition has an unsupported normal control transfer"),
+            _ => return Err("content partition has an unsupported normal control transfer".into()),
         }
     }
     if !returned {
-        return Err("content partition has no checked normal return");
+        return Err("content partition has no checked normal return".into());
     }
     retained.retain(|arrival| !lost.contains(arrival));
     Ok(retained)
