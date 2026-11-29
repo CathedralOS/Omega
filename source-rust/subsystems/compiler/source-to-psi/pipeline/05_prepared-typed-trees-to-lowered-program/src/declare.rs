@@ -287,6 +287,10 @@ pub(crate) fn declare(
                         })
                 })
             },
+            |header| {
+                let (_, selection) = selected::source_selection(program, header.id).ok()?;
+                Some(selection.body)
+            },
         )?;
     }
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();

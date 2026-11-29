@@ -64,6 +64,29 @@ fn a_const_argument_still_owes_its_declared_requirement() {
 }
 
 #[test]
+fn a_generic_default_helper_still_owes_the_selected_public_precondition() {
+    let source = "
+        trait Step { machine next(value: u64) -> u64 requires value > 0u64; }
+        trait Relay: Step {
+            machine run() -> u64 {
+                forward::<bool>()
+                machine forward<U>() -> u64 { next(0u64) }
+            }
+        }
+        Numbers satisfies Relay { machine next(value: u64) -> u64 { value } }
+        machine main() { _ = Numbers::run(); }
+    ";
+    let (output, report) = program::invoke(source, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report
+            .contains("cannot prove requires contract for call Numbers::next from forward: 0 > 0")
+            && !report.contains("static reach call has no exact public contract"),
+        "{report}"
+    );
+}
+
+#[test]
 fn default_helpers_cannot_capture_an_enclosing_value() {
     let (output, report) = program::check_fixture(&fixture_path("fail", "trait_default_helpers"));
     assert!(!output.status.success(), "{report}");
