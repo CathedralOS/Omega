@@ -3710,7 +3710,6 @@ impl<'t> Program<'t> {
             || !signature.conformance_bounds.is_empty()
             || (is_boundary && signature.is_default)
             || !signature.native_callback_parameters.is_empty()
-            || signature.spelling.is_some()
         {
             return Err(refuse_at(
                 id,
@@ -3930,9 +3929,6 @@ impl<'t> Program<'t> {
                     }
                 })?;
             }
-        }
-        if requirement.spelling.is_some() {
-            return unserved("operator spelling");
         }
         // Named lifetimes belong to this declaration just as elided inputs
         // do. The shared contract reader retains their regions; each call
