@@ -4160,6 +4160,77 @@ impl<'a> KnowledgeIndex<'a> {
             Ok(NarrowedKnowledge::All(hypotheses))
         }
     }
+
+    /// The dominating hypotheses connected to `values` (plus value-free facts).
+    /// Used by `joins::argument_bounds` so large machines do not build a
+    /// `Prover` over hundreds of unrelated facts on every join arrival.
+    pub(crate) fn narrowed_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<Hypotheses> {
+        self.check_bad_rows(graph, tables, id, concerns, point)?;
+        let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+        let used_start = used_dom.traversal_start();
+        if self.stamp == u32::MAX {
+            self.visited_val.fill(0);
+            self.visited_row.fill(0);
+            self.stamp = 1;
+        } else {
+            self.stamp += 1;
+        }
+        let stamp = self.stamp;
+        self.queue.clear();
+        self.kept_rows.clear();
+        for &val in values {
+            if let Some(dense) = self.lookup_val(val)
+                && self.visited_val[dense as usize] != stamp
+            {
+                self.visited_val[dense as usize] = stamp;
+                self.queue.push(dense);
+            }
+        }
+        while let Some(dense) = self.queue.pop() {
+            let (start, end) = self.val_row_ranges[dense as usize];
+            let entries = &self.val_rows[start as usize..end as usize];
+            let limit = entries.partition_point(|entry| {
+                (entry.traversal_start, entry.pos) <= (used_start, used_pos)
+            });
+            for entry in &entries[..limit] {
+                let row_idx = entry.row_idx as usize;
+                if self.visited_row[row_idx] == stamp {
+                    continue;
+                }
+                self.visited_row[row_idx] = stamp;
+                if !self.dominates_row(graph, row_idx, point, used_block, used_pos, used_dom)? {
+                    continue;
+                }
+                self.kept_rows.push(entry.row_idx);
+                let (val_start, val_end) = self.row_val_ranges[row_idx];
+                for &other_val in &self.row_vals[val_start as usize..val_end as usize] {
+                    if self.visited_val[other_val as usize] != stamp {
+                        self.visited_val[other_val as usize] = stamp;
+                        self.queue.push(other_val);
+                    }
+                }
+            }
+        }
+        for &row_idx in &self.always_kept {
+            let idx = row_idx as usize;
+            if self.visited_row[idx] != stamp
+                && self.dominates_row(graph, idx, point, used_block, used_pos, used_dom)?
+            {
+                self.visited_row[idx] = stamp;
+                self.kept_rows.push(row_idx);
+            }
+        }
+        self.kept_rows.sort_unstable();
+        Ok(self.materialize(&self.kept_rows))
+    }
 }
 
 /// The hypotheses that share a value with `goal`, directly or through a
@@ -4475,6 +4546,7 @@ fn verify_certificate(
     axioms: &[Proposition],
     certificate: &CertificateEnvelope,
 ) -> Checked<AcceptedFact> {
+    artifacts::compile_timings::counters::record_kernel_verification();
     verify_obligation(
         context,
         &Obligation {

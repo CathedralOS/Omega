@@ -143,8 +143,11 @@ fn semiring_identity_starts_from_the_forms_identity_table() {
         .iter()
         .find(|operation| operation.domains.len() == 2)
         .unwrap_or_else(|| panic!("the table declares `Ring::add`: {table:?}"));
+    let semantic_vocabulary::ClauseDeclaration::Source { supplier, .. } = add.declaration else {
+        panic!("the generic operation must name its abstract supplier")
+    };
     assert_eq!(
-        add.declaration.supplier,
+        supplier,
         Some((
             table.suppliers[0].arena_index(),
             table.suppliers[0].generation()
@@ -459,22 +462,26 @@ machine entry<T [copy]>(x: u64, _fallback: T) {
 
 #[test]
 fn a_definition_body_retains_a_bodyless_application() {
-    let verdict = generic(
-        r#"
+    let source = r#"
 use {omega}/language/core/proof_clause_operation.omg;
 use {omega}/language/core/foundation.omg as proof;
-let same(x: u64): |proof|::Strict<0> = |proof_clause_operation|::f(x) == |proof_clause_operation|::f(x);
-machine entry<T [copy]>(x: u64, _fallback: T) ensures same(x) {}
-"#,
+let same(x: u64, y: u64): |proof|::Strict<0> = |proof_clause_operation|::f(x) == |proof_clause_operation|::f(x);
+machine entry<T [copy]>(x: u64, y: u64, _fallback: T) ensures same(x, y) {}
+"#;
+    let verdict = generic(source);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+    let source = source.replace(
+        "== |proof_clause_operation|::f(x)",
+        "== |proof_clause_operation|::f(y)",
     );
-    let RouteVerdict::Accepted(closure) = verdict else {
-        panic!("{verdict:?}");
+    let verdict = generic(&source);
+    let RouteVerdict::Rejected { unproved, .. } = verdict else {
+        panic!("the definition equates applications to independent arguments: {verdict:?}");
     };
-    assert!(matches!(
-        verdicts(closure.elaboration(), closure.discharge(), 1, guarantee).as_slice(),
-        [(_, Ok(Discharged::Identity(judgment)))]
-            if matches!(judgment.decision, MathematicalCoreDecision::Judged(_))
-    ));
+    assert!(
+        matches!(unproved.as_slice(), [failure] if guarantee(&failure.kind)),
+        "{unproved:?}"
+    );
 }
 
 #[test]

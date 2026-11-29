@@ -1,8 +1,7 @@
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{
-    ByteSequenceCarrier, StructuralAccess, StructuralFieldDeclaration,
-    StructuralMultiplicity, StructuralPathSegment, StructuralTypeDeclaration,
-    StructuralTypeShape,
+    ByteSequenceCarrier, StructuralAccess, StructuralFieldDeclaration, StructuralMultiplicity,
+    StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape,
 };
 
 pub enum BorrowedResultLeafKind {
@@ -84,11 +83,7 @@ impl<'types, I: Iterator<Item = &'types StructuralTypeDeclaration> + Clone>
         }
         match &declaration.shape {
             StructuralTypeShape::Reference { access, referent } => {
-                return self.push(
-                    path,
-                    *access,
-                    BorrowedResultLeafKind::Reference(*referent),
-                );
+                return self.push(path, *access, BorrowedResultLeafKind::Reference(*referent));
             }
             StructuralTypeShape::ElementView { access, .. }
             | StructuralTypeShape::ByteSequence(
@@ -111,9 +106,7 @@ impl<'types, I: Iterator<Item = &'types StructuralTypeDeclaration> + Clone>
         }
         self.active.push(root);
         match &declaration.shape {
-            StructuralTypeShape::FixedArray { element, length }
-                if length.literal() != Some(0) =>
-            {
+            StructuralTypeShape::FixedArray { element, length } if length.literal() != Some(0) => {
                 let first = self.leaves.len();
                 path.push(StructuralPathSegment::FixedIndex(0));
                 self.visit(*element, path)?;
@@ -129,9 +122,7 @@ impl<'types, I: Iterator<Item = &'types StructuralTypeDeclaration> + Clone>
                         .and_then(|count| first.checked_add(count))
                         .ok_or("dynamic result borrowed leaf count overflows")?;
                     if count > self.maximum_leaves {
-                        return Err(
-                            "dynamic result has more borrowed leaves than public regions",
-                        );
+                        return Err("dynamic result has more borrowed leaves than public regions");
                     }
                     for index in 1..length {
                         path.push(StructuralPathSegment::FixedIndex(index));
@@ -144,8 +135,8 @@ impl<'types, I: Iterator<Item = &'types StructuralTypeDeclaration> + Clone>
             | StructuralTypeShape::Mixed { fields, .. } => self.fields(fields, path)?,
             _ => {}
         }
-        if let StructuralTypeShape::Sum { cases }
-        | StructuralTypeShape::Mixed { cases, .. } = &declaration.shape
+        if let StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } =
+            &declaration.shape
         {
             for case in cases {
                 path.push(StructuralPathSegment::Case(case.id));

@@ -38,7 +38,8 @@ pub fn quotient_copy_adaptation<'a>(
     let result = operation.result.structural()?;
     let source_type = quotient_place_type(machine, *source)?;
     let mut rows = module
-        .types.quotients
+        .types
+        .quotients
         .adaptations
         .iter()
         .filter(|row| row.machine == machine.id && row.copy == operation.id);
@@ -57,7 +58,8 @@ pub fn quotient_copy_adaptation<'a>(
         return None;
     }
     let representation = module
-        .types.quotients
+        .types
+        .quotients
         .representations
         .get(row.representation as usize)?;
     match row.license {
@@ -76,12 +78,21 @@ pub fn quotient_copy_adaptation<'a>(
             let owner = module.types.quotients.operations.get(operation as usize)?;
             let call = machine.operation(owner.call)?;
             (owner.public_machine == machine.id
-                    && call.kind.direct_callee() == Some(owner.representative_machine)
-                    && call.kind.structural_arguments().get(position as usize)
-                        .is_some_and(|argument| argument.place == result.place && argument.path.is_empty())
-                    && owner.input_relations.get(position as usize)
-                        == Some(&terminal_psi::quotients::QuotientPositionalRelation::Quotient(representation.formation.clone())))
-                    .then_some(row)
+                && call.kind.direct_callee() == Some(owner.representative_machine)
+                && call
+                    .kind
+                    .structural_arguments()
+                    .get(position as usize)
+                    .is_some_and(|argument| {
+                        argument.place == result.place && argument.path.is_empty()
+                    })
+                && owner.input_relations.get(position as usize)
+                    == Some(
+                        &terminal_psi::quotients::QuotientPositionalRelation::Quotient(
+                            representation.formation.clone(),
+                        ),
+                    ))
+            .then_some(row)
         }
         TerminalQuotientAdaptationLicense::Result { operation }
             if source_type == representation.carrier
@@ -90,11 +101,16 @@ pub fn quotient_copy_adaptation<'a>(
             let owner = module.types.quotients.operations.get(operation as usize)?;
             let call = machine.operation(owner.call)?;
             (owner.public_machine == machine.id
-                    && call.kind.direct_callee() == Some(owner.representative_machine)
-                    && call.result.structural().is_some_and(|result| result.place == *source)
-                    && owner.result_relation
-                        == terminal_psi::quotients::QuotientPositionalRelation::Quotient(representation.formation.clone()))
-                    .then_some(row)
+                && call.kind.direct_callee() == Some(owner.representative_machine)
+                && call
+                    .result
+                    .structural()
+                    .is_some_and(|result| result.place == *source)
+                && owner.result_relation
+                    == terminal_psi::quotients::QuotientPositionalRelation::Quotient(
+                        representation.formation.clone(),
+                    ))
+            .then_some(row)
         }
         _ => None,
     }
@@ -108,9 +124,12 @@ pub fn validate_quotient_catalog(module: &TerminalModule) -> Result<(), &'static
         &module.identities,
     )?;
     for (index, operation) in module.types.quotients.operations.iter().enumerate() {
-        if module.types.quotients.operations[..index].iter().any(|prior| {
-            prior.public_machine == operation.public_machine && prior.call == operation.call
-        }) {
+        if module.types.quotients.operations[..index]
+            .iter()
+            .any(|prior| {
+                prior.public_machine == operation.public_machine && prior.call == operation.call
+            })
+        {
             return Err("duplicate quotient call correspondence");
         }
         validate_operation(module, index, operation)?;

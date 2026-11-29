@@ -1,8 +1,15 @@
+use main.omg as app;
+
 // `builder.source` is a compiler-issued BuildSource facet usable in
 // place by borrow: resolve/open/read/close all evaluate against the
 // activation source root.
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "build_facets" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
     let p: BuildPath = BuildSource::resolve(@builder.source, "main.omg");
     let d: i32 = BuildSource::open(@builder.source, p, 0);
     let mutable bytes: [u8; 8] = [0,0,0,0,0,0,0,0];

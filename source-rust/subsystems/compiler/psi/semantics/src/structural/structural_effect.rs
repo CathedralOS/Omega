@@ -84,7 +84,8 @@ pub enum StructuralEffectCustody {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum StructuralEffectAction {    EstablishNativeCodeLayout,
+pub enum StructuralEffectAction {
+    EstablishNativeCodeLayout,
     EstablishAccessReference,
     EstablishReference,
     BorrowAt,
@@ -254,8 +255,7 @@ const fn structural_effect_leaf(
             StructuralEffectAction::EstablishByteSequenceSubslice => {
                 StructuralEffectGoalShape::ByteRangeInBounds
             }
-            StructuralEffectAction::ReadElementView
-            | StructuralEffectAction::WriteElementView => {
+            StructuralEffectAction::ReadElementView | StructuralEffectAction::WriteElementView => {
                 StructuralEffectGoalShape::ElementIndexInBounds
             }
             StructuralEffectAction::EstablishElementViewSubslice => {
@@ -456,15 +456,11 @@ fn validate_structural_effect_schema(
         StructuralEffectAction::EvaluateByteSequenceEqual => {
             OperationSemanticTag::ByteSequenceEqual
         }
-        StructuralEffectAction::EstablishElementView => {
-            OperationSemanticTag::EstablishElementView
-        }
+        StructuralEffectAction::EstablishElementView => OperationSemanticTag::EstablishElementView,
         StructuralEffectAction::EstablishMutableElementView => {
             OperationSemanticTag::EstablishMutableElementView
         }
-        StructuralEffectAction::ReadElementViewLength => {
-            OperationSemanticTag::ElementViewLength
-        }
+        StructuralEffectAction::ReadElementViewLength => OperationSemanticTag::ElementViewLength,
         StructuralEffectAction::ReadElementView => OperationSemanticTag::ElementViewRead,
         StructuralEffectAction::WriteElementView => OperationSemanticTag::ElementViewWrite,
         StructuralEffectAction::EstablishElementViewSubslice => {
@@ -475,9 +471,7 @@ fn validate_structural_effect_schema(
         }
         StructuralEffectAction::WriteByteSequence => OperationSemanticTag::ByteSequenceWrite,
         StructuralEffectAction::ReadByteSequence => OperationSemanticTag::ByteSequenceRead,
-        StructuralEffectAction::ReadByteSequenceLength => {
-            OperationSemanticTag::ByteSequenceLength
-        }
+        StructuralEffectAction::ReadByteSequenceLength => OperationSemanticTag::ByteSequenceLength,
         StructuralEffectAction::StorePrimitive => OperationSemanticTag::WriteOnlyPrimitiveStore,
         StructuralEffectAction::StoreScalarField => {
             OperationSemanticTag::StructuralScalarFieldStore
@@ -485,9 +479,7 @@ fn validate_structural_effect_schema(
         StructuralEffectAction::EstablishByteSequencePlace => {
             OperationSemanticTag::EstablishByteSequenceLiteral
         }
-        StructuralEffectAction::ReadBooleanField => {
-            OperationSemanticTag::BooleanStructuralField
-        }
+        StructuralEffectAction::ReadBooleanField => OperationSemanticTag::BooleanStructuralField,
         StructuralEffectAction::ReadScalarField => OperationSemanticTag::ScalarStructuralField,
         StructuralEffectAction::EmitPortWrite => OperationSemanticTag::PortWrite,
         StructuralEffectAction::EstablishAffinePlace => {
@@ -497,17 +489,13 @@ fn validate_structural_effect_schema(
             OperationSemanticTag::EstablishStructuralArray
         }
         StructuralEffectAction::EstablishRecord => OperationSemanticTag::EstablishRecord,
-        StructuralEffectAction::EstablishScalarCase => {
-            OperationSemanticTag::EstablishScalarCase
-        }
+        StructuralEffectAction::EstablishScalarCase => OperationSemanticTag::EstablishScalarCase,
         StructuralEffectAction::EstablishStructuralCase => {
             OperationSemanticTag::EstablishStructuralCase
         }
         StructuralEffectAction::PackedIntegerUnary => OperationSemanticTag::PackedIntegerUnary,
         StructuralEffectAction::PackedIntegerBinary => OperationSemanticTag::PackedIntegerBinary,
-        StructuralEffectAction::EstablishScalarArray => {
-            OperationSemanticTag::EstablishScalarArray
-        }
+        StructuralEffectAction::EstablishScalarArray => OperationSemanticTag::EstablishScalarArray,
     };
     let expected_goal = match schema.action {
         StructuralEffectAction::StoreByteSequence => {
@@ -563,8 +551,7 @@ fn validate_structural_effect_schema(
                 schema.result == StructuralEffectResultShape::Unit
                     && schema.custody == StructuralEffectCustody::ExactReferenceCarrier
                     && schema.external_effect == StructuralEffectExternalEffect::None
-                    && schema.frontier
-                        == StructuralEffectFrontierPolicy::ReleasesReferenceCarrier
+                    && schema.frontier == StructuralEffectFrontierPolicy::ReleasesReferenceCarrier
             }
             StructuralEffectAction::EstablishPrimitiveLocal => {
                 schema.result == StructuralEffectResultShape::Structural
@@ -572,7 +559,8 @@ fn validate_structural_effect_schema(
                     && schema.external_effect == StructuralEffectExternalEffect::None
                     && schema.frontier == StructuralEffectFrontierPolicy::AddsUnrestrictedPlace
             }
-            StructuralEffectAction::ExposeStorageAddress | StructuralEffectAction::ObserveStorageAlignment => {
+            StructuralEffectAction::ExposeStorageAddress
+            | StructuralEffectAction::ObserveStorageAlignment => {
                 schema.result == StructuralEffectResultShape::Scalar
                     && schema.custody == StructuralEffectCustody::ExactAddressableReferent
                     && schema.external_effect == StructuralEffectExternalEffect::None
@@ -614,8 +602,7 @@ fn validate_structural_effect_schema(
                         }
                         _ => StructuralEffectResultShape::Unit,
                     }
-                    && schema.custody
-                        == StructuralEffectCustody::ExactStructuralByteSequenceField
+                    && schema.custody == StructuralEffectCustody::ExactStructuralByteSequenceField
                     && schema.external_effect == StructuralEffectExternalEffect::None
                     && schema.frontier
                         == StructuralEffectFrontierPolicy::RequiresAndKeepsStructuralPlace
@@ -630,18 +617,18 @@ fn validate_structural_effect_schema(
             StructuralEffectAction::StoreByteSequenceField
             | StructuralEffectAction::StoreByteViewField => {
                 schema.result == StructuralEffectResultShape::Unit
-                    && schema.custody
-                        == StructuralEffectCustody::ExactStructuralByteSequenceField
+                    && schema.custody == StructuralEffectCustody::ExactStructuralByteSequenceField
                     && schema.external_effect == StructuralEffectExternalEffect::None
                     && schema.frontier
                         == StructuralEffectFrontierPolicy::RequiresAndKeepsStructuralPlace
             }
-            StructuralEffectAction::EstablishByteSequenceSubslice => schema.result
-                == StructuralEffectResultShape::Structural
-                && schema.custody == StructuralEffectCustody::ExactImmutableByteView
-                && schema.external_effect == StructuralEffectExternalEffect::None
-                && schema.frontier
-                    == StructuralEffectFrontierPolicy::RequiresViewAndEstablishesBorrowedView,
+            StructuralEffectAction::EstablishByteSequenceSubslice => {
+                schema.result == StructuralEffectResultShape::Structural
+                    && schema.custody == StructuralEffectCustody::ExactImmutableByteView
+                    && schema.external_effect == StructuralEffectExternalEffect::None
+                    && schema.frontier
+                        == StructuralEffectFrontierPolicy::RequiresViewAndEstablishesBorrowedView
+            }
             StructuralEffectAction::ReadByteSequence => {
                 schema.result == StructuralEffectResultShape::Byte
                     && schema.custody == StructuralEffectCustody::ExactImmutableByteView
@@ -664,12 +651,13 @@ fn validate_structural_effect_schema(
                         == StructuralEffectFrontierPolicy::RequiresAndKeepsStructuralPlace
             }
             StructuralEffectAction::EstablishElementView
-            | StructuralEffectAction::EstablishMutableElementView => schema.result
-                == StructuralEffectResultShape::Structural
-                && schema.custody == StructuralEffectCustody::ExactElementViewSource
-                && schema.external_effect == StructuralEffectExternalEffect::None
-                && schema.frontier
-                    == StructuralEffectFrontierPolicy::RequiresViewAndEstablishesBorrowedView,
+            | StructuralEffectAction::EstablishMutableElementView => {
+                schema.result == StructuralEffectResultShape::Structural
+                    && schema.custody == StructuralEffectCustody::ExactElementViewSource
+                    && schema.external_effect == StructuralEffectExternalEffect::None
+                    && schema.frontier
+                        == StructuralEffectFrontierPolicy::RequiresViewAndEstablishesBorrowedView
+            }
             StructuralEffectAction::ReadElementViewLength => {
                 schema.result == StructuralEffectResultShape::ElementCount
                     && schema.custody == StructuralEffectCustody::ExactElementViewMetadata
@@ -691,18 +679,20 @@ fn validate_structural_effect_schema(
                     && schema.frontier
                         == StructuralEffectFrontierPolicy::RequiresAndKeepsStructuralPlace
             }
-            StructuralEffectAction::EstablishElementViewSubslice => schema.result
-                == StructuralEffectResultShape::Structural
-                && schema.custody == StructuralEffectCustody::ExactImmutableElementView
-                && schema.external_effect == StructuralEffectExternalEffect::None
-                && schema.frontier
-                    == StructuralEffectFrontierPolicy::RequiresViewAndEstablishesBorrowedView,
-            StructuralEffectAction::StorePrimitive => schema.result
-                == StructuralEffectResultShape::Unit
-                && schema.custody == StructuralEffectCustody::ExactWriteOnlyPrimitiveRoot
-                && schema.external_effect == StructuralEffectExternalEffect::None
-                && schema.frontier
-                    == StructuralEffectFrontierPolicy::RequiresAndKeepsWriteOnlyPrimitivePlace,
+            StructuralEffectAction::EstablishElementViewSubslice => {
+                schema.result == StructuralEffectResultShape::Structural
+                    && schema.custody == StructuralEffectCustody::ExactImmutableElementView
+                    && schema.external_effect == StructuralEffectExternalEffect::None
+                    && schema.frontier
+                        == StructuralEffectFrontierPolicy::RequiresViewAndEstablishesBorrowedView
+            }
+            StructuralEffectAction::StorePrimitive => {
+                schema.result == StructuralEffectResultShape::Unit
+                    && schema.custody == StructuralEffectCustody::ExactWriteOnlyPrimitiveRoot
+                    && schema.external_effect == StructuralEffectExternalEffect::None
+                    && schema.frontier
+                        == StructuralEffectFrontierPolicy::RequiresAndKeepsWriteOnlyPrimitivePlace
+            }
             StructuralEffectAction::StoreScalarField => {
                 schema.result == StructuralEffectResultShape::Unit
                     && schema.custody == StructuralEffectCustody::ExactStructuralScalarField
@@ -742,31 +732,36 @@ fn validate_structural_effect_schema(
                     && schema.external_effect == StructuralEffectExternalEffect::None
                     && schema.frontier == StructuralEffectFrontierPolicy::AddsAffinePlace
             }
-            StructuralEffectAction::EstablishStructuralArray => schema.result
-                == StructuralEffectResultShape::Structural
-                && schema.custody == StructuralEffectCustody::ExactStructuralArray
-                && schema.external_effect == StructuralEffectExternalEffect::None
-                && schema.frontier
-                    == StructuralEffectFrontierPolicy::TransfersOwnedChildrenAndAddsOwnedPlace,
-            StructuralEffectAction::EstablishRecord => schema.result
-                == StructuralEffectResultShape::Structural
-                && schema.custody == StructuralEffectCustody::ExactRecord
-                && schema.external_effect == StructuralEffectExternalEffect::None
-                && schema.frontier
-                    == StructuralEffectFrontierPolicy::TransfersOwnedChildrenAndAddsOwnedPlace,
+            StructuralEffectAction::EstablishStructuralArray => {
+                schema.result == StructuralEffectResultShape::Structural
+                    && schema.custody == StructuralEffectCustody::ExactStructuralArray
+                    && schema.external_effect == StructuralEffectExternalEffect::None
+                    && schema.frontier
+                        == StructuralEffectFrontierPolicy::TransfersOwnedChildrenAndAddsOwnedPlace
+            }
+            StructuralEffectAction::EstablishRecord => {
+                schema.result == StructuralEffectResultShape::Structural
+                    && schema.custody == StructuralEffectCustody::ExactRecord
+                    && schema.external_effect == StructuralEffectExternalEffect::None
+                    && schema.frontier
+                        == StructuralEffectFrontierPolicy::TransfersOwnedChildrenAndAddsOwnedPlace
+            }
             StructuralEffectAction::EstablishScalarCase => {
                 schema.result == StructuralEffectResultShape::Structural
                     && schema.custody == StructuralEffectCustody::ExactScalarCase
                     && schema.external_effect == StructuralEffectExternalEffect::None
                     && schema.frontier == StructuralEffectFrontierPolicy::AddsOwnedPlace
             }
-            StructuralEffectAction::EstablishStructuralCase => schema.result
-                == StructuralEffectResultShape::Structural
-                && schema.custody == StructuralEffectCustody::ExactStructuralCase
-                && schema.external_effect == StructuralEffectExternalEffect::None
-                && schema.frontier
-                    == StructuralEffectFrontierPolicy::TransfersOwnedChildrenAndAddsOwnedPlace,
-            StructuralEffectAction::PackedIntegerUnary | StructuralEffectAction::PackedIntegerBinary | StructuralEffectAction::EstablishScalarArray => {
+            StructuralEffectAction::EstablishStructuralCase => {
+                schema.result == StructuralEffectResultShape::Structural
+                    && schema.custody == StructuralEffectCustody::ExactStructuralCase
+                    && schema.external_effect == StructuralEffectExternalEffect::None
+                    && schema.frontier
+                        == StructuralEffectFrontierPolicy::TransfersOwnedChildrenAndAddsOwnedPlace
+            }
+            StructuralEffectAction::PackedIntegerUnary
+            | StructuralEffectAction::PackedIntegerBinary
+            | StructuralEffectAction::EstablishScalarArray => {
                 schema.result == StructuralEffectResultShape::Structural
                     && schema.custody == StructuralEffectCustody::ExactScalarArray
                     && schema.external_effect == StructuralEffectExternalEffect::None

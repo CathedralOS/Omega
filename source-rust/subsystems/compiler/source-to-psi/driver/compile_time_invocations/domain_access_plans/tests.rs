@@ -1365,7 +1365,13 @@ fn three_domains_share_policy_code_and_keep_their_own_issuance_receipts() {
         "{}\ndomain Ticket::Second access StampAccess;\ndomain Ticket::Third access StampAccess;",
         include_str!("selected_access_plan_family.omg")
     );
-    let typed = typed_source(&source);
+    let typed = schema_customer_source::source_with_core(
+        &fixture_repository::root().join("source/library"),
+        &source,
+        semantic_vocabulary::PackageKeyIdentity::from_digest([0xA1; 32]).unwrap(),
+        &[],
+    )
+    .unwrap();
     let issuer = typed.realized_machine_named("stamp").unwrap().symbol;
     let policy = typed
         .domain_definitions

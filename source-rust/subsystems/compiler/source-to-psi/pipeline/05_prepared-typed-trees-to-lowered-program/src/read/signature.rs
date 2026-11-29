@@ -8629,11 +8629,14 @@ impl<'p> Converter<'p, '_> {
                     self.signature.arena.apply_arguments(head, &actuals)
                 }
                 ClauseOperand::Application {
-                    declaration,
+                    declaration:
+                        semantic_vocabulary::ClauseDeclaration::Source {
+                            supplier: None,
+                            member,
+                        },
                     arguments,
-                } if declaration.supplier.is_none() => {
-                    let member =
-                        SymbolHandle::from_parts(declaration.member.0, declaration.member.1);
+                } => {
+                    let member = SymbolHandle::from_parts(member.0, member.1);
                     let operands: Vec<_> = arguments
                         .iter()
                         .map(|&argument| terms[argument as usize])
@@ -9323,6 +9326,14 @@ impl<'p> Converter<'p, '_> {
             .get(machine)
             .is_some_and(|signature| signature.result.is_some());
         match &expression.kind {
+            ExpressionKind::Block { statements, value } => {
+                let statements = statements.iter().collect::<Vec<_>>();
+                self.citations(law, machine, &statements, scope, script)?;
+                if let Some(value) = value {
+                    self.cite_within(law, machine, value, scope, script, nested)?;
+                }
+                Ok(())
+            }
             ExpressionKind::Call {
                 callee: CallTarget::Machine(_),
                 arguments,

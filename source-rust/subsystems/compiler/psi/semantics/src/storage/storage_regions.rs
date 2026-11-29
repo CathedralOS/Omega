@@ -1,6 +1,4 @@
-use semantic_vocabulary::{
-    CanonicalStructuralPathSegment, StructuralFieldId, StructuralTypeId,
-};
+use semantic_vocabulary::{CanonicalStructuralPathSegment, StructuralFieldId, StructuralTypeId};
 use terminal_psi::{
     StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape, live_field_by_id,
 };
@@ -36,8 +34,7 @@ pub(crate) fn projected_storage_region<'a>(
     let mut region = path[..static_length].to_vec();
     if static_length == path.len()
         && let Some(field) = field
-        && let Some(declaration) =
-            crate::runtime_structural_path_tip(declarations, root, &region)
+        && let Some(declaration) = crate::runtime_structural_path_tip(declarations, root, &region)
         && let StructuralTypeShape::Record { fields, .. } = &declaration.shape
         && let Some(field) = live_field_by_id(fields, field)
     {
@@ -64,8 +61,7 @@ pub(crate) fn canonical_field_storage_region<'a>(
         .enumerate()
     {
         match segment {
-            CanonicalStructuralPathSegment::Case(_)
-            | CanonicalStructuralPathSegment::Referent => {
+            CanonicalStructuralPathSegment::Case(_) | CanonicalStructuralPathSegment::Referent => {
                 return Vec::new();
             }
             CanonicalStructuralPathSegment::FixedIndex(index) => {

@@ -219,6 +219,17 @@ pub(crate) struct DeclarationSelection {
     pub owner: SymbolHandle,
 }
 
+/// The concrete row a symbolic contract application selected and the equality
+/// relating that operation to a call of its implementation.
+pub(crate) struct AppliedOperation {
+    pub owner: MachineId,
+    pub supplier: SymbolHandle,
+    pub requirement: SymbolHandle,
+    pub realization: SymbolHandle,
+    pub declaration: semantic_vocabulary::ClauseDeclaration,
+    pub statement: semantic_vocabulary::Proposition,
+}
+
 pub(crate) struct Program<'t> {
     pub(crate) field_openings: field_openings::FieldOpenings,
     type_purpose: storage_metadata::TypePurpose,
@@ -332,7 +343,7 @@ pub(crate) struct Program<'t> {
     /// (`clause_terms::closed_conformance_requirement`), with what a call
     /// of it returns over its own formals, by the machine whose contract
     /// names it. Lowering hands each to the machines it was read for.
-    pub(crate) applied_operations: Vec<(MachineId, SymbolHandle, semantic_vocabulary::Proposition)>,
+    pub(crate) applied_operations: Vec<AppliedOperation>,
     /// Each member of an implementation whose own written contract ensures
     /// something, with those clauses over its formals and result, read
     /// before its caller-facing contract became its requirement's
@@ -364,6 +375,7 @@ pub(crate) struct Program<'t> {
     rigid: bool,
     /// The machines that are a requirement's contract with no body.
     pub requirements: Vec<MachineId>,
+    pub(crate) root_witness_callees: Vec<(MachineId, MachineId, crate::body::Signature)>,
     /// Stubbed requirement callees whose original body does not return normally.
     pub(crate) non_returning_requirements: Vec<MachineId>,
     /// Only the ordinary/callable header reader allocates this family. Record
@@ -454,6 +466,13 @@ pub(crate) struct Program<'t> {
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     /// The symbols each record type was resolved from, by the same identity.
     record_sources: IdTable<StructuralTypeId, places::RecordSource>,
+    record_applications: std::collections::BTreeMap<
+        (
+            usize,
+            Option<crate::source_state::type_identity::NormalizedTypeIdentity>,
+        ),
+        Vec<StructuralTypeId>,
+    >,
     package_witnesses: Vec<(SymbolHandle, StructuralTypeId)>,
     pub(crate) package_schemas: Vec<terminal_psi::TerminalPackageSchema>,
     /// The data declarations being resolved, outermost first: a declaration
@@ -684,6 +703,7 @@ impl<'t> Program<'t> {
             readiness: Vec::new(),
             rigid,
             requirements: Vec::new(),
+            root_witness_callees: Vec::new(),
             requirement_headers: Vec::new(),
             fixed_contracts: Vec::new(),
             subject_machines: Vec::new(),
@@ -714,6 +734,7 @@ impl<'t> Program<'t> {
             declared_domains: Vec::new(),
             inhabitation: Default::default(),
             record_sources: IdTable::default(),
+            record_applications: Default::default(),
             package_witnesses: Default::default(),
             package_schemas: Vec::new(),
             resolving: Vec::new(),

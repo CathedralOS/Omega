@@ -54,6 +54,7 @@ pub mod encoding {
 
     #[derive(Clone, Copy)]
     pub enum CoordinateTag {
+        Conformance,
         NamedCallable,
         SpecializedCallable,
         CapturedCallable,
@@ -82,6 +83,7 @@ pub mod encoding {
     impl Spelled for CoordinateTag {
         fn spelling(self) -> &'static str {
             match self {
+                Self::Conformance => "conformance",
                 Self::NamedCallable => "named-callable",
                 Self::SpecializedCallable => "specialized-callable",
                 Self::CapturedCallable => "captured-callable",

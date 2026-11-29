@@ -525,7 +525,12 @@ fn resolve_eager_bodies(
     timings: &mut CompileTimings,
 ) -> Result<resolution::DeferredResolvedFrontier, Vec<Diagnostic>> {
     let mut frontier = timings
-        .record_result(stages::RESOLVE, || resolution::resolve_deferred(request))
+        .record_result(stages::RESOLVE, || match body_demand {
+            BodyDemandRequest::DeclarationEntryFiles(files) => {
+                resolution::resolve_deferred_with_entry_files(request, files)
+            }
+            _ => resolution::resolve_deferred(request),
+        })
         .map_err(|rows| DiagnosticStage::Resolution.attribute(rows))?;
     if matches!(body_demand, BodyDemandRequest::Default) {
         loop {

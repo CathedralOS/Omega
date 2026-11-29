@@ -2,7 +2,8 @@ use super::*;
 use terminal_psi::StructuralArgument;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StructuralEffectObservation {    NativeCodeLayoutEstablished {
+pub enum StructuralEffectObservation {
+    NativeCodeLayoutEstablished {
         destination: semantic_vocabulary::PlaceId,
         machine: semantic_vocabulary::MachineId,
     },
@@ -315,22 +316,45 @@ pub(crate) fn structural_effect_leaf_observation_in(
                 range_obligation: *range_obligation,
             }
         }
-        (StructuralEffectAction::ExposeStorageAddress, OperationKind::StorageAddress { source })
-        | (StructuralEffectAction::ObserveStorageAlignment, OperationKind::StorageAlignment { source }) => {
+        (
+            StructuralEffectAction::ExposeStorageAddress,
+            OperationKind::StorageAddress { source },
+        )
+        | (
+            StructuralEffectAction::ObserveStorageAlignment,
+            OperationKind::StorageAlignment { source },
+        ) => {
             use terminal_psi::StorageLocationQuery;
             let query = if matches!(&operation.kind, OperationKind::StorageAddress { .. }) {
                 StorageLocationQuery::Address
             } else {
                 StorageLocationQuery::Alignment
             };
-            let result = operation.result.scalar().filter(|result| query.admits_result(result.scalar_type))
-                .ok_or(OperationSemanticError::StructuralEffectResultShapeMismatch(tag))?;
+            let result = operation
+                .result
+                .scalar()
+                .filter(|result| query.admits_result(result.scalar_type))
+                .ok_or(OperationSemanticError::StructuralEffectResultShapeMismatch(
+                    tag,
+                ))?;
             if source.access != terminal_psi::StructuralAccess::SharedBorrow {
-                return Err(OperationSemanticError::StructuralEffectResultShapeMismatch(tag));
+                return Err(OperationSemanticError::StructuralEffectResultShapeMismatch(
+                    tag,
+                ));
             }
             match query {
-                StorageLocationQuery::Address => StructuralEffectObservation::StorageAddressExposed { source: source.clone(), result: result.id },
-                StorageLocationQuery::Alignment => StructuralEffectObservation::StorageAlignmentObserved { source: source.clone(), result: result.id },
+                StorageLocationQuery::Address => {
+                    StructuralEffectObservation::StorageAddressExposed {
+                        source: source.clone(),
+                        result: result.id,
+                    }
+                }
+                StorageLocationQuery::Alignment => {
+                    StructuralEffectObservation::StorageAlignmentObserved {
+                        source: source.clone(),
+                        result: result.id,
+                    }
+                }
             }
         }
         (
@@ -667,13 +691,41 @@ pub(crate) fn structural_effect_leaf_observation_in(
             field: *field,
             value: *value,
         },
-        (StructuralEffectAction::PackedIntegerUnary, OperationKind::PackedIntegerUnary { operation: packed, source }) => {
-            let result = operation.result.structural().ok_or(OperationSemanticError::StructuralEffectSchemaMismatch(tag))?;
-            StructuralEffectObservation::PackedIntegerUnary { operation: *packed, destination: result.place, source: source.clone() }
+        (
+            StructuralEffectAction::PackedIntegerUnary,
+            OperationKind::PackedIntegerUnary {
+                operation: packed,
+                source,
+            },
+        ) => {
+            let result = operation
+                .result
+                .structural()
+                .ok_or(OperationSemanticError::StructuralEffectSchemaMismatch(tag))?;
+            StructuralEffectObservation::PackedIntegerUnary {
+                operation: *packed,
+                destination: result.place,
+                source: source.clone(),
+            }
         }
-        (StructuralEffectAction::PackedIntegerBinary, OperationKind::PackedIntegerBinary { operation: packed, left, right }) => {
-            let result = operation.result.structural().ok_or(OperationSemanticError::StructuralEffectSchemaMismatch(tag))?;
-            StructuralEffectObservation::PackedIntegerBinary { operation: *packed, destination: result.place, left: left.clone(), right: right.clone() }
+        (
+            StructuralEffectAction::PackedIntegerBinary,
+            OperationKind::PackedIntegerBinary {
+                operation: packed,
+                left,
+                right,
+            },
+        ) => {
+            let result = operation
+                .result
+                .structural()
+                .ok_or(OperationSemanticError::StructuralEffectSchemaMismatch(tag))?;
+            StructuralEffectObservation::PackedIntegerBinary {
+                operation: *packed,
+                destination: result.place,
+                left: left.clone(),
+                right: right.clone(),
+            }
         }
         (
             StructuralEffectAction::EstablishScalarArray,
@@ -788,9 +840,7 @@ pub(crate) fn structural_effect_leaf_observation_in(
                     path.iter()
                         .copied()
                         .chain(std::iter::once(
-                            semantic_vocabulary::CanonicalStructuralPathSegment::Field(
-                                *field,
-                            ),
+                            semantic_vocabulary::CanonicalStructuralPathSegment::Field(*field),
                         ))
                         .collect(),
                 ),
@@ -839,10 +889,7 @@ pub(crate) fn structural_effect_leaf_observation_in(
                 machine: *machine,
             }
         }
-        (
-            StructuralEffectAction::EstablishRecord,
-            OperationKind::EstablishRecord { fields },
-        ) => {
+        (StructuralEffectAction::EstablishRecord, OperationKind::EstablishRecord { fields }) => {
             let result = operation
                 .result
                 .structural()
@@ -880,12 +927,8 @@ pub fn same_descriptor_coordinate(
             .zip(&right.path)
             .all(|(left, right)| match (left, right) {
                 (
-                    terminal_psi::StructuralPathSegment::RuntimeIndex {
-                        index: left, ..
-                    },
-                    terminal_psi::StructuralPathSegment::RuntimeIndex {
-                        index: right, ..
-                    },
+                    terminal_psi::StructuralPathSegment::RuntimeIndex { index: left, .. },
+                    terminal_psi::StructuralPathSegment::RuntimeIndex { index: right, .. },
                 ) => left == right,
                 _ => left == right,
             })

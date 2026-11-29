@@ -886,6 +886,50 @@ impl Program<'_> {
         Ok(())
     }
 
+    /// Form a scalar index under the static parameters of its declaration.
+    /// Closed applications evaluate it using their actual arguments.
+    pub(in crate::read) fn template_scalar_expression_type(
+        &mut self,
+        machine: MachineId,
+        declaration: SymbolHandle,
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+        expression: crate::source_state::expression::ExpressionHandle,
+        expected: Option<semantic_vocabulary::ScalarType>,
+    ) -> Checked<crate::body::ValueType> {
+        use super::clause_terms::ClauseUse;
+        use super::contracts::{ClauseScope, ResultTerm};
+        use crate::source_state::data::TypeParameterKind;
+        use semantic_vocabulary::{ScalarTerm, ValueId};
+        let unavailable = |reason| refuse_at(machine, Unserved::Type(reason));
+        let referenced =
+            crate::source_state::references::collect_expression_references(self.typed, expression);
+        let mut bound = Vec::new();
+        for parameter in parameters {
+            if let TypeParameterKind::Const { type_reference } = parameter.kind
+                && referenced.symbols.contains(&parameter.symbol)
+            {
+                let scalar_type = self.scalar_type(machine, type_reference)?;
+                let value = ValueId::new(bound.len() as u64 + 1)
+                    .ok_or_else(|| unavailable("too many scalar index parameters"))?;
+                bound.push((parameter.symbol, ScalarTerm::value(value, scalar_type)));
+            }
+        }
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &bound,
+            owner: declaration,
+            result: ResultTerm::Absent("a static index has no result binding"),
+            subject: None,
+            formal_fields: false,
+            logical: None,
+        };
+        let (_, value_type) = self
+            .clause_term(machine, &scope, expression, ClauseUse::Scalar(expected))?
+            .scalar(machine)?;
+        Ok(value_type)
+    }
+
     /// Form an open type in the declaration that owns its binders. A field
     /// and an alias expansion can name the same type before it has storage.
     fn template_type(
@@ -1006,7 +1050,8 @@ impl Program<'_> {
                                 depth + 1,
                             )?;
                         }
-                        TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } => {
+                        TypeParameterKind::Const { type_reference }
+                        | TypeParameterKind::Value { type_reference } => {
                             // A `const` formal needs a static argument; a
                             // value formal also takes this header's value
                             // binder.
@@ -1026,7 +1071,31 @@ impl Program<'_> {
                                     .static_const_literal_from_type_reference(*argument)
                                     .is_none()
                             {
-                                return Err(unserved());
+                                let TypeReferenceNode::ConstExpression(expression) =
+                                    typed.type_reference_table.type_reference(*argument)
+                                else {
+                                    return Err(unserved());
+                                };
+                                let expected = self.value_type(entry, type_reference)?;
+                                let crate::body::ValueType::Scalar(carrier, _) = expected else {
+                                    return Err(unserved());
+                                };
+                                let actual = self.template_scalar_expression_type(
+                                    entry,
+                                    declaration,
+                                    parameters,
+                                    *expression,
+                                    Some(carrier),
+                                )?;
+                                if expected != actual {
+                                    return Err(crate::reject(
+                                        entry,
+                                        crate::SourceOrigin::of(
+                                            typed.expression_table.source_span(*expression),
+                                        ),
+                                        "the computed type argument has another scalar carrier or qualification",
+                                    ));
+                                }
                             }
                         }
                         _ => return Err(unserved()),
@@ -1272,8 +1341,7 @@ pub(super) fn served_trait_header(
     Ok(())
 }
 
-/// The binder telescope of a trait: unbounded types and implementation
-/// binders with exactly one closed bound each, and nothing else.
+/// Check each trait binder before a conformance, parent, or requirement uses it.
 fn served_trait_parameters(
     typed: &crate::source_state::TypedTrees,
     declared: &crate::source_state::trait_definition::TraitDefinition,
@@ -1292,7 +1360,10 @@ fn served_trait_parameters(
             return Err("trait with a bounded type parameter");
         }
         match parameter.kind {
-            TypeParameterKind::Type => {}
+            TypeParameterKind::Type
+            | TypeParameterKind::Machine {
+                contract: crate::source_state::data::MachineParameterContract::RequirementIdentity,
+            } => {}
             TypeParameterKind::Const { type_reference }
                 if crate::source_state::canonical_const_carrier_is_supported(
                     typed,
@@ -1317,7 +1388,7 @@ fn served_trait_parameters(
                     return Err("implementation parameter bounded by an applied trait");
                 }
             }
-            _ => return Err("trait with a value, machine or proposition parameter"),
+            _ => return Err("trait with an unsupported static parameter"),
         }
     }
     if declared.conformance_bounds.len() != implementations {

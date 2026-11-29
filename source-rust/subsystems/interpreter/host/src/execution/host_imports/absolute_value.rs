@@ -3,7 +3,9 @@
 // envelope whose captured payload is read through the normal boundary storage
 // interface, and a `Unit` result explicitly discards the C return register.
 
-use calling_conventions::{BoundaryCallingApplication, CallSignature, ValueShape};
+use calling_conventions::{
+    BoundaryCallingApplication, BoundaryValueGraph, CallSignature, ValueShape,
+};
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, IntegerSign, IntegerType, IntegerValue, ScalarType,
 };
@@ -89,9 +91,8 @@ impl AbsoluteValueImport {
                 "abs calling application differs from its admitted signature",
             ));
         }
-        let envelope =
-            native_word_envelope(&application.signature, application.signature.parameters[0])
-                .map_err(invalid)?;
+        let parameter = application.signature.parameters[0];
+        let envelope = native_word_envelope(&application.signature, parameter).map_err(invalid)?;
         if envelope.byte_size != 4 || envelope.alignment != 4 {
             return Err(invalid(
                 "abs native argument must occupy one aligned 32-bit integer word",
@@ -105,12 +106,22 @@ impl AbsoluteValueImport {
                 ));
             }
         }
+        // A one-field record carries an integer but its calling convention can
+        // assign it an aggregate placement. Check the published parameter shape.
+        let parameter_shape = BoundaryValueGraph {
+            shapes: &application.signature.shapes,
+            fields: &application.signature.fields,
+        }
+        .classify(parameter, binding.boundary_entry_plan.call.policy)
+        .map_err(|diagnostic| {
+            TerminalRuntimeError::missing("runtime-host-foreign-call-abi", diagnostic)
+        })?;
         super::admit_exact_foreign_call(
             &signature,
             declaration,
             binding,
             &CallSignature {
-                parameters: vec![ValueShape::integer(4, 4)],
+                parameters: vec![parameter_shape],
                 result,
             },
         )?;

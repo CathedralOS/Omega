@@ -1784,7 +1784,7 @@ impl Program<'_> {
                         }
                     } else {
                         ClauseOperand::Application {
-                            declaration: ClauseDeclaration {
+                            declaration: ClauseDeclaration::Source {
                                 member: (target.arena_index(), target.generation()),
                                 supplier: None,
                             },
@@ -1862,7 +1862,7 @@ impl Program<'_> {
                         }
                     }
                     ClauseOperand::Application {
-                        declaration: ClauseDeclaration {
+                        declaration: ClauseDeclaration::Source {
                             member: (symbol.arena_index(), symbol.generation()),
                             supplier: None,
                         },
@@ -2188,10 +2188,16 @@ impl Program<'_> {
                                 .operand(id)?,
                         );
                     }
-                    let declaration = ClauseDeclaration {
-                        member: (member.arena_index(), member.generation()),
-                        supplier: supplier
-                            .map(|symbol| (symbol.arena_index(), symbol.generation())),
+                    let declaration = if let (Some(supplier), Some(realization)) =
+                        (supplier, &realization)
+                    {
+                        self.selected_clause_declaration(id, supplier, member, realization.symbol)?
+                    } else {
+                        ClauseDeclaration::Source {
+                            member: (member.arena_index(), member.generation()),
+                            supplier: supplier
+                                .map(|symbol| (symbol.arena_index(), symbol.generation())),
+                        }
                     };
                     if let Some(realization) = &realization {
                         let carriers = arguments
@@ -2203,7 +2209,13 @@ impl Program<'_> {
                             .ok_or_else(|| unavailable("clause application lost an operand"))?;
                         self.record_applied_operation(
                             id,
-                            realization.symbol,
+                            (
+                                supplier.ok_or_else(|| {
+                                    unavailable("realized operation has no supplier")
+                                })?,
+                                member,
+                                realization.symbol,
+                            ),
                             declaration,
                             &carriers,
                             result,
@@ -2397,7 +2409,7 @@ impl Program<'_> {
                         .clause_term(id, scope, cast.value, ClauseUse::Operand(carrier, values))?
                         .operand(id)?;
                     ClauseOperand::Application {
-                        declaration: ClauseDeclaration {
+                        declaration: ClauseDeclaration::Source {
                             member: (declaration.arena_index(), declaration.generation()),
                             supplier: None,
                         },
@@ -2531,7 +2543,7 @@ impl Program<'_> {
                         )?
                         .operand(id)?;
                     ClauseOperand::Application {
-                        declaration: ClauseDeclaration {
+                        declaration: ClauseDeclaration::Source {
                             member: (field.arena_index(), field.generation()),
                             supplier: None,
                         },
@@ -2558,7 +2570,7 @@ impl Program<'_> {
                         .clause_term(id, scope, cast.value, ClauseUse::Operand(carrier, values))?
                         .operand(id)?;
                     ClauseOperand::Application {
-                        declaration: ClauseDeclaration {
+                        declaration: ClauseDeclaration::Source {
                             member: (declaration.arena_index(), declaration.generation()),
                             supplier: None,
                         },
@@ -2598,7 +2610,10 @@ impl Program<'_> {
                 declaration,
                 arguments,
             } = &operand
-                && let Some((index, generation)) = declaration.supplier
+                && let ClauseDeclaration::Source {
+                    supplier: Some((index, generation)),
+                    ..
+                } = *declaration
                 && let Some(binding) = self
                     .static_contracts
                     .record_binding_mut(symbols::SymbolHandle::from_parts(index, generation))
@@ -3016,6 +3031,47 @@ impl Program<'_> {
         Ok(Some(Proposition::DeclarationIdentity(identity)))
     }
 
+    fn selected_clause_declaration(
+        &self,
+        id: MachineId,
+        supplier: SymbolHandle,
+        requirement: SymbolHandle,
+        realization: SymbolHandle,
+    ) -> Checked<ClauseDeclaration> {
+        if let Some(known) = self.applied_operations.iter().find(|operation| {
+            operation.supplier == supplier
+                && operation.requirement == requirement
+                && operation.realization == realization
+        }) {
+            return Ok(known.declaration);
+        }
+        let unavailable = |reason| refuse_at(id, Unserved::Contract(reason));
+        let mut identities = match self.publication {
+            terminal_codec::TerminalPublication::Portable => {
+                terminal_psi::TerminalIdentityTableBuilder::default()
+            }
+            _ => terminal_psi::TerminalIdentityTableBuilder::for_invocation(),
+        };
+        let sources = self
+            .exact_toolchain_sources()
+            .map_err(|_| unavailable("a selected operation has no exact toolchain source"))?;
+        let [supplier, requirement, realization] =
+            [supplier, requirement, realization].map(|symbol| {
+                crate::declare::nominal(self.typed, sources, symbol, &mut identities)
+                    .map_err(unavailable)
+            });
+        let text = |index| {
+            identities
+                .text(index)
+                .ok_or_else(|| unavailable("a selected operation has no declaration identity"))
+        };
+        Ok(ClauseDeclaration::selected(
+            text(supplier?)?,
+            text(requirement?)?,
+            text(realization?)?,
+        ))
+    }
+
     /// Record, for the machine `id` whose clause names a selected row's
     /// operation, what a call of the row's member returns: the operation
     /// applied to the member's own formals. Use the member's entry values
@@ -3023,15 +3079,17 @@ impl Program<'_> {
     fn record_applied_operation(
         &mut self,
         id: MachineId,
-        member: SymbolHandle,
+        (supplier, requirement, member): (SymbolHandle, SymbolHandle, SymbolHandle),
         declaration: ClauseDeclaration,
         carriers: &[ClauseCarrier],
         result: ValueType,
     ) -> Checked<()> {
         let unavailable = |what| refuse_at(id, Unserved::Contract(what));
         let typed = self.typed;
-        let Some(result_type) = result.scalar() else {
-            return Ok(());
+        let result_carrier = match result {
+            ValueType::Scalar(ty, _) => ClauseCarrier::Scalar(ty),
+            ValueType::Record(record, _, _) => ClauseCarrier::Structural(record),
+            ValueType::Rigid(_) => return Ok(()),
         };
         let entry = typed
             .machine_by_symbol(member)
@@ -3051,19 +3109,27 @@ impl Program<'_> {
             if erased || parameter.is_mutable {
                 return Ok(());
             }
-            let operand = match (borrowed, value_type.scalar()) {
+            let local_place = |position| -> Checked<ClauseOperand> {
+                let place = semantic_vocabulary::PlaceId::new(position)
+                    .ok_or_else(|| unavailable("formal place identity"))?;
+                Ok(ClauseOperand::Input(
+                    semantic_vocabulary::StructuralCaseSubject::new(place, Vec::new()),
+                ))
+            };
+            let operand = match (borrowed, value_type) {
                 (Some(reference), _)
                     if reference.access == language_core::ReferenceAccess::Shared =>
                 {
                     place_count += 1;
-                    let place = semantic_vocabulary::PlaceId::new(place_count)
-                        .ok_or_else(|| unavailable("formal place identity"))?;
-                    ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
-                        place,
-                        Vec::new(),
-                    ))
+                    local_place(place_count)?
                 }
-                (None, Some(ty)) => {
+                (None, ValueType::Record(record, ..))
+                    if carrier == ClauseCarrier::Structural(record) =>
+                {
+                    place_count += 1;
+                    local_place(place_count)?
+                }
+                (None, ValueType::Scalar(ty, _)) => {
                     if carrier != ClauseCarrier::Scalar(ty) {
                         return Err(unavailable(
                             "clause application differs from its member's input type",
@@ -3081,32 +3147,49 @@ impl Program<'_> {
         let applied =
             u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
         values.push(ClauseValue {
-            carrier: ClauseCarrier::Scalar(result_type),
+            carrier: result_carrier,
             operand: ClauseOperand::Application {
                 declaration,
                 arguments: (0..applied).collect(),
             },
         });
-        // The member's result follows its scalar inputs.
-        let result_value = semantic_vocabulary::ValueId::new(scalar_count + 1)
-            .ok_or_else(|| unavailable("result identity"))?;
+        // A result follows the formals in its own value or storage namespace.
+        let returned = match result {
+            ValueType::Scalar(ty, _) => {
+                let value = semantic_vocabulary::ValueId::new(scalar_count + 1)
+                    .ok_or_else(|| unavailable("result identity"))?;
+                ClauseOperand::Scalar(ScalarTerm::value(value, ty))
+            }
+            ValueType::Record(..) => {
+                let place = semantic_vocabulary::PlaceId::new(place_count + 1)
+                    .ok_or_else(|| unavailable("result place identity"))?;
+                ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
+                    place,
+                    Vec::new(),
+                ))
+            }
+            ValueType::Rigid(_) => return Ok(()),
+        };
         values.push(ClauseValue {
-            carrier: ClauseCarrier::Scalar(result_type),
-            operand: ClauseOperand::Scalar(ScalarTerm::value(result_value, result_type)),
+            carrier: result_carrier,
+            operand: returned,
         });
         let statement = Proposition::DeclarationIdentity(semantic_vocabulary::ClauseIdentity {
             values,
             left: applied,
             right: applied + 1,
         });
-        if !self
-            .applied_operations
-            .iter()
-            .any(|(machine, callee, known)| {
-                *machine == id && *callee == member && *known == statement
-            })
-        {
-            self.applied_operations.push((id, member, statement));
+        if !self.applied_operations.iter().any(|known| {
+            known.owner == id && known.realization == member && known.statement == statement
+        }) {
+            self.applied_operations.push(super::AppliedOperation {
+                owner: id,
+                supplier,
+                requirement,
+                realization: member,
+                declaration,
+                statement,
+            });
         }
         Ok(())
     }

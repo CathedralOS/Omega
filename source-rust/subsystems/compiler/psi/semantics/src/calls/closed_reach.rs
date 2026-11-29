@@ -58,9 +58,7 @@ pub(crate) fn validate_machine_application_arguments(
         .text(specialization.template_callable)
         .ok_or("machine application has no original callable identity")?;
     let mut commitment =
-        application_identity::conformance_identity::MachineApplicationCommitment::new(
-            callable,
-        )?;
+        application_identity::conformance_identity::MachineApplicationCommitment::new(callable)?;
     for parameter in &application.telescope {
         match parameter {
             ClosedReachParameter::Type { argument } => commitment.type_argument(argument)?,
@@ -95,9 +93,7 @@ fn validate_operational_contract<'identity>(
             service_identity,
         )? != commitment
     {
-        return Err(
-            "closed callback contract differs from its committed bounds or dependencies",
-        );
+        return Err("closed callback contract differs from its committed bounds or dependencies");
     }
     let evaluate = |term: &terminal_psi::ContractDependency<bool, Vec<u32>>,
                     suspension_axis: bool|
@@ -107,9 +103,7 @@ fn validate_operational_contract<'identity>(
             let Some(ClosedReachParameter::Machine(binding)) =
                 parameters.get(*parameter as usize).copied()
             else {
-                return Err(
-                    "closed callback dependency is outside its exact machine telescope",
-                );
+                return Err("closed callback dependency is outside its exact machine telescope");
             };
             possible |= if suspension_axis {
                 binding.selected_may_suspend
@@ -135,7 +129,8 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
         return Err("closed reach machine identities are ambiguous");
     }
     let services = module
-        .interfaces.services
+        .interfaces
+        .services
         .iter()
         .map(|service| (service.id, service))
         .collect::<BTreeMap<_, _>>();
@@ -177,8 +172,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             return Err("closed reach owner operation identities are ambiguous");
         }
         if operations.values().any(|operation| {
-            operation.static_reach_binding.is_some()
-                && operation.kind.module_invocation().is_none()
+            operation.static_reach_binding.is_some() && operation.kind.module_invocation().is_none()
         }) {
             return Err("closed reach marker is not an ordinary module invocation");
         }
@@ -211,9 +205,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             || declaration.map(|specialization| specialization.commitment)
                 != Some(application.specialization_commitment)
         {
-            return Err(
-                "closed reach application differs from its checked declaration commitment",
-            );
+            return Err("closed reach application differs from its checked declaration commitment");
         }
         if declaration.map(|specialization| specialization.template_semantic_declaration)
             != Some(application.template_identity)
@@ -228,8 +220,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             (Some(expected), Some(capture))
                 if expected.template_identity == capture.template_identity
                     && expected.template_commitment == capture.template_commitment
-                    && expected.specialization_commitment
-                        == capture.specialization_commitment =>
+                    && expected.specialization_commitment == capture.specialization_commitment =>
             {
                 identity(expected.template_identity)?;
             }
@@ -279,7 +270,10 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 "closed callback substitution differs from its published operational contract",
             );
         }
-        if invocations.values().any(|call| call.static_reach_binding.is_some()) {
+        if invocations
+            .values()
+            .any(|call| call.static_reach_binding.is_some())
+        {
             super::operational_dependencies::validate_body(module, machine, application)?;
         }
         if let Some(capture) = &application.capture {
@@ -323,9 +317,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                         || (binding.nominal_requirement.is_none()
                             && !binding.requirement_arguments.is_empty())
                     {
-                        return Err(
-                            "closed reach requirement lost its full declaration telescope",
-                        );
+                        return Err("closed reach requirement lost its full declaration telescope");
                     }
                     for argument in &binding.requirement_arguments {
                         identity(*argument)?;
@@ -369,10 +361,8 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                             )
                         }) || callee.published_service_ceiling != binding.selected_reach
                             || callee.declaration.as_ref().is_none_or(|declaration| {
-                                declaration.published_may_suspend
-                                    != binding.selected_may_suspend
-                                    || declaration.published_may_block
-                                        != binding.selected_may_block
+                                declaration.published_may_suspend != binding.selected_may_suspend
+                                    || declaration.published_may_block != binding.selected_may_block
                             })
                             || callee.crash_routes.is_empty() == binding.selected_may_crash
                         {
@@ -405,8 +395,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             .map(|call| call.binder)
             .collect::<BTreeSet<_>>();
         for dependency in &application.dependencies {
-            let Some(ClosedReachParameter::Machine(binding)) =
-                application.parameter(*dependency)
+            let Some(ClosedReachParameter::Machine(binding)) = application.parameter(*dependency)
             else {
                 return Err("closed reach dependency is outside its machine telescope");
             };
@@ -432,8 +421,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             if invocation.static_reach_binding != Some(call.binder) {
                 return Err("closed reach call differs from its invocation binder marker");
             }
-            let Some(ClosedReachParameter::Machine(binding)) =
-                application.parameter(call.binder)
+            let Some(ClosedReachParameter::Machine(binding)) = application.parameter(call.binder)
             else {
                 return Err("closed reach call is outside its machine telescope");
             };
@@ -448,19 +436,16 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                         .closed_reach_application
                         .as_ref()
                         .ok_or("closed reach schema callee lost its retained application")?;
-                    if identity(schema.template_identity)?
-                        != identity(selected.template_identity)?
+                    if identity(schema.template_identity)? != identity(selected.template_identity)?
                         || schema.template_commitment != selected.template_commitment
-                        || expected.specialization_commitment
-                            != selected.specialization_commitment
+                        || expected.specialization_commitment != selected.specialization_commitment
                         || expected.arguments.len() != selected.telescope.len()
                     {
                         return Err(
                             "closed reach schema call differs from its exact retained application",
                         );
                     }
-                    for (argument, parameter) in
-                        expected.arguments.iter().zip(&selected.telescope)
+                    for (argument, parameter) in expected.arguments.iter().zip(&selected.telescope)
                     {
                         let coordinate = match argument {
                             ClosedReachArgument::Type(identity)

@@ -267,8 +267,9 @@ conversion steps of a 65,536 budget for associativity, 1,660 and 1,659 for the
 two distributivity laws, 1,105 for commutativity. The largest law of
 `core/nat.omg` takes 5,628.
 
-For a finite sum applied to the theorem's type parameters, the checker
-proves each constructor case under its payload binders. A function binder
+For a sum applied to the theorem's type parameters, the checker proves each
+constructor case under its payload binders. A recursive citation on a
+constructor field supplies the induction hypothesis at that exact field. A function binder
 in a goal introduces an arbitrary function of its declared type. The kernel
 checks the resulting case analysis and function abstractions at the theorem's
 declared universe levels. Its producer certificate retains those levels for
@@ -549,6 +550,14 @@ caller passes the result to a private helper. Only the module's fingerprint
 records which body a caller's proof depended on: the per-fact dependency the
 specification asks for ("Using a body-derived fact records a dependency on
 that exact checked body") waits for dependency slices.
+
+A witness can use a helper with a narrower field-write guarantee by allowing
+the call to invalidate the whole mutable argument. The checker still judges
+the witness entry and the call. Before accepting the compilation, it matches
+the witness requirement to the checked root body, including its source
+declaration, fixed entry premises and promised results. A witness that needs
+to preserve a fact about a sibling field can be retried with the concrete
+helper body and its checked field writes.
 
 ## The rows are checked against the lowered form
 

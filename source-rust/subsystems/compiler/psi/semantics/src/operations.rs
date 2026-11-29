@@ -1,10 +1,8 @@
 //! Canonical semantic tags and judgments for Terminal Psi operations.
 
-
 use crate::scalars::scalar_leaf_schema::goal_free_scalar_leaf;
 use crate::{
-    GoalFreeScalarLeafSchema, ScalarLeafDenotation, ScalarLeafOperandShape,
-    ScalarLeafResultShape,
+    GoalFreeScalarLeafSchema, ScalarLeafDenotation, ScalarLeafOperandShape, ScalarLeafResultShape,
 };
 use semantic_vocabulary::{IntegerType, PropositionError, ScalarType, ValueId};
 use terminal_psi::OperationKind;

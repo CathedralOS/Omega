@@ -1,0 +1,4 @@
+text_greeting: builds Hello, Ada! in an explicit text buffer
+Hello, Ada!
+PASS: the greeting matched Hello, Ada! exactly (exit 70)
+[press Enter to close]

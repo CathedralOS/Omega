@@ -1,5 +1,10 @@
 use super::{Served, Stop, unserved};
-use crate::{TypedTrees, data::TypeParameterKind, trait_definition::{AppliedTraitScope, TraitApplicationArguments}, types::TypeReferenceHandle};
+use crate::{
+    TypedTrees,
+    data::TypeParameterKind,
+    trait_definition::{AppliedTraitScope, TraitApplicationArguments},
+    types::TypeReferenceHandle,
+};
 use symbols::SymbolHandle;
 
 /// The receiving trait application a nominal callback is judged against.

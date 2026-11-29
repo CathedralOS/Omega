@@ -7583,7 +7583,20 @@ impl<'a> Elaboration<'a> {
     ) -> Result<TermHandle, BoundedDenotationError> {
         match &proof.rule {
             ProofRule::StructuralCaseExhaustion => {
-                let term = self.denotation.data_case_exhaustion(&proof.conclusion)?;
+                let term = if crate::proof::boolean_case_exhaustion(&proof.conclusion) {
+                    let goal = self.denotation.denote(&proof.conclusion)?;
+                    let truth = self.denotation.denote(&Proposition::Truth)?;
+                    let witness = self
+                        .denotation
+                        .refl(self.denotation.two, self.denotation.two_zero);
+                    self.denotation
+                        .oriented_evidence(truth, goal, witness)?
+                        .ok_or(cert_err!(ProofError::RuleConclusionMismatch(
+                            "Boolean case exhaustion"
+                        )))?
+                } else {
+                    self.denotation.data_case_exhaustion(&proof.conclusion)?
+                };
                 self.rules
                     .insert(AcceptedProofRule::StructuralCaseExhaustion);
                 Ok(term)
@@ -9091,6 +9104,34 @@ mod tests {
     // ------------------------------------------------------------------------
     // 3. Booleans: truth tables, case analysis, linear size, non-boolean skip
     // ------------------------------------------------------------------------
+
+    #[test]
+    fn boolean_case_exhaustion_uses_only_the_scrutinee() {
+        let ctx = ctx_bool(&[0, 1]);
+        for literal in [false, true] {
+            let cases = |other| {
+                Proposition::Disjunction(vec![
+                    eq(bval(0), ScalarTerm::Boolean(literal)),
+                    eq(ScalarTerm::Boolean(!literal), other),
+                ])
+            };
+            let goal = cases(bval(0));
+            let proof = node(goal.clone(), ProofRule::StructuralCaseExhaustion);
+            let checked = verify_and_forge(&ctx, &goal, &[], &[], &proof);
+            assert_eq!(
+                certificate_assumption_closure(&checked.arena, &checked.certificate),
+                BTreeSet::from([0])
+            );
+            let wrong = cases(bval(1));
+            expect_err(
+                &ctx,
+                &wrong,
+                &[],
+                &[],
+                &node(wrong.clone(), ProofRule::StructuralCaseExhaustion),
+            );
+        }
+    }
 
     #[test]
     fn boolean_truth_tables_case_analysis_transport_and_linear_growth() {

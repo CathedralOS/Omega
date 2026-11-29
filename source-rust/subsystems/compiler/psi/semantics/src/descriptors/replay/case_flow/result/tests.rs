@@ -1,7 +1,5 @@
 use super::*;
-use crate::descriptors::descriptor_lifetimes::{
-    DescriptorFlowEdge, DescriptorFlowStep,
-};
+use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
 use semantic_vocabulary::{BlockId, OperationId};
 use terminal_psi::{StructuralCaseDeclaration, TerminalIdentityIndex};
 
@@ -20,10 +18,7 @@ fn machine(id: u64, root: u64, successors: &[Vec<u32>]) -> DescriptorMachine {
             place: place(root).root,
             definition: DescriptorDefinition::Local,
         }],
-        place_types: BTreeMap::from([(
-            place(root).root,
-            StructuralTypeId::new(1).unwrap(),
-        )]),
+        place_types: BTreeMap::from([(place(root).root, StructuralTypeId::new(1).unwrap())]),
         entry: position(0),
         flow: successors
             .iter()
@@ -76,12 +71,8 @@ fn machine(id: u64, root: u64, successors: &[Vec<u32>]) -> DescriptorMachine {
 
 #[test]
 fn indexed_case_subjects_validate_types_without_granting_cell_facts() {
-    use crate::descriptor_lifetimes::{
-        DescriptorContentsQuery, DescriptorContentsStep,
-    };
-    use semantic_vocabulary::{
-        IntegerSign, IntegerType, ScalarTerm, ScalarType, ValueId,
-    };
+    use crate::descriptor_lifetimes::{DescriptorContentsQuery, DescriptorContentsStep};
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarTerm, ScalarType, ValueId};
 
     let selected = StructuralTypeId::new(1).unwrap();
     let array = StructuralTypeId::new(2).unwrap();
@@ -125,9 +116,7 @@ fn indexed_case_subjects_validate_types_without_granting_cell_facts() {
                 element: selected,
                 selector: Some(Box::new(ScalarTerm::value(
                     ValueId::new(1).unwrap(),
-                    ScalarType::Integer(
-                        IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
-                    ),
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
                 ))),
             }],
         }),
@@ -172,8 +161,7 @@ fn indexed_case_subjects_validate_types_without_granting_cell_facts() {
     malformed[0]
         .case_successors
         .insert(position(0), vec![(forged.clone(), true)]);
-    let receiver =
-        Replay::with_slot_kind(&types, &malformed, DescriptorSlotKind::References);
+    let receiver = Replay::with_slot_kind(&types, &malformed, DescriptorSlotKind::References);
     assert!(validate_graph(&receiver, &malformed[0]).is_none());
     let mut forged = predicate.clone();
     forged.case = StructuralCaseId::new(99).unwrap();
@@ -181,8 +169,7 @@ fn indexed_case_subjects_validate_types_without_granting_cell_facts() {
     malformed[0]
         .case_successors
         .insert(position(0), vec![(forged.clone(), true)]);
-    let receiver =
-        Replay::with_slot_kind(&types, &malformed, DescriptorSlotKind::References);
+    let receiver = Replay::with_slot_kind(&types, &malformed, DescriptorSlotKind::References);
     assert!(validate_graph(&receiver, &malformed[0]).is_none());
     forged.case = predicate.case;
     forged.subject = DescriptorFlowSource::Unavailable(place(1).root);
@@ -228,9 +215,7 @@ fn completed_return_tags_union_all_exits_and_unknown_or_public_returns_grant_not
             DescriptorInvocation {
                 native_address_arguments: Vec::new(),
                 scalar_arguments: Vec::new(),
-                owner: DescriptorInvocationOwner::Operation(
-                    OperationId::new(1).unwrap(),
-                ),
+                owner: DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap()),
                 target: DescriptorInvocationTarget::Machine(MachineId::new(2).unwrap()),
                 arguments: vec![],
                 argument_contents: vec![],

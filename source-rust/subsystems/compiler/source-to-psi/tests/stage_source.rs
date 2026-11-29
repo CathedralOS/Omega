@@ -2,10 +2,10 @@
 use declaration_scope::ProductDeclarationScope;
 use semantic_vocabulary::{PackageKeyIdentity, source_selections::ProductTarget};
 use source_admission::{RetainedDeclaration, SourceOrigin, SourceResolutionStratum};
+use source_compiler::compile_product::ProductSourceInputs;
 use source_compiler::representations::declaration_selection::{
     DescribedProductEntry, ProductEntryBinding, RootBindingSelection,
 };
-use source_compiler::compile_product::ProductSourceInputs;
 use source_compiler::representations::source_inputs::SourceMap;
 use source_compiler::representations::source_symbols::SourceScopedTopLevelBinding;
 use source_compiler::{StageSource, compile};
@@ -69,6 +69,72 @@ fn product<'a>(
                 lowered_program_to_checked_program::DEFAULT_PROOF_INDEX_EXPANSION_TERMS as u64,
         },
     })
+}
+
+#[test]
+fn a_mutable_callee_must_establish_the_result_promised_by_its_witness() {
+    let package = PackageKeyIdentity::from_digest([0x61; 32]).unwrap();
+    let source = "public data Pair { first: u8; second: u8; }
+        trait Fill { machine fill(pair: @mutable Pair) -> u8 ensures result == 2u8; }
+        public machine update(pair: @mutable Pair) -> u8 ensures result == VALUE {
+            $pair = Pair { first: 1u8, second: 2u8 };
+            VALUE
+        }
+        Impl satisfies Fill {
+            machine fill(pair: @mutable Pair) -> u8 { update(@mutable $pair) }
+        }
+        machine main() {}";
+    let build = |value| {
+        let (files, root) = captured(package, &source.replace("VALUE", value));
+        compile(product(files, root, package, &[]).unwrap(), None)
+    };
+    build("2u8").expect("the helper establishes the conformance guarantee");
+    let errors = build("1u8").expect_err("the helper proves a different result");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("guarantee") || error.message.contains("ensures")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_witness_reuses_only_a_helper_that_establishes_its_field_write() {
+    let package = PackageKeyIdentity::from_digest([0x62; 32]).unwrap();
+    let source = "public data Pair { first: u8; second: u8; }
+        trait Fill { machine fill(pair: @mutable Pair) -> u8 ensures result == PROMISE; }
+        public machine update(pair: @mutable Pair) -> u8 ensures result == 7u8 {
+            ASSIGNMENT
+            pair.first
+        }
+        Impl satisfies Fill {
+            machine fill(pair: @mutable Pair) -> u8 { update(@mutable $pair) }
+        }
+        machine main() {}";
+    for (assignment, promise, establishes) in [
+        ("pair.first = 7u8;", "7u8", true),
+        ("pair.second = 7u8;", "7u8", false),
+        ("", "7u8", false),
+        ("pair.first = 7u8;", "8u8", false),
+    ] {
+        let source = source
+            .replace("ASSIGNMENT", assignment)
+            .replace("PROMISE", promise);
+        let (files, root) = captured(package, &source);
+        let result = compile(product(files, root, package, &[]).unwrap(), None);
+        if establishes {
+            result.expect("the helper writes the field it returns");
+        } else {
+            let errors = result.expect_err("the helper must establish its postcondition");
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.message.contains("guarantee")
+                        || error.message.contains("ensures")),
+                "{errors:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -210,7 +276,9 @@ fn a_recursive_view_must_reborrow_its_last_live_carrier() {
     let (files, root) = captured(package, independent);
     let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
     assert!(
-        errors.iter().any(|error| error.message.contains("reference formation overlaps another activation")),
+        errors.iter().any(|error| error
+            .message
+            .contains("reference formation overlaps another activation")),
         "{errors:?}"
     );
 }
@@ -332,9 +400,9 @@ fn the_core_iterator_instantiates_its_callback_borrow_for_each_element() {
     let (files, root) = captured(package, &broken);
     let diagnostics = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
     assert!(
-        diagnostics.iter().any(|diagnostic| diagnostic
-            .message
-            .contains("cannot prove requires clause")),
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("cannot prove requires clause")),
         "an exclusive callback must reestablish its element default: {diagnostics:?}"
     );
 }
@@ -677,7 +745,9 @@ fn a_requirement_reads_nested_nominal_arguments_in_its_own_type_scope() {
     );
     let errors = check(&wrong).expect_err("the second provider promises a different record");
     assert!(
-        errors.iter().any(|error| error.message.contains("differs from its requirement")),
+        errors
+            .iter()
+            .any(|error| error.message.contains("differs from its requirement")),
         "{errors:?}"
     );
 }
@@ -717,7 +787,9 @@ fn a_requirement_keeps_its_domain_index_inside_a_record_result() {
     );
     let errors = check(&wrong).expect_err("the writer returns a receipt issued to another policy");
     assert!(
-        errors.iter().any(|error| error.message.contains("differs from its requirement")),
+        errors
+            .iter()
+            .any(|error| error.message.contains("differs from its requirement")),
         "{errors:?}"
     );
 }
@@ -858,7 +930,8 @@ fn a_generic_call_forwards_the_callers_const_service_argument() {
 #[test]
 fn recursion_substitutes_a_forwarded_callbacks_published_reach() {
     let package = PackageKeyIdentity::from_digest([0x7a; 32]).unwrap();
-    let source = "boundary trait Feed { machine load() -> u32 reaches Feed crashes none terminates; }
+    let source =
+        "boundary trait Feed { machine load() -> u32 reaches Feed crashes none terminates; }
         trait Number { machine answer() -> u32 terminates; }
         machine seven() -> u32 satisfies Number::answer reaches none { 7u32 }
         machine repeat<const F: Number::answer>(count: u32) -> u32 {
@@ -1156,7 +1229,8 @@ fn a_description_for_the_same_name_and_span_in_another_package_is_refused() {
             slot: slot.into(),
         }),
     };
-    let diagnostics = compile(product(files, root, package, &[executed]).unwrap(), None).unwrap_err();
+    let diagnostics =
+        compile(product(files, root, package, &[executed]).unwrap(), None).unwrap_err();
     assert!(
         diagnostics[0]
             .message
@@ -1960,8 +2034,10 @@ fn a_cast_in_a_membership_operand_must_establish_its_domain() {
         } else {
             let errors = result.expect_err("an empty Op predicate cannot erase an unproved cast");
             assert!(
-                errors.iter().any(|error| error.message.contains("cannot prove")
-                    && error.message.contains("Word::Placed")),
+                errors
+                    .iter()
+                    .any(|error| error.message.contains("cannot prove")
+                        && error.message.contains("Word::Placed")),
                 "{errors:?}"
             );
         }
@@ -1985,7 +2061,10 @@ fn scalar_predicates_read_self_on_their_own_carrier() {
         let result = compile(product(files, root, package, &[]).unwrap(), None);
         if let Some(reason) = refusal {
             let errors = result.expect_err("ordinary source still needs its declared operator");
-            assert!(errors.iter().any(|error| error.message.contains(reason)), "{errors:?}");
+            assert!(
+                errors.iter().any(|error| error.message.contains(reason)),
+                "{errors:?}"
+            );
         } else {
             result.expect("each predicate checks the completed integer at its declared carrier");
         }
@@ -2043,7 +2122,10 @@ fn an_indexed_domain_retains_the_members_of_its_applied_carrier() {
         let result = compile(product(files, root, package, &[]).unwrap(), None);
         if let Some(refusal) = refusal {
             let errors = result.expect_err("returning the segment must preserve its domain");
-            assert!(errors.iter().any(|error| error.message.contains(refusal)), "{errors:?}");
+            assert!(
+                errors.iter().any(|error| error.message.contains(refusal)),
+                "{errors:?}"
+            );
         } else {
             let program =
                 result.expect("the alias and expanded index describe the same live segment");
@@ -2457,18 +2539,24 @@ fn a_file_qualified_domain_still_requires_its_declared_carrier() {
             package,
             "machine value() -> u8 in |units|::Tag { 7u8 as + |units|::Tag }",
         );
-        let units = capture_file(
-            &mut files, "product", package, "units.omg", domains,
-        );
+        let units = capture_file(&mut files, "product", package, "units.omg", domains);
         let mut stage = product(files, root, package, &[]).unwrap();
         stage.parsed.roots.push(units);
-        stage.parsed.imports.push(SourceScopedTopLevelBinding::file_import(root, units, "units"));
+        stage
+            .parsed
+            .imports
+            .push(SourceScopedTopLevelBinding::file_import(
+                root, units, "units",
+            ));
         let result = compile(stage, None);
         if accepts_byte {
             result.expect("the selected file declares Tag on the operand type");
         } else {
             let errors = result.expect_err("a domain on u16 cannot qualify a u8");
-            assert!(errors.iter().any(|error| error.message.contains("Tag")), "{errors:?}");
+            assert!(
+                errors.iter().any(|error| error.message.contains("Tag")),
+                "{errors:?}"
+            );
         }
     }
 }
@@ -2599,9 +2687,9 @@ machine main() {}
     );
     let wrong_type = check(&changed).expect_err("the innermost type differs from both subjects");
     assert!(
-        wrong_type
-            .iter()
-            .any(|error| error.message.contains("Identity operand has no exact input observation")),
+        wrong_type.iter().any(|error| error
+            .message
+            .contains("Identity operand has no exact input observation")),
         "{wrong_type:?}"
     );
 

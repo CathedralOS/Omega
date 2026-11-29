@@ -26,6 +26,36 @@ fn a_const_argument_still_owes_its_declared_requirement() {
 }
 
 #[test]
+fn a_static_record_is_indexed_by_the_exact_selected_requirement() {
+    let source = r#"
+        boundary trait Timer {
+            machine tick() reaches none crashes none;
+            machine tock() reaches none crashes none;
+        }
+        trait Slot<machine Requirement> { machine read() -> u8; }
+        TimerSlot satisfies Slot<Timer::tick> { machine read() -> u8 { 5u8 } }
+        machine take<const C: Slot<Timer::tick>>() -> u8 { C::read() }
+        machine main() crashes Trap {
+            transition take::<TimerSlot>() == 5u8 {
+                true -> done(), false -> bad()
+            }
+            machine done() {}
+            machine bad() { crash Trap; }
+        }
+    "#;
+    program::assert_silent_return(source);
+    let concrete = source.replace("Timer::tick", "selected");
+    let concrete = format!("{concrete}\nmachine selected() {{}}");
+    let (output, report) = program::invoke(&concrete, &["--check"]);
+    assert!(output.status.success(), "{report}");
+
+    let wrong = source.replace("const C: Slot<Timer::tick>", "const C: Slot<Timer::tock>");
+    let (output, report) = program::invoke(&wrong, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("another declared schema"), "{report}");
+}
+
+#[test]
 fn nominal_callback_parameters_keep_their_distinct_selections() {
     program::assert_fixture_silent_return(&fixture_path("run", "nominal_static_arguments"));
 }
