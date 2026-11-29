@@ -131,14 +131,27 @@ pub(crate) fn plan_then_apply_with<Plan: Send, Error>(
     parallel: bool,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
-    mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<bool, Error>,
+    apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<bool, Error>,
 ) -> Result<(), Error> {
+    plan_then_apply_with_reusable(module, parallel, None, &[], plan, reads, apply)?;
+    Ok(())
+}
+
+pub(crate) fn plan_then_apply_with_reusable<Plan: Send, Error>(
+    module: &mut TerminalModule,
+    parallel: bool,
+    carried: Option<ReusableModuleAnalyses>,
+    dirty: &[usize],
+    plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
+    reads: impl Fn(&Plan) -> Option<&[MachineId]>,
+    mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<bool, Error>,
+) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
     let count = module.machines.len();
     let (advance, carried): (Vec<Option<Plan>>, Option<ReusableModuleAnalyses>) =
         if parallel && count >= 2 {
             use rayon::prelude::*;
             let module = &*module;
-            let walks = ModuleWalks::new(module);
+            let walks = ModuleWalks::from_reusable(module, carried, dirty);
             let advance = module
                 .machines
                 .par_iter()
@@ -170,7 +183,7 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
         &[terminal_psi::StructuralTypeDeclaration],
         Plan,
     ) -> Result<bool, Error>,
-) -> Result<(), Error> {
+) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
     let count = module.machines.len();
     // When every machine has an advance plan with a known read set, apply in
     // callees-first topological waves: a machine waits until all of its callees
@@ -264,7 +277,7 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
             }
             remaining = next;
         }
-        return Ok(());
+        return Ok((carried, dirty_slots));
     }
     // The machines an application changed so far, sorted.
     let mut changed: Vec<MachineId> = Vec::new();
@@ -340,7 +353,7 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
             }
         }
     }
-    Ok(())
+    Ok((None, Vec::new()))
 }
 
 /// How every caller reports an ownership walk that refused: the construct the
