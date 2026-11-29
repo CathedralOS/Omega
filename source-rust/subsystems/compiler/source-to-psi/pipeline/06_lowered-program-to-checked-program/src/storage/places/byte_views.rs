@@ -173,41 +173,6 @@ impl<'a> Storage<'a> {
         Ok(premises)
     }
 
-    fn descriptor_access(
-        &self,
-        root: PlaceId,
-        path: &[StructuralPathSegment],
-        concerns: Construct,
-        requested: StructuralAccess,
-    ) -> Checked<bool> {
-        let (multiplicity, authority) = if matches!(
-            self.root_kind(root, concerns)?,
-            StructuralPlaceKind::ByteSequenceLiteral { .. }
-        ) {
-            (
-                StructuralMultiplicity::Unrestricted,
-                StructuralAccess::SharedBorrow,
-            )
-        } else {
-            let source = terminal_semantics::structural_argument_source(self.lowered, root, 0)
-                .ok_or_else(|| {
-                    self.foreign(
-                        concerns,
-                        "a descriptor source has no actual storage declaration",
-                    )
-                })?;
-            (source.multiplicity, source.access)
-        };
-        Ok(terminal_semantics::reference_source_projection_accessible(
-            self.types.iter(),
-            self.root_type(root, concerns)?,
-            multiplicity,
-            authority,
-            path,
-            requested,
-        ))
-    }
-
     pub(super) fn byte_shape(
         &self,
         root: PlaceId,
@@ -501,7 +466,7 @@ impl<'a> Storage<'a> {
             ));
         }
         if backing.storage == terminal_semantics::CollectionStorage::Borrowed {
-            if !self.descriptor_access(source.place, &source.path, concerns, access)?
+            if !self.storage_access(source.place, &source.path, concerns, access)?
                 || !terminal_semantics::descriptor_reborrow_shapes_match(
                     &selected.shape,
                     source.access,
@@ -705,7 +670,7 @@ impl<'a> Storage<'a> {
             ));
         }
         if backing.storage != terminal_semantics::CollectionStorage::Borrowed
-            || !self.descriptor_access(
+            || !self.storage_access(
                 source.place,
                 &source.path,
                 concerns,
@@ -939,7 +904,7 @@ impl<'a> Storage<'a> {
             })
         );
         if !readable
-            || !self.descriptor_access(root, path, concerns, StructuralAccess::SharedBorrow)?
+            || !self.storage_access(root, path, concerns, StructuralAccess::SharedBorrow)?
         {
             return Err(self.unsupported(
                 concerns,
@@ -962,7 +927,7 @@ impl<'a> Storage<'a> {
             })
         );
         if !mutable
-            || !self.descriptor_access(root, &[], concerns, StructuralAccess::MutableBorrow)?
+            || !self.storage_access(root, &[], concerns, StructuralAccess::MutableBorrow)?
             || source.access == StructuralAccess::Owned
                 && source.multiplicity != StructuralMultiplicity::Affine
             || !source.qualifications.is_empty()
@@ -1052,7 +1017,7 @@ impl<'a> Storage<'a> {
         if !is_descriptor(&selected)
             || !is_descriptor(destination)
             || source.access != access
-            || !self.descriptor_access(source.place, &source.path, concerns, access)?
+            || !self.storage_access(source.place, &source.path, concerns, access)?
             || !terminal_semantics::descriptor_reborrow_shapes_match(
                 &selected,
                 source.access,
@@ -1148,12 +1113,7 @@ impl<'a> Storage<'a> {
                                 _ => false,
                             };
                         if valid
-                            && self.descriptor_access(
-                                backing,
-                                &projection.path,
-                                concerns,
-                                access,
-                            )?
+                            && self.storage_access(backing, &projection.path, concerns, access)?
                         {
                             continue;
                         }
@@ -1201,7 +1161,7 @@ impl<'a> Storage<'a> {
                         _ => false,
                     };
                     matching_backing
-                        && self.descriptor_access(backing, &enclosing.path, concerns, access)?
+                        && self.storage_access(backing, &enclosing.path, concerns, access)?
                 }
                 DescriptorCallOrigin::Literal { machine, place }
                     if !typed && access == StructuralAccess::SharedBorrow =>
@@ -1302,7 +1262,7 @@ impl<'a> Storage<'a> {
         if !matching_element
             || !is_descriptor(&selected)
             || source.access != access
-            || !self.descriptor_access(source.place, &source.path, concerns, access)?
+            || !self.storage_access(source.place, &source.path, concerns, access)?
         {
             return Err(self.unsupported(
                 concerns,
