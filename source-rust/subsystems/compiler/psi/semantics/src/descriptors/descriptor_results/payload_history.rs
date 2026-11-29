@@ -729,6 +729,25 @@ fn payload_contract_at_cut(
                             }
                         }
                     }
+                    None if machine.private_storage.typed_memory
+                        && machine.direct_call(current).is_some_and(|call| {
+                            matches!(call.target, DescriptorInvocationTarget::Machine(_))
+                        }) =>
+                    {
+                        retain_private_grants(
+                            types,
+                            machine,
+                            content_independent,
+                            &mut after.values,
+                            |root| {
+                                machine
+                                    .private_storage
+                                    .unexposed_locals
+                                    .binary_search(&root)
+                                    .is_ok()
+                            },
+                        );
+                    }
                     None => {
                         let private = machine.private_storage.at(current);
                         clear_except(&mut after.values, |place| {
@@ -765,14 +784,32 @@ fn payload_contract_at_cut(
                                             );
                                         }
                                     }
+                                    DescriptorPayloadTarget::Incoming(input) => {
+                                        retire_incoming_write(
+                                            types,
+                                            machine,
+                                            &input,
+                                            content_independent,
+                                            &mut after.values,
+                                        );
+                                    }
                                     DescriptorPayloadTarget::Storage {
                                         completed: Some(_), ..
-                                    }
-                                    | DescriptorPayloadTarget::Incoming(_) => {
-                                        clear(&mut after.values)
-                                    }
+                                    } => clear(&mut after.values),
                                 }
                             }
+                        }
+                        None if step.byte_write.is_some_and(|destination| {
+                            writes_incoming_bytes(types, machine, analysis, current, destination)
+                        }) =>
+                        {
+                            retain_private_grants(
+                                types,
+                                machine,
+                                content_independent,
+                                &mut after.values,
+                                |_| true,
+                            );
                         }
                         None => clear(&mut after.values),
                     }
@@ -1445,6 +1482,120 @@ fn observe_scalar(
         entry: None,
     });
     None
+}
+
+// A write through a reference supplied at entry cannot replace an owned
+// value in this invocation. Its referent may still alias other incoming
+// storage, so only grants independent of contents survive on inline values.
+fn retire_incoming_write(
+    types: &[StructuralTypeDeclaration],
+    machine: &DescriptorMachine,
+    input: &DescriptorContentsQuery,
+    content_independent: &[semantic_vocabulary::StructuralDomainId],
+    state: &mut PayloadContracts,
+) {
+    let Some(DescriptorDefinition::Parameter {
+        access,
+        structural_type,
+        ..
+    }) = machine.place_definition(input.root)
+    else {
+        return clear(state);
+    };
+    if *access == StructuralAccess::Owned
+        && !input
+            .inline_steps(types, *structural_type)
+            .is_some_and(|steps| steps.contains(&false))
+    {
+        return clear(state);
+    }
+    retain_private_grants(types, machine, content_independent, state, |_| true);
+}
+
+fn writes_incoming_bytes(
+    types: &[StructuralTypeDeclaration],
+    machine: &DescriptorMachine,
+    analysis: &mut DescriptorAnalysis<'_>,
+    position: DescriptorPosition,
+    destination: PlaceId,
+) -> bool {
+    let query = DescriptorContentsQuery::from_location(&DescriptorLocation::whole(destination));
+    let Some(&ty) = machine.place_types.get(&destination) else {
+        return false;
+    };
+    if !query
+        .access_byte_carrier(types, ty)
+        .flatten()
+        .is_some_and(|bytes| bytes.is_borrowed())
+    {
+        return false;
+    }
+    let Some(origins) = analysis.symbolic_contents_origins(machine.id, position, &query) else {
+        return false;
+    };
+    !origins.is_empty()
+        && origins.iter().all(|origin| {
+            let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                source,
+                projection,
+            }) = origin
+            else {
+                return false;
+            };
+            let Some(DescriptorDefinition::Parameter {
+                access,
+                structural_type,
+                ..
+            }) = machine.place_definition(*source)
+            else {
+                return false;
+            };
+            let Ok(path) = projection.captured_address_path() else {
+                return false;
+            };
+            *access != StructuralAccess::Owned
+                && crate::runtime_structural_path_tip(types.iter(), *structural_type, &path)
+                    .is_some_and(|selected| match &selected.shape {
+                        StructuralTypeShape::ByteSequence(bytes) => bytes.is_borrowed(),
+                        _ => false,
+                    })
+        })
+}
+
+fn retain_private_grants(
+    types: &[StructuralTypeDeclaration],
+    machine: &DescriptorMachine,
+    content_independent: &[semantic_vocabulary::StructuralDomainId],
+    state: &mut PayloadContracts,
+    unexposed: impl Fn(PlaceId) -> bool,
+) {
+    for (root, contract) in &mut state.0 {
+        let private = unexposed(*root)
+            && machine
+                .place_definition(*root)
+                .is_some_and(DescriptorDefinition::has_independent_storage);
+        let keep = |domain: &semantic_vocabulary::StructuralDomainId| {
+            private && content_independent.binary_search(domain).is_ok()
+        };
+        let carrier = contract.carrier;
+        let keep_projection = |row: &terminal_psi::StructuralPathQualification| {
+            keep(&row.domain)
+                && crate::canonical_inline_region(types.iter(), carrier, &row.path).is_some()
+        };
+        if contract.scalar_observations.is_empty()
+            && contract.qualifications.iter().all(keep)
+            && contract
+                .projected_qualifications
+                .iter()
+                .all(keep_projection)
+        {
+            continue;
+        }
+        let contract = Arc::make_mut(contract);
+        contract.scalar_observations.clear();
+        contract.qualifications.retain(keep);
+        contract.projected_qualifications.retain(keep_projection);
+    }
 }
 
 fn clear(state: &mut PayloadContracts) {

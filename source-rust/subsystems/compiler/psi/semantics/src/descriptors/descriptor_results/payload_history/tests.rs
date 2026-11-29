@@ -616,6 +616,98 @@ fn content_writes_keep_only_existing_content_independent_memberships() {
 }
 
 #[test]
+fn writing_incoming_storage_preserves_only_private_content_independent_grants() {
+    let (mut machine, mut contract) = forked_history(&[]);
+    let owned = machine.places[0].place;
+    let borrowed = PlaceId::new(2).unwrap();
+    machine.places.push(DescriptorPlace {
+        place: borrowed,
+        producer: None,
+        definition: DescriptorDefinition::Parameter {
+            position: 1,
+            access: StructuralAccess::MutableBorrow,
+            structural_type: contract.carrier,
+        },
+    });
+    let grant = semantic_vocabulary::StructuralDomainId::new(1).unwrap();
+    let predicate = semantic_vocabulary::StructuralDomainId::new(2).unwrap();
+    contract.qualifications = vec![grant, predicate];
+    let mut values = PayloadContracts::from([(owned, contract.clone()), (borrowed, contract)]);
+    let incoming = |root| DescriptorContentsQuery {
+        root,
+        steps: vec![],
+    };
+    retire_incoming_write(&[], &machine, &incoming(borrowed), &[grant], &mut values);
+    assert_eq!(values.get(&owned).unwrap().qualifications, vec![grant]);
+    assert!(values.get(&borrowed).unwrap().qualifications.is_empty());
+    retire_incoming_write(&[], &machine, &incoming(owned), &[grant], &mut values);
+    assert!(values.get(&owned).unwrap().qualifications.is_empty());
+}
+
+#[test]
+fn an_unexposed_local_keeps_the_grant_on_its_pointer_but_not_on_the_referent() {
+    use terminal_psi::{StructuralPathQualification, TerminalIdentityIndex};
+
+    let (machine, mut contract) = forked_history(&[]);
+    let root = machine.places[0].place;
+    let scalar = StructuralTypeDeclaration {
+        id: StructuralTypeId::new(3).unwrap(),
+        identity: TerminalIdentityIndex(3),
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        scalar_restriction: None,
+    };
+    let reference = StructuralTypeDeclaration {
+        id: StructuralTypeId::new(2).unwrap(),
+        identity: TerminalIdentityIndex(2),
+        shape: StructuralTypeShape::Reference {
+            referent: scalar.id,
+            access: StructuralAccess::SharedBorrow,
+        },
+        ..scalar.clone()
+    };
+    let array = StructuralTypeDeclaration {
+        id: contract.carrier,
+        identity: TerminalIdentityIndex(1),
+        shape: StructuralTypeShape::FixedArray {
+            element: reference.id,
+            length: terminal_psi::ArrayExtent::Literal(1),
+        },
+        ..scalar.clone()
+    };
+    let types = [array, reference, scalar];
+    let grant = semantic_vocabulary::StructuralDomainId::new(1).unwrap();
+    let pointer = StructuralPathQualification {
+        path: vec![StructuralPathSegment::FixedIndex(0)],
+        domain: grant,
+    };
+    let mut referent = pointer.clone();
+    referent.path.push(StructuralPathSegment::Referent);
+    contract.projected_qualifications = vec![pointer.clone(), referent];
+    let mut values = PayloadContracts::from([(root, contract)]);
+    retain_private_grants(&types, &machine, &[grant], &mut values, |_| true);
+    assert_eq!(
+        values.get(&root).unwrap().projected_qualifications,
+        vec![pointer]
+    );
+    retain_private_grants(&types, &machine, &[grant], &mut values, |_| false);
+    assert!(
+        values
+            .get(&root)
+            .unwrap()
+            .projected_qualifications
+            .is_empty()
+    );
+}
+
+#[test]
 fn retained_payload_snapshot_survives_later_writes_retirement_and_closure() {
     use semantic_vocabulary::{PropositionId, StructuralDomainId};
 

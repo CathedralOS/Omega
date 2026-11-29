@@ -1901,7 +1901,9 @@ fn adapt(
                 } => {
                     payload_writes.push(payload_query(*destination, path, *field));
                 }
-                O::ByteSequenceWrite { .. } | O::ByteSequenceStore { .. } => {
+                O::ByteSequenceWrite { destination, .. }
+                | O::ByteSequenceStore { destination, .. } => {
+                    step.byte_write = Some(*destination);
                     payload_writes.push(None);
                 }
                 O::ElementViewWrite {

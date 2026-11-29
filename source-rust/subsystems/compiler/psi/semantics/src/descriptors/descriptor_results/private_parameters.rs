@@ -9,6 +9,7 @@ use terminal_psi::{OperationKind, StructuralAccess, TerminalMachine, TerminalMod
 pub struct PrivateStorage {
     observations: Vec<DescriptorPosition>,
     roots: Vec<PlaceId>,
+    pub(crate) unexposed_locals: Vec<PlaceId>,
     pub(crate) case_tags: Vec<DescriptorLocation>,
     pub(crate) typed_memory: bool,
 }
@@ -131,17 +132,18 @@ pub(super) fn across_closed_observations(
     PrivateStorage {
         observations,
         roots,
+        unexposed_locals: Vec::new(),
         case_tags: Vec::new(),
         typed_memory: false,
     }
 }
 
-/// A caller's inline tag is private if no operation exposes or writes the value
-/// that contains it. Borrowing a selected field gives access only to that field.
+/// A caller's local home or inline tag stays private until an operation
+/// exposes the storage that contains it. Borrowing a selected field gives access only to that field.
 /// Taking a raw address also rules out this proof for the enclosing storage.
-pub(super) struct PrivateTags(Vec<(DescriptorLocation, bool)>);
+pub(super) struct PrivateLocations(Vec<(DescriptorLocation, bool)>);
 
-impl PrivateTags {
+impl PrivateLocations {
     pub(super) fn new(mut tags: Vec<DescriptorLocation>) -> Self {
         tags.sort_unstable();
         tags.dedup();
@@ -189,7 +191,7 @@ mod tests {
         let alias = DescriptorLocation::whole(PlaceId::new(2).unwrap());
 
         // A helper receives only the selected field, directly or through a reborrow.
-        let mut field_loan = PrivateTags::new(vec![tag.clone(), payload.clone()]);
+        let mut field_loan = PrivateLocations::new(vec![tag.clone(), payload.clone()]);
         field_loan.observe(payload.root, Some(&payload));
         field_loan.observe(alias.root, Some(&alias));
         assert_eq!(field_loan.finish(), vec![tag.clone()]);
@@ -197,7 +199,7 @@ mod tests {
         // Passing the sum to a helper exposes every nested tag. Forwarding an alias
         // to another helper does not recover the case that preceded its formation.
         for forwarded in [false, true] {
-            let mut whole_loan = PrivateTags::new(vec![tag.clone(), payload.clone()]);
+            let mut whole_loan = PrivateLocations::new(vec![tag.clone(), payload.clone()]);
             whole_loan.observe(tag.root, Some(&tag));
             if forwarded {
                 whole_loan.observe(alias.root, Some(&alias));
@@ -205,7 +207,7 @@ mod tests {
             assert!(whole_loan.finish().is_empty());
         }
 
-        let mut raw_address = PrivateTags::new(vec![tag.clone()]);
+        let mut raw_address = PrivateLocations::new(vec![tag.clone()]);
         raw_address.observe(payload.root, None);
         assert!(raw_address.finish().is_empty());
     }
