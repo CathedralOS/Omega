@@ -15,6 +15,13 @@ use super::{
 use crate::transaction::PackageCommandKind;
 use platform_custody::record_file::RecordFileError;
 
+/// The project declarations observed together under the publication lock.
+/// A standalone source may have a build workspace while both files are absent.
+pub(crate) struct ProjectFiles {
+    pub build: Option<Vec<u8>>,
+    pub lock: Option<Vec<u8>>,
+}
+
 pub struct PackageFileTransaction {
     directories: ProjectDirectories,
     project: RecordFileRoot,
@@ -101,26 +108,42 @@ impl PackageFileTransaction {
     }
 
     pub fn read_pair(&self) -> Result<(Vec<u8>, Option<Vec<u8>>), PackagePublicationError> {
+        let files = self.read_files()?;
+        let build = files.build.ok_or_else(|| {
+            io_error(
+                &self.project_root().join(BUILD_FILE),
+                std::io::ErrorKind::NotFound.into(),
+            )
+        })?;
+        Ok((build, files.lock))
+    }
+
+    pub(crate) fn read_files(&self) -> Result<ProjectFiles, PackagePublicationError> {
         if self.has_pending()? {
             return Err(PackagePublicationError::RecoveryRequired);
         }
-        let mut build = self
-            .project
-            .read(Path::new(BUILD_FILE), self.limits.files())?;
-        let mut lock = self
-            .project
-            .read_optional(Path::new(LOCK_FILE), self.limits.files())?;
-        let build_bytes = self.copy(build.bytes())?;
-        let lock_bytes = lock
-            .as_ref()
-            .map(|read| self.copy(read.bytes()))
-            .transpose()?;
-        build.verify_current(self.limits.files())?;
-        if let Some(lock) = &mut lock {
-            lock.verify_current(self.limits.files())?;
+        let limits = self.limits.files();
+        let mut lock = self.project.read_optional(Path::new(LOCK_FILE), limits)?;
+        let mut build = if lock.is_some() {
+            Some(self.project.read(Path::new(BUILD_FILE), limits)?)
+        } else {
+            self.project.read_optional(Path::new(BUILD_FILE), limits)?
+        };
+        let files = ProjectFiles {
+            build: build
+                .as_ref()
+                .map(|file| self.copy(file.bytes()))
+                .transpose()?,
+            lock: lock
+                .as_ref()
+                .map(|file| self.copy(file.bytes()))
+                .transpose()?,
+        };
+        for file in build.iter_mut().chain(lock.iter_mut()) {
+            file.verify_current(limits)?;
         }
         self.verify()?;
-        Ok((build_bytes, lock_bytes))
+        Ok(files)
     }
 
     pub fn publish(
