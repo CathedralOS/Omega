@@ -12,7 +12,8 @@ machine main() crashes Trap {
     match unsigned_id::<1u64>(1u1) == 1u1
         && unsigned_id::<13u64>(8191u13) == 8191u13
         && unsigned_id::<24u64>(16777215u24) == 16777215u24
-        && signed_id::<13u64>(-37i13) == -37i13 {
+        && signed_id::<13u64>(-37i13) == -37i13
+        && signed_id::<13u64>(-1i13) < unsigned_id::<24u64>(0u24) {
         true -> {}, false -> { crash Trap; },
     }
 }";

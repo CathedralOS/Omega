@@ -242,7 +242,7 @@ pub(crate) mod accessor_scalar_access {
                     builder.register(result.value, result.definition_site, result.scalar_type)?;
                 builder.emit(
                     normalization,
-                    builder.constraints.keys.copy_i64,
+                    crate::instruction_selection::selection::scalar_call_abi::normalization_constraint(normalization, &builder.constraints.keys),
                     &[raw, output],
                     super::value_provenance(result.value),
                 )?;
@@ -1232,7 +1232,7 @@ pub(crate) mod atomic_access {
                 let output = builder.register(result.value, result.definition_site, closed_type)?;
                 builder.emit(
                     normalization,
-                    builder.constraints.keys.copy_i64,
+                    crate::instruction_selection::selection::scalar_call_abi::normalization_constraint(normalization, &builder.constraints.keys),
                     &[raw, output],
                     super::value_provenance(result.value),
                 )?;
@@ -1298,21 +1298,8 @@ pub(crate) mod boolean_value {
                         predicate,
                     );
                 }
-                let signed = match operand_type {
-                    semantic_vocabulary::ClosedScalarType::Boolean
-                        if predicate == LegalizedScalarComparison::Equal =>
-                    {
-                        false
-                    }
-                    semantic_vocabulary::ClosedScalarType::Integer(integer)
-                        if (integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-                            && matches!(integer.bits(), 8 | 16 | 32 | 64))
-                            || (integer.is_address() && integer.bits() == 64) =>
-                    {
-                        integer.sign() == IntegerSign::Signed
-                    }
-                    _ => return Err(SelectedInstructionError::custody()),
-                };
+                let signed = comparison_signedness(operand_type, predicate)
+                    .ok_or_else(SelectedInstructionError::custody)?;
                 let materialize = materialize_comparison(predicate, signed);
                 (
                     SelectedInstructionKind::CompareI64,
@@ -1386,13 +1373,7 @@ pub(crate) mod boolean_value {
         if operand_type != right_operand_type {
             return Err(invalid());
         }
-        if !matches!(*operand_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
-            if (integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed && matches!(integer.bits(), 8 | 16 | 32 | 64)) || (integer.is_address() && integer.bits() == 64))
-            && !(*operand_type == semantic_vocabulary::ClosedScalarType::Boolean
-                && *predicate == legalized_operations::LegalizedScalarComparison::Equal)
-        {
-            return Err(invalid());
-        }
+        comparison_signedness(*operand_type, *predicate).ok_or_else(invalid)?;
         if let Some(literal) = literal {
             let (_, register, _, actual_type) =
                 builder.resolve(literal.operand).ok_or_else(invalid)?;
@@ -1457,6 +1438,25 @@ pub(crate) mod boolean_value {
         Ok(())
     }
 
+    fn comparison_signedness(
+        operand: semantic_vocabulary::ClosedScalarType,
+        predicate: LegalizedScalarComparison,
+    ) -> Option<bool> {
+        match operand {
+            semantic_vocabulary::ClosedScalarType::Boolean
+                if predicate == LegalizedScalarComparison::Equal =>
+            {
+                Some(false)
+            }
+            semantic_vocabulary::ClosedScalarType::Integer(integer)
+                if calling_conventions::ValueShape::for_internal_scalar(operand).is_some() =>
+            {
+                Some(integer.sign() == IntegerSign::Signed)
+            }
+            _ => None,
+        }
+    }
+
     fn mixed_integer(
         operation: &legalized_operations::LegalizedScalarInstruction,
         state: &mut Builder<'_>,
@@ -1475,8 +1475,8 @@ pub(crate) mod boolean_value {
         };
         if left_type.is_address()
             || right_type.is_address()
-            || !matches!(left_type.bits(), 8 | 16 | 32 | 64)
-            || !matches!(right_type.bits(), 8 | 16 | 32 | 64)
+            || left_type.bits() > 64
+            || right_type.bits() > 64
         {
             return Err(SelectedInstructionError::custody());
         }
@@ -1563,16 +1563,14 @@ pub(crate) mod boolean_value {
             input: VirtualRegisterId,
             carrier: semantic_vocabulary::ClosedIntegerType,
         ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-            let kind = match (carrier.sign(), carrier.bits()) {
-                (_, 64) => return Ok(input),
-                (IntegerSign::Signed, 8) => SelectedInstructionKind::SignExtendI8,
-                (IntegerSign::Signed, 16) => SelectedInstructionKind::SignExtendI16,
-                (IntegerSign::Signed, 32) => SelectedInstructionKind::SignExtendI32,
-                (IntegerSign::Unsigned, 8) => SelectedInstructionKind::ZeroExtendU8,
-                (IntegerSign::Unsigned, 16) => SelectedInstructionKind::ZeroExtendU16,
-                (IntegerSign::Unsigned, 32) => SelectedInstructionKind::ZeroExtendU32,
-                _ => return Err(SelectedInstructionError::custody()),
-            };
+            let (kind, key) =
+                crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
+                    semantic_vocabulary::ClosedScalarType::Integer(carrier),
+                    &self.state.constraints.keys,
+                );
+            if kind == SelectedInstructionKind::CopyI64 {
+                return Ok(input);
+            }
             let carrier = semantic_vocabulary::ClosedIntegerType::new(carrier.sign(), 64)
                 .map_err(|_| SelectedInstructionError::custody())?;
             let output = self.state.register(
@@ -1581,12 +1579,7 @@ pub(crate) mod boolean_value {
                 semantic_vocabulary::ClosedScalarType::Integer(carrier),
             )?;
             let provenance = self.provenance();
-            self.state.emit(
-                kind,
-                self.state.constraints.keys.copy_i64,
-                &[input, output],
-                provenance,
-            )?;
+            self.state.emit(kind, key, &[input, output], provenance)?;
             Ok(output)
         }
 
@@ -3620,7 +3613,7 @@ pub(crate) mod integer_arithmetic {
                 let output = builder.register(result.value, result.definition_site, scalar_type)?;
                 builder.emit_integer(
                     normalization,
-                    constraints.keys.copy_i64,
+                    crate::instruction_selection::selection::scalar_call_abi::normalization_constraint(normalization, &constraints.keys),
                     &[raw, output],
                     super::value_provenance(result.value),
                 )?;
@@ -3972,11 +3965,10 @@ pub(crate) mod integer_arithmetic {
                 } else {
                     let output =
                         builder.register(result.value, result.definition_site, scalar_type)?;
+                    let (kind, key) = crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(scalar_type, &constraints.keys);
                     builder.emit_integer(
-                        crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(
-                            scalar_type,
-                        ),
-                        constraints.keys.copy_i64,
+                        kind,
+                        key,
                         &[raw, output],
                         super::value_provenance(result.value),
                     )?;
@@ -4689,7 +4681,10 @@ pub(crate) mod integer_conversion {
         let output = builder.register(result.value, result.definition_site, scalar_type)?;
         builder.emit(
             normalization,
-            constraints.keys.copy_i64,
+            crate::instruction_selection::selection::scalar_call_abi::normalization_constraint(
+                normalization,
+                &constraints.keys,
+            ),
             &[input, output],
             operation_provenance(operation, vec![*operand, result.value]),
         )?;
@@ -4872,8 +4867,7 @@ pub(crate) mod normalized_foreign {
     use crate::instruction_selection::selection::construction::scalar_graph::row;
     use crate::instruction_selection::selection::construction::scalar_graph::structural;
     use crate::instruction_selection::selection::scalar_call_abi::{
-        incoming_float_transfer, integer_carrier_normalization, outgoing_float_transfer,
-        scalar_shape,
+        incoming_float_transfer, outgoing_float_transfer, scalar_shape,
     };
     use calling_conventions::ValueLocation;
     use legalized_operations::LegalizedScalarInstruction;
@@ -5422,10 +5416,12 @@ pub(crate) mod normalized_foreign {
             } else {
                 incoming_float_transfer(result.scalar_type.as_checking(), &builder.constraints.keys)
             };
-            let (kind, transfer_key) = floating_transfer.unwrap_or((
-                integer_carrier_normalization(result.scalar_type),
-                builder.constraints.keys.copy_i64,
-            ));
+            let (kind, transfer_key) = floating_transfer.unwrap_or_else(|| {
+                crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
+                    result.scalar_type,
+                    &builder.constraints.keys,
+                )
+            });
             builder.emit(
                 kind,
                 transfer_key,
@@ -6145,9 +6141,7 @@ pub(crate) mod scalar_call {
     };
     use crate::instruction_selection::SelectedInstructionError;
     use crate::instruction_selection::selection::construction::scalar_graph::row;
-    use crate::instruction_selection::selection::scalar_call_abi::{
-        incoming_float_transfer, integer_carrier_normalization,
-    };
+    use crate::instruction_selection::selection::scalar_call_abi::incoming_float_transfer;
     use legalized_operations::LegalizedScalarInstruction;
 
     pub(crate) fn emit(
@@ -6227,12 +6221,16 @@ pub(crate) mod scalar_call {
             },
         )?;
         let output = builder.register(result.value, result.definition_site, scalar_type)?;
-        let (kind, key) =
-            incoming_float_transfer(scalar_type.as_checking(), &builder.constraints.keys)
-                .unwrap_or((
-                    integer_carrier_normalization(scalar_type),
-                    builder.constraints.keys.copy_i64,
-                ));
+        let (kind, key) = incoming_float_transfer(
+            scalar_type.as_checking(),
+            &builder.constraints.keys,
+        )
+        .unwrap_or_else(|| {
+            crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
+                scalar_type,
+                &builder.constraints.keys,
+            )
+        });
         builder.emit(
             kind,
             key,
@@ -6341,14 +6339,8 @@ pub(crate) mod scalar_stack {
                     parameter.definition_site,
                     parameter.scalar_type,
                 )?;
-                builder.emit(
-                    crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(
-                        parameter.scalar_type,
-                    ),
-                    builder.constraints.keys.copy_i64,
-                    &[value, normalized],
-                    provenance,
-                )?;
+                let (kind, key) = crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(parameter.scalar_type, &builder.constraints.keys);
+                builder.emit(kind, key, &[value, normalized], provenance)?;
                 normalized
             } else {
                 value
@@ -7344,12 +7336,12 @@ pub(crate) fn select_function(
             output
         } else if integer_carrier_normalization(scalar_type) != SelectedInstructionKind::CopyI64 {
             let output = builder.register(value, site, scalar_type)?;
-            builder.emit(
-                integer_carrier_normalization(scalar_type),
-                constraints.keys.copy_i64,
-                &[input, output],
-                value_provenance(value),
-            )?;
+            let (kind, key) =
+                crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
+                    scalar_type,
+                    &constraints.keys,
+                );
+            builder.emit(kind, key, &[input, output], value_provenance(value))?;
             output
         } else {
             builder.copy(input, value, site, scalar_type)?

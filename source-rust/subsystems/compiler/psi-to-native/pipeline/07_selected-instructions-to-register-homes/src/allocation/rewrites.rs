@@ -1098,7 +1098,7 @@ pub(crate) mod fixed_occurrences {
         let payload = match register.scalar_type {
             ScalarType::Callable(_) | ScalarType::Boolean => true,
             ScalarType::Integer(integer) => {
-                matches!(integer.bits(), Some(8 | 16 | 32 | 64))
+                matches!(integer.bits(), Some(1..=64))
             }
             ScalarType::IeeeFloat(_) => true,
         };
@@ -1223,7 +1223,7 @@ pub(crate) mod fixed_occurrences {
                 definition_site: None,
                 entry_fixed_view: None,
             };
-            for bits in [8, 16, 32, 64] {
+            for bits in 1..=64 {
                 register.scalar_type =
                     ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
                 assert!(admit_copy(&row, &register).is_ok());
@@ -1237,7 +1237,7 @@ pub(crate) mod fixed_occurrences {
             );
             for integer in [
                 symbolic,
-                IntegerType::new(IntegerSign::Unsigned, 13).unwrap(),
+                IntegerType::new(IntegerSign::Unsigned, 65).unwrap(),
             ] {
                 register.scalar_type = ScalarType::Integer(integer);
                 assert!(matches!(

@@ -2317,6 +2317,24 @@ pub(crate) fn integer_carrier_normalization(
     }
 }
 
+pub(crate) fn normalization_constraint(
+    kind: SelectedInstructionKind,
+    keys: &SelectedConstraintKeys,
+) -> RegisterConstraintKey {
+    match kind {
+        SelectedInstructionKind::ExtendIntegerWord(_) => keys.extend_integer_word,
+        _ => keys.copy_i64,
+    }
+}
+
+pub(crate) fn integer_carrier_transfer(
+    scalar_type: semantic_vocabulary::ClosedScalarType,
+    keys: &SelectedConstraintKeys,
+) -> (SelectedInstructionKind, RegisterConstraintKey) {
+    let kind = integer_carrier_normalization(scalar_type);
+    (kind, normalization_constraint(kind, keys))
+}
+
 pub(crate) fn incoming_float_transfer(
     scalar_type: ScalarType,
     keys: &SelectedConstraintKeys,

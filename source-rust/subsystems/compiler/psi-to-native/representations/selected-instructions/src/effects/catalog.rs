@@ -134,6 +134,7 @@ mod constraint_keys {
                 self.materialize_i64,
                 self.materialize_boolean,
                 self.copy_i64,
+                self.extend_integer_word,
                 self.add_i64,
                 self.add_i64_immediate,
                 self.subtract_i64,
@@ -411,11 +412,11 @@ mod constraint_keys {
                 MachineSemanticKind::CopyI64
                 | MachineSemanticKind::ZeroExtendU8
                 | MachineSemanticKind::ZeroExtendU16
-                | MachineSemanticKind::ExtendIntegerWord
                 | MachineSemanticKind::SignExtendI8
                 | MachineSemanticKind::SignExtendI16
                 | MachineSemanticKind::SignExtendI32
                 | MachineSemanticKind::ZeroExtendU32 => self.rows.copy_i64,
+                MachineSemanticKind::ExtendIntegerWord => self.rows.extend_integer_word,
                 MachineSemanticKind::ByteViewAddress
                 | MachineSemanticKind::ExactAddI64
                 | MachineSemanticKind::WrappingAddI64 => self.rows.add_i64,

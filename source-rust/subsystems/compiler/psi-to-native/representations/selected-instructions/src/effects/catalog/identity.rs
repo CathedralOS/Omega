@@ -782,6 +782,7 @@ mod tests {
                 materialize_i64: instruction(0),
                 materialize_boolean: instruction(0),
                 copy_i64: instruction(1),
+                extend_integer_word: instruction(848),
                 float32_to_bits: Some(instruction(28)),
                 float64_to_bits: Some(instruction(29)),
                 bits_to_float32: Some(instruction(30)),
@@ -1114,6 +1115,7 @@ mod tests {
         eq!(keys.for_semantic(MachineSemanticKind::WrappingMultiplyI64) => Some(keys.multiply_i64));
         eq!(keys.for_semantic(MachineSemanticKind::BitwiseOrI64) => Some(keys.subtract_i64));
         eq!(keys.for_semantic(MachineSemanticKind::BitwiseNotI64) => Some(keys.copy_i64));
+        eq!(keys.for_semantic(MachineSemanticKind::ExtendIntegerWord) => Some(keys.extend_integer_word));
         for semantic in [
             MachineSemanticKind::WrappingShiftLeftI64,
             MachineSemanticKind::WrappingShiftRightI64,
