@@ -2803,6 +2803,60 @@ fn an_indexed_reference_arrival_keeps_address_and_contents_separate() {
 }
 
 #[test]
+fn opaque_contents_follow_the_reference_to_their_actual_input() {
+    let value = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::TypeParameter,
+        ..scalar_type(1)
+    };
+    let reference = reference_type(2, value.id, StructuralAccess::SharedBorrow);
+    let source = location(1);
+    let borrowed = location(2);
+    let types = [value, reference];
+    let machine = bare_machine(
+        MachineId::new(1).unwrap(),
+        vec![
+            DescriptorPlace {
+                producer: None,
+                place: source.root,
+                definition: DescriptorDefinition::Parameter {
+                    position: 0,
+                    access: StructuralAccess::Owned,
+                    structural_type: types[1].id,
+                },
+            },
+            DescriptorPlace {
+                producer: None,
+                place: borrowed.root,
+                definition: DescriptorDefinition::Local,
+            },
+        ],
+        BTreeMap::from([(source.root, types[1].id), (borrowed.root, types[1].id)]),
+        BTreeSet::new(),
+    );
+    let graph = [machine];
+    let replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
+    let machine = &graph[0];
+    let mut state = replay.initial(machine).unwrap();
+    let incoming = replay.read(machine, &state, &source).unwrap();
+    state.slots_mut().insert(borrowed.clone(), Some(incoming));
+    let packet = |mut location: DescriptorLocation| {
+        location.path.extend([
+            DescriptorPathSegment::Referent,
+            DescriptorPathSegment::UnknownContents,
+        ]);
+        DescriptorContentsQuery::from_location(&location)
+    };
+    let query = packet(borrowed.clone());
+    let expected = Origin::IncomingContents(packet(source), Projection::new(&[]));
+    assert_eq!(
+        replay.read_contents(machine, &state, &query),
+        Some(BTreeSet::from([expected]))
+    );
+    state.slots_mut().insert(borrowed, None);
+    assert_eq!(replay.read_contents(machine, &state, &query), None);
+}
+
+#[test]
 fn an_opaque_arrival_keeps_its_input_loan_observations() {
     use crate::descriptors::descriptor_lifetimes::{
         DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource, DescriptorFlowStep,
