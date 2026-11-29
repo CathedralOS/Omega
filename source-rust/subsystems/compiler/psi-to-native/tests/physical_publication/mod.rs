@@ -901,6 +901,7 @@ fn admit_fixture(
         entry,
         private_entry_ram: &[],
         providers: ProviderAdmissionRequest {
+            engine: provider_admission::ExecutionEngine::Native,
             native_bindings: &Default::default(),
             profile,
             bootstrap_entry,

@@ -61,6 +61,7 @@ impl PreparedRetainedNativeProviders<'_> {
             behavior_exclusions: proposal.behavior_exclusions(),
             isolated_execution_grant,
             providers: ProviderAdmissionRequest {
+                engine: provider_admission::ExecutionEngine::Native,
                 profile: proposal.target_profile(),
                 bootstrap_entry: proposal.scope_source().root().semantic_entry(),
                 program_provider_context: None,
@@ -303,6 +304,7 @@ pub fn admit_prepared_native_realization<'execution>(
         (native_callbacks, installed_interrupts)
     };
     let scoped_providers = ProviderAdmissionRequest {
+        engine: request.providers.engine,
         profile: request.providers.profile,
         bootstrap_entry: request.providers.bootstrap_entry,
         program_provider_context: request.providers.program_provider_context,

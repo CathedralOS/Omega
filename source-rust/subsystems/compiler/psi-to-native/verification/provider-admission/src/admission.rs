@@ -263,6 +263,27 @@ pub fn admit_native_providers<'request>(
     }
     settlements.extend(lifecycle_settlements);
     mechanisms.extend(lifecycle_mechanisms);
+    if request.engine == crate::ExecutionEngine::Psi {
+        use native_intrinsics::CompilerIntrinsicExecutionIdentity;
+        // The interpreter implements these declarations itself. Include the
+        // mechanism in the same authority review as the selected worker body.
+        for boundary in &input.plan().boundary_machines {
+            if let Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(operation)) =
+                boundary.declaration.as_ref().map(|row| row.execution)
+            {
+                if artifact.semantic_module().boundary_machine(boundary.id) != Some(boundary) {
+                    return Err(vec![Diagnostic::error(
+                        "interpreted worker operation differs from the canonical declaration",
+                    )]);
+                }
+                let execution = CompilerIntrinsicExecutionIdentity::FixedActivation(operation);
+                mechanisms.push(AdmittedTerminalMechanism {
+                    boundary: boundary.id,
+                    mechanism: execution.into(),
+                });
+            }
+        }
+    }
     let (run_settlements, run_mechanisms) =
         access_lifecycles::settle_empty_releases(input, request.terminal_authority_policy)?;
     settlements.extend(run_settlements);
@@ -433,7 +454,11 @@ fn require_reached_providers(
         .filter_map(|boundary| {
             let declaration = plan.boundary_machine(*boundary)?;
             if declaration.declaration.as_ref().is_some_and(|row| {
-                row.execution == terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+                matches!(
+                    row.execution,
+                    terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+                        | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+                )
             }) {
                 return None;
             }
