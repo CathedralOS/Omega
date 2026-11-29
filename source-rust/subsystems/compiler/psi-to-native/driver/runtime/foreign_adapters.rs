@@ -33,8 +33,7 @@ pub(crate) fn encode(
 }
 
 pub(crate) fn place(adapter: EncodedForeignAdapter) -> Result<ResolvedForeignAdapter, String> {
-    placement::entry_layout::resolve_foreign_adapter(adapter)
-        .map_err(|error| error.to_string())
+    placement::entry_layout::resolve_foreign_adapter(adapter).map_err(|error| error.to_string())
 }
 
 pub(crate) fn construct(adapter: ResolvedForeignAdapter) -> Result<ObjectForeignAdapter, String> {
@@ -50,10 +49,6 @@ pub fn compile_runtime_foreign_adapter(
     application: [u8; 32],
 ) -> Result<object_file::ForeignAdapterObject, String> {
     compile(
-        crate::driver::runtime::NativeForeignAdapterRequest::for_test(
-            bridge,
-            locator,
-            application,
-        ),
+        crate::driver::runtime::NativeForeignAdapterRequest::for_test(bridge, locator, application),
     )
 }

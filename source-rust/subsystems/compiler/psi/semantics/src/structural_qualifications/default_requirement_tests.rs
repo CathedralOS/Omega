@@ -4,10 +4,9 @@ use semantic_vocabulary::{
     StructuralPlaceKind,
 };
 use terminal_psi::{
-    ArrayExtent, MachineContract, OperationResult, RegisterTargetApplicability,
-    StructuralAccess, StructuralDomainPredicate, StructuralMultiplicity,
-    StructuralParameterDeclaration, StructuralPathQualification, StructuralPlaceDeclaration,
-    TerminalIdentityIndex,
+    ArrayExtent, MachineContract, OperationResult, RegisterTargetApplicability, StructuralAccess,
+    StructuralDomainPredicate, StructuralMultiplicity, StructuralParameterDeclaration,
+    StructuralPathQualification, StructuralPlaceDeclaration, TerminalIdentityIndex,
 };
 
 fn ty(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
@@ -334,7 +333,12 @@ fn a_window_requires_coordinates_only_for_its_potential_owners() {
     let project = |types: &[_], domains: &[_], machine: &TerminalMachine| {
         DefaultRequirements::new(types, domains, machine)
             .unwrap()
-            .has_no_window_defaults(root, &window, &[], WindowWrite::Store(&[StructuralPathSegment::FixedIndex(1)]))
+            .has_no_window_defaults(
+                root,
+                &window,
+                &[],
+                WindowWrite::Store(&[StructuralPathSegment::FixedIndex(1)]),
+            )
             .unwrap()
     };
     let mut types = types(2);
@@ -366,10 +370,12 @@ fn a_window_requires_coordinates_only_for_its_potential_owners() {
     let view = types[1].id;
     assert!(handback(&types, &machine, &selected, element));
     assert!(!handback(&types, &machine, &selected, view));
-    let recast = selected.then(&Projection::new(&[StructuralPathSegment::RepresentationView {
-        structural_type: element,
-        stored_scalar: None,
-    }]));
+    let recast = selected.then(&Projection::new(&[
+        StructuralPathSegment::RepresentationView {
+            structural_type: element,
+            stored_scalar: None,
+        },
+    ]));
     assert!(!handback(&types, &machine, &recast, element));
     assert!(handback(&types, &machine, &window, view));
     assert!(!handback(&types, &machine, &window, element));
@@ -529,7 +535,11 @@ fn sparse_snapshot_names_the_read_index_and_each_explicit_qualification() {
     let paths: Vec<_> = sparse.into_iter().map(|row| row.path).collect();
     assert_eq!(
         paths,
-        [vec![FixedIndex(11)], vec![FixedIndex(11)], vec![FixedIndex(4095)]]
+        [
+            vec![FixedIndex(11)],
+            vec![FixedIndex(11)],
+            vec![FixedIndex(4095)]
+        ]
     );
     assert_eq!(defaults.declared(|_, _, _| None).unwrap().len(), 4097);
 }

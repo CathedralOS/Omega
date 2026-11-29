@@ -106,8 +106,12 @@ mod contents;
 mod goal_observations;
 mod leaves;
 mod loans;
-mod view_writes;
 mod log;
+mod read_observations;
+mod read_selectors;
+use read_selectors::{index_literal, index_segment, indexed_place};
+mod view_payloads;
+mod view_writes;
 
 #[cfg(test)]
 pub(crate) use loans::reference_graph;
@@ -396,14 +400,124 @@ fn asked_root(asked: Asked<'_>) -> PlaceId {
     asked.place().root
 }
 
-/// Logical values indexed by exact place at its owner's entry and by
-/// (call, place) on return. The producer lists snapshots in (place, boundary) order, so
-/// duplicate or exchanged identities cannot change which leaf a clause names.
-struct Contents {
+/// Lowering fixes the snapshot names and control-flow shape before inference
+/// can publish contracts. Each proof phase reads the same boundary indices.
+pub(crate) struct StorageBoundaries {
     entry: Vec<Option<ValueId>>,
     calls: Vec<Vec<(ExactPlaceId, ValueId)>>,
     entry_cases: Vec<CaseName>,
     call_cases: Vec<Vec<CaseName>>,
+    reaching_budget: usize,
+}
+
+impl StorageBoundaries {
+    pub(crate) fn form(
+        machine: MachineId,
+        lowered: &TerminalMachine,
+        tables: &MachineTables,
+        graph: &Graph,
+    ) -> Checked<std::sync::Arc<Self>> {
+        // First, because every lineage below is read through the place
+        // table's parent links.
+        log::places_are_interned(machine, tables)?;
+        let reaching_budget = lowered
+            .blocks
+            .iter()
+            .map(|block| {
+                block.operations.len()
+                    + block
+                        .terminator
+                        .successor_block_arguments()
+                        .iter()
+                        .map(|arguments| arguments.len())
+                        .sum::<usize>()
+            })
+            .sum::<usize>()
+            + 1;
+        let mut contents = Self {
+            reaching_budget,
+            entry: vec![None; tables.places.len()],
+            calls: vec![Vec::new(); graph.operation_count()],
+            entry_cases: Vec::new(),
+            call_cases: vec![Vec::new(); graph.operation_count()],
+        };
+        let mut previous = None;
+        let mut previous_case = None;
+        for (value, row) in tables.values.iter() {
+            if let ValueOrigin::StorageCase { place, case, after } = row.origin {
+                let key = (place, after, case);
+                if previous_case.is_some_and(|previous| previous >= key) {
+                    return Err(refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine,
+                        Construct::Value(value),
+                        "storage case values are not in the order of their places, boundaries and cases",
+                    ));
+                }
+                previous_case = Some(key);
+                if index(place.get()) >= tables.places.len() {
+                    return Err(refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine,
+                        Construct::Value(value),
+                        "case of a place past the end of this machine",
+                    ));
+                }
+                let name = CaseName { place, case, value };
+                match after {
+                    None => contents.entry_cases.push(name),
+                    Some(call) => contents
+                        .call_cases
+                        .get_mut(index(call.get()))
+                        .ok_or_else(|| {
+                            refusal(
+                                RefusalReason::ForeignIdentity,
+                                machine,
+                                Construct::Value(value),
+                                "storage case names a call past the end of this machine",
+                            )
+                        })?
+                        .push(name),
+                }
+                continue;
+            }
+            let ValueOrigin::StorageContent { place, after } = row.origin else {
+                continue;
+            };
+            let key = (place, after);
+            if previous.is_some_and(|previous| previous >= key) {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    machine,
+                    Construct::Value(value),
+                    "storage content values are not in the order of their leaves and call boundaries",
+                ));
+            }
+            previous = Some(key);
+            let entry = contents.entry.get_mut(index(place.get())).ok_or_else(|| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    machine,
+                    Construct::Value(value),
+                    "content of a place past the end of this machine",
+                )
+            })?;
+            if let Some(call) = after {
+                let returned = contents.calls.get_mut(index(call.get())).ok_or_else(|| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine,
+                        Construct::Value(value),
+                        "storage content names a call past the end of this machine",
+                    )
+                })?;
+                returned.push((place, value));
+            } else {
+                *entry = Some(value);
+            }
+        }
+        Ok(std::sync::Arc::new(contents))
+    }
 }
 
 /// The Boolean that names whether one sum place holds one case at a
@@ -448,7 +562,7 @@ fn case_name(names: &[CaseName], place: ExactPlaceId, case: StructuralCaseId) ->
         .map(|found| names[found].value)
 }
 
-/// The names of one sum arrive in increasing value order from `initial_contents`.
+/// The names of one sum arrive in increasing value order from `StorageBoundaries::form`.
 /// Both the disjunction and every exclusion therefore have canonical operand order.
 fn sum_case_premises(names: &[CaseName]) -> impl Iterator<Item = Proposition> {
     let holds = |name: &CaseName, value| {
@@ -476,95 +590,6 @@ fn sum_case_premises(names: &[CaseName]) -> impl Iterator<Item = Proposition> {
         })
     });
     std::iter::once(some).chain(exclusions)
-}
-
-fn initial_contents(
-    machine: MachineId,
-    tables: &MachineTables,
-    operations: usize,
-) -> Checked<Contents> {
-    let mut contents = Contents {
-        entry: vec![None; tables.places.len()],
-        calls: vec![Vec::new(); operations],
-        entry_cases: Vec::new(),
-        call_cases: vec![Vec::new(); operations],
-    };
-    let mut previous = None;
-    let mut previous_case = None;
-    for (value, row) in tables.values.iter() {
-        if let ValueOrigin::StorageCase { place, case, after } = row.origin {
-            let key = (place, after, case);
-            if previous_case.is_some_and(|previous| previous >= key) {
-                return Err(refusal(
-                    RefusalReason::ForeignIdentity,
-                    machine,
-                    Construct::Value(value),
-                    "storage case values are not in the order of their places, boundaries and cases",
-                ));
-            }
-            previous_case = Some(key);
-            if index(place.get()) >= tables.places.len() {
-                return Err(refusal(
-                    RefusalReason::ForeignIdentity,
-                    machine,
-                    Construct::Value(value),
-                    "case of a place past the end of this machine",
-                ));
-            }
-            let name = CaseName { place, case, value };
-            match after {
-                None => contents.entry_cases.push(name),
-                Some(call) => contents
-                    .call_cases
-                    .get_mut(index(call.get()))
-                    .ok_or_else(|| {
-                        refusal(
-                            RefusalReason::ForeignIdentity,
-                            machine,
-                            Construct::Value(value),
-                            "storage case names a call past the end of this machine",
-                        )
-                    })?
-                    .push(name),
-            }
-            continue;
-        }
-        let ValueOrigin::StorageContent { place, after } = row.origin else {
-            continue;
-        };
-        let key = (place, after);
-        if previous.is_some_and(|previous| previous >= key) {
-            return Err(refusal(
-                RefusalReason::ForeignIdentity,
-                machine,
-                Construct::Value(value),
-                "storage content values are not in the order of their leaves and call boundaries",
-            ));
-        }
-        previous = Some(key);
-        let entry = contents.entry.get_mut(index(place.get())).ok_or_else(|| {
-            refusal(
-                RefusalReason::ForeignIdentity,
-                machine,
-                Construct::Value(value),
-                "content of a place past the end of this machine",
-            )
-        })?;
-        if let Some(call) = after {
-            let returned = contents.calls.get_mut(index(call.get())).ok_or_else(|| {
-                refusal(
-                    RefusalReason::ForeignIdentity,
-                    machine,
-                    Construct::Value(value),
-                    "storage content names a call past the end of this machine",
-                )
-            })?;
-            returned.push((place, value));
-        } else {
-            *entry = Some(value);
-        }
-    }
-    Ok(contents)
 }
 
 /// The declaration says which entry binds the snapshot. Joins apply that
@@ -623,6 +648,8 @@ enum Reached {
     Zero(ScalarType),
     /// An extent defined by this exact reaching descriptor producer.
     Extent(OperationId),
+    /// The observed byte predicate has this value on every incoming path.
+    BytePredicate(bool),
     /// Asked of a sum: the one case every path establishes it as.
     Case(StructuralCaseId),
     /// Every path rules out the case asked about.
@@ -686,10 +713,11 @@ impl Reached {
 #[derive(Default)]
 struct BlockObservations {
     at_entry: BTreeMap<Lineage, ValueId>,
-    reads: BTreeMap<Lineage, Vec<ObservedRead>>,
+    reads: BTreeMap<read_selectors::ReadCell, Vec<ObservedRead>>,
 }
 
 struct ObservedRead {
+    payloads: Vec<Backing>,
     operation: OperationId,
     position: usize,
     value: ValueId,
@@ -830,6 +858,7 @@ struct ReachingEquation {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Observations {
     None,
+    BytePredicate(semantic_vocabulary::ByteSequencePredicate),
     WholeInput,
     Boundary,
     All,
@@ -1059,6 +1088,16 @@ impl<'q> Asked<'q> {
     /// store; any other store beneath the place only changes the contents
     /// of a window that stays open.
     fn ended_by(self, watched: &Backing, row: &Logged, crossed: &[bool]) -> bool {
+        if matches!(row.stored, Stored::ViewPayload) {
+            let view = &row.backing.place;
+            return watched.possible_regions().any(|place| {
+                overlap(view, place)
+                    && matches!(
+                        place.segments.get(view.segments.len()),
+                        Some(Segment::FixedIndex(_) | Segment::RuntimeIndex { .. })
+                    )
+            });
+        }
         if let Stored::UnknownPayloadWrite {
             receiving,
             contents,
@@ -1226,6 +1265,8 @@ pub(crate) struct Storage<'a> {
     machine: MachineId,
     lowered: &'a TerminalMachine,
     module: &'a terminal_psi::TerminalModule,
+    read_selectors:
+        std::cell::OnceCell<terminal_semantics::descriptor_results::TerminalScalarExpressions<'a>>,
     native_write_services: std::cell::OnceCell<[Option<semantic_vocabulary::ServiceId>; 2]>,
     float_meanings: std::cell::OnceCell<
         Result<terminal_semantics::float_meaning_sources::Sources, &'static str>,
@@ -1235,19 +1276,14 @@ pub(crate) struct Storage<'a> {
     /// every step, and a scan of the list costs its whole length each time.
     type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
     graph: &'a Graph,
-    initial_contents: Vec<Option<ValueId>>,
-    returned_contents: Vec<Vec<(ExactPlaceId, ValueId)>>,
-    /// The Booleans naming which case each named sum place holds at entry,
-    /// where structure says nothing. A clause that tests a case states a
-    /// proposition over them: `requires x in S::C` assumes `C`'s name is
-    /// true, and `(x in S::C) || y` assumes a disjunction over it. A payload
-    /// read that rests on a name is proved from those propositions
-    /// (`CaseGoal`).
-    entry_case_names: Vec<CaseName>,
-    /// The same names at each call's normal return.
-    returned_case_names: Vec<Vec<CaseName>>,
-    /// Bound actual operations and structural edge bindings once per machine.
-    reaching_budget: usize,
+    plan: std::sync::Arc<StoragePlan>,
+    arrivals: Vec<Vec<arrivals::Arrival>>,
+}
+
+/// All indices depend on instructions, places, write frames and layout.
+/// Scalar entry requirements and result guarantees can change between phases.
+pub(crate) struct StoragePlan {
+    boundaries: std::sync::Arc<StorageBoundaries>,
     log: Vec<Logged>,
     /// Captured write selectors whose SSA definitions identify one fixed cell.
     fixed_write_indices: IdTable<ValueId, Option<u64>>,
@@ -1256,10 +1292,8 @@ pub(crate) struct Storage<'a> {
     writes_by_block: Vec<Vec<(PlaceId, Vec<usize>)>>,
     /// Per-block `[begin..end)` ranges in `self.log` for multi-root queries.
     block_log_ranges: Vec<std::ops::Range<usize>>,
-    arrivals: Vec<Vec<arrivals::Arrival>>,
     cleanup_writes: Vec<crate::owned_cleanup::Write>,
     observations: Vec<BlockObservations>,
-    defaults: terminal_semantics::structural_qualifications::DefaultRequirements<'a>,
     default_operations: IdTable<
         OperationId,
         Vec<terminal_semantics::structural_qualifications::DefaultRequirement>,
@@ -1269,7 +1303,63 @@ pub(crate) struct Storage<'a> {
     routed_write: Option<(OperationId, semantic_vocabulary::StructuralDomainId)>,
 }
 
+impl std::ops::Deref for Storage<'_> {
+    type Target = StoragePlan;
+    fn deref(&self) -> &Self::Target {
+        &self.plan
+    }
+}
+
+#[cfg(test)]
+impl std::ops::DerefMut for Storage<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.forming()
+    }
+}
+
 impl<'a> Storage<'a> {
+    fn forming(&mut self) -> &mut StoragePlan {
+        std::sync::Arc::get_mut(&mut self.plan)
+            .expect("only the constructing storage view writes its plan")
+    }
+
+    pub(crate) fn for_plan(
+        machine: MachineId,
+        lowered: &'a TerminalMachine,
+        module: &'a terminal_psi::TerminalModule,
+        graph: &'a Graph,
+        type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
+        plan: std::sync::Arc<StoragePlan>,
+    ) -> Self {
+        Self {
+            machine,
+            lowered,
+            module,
+            graph,
+            type_index,
+            plan,
+            types: &module.types.structural_types,
+            read_selectors: Default::default(),
+            native_write_services: Default::default(),
+            float_meanings: Default::default(),
+            arrivals: lowered
+                .blocks
+                .iter()
+                .map(|block| {
+                    block
+                        .structural_parameters
+                        .iter()
+                        .map(|_| arrivals::Arrival::default())
+                        .collect()
+                })
+                .collect(),
+        }
+    }
+
+    pub(crate) fn shared_plan(&self) -> std::sync::Arc<StoragePlan> {
+        self.plan.clone()
+    }
+
     /// A write that would keep a routed domain on a value it changes, in a
     /// machine that may not establish that domain. The caller refuses the
     /// machine; this model only finds the operation and the domain.
@@ -1279,6 +1369,7 @@ impl<'a> Storage<'a> {
         self.routed_write
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         machine: MachineId,
@@ -1290,24 +1381,32 @@ impl<'a> Storage<'a> {
         type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
         references: &mut DescriptorAnalysis<'a>,
     ) -> Checked<Self> {
-        // First, because every lineage below is read through the place
-        // table's parent links.
-        log::places_are_interned(machine, tables)?;
-        let reaching_budget = lowered
-            .blocks
-            .iter()
-            .map(|block| {
-                block.operations.len()
-                    + block
-                        .terminator
-                        .successor_block_arguments()
-                        .iter()
-                        .map(|arguments| arguments.len())
-                        .sum::<usize>()
-            })
-            .sum::<usize>()
-            + 1;
-        let contents = initial_contents(machine, tables, graph.operation_count())?;
+        let boundaries = StorageBoundaries::form(machine, lowered, tables, graph)?;
+        Self::from_boundaries(
+            machine,
+            lowered,
+            module,
+            graph,
+            tables,
+            value_types,
+            type_index,
+            references,
+            boundaries,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_boundaries(
+        machine: MachineId,
+        lowered: &'a TerminalMachine,
+        module: &'a terminal_psi::TerminalModule,
+        graph: &'a Graph,
+        tables: &MachineTables,
+        value_types: &IdTable<ValueId, ScalarType>,
+        type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
+        references: &mut DescriptorAnalysis<'a>,
+        boundaries: std::sync::Arc<StorageBoundaries>,
+    ) -> Checked<Self> {
         let defaults = terminal_semantics::structural_qualifications::DefaultRequirements::new(
             &module.types.structural_types,
             &module.types.structural_domains,
@@ -1374,46 +1473,31 @@ impl<'a> Storage<'a> {
                 })? = required;
             }
         }
-        let mut storage = Self {
-            machine,
-            lowered,
-            module,
-            native_write_services: std::cell::OnceCell::new(),
-            float_meanings: std::cell::OnceCell::new(),
-            types: &module.types.structural_types,
-            type_index,
-            graph,
-            initial_contents: contents.entry,
-            returned_contents: contents.calls,
-            entry_case_names: contents.entry_cases,
-            returned_case_names: contents.call_cases,
-            reaching_budget,
+        let plan = StoragePlan {
+            boundaries,
             log: Vec::new(),
             fixed_write_indices: IdTable::default(),
             writes_by_block: Vec::new(),
             block_log_ranges: Vec::new(),
-            arrivals: lowered
-                .blocks
-                .iter()
-                .map(|block| {
-                    block
-                        .structural_parameters
-                        .iter()
-                        .map(|_| arrivals::Arrival::default())
-                        .collect()
-                })
-                .collect(),
             cleanup_writes: Vec::new(),
             observations: (0..graph.block_count())
                 .map(|_| BlockObservations::default())
                 .collect(),
-            defaults,
             default_operations,
             routed_write,
         };
+        let mut storage = Self::for_plan(
+            machine,
+            lowered,
+            module,
+            graph,
+            type_index,
+            std::sync::Arc::new(plan),
+        );
         storage.initial_contents_are_declared(references, tables)?;
-        storage.log = storage.stores(references, tables, value_types)?;
-        storage.cleanup_writes = crate::owned_cleanup::writes(module, lowered, references)?;
+        storage.forming().log = storage.stores(references, tables, value_types)?;
+        storage.forming().cleanup_writes =
+            crate::owned_cleanup::writes(module, lowered, references)?;
         // All writes have been authenticated against their operations. Keep the
         // writes to original guest addresses for reaching-value queries. Provider
         // scalar cells have no captured guest address, including when lent to a
@@ -1474,7 +1558,7 @@ impl<'a> Storage<'a> {
                 Ok(Some(backing))
             })
             .collect::<Checked<Vec<_>>>()?;
-        storage.log = std::mem::take(&mut storage.log)
+        storage.forming().log = std::mem::take(&mut storage.forming().log)
             .into_iter()
             .zip(relocated)
             .filter_map(|(mut row, backing)| {
@@ -1484,41 +1568,8 @@ impl<'a> Storage<'a> {
             .collect();
         storage.record_view_writes(references, tables)?;
         storage.index_reaching_writes();
-        for block in &lowered.blocks {
-            for (before, operation) in block.operations.iter().enumerate() {
-                let Some(leaf) = storage.read_leaf(operation)? else {
-                    continue;
-                };
-                let concerns = Construct::Operation(operation.id);
-                // A read through a provider reference yields a fresh scalar.
-                // Its public permission identifies no address for a later read to observe.
-                if let Some(at) = storage.descriptor_position((block.id, before))
-                    && storage
-                        .provider_referent(references, &leaf, at, concerns)?
-                        .is_some()
-                {
-                    continue;
-                }
-                let leaf = storage.backing(references, &leaf, block.id, before, concerns)?;
-                let value = operation
-                    .result
-                    .scalar_ref()
-                    .ok_or_else(|| {
-                        storage.foreign(concerns, "a storage observation has no scalar result")
-                    })?
-                    .id;
-                storage.observations[index(block.id.get())]
-                    .reads
-                    .entry(leaf.place)
-                    .or_default()
-                    .push(ObservedRead {
-                        operation: operation.id,
-                        position: before + 1,
-                        value,
-                    });
-            }
-        }
-        storage.fixed_write_indices =
+        storage.record_reads(references, tables)?;
+        storage.forming().fixed_write_indices =
             storage.resolve_write_indices(references, tables, value_types)?;
         Ok(storage)
     }
@@ -1868,24 +1919,17 @@ impl<'a> Storage<'a> {
         })
     }
 
-    /// A `@mutable` view lent where a shared one is expected reads the same
-    /// elements and length: the two descriptors differ only in access.
+    /// A readable reborrow observes the same cells through the descriptor's
+    /// canonical or access-qualified presentation. The invocation establishes
+    /// its permission separately from this comparison of read projections.
     fn reads_as_lent_view(&self, actual: StructuralTypeId, formal: StructuralTypeId) -> bool {
-        let shape = |id| {
-            terminal_psi::find_structural_type(self.types, id).map(|declaration| &declaration.shape)
-        };
-        matches!(
-            (shape(actual), shape(formal)),
-            (
-                Some(terminal_psi::StructuralTypeShape::ElementView {
-                    element: lent,
-                    access: Some(StructuralAccess::MutableBorrow) | None,
-                }),
-                Some(terminal_psi::StructuralTypeShape::ElementView {
-                    element: read,
-                    access: Some(StructuralAccess::SharedBorrow),
-                }),
-            ) if lent == read
+        terminal_semantics::descriptor_reborrow_matches(
+            self.types.iter(),
+            actual,
+            StructuralAccess::SharedBorrow,
+            Some(StructuralAccess::SharedBorrow),
+            formal,
+            StructuralAccess::SharedBorrow,
         )
     }
 
@@ -2255,9 +2299,10 @@ impl<'a> Storage<'a> {
     }
 
     fn clause(&self, owner: &Owner, concerns: Construct) -> Checked<Proposition> {
-        self.defaults
-            .clause(&owner.requirement)
-            .map_err(|error| self.foreign(concerns, error.detail))
+        owner
+            .requirement
+            .clause(self.types, &self.module.types.structural_domains)
+            .map_err(|detail| self.foreign(concerns, detail))
     }
 
     /// A clause with `self` replaced by what its place holds at the point
@@ -3448,7 +3493,10 @@ impl<'a> Storage<'a> {
                     return Ok(Supply::Direct(Reached::Unestablished));
                 }
             }
-            if matches!(row.stored, Stored::UnknownPayloadWrite { .. }) {
+            if matches!(
+                row.stored,
+                Stored::ViewPayload | Stored::UnknownPayloadWrite { .. }
+            ) {
                 return Ok(Supply::Direct(Reached::Unknown));
             }
             // A window asks only which store a path met last: the one that
@@ -3606,9 +3654,12 @@ impl<'a> Storage<'a> {
                     .without_identity());
             };
             let reached = match (&row.stored, asked) {
-                (Stored::MayChange { .. } | Stored::UnknownPayloadWrite { .. }, _) => {
-                    Reached::Unknown
-                }
+                (
+                    Stored::MayChange { .. }
+                    | Stored::ViewPayload
+                    | Stored::UnknownPayloadWrite { .. },
+                    _,
+                ) => Reached::Unknown,
                 (Stored::Vacated, Asked::Contents(_)) => Reached::Unestablished,
                 (Stored::Vacated, Asked::Case(..)) => Reached::Unknown,
                 (Stored::Vacated, Asked::Window { .. }) => {
@@ -3640,6 +3691,19 @@ impl<'a> Storage<'a> {
                     .zero_scalar(row.destination.root, beneath, concerns)?
                     .map_or(Reached::Unknown, Reached::Zero),
                 (Stored::Established, Asked::Contents(_))
+                    if let Observations::BytePredicate(predicate) = budget.observations
+                        && beneath.is_empty()
+                        && let OperationKind::EstablishByteSequenceLiteral {
+                            destination,
+                            bytes,
+                            ..
+                        } = &self.operation(row.operation, concerns)?.kind
+                        && *destination == row.destination.root
+                        && row.destination.segments.is_empty() =>
+                {
+                    Reached::BytePredicate(predicate.holds_for(bytes))
+                }
+                (Stored::Established, Asked::Contents(_))
                     if beneath == [Segment::Extent]
                         && matches!(
                             self.operation(row.operation, concerns)?.kind,
@@ -3666,7 +3730,8 @@ impl<'a> Storage<'a> {
                         .transpose()?
                         .flatten()
                         .and_then(|place| {
-                            self.returned_contents
+                            self.boundaries
+                                .calls
                                 .get(index(row.operation.get()))
                                 .and_then(|values| {
                                     values
@@ -3704,7 +3769,7 @@ impl<'a> Storage<'a> {
                 // call's return stand for. What the callee's `ensures`
                 // says of them is a proposition the caller assumes there.
                 (Stored::Established, Asked::Case(sum, _)) => {
-                    match self.returned_case_names.get(index(row.operation.get())) {
+                    match self.boundaries.call_cases.get(index(row.operation.get())) {
                         Some(names) => {
                             self.named_case(tables, sum, Some(row.operation), names, concerns)?
                         }
@@ -4328,7 +4393,8 @@ impl<'a> Storage<'a> {
             && match declaration.shape {
                 StructuralTypeShape::PrimitiveScalar(_) => true,
                 StructuralTypeShape::Reference {
-                    access: StructuralAccess::SharedBorrow, ..
+                    access: StructuralAccess::SharedBorrow,
+                    ..
                 } => stored_reference(),
                 _ => false,
             })
@@ -4367,7 +4433,9 @@ impl<'a> Storage<'a> {
                     self.initialized_native_contents(referent, tail, concerns, || {
                         original
                             .descriptor_location()
-                            .and_then(|cell| references.symbolic_source_origins(self.machine, at, &cell))
+                            .and_then(|cell| {
+                                references.symbolic_source_origins(self.machine, at, &cell)
+                            })
                             .is_some_and(|origins| !origins.is_empty())
                     })?
                 }
@@ -4560,13 +4628,7 @@ impl<'a> Storage<'a> {
                 .checked_sub(1)
                 .ok_or_else(|| self.unsupported(concerns, "a chain of copies does not end"))?;
             if budget.used.is_none() {
-                let operations = &self.block(block)?.operations;
-                let count = up_to.min(operations.len());
-                budget.used = Some(if count == 0 {
-                    ProgramPoint::BlockEntry(block)
-                } else {
-                    ProgramPoint::AfterOperation(operations[count - 1].id)
-                });
+                budget.used = Some(self.block_point(block, up_to)?);
             }
             // Each block is walked whole at most once, so a cycle ends the walk.
             // Allocate `walked` and `pending` only when the query leaves its
@@ -4601,20 +4663,14 @@ impl<'a> Storage<'a> {
                 if budget.initialization == Initialization::NotAsked
                     && budget.observations == Observations::All
                     && let Asked::Contents(leaf) = asked
-                    && let Some(observations) =
-                        self.observations[index(block.get())].reads.get(leaf)
+                    && let Some(observations) = self.observations_of(block, tables, leaf)
                 {
                     let end =
                         observations.partition_point(|observation| observation.position <= up_to);
                     if let Some(observation) = end.checked_sub(1).map(|last| &observations[last])
                         && last.is_none_or(|(_, row)| row.position < observation.position)
                         && !budget.crossed_entries[index(block.get())]
-                        && self.graph.dominates(
-                            ProgramPoint::AfterOperation(observation.operation),
-                            budget.used.ok_or_else(|| {
-                                self.foreign(concerns, "a storage trace has no use point")
-                            })?,
-                        )?
+                        && self.read_is_current(observation, block, budget.used, concerns)?
                     {
                         budget.add_supply(
                             destination,
@@ -4742,7 +4798,7 @@ impl<'a> Storage<'a> {
                             } else {
                                 self.interned(tables, leaf, concerns)?
                                     .and_then(|place| {
-                                        self.initial_contents.get(index(place.get())).copied()
+                                        self.boundaries.entry.get(index(place.get())).copied()
                                     })
                                     .flatten()
                                     .map_or(Supply::Direct(Reached::Established(depth)), |value| {
@@ -4759,7 +4815,7 @@ impl<'a> Storage<'a> {
                             tables,
                             sum,
                             None,
-                            &self.entry_case_names,
+                            &self.boundaries.entry_cases,
                             concerns,
                         )?),
                         (
@@ -4858,7 +4914,7 @@ impl<'a> Storage<'a> {
             observations: Observations::None,
             selected_payload_case: None,
             use_case_edges: true,
-            remaining: self.reaching_budget,
+            remaining: self.boundaries.reaching_budget,
             crossed_entries: vec![false; self.graph.block_count()],
             selector_entries: Vec::new(),
             used: None,
@@ -4964,7 +5020,7 @@ impl<'a> Storage<'a> {
             }));
         }
         if matches!(operation.kind, OperationKind::ByteSequencePredicate { .. }) {
-            return self.stable_byte_predicate_equation(operation);
+            return self.stable_byte_predicate_equation(references, tables, operation);
         }
         if let OperationKind::StructuralCaseMembership { source, path, case } = &operation.kind {
             return self.membership_equation(references, tables, operation, *source, path, *case);
@@ -5043,8 +5099,9 @@ impl<'a> Storage<'a> {
     ) -> Checked<impl Iterator<Item = (ProgramPoint, Option<OperationId>, Proposition)> + use<'s>>
     {
         let mut validated = Vec::new();
-        let boundaries = std::iter::once((None, self.entry_case_names.as_slice())).chain(
-            self.returned_case_names
+        let boundaries = std::iter::once((None, self.boundaries.entry_cases.as_slice())).chain(
+            self.boundaries
+                .call_cases
                 .iter()
                 .enumerate()
                 .map(|(position, names)| (Some(position), names.as_slice())),
@@ -5153,7 +5210,7 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         operation: &Operation,
     ) -> Checked<Vec<Proposition>> {
-        let mut premises = self.byte_read_predicate_premises(operation)?;
+        let mut premises = self.byte_read_predicate_premises(references, tables, operation)?;
         premises.extend(self.scalar_domain_read_premises(operation)?);
         let Some(leaf) = self.read_leaf(operation)? else {
             return Ok(premises);
@@ -5345,6 +5402,7 @@ impl<'a> Storage<'a> {
             | Reached::Zero(_)
             | Reached::ErasedTerm(_)
             | Reached::Extent(_)
+            | Reached::BytePredicate(_)
             | Reached::Unestablished
             | Reached::Cycle
             | Reached::Open
@@ -5533,9 +5591,10 @@ impl<'a> Storage<'a> {
             return Ok(Vec::new());
         };
         let names = match after {
-            None => Some(self.entry_case_names.as_slice()),
+            None => Some(self.boundaries.entry_cases.as_slice()),
             Some(call) => self
-                .returned_case_names
+                .boundaries
+                .call_cases
                 .get(index(call.get()))
                 .map(Vec::as_slice),
         }
@@ -5804,7 +5863,9 @@ impl<'a> Storage<'a> {
     fn operation_changes(&self, operation: &Operation) -> Checked<Vec<StorageEffect>> {
         let concerns = Construct::Operation(operation.id);
         let payloads = self.call_payload_arguments(operation)?;
-        let may_upgrade = payloads.iter().any(|(access, _)| *access == StructuralAccess::SharedBorrow)
+        let may_upgrade = payloads
+            .iter()
+            .any(|(access, _)| *access == StructuralAccess::SharedBorrow)
             && self.native_write_ceiling(operation, concerns)?.0;
         let is_call = operation.kind.declared_invocation().is_some()
             || operation.kind.callable_invocation().is_some();
@@ -5834,9 +5895,11 @@ impl<'a> Storage<'a> {
                     StorageEffect::CallWrite {
                         place: row.destination.clone(),
                         backing: row.backing.clone(),
-                        may_upgrade: may_upgrade && payloads.iter().any(|(access, place)| {
-                            *access == StructuralAccess::SharedBorrow && place == &row.destination
-                        }),
+                        may_upgrade: may_upgrade
+                            && payloads.iter().any(|(access, place)| {
+                                *access == StructuralAccess::SharedBorrow
+                                    && place == &row.destination
+                            }),
                     }
                 } else {
                     StorageEffect::Storage(row.destination.clone())
@@ -6560,15 +6623,37 @@ impl<'a> Storage<'a> {
     fn byte_source_at(
         &self,
         references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
         predicate: semantic_vocabulary::ByteSequencePredicate,
         actual: &Lineage,
         concerns: Construct,
         position: (BlockId, usize),
     ) -> Result<ScalarTerm, crate::Unbound> {
+        if !actual.segments.is_empty() {
+            // Follow the selected descriptor through field stores and copies.
+            // A different value on any arrival prevents a common answer.
+            let mut trace = self.budget();
+            trace.observations = Observations::BytePredicate(predicate);
+            let reached = self
+                .reaching(
+                    references,
+                    tables,
+                    Asked::Contents(actual),
+                    position,
+                    &mut trace,
+                    concerns,
+                )
+                .map_err(crate::Unbound::Refused)?;
+            return match reached {
+                Reached::BytePredicate(holds) => Ok(ScalarTerm::Boolean(holds)),
+                _ => Err(crate::Unbound::Unproved(
+                    "the stored byte view has no established predicate on every path",
+                )),
+            };
+        }
         let mut required = terminal_psi::ByteSequencePredicateSet::EMPTY;
         required.insert(predicate);
-        if actual.segments.is_empty()
-            && let Some(at) = self.descriptor_position(position)
+        if let Some(at) = self.descriptor_position(position)
             && terminal_semantics::incoming_byte_sequence_argument_predicates(
                 self.module,
                 self.lowered,
@@ -6580,13 +6665,13 @@ impl<'a> Storage<'a> {
         {
             return Ok(ScalarTerm::Boolean(true));
         }
-        self.byte_source(predicate, actual, concerns)
+        self.byte_source(predicate, actual.root, concerns)
     }
 
     fn byte_source(
         &self,
         predicate: semantic_vocabulary::ByteSequencePredicate,
-        actual: &Lineage,
+        place: PlaceId,
         concerns: Construct,
     ) -> Result<ScalarTerm, crate::Unbound> {
         let mut memo = IdTable::from_rows(
@@ -6598,26 +6683,19 @@ impl<'a> Storage<'a> {
         .map_err(|_| {
             crate::Unbound::Unsupported("byte source places are not dense in declaration order")
         })?;
-        self.byte_source_with(predicate, actual, concerns, &mut memo)
+        self.byte_source_with(predicate, place, concerns, &mut memo)
     }
 
     fn byte_source_with(
         &self,
         predicate: semantic_vocabulary::ByteSequencePredicate,
-        actual: &Lineage,
+        place: PlaceId,
         concerns: Construct,
         memo: &mut IdTable<PlaceId, BytePredicateState>,
     ) -> Result<ScalarTerm, crate::Unbound> {
-        if !actual.segments.is_empty() {
-            return Err(crate::Unbound::Unsupported(
-                "a byte predicate of a view inside other storage",
-            ));
-        }
-        let state = memo
-            .get_mut(actual.root)
-            .ok_or(crate::Unbound::Unsupported(
-                "a byte source names no declared place",
-            ))?;
+        let state = memo.get_mut(place).ok_or(crate::Unbound::Unsupported(
+            "a byte source names no declared place",
+        ))?;
         match state {
             BytePredicateState::Resolved(result) => return Ok(result.clone()),
             BytePredicateState::Visiting => {
@@ -6628,7 +6706,6 @@ impl<'a> Storage<'a> {
             BytePredicateState::Unseen => *state = BytePredicateState::Visiting,
         }
         let refused = crate::Unbound::Refused;
-        let place = actual.root;
         let establishes_predicate = || {
             terminal_semantics::byte_sequence_source_predicates(self.module, self.lowered, place)
                 .is_some_and(|facts| facts.predicates().any(|fact| fact.implies(predicate)))
@@ -6694,15 +6771,7 @@ impl<'a> Storage<'a> {
                     _ => None,
                 };
                 if let Some(source) = source {
-                    self.byte_source_with(
-                        predicate,
-                        &Lineage {
-                            root: source,
-                            segments: Vec::new(),
-                        },
-                        concerns,
-                        memo,
-                    )?
+                    self.byte_source_with(predicate, source, concerns, memo)?
                 } else if matches!(
                     operation.kind,
                     terminal_psi::call_structural_pair_pattern!(..)
@@ -6749,6 +6818,7 @@ impl<'a> Storage<'a> {
     pub(crate) fn subslice_predicate_premises(
         &self,
         references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
         operation: &Operation,
     ) -> Checked<Vec<Proposition>> {
         use semantic_vocabulary::ByteSequencePredicate;
@@ -6783,6 +6853,7 @@ impl<'a> Storage<'a> {
             }
             let term = match self.byte_source_at(
                 references,
+                tables,
                 predicate,
                 &source,
                 concerns,
@@ -7326,6 +7397,14 @@ impl<'a> Storage<'a> {
         }
     }
 
+    fn block_point(&self, block: BlockId, up_to: usize) -> Checked<ProgramPoint> {
+        let operations = &self.block(block)?.operations;
+        Ok(match operations[..up_to.min(operations.len())].last() {
+            Some(operation) => ProgramPoint::AfterOperation(operation.id),
+            None => ProgramPoint::BlockEntry(block),
+        })
+    }
+
     /// The point a clause is proved at for a consumption: on the edge of a
     /// terminator that has one, and otherwise just before the operation or
     /// at the end of the block.
@@ -7339,18 +7418,7 @@ impl<'a> Storage<'a> {
         if let Construct::Edge(edge) = touch.at {
             return Ok(ProgramPoint::Edge(edge));
         }
-        let operations = &self.block(touch.block)?.operations;
-        Ok(
-            match touch
-                .up_to
-                .min(operations.len())
-                .checked_sub(1)
-                .and_then(|before| operations.get(before))
-            {
-                Some(before) => ProgramPoint::AfterOperation(before.id),
-                None => ProgramPoint::BlockEntry(touch.block),
-            },
-        )
+        self.block_point(touch.block, touch.up_to)
     }
 
     /// Every consumption point each window reaches open, in block and
@@ -7443,122 +7511,6 @@ fn extended(
     Ok(place)
 }
 
-/// Select a scalar in the receiving machine's storage. A runtime selector
-/// keeps its own SSA identity. An unevaluated logical expression cannot stand
-/// in for the selector captured by a storage operation.
-fn indexed_place(
-    storage: &Storage<'_>,
-    tables: &MachineTables,
-    mut actual: Lineage,
-    path: &[semantic_vocabulary::ScalarReadProjection],
-) -> Result<Lineage, crate::Unbound> {
-    use semantic_vocabulary::ScalarReadProjection;
-    for step in path {
-        let segment = match step {
-            ScalarReadProjection::Static(segment) => {
-                actual = extended(actual, std::slice::from_ref(segment))?;
-                continue;
-            }
-            ScalarReadProjection::Referent => Segment::Referent,
-            ScalarReadProjection::Extent => Segment::Extent,
-            ScalarReadProjection::Alignment => {
-                return Err(crate::Unbound::Unsupported(
-                    "location alignment has no scalar storage cell",
-                ));
-            }
-            ScalarReadProjection::Index(term) => index_segment(storage, tables, &actual, term)?,
-        };
-        actual.segments.push(segment);
-    }
-    Ok(actual)
-}
-
-/// Resolve both a literal selector in a clause and a literal produced by
-/// an operation so that they name the same storage position.
-fn index_literal(
-    storage: &Storage<'_>,
-    tables: &MachineTables,
-    index: &ScalarTerm,
-) -> Option<semantic_vocabulary::IntegerValue> {
-    index
-        .integer_value()
-        .map(|(_, literal)| literal)
-        .or_else(|| {
-            let ScalarTerm::Value { id, .. } = index else {
-                return None;
-            };
-            let ValueOrigin::Operation(producer) = tables.values.get(*id)?.origin else {
-                return None;
-            };
-            let (ty, literal) = terminal_semantics::scalar_operation_literal(
-                storage.lowered.operation(producer)?,
-                *id,
-            )?;
-            ty.as_integer()?;
-            Some(literal)
-        })
-}
-
-fn index_segment(
-    storage: &Storage<'_>,
-    tables: &MachineTables,
-    parent: &Lineage,
-    term: &ScalarTerm,
-) -> Result<Segment, crate::Unbound> {
-    use crate::Unbound;
-    use semantic_vocabulary::IntegerValue;
-    let value = match term {
-        ScalarTerm::Value { id, .. } => Some(*id),
-        _ => None,
-    };
-    let literal = index_literal(storage, tables, term);
-    Ok(if let Some(literal) = literal {
-        let position = match literal {
-            IntegerValue::Unsigned(value) => u64::try_from(value).ok(),
-            IntegerValue::Signed(value) => u64::try_from(value).ok(),
-        }
-        .ok_or(Unbound::Unproved(
-            "contract selector is outside the collection index range",
-        ))?;
-        let extent = match storage.projection_type(parent, Construct::Machine) {
-            Some(owner) => match storage
-                .declaration(owner, Construct::Machine)
-                .map_err(Unbound::Refused)?
-                .shape
-            {
-                StructuralTypeShape::FixedArray {
-                    length: terminal_psi::ArrayExtent::Literal(length),
-                    ..
-                } => Some(length),
-                StructuralTypeShape::ByteSequence(
-                    terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. },
-                ) => Some(capacity),
-                _ => None,
-            },
-            None => None,
-        };
-        match extent {
-            Some(length) if position < length => Segment::FixedIndex(position),
-            Some(_) => {
-                return Err(Unbound::Unproved(
-                    "contract selector is outside the actual collection extent",
-                ));
-            }
-            None => Segment::RuntimeIndex {
-                selector: value.ok_or(Unbound::Unproved(
-                    "the view has no captured selector for the contract index",
-                ))?,
-            },
-        }
-    } else if let Some(selector) = value {
-        Segment::RuntimeIndex { selector }
-    } else {
-        return Err(Unbound::Unproved(
-            "no captured storage selector names the indexed contract expression",
-        ));
-    })
-}
-
 impl<'a> Held<'_, 'a> {
     fn at_place<'p>(&'p mut self, place: &'p Lineage) -> Held<'p, 'a> {
         Held {
@@ -7628,12 +7580,15 @@ impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
             ))
     }
 
+    fn result_place(&self, root: PlaceId) -> Option<&Lineage> {
+        let (declared, actual) = self.structural.as_ref()?;
+        (*declared == root || (actual.segments.is_empty() && actual.root == root)).then_some(actual)
+    }
+
     /// The data subject a clause of the result names when `root` is the
     /// declared structural result, and `None` for any other storage.
     fn result_subject(&self, root: PlaceId) -> Result<Option<PlaceId>, crate::Unbound> {
-        if !self.structural.as_ref().is_some_and(|(declared, actual)| {
-            *declared == root || (actual.segments.is_empty() && actual.root == root)
-        }) {
+        if self.result_place(root).is_none() {
             return Ok(None);
         }
         terminal_check_tables::program::self_place()
@@ -7809,7 +7764,33 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
             // accepts the correspondence only if the selected address is stable.
             return self.inputs.structural_read(root, path, ty);
         }
-        terminal_semantics::substitution::clauses::bind_fixed_read(self, root, path, ty)
+        // The selectors have already been substituted into this activation.
+        // Resolve the returned storage or the actual borrowed input at completion.
+        let (actual, shared_input) = if let Some(result) = self.result_place(root) {
+            (result.clone(), false)
+        } else {
+            let access = self.formal_access(root)?;
+            if access == StructuralAccess::Owned {
+                return self.inputs.structural_read(root, path, ty);
+            }
+            if !terminal_psi::structural_access_covers(access, StructuralAccess::SharedBorrow) {
+                return Err(crate::Unbound::Unsupported(
+                    "a clause reads a write-only input",
+                ));
+            }
+            (
+                self.inputs.input_place(root, &[])?,
+                access == StructuralAccess::SharedBorrow,
+            )
+        };
+        let observed = indexed_place(self.storage, self.tables, actual, path, self.point)
+            .and_then(|leaf| self.held_at(&leaf)?.observation(&leaf, ty));
+        match observed {
+            Err(crate::Unbound::Unproved(_)) if shared_input => {
+                self.inputs.structural_read(root, path, ty)
+            }
+            other => other,
+        }
     }
 
     fn field_alternatives(
@@ -7926,7 +7907,7 @@ impl AtEntry<'_, '_> {
         let held = storage
             .interned(self.tables, &leaf, concerns)
             .map_err(crate::Unbound::Refused)?
-            .and_then(|place| storage.initial_contents.get(index(place.get())).copied())
+            .and_then(|place| storage.boundaries.entry.get(index(place.get())).copied())
             .flatten()
             .ok_or(crate::Unbound::Unproved(
                 "no operation names the field, so its entry content has no value identity",
@@ -7989,7 +7970,13 @@ impl crate::Bindings for AtEntry<'_, '_> {
                 .storage
                 .bind_alignment(self.tables, &input, location, ty);
         }
-        let actual = indexed_place(self.storage, self.tables, input.clone(), path)?;
+        let actual = indexed_place(
+            self.storage,
+            self.tables,
+            input.clone(),
+            path,
+            ProgramPoint::BlockEntry(self.storage.lowered.entry),
+        )?;
         let captured = self
             .storage
             .interned(self.tables, &actual, Construct::Machine)
@@ -8065,7 +8052,7 @@ impl crate::Bindings for AtEntry<'_, '_> {
         self.storage
             .interned(self.tables, &place, Construct::Machine)
             .map_err(crate::Unbound::Refused)?
-            .and_then(|exact| case_name(&self.storage.entry_case_names, exact, case))
+            .and_then(|exact| case_name(&self.storage.boundaries.entry_cases, exact, case))
             .map(crate::CaseAnswer::Named)
             .ok_or(crate::Unbound::Unsupported(
                 "an entry clause tests the case of storage that has no entry name",
@@ -9184,7 +9171,11 @@ impl crate::Bindings for AtCall<'_, '_> {
                 "indexed contract formal and actual need corresponding element projections",
             ));
         }
-        let observed = indexed_place(self.storage, self.tables, actual.clone(), path)
+        let at = self
+            .storage
+            .block_point(self.block, self.up_to)
+            .map_err(crate::Unbound::Refused)?;
+        let observed = indexed_place(self.storage, self.tables, actual.clone(), path, at)
             .and_then(|leaf| self.held_at(&leaf).observation(&leaf, ty));
         match observed {
             Err(error @ crate::Unbound::Unproved(_)) => {
@@ -9225,6 +9216,7 @@ impl crate::Bindings for AtCall<'_, '_> {
         let actual = self.actual(root, path)?;
         self.storage.byte_source_at(
             self.references,
+            self.tables,
             predicate,
             &actual,
             self.concerns,
@@ -9281,6 +9273,10 @@ impl<'a> AtJoin<'_, 'a> {
                         self.inputs.tables,
                         &leaf,
                         &ScalarTerm::value(actual, row.scalar_type),
+                        self.inputs
+                            .storage
+                            .block_point(self.inputs.block, self.inputs.up_to)
+                            .map_err(crate::Unbound::Refused)?,
                     )?
                 } else {
                     step
@@ -9656,9 +9652,10 @@ impl Held<'_, '_> {
         };
         let named = |place, after: Option<OperationId>| {
             let names = match after {
-                None => Some(storage.entry_case_names.as_slice()),
+                None => Some(storage.boundaries.entry_cases.as_slice()),
                 Some(call) => storage
-                    .returned_case_names
+                    .boundaries
+                    .call_cases
                     .get(index(call.get()))
                     .map(Vec::as_slice),
             };
@@ -9904,6 +9901,7 @@ impl crate::Bindings for Held<'_, '_> {
         let actual = self.beneath(root, path)?;
         self.storage.byte_source_at(
             self.references,
+            self.tables,
             predicate,
             &actual,
             self.concerns,
@@ -10376,8 +10374,10 @@ mod observation_tests {
         // remain available, including unmodified neighbors in the destination.
         let mut source_cell = storage.log[*first].destination.clone();
         source_cell.root = machine.structural_parameters[1].place;
-        let scalar_store =
-            std::mem::replace(&mut storage.log[*second].stored, Stored::Moved(source_cell));
+        let scalar_store = std::mem::replace(
+            &mut storage.forming().log[*second].stored,
+            Stored::Moved(source_cell),
+        );
         fn whole<'a>(
             storage: &Storage<'a>,
             references: &mut DescriptorAnalysis<'a>,
@@ -10406,13 +10406,13 @@ mod observation_tests {
         // cannot re-establish all cells of the array unless it names that cell.
         let mut moved = storage.log[*first].destination.clone();
         moved.segments[0] = Segment::FixedIndex(1);
-        storage.log[*first].backing = Backing::direct(moved.clone());
-        storage.log[*first].destination = moved.clone();
-        storage.log[*first].stored = Stored::Vacated;
+        storage.forming().log[*first].backing = Backing::direct(moved.clone());
+        storage.forming().log[*first].destination = moved.clone();
+        storage.forming().log[*first].stored = Stored::Vacated;
         // The independent whole-array origin is insufficient after a vacancy,
         // even when a later transfer has an available source.
         assert!(!whole(&storage, &mut references, tables, &array, point));
-        storage.log[*second].stored = Stored::Moved(moved.clone());
+        storage.forming().log[*second].stored = Stored::Moved(moved.clone());
         assert!(
             !storage
                 .partial_write_preserves_initialization(
@@ -10423,13 +10423,13 @@ mod observation_tests {
                 )
                 .unwrap()
         );
-        storage.log[*second].stored = scalar_store;
+        storage.forming().log[*second].stored = scalar_store;
         let refused = available(&storage, &mut references, tables, &array, point).unwrap_err();
         assert_eq!(refused.reason, RefusalReason::Unestablished);
 
         // Exact restoration can succeed via the ordinary per-element walk.
-        storage.log[*second].backing = Backing::direct(moved.clone());
-        storage.log[*second].destination = moved;
+        storage.forming().log[*second].backing = Backing::direct(moved.clone());
+        storage.forming().log[*second].destination = moved;
         assert!(available(&storage, &mut references, tables, &array, point).is_ok());
 
         // A write through a captured reference can reach either lender. The
@@ -10450,7 +10450,7 @@ mod observation_tests {
         let captured = storage
             .captured_backing(&array, &[], origins, None, Construct::Machine)
             .unwrap();
-        storage.log[*second].backing = captured.clone();
+        storage.forming().log[*second].backing = captured.clone();
         storage.index_reaching_writes();
         let row = &storage.log[*second];
         for watched in [Backing::direct(array), Backing::direct(spare), captured] {
@@ -10902,7 +10902,7 @@ machine entry(plan: @mutable Plan, index: u64) -> u64 requires index < 2 {
         let mut projected = destination.place.clone();
         projected.segments.extend_from_slice(&leaf.segments);
         storage.log[row_index].backing = Backing::direct(projected);
-        if let Stored::Moved(source) = &mut storage.log[row_index].stored {
+        if let Stored::Moved(source) = &mut storage.forming().log[row_index].stored {
             source.segments.extend_from_slice(&leaf.segments);
         }
         for initialization_only in [false, true] {
@@ -11267,7 +11267,7 @@ machine entry(choose: bool, v: u32) -> u32 requires v < 50u32 {
                 unreachable!()
             };
             let saved_second = std::mem::replace(
-                &mut storage.log[x_writes[1]].stored,
+                &mut storage.forming().log[x_writes[1]].stored,
                 Stored::Value(shared_value),
             );
             let mut single = storage.snapshot_budget();

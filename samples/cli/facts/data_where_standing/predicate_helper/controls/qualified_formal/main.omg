@@ -1,7 +1,6 @@
-// Counter.value <= 60 makes exact i32 70 + value representable without a per-call bound.
-// Expected exit: 0
+// The field is plain i32. The predicate helper requires its argument to carry Nonnegative.
 domain i32::Nonnegative requires self >= 0;
-machine bounded(value: i32 in Nonnegative) -> bool { value <= 60 }
+machine bounded(value: i32 in Nonnegative) -> bool { (value as -Nonnegative) <= 60 }
 data Counter [copy] requires bounded(self.value) == true {
     before: i32;
     value: i32;

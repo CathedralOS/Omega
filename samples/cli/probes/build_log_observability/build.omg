@@ -1,3 +1,4 @@
+use main.omg as app;
 // Build-log observability through the CLI: `BuildLog::write_line` needs
 // `@mutable builder.log` and each activation's lines surface in `--check`
 // output in evaluation order — the requesting activation first, then the
@@ -7,6 +8,11 @@ use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "build_log_observability" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
     let mutable kit_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "dependency" });
     |dependency|::with_alias(@mutable kit_dependency, "kit");
     let kit_registration: DependencyRegistration = Build::dependency(builder, kit_dependency);

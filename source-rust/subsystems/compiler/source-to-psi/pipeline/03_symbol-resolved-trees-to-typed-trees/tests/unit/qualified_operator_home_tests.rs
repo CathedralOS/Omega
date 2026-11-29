@@ -7,6 +7,33 @@ fn typed(units: &[(&str, &str)]) -> crate::source_state::TypedTrees {
 }
 
 #[test]
+fn indexed_domain_operators_infer_the_same_argument_from_both_operands() {
+    use crate::source_state::expression::ExpressionNode;
+
+    let declaration = "domain<const Axis: u64> i64::Coordinate<Axis>;
+        machine + Coordinate::add<const Axis: u64>(
+            left: i64 in Coordinate<Axis>, right: i64 in Coordinate<Axis>
+        ) -> i64 in Coordinate<Axis> { left }";
+    let source = |axis| {
+        format!(
+            "{declaration} machine combine(left: i64 in Coordinate<7>, right: i64 in Coordinate<{axis}>) -> i64 in Coordinate<7> {{ left + right }}"
+        )
+    };
+    let selected = checked(&[("app.omg", &source(7))]).unwrap();
+    let operator = selected.machine_token_bindings()[0].symbol;
+    assert!(
+        selected
+            .expression_table
+            .iter_expressions()
+            .any(|(_, node)| {
+                matches!(node, ExpressionNode::Call(call) if call.target_symbol == operator)
+            })
+    );
+    let error = checked(&[("app.omg", &source(3))]).unwrap_err();
+    assert!(error.contains("no operator `+` is declared"), "{error}");
+}
+
+#[test]
 fn compound_assignment_retains_the_written_integer_operator() {
     use crate::declaration_selection::{
         AuthoredDeclarationSelectionIntrinsic as Intrinsic,

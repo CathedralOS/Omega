@@ -76,8 +76,7 @@ fn product_declaration_names_follow_mutation_and_exact_rosters() {
     };
     assert_eq!(lookup(&program, "Boundary0"), Some(declarations[0].1));
     let snapshot = program.clone();
-    let retained =
-        ProductDeclarationLookup::new(&snapshot, &[ProductOperandKind::BoundarySubject]);
+    let retained = ProductDeclarationLookup::new(&snapshot, &[ProductOperandKind::BoundarySubject]);
     program
         .tables
         .traits
@@ -110,8 +109,7 @@ fn product_declaration_names_follow_mutation_and_exact_rosters() {
     );
     let limits = record_storage::RecordLimits::default();
     let restored: TypedTrees =
-        record_storage::decode(&record_storage::encode(&program, limits).unwrap(), limits)
-            .unwrap();
+        record_storage::decode(&record_storage::encode(&program, limits).unwrap(), limits).unwrap();
     assert_eq!(lookup(&restored, "Renamed"), None);
     assert_eq!(
         resolve_product_path(
@@ -127,10 +125,7 @@ fn product_declaration_names_follow_mutation_and_exact_rosters() {
 
 #[test]
 fn product_declaration_authors_keep_exact_span_and_ambiguity() {
-    let span = source_text::SourceSpan::new(
-        source_text::SourceId(1),
-        source_text::Span::new(4, 9),
-    );
+    let span = source_text::SourceSpan::new(source_text::SourceId(1), source_text::Span::new(4, 9));
     let mut builder = crate::source_symbols::SymbolTableBuilder::new();
     let root = builder.insert_root(
         symbols::SymbolKind::Root,

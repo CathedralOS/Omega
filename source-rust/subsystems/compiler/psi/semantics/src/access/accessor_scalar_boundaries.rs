@@ -1,9 +1,8 @@
-
 use semantic_vocabulary::BoundaryMachineId;
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, StructuralAccess,
-    StructuralTypeDeclaration, StructuralTypeShape, TerminalAccessViewPlan,
-    TerminalAccessorKind, TerminalIdentityTable,
+    StructuralTypeDeclaration, StructuralTypeShape, TerminalAccessViewPlan, TerminalAccessorKind,
+    TerminalIdentityTable,
 };
 
 pub use terminal_psi::AccessorScalarBoundaryDemand;
@@ -39,9 +38,7 @@ pub fn access_region_projection(
         .and_then(|row| row.field_type.as_structural())
         .ok_or_else(|| "placed region has no structural source field".to_owned())?;
     let mut projection = crate::reference_storage_projection(declarations.iter(), source, path)
-        .ok_or_else(|| {
-            "placed region path does not select one bounded scalar leaf".to_owned()
-        })?;
+        .ok_or_else(|| "placed region path does not select one bounded scalar leaf".to_owned())?;
     let width = u64::from(
         crate::reference_storage_byte_width(projection.stored_scalar)
             .ok_or_else(|| "placed region leaf has no fixed storage width".to_owned())?,
@@ -149,25 +146,25 @@ pub fn accessor_scalar_boundary_demand(
         .entries()
         .get(field.access_slot as usize)
         .ok_or_else(|| "placed scalar access slot is missing".to_owned())?;
-    let (byte_offset, transfer_width_bits, observation) =
-        match (
-            plan.placement.access().field_descriptor(entry.key()),
-            plan.placement.access().field_region(entry.key()),
-        ) {
-            (Some(descriptor), None) => (
-                descriptor.container_byte_offset(),
-                descriptor.transfer_width_bits(),
-                descriptor.observation(),
-            ),
-            (None, Some(region)) => (
-                region.byte_offset(),
-                u16::from(crate::reference_storage_byte_width(scalar).ok_or_else(|| {
-                    "placed scalar leaf has no fixed storage width".to_owned()
-                })?) * 8,
-                region.observation(),
-            ),
-            _ => return Err("placed scalar field is inaccessible".to_owned()),
-        };
+    let (byte_offset, transfer_width_bits, observation) = match (
+        plan.placement.access().field_descriptor(entry.key()),
+        plan.placement.access().field_region(entry.key()),
+    ) {
+        (Some(descriptor), None) => (
+            descriptor.container_byte_offset(),
+            descriptor.transfer_width_bits(),
+            descriptor.observation(),
+        ),
+        (None, Some(region)) => (
+            region.byte_offset(),
+            u16::from(
+                crate::reference_storage_byte_width(scalar)
+                    .ok_or_else(|| "placed scalar leaf has no fixed storage width".to_owned())?,
+            ) * 8,
+            region.observation(),
+        ),
+        _ => return Err("placed scalar field is inaccessible".to_owned()),
+    };
     let extent = plan
         .placement
         .layout()

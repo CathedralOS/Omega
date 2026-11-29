@@ -18,6 +18,7 @@ application-identity = { path = "../../../psi/identities/applications" }
 source-text = { path = "../../../../../foundation/source-text" }
 arena = { path = "../../../../../foundation/arena" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
+artifacts = { path = "../../../foundation/measurements" }
 worker-budget = { path = "../../../foundation/worker-budget" }
 language-core = { path = "../../../foundation/language-core" }
 optimization = { path = "../../../psi/artifact/optimization-selections" }

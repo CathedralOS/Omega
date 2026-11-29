@@ -1,9 +1,9 @@
-use checked_program_to_psi as production;
-use syntax_trees_to_symbol_resolved_trees::resolution;
-use symbol_resolved_trees_to_typed_trees as typing;
-use crate::driver::judge_lowered_source;
-use typed_trees_to_prepared_typed_trees as preparation;
 use super::*;
+use crate::driver::judge_lowered_source;
+use checked_program_to_psi as production;
+use symbol_resolved_trees_to_typed_trees as typing;
+use syntax_trees_to_symbol_resolved_trees::resolution;
+use typed_trees_to_prepared_typed_trees as preparation;
 
 fn deferred(
     text: &str,
@@ -20,7 +20,8 @@ fn deferred(
     let tokens = crate::test_support::frontend_fixture::Lexer::new(text)
         .tokenize()
         .unwrap();
-    let syntax = crate::test_support::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
+    let syntax =
+        crate::test_support::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
     let frontier = resolution::resolve_deferred(resolution::ResolutionRequest {
         syntax,
         sources: Some(Arc::clone(&sources)),
@@ -29,8 +30,7 @@ fn deferred(
     })
     .unwrap();
     let typing =
-        typing::lower_symbol_resolved_trees_to_seeded_base(frontier.shared_trees())
-            .unwrap();
+        typing::lower_symbol_resolved_trees_to_seeded_base(frontier.shared_trees()).unwrap();
     (typing, frontier, sources)
 }
 

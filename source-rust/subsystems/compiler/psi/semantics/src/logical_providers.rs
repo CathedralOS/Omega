@@ -200,7 +200,8 @@ fn selected_logical_providers(
 ) -> Result<Vec<LogicalProvider>, ProviderSelectionError> {
     let candidates = candidates(module)?;
     let mut lifetime_families = module
-        .proofs.closed_conformance_applications
+        .proofs
+        .closed_conformance_applications
         .iter()
         .flat_map(|application| &application.schemas)
         .filter(|schema| schema.lifetime_parameter_count != 0)
@@ -210,7 +211,8 @@ fn selected_logical_providers(
     lifetime_families.dedup();
     let mut selections = Vec::new();
     for choice in module
-        .interfaces.provider_selections
+        .interfaces
+        .provider_selections
         .iter()
         .filter(|choice| choice.target == target)
     {
@@ -223,7 +225,9 @@ fn selected_logical_providers(
         let owner = text(module, choice.provider_declaration)?;
         let mut package = None::<Option<PackageKeyIdentity>>;
         let plan_name = satisfies_plan_name(
-            target, schema.surface.identity_text(schema.surface.trait_name), provider,
+            target,
+            schema.surface.identity_text(schema.surface.trait_name),
+            provider,
         );
         let mut rows = Vec::with_capacity(schema.surface.methods.len());
         for method in &schema.surface.methods {

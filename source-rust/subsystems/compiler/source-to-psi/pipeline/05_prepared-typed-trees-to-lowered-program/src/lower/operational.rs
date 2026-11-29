@@ -205,7 +205,10 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
                 expression(machine, argument)?;
             }
         }
-        ExpressionKind::PackedInteger { operands: elements, .. } | ExpressionKind::Array { elements } => {
+        ExpressionKind::PackedInteger {
+            operands: elements, ..
+        }
+        | ExpressionKind::Array { elements } => {
             for element in elements {
                 expression(machine, element)?;
             }
@@ -238,12 +241,14 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
             }
         }
         ExpressionKind::Match {
-            subject,
+            subjects,
             arms,
             default,
             ..
         } => {
-            expression(machine, subject)?;
+            for subject in subjects {
+                expression(machine, &subject.value)?;
+            }
             for (selector, arm) in arms {
                 if let Some(pattern) = selector.test() {
                     expression(machine, pattern)?;

@@ -66,9 +66,10 @@ impl State {
     ) -> Result<(), &'static str> {
         let tip = |place: &Place| -> Result<StructuralTypeId, &'static str> {
             if place.path.len() > types.len().saturating_mul(2)
-                || place.path.iter().any(|segment| {
-                    !matches!(segment, P::Field(_) | P::Case(_) | P::FixedIndex(_))
-                })
+                || place
+                    .path
+                    .iter()
+                    .any(|segment| !matches!(segment, P::Field(_) | P::Case(_) | P::FixedIndex(_)))
             {
                 return Err("activation transport requires a finite inline carrier path");
             }
@@ -137,11 +138,7 @@ impl State {
                 .filter(|loan| loan.place.under(source)),
         );
     }
-    fn copy_value(
-        &mut self,
-        source: &Place,
-        destination: &Place,
-    ) -> Result<(), &'static str> {
+    fn copy_value(&mut self, source: &Place, destination: &Place) -> Result<(), &'static str> {
         let mut prefix = Place {
             root: source.root,
             path: Vec::with_capacity(source.path.len()),
@@ -149,9 +146,7 @@ impl State {
         let mut inline = true;
         for segment in &source.path {
             if matches!(segment, P::Referent) && !self.sites(&prefix).is_empty() {
-                return Err(
-                    "activation-bearing copy needs exact reference backing correspondence",
-                );
+                return Err("activation-bearing copy needs exact reference backing correspondence");
             }
             if inline {
                 match segment {
@@ -200,9 +195,7 @@ impl State {
         self.loans
             .iter()
             .filter(|loan| loan.place.under(source) || source.under(&loan.place))
-            .flat_map(|loan| {
-                std::iter::once(loan.origin).chain(loan.parents.iter().copied())
-            })
+            .flat_map(|loan| std::iter::once(loan.origin).chain(loan.parents.iter().copied()))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -268,8 +261,7 @@ fn contains_claim(
         return true;
     }
     visiting.push(ty);
-    let fields = |fields: &[terminal_psi::StructuralFieldDeclaration],
-                  visiting: &mut Vec<_>| {
+    let fields = |fields: &[terminal_psi::StructuralFieldDeclaration], visiting: &mut Vec<_>| {
         fields.iter().any(|field| {
             field
                 .field_type
@@ -291,8 +283,7 @@ fn contains_claim(
                 fields: members,
                 cases,
             } => {
-                fields(members, visiting)
-                    || cases.iter().any(|case| fields(&case.fields, visiting))
+                fields(members, visiting) || cases.iter().any(|case| fields(&case.fields, visiting))
             }
             StructuralTypeShape::FixedArray { element, length } => {
                 *length != terminal_psi::ArrayExtent::Literal(0)
@@ -344,23 +335,22 @@ fn referenced_subject(blocks: &[terminal_psi::Block], mut place: Place) -> Place
         let Some((P::Referent, rest)) = place.path.split_first() else {
             break;
         };
-        let source =
-            blocks
-                .iter()
-                .flat_map(|block| &block.operations)
-                .find_map(|operation| match &operation.kind {
-                    O::EstablishReference {
-                        source,
-                        storage: None,
-                    } if operation
-                        .result
-                        .structural()
-                        .is_some_and(|result| result.place == place.root) =>
-                    {
-                        Some(source)
-                    }
-                    _ => None,
-                });
+        let source = blocks
+            .iter()
+            .flat_map(|block| &block.operations)
+            .find_map(|operation| match &operation.kind {
+                O::EstablishReference {
+                    source,
+                    storage: None,
+                } if operation
+                    .result
+                    .structural()
+                    .is_some_and(|result| result.place == place.root) =>
+                {
+                    Some(source)
+                }
+                _ => None,
+            });
         let Some(source) = source else {
             break;
         };
@@ -449,12 +439,9 @@ impl<'module> ModuleActivation<'module> {
             .iter()
             .flat_map(|machine| &machine.blocks)
             .flat_map(|block| &block.operations)
-            .filter(|operation| {
-                matches!(operation.kind, O::EstablishActivationClaim { .. })
-            })
+            .filter(|operation| matches!(operation.kind, O::EstablishActivationClaim { .. }))
             .map(|operation| {
-                super::activation_claim_shape(module, operation)
-                    .map(|shape| shape.claim_type)
+                super::activation_claim_shape(module, operation).map(|shape| shape.claim_type)
             })
             .collect::<Result<BTreeSet<_>, _>>()?;
         let known: BTreeSet<_> = module.machines.iter().map(|machine| machine.id).collect();
@@ -596,9 +583,7 @@ pub(crate) fn validate_flow(
             if (operation.suspension_crossing.is_some() || may_suspend(operation.id))
                 && state.live.iter().any(|live| live.pending.is_some())
             {
-                return Err(
-                    "live activation claims at suspension exceed this serial realization",
-                );
+                return Err("live activation claims at suspension exceed this serial realization");
             }
             if let Some(arguments) = call_arguments(&operation.kind) {
                 if operation.result.structural().is_some()
@@ -722,20 +707,19 @@ pub(crate) fn validate_flow(
                     }) else {
                         return Err("activation split result has no restored parent");
                     };
-                    let child =
-                        |bound, binding: &StructuralResultClaimBinding, role| Live {
-                            site: parent.site,
-                            bound,
-                            claim: binding.claim,
-                            place: Place {
-                                root: result.place,
-                                path: binding.path.clone(),
-                            },
-                            pending: Some((root.clone(), *covered_case)),
-                            counts_demand: true,
-                            split_origin: Some(operation.id),
-                            split_role: role,
-                        };
+                    let child = |bound, binding: &StructuralResultClaimBinding, role| Live {
+                        site: parent.site,
+                        bound,
+                        claim: binding.claim,
+                        place: Place {
+                            root: result.place,
+                            path: binding.path.clone(),
+                        },
+                        pending: Some((root.clone(), *covered_case)),
+                        counts_demand: true,
+                        split_origin: Some(operation.id),
+                        split_role: role,
+                    };
                     state.live.push(child(*bound_at, lower_binding, 1));
                     state
                         .live
@@ -843,9 +827,7 @@ pub(crate) fn validate_flow(
                 O::ReleaseActivationClaim { source, claim } => {
                     let place = Place::argument(source);
                     let Some(live) = state.live.last() else {
-                        return Err(
-                            "activation release has no claim owned by this activation",
-                        );
+                        return Err("activation release has no claim owned by this activation");
                     };
                     let same_home = live.claim == *claim
                         || !state.live.iter().any(|other| other.claim == *claim);
@@ -861,20 +843,15 @@ pub(crate) fn validate_flow(
                     }
                     state.live.pop();
                 }
-                O::EstablishRecord { fields }
-                | O::EstablishStructuralCase { fields, .. } => {
+                O::EstablishRecord { fields } | O::EstablishStructuralCase { fields, .. } => {
                     let result = operation
                         .result
                         .structural()
                         .ok_or("activation aggregate lost its result")?;
                     for field in fields {
-                        if let terminal_psi::RecordFieldValue::Structural(argument) =
-                            &field.value
-                        {
+                        if let terminal_psi::RecordFieldValue::Structural(argument) = &field.value {
                             let mut path = Vec::new();
-                            if let O::EstablishStructuralCase { result_case, .. } =
-                                operation.kind
-                            {
+                            if let O::EstablishStructuralCase { result_case, .. } = operation.kind {
                                 path.push(P::Case(result_case));
                             }
                             path.push(field_segment(types, field.field)?);
@@ -954,8 +931,7 @@ pub(crate) fn validate_flow(
                         },
                     );
                 }
-                O::StructuralLeafCopy { source, .. }
-                | O::StructuralCaseLeafCopy { source, .. } => {
+                O::StructuralLeafCopy { source, .. } | O::StructuralCaseLeafCopy { source, .. } => {
                     let path = match &operation.kind {
                         O::StructuralLeafCopy { path, .. } => path.clone(),
                         O::StructuralCaseLeafCopy { path, .. } => {
@@ -963,12 +939,8 @@ pub(crate) fn validate_flow(
                                 .get(source)
                                 .copied()
                                 .ok_or("activation copy has no typed source root")?;
-                            crate::canonical_structural_storage_path(
-                                types.iter(),
-                                root,
-                                path,
-                            )
-                            .ok_or("activation copy has an invalid canonical source path")?
+                            crate::canonical_structural_storage_path(types.iter(), root, path)
+                                .ok_or("activation copy has an invalid canonical source path")?
                         }
                         _ => return Err("activation copy lost its source path"),
                     };
@@ -1103,12 +1075,7 @@ pub(crate) fn validate_flow(
             }
             state.validate_paths(types, &roots, claim_types)?;
             if let Some(result) = operation.result.structural()
-                && contains_claim(
-                    types,
-                    result.structural_type,
-                    claim_types,
-                    &mut Vec::new(),
-                )
+                && contains_claim(types, result.structural_type, claim_types, &mut Vec::new())
                 && !matches!(
                     operation.kind,
                     O::EstablishActivationClaim { .. }
@@ -1190,9 +1157,7 @@ pub(crate) fn validate_flow(
                 .ok_or("activation target block is absent")?;
             let before = next.clone();
             let mut captured = Vec::new();
-            for (argument, parameter) in
-                arguments.iter().zip(&target_block.structural_parameters)
-            {
+            for (argument, parameter) in arguments.iter().zip(&target_block.structural_parameters) {
                 let source = Place::argument(argument);
                 let destination = Place {
                     root: parameter.place,
@@ -1209,12 +1174,8 @@ pub(crate) fn validate_flow(
                         }),
                 );
             }
-            for (argument, parameter) in
-                arguments.iter().zip(&target_block.structural_parameters)
-            {
-                if parameter.multiplicity
-                    != terminal_psi::StructuralMultiplicity::Unrestricted
-                {
+            for (argument, parameter) in arguments.iter().zip(&target_block.structural_parameters) {
+                if parameter.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted {
                     next.retire_carriers(&Place::argument(argument));
                 }
             }
@@ -1253,9 +1214,7 @@ pub(crate) fn validate_flow(
                 };
                 next.retire_carriers(&retired);
             }
-            for (argument, parameter) in
-                arguments.iter().zip(&target_block.structural_parameters)
-            {
+            for (argument, parameter) in arguments.iter().zip(&target_block.structural_parameters) {
                 let source = Place::argument(argument);
                 let destination = Place {
                     root: parameter.place,
@@ -1263,8 +1222,7 @@ pub(crate) fn validate_flow(
                 };
                 for (index, live) in before.live.iter().enumerate() {
                     if live.place.under(&source) {
-                        next.live[index].place =
-                            live.place.relocated(&source, &destination);
+                        next.live[index].place = live.place.relocated(&source, &destination);
                     }
                     if let Some((subject, case)) = &live.pending
                         && subject.under(&source)

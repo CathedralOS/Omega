@@ -20,8 +20,11 @@ impl Prover<'_> {
                 continue;
             }
             for (base, sum, extend_right) in [(left, right, true), (right, left, false)] {
-                let translated = IntegerMathTerm::Add(Box::new(base.clone()), Box::new(offset.clone()));
-                if compare_integer_math_terms(&translated, sum).ok().flatten() != Some(Ordering::Equal) {
+                let translated =
+                    IntegerMathTerm::Add(Box::new(base.clone()), Box::new(offset.clone()));
+                if compare_integer_math_terms(&translated, sum).ok().flatten()
+                    != Some(Ordering::Equal)
+                {
                     continue;
                 }
                 let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
@@ -30,9 +33,12 @@ impl Prover<'_> {
                 } else {
                     Proposition::IntegerMathLessOrEqual(offset.clone(), zero)
                 };
-                let Ok(proof) = self.prove(&bound) else { continue };
+                let Ok(proof) = self.prove(&bound) else {
+                    continue;
+                };
                 if let Some(translated) = self.translate_mathematical_order(
-                    proof, base.clone(),
+                    proof,
+                    base.clone(),
                     &Proposition::IntegerMathLessOrEqual(left.clone(), right.clone()),
                 ) {
                     return Some(translated);

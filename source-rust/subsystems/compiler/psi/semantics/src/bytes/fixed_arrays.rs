@@ -29,8 +29,11 @@ pub(super) fn argument_predicates(
     {
         return None;
     }
-    let carrier =
-        crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, &argument.path)?;
+    let carrier = crate::runtime_structural_path_tip(
+        module.types.structural_types.iter(),
+        root,
+        &argument.path,
+    )?;
     let length = byte_array_length(module, carrier)?;
     let defaults = crate::structural_qualifications::DefaultRequirements::new(
         &module.types.structural_types,
@@ -58,7 +61,8 @@ fn byte_array_length(
     else {
         return None;
     };
-    crate::byte_predicate_carrier(module.types.structural_types.iter(), carrier.id).then_some(length)
+    crate::byte_predicate_carrier(module.types.structural_types.iter(), carrier.id)
+        .then_some(length)
 }
 
 pub(super) fn referenced_array_predicates(
@@ -72,8 +76,11 @@ pub(super) fn referenced_array_predicates(
         return None;
     }
     let root = machine.structural_place_type(source.place)?;
-    let carrier =
-        crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, &source.path)?;
+    let carrier = crate::runtime_structural_path_tip(
+        module.types.structural_types.iter(),
+        root,
+        &source.path,
+    )?;
     let length = byte_array_length(module, carrier)?;
     let (block, index) = machine.blocks.iter().find_map(|block| {
         block

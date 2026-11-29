@@ -15,7 +15,8 @@ use semantic_vocabulary::{MachineId, ScalarType};
 use terminal_check_tables::Checked;
 
 use super::authority::Access;
-use super::expressions::{case_test_of, same_computation};
+use super::dispatch::case_test_of;
+use super::expressions::same_computation;
 use super::{Program, Slot, crash_cause};
 use crate::body::{CaseSelector, Expression, ExpressionKind, Statement, Target, ValueType};
 use crate::{SourceOrigin, Unserved};
@@ -188,17 +189,18 @@ impl Program<'_> {
         let record = self
             .opened(id, subject.result, Access::Read)?
             .ok_or_else(|| refuse_at(id, Unserved::Transition("destructuring pattern")))?;
-        if self.names_case(pattern) {
+        let domain = self.names_domain(&pattern.pattern);
+        if !domain && self.names_case(pattern) {
             let selector =
                 self.case_selector(id, slots, record, &pattern.pattern, &subject, source)?;
             return Ok(Some(
                 selector
                     .condition
                     .map(|value| *value)
-                    .unwrap_or_else(|| case_test_of(&subject, selector.case)),
+                    .unwrap_or_else(|| case_test_of(&subject, selector.case, source)),
             ));
         }
-        if !self.data_type(id, record.record())?.cases().is_empty() {
+        if !domain && !self.data_type(id, record.record())?.cases().is_empty() {
             return Err(refuse_at(id, Unserved::Transition("destructuring pattern")));
         }
         self.record_arm(id, slots, record, &pattern.pattern, source)
@@ -215,6 +217,7 @@ impl Program<'_> {
             .statement_table
             .transition_patterns(transition.patterns);
         matches!(patterns, [pattern] if pattern.pattern.head.is_valid()
+            && !self.names_domain(&pattern.pattern)
             && (self.names_case(pattern) || !pattern.is_structural))
             || self.empty_dispatch_subject(transition, patterns).is_some()
     }
@@ -335,7 +338,7 @@ impl Program<'_> {
             }
             let case = match (transition.guard, patterns, &subject) {
                 (TransitionGuardNode::When(guard), [pattern], _)
-                    if pattern.pattern.head.is_valid() =>
+                    if pattern.pattern.head.is_valid() && !self.names_domain(&pattern.pattern) =>
                 {
                     let read = self.expression(id, slots, pattern.subject, None)?;
                     let (ExpressionKind::Slot(_), Some(record)) =
@@ -371,7 +374,7 @@ impl Program<'_> {
                         guard,
                         Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
                     )?;
-                    if !same_computation(&guard, &case_test_of(&read, case.case))
+                    if !same_computation(&guard, &case_test_of(&read, case.case, guard.source))
                         && !case
                             .condition
                             .as_deref()

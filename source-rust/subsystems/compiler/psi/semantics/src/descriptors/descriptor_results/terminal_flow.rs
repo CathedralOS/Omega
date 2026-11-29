@@ -141,8 +141,7 @@ pub(crate) fn residence_rules(
     module: &TerminalModule,
     machine: &TerminalMachine,
 ) -> Option<crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules> {
-    let mut rules =
-        crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules::default();
+    let mut rules = crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules::default();
     for block in &machine.blocks {
         for (ordinal, operation) in block.operations.iter().enumerate() {
             let position = (block.id, u32::try_from(ordinal).ok()?);
@@ -334,7 +333,9 @@ fn adapt_flow(
         payload_scalar_parameters: BTreeMap::new(),
         payload_edge_predicates: BTreeMap::new(),
         payload_scalar_bindings: BTreeMap::new(),
-        private_observation_inputs: super::private_parameters::across_closed_observations(module, machine),
+        private_observation_inputs: super::private_parameters::across_closed_observations(
+            module, machine,
+        ),
         unresolved_contents_writes: BTreeSet::new(),
         storage_derivations: BTreeSet::new(),
         calls: BTreeMap::new(),
@@ -363,12 +364,13 @@ fn adapt_flow(
             *failure_position = Some(position);
             if scalar_premises
                 && let Some(postconditions) = super::scalar_contracts::terminal_postconditions(
-                module,
-                machine,
-                operation,
-                &scalar_expressions,
-                generic_calls.nominal,
-            ) {
+                    module,
+                    machine,
+                    operation,
+                    &scalar_expressions,
+                    generic_calls.nominal,
+                )
+            {
                 graph
                     .payload_scalar_postconditions
                     .insert(position, postconditions.scalar);
@@ -493,11 +495,9 @@ fn adapt_flow(
                     ),
                     StructuralStorageUse::ObservedField { root, path, field } => {
                         let mut selected = path.to_vec();
-                        selected.push(
-                            semantic_vocabulary::CanonicalStructuralPathSegment::Field(
-                                field,
-                            ),
-                        );
+                        selected.push(semantic_vocabulary::CanonicalStructuralPathSegment::Field(
+                            field,
+                        ));
                         (
                             root,
                             crate::descriptor_lifetimes::canonical_descriptor_location(
@@ -651,10 +651,7 @@ fn adapt_flow(
                                 .push(DescriptorContentsStep::any_element(element));
                         }
                         StructuralTypeShape::ByteSequence(_)
-                            if is_descriptor(
-                                module.types.structural_types.iter(),
-                                selected.id,
-                            ) =>
+                            if is_descriptor(module.types.structural_types.iter(), selected.id) =>
                         {
                             return None;
                         }
@@ -669,19 +666,14 @@ fn adapt_flow(
                     if operation.result != terminal_psi::OperationResult::Unit {
                         return None;
                     }
-                    crate::nominal_cleanup::decomposition(module, machine.id, subject)
-                        .ok()?;
+                    crate::nominal_cleanup::decomposition(module, machine.id, subject).ok()?;
                     // Partitioning ownership does not write the value
                     // or any backing reached through its descriptors.
                 }
                 OperationKind::ActivateTaskRegister { gdt, scratch, .. }
                 | OperationKind::ReloadSegmentDescriptors { gdt, scratch, .. } => {
                     for source in [gdt, scratch] {
-                        payload_writes.push(payload_query(
-                            source.place,
-                            &source.path,
-                            None,
-                        ));
+                        payload_writes.push(payload_query(source.place, &source.path, None));
                     }
                 }
                 OperationKind::GlobalDescriptorTable {
@@ -802,6 +794,7 @@ fn adapt_flow(
                 OperationKind::SelectMachine { .. }
                 | OperationKind::AtomicAccess { .. }
                 | OperationKind::AtomicFence { .. }
+                | OperationKind::ReadScalarApplication { .. }
                 | OperationKind::StorageAddress { .. }
                 | OperationKind::StorageAlignment { .. }
                 | OperationKind::StructuralLeafCopy { .. }
@@ -818,12 +811,11 @@ fn adapt_flow(
                         || crate::ProofBearingScalarSemanticRow::ALL
                             .iter()
                             .any(|row| row.tag() == tag);
-                    let structural =
-                        crate::StructuralEffectSemanticRow::ALL.iter().any(|row| {
-                            row.tag() == tag
-                                && row.schema().external_effect()
-                                    == crate::StructuralEffectExternalEffect::None
-                        });
+                    let structural = crate::StructuralEffectSemanticRow::ALL.iter().any(|row| {
+                        row.tag() == tag
+                            && row.schema().external_effect()
+                                == crate::StructuralEffectExternalEffect::None
+                    });
                     if !scalar && !structural {
                         // A semantic family not represented by this
                         // storage flow cannot publish an empty frame.
@@ -844,8 +836,7 @@ fn adapt_flow(
                     structural_arguments,
                     ..
                 } => {
-                    let mut selections =
-                        selected_calls.iter().filter(|(head, _)| head == boundary);
+                    let mut selections = selected_calls.iter().filter(|(head, _)| head == boundary);
                     match (selections.next(), selections.next()) {
                         (Some((_, callee)), None) => {
                             Some((*callee, structural_arguments.as_slice()))
@@ -859,8 +850,7 @@ fn adapt_flow(
             // Every constructor establishes the same case membership,
             // whether its payload contains scalars, values or no fields.
             if let OperationKind::EstablishScalarCase { result_case, .. }
-            | OperationKind::EstablishStructuralCase { result_case, .. } =
-                &operation.kind
+            | OperationKind::EstablishStructuralCase { result_case, .. } = &operation.kind
             {
                 graph.case_constructors.insert(
                     position,
@@ -922,9 +912,7 @@ fn adapt_flow(
                     )?;
                     step.replace_value_inputs([query.observation()]);
                 }
-                OperationKind::EstablishNativeCodeLayout { .. }
-                    if slot_kind.tracks_views() =>
-                {
+                OperationKind::EstablishNativeCodeLayout { .. } if slot_kind.tracks_views() => {
                     let result = result?;
                     let destination =
                         native_code_layout_regions(&module.types.structural_types, result)?;
@@ -1036,12 +1024,11 @@ fn adapt_flow(
                         ..
                     } = &operation.kind
                     {
-                        let StructuralTypeShape::Reference { referent, .. } =
-                            find_structural_type(
-                                &module.types.structural_types,
-                                result?.structural_type,
-                            )?
-                            .shape
+                        let StructuralTypeShape::Reference { referent, .. } = find_structural_type(
+                            &module.types.structural_types,
+                            result?.structural_type,
+                        )?
+                        .shape
                         else {
                             return None;
                         };
@@ -1049,11 +1036,10 @@ fn adapt_flow(
                         // new presentation together. Dropping this
                         // step would compare the record to its bytes
                         // as though they were different allocations.
-                        let view =
-                            Projection::new(&[StructuralPathSegment::RepresentationView {
-                                structural_type: referent,
-                                stored_scalar: storage.stored_scalar,
-                            }]);
+                        let view = Projection::new(&[StructuralPathSegment::RepresentationView {
+                            structural_type: referent,
+                            stored_scalar: storage.stored_scalar,
+                        }]);
                         backing_projection = Some(match backing_projection {
                             Some(prefix) => prefix.then(&view),
                             None => view,
@@ -1107,24 +1093,21 @@ fn adapt_flow(
                         ));
                     }
                     let preserves_coordinates = match &operation.kind {
-                        element_view_establish_pair_pattern!(
-                            source,
-                            element,
-                            region,
-                            ..
-                        ) => crate::runtime_structural_path_tip(
-                            module.types.structural_types.iter(),
-                            *graph.place_types.get(&source.place)?,
-                            &source.path,
-                        )
-                        .is_some_and(|collection| {
-                            crate::collection_view_preserves_coordinates(
+                        element_view_establish_pair_pattern!(source, element, region, ..) => {
+                            crate::runtime_structural_path_tip(
                                 module.types.structural_types.iter(),
-                                collection.id,
-                                *element,
-                                *region,
+                                *graph.place_types.get(&source.place)?,
+                                &source.path,
                             )
-                        }),
+                            .is_some_and(|collection| {
+                                crate::collection_view_preserves_coordinates(
+                                    module.types.structural_types.iter(),
+                                    collection.id,
+                                    *element,
+                                    *region,
+                                )
+                            })
+                        }
                         _ => true,
                     };
                     if !preserves_coordinates {
@@ -1133,10 +1116,9 @@ fn adapt_flow(
                             .forget_address();
                     }
                     if let Some(projection) = backing_projection {
-                        graph.projections.insert(
-                            (position, source_location, destination.clone()),
-                            projection,
-                        );
+                        graph
+                            .projections
+                            .insert((position, source_location, destination.clone()), projection);
                     }
                     if let Some(origins) = graph.originations.get_mut(&position) {
                         origins.retain(|(location, _)| location != &destination);
@@ -1212,8 +1194,7 @@ fn adapt_flow(
                     };
                     if let Some(source) = source {
                         step.replace_value_inputs([source.clone()]);
-                        if matches!(operation.kind, OperationKind::TransformContent { .. })
-                        {
+                        if matches!(operation.kind, OperationKind::TransformContent { .. }) {
                             step.derivations.push((source, destination.clone()));
                         } else {
                             step.copy_value(source, destination.clone());
@@ -1552,11 +1533,8 @@ fn adapt_flow(
                     });
                     for (field_ordinal, field) in fields.iter().enumerate() {
                         let destination = match &operation.kind {
-                            OperationKind::EstablishStructuralCase {
-                                result_case, ..
-                            } => {
-                                let shape =
-                                    &module.structural_type(result?.structural_type)?.shape;
+                            OperationKind::EstablishStructuralCase { result_case, .. } => {
+                                let shape = &module.structural_type(result?.structural_type)?.shape;
                                 let path = terminal_psi::structural_case_initializer_path(
                                     shape,
                                     *result_case,
@@ -1664,7 +1642,8 @@ fn adapt_flow(
                     let realizations =
                         public_realizations(&module.execution.dynamic_dispatch, *interface, *slot)?;
                     let slot = module
-                        .execution.dynamic_dispatch
+                        .execution
+                        .dynamic_dispatch
                         .interface(*interface)?
                         .slots
                         .get(usize::try_from(*slot).ok()?)?;
@@ -1678,8 +1657,7 @@ fn adapt_flow(
                         result,
                         &graph.place_types,
                     )?;
-                    let complete_contents =
-                        call.argument_contents.iter().all(Option::is_some);
+                    let complete_contents = call.argument_contents.iter().all(Option::is_some);
                     let effects_machine = effects_machine.filter(|_| complete_contents);
                     if let Some(selected) = effects_machine {
                         graph.bind_terminal_native_addresses(
@@ -1703,9 +1681,10 @@ fn adapt_flow(
                     let has_stored_effects = complete_contents
                         && (effects_machine.is_some() || !realizations.is_empty());
                     if !has_stored_effects {
-                        for actual in structural_arguments.iter().filter(|actual| {
-                            actual.access != StructuralAccess::SharedBorrow
-                        }) {
+                        for actual in structural_arguments
+                            .iter()
+                            .filter(|actual| actual.access != StructuralAccess::SharedBorrow)
+                        {
                             step.definitions.extend(writable_descriptor_slots(
                                 &module.types.structural_types,
                                 &graph.place_types,
@@ -1756,22 +1735,30 @@ fn adapt_flow(
                     let implemented = operation.required_contract.is_some();
                     if let Some(public) = public {
                         if !implemented
-                            && let Some(positions) = generic_calls.scoped.and_then(|scope| scope.get(callee))
+                            && let Some(positions) =
+                                generic_calls.scoped.and_then(|scope| scope.get(callee))
                         {
                             let formals = &public.contract().structural_parameters;
                             if formals.len() == structural_arguments.len()
-                                && formals.iter().zip(structural_arguments).all(|(formal, actual)| {
-                                    positions.contains(&(formal.position as usize))
-                                        && formal.access != StructuralAccess::Owned
-                                        && formal.access == actual.access
-                                        && actual.path.is_empty()
-                                        && slot_kind.borrows_inline_storage(
-                                            &module.types.structural_types, actual.place, formal.structural_type,
-                                        )
-                                })
+                                && formals.iter().zip(structural_arguments).all(
+                                    |(formal, actual)| {
+                                        positions.contains(&(formal.position as usize))
+                                            && formal.access != StructuralAccess::Owned
+                                            && formal.access == actual.access
+                                            && actual.path.is_empty()
+                                            && slot_kind.borrows_inline_storage(
+                                                &module.types.structural_types,
+                                                actual.place,
+                                                formal.structural_type,
+                                            )
+                                    },
+                                )
                             {
-                                step.invocation_addresses.extend(structural_arguments.iter()
-                                    .map(|actual| DescriptorLocation::whole(actual.place)));
+                                step.invocation_addresses.extend(
+                                    structural_arguments
+                                        .iter()
+                                        .map(|actual| DescriptorLocation::whole(actual.place)),
+                                );
                             }
                         }
                         let mut call = public_invocation(
@@ -1848,14 +1835,10 @@ fn adapt_flow(
                                 )?;
                                 let mut lifetime_dependencies = Vec::new();
                                 if !inventory.unknown_contents.is_empty() {
-                                    for (position, formal) in public
-                                        .contract()
-                                        .structural_parameters
-                                        .iter()
-                                        .enumerate()
+                                    for (position, formal) in
+                                        public.contract().structural_parameters.iter().enumerate()
                                     {
-                                        let ty = module
-                                            .structural_type(formal.structural_type)?;
+                                        let ty = module.structural_type(formal.structural_type)?;
                                         if formal.access != StructuralAccess::Owned
                                             && !ty.shape.is_view_descriptor()
                                         {
@@ -1867,9 +1850,7 @@ fn adapt_flow(
                                                 access: formal.access,
                                             });
                                         }
-                                        if formal.access
-                                            == StructuralAccess::WriteOnlyBorrow
-                                        {
+                                        if formal.access == StructuralAccess::WriteOnlyBorrow {
                                             continue;
                                         }
                                         for origin in DescriptorSlotKind::BorrowedStorage
@@ -1897,24 +1878,20 @@ fn adapt_flow(
                                         result.structural_type,
                                         prefix,
                                     )?;
-                                    let produced =
-                                        crate::descriptors::replay::ProducedContents {
-                                            producer: DescriptorInvocationSite {
-                                                machine: machine.id,
-                                                owner: call.owner,
-                                            },
-                                            path: path.clone(),
-                                            structural_type,
-                                            lifetime_dependencies: lifetime_dependencies
-                                                .clone(),
-                                        };
+                                    let produced = crate::descriptors::replay::ProducedContents {
+                                        producer: DescriptorInvocationSite {
+                                            machine: machine.id,
+                                            owner: call.owner,
+                                        },
+                                        path: path.clone(),
+                                        structural_type,
+                                        lifetime_dependencies: lifetime_dependencies.clone(),
+                                    };
                                     contents.push(DescriptorResultSlot {
                                         path,
-                                        origins: vec![
-                                            DescriptorStoredOrigin::ProducedContents(
-                                                produced,
-                                            ),
-                                        ],
+                                        origins: vec![DescriptorStoredOrigin::ProducedContents(
+                                            produced,
+                                        )],
                                     });
                                 }
                             }
@@ -1962,8 +1939,8 @@ fn adapt_flow(
                         && let Some(plan) =
                             module.access.access_lifecycle_plans.iter().find(|plan| {
                                 plan.boundary == *boundary
-                                && plan.operation
-                                    == terminal_psi::TerminalAccessLifecycleOperation::View
+                                    && plan.operation
+                                        == terminal_psi::TerminalAccessLifecycleOperation::View
                             })
                     {
                         let crate::AccessResultContract::View { ready, carrier, .. } =
@@ -1994,7 +1971,8 @@ fn adapt_flow(
                     let preserves_access_token = slot_kind == DescriptorSlotKind::AccessOrigins
                         && module.access.access_view_plans.iter().any(|plan| {
                             module
-                                .access.access_view_plans
+                                .access
+                                .access_view_plans
                                 .iter()
                                 .filter(|other| other.carrier == plan.carrier)
                                 .count()
@@ -2018,9 +1996,7 @@ fn adapt_flow(
                                 })
                         });
                     if !preserves_access_token
-                        && !boundary_call_preserves_descriptor_storage(
-                            module, machine, operation,
-                        )
+                        && !boundary_call_preserves_descriptor_storage(module, machine, operation)
                     {
                         mark_opaque_call_occupancy(
                             &graph.place_types,
@@ -2177,11 +2153,16 @@ fn adapt_flow(
                                 "descriptor arrival case payload arity differs from target parameters",
                             );
                         }
-                        let root = *graph.place_types.get(&source).ok_or(
-                            "descriptor arrival case payload has no declared source type",
-                        )?;
+                        let root = *graph
+                            .place_types
+                            .get(&source)
+                            .ok_or("descriptor arrival case payload has no declared source type")?;
                         let captured = super::scalar_contracts::case_payload_scalar_types(
-                            &module.types.structural_types, root, path, case, fields,
+                            &module.types.structural_types,
+                            root,
+                            path,
+                            case,
+                            fields,
                         )?;
                         if captured
                             .iter()
@@ -2207,13 +2188,9 @@ fn adapt_flow(
                     .collect::<Vec<_>>();
                 let mut bindings = Vec::new();
                 let mut definitions = Vec::new();
-                for (argument, parameter) in
-                    arguments.iter().zip(&block.structural_parameters)
-                {
+                for (argument, parameter) in arguments.iter().zip(&block.structural_parameters) {
                     if argument.access != parameter.access {
-                        return Err(
-                            "descriptor arrival access differs from target parameter",
-                        );
+                        return Err("descriptor arrival access differs from target parameter");
                     }
                     let source = if let Some(source) =
                         location(&graph, argument.place, &argument.path, None)
@@ -2223,10 +2200,13 @@ fn adapt_flow(
                         DescriptorFlowSource::from_query(
                             argument.place,
                             descriptor_contents_query(
-                                &module.types.structural_types, argument.place,
-                                *graph.place_types.get(&argument.place)
-                                    .ok_or("descriptor arrival structural source has no declared type")?,
-                                &argument.path, None,
+                                &module.types.structural_types,
+                                argument.place,
+                                *graph.place_types.get(&argument.place).ok_or(
+                                    "descriptor arrival structural source has no declared type",
+                                )?,
+                                &argument.path,
+                                None,
                             ),
                         )
                     };
@@ -2259,8 +2239,13 @@ fn adapt_flow(
                         ));
                     }
                     binding.source_access = crate::structural_projection_authority(
-                        machine, &module.types.structural_types, argument,
-                    ).ok_or("descriptor arrival structural source has no exact projection authority")?;
+                        machine,
+                        &module.types.structural_types,
+                        argument,
+                    )
+                    .ok_or(
+                        "descriptor arrival structural source has no exact projection authority",
+                    )?;
                     if binding.source.exact_location().is_none() {
                         let types = &module.types.structural_types;
                         let parent_type = binding.indexed_borrow_source().and_then(|parent| {
@@ -2275,9 +2260,9 @@ fn adapt_flow(
                             parent_type.map(|declaration| &declaration.shape),
                             Some(StructuralTypeShape::ElementView { element, .. })
                                 if *element == parameter.structural_type
-                        ) && slot_kind.owned_inventory(
-                            types, parameter.place, parameter.structural_type,
-                        ).is_some();
+                        ) && slot_kind
+                            .owned_inventory(types, parameter.place, parameter.structural_type)
+                            .is_some();
                         step.may_escape |= !tracked_element;
                     }
                     bindings.push(binding);
@@ -2351,9 +2336,8 @@ fn adapt_flow(
                     *failure_detail =
                         Some("descriptor structural return source has no declared type");
                     let actual = machine.structural_place_type(*source)?;
-                    *failure_detail = Some(
-                        "descriptor structural return has no declared structural result",
-                    );
+                    *failure_detail =
+                        Some("descriptor structural return has no declared structural result");
                     let expected = machine.result.structural()?.structural_type;
                     if actual != expected {
                         *failure_detail = Some(
@@ -2442,9 +2426,7 @@ fn adapt_flow(
         }
         for (edge, actions) in block.terminator.cleanup_rosters() {
             for (action_ordinal, action) in actions.iter().enumerate() {
-                if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
-                    action
-                {
+                if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
                     let callee = crate::nominal_cleanup::owned_target(
                         module.types.structural_types.iter(),
                         module.machines.iter(),
@@ -2452,13 +2434,11 @@ fn adapt_flow(
                     )
                     .inspect_err(|reason| *failure_detail = Some(*reason))
                     .ok()?;
-                    *failure_detail = Some(
-                        "descriptor terminal cleanup subject has no declared root type",
-                    );
+                    *failure_detail =
+                        Some("descriptor terminal cleanup subject has no declared root type");
                     let root = *graph.place_types.get(&cleanup.subject.place)?;
-                    *failure_detail = Some(
-                        "descriptor terminal cleanup subject has no exact projected type",
-                    );
+                    *failure_detail =
+                        Some("descriptor terminal cleanup subject has no exact projected type");
                     if crate::runtime_structural_path_tip(
                         module.types.structural_types.iter(),
                         root,
@@ -2474,9 +2454,8 @@ fn adapt_flow(
                     *failure_detail =
                         Some("descriptor terminal cleanup action ordinal is out of range");
                     let action_ordinal = u32::try_from(action_ordinal).ok()?;
-                    *failure_detail = Some(
-                        "descriptor terminal cleanup has no exact invocation correspondence",
-                    );
+                    *failure_detail =
+                        Some("descriptor terminal cleanup has no exact invocation correspondence");
                     let call = machine_invocation(
                         DescriptorInvocationOwner::Cleanup {
                             edge,
@@ -2519,9 +2498,8 @@ fn adapt_flow(
         // every binding reads the old frontier before both are killed.
         let selected = block.terminator.successor_edges();
         if selected.len() != step.successors.len() {
-            *failure_detail = Some(
-                "descriptor terminator successor count differs from reconstructed arrivals",
-            );
+            *failure_detail =
+                Some("descriptor terminator successor count differs from reconstructed arrivals");
             return None;
         }
         for ((identity, target), edge) in selected.into_iter().zip(&mut step.successors) {
@@ -2533,8 +2511,7 @@ fn adapt_flow(
                 return None;
             }
             edge.edge = Some(identity);
-            *failure_detail =
-                Some("descriptor terminator successor has no exact cleanup roster");
+            *failure_detail = Some("descriptor terminator successor has no exact cleanup roster");
             let (_, cleanup) = block
                 .terminator
                 .cleanup_rosters()
@@ -2555,20 +2532,19 @@ fn adapt_flow(
             cases,
         } = &block.terminator
         {
-            *failure_detail =
-                Some("descriptor case terminator has no checked subject projection");
+            *failure_detail = Some("descriptor case terminator has no checked subject projection");
             let subject = match location(&graph, *source, path, None) {
                 Some(location) => DescriptorFlowSource::Location(location),
-                None => DescriptorFlowSource::Contents(
-                    super::contents::descriptor_contents_query_with(
+                None => {
+                    DescriptorFlowSource::Contents(super::contents::descriptor_contents_query_with(
                         &module.types.structural_types,
                         *source,
                         *graph.place_types.get(source)?,
                         path,
                         None,
                         |value| scalar_expressions.expression(value),
-                    )?,
-                ),
+                    )?)
+                }
             };
             graph.case_successors.insert(
                 position,
@@ -2608,17 +2584,15 @@ fn adapt_flow(
                     parameter.access,
                     terminal_psi::exclusive_borrow_pair_pattern!()
                 ) {
-                    *failure_detail = Some(
-                        "descriptor normal exit has no complete borrowed parameter slots",
-                    );
+                    *failure_detail =
+                        Some("descriptor normal exit has no complete borrowed parameter slots");
                     let inventory = slot_kind.inventory(
                         &module.types.structural_types,
                         parameter.place,
                         parameter.structural_type,
                     )?;
-                    step.inputs.extend(
-                        inventory.slots.into_iter().map(|input| (Some(input), None)),
-                    );
+                    step.inputs
+                        .extend(inventory.slots.into_iter().map(|input| (Some(input), None)));
                     for contents in inventory.unknown_contents {
                         if contents.kind != super::UnknownContentsKind::Value {
                             return None;
@@ -2662,8 +2636,7 @@ pub(crate) fn captured_storage_source(
         .iter()
         .position(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
         .unwrap_or(path.len());
-    let location =
-        descriptor_location(types, source, root_type, &path[..prefix_length], None)?;
+    let location = descriptor_location(types, source, root_type, &path[..prefix_length], None)?;
     if prefix_length == path.len() {
         return Some((location, None, CapturedBacking::StorageAddress));
     }
@@ -2676,10 +2649,7 @@ pub(crate) fn captured_storage_source(
         CapturedBacking::StorageAddress
     } else if is_descriptor(types.iter(), prefix_type) {
         CapturedBacking::DescriptorPayload
-    } else if crate::access::access_view_plans::is_access_projection_shape(
-        types,
-        prefix_type,
-    ) {
+    } else if crate::access::access_view_plans::is_access_projection_shape(types, prefix_type) {
         CapturedBacking::AccessInterpretation
     } else {
         return None;
@@ -2688,8 +2658,7 @@ pub(crate) fn captured_storage_source(
         && suffix.iter().any(|segment| {
             !matches!(
                 segment,
-                StructuralPathSegment::RuntimeIndex { .. }
-                    | StructuralPathSegment::FixedIndex(_)
+                StructuralPathSegment::RuntimeIndex { .. } | StructuralPathSegment::FixedIndex(_)
             )
         })
     {
@@ -2846,9 +2815,7 @@ impl DescriptorMachine {
 
 fn destination_root(kind: &OperationKind) -> Option<&PlaceId> {
     match kind {
-        OperationKind::EstablishByteSequenceLiteral { destination, .. } => {
-            Some(destination)
-        }
+        OperationKind::EstablishByteSequenceLiteral { destination, .. } => Some(destination),
         _ => None,
     }
 }
@@ -2907,8 +2874,7 @@ fn selected_effects_machine(
             if let OperationKind::SelectImplementation { table } = operation.kind {
                 return Some(crate::UnchangedScalarOrigin::Known(SelectedTable(table)));
             }
-            let selector_machine =
-                selector_graph?.iter().find(|row| row.id == machine.id)?;
+            let selector_machine = selector_graph?.iter().find(|row| row.id == machine.id)?;
             let sources = super::unchanged_stored_scalar_sources(
                 &module.types.structural_types,
                 selector_graph?,
@@ -2966,7 +2932,8 @@ fn selected_effects_machine(
         slot,
     )?;
     let signature = module
-        .execution.dynamic_dispatch
+        .execution
+        .dynamic_dispatch
         .interface(interface)?
         .slots
         .get(usize::try_from(slot).ok()?)?;

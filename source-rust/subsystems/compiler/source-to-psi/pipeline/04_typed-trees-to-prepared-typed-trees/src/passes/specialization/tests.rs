@@ -852,20 +852,24 @@ fn copied_pattern_types_are_owned_by_each_application_not_the_template() {
     } = source();
     let reference = named(&mut program, relay.parameter, "T");
     let subject = name(&mut program, relay.item, "item");
-    let arms = program.expression_table.insert_match_arms([TableMatchArm {
-        pattern: MatchPattern::Destructure(TableDestructurePattern {
+    let capture = program.expression_table.insert_match_subject(subject);
+    let subjects = program.expression_table.insert_match_captures([capture]);
+    let patterns = program
+        .expression_table
+        .insert_match_patterns([MatchPattern::Destructure(TableDestructurePattern {
             application_type: reference,
             ..Default::default()
-        }),
+        })]);
+    let arms = program.expression_table.insert_match_arms([TableMatchArm {
+        patterns,
         value: subject,
         ..Default::default()
     }]);
     let dispatch = program
         .expression_table
         .insert(ExpressionNode::Match(TableMatchExpression {
-            subject,
+            subjects,
             arms,
-            ..Default::default()
         }));
     program
         .expression_table
@@ -892,7 +896,9 @@ fn copied_pattern_types_are_owned_by_each_application_not_the_template() {
                 program.subtree_for_each(root, Default::default(), |handle, node| {
                     if let ExpressionNode::Match(dispatch) = node {
                         let MatchPattern::Destructure(pattern) =
-                            program.expression_table.match_arms(dispatch.arms)[0].pattern
+                            program.expression_table.match_patterns(
+                                program.expression_table.match_arms(dispatch.arms)[0].patterns,
+                            )[0]
                         else {
                             panic!("destructure");
                         };

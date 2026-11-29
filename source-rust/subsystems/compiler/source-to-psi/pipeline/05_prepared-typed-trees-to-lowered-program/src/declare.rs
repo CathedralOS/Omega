@@ -228,8 +228,6 @@ pub(crate) fn declare(
 ) -> Result<Vec<(MachineId, PreparedApplication)>, DeclarationError> {
     let machines = &program.symbols;
     let signatures = &program.signatures;
-    let requirement_sources = &program.declaration_sources;
-    let requirement_signatures = &program.declaration_signatures;
     let sources = program.exact_toolchain_sources();
     // A service is committed to by its portable identity, never by its
     // module-local number.
@@ -289,6 +287,10 @@ pub(crate) fn declare(
                         })
                 })
             },
+            |header| {
+                let (_, selection) = selected::source_selection(program, header.id).ok()?;
+                Some(selection.body)
+            },
         )?;
     }
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
@@ -304,6 +306,7 @@ pub(crate) fn declare(
     let static_reach_summaries = &elaboration.static_reach_summaries;
     let static_reach_parameters = &elaboration.static_reach_parameters;
     let declare_machine = |machine: &TerminalMachine,
+                           source_signature: Option<&Signature>,
                            identities: &mut TerminalIdentityTableBuilder|
      -> Result<PreparedDeclaration, &'static str> {
         match (
@@ -351,6 +354,16 @@ pub(crate) fn declare(
                             .blocking
                             .ok_or("generic template has no blocking bound")?,
                     ],
+                    (None, None) if source_signature.is_some() => [
+                        signature
+                            .operational
+                            .suspension
+                            .ok_or("missing root suspension bound")?,
+                        signature
+                            .operational
+                            .blocking
+                            .ok_or("missing root blocking bound")?,
+                    ],
                     (None, None) => {
                         return Err("the machine has no completed operational envelope");
                     }
@@ -359,32 +372,43 @@ pub(crate) fn declare(
                     typed,
                     sources,
                     *symbol,
-                    signature,
+                    source_signature.unwrap_or(signature),
                     machine,
                     Published {
-                            reach: &reach,
-                            entries: &entries,
-                            operational,
-                        },
-                        binder_reach
-                            .get(machine.id)
-                            .ok_or("a machine has no prepared binder reach row")?,
+                        reach: &reach,
+                        entries: &entries,
+                        operational,
+                    },
+                    binder_reach
+                        .get(machine.id)
+                        .ok_or("a machine has no prepared binder reach row")?,
                     identities,
                 )?;
                 let Some(term) = generic else {
                     if let Some(application) = &mut application
-                        && machine.module_invocations().any(|call| call.static_reach_binding.is_some())
+                        && machine
+                            .module_invocations()
+                            .any(|call| call.static_reach_binding.is_some())
                     {
-                        application.operational = Some(terminal_semantics::calls::operational_dependencies::direct(
-                            &elaboration.module, machine, |binder| match application.telescope.get(binder as usize)? {
-                                PreparedParameter::Machine { upper_bound_may_suspend, upper_bound_may_block, .. } =>
-                                    Some([*upper_bound_may_suspend, *upper_bound_may_block]),
-                                _ => None,
-                            },
-                        )?);
-                        application.fixed = Some(terminal_semantics::static_reach::fixed_specialization_reach(
-                            &elaboration.module, machine,
-                        )?);
+                        application.operational =
+                            Some(terminal_semantics::calls::operational_dependencies::direct(
+                                &elaboration.module,
+                                machine,
+                                |binder| match application.telescope.get(binder as usize)? {
+                                    PreparedParameter::Machine {
+                                        upper_bound_may_suspend,
+                                        upper_bound_may_block,
+                                        ..
+                                    } => Some([*upper_bound_may_suspend, *upper_bound_may_block]),
+                                    _ => None,
+                                },
+                            )?);
+                        application.fixed = Some(
+                            terminal_semantics::static_reach::fixed_specialization_reach(
+                                &elaboration.module,
+                                machine,
+                            )?,
+                        );
                     }
                     return Ok(PreparedDeclaration::Runtime(declaration, application));
                 };
@@ -464,6 +488,28 @@ pub(crate) fn declare(
             _ => Err("the machine has no typed-tree declaration"),
         }
     };
+    // The requirement stays bodyless. Keep its declaration commitment in
+    // the verification unit until the checker has a verdict on the root.
+    elaboration.root_witness_callees = program
+        .root_witness_callees
+        .iter()
+        .map(|(requirement, body, signature)| {
+            let (requirement, body) = (*requirement, *body);
+            let declaration = elaboration
+                .module
+                .machine(requirement)
+                .and_then(|machine| declare_machine(machine, Some(signature), &mut identities).ok())
+                .and_then(|prepared| match prepared {
+                    PreparedDeclaration::Runtime(declaration, None) => Some(declaration),
+                    _ => None,
+                });
+            terminal_check_tables::program::RootWitnessCallee {
+                requirement,
+                body,
+                declaration,
+            }
+        })
+        .collect();
     let mut outcomes_list: Vec<(MachineId, Result<PreparedDeclaration, &'static str>)> =
         Vec::with_capacity(elaboration.module.machines.len());
     if parallel && !identities.is_invocation_scoped() && elaboration.module.machines.len() >= 2 {
@@ -478,7 +524,7 @@ pub(crate) fn declare(
                     return None;
                 }
                 let mut local_identities = TerminalIdentityTableBuilder::default();
-                let stated = declare_machine(machine, &mut local_identities);
+                let stated = declare_machine(machine, None, &mut local_identities);
                 Some((machine.id, stated, local_identities))
             })
             .collect();
@@ -511,7 +557,7 @@ pub(crate) fn declare(
             if requirements_list.contains(&machine.id) {
                 continue;
             }
-            let stated = declare_machine(machine, &mut identities);
+            let stated = declare_machine(machine, None, &mut identities);
             outcomes_list.push((machine.id, stated));
         }
     }
@@ -588,6 +634,7 @@ pub(crate) fn declare(
             .execution
             .declaration_contracts
             .is_empty()
+            && program.applied_operations.is_empty()
         {
             return Ok(());
         }
@@ -598,12 +645,12 @@ pub(crate) fn declare(
                 .declaration_representatives
                 .get(contract.id)
                 .ok_or("public contract lost its source representative")?;
-            let requirement = *requirement_sources
+            let row = program
+                .declarations
                 .get(original)
                 .ok_or("public contract lost its source declaration coordinate")?;
-            let signature = requirement_signatures
-                .get(original)
-                .ok_or("public contract lost its exact source signature")?;
+            let requirement = row.source;
+            let signature = &row.signature;
             let reach = identities_of(&contract.published_service_ceiling)?;
             let entries = identities_of(&contract.published_synchronous_entries)?;
             let (_, declaration, _) = trait_requirement(
@@ -1565,9 +1612,13 @@ pub(crate) fn close_specializations_with_bases(
                 // prevents the compilation from reaching publication.
                 return Ok(());
             };
-            let [suspension_dependency, blocking_dependency] = application.operational.unwrap_or_else(|| [
-                machine.published_may_suspend.into(), machine.published_may_block.into(),
-            ]);
+            let [suspension_dependency, blocking_dependency] =
+                application.operational.unwrap_or_else(|| {
+                    [
+                        machine.published_may_suspend.into(),
+                        machine.published_may_block.into(),
+                    ]
+                });
             let has_static_calls = application.fixed.is_some();
             let fixed = application
                 .fixed
@@ -1841,6 +1892,7 @@ pub(crate) fn boundary(
     use terminal_psi::CheckedBoundaryExecution;
 
     let intrinsic = match execution {
+        CheckedBoundaryExecution::EmptyRunRelease => Some(SealedIntrinsic::EmptyRunRelease),
         CheckedBoundaryExecution::LayoutTargetFacts => Some(SealedIntrinsic::LayoutTargetFacts),
         CheckedBoundaryExecution::OwnedActivation(operation) => {
             Some(SealedIntrinsic::OwnedActivation(operation))

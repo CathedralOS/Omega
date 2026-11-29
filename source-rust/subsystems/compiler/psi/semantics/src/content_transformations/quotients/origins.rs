@@ -20,11 +20,7 @@ fn incoming(
 pub(crate) fn whole_origin(machine: &TerminalMachine, place: PlaceId) -> Option<PlaceId> {
     whole(machine, place, &mut Vec::new())
 }
-fn whole(
-    machine: &TerminalMachine,
-    place: PlaceId,
-    active: &mut Vec<PlaceId>,
-) -> Option<PlaceId> {
+fn whole(machine: &TerminalMachine, place: PlaceId, active: &mut Vec<PlaceId>) -> Option<PlaceId> {
     if active.contains(&place) {
         return None;
     }
@@ -57,9 +53,7 @@ fn whole(
         if let Some((operation, ty)) = machine.producing_operation(place) {
             let selected = match &operation.kind {
                 OperationKind::StructuralLeafCopy { source, path } => Some((*source, path)),
-                OperationKind::MoveStructuralValue { source } => {
-                    Some((source.place, &source.path))
-                }
+                OperationKind::MoveStructuralValue { source } => Some((source.place, &source.path)),
                 _ => None,
             };
             if let Some((source, path)) = selected
@@ -78,11 +72,7 @@ fn whole(
 pub(crate) fn scalar_origin(machine: &TerminalMachine, value: ValueId) -> Option<ValueId> {
     scalar(machine, value, &mut Vec::new())
 }
-fn scalar(
-    machine: &TerminalMachine,
-    value: ValueId,
-    active: &mut Vec<ValueId>,
-) -> Option<ValueId> {
+fn scalar(machine: &TerminalMachine, value: ValueId, active: &mut Vec<ValueId>) -> Option<ValueId> {
     if active.contains(&value) {
         return None;
     }

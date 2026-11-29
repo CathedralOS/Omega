@@ -46,6 +46,7 @@ mod constant_values;
 mod content_contracts;
 mod content_projections;
 mod contracts;
+mod dispatch;
 pub(crate) mod domain_predicate_forms;
 mod expressions;
 mod families;
@@ -201,6 +202,34 @@ pub(crate) struct PredicateDefinition {
     pub body: terminal_psi::MathematicalPredicateBody,
 }
 
+/// The reader assigns one construction ID to all the inputs for a public contract.
+pub(crate) struct DeclarationContract<'t> {
+    pub signature: Signature,
+    pub source: &'t crate::source_state::signature::StateSignature,
+    pub envelope: crate::publication::reach::SourceEnvelope,
+    pub selection: Option<DeclarationSelection>,
+}
+
+/// A selected header retains its supplying call and application until publication.
+pub(crate) struct DeclarationSelection {
+    pub caller: MachineId,
+    pub body: MachineId,
+    pub dispatch: crate::source_state::StaticRequirementDispatch,
+    pub operand: crate::source_state::expression::StaticMachineArgument,
+    pub owner: SymbolHandle,
+}
+
+/// The concrete row a symbolic contract application selected and the equality
+/// relating that operation to a call of its implementation.
+pub(crate) struct AppliedOperation {
+    pub owner: MachineId,
+    pub supplier: SymbolHandle,
+    pub requirement: SymbolHandle,
+    pub realization: SymbolHandle,
+    pub declaration: semantic_vocabulary::ClauseDeclaration,
+    pub statement: semantic_vocabulary::Proposition,
+}
+
 pub(crate) struct Program<'t> {
     pub(crate) field_openings: field_openings::FieldOpenings,
     type_purpose: storage_metadata::TypePurpose,
@@ -260,26 +289,7 @@ pub(crate) struct Program<'t> {
     pub external_providers: crate::declare::external_providers::ExternalProviderNamespace,
     pub static_contracts: crate::callables::static_contracts::StaticContracts,
     pub declaration_metadata: Vec<SymbolHandle>,
-    pub declaration_signatures: IdTable<semantic_vocabulary::ContractId, Signature>,
-    pub declaration_envelopes:
-        IdTable<semantic_vocabulary::ContractId, crate::publication::reach::SourceEnvelope>,
-    pub declaration_sources: IdTable<
-        semantic_vocabulary::ContractId,
-        &'t crate::source_state::signature::StateSignature,
-    >,
-    /// Selected headers keep their supplying call and complete application.
-    /// This is construction input for the existing public contract table,
-    /// not permission to invoke its implementation.
-    pub declaration_selections: IdTable<
-        semantic_vocabulary::ContractId,
-        Option<(
-            MachineId,
-            MachineId,
-            crate::source_state::StaticRequirementDispatch,
-            crate::source_state::expression::StaticMachineArgument,
-            SymbolHandle,
-        )>,
-    >,
+    pub declarations: IdTable<semantic_vocabulary::ContractId, DeclarationContract<'t>>,
     /// Construction coordinates are coalesced once after reading. Calls keep
     /// their construction coordinate until lowering translates it; the emitted
     /// module contains one header for each complete selected application.
@@ -333,7 +343,7 @@ pub(crate) struct Program<'t> {
     /// (`clause_terms::closed_conformance_requirement`), with what a call
     /// of it returns over its own formals, by the machine whose contract
     /// names it. Lowering hands each to the machines it was read for.
-    pub(crate) applied_operations: Vec<(MachineId, SymbolHandle, semantic_vocabulary::Proposition)>,
+    pub(crate) applied_operations: Vec<AppliedOperation>,
     /// Each member of an implementation whose own written contract ensures
     /// something, with those clauses over its formals and result, read
     /// before its caller-facing contract became its requirement's
@@ -365,6 +375,7 @@ pub(crate) struct Program<'t> {
     rigid: bool,
     /// The machines that are a requirement's contract with no body.
     pub requirements: Vec<MachineId>,
+    pub(crate) root_witness_callees: Vec<(MachineId, MachineId, crate::body::Signature)>,
     /// Stubbed requirement callees whose original body does not return normally.
     pub(crate) non_returning_requirements: Vec<MachineId>,
     /// Only the ordinary/callable header reader allocates this family. Record
@@ -455,6 +466,13 @@ pub(crate) struct Program<'t> {
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     /// The symbols each record type was resolved from, by the same identity.
     record_sources: IdTable<StructuralTypeId, places::RecordSource>,
+    record_applications: std::collections::BTreeMap<
+        (
+            usize,
+            Option<crate::source_state::type_identity::NormalizedTypeIdentity>,
+        ),
+        Vec<StructuralTypeId>,
+    >,
     package_witnesses: Vec<(SymbolHandle, StructuralTypeId)>,
     pub(crate) package_schemas: Vec<terminal_psi::TerminalPackageSchema>,
     /// The data declarations being resolved, outermost first: a declaration
@@ -659,10 +677,7 @@ impl<'t> Program<'t> {
             external_providers:
                 crate::declare::external_providers::ExternalProviderNamespace::default(),
             static_contracts: crate::callables::static_contracts::StaticContracts::default(),
-            declaration_signatures: IdTable::default(),
-            declaration_envelopes: IdTable::default(),
-            declaration_sources: IdTable::default(),
-            declaration_selections: IdTable::default(),
+            declarations: IdTable::default(),
             declaration_aliases: IdTable::default(),
             declaration_representatives: IdTable::default(),
             implementation_body: None,
@@ -688,6 +703,7 @@ impl<'t> Program<'t> {
             readiness: Vec::new(),
             rigid,
             requirements: Vec::new(),
+            root_witness_callees: Vec::new(),
             requirement_headers: Vec::new(),
             fixed_contracts: Vec::new(),
             subject_machines: Vec::new(),
@@ -718,6 +734,7 @@ impl<'t> Program<'t> {
             declared_domains: Vec::new(),
             inhabitation: Default::default(),
             record_sources: IdTable::default(),
+            record_applications: Default::default(),
             package_witnesses: Default::default(),
             package_schemas: Vec::new(),
             resolving: Vec::new(),
@@ -757,19 +774,17 @@ impl<'t> Program<'t> {
                 Unserved::Declaration(reason),
             )
         };
-        let mut ordered = Vec::with_capacity(self.declaration_signatures.len());
-        for (coordinate, _) in self.declaration_signatures.iter() {
-            let source = self
-                .declaration_sources
-                .get(coordinate)
-                .copied()
-                .ok_or_else(|| unavailable("public contract lost its exact source signature"))?;
-            let selected = self
-                .declaration_selections
-                .get(coordinate)
-                .ok_or_else(|| unavailable("public contract lost its selection coordinate"))?;
-            let key = if let Some((caller, body, dispatch, operand, owner)) = selected {
-                if !self.typed.symbols.symbols().nodes().is_valid(*owner) {
+        let mut ordered = Vec::with_capacity(self.declarations.len());
+        for (coordinate, contract) in self.declarations.iter() {
+            let source = contract.source;
+            let key = if let Some(selection) = &contract.selection {
+                if !self
+                    .typed
+                    .symbols
+                    .symbols()
+                    .nodes()
+                    .is_valid(selection.owner)
+                {
                     return Err(unavailable(
                         "selected contract lost its actual operand owner",
                     ));
@@ -780,9 +795,9 @@ impl<'t> Program<'t> {
                         crate::source_state::type_identity::DeclaredStaticOperandIdentityRequest {
                             operand:
                                 crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
-                                    operand,
+                                    &selection.operand,
                                 ),
-                            lexical_owner: *owner,
+                            lexical_owner: selection.owner,
                             binders: &[],
                             lifetime_binders: &[],
                             exact_toolchain_sources: self
@@ -807,13 +822,13 @@ impl<'t> Program<'t> {
                     ));
                 }
                 Some((
-                    *caller,
+                    selection.caller,
                     application_identity,
                     requirement_identity,
-                    *body,
+                    selection.body,
                     (
-                        dispatch.evidence_parameter.arena_index(),
-                        dispatch.evidence_parameter.generation(),
+                        selection.dispatch.evidence_parameter.arena_index(),
+                        selection.dispatch.evidence_parameter.generation(),
                     ),
                 ))
             } else {
@@ -822,7 +837,7 @@ impl<'t> Program<'t> {
             ordered.push((key, coordinate));
         }
         ordered.sort_unstable();
-        let mut aliases = vec![None; self.declaration_signatures.len()];
+        let mut aliases = vec![None; self.declarations.len()];
         let mut representatives = IdTable::default();
         let mut previous = None;
         let mut representative = None;
@@ -831,11 +846,14 @@ impl<'t> Program<'t> {
             let canonical = if same {
                 let (canonical, original) = representative
                     .ok_or_else(|| unavailable("selected contract lost its representative"))?;
-                if self.declaration_signatures.get(original)
-                    != self.declaration_signatures.get(source)
-                    || self.declaration_envelopes.get(original)
-                        != self.declaration_envelopes.get(source)
-                {
+                let first = self
+                    .declarations
+                    .get(original)
+                    .ok_or_else(|| unavailable("selected contract lost its representative"))?;
+                let current = self.declarations.get(source).ok_or_else(|| {
+                    unavailable("selected contract lost its construction coordinate")
+                })?;
+                if first.signature != current.signature || first.envelope != current.envelope {
                     return Err(unavailable(
                         "one selected application produced different public signatures or envelopes",
                     ));
@@ -1235,7 +1253,7 @@ mod tests {
                 inferred_inputs: None,
                 theorems: &program.theorem_parameters,
                 machines: &program.signatures,
-                declarations: &program.declaration_signatures,
+                declarations: &program.declarations,
                 declaration_aliases: None,
                 boundaries: &program.boundaries,
             },
@@ -2730,12 +2748,12 @@ mod tests {
         let (mut typed, [caller, _]) = unit_machines();
         let truth = typed.expression_table.insert(ExpressionNode::Boolean(true));
         let capture = typed.expression_table.insert_match_subject(truth);
+        let subjects = typed.expression_table.insert_match_captures([capture]);
         let scalar_match =
             typed
                 .expression_table
                 .insert(ExpressionNode::Match(TableMatchExpression {
-                    subject: truth,
-                    capture,
+                    subjects,
                     ..Default::default()
                 }));
         let mut program = Program::new(&typed, false);

@@ -19,9 +19,7 @@ fn exact_range_rearrangement_retains_subject_policy_and_premise() {
             ScalarType::Integer(integer),
         )
     };
-    let maximum =
-        ScalarTerm::integer(integer, IntegerValue::Unsigned(u64::MAX.into()))
-            .unwrap();
+    let maximum = ScalarTerm::integer(integer, IntegerValue::Unsigned(u64::MAX.into())).unwrap();
     let difference = ScalarTerm::ExactIntegerSubtract {
         scalar_type: integer,
         left: Box::new(maximum.clone()),
@@ -35,9 +33,7 @@ fn exact_range_rearrangement_retains_subject_policy_and_premise() {
         ),
         IntegerMathTerm::embed(maximum.clone()).unwrap(),
     );
-    let proof =
-        super::super::prove(&context, &goal, std::slice::from_ref(&premise), 0)
-            .unwrap();
+    let proof = super::super::prove(&context, &goal, std::slice::from_ref(&premise), 0).unwrap();
     proof_admission::check_certificate(
         &context,
         &goal,
@@ -55,10 +51,7 @@ fn exact_range_rearrangement_retains_subject_policy_and_premise() {
         &mut proof_admission::Budget::default(),
     )
     .unwrap();
-    assert!(
-        proof_admission::check_certificate(&context, &goal, &[], &[], &proof)
-            .is_err()
-    );
+    assert!(proof_admission::check_certificate(&context, &goal, &[], &[], &proof).is_err());
     let wrong_subject = Proposition::LessOrEqual(
         value(3),
         match &premise {

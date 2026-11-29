@@ -7,8 +7,9 @@ const REPEATED: &str =
     include_str!("../../tests/fixtures/ownership/fail/declared_generic_record_reuse/main.omg");
 
 fn judged(text: &str) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
-    let typed = crate::preparation::prepare_typed_trees(super::boundary_calls::typed(text), &[], &[])
-        .expect("the actual initializer must reach checked preparation");
+    let typed =
+        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(text), &[], &[])
+            .expect("the actual initializer must reach checked preparation");
     crate::judge_compilation(
         crate::lowering::prepare_compilation(
             &typed,

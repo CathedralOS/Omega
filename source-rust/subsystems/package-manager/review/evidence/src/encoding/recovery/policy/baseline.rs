@@ -54,6 +54,7 @@ impl PackagePolicyBaseline {
                 | crate::encoding::BASELINE_WITH_UNUSED_GENERIC_IMPORTS
                 | crate::encoding::BASELINE_WITH_NETWORK_REQUESTS
                 | crate::encoding::BASELINE_WITH_NETWORK_AUTHORITY
+                | crate::encoding::BASELINE_WITH_DATAGRAM_REPLIES
                 | PACKAGE_POLICY_BASELINE_VERSION
         ) {
             return Err(Error::UnsupportedVersion);

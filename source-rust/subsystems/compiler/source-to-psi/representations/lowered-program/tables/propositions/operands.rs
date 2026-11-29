@@ -1,0 +1,246 @@
+//! Erased integer arithmetic and declaration identity both contain scalar
+//! expressions. Their operands use the same machine-local scalar table.
+use super::arena::{Rows, Slices, Span, postorder};
+use super::scalar::{TermId, Terms};
+use numerics::float_projection::FloatProjectionContractIdentity;
+use numerics::float_semantics::FloatSemanticContractIdentity;
+use semantic_vocabulary::{
+    ClauseCarrier, ClauseDeclaration, ClauseIdentity, ClauseOperand, ClauseValue,
+    FloatMeaningClauseOperand, FloatMeaningClauseValue, FloatMeaningSlot, IeeeFloatFormat,
+    IntegerMathLiteral, IntegerMathTerm, IntegerType, MachineId, StructuralCaseSubject, ValueId,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Math {
+    Literal(IntegerMathLiteral),
+    Value(IntegerType, ValueId),
+    Embed(TermId),
+    Add(u32, u32),
+    Subtract(u32, u32),
+    Multiply(u32, u32),
+    ShiftLeft(u32, u32),
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct Mathematics(Rows<Math>);
+
+impl Mathematics {
+    pub fn share_body(&mut self) {
+        self.0.share_body();
+    }
+
+    pub fn intern(&mut self, term: &IntegerMathTerm, terms: &mut Terms) -> u32 {
+        use IntegerMathTerm as T;
+        postorder(
+            term,
+            |term, children| match term {
+                T::Add(a, b)
+                | T::Subtract(a, b)
+                | T::Multiply(a, b)
+                | T::ShiftLeft { value: a, count: b } => children.extend([a.as_ref(), b.as_ref()]),
+                _ => {}
+            },
+            |term, output, count| {
+                let start = output.len() - count;
+                let ids = &output[start..];
+                let node = match term {
+                    T::IntegerLiteral(value) => Math::Literal(*value),
+                    T::MathValue { source_type, value } => Math::Value(*source_type, *value),
+                    T::Embed(value) => Math::Embed(terms.intern(value)),
+                    T::Add(..) => Math::Add(ids[0], ids[1]),
+                    T::Subtract(..) => Math::Subtract(ids[0], ids[1]),
+                    T::Multiply(..) => Math::Multiply(ids[0], ids[1]),
+                    T::ShiftLeft { .. } => Math::ShiftLeft(ids[0], ids[1]),
+                };
+                output.truncate(start);
+                self.0.intern(node)
+            },
+        )
+    }
+
+    pub fn term(&self, id: u32, terms: &Terms) -> IntegerMathTerm {
+        use IntegerMathTerm as T;
+        postorder(
+            id,
+            |id, children| match *self.0.get(id) {
+                Math::Add(a, b)
+                | Math::Subtract(a, b)
+                | Math::Multiply(a, b)
+                | Math::ShiftLeft(a, b) => children.extend([a, b]),
+                _ => {}
+            },
+            |id, output, count| {
+                let start = output.len() - count;
+                let mut children = output.drain(start..);
+                let mut operand = || Box::new(children.next().expect("integer math operand"));
+                match *self.0.get(id) {
+                    Math::Literal(literal) => T::IntegerLiteral(literal),
+                    Math::Value(source_type, value) => T::MathValue { source_type, value },
+                    Math::Embed(id) => T::Embed(Box::new(terms.term(id))),
+                    Math::Add(..) => T::Add(operand(), operand()),
+                    Math::Subtract(..) => T::Subtract(operand(), operand()),
+                    Math::Multiply(..) => T::Multiply(operand(), operand()),
+                    Math::ShiftLeft(..) => T::ShiftLeft {
+                        value: operand(),
+                        count: operand(),
+                    },
+                }
+            },
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum MeaningOperand {
+    Format(IeeeFloatFormat),
+    Meaning(FloatMeaningSlot),
+    Integer(TermId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Operand {
+    Scalar(TermId),
+    Input(u32),
+    Formal(u32),
+    Application(ClauseDeclaration, Span),
+    MathematicalApplication(MachineId, Span),
+    Projection(TermId, FloatProjectionContractIdentity),
+    Meaning(FloatSemanticContractIdentity, IeeeFloatFormat, Span),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct Identity {
+    values: Span,
+    left: u32,
+    right: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct Identities {
+    inputs: Rows<StructuralCaseSubject>,
+    arguments: Slices<u32>,
+    operands: Slices<MeaningOperand>,
+    values: Slices<(ClauseCarrier, Operand)>,
+}
+
+impl Identities {
+    pub fn share_body(&mut self) {
+        self.inputs.share_body();
+        self.arguments.share_body();
+        self.operands.share_body();
+        self.values.share_body();
+    }
+
+    pub fn intern(&mut self, identity: &ClauseIdentity, terms: &mut Terms) -> Identity {
+        let values: Vec<_> = identity
+            .values
+            .iter()
+            .map(|value| {
+                let operand = match &value.operand {
+                    ClauseOperand::Scalar(term) => Operand::Scalar(terms.intern(term)),
+                    ClauseOperand::Input(input) => {
+                        Operand::Input(self.inputs.intern(input.clone()))
+                    }
+                    ClauseOperand::Formal(formal) => Operand::Formal(*formal),
+                    ClauseOperand::Application {
+                        declaration,
+                        arguments,
+                    } => Operand::Application(*declaration, self.arguments.intern(arguments)),
+                    ClauseOperand::MathematicalApplication { machine, arguments } => {
+                        Operand::MathematicalApplication(*machine, self.arguments.intern(arguments))
+                    }
+                    ClauseOperand::FloatMeaning(FloatMeaningClauseValue::Projection {
+                        source,
+                        contract,
+                    }) => Operand::Projection(terms.intern(source), *contract),
+                    ClauseOperand::FloatMeaning(FloatMeaningClauseValue::Application {
+                        contract,
+                        format,
+                        operands,
+                    }) => {
+                        let operands: Vec<_> = operands
+                            .iter()
+                            .map(|operand| match operand {
+                                FloatMeaningClauseOperand::Format(format) => {
+                                    MeaningOperand::Format(*format)
+                                }
+                                FloatMeaningClauseOperand::Meaning(slot) => {
+                                    MeaningOperand::Meaning(*slot)
+                                }
+                                FloatMeaningClauseOperand::Integer(term) => {
+                                    MeaningOperand::Integer(terms.intern(term))
+                                }
+                            })
+                            .collect();
+                        Operand::Meaning(*contract, *format, self.operands.intern(&operands))
+                    }
+                };
+                (value.carrier, operand)
+            })
+            .collect();
+        Identity {
+            values: self.values.intern(&values),
+            left: identity.left,
+            right: identity.right,
+        }
+    }
+
+    pub fn value(&self, identity: Identity, terms: &Terms) -> ClauseIdentity {
+        let values = self
+            .values
+            .get(identity.values)
+            .iter()
+            .map(|&(carrier, operand)| {
+                let operand = match operand {
+                    Operand::Scalar(id) => ClauseOperand::Scalar(terms.term(id)),
+                    Operand::Input(id) => ClauseOperand::Input(self.inputs.get(id).clone()),
+                    Operand::Formal(id) => ClauseOperand::Formal(id),
+                    Operand::Application(declaration, span) => ClauseOperand::Application {
+                        declaration,
+                        arguments: self.arguments.get(span).to_vec(),
+                    },
+                    Operand::MathematicalApplication(machine, span) => {
+                        ClauseOperand::MathematicalApplication {
+                            machine,
+                            arguments: self.arguments.get(span).to_vec(),
+                        }
+                    }
+                    Operand::Projection(id, contract) => {
+                        ClauseOperand::FloatMeaning(FloatMeaningClauseValue::Projection {
+                            source: terms.term(id),
+                            contract,
+                        })
+                    }
+                    Operand::Meaning(contract, format, span) => {
+                        ClauseOperand::FloatMeaning(FloatMeaningClauseValue::Application {
+                            contract,
+                            format,
+                            operands: self
+                                .operands
+                                .get(span)
+                                .iter()
+                                .map(|operand| match *operand {
+                                    MeaningOperand::Format(format) => {
+                                        FloatMeaningClauseOperand::Format(format)
+                                    }
+                                    MeaningOperand::Meaning(slot) => {
+                                        FloatMeaningClauseOperand::Meaning(slot)
+                                    }
+                                    MeaningOperand::Integer(id) => {
+                                        FloatMeaningClauseOperand::Integer(terms.term(id))
+                                    }
+                                })
+                                .collect(),
+                        })
+                    }
+                };
+                ClauseValue { carrier, operand }
+            })
+            .collect();
+        ClauseIdentity {
+            values,
+            left: identity.left,
+            right: identity.right,
+        }
+    }
+}

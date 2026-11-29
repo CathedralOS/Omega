@@ -54,12 +54,12 @@ pub(crate) fn realized_external_completion(
         .provider_candidates
         .iter()
         .filter(|candidate| candidate.candidate == machine.id)
-        .find_map(|candidate| {
-            match module.boundary_machine(candidate.boundary)?.completion {
+        .find_map(
+            |candidate| match module.boundary_machine(candidate.boundary)?.completion {
                 BoundaryCompletion::External(kind) => Some(kind),
                 BoundaryCompletion::NormalReturn => None,
-            }
-        })
+            },
+        )
 }
 
 /// Judge one machine. A machine that realizes no such requirement passes.

@@ -234,6 +234,18 @@ impl DescriptorRowFamily {
     fn adapted(&self, slot: usize) -> Option<&DescriptorMachine> {
         self.by_slot.get(slot)?.get()?.as_ref().ok()
     }
+
+    fn invalidate_slots(&mut self, slots: &[usize]) {
+        if slots.is_empty() {
+            return;
+        }
+        self.identity = RowFamilyIdentity::next();
+        for &slot in slots {
+            if let Some(entry) = self.by_slot.get_mut(slot) {
+                *entry = OnceLock::new();
+            }
+        }
+    }
 }
 
 /// The descriptor rows of one closure.
@@ -455,6 +467,7 @@ pub struct ModuleAnalyses<'m> {
     zeroed_cases: ZeroedCases<'m>,
     /// Positions of bodies that contain a dynamic call, ascending.
     dynamic_slots: OnceLock<Box<[usize]>>,
+    clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
     rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
     /// Borrowed-storage replay summaries, shared by the analyses this bundle
     /// builds over its borrowed-storage family. Built on the first such
@@ -471,6 +484,19 @@ pub struct ModuleAnalyses<'m> {
     /// Each binding set reads them through `bound_callable_values`.
     callable_values: OnceLock<Result<CallableValueRows, CallableValuePreparationError>>,
     /// The instantiated field and call types for each verified package use.
+    package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
+}
+
+/// Owned, lifetime-free caches detached from a `ModuleAnalyses` so a caller
+/// editing a few machine bodies in place can rebind them to the updated module
+/// and invalidate only the edited machines' adapted descriptor rows.
+pub struct ReusableModuleAnalyses {
+    tracks_native_addresses: bool,
+    machine_slots: MachineSlots,
+    rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
+    type_permissions: crate::plain_affine::TypePermissions,
+    clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
+    callable_values: OnceLock<Result<CallableValueRows, CallableValuePreparationError>>,
     package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
 }
 
@@ -492,12 +518,65 @@ impl<'m> ModuleAnalyses<'m> {
             roster,
             zeroed_cases: ZeroedCases::new(&module.types.structural_types),
             dynamic_slots: OnceLock::new(),
+            clause_operations: OnceLock::new(),
             rows: Default::default(),
             replays: OnceLock::new(),
             fences: crate::plain_affine::CallFences::new(module),
             type_permissions: crate::plain_affine::TypePermissions::new(),
             callable_values: OnceLock::new(),
             package_sites: OnceLock::new(),
+        })
+    }
+
+    /// Detach the lifetime-free caches before mutating specific machine bodies.
+    pub fn into_reusable(self) -> ReusableModuleAnalyses {
+        ReusableModuleAnalyses {
+            tracks_native_addresses: self.tracks_native_addresses,
+            machine_slots: self.machine_slots,
+            rows: self.rows,
+            type_permissions: self.type_permissions,
+            clause_operations: self.clause_operations,
+            callable_values: self.callable_values,
+            package_sites: self.package_sites,
+        }
+    }
+
+    /// Rebind detached caches to `module` after editing only `mutated_slots`
+    /// (indices into `module.machines`). Unedited machines keep their adapted
+    /// descriptor rows; edited slots are cleared and given a fresh family ID.
+    pub fn from_reusable(
+        module: &'m TerminalModule,
+        mut carried: ReusableModuleAnalyses,
+        mutated_slots: &[usize],
+    ) -> Result<Self, DescriptorGraphError> {
+        if module.machines.len() != carried.machine_slots.by_id.len() {
+            return Self::new(module);
+        }
+        for family in &mut carried.rows {
+            if let Some(family) = family.get_mut() {
+                family.invalidate_slots(mutated_slots);
+            }
+        }
+        let roster = carried
+            .machine_slots
+            .by_id
+            .iter()
+            .map(|(_, slot)| &module.machines[*slot])
+            .collect();
+        Ok(Self {
+            tracks_native_addresses: carried.tracks_native_addresses,
+            module,
+            machine_slots: carried.machine_slots,
+            roster,
+            zeroed_cases: ZeroedCases::new(&module.types.structural_types),
+            dynamic_slots: OnceLock::new(),
+            clause_operations: carried.clause_operations,
+            rows: carried.rows,
+            replays: OnceLock::new(),
+            fences: crate::plain_affine::CallFences::new(module),
+            type_permissions: carried.type_permissions,
+            callable_values: carried.callable_values,
+            package_sites: carried.package_sites,
         })
     }
 
@@ -511,6 +590,15 @@ impl<'m> ModuleAnalyses<'m> {
 
     pub fn module(&self) -> &'m TerminalModule {
         self.module
+    }
+
+    pub(crate) fn clause_operations(
+        &self,
+    ) -> Result<&crate::closed_conformances::ClauseOperations, &'static str> {
+        self.clause_operations
+            .get_or_init(|| crate::closed_conformances::ClauseOperations::from_module(self.module))
+            .as_ref()
+            .map_err(|reason| *reason)
     }
 
     pub fn machine_slots(&self) -> &MachineSlots {
@@ -642,6 +730,33 @@ impl<'m> ModuleAnalyses<'m> {
         })
     }
 
+    /// Generic calls use the nominal bindings of the current source compilation.
+    /// Adapt their reachable rows against this module's existing type and machine
+    /// indices, retaining the ordinary shared family for fully concrete calls.
+    pub fn borrowed_storage_closure(
+        &self,
+        roots: impl IntoIterator<Item = MachineId>,
+        nominal: &[terminal_psi::generic_calls::NominalCallType],
+        scoped: &arena::IdTable<MachineId, &[usize]>,
+    ) -> Result<DescriptorRows<'_>, DescriptorGraphError> {
+        let kind = DescriptorSlotKind::BorrowedStorage;
+        if nominal.is_empty() && scoped.values().all(|positions| positions.is_empty()) {
+            return self.descriptor_closure(kind, roots);
+        }
+        self.closure_rows(
+            kind,
+            roots,
+            &[],
+            GenericCallInputs {
+                nominal,
+                scoped: Some(scoped),
+            },
+        )
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .map(DescriptorRows::Owned)
+    }
+
     /// A descriptor analysis of one closure's rows that reads this bundle's
     /// type index.
     ///
@@ -694,6 +809,39 @@ impl<'m> ModuleAnalyses<'m> {
             )
             .collect();
         self.readapt_dynamic(kind, rows, selected_calls, generic_calls)
+    }
+
+    /// The callable projection requests every machine, so adaptation can run
+    /// independently in table order. Absent callees follow body errors in
+    /// the same identity order as a closure walk.
+    pub(crate) fn callable_reference_rows(&self) -> Vec<RowResult> {
+        let kind = DescriptorSlotKind::References;
+        let adapt = |slot| self.adapt(kind, slot, &[], GenericCallInputs::default(), None);
+        let slots = 0..self.module.machines.len();
+        let mut rows: Vec<_> = if slots.len() > 1 && worker_budget::current_workers() > 1 {
+            use rayon::prelude::*;
+            slots.into_par_iter().map(adapt).collect()
+        } else {
+            slots.map(adapt).collect()
+        };
+        let mut missing = Vec::new();
+        let mut callees = Vec::new();
+        for row in rows.iter().flatten() {
+            push_callees(row, &mut callees);
+            missing.extend(
+                callees
+                    .drain(..)
+                    .filter(|&id| self.machine_slots.slot(id).is_none()),
+            );
+        }
+        missing.sort_unstable();
+        missing.dedup();
+        rows.extend(
+            missing
+                .into_iter()
+                .map(|id| Err(DescriptorGraphError::MissingOrAmbiguousMachine(id))),
+        );
+        self.readapt_dynamic(kind, rows, &[], GenericCallInputs::default())
     }
 
     /// Every machine's row for these inputs, or `None` when any row fails.

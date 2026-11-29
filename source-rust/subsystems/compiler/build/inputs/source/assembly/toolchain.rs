@@ -13,7 +13,7 @@ use std::sync::Arc;
 pub(super) fn append_default_build(
     storage: &mut SourceStorage,
     timings: &mut CompileTimings,
-    catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+    catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<BuildSourceSelection, Vec<Diagnostic>> {
     let core = storage.core_capture().ok_or_else(|| {
         vec![Diagnostic::error(
@@ -36,7 +36,7 @@ pub(super) fn append_default_build(
         },
         Some(SourceOrigin::Toolchain),
         SourceResolutionStratum::Base,
-        catalogue,
+        &mut catalogue.admission,
     )?;
     let source_id = admitted.source_id;
     // A package with no Build-scope source of its own has parsed nothing
@@ -47,8 +47,8 @@ pub(super) fn append_default_build(
     if storage.source_roots.is_empty() {
         storage.syntax_trees.set_primary_source(admitted.source_id);
     }
-    let parsed = SourceInput([admitted].into_iter().collect())
-        .append(&mut storage.syntax_trees, timings)?;
+    let parsed =
+        SourceInput([admitted].into_iter().collect()).append(&mut storage.syntax_trees, timings)?;
     let [unit] = parsed.sources.span_or_empty(parsed.batch) else {
         return Err(vec![Diagnostic::error(
             "parser lost the core default Build source",
@@ -79,7 +79,7 @@ pub(super) fn append_build_prelude(
     routing: SourceRouting<'_>,
     build_source: Option<BuildSourceSelection>,
     timings: &mut CompileTimings,
-    catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+    catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<
     Vec<source_compiler::representations::source_symbols::SourceScopedTopLevelBinding>,
     Vec<Diagnostic>,
@@ -98,7 +98,7 @@ pub(super) fn append_build_prelude(
         },
         Some(SourceOrigin::Toolchain),
         SourceResolutionStratum::Base,
-        catalogue,
+        &mut catalogue.admission,
     )?;
     let mut bindings: Vec<_> = prelude
         .alias_for
@@ -125,13 +125,13 @@ pub(super) fn append_build_prelude(
             },
             Some(SourceOrigin::Toolchain),
             SourceResolutionStratum::Base,
-            catalogue,
+            &mut catalogue.admission,
         )?;
         namespaces.push((namespace, admitted.source_id));
         units.push(admitted);
     }
-    let parsed = SourceInput(units.into_iter().collect())
-        .append(&mut storage.syntax_trees, timings)?;
+    let parsed =
+        SourceInput(units.into_iter().collect()).append(&mut storage.syntax_trees, timings)?;
     let mut package_requests = Vec::new();
     let discovered = routing.discover(&parsed, storage, &mut package_requests)?;
     storage.attach_parsed(parsed);

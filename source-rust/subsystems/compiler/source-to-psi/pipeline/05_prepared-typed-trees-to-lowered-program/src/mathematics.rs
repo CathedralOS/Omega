@@ -24,8 +24,7 @@ pub(crate) fn read(
     (subjects, purpose): &(Vec<Option<PackageKeyIdentity>>, DependencyScope),
     captures: crate::SharedReading,
 ) -> Result<MathematicalSignature, Vec<Refusal>> {
-    let mut program =
-        crate::read::Program::with_captures(typed, false, *purpose, captures);
+    let mut program = crate::read::Program::with_captures(typed, false, *purpose, captures);
     program.mathematical = true;
     program.local_summary_scope = Some(crate::read::LocalSummaryScope::Compilation(
         subjects.clone(),
@@ -35,7 +34,19 @@ pub(crate) fn read(
     let (machines, data) = program
         .mathematical_subjects(first, subjects, *purpose)
         .map_err(alone)?;
-    if machines.is_empty() && data.is_empty() {
+    let mut definitions = Vec::new();
+    for definition in typed.mathematical_definitions() {
+        if (program.predicate_result(definition).is_none()
+            || program.kernel_term_proposition(definition))
+            && !program.returns_indexed_data(definition)
+            && program
+                .owned_by_subject(first, definition.symbol, subjects, *purpose)
+                .map_err(alone)?
+        {
+            definitions.push(definition.symbol);
+        }
+    }
+    if machines.is_empty() && data.is_empty() && definitions.is_empty() {
         return Ok(MathematicalSignature::default());
     }
     program.collected = Some(Vec::new());
@@ -151,5 +162,5 @@ pub(crate) fn read(
     if !refused.is_empty() {
         return Err(refused);
     }
-    program.mathematical_signature(&bodies, &satisfactions)
+    program.mathematical_signature(&bodies, &satisfactions, &definitions)
 }

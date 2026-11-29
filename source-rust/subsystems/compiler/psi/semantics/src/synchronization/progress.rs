@@ -46,7 +46,7 @@ impl ProgressFailure {
                 "the observed values may keep the wait blocked and no other participant can change the deciding private storage"
             }
             Self::UnprovedContinuation => {
-                "a preceding provider call leaves the later wait without checked storage or enabling evidence"
+                "the checker cannot establish what lets this wait finish across an unresolved call"
             }
             Self::UnprovedImport => {
                 "the receiving call has no checked discharge of the selected supplier's progress condition"

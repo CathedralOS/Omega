@@ -120,6 +120,11 @@ pub(crate) fn finalize_authored_selections(lowerer: &mut Lowerer) -> Result<(), 
         &expression_work,
     )
     .map_err(|diagnostic| vec![diagnostic])?;
+    signature_free_requirements::bind_reflected_requirement_paths(
+        &mut lowerer.symbol_resolved_trees,
+        &expression_work,
+    )
+    .map_err(|diagnostic| vec![diagnostic])?;
     authored_selections::finalize_authored_expression_selections(
         &mut lowerer.symbol_resolved_trees,
         &expression_work,

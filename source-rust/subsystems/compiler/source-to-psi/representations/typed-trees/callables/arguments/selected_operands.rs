@@ -114,11 +114,12 @@ impl TypedTrees {
         match self.symbols.get(symbol).kind {
             SymbolKind::TypeParameter => {
                 self.data_type_parameter_by_symbol(symbol)
-                    .is_some_and(|parameter| {
-                        matches!(
-                            parameter.kind,
-                            TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
-                        )
+                    .is_some_and(|parameter| match parameter.kind {
+                        TypeParameterKind::Const { .. } => true,
+                        TypeParameterKind::Value { type_reference } => {
+                            self.mathematical_sort_argument(type_reference).is_none()
+                        }
+                        _ => false,
                     })
             }
             SymbolKind::Const
@@ -219,6 +220,31 @@ impl TypedTrees {
                 ..StaticMachineArgument::default()
             }),
         }
+    }
+
+    /// A closed const expression still awaiting its admitted value. A literal
+    /// already supplies the canonical argument of its declared carrier.
+    pub fn unevaluated_const_argument(
+        &self,
+        reference: types::TypeReferenceHandle,
+    ) -> Option<expression::ExpressionHandle> {
+        let types = &self.type_reference_table;
+        if !types.contains_type_reference(reference) {
+            return None;
+        }
+        let types::TypeReferenceNode::ConstExpression(expression) =
+            *types.type_reference(reference)
+        else {
+            return None;
+        };
+        if matches!(
+            self.expression_table.expression(expression),
+            expression::ExpressionNode::Integer(_) | expression::ExpressionNode::Boolean(_)
+        ) || !crate::source_state::domain::index_argument_is_closed(self, reference)
+        {
+            return None;
+        }
+        Some(expression)
     }
 
     pub fn static_const_literal_from_type_reference(
@@ -440,6 +466,33 @@ impl CallableApplication {
                 .iter()
                 .map(|argument| Self::selected_argument_reference(program, argument))
                 .collect::<Result<Vec<_>, _>>()?;
+            if let Some(sign) = program.symbols.integer_family(selected.symbol) {
+                let [width] = arguments.as_slice() else {
+                    return Err("an indexed integer type requires one width");
+                };
+                if !application.lifetime_arguments.is_empty() {
+                    return Err("an indexed integer type takes no lifetime arguments");
+                }
+                if let Some(literal) = program.static_const_literal_from_type_reference(*width) {
+                    let carrier = literal
+                        .value_u64()
+                        .and_then(|width| numerics::integer_carrier::FixedInteger::new(sign, width))
+                        .ok_or("an integer width must be a positive u64")?;
+                    program.symbols.install_integer_types([carrier]);
+                    let symbol = program
+                        .symbols
+                        .builtin_atom_symbol(symbols::BuiltinTypeAtom::Integer(carrier))
+                        .ok_or("a closed integer width lost its carrier")?;
+                    return Ok(program.type_reference_table.insert(
+                        types::TypeReferenceNode::Named {
+                            symbol,
+                            name: crate::source_state::name::Identifier::generated(
+                                carrier.to_string(),
+                            ),
+                        },
+                    ));
+                }
+            }
             types::TypeReferenceNode::Generic {
                 base_symbol: selected.symbol,
                 base_name: name,

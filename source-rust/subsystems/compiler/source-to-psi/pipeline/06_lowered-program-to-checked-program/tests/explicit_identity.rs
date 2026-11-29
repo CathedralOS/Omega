@@ -1219,3 +1219,209 @@ CoinByValue satisfies EqualImpliesIdentity<Coin> {
         "missing `EqualImpliesIdentity::identity_of_equal`",
     );
 }
+
+/// Each law selects its own implementation although both operations have
+/// exactly the same runtime parameter and result types.
+#[test]
+fn a_received_identity_names_the_selected_operation() {
+    use semantic_vocabulary::{ClauseDeclaration, ClauseOperand, Proposition};
+    use source_compiler::test_support::checking::{RouteVerdict, judge_compilation};
+    use terminal_check_tables::compilation::TerminalCompilation;
+    use terminal_codec::ClosedTerminalModule;
+    let program = Program::try_of(&[
+        ("core/equality.omg", EQUALITY),
+        ("core/foundation.omg", FOUNDATION),
+        (
+            "product/main.omg",
+            include_str!("fixtures/selected_clause_operation/positive/law.omg"),
+        ),
+    ])
+    .unwrap();
+    let mut forms =
+        judge_compilation(TerminalCompilation::Prepared(program.lowered.clone())).into_iter();
+    let RouteVerdict::Accepted(closure) = forms.next().unwrap().unwrap() else {
+        panic!("concrete operation laws must check")
+    };
+    for form in forms {
+        assert!(matches!(form.unwrap(), RouteVerdict::Accepted(_)));
+    }
+    let published = closure.prepare_publication().unwrap();
+    let closed = ClosedTerminalModule::new(published.module().clone()).unwrap();
+    let received = ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes()).unwrap();
+    let (same, inverse) = (
+        program.position("Same::law"),
+        program.position("Inverse::law"),
+    );
+    let selected = |position: usize| {
+        let Proposition::DeclarationIdentity(law) =
+            &received.module().machines[position].contract.ensures[0].proposition
+        else {
+            panic!("expected operation identity")
+        };
+        let ClauseOperand::Application {
+            declaration: ClauseDeclaration::Selected(key),
+            ..
+        } = law.values[law.left as usize].operand
+        else {
+            panic!("expected selected operation")
+        };
+        key
+    };
+    let first = selected(same);
+    assert_ne!(first, selected(inverse));
+    let reject = |module, expected: &str| {
+        let closed = ClosedTerminalModule::new(module).unwrap();
+        let reason =
+            ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes()).unwrap_err();
+        assert!(format!("{reason:?}").contains(expected), "{reason:?}");
+    };
+    let change_law = |change: &dyn Fn(&mut semantic_vocabulary::ClauseIdentity), reason| {
+        let mut module = received.module().clone();
+        let Proposition::DeclarationIdentity(law) =
+            &mut module.machines[same].contract.ensures[0].proposition
+        else {
+            unreachable!()
+        };
+        change(law);
+        reject(module, reason);
+    };
+    change_law(
+        &|law| {
+            let ClauseOperand::Application { arguments, .. } =
+                &mut law.values[law.left as usize].operand
+            else {
+                unreachable!()
+            };
+            arguments.clear();
+        },
+        "selected clause operation has another arity",
+    );
+    change_law(
+        &|law| {
+            use semantic_vocabulary::{
+                ClauseCarrier, IntegerType, IntegerValue, ScalarTerm, ScalarType,
+            };
+            let ClauseOperand::Application { arguments, .. } =
+                &law.values[law.left as usize].operand
+            else {
+                unreachable!()
+            };
+            let input = arguments[0] as usize;
+            let ty = IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 32).unwrap();
+            law.values[input].carrier = ClauseCarrier::Scalar(ScalarType::Integer(ty));
+            law.values[input].operand =
+                ClauseOperand::Scalar(ScalarTerm::integer(ty, IntegerValue::Signed(0)).unwrap());
+        },
+        "selected clause operation argument has another carrier",
+    );
+    change_law(
+        &|law| {
+            let ty =
+                semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 32)
+                    .unwrap();
+            for endpoint in [law.left, law.right] {
+                law.values[endpoint as usize].carrier = semantic_vocabulary::ClauseCarrier::Scalar(
+                    semantic_vocabulary::ScalarType::Integer(ty),
+                );
+            }
+        },
+        "selected clause operation result has another carrier",
+    );
+    let declaration = |position: usize| {
+        received.module().machines[position]
+            .declaration
+            .as_ref()
+            .unwrap()
+            .clone()
+    };
+    let same_body = program.position("Same::evaluate");
+    let inverse_body = program.position("Inverse::evaluate");
+    let mut no_frame = received.module().clone();
+    assert_eq!(
+        no_frame.machines[same_body]
+            .contract
+            .published_writes
+            .take(),
+        Some(Vec::new())
+    );
+    reject(
+        no_frame,
+        "selected clause operation must be unconditionally pure and total",
+    );
+    let mut may_block = received.module().clone();
+    let operation = &mut may_block.machines[same_body].contract;
+    operation.declared_blocking = Some(true);
+    operation.published_may_block = true;
+    reject(
+        may_block,
+        "selected clause operation must be unconditionally pure and total",
+    );
+    let same_callable =
+        terminal_psi::TargetMachineCallable::Machine(received.module().machines[same_body].id);
+    let inverse_callable =
+        terminal_psi::TargetMachineCallable::Machine(received.module().machines[inverse_body].id);
+    let inverse_declaration = declaration(inverse_body);
+    let mut mismatched = received.module().clone();
+    let mut changed = 0;
+    for application in &mut mismatched.proofs.closed_conformance_applications {
+        let mut swapped = false;
+        for callable in &mut application.realization_callables {
+            if callable.callable == same_callable {
+                callable.callable = inverse_callable;
+                callable.source_callable_identity = inverse_declaration.callable;
+                swapped = true;
+            }
+        }
+        if swapped {
+            for method in &mut application.static_applications {
+                if method.callable == same_callable {
+                    method.callable = inverse_callable;
+                    method.source_callable_identity = inverse_declaration.callable;
+                }
+            }
+            application.commitment = terminal_psi::closed_conformance_application_commitment(
+                &mismatched.identities,
+                application,
+            );
+            application.report_fingerprint =
+                terminal_psi::closed_conformance_application_report_fingerprint(
+                    &mismatched.identities,
+                    application,
+                );
+            changed += 1;
+        }
+    }
+    assert!(changed > 0);
+    reject(
+        mismatched,
+        "selected clause operation names a different implementation",
+    );
+
+    // All three operations have the same physical signature. One change
+    // replaces the supplier and the other replaces the member of this supplier.
+    for foreign in [inverse, program.position("Same::alternate_law")] {
+        change_law(
+            &|law| {
+                for value in &mut law.values {
+                    if let ClauseOperand::Application { declaration, .. } = &mut value.operand {
+                        *declaration = ClauseDeclaration::Selected(selected(foreign));
+                    }
+                }
+            },
+            "clause operation has no matching closed conformance member",
+        );
+    }
+
+    let mut invalid = closed.semantic_bytes().to_vec();
+    let offset = invalid
+        .windows(first.len())
+        .position(|bytes| bytes == first)
+        .unwrap();
+    invalid[offset..offset + first.len()].fill(0);
+    let refused = ClosedTerminalModule::from_semantic_bytes(&invalid).unwrap_err();
+    assert!(
+        format!("{refused:?}")
+            .contains("clause operation has no matching closed conformance member"),
+        "{refused:?}"
+    );
+}

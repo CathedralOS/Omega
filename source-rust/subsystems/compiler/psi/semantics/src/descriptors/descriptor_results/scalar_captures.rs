@@ -31,18 +31,13 @@ impl CapturedScalarOperand {
 }
 
 pub struct TerminalScalarCaptures {
-    pub writes: BTreeMap<
-        DescriptorPosition,
-        Result<Vec<(DescriptorLocation, ScalarTerm)>, &'static str>,
-    >,
+    pub writes:
+        BTreeMap<DescriptorPosition, Result<Vec<(DescriptorLocation, ScalarTerm)>, &'static str>>,
     pub arrivals: BTreeMap<DescriptorPosition, Vec<Vec<(ValueId, CapturedScalarOperand)>>>,
 }
 
 impl TerminalScalarCaptures {
-    pub fn new(
-        module: &TerminalModule,
-        machine: &TerminalMachine,
-    ) -> Result<Self, &'static str> {
+    pub fn new(module: &TerminalModule, machine: &TerminalMachine) -> Result<Self, &'static str> {
         let place_types = place_type_index(machine)?;
         let mut type_rows = Vec::new();
         for value in machine
@@ -58,16 +53,16 @@ impl TerminalScalarCaptures {
             type_rows.push((value.id, Some(value.scalar_type)));
         }
         type_rows.sort_by_key(|(id, _)| *id);
-        let types = IdTable::from_rows_with_gaps(type_rows, 65_536)
-            .map_err(capture_inventory_failure)?;
+        let types =
+            IdTable::from_rows_with_gaps(type_rows, 65_536).map_err(capture_inventory_failure)?;
         let mut block_rows = machine
             .blocks
             .iter()
             .map(|block| (block.id, Some(block)))
             .collect::<Vec<_>>();
         block_rows.sort_by_key(|(id, _)| *id);
-        let blocks = IdTable::from_rows_with_gaps(block_rows, 65_536)
-            .map_err(capture_inventory_failure)?;
+        let blocks =
+            IdTable::from_rows_with_gaps(block_rows, 65_536).map_err(capture_inventory_failure)?;
         let mut result = Self {
             writes: BTreeMap::new(),
             arrivals: BTreeMap::new(),
@@ -81,17 +76,17 @@ impl TerminalScalarCaptures {
                 ) {
                     let position = (
                         block.id,
-                        u32::try_from(ordinal).map_err(
-                            |_| "scalar write ordinal exceeds its canonical position",
-                        )?,
+                        u32::try_from(ordinal)
+                            .map_err(|_| "scalar write ordinal exceeds its canonical position")?,
                     );
                     let writes = writes.and_then(|rows| {
                         rows.into_iter()
                             .map(|(location, actual)| {
-                                let scalar_type =
-                                    types.get(actual).copied().flatten().ok_or(
-                                        "scalar writer has no evaluated operand binder",
-                                    )?;
+                                let scalar_type = types
+                                    .get(actual)
+                                    .copied()
+                                    .flatten()
+                                    .ok_or("scalar writer has no evaluated operand binder")?;
                                 Ok((location, ScalarTerm::value(actual, scalar_type)))
                             })
                             .collect()
@@ -105,9 +100,7 @@ impl TerminalScalarCaptures {
                     .map_err(|_| "scalar arrival ordinal exceeds its canonical position")?,
             );
             let mut arrivals = Vec::new();
-            for (ordinal, binding) in
-                crate::control_graph::forwarded_bindings(block).enumerate()
-            {
+            for (ordinal, binding) in crate::control_graph::forwarded_bindings(block).enumerate() {
                 let target = blocks
                     .get(binding.target)
                     .copied()
@@ -128,9 +121,7 @@ impl TerminalScalarCaptures {
                                 .flatten()
                                 .ok_or("scalar arrival has no actual operand binder")?;
                             if scalar_type != formal.scalar_type {
-                                return Err(
-                                    "scalar arrival changes its actual operand type",
-                                );
+                                return Err("scalar arrival changes its actual operand type");
                             }
                             Ok((
                                 formal.id,
@@ -232,9 +223,8 @@ pub fn terminal_resident_value_transfers(
         for (ordinal, operation) in block.operations.iter().enumerate() {
             let position = (
                 block.id,
-                u32::try_from(ordinal).map_err(
-                    |_| "resident capture ordinal exceeds its canonical position",
-                )?,
+                u32::try_from(ordinal)
+                    .map_err(|_| "resident capture ordinal exceeds its canonical position")?,
             );
             let step = graph
                 .flow
@@ -326,8 +316,8 @@ fn place_type_index(
         }
     }
     parameter_rows.sort_by_key(|(id, _)| *id);
-    let parameter_kinds = IdTable::from_rows_with_gaps(parameter_rows, 65_536)
-        .map_err(capture_inventory_failure)?;
+    let parameter_kinds =
+        IdTable::from_rows_with_gaps(parameter_rows, 65_536).map_err(capture_inventory_failure)?;
     let mut declared = machine
         .structural_places
         .iter()
@@ -357,9 +347,7 @@ fn place_type_index(
                     .result
                     .structural()
                     .filter(|result| result.place == place.id)
-                    .ok_or(
-                        "scalar capture result place has no matching result signature",
-                    )?;
+                    .ok_or("scalar capture result place has no matching result signature")?;
                 type_rows.push((place.id, Some(result.structural_type)));
             }
             StructuralPlaceKind::ProviderAttachment { .. } => {}
@@ -386,9 +374,7 @@ fn capture_inventory_failure(reason: IdTableBuildError) -> &'static str {
         IdTableBuildError::RepeatedOrUnordered { .. } => {
             "scalar capture inventory has repeated or unordered identities"
         }
-        IdTableBuildError::SpanOverflow => {
-            "scalar capture inventory identity span overflows"
-        }
+        IdTableBuildError::SpanOverflow => "scalar capture inventory identity span overflows",
         IdTableBuildError::SpanLimit { .. } => {
             "scalar capture inventory identity span exceeds its allocation bound"
         }
@@ -492,9 +478,7 @@ pub(crate) fn scalar_storage_writes(
                             ordinal,
                             field.field,
                         )
-                        .ok_or(
-                            "case initializer changes its declared scalar field roster",
-                        )?;
+                        .ok_or("case initializer changes its declared scalar field roster")?;
                         write(result.place, &path, None, *value)?;
                     } else {
                         write(result.place, &[], Some(field.field), *value)?;

@@ -117,17 +117,20 @@ pub(crate) mod source_occurrences {
                 use crate::source_state::references::{TypedReferences, visit_program};
                 use crate::source_state::statement::StatementNode;
 
-                #[derive(Default)]
-                struct SourceCalls {
+                struct SourceCalls<'a> {
+                    program: &'a TypedTrees,
                     owner: SymbolHandle,
                     outer: Vec<SymbolHandle>,
                     visited: std::collections::HashSet<(SymbolHandle, ExpressionHandle)>,
                     expressions: Vec<(ExpressionHandle, SymbolHandle)>,
                 }
-                impl Extend<SymbolHandle> for SourceCalls {
+                impl Extend<SymbolHandle> for SourceCalls<'_> {
                     fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, _: T) {}
                 }
-                impl TypedReferences for SourceCalls {
+                impl TypedReferences for SourceCalls<'_> {
+                    fn collects_symbols(&self) -> bool {
+                        false
+                    }
                     fn derived_declaration_references(&self) -> bool {
                         false
                     }
@@ -151,11 +154,24 @@ pub(crate) mod source_occurrences {
                         if !self.visited.insert((self.owner, expression)) {
                             return false;
                         }
-                        self.expressions.push((expression, self.owner));
+                        if self
+                            .program
+                            .expression_table
+                            .call_node(expression)
+                            .is_some()
+                        {
+                            self.expressions.push((expression, self.owner));
+                        }
                         true
                     }
                 }
-                let mut roots = SourceCalls::default();
+                let mut roots = SourceCalls {
+                    program: self,
+                    owner: SymbolHandle::invalid(),
+                    outer: Vec::new(),
+                    visited: Default::default(),
+                    expressions: Vec::new(),
+                };
                 visit_program(self, &mut roots);
                 let mut previous_owner = None;
                 for (expression, owner) in roots.expressions {
@@ -198,16 +214,17 @@ pub(crate) mod source_occurrences {
                         self.begin_declaration_output();
                         previous_owner = Some(owner);
                     }
-                    if crate::source_state::reflection::construction::declaration_query_argument_role(
-                        self,
-                        crate::source_state::references::StaticArgumentCall::Statement(&call),
-                    ) == crate::source_state::references::StaticArgumentRole::DeclarationDescription
+                    if let Some((_, query)) =
+                        crate::source_state::reflection::construction::selected_declaration_query(
+                            self,
+                            call.target_symbol,
+                        )
                     {
                         let arguments = self
                             .statement_table
                             .expression_handles(call.arguments)
                             .to_vec();
-                        self.retain_description_operand_sources(&arguments, owner)?;
+                        self.retain_description_operand_sources(&arguments, owner, query)?;
                     }
                     let original_arguments = call.machine_arguments.clone();
                     self.retain_static_operand_sources(&mut call.machine_arguments, owner)?;
@@ -276,18 +293,17 @@ pub(crate) mod source_occurrences {
                 let Some(mut call) = self.expression_table.call_node(expression).cloned() else {
                     return Ok(());
                 };
-                if crate::source_state::reflection::construction::declaration_query_argument_role(
-                    self,
-                    crate::source_state::references::StaticArgumentCall::Expression(
-                        expression, &call,
-                    ),
-                ) == crate::source_state::references::StaticArgumentRole::DeclarationDescription
+                if let Some((_, query)) =
+                    crate::source_state::reflection::construction::selected_declaration_query(
+                        self,
+                        call.target_symbol,
+                    )
                 {
                     let arguments = self
                         .expression_table
                         .expression_handles(call.arguments)
                         .to_vec();
-                    self.retain_description_operand_sources(&arguments, owner)?;
+                    self.retain_description_operand_sources(&arguments, owner, query)?;
                 }
                 let original_arguments = call.machine_arguments.clone();
                 self.retain_static_operand_sources(&mut call.machine_arguments, owner)?;
@@ -391,8 +407,40 @@ pub(crate) mod source_occurrences {
                 &mut self,
                 arguments: &[crate::source_state::expression::ExpressionHandle],
                 owner: SymbolHandle,
+                query: language_core::core_vocabulary::ReflectionDeclaration,
             ) -> Result<(), &'static str> {
                 for expression in arguments {
+                    // Preserve a type used as a declaration operand in the same
+                    // type-reference arena as a written type application. Generic
+                    // substitution can then close the operand before lowering.
+                    if query == language_core::core_vocabulary::ReflectionDeclaration::Fields
+                        && let Ok(mut selected) =
+                            self.declaration_operand_from_expression(*expression)
+                        && self.symbols.symbols().nodes().is_valid(selected.symbol)
+                        && (self.symbols.builtin_type_atom(selected.symbol).is_some()
+                            || matches!(
+                                self.symbols.get(selected.symbol).kind,
+                                symbols::SymbolKind::Data
+                                    | symbols::SymbolKind::TypeAlias
+                                    | symbols::SymbolKind::TypeParameter
+                            ))
+                        && selected
+                            .application
+                            .as_ref()
+                            .is_none_or(|application| !application.member.is_valid())
+                    {
+                        if selected.path.is_empty() {
+                            selected.path =
+                                Box::from([crate::source_state::name::Identifier::generated(
+                                    self.symbols.name(selected.symbol),
+                                )]);
+                        }
+                        let reference =
+                            self.static_operand_type_reference_in_scope(&selected, owner)?;
+                        *self.expression_table.expression_mut(*expression) =
+                            ExpressionNode::TypeExpression(reference);
+                        continue;
+                    }
                     if let Ok(mut selected) = self.declaration_operand_from_expression(*expression)
                         && self.symbols.symbols().nodes().is_valid(selected.symbol)
                         && matches!(
@@ -4169,7 +4217,12 @@ pub fn visit_expression(
             visit_expression(program, retained, block.tail);
         }
         ExpressionNode::Match(match_expression) => {
-            visit_expression(program, retained, match_expression.subject);
+            for subject in program
+                .expression_table
+                .match_subject_values(*match_expression)
+            {
+                visit_expression(program, retained, subject);
+            }
             for arm in program.expression_table.match_arms(match_expression.arms) {
                 visit_match_arm(program, retained, arm);
             }
@@ -4291,7 +4344,10 @@ pub fn visit_expression(
 }
 
 fn visit_match_arm(program: &TypedTrees, retained: &mut impl TypedReferences, arm: &TableMatchArm) {
-    visit_match_pattern(program, retained, arm.pattern);
+    for &component in program.expression_table.match_patterns(arm.patterns) {
+        visit_match_pattern(program, retained, component);
+    }
+    visit_expression(program, retained, arm.guard);
     visit_expression(program, retained, arm.value);
 }
 
@@ -4317,6 +4373,24 @@ fn visit_name_path(
     path: &TableNamePath,
 ) {
     let absent = SymbolHandle::invalid();
+    // An applied declaration path stores its head and member coordinates in
+    // the static application. Its plain name slots can all be absent.
+    if path.reserved_result_of == absent
+        && path.head_symbol == absent
+        && path.symbol == absent
+        && program
+            .expression_table
+            .name_path_member_symbols(path.member_symbols)
+            .iter()
+            .all(|member| *member == absent)
+        && let Some(argument) = program
+            .expression_table
+            .static_member(path.static_application)
+        && program.symbols.symbols().nodes().is_valid(argument.symbol)
+    {
+        visit_described_argument(program, retained, argument);
+        return;
+    }
     if path.reserved_result_of != absent {
         // A reserved result is identified by its contract owner. Its ordinary
         // name slots are absent; every coordinate actually present still counts.
@@ -4718,35 +4792,33 @@ fn visit_type_parameters(
                 visit_type_reference(program, retained, *type_reference)
             }
             TypeParameterKind::Proof { contract } => visit_signature(program, retained, contract),
-            TypeParameterKind::Machine { contract } => {
-                match contract {
-                    crate::source_state::data::MachineParameterContract::Structural(signature) => {
+            TypeParameterKind::Machine { contract } => match contract {
+                crate::source_state::data::MachineParameterContract::Structural(signature) => {
+                    visit_signature(program, retained, signature);
+                }
+                crate::source_state::data::MachineParameterContract::Nominal {
+                    receiving_trait,
+                    requirement,
+                    receiving_arguments,
+                    trait_definition,
+                    trait_arguments,
+                    instantiated,
+                    ..
+                } => {
+                    visit_symbol(retained, *receiving_trait);
+                    visit_symbol(retained, *trait_definition);
+                    visit_symbol(retained, *requirement);
+                    for argument in receiving_arguments.iter().chain(trait_arguments) {
+                        visit_type_reference(program, retained, *argument);
+                    }
+                    if retained.expands_nominal_callback_binders()
+                        && let Some(signature) = instantiated
+                    {
                         visit_signature(program, retained, signature);
                     }
-                    crate::source_state::data::MachineParameterContract::Nominal {
-                        receiving_trait,
-                        requirement,
-                        receiving_arguments,
-                        trait_definition,
-                        trait_arguments,
-                        instantiated,
-                        ..
-                    } => {
-                        visit_symbol(retained, *receiving_trait);
-                        visit_symbol(retained, *trait_definition);
-                        visit_symbol(retained, *requirement);
-                        for argument in receiving_arguments.iter().chain(trait_arguments) {
-                            visit_type_reference(program, retained, *argument);
-                        }
-                        if retained.expands_nominal_callback_binders()
-                            && let Some(signature) = instantiated
-                        {
-                            visit_signature(program, retained, signature);
-                        }
-                    }
-                    crate::source_state::data::MachineParameterContract::RequirementIdentity => {}
                 }
-            }
+                crate::source_state::data::MachineParameterContract::RequirementIdentity => {}
+            },
             TypeParameterKind::Proposition { contract } => {
                 for parameter in program
                     .tables
@@ -4981,9 +5053,14 @@ fn visit_mathematical_type(
             visit_type_reference(program, retained, *reference)
         }
         MathematicalType::Arrow {
-            domain, codomain, ..
+            binder,
+            domain,
+            codomain,
         } => {
             visit_mathematical_type(program, retained, *domain);
+            if let Some(symbol) = binder {
+                visit_symbol(retained, *symbol);
+            }
             visit_mathematical_type(program, retained, *codomain);
         }
         MathematicalType::Application { callee, arguments } => {

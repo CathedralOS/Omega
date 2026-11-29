@@ -17,9 +17,9 @@ fn disjunction_transport_checks_every_alternative_in_its_own_scope() {
             ScalarTerm::integer(integer, IntegerValue::Unsigned(10)).unwrap(),
         )
     });
-    let mathematical = finite.each_ref().map(|proposition| {
-        proof_admission::lift_fixed_integer_relation(proposition).unwrap()
-    });
+    let mathematical = finite
+        .each_ref()
+        .map(|proposition| proof_admission::lift_fixed_integer_relation(proposition).unwrap());
     let requirements = [Proposition::Conjunction(vec![
         Proposition::Truth,
         Proposition::Disjunction(finite[..2].to_vec()),
@@ -37,10 +37,7 @@ fn disjunction_transport_checks_every_alternative_in_its_own_scope() {
     )
     .unwrap();
     assert!(prove(&context, &mathematical[0], &requirements, 0).is_none());
-    let wrong = Proposition::Disjunction(vec![
-        mathematical[0].clone(),
-        mathematical[2].clone(),
-    ]);
+    let wrong = Proposition::Disjunction(vec![mathematical[0].clone(), mathematical[2].clone()]);
     assert!(prove(&context, &wrong, &requirements, 0).is_none());
 }
 
@@ -62,14 +59,13 @@ fn disjunction_proof_uses_one_established_alternative_without_inventing_the_othe
     let goal = Proposition::Disjunction(predicates.to_vec());
     for predicate in &predicates {
         let requirements = [predicate.clone()];
-        let checked =
-            proof_admission::check_predicate_denotations_with_value_equalities(
-                &context,
-                &goal,
-                &requirements,
-                &[],
-            )
-            .unwrap();
+        let checked = proof_admission::check_predicate_denotations_with_value_equalities(
+            &context,
+            &goal,
+            &requirements,
+            &[],
+        )
+        .unwrap();
         let proof = prove(&context, checked.goal(), checked.requirements(), 0).unwrap();
         assert!(checked.check_certificate(&context, &proof).is_ok());
     }
@@ -110,10 +106,7 @@ fn selected_finite_relation_uses_the_kernel_mathematical_citation_bridge() {
     assert!(prove(&context, &goal, &[], 0).is_none());
     let reverse_requirements = [goal];
     let reverse = prove(&context, &finite, &reverse_requirements, 0).unwrap();
-    assert!(
-        check_certificate(&context, &finite, &reverse_requirements, &[], &reverse)
-            .is_ok()
-    );
+    assert!(check_certificate(&context, &finite, &reverse_requirements, &[], &reverse).is_ok());
     let wrong = Proposition::LessThan(
         ScalarTerm::value(other, ScalarType::Integer(integer)),
         ScalarTerm::integer(integer, IntegerValue::Unsigned(10)).unwrap(),

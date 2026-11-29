@@ -58,7 +58,7 @@ pub enum PackedIntegerUnaryOperation {
 // Call obligations and runtime lowering use the same two declaration
 // namespaces. Keeping this existing target identity in the shared vocabulary
 // lets check tables name a boundary without depending on the artifact crate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum TargetMachineCallable {
     Machine(MachineId),
     Boundary(BoundaryMachineId),
@@ -98,7 +98,7 @@ pub use float_meaning_clauses::{
 pub(crate) use ::wire::codec_bytes;
 
 mod behavior_policy {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
     pub enum CrashCause {
         Trap,
         Abort,
@@ -784,7 +784,7 @@ pub mod byte_predicates {
 
         #[test]
         fn concatenation_predicates_hold_for_the_completed_bytes() {
-            let samples = [b"".as_slice(), b"alpha", b"\0", &[0xff], "é".as_bytes()];
+            let samples = [b"".as_slice(), b"alpha", b"\0", &[0xff], "Ã©".as_bytes()];
             let predicates_for = |bytes: &[u8]| {
                 let mut predicates = ByteSequencePredicateSet::EMPTY;
                 for predicate in ByteSequencePredicate::ALL {
@@ -836,7 +836,7 @@ pub mod byte_predicates {
 
         #[test]
         fn subslice_predicates_hold_for_every_window_including_empty_and_split_utf8() {
-            for bytes in [b"A\0Z".as_slice(), b"alpha", "é".as_bytes(), b"", &[0xff]] {
+            for bytes in [b"A\0Z".as_slice(), b"alpha", "Ã©".as_bytes(), b"", &[0xff]] {
                 let mut source = ByteSequencePredicateSet::EMPTY;
                 for predicate in ByteSequencePredicate::ALL {
                     if predicate.holds_for(bytes) {

@@ -457,9 +457,6 @@ impl SyntaxCopy<'_> {
                                     MatchPattern::Value(value) => MatchPattern::Value(
                                         self.copy_expression_handle(other, value),
                                     ),
-                                    MatchPattern::Guard(condition) => MatchPattern::Guard(
-                                        self.copy_expression_handle(other, condition),
-                                    ),
                                     MatchPattern::Destructure(pattern) => {
                                         MatchPattern::Destructure(
                                             self.copy_destructure_pattern(other, pattern),
@@ -942,36 +939,39 @@ impl SyntaxCopy<'_> {
 
         let expression = match other.expressions.expression(handle) {
             ExpressionNode::Match(dispatch) => {
-                let subject = self.copy_expression_handle(other, dispatch.subject);
-                let capture = self.copy_match_subject(other, dispatch.capture);
+                let captures = other
+                    .expressions
+                    .match_captures(*dispatch)
+                    .iter()
+                    .map(|&capture| self.copy_match_subject(other, capture))
+                    .collect::<Vec<_>>();
+                let subjects = self.expressions.insert_match_captures(captures);
                 let mut arms =
                     Vec::with_capacity(other.expressions.match_arms(dispatch.arms).len());
                 for arm in other.expressions.match_arms(dispatch.arms) {
-                    let pattern = match arm.pattern {
-                        MatchPattern::Value(value) => {
-                            MatchPattern::Value(self.copy_expression_handle(other, value))
-                        }
-                        MatchPattern::Guard(condition) => {
-                            MatchPattern::Guard(self.copy_expression_handle(other, condition))
-                        }
-                        MatchPattern::Wildcard => MatchPattern::Wildcard,
-                        MatchPattern::Destructure(pattern) => {
-                            MatchPattern::Destructure(self.copy_destructure_pattern(other, pattern))
-                        }
-                    };
-                    let value = self.copy_expression_handle(other, arm.value);
+                    let patterns = other
+                        .expressions
+                        .match_patterns(arm.patterns)
+                        .iter()
+                        .map(|pattern| match *pattern {
+                            MatchPattern::Value(value) => {
+                                MatchPattern::Value(self.copy_expression_handle(other, value))
+                            }
+                            MatchPattern::Wildcard => MatchPattern::Wildcard,
+                            MatchPattern::Destructure(pattern) => MatchPattern::Destructure(
+                                self.copy_destructure_pattern(other, pattern),
+                            ),
+                        })
+                        .collect::<Vec<_>>();
                     arms.push(TableMatchArm {
-                        pattern,
-                        value,
+                        patterns: self.expressions.insert_match_patterns(patterns),
+                        guard: self.copy_expression_handle(other, arm.guard),
+                        value: self.copy_expression_handle(other, arm.value),
                         source_span: arm.source_span,
                     });
                 }
                 let arms = self.expressions.insert_match_arms(arms);
-                ExpressionNode::Match(TableMatchExpression {
-                    subject,
-                    capture,
-                    arms,
-                })
+                ExpressionNode::Match(TableMatchExpression { subjects, arms })
             }
             ExpressionNode::Block(block) => {
                 let statements = other

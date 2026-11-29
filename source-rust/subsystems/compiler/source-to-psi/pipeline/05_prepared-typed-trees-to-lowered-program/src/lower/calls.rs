@@ -38,17 +38,26 @@ use crate::{SourceOrigin, Unserved, refuse};
 /// canonical operations, publish each machine's inferred write frame on its
 /// contract. The checker derives each call's writes from these frames and
 /// the call's own operands; it never reads lowering's write log.
-pub(crate) fn publish_write_frames(module: &mut terminal_psi::TerminalModule) -> Checked<()> {
-    let frames =
-        terminal_semantics::borrowed_storage::inferred_write_frames(module).map_err(|error| {
-            Refusal::at(
-                RefusalReason::ForeignIdentity,
-                error
-                    .machine
-                    .map_or(terminal_check_tables::RefusalSite::Program, Into::into),
-                error.detail,
-            )
-        })?;
+pub(crate) fn publish_write_frames(
+    module: &mut terminal_psi::TerminalModule,
+    tables: &terminal_check_tables::CheckTables,
+) -> Checked<()> {
+    use terminal_semantics::borrowed_storage::inferred_published_write_frames;
+    let selected = tables.machines.iter().flat_map(|(_, machine)| {
+        machine
+            .applied_operations
+            .iter()
+            .map(|operation| operation.callee)
+    });
+    let frames = inferred_published_write_frames(module, selected).map_err(|error| {
+        Refusal::at(
+            RefusalReason::ForeignIdentity,
+            error
+                .machine
+                .map_or(terminal_check_tables::RefusalSite::Program, Into::into),
+            error.detail,
+        )
+    })?;
     for machine in &mut module.machines {
         machine.contract.published_writes = frames
             .get(machine.id)

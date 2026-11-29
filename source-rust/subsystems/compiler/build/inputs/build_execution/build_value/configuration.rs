@@ -220,8 +220,7 @@ mod tests {
         )
         .expect("stage the ordinary Build entry");
         let mut timings = artifacts::compile_timings::CompileTimings::default();
-        let mut catalogue =
-            source_compiler::representations::source_inputs::SourceCatalogue::default();
+        let mut catalogue = source_compiler::CompilationSources::default();
         let checkpoint = crate::source_assembly::ImmutableSourceParseCheckpoint::prepare(
             crate::source_assembly::CapturedBuildEntry::Initial(&root.join("build.omg")),
             None,
@@ -308,11 +307,10 @@ mod tests {
     #[test]
     fn initial_build_contains_only_current_settings() {
         let (admission, mut original) = admitted_build();
-        assert!(
-            !fields(&mut original)
-                .iter()
-                .any(|(name, _)| matches!(name.as_str(), "privileged_services" | "freestanding" | "inputs"))
-        );
+        assert!(!fields(&mut original).iter().any(|(name, _)| matches!(
+            name.as_str(),
+            "privileged_services" | "freestanding" | "inputs"
+        )));
         assert!(
             fields(&mut original)
                 .iter()

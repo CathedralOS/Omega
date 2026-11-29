@@ -425,12 +425,19 @@ fn lower_type_reference_node(
             lifetime_arguments,
             arguments,
         } => {
-            let (ordinary, openings) = lower_package_arguments(lowerer, syntax_trees, base_name, *arguments)?;
+            let (ordinary, openings) =
+                lower_package_arguments(lowerer, syntax_trees, base_name, *arguments)?;
             crate::resolution::declarations::generic_data::validate_direct_const_arguments(
-                syntax_trees, base_name, &ordinary, lowerer.constant_selection.as_ref(),
+                syntax_trees,
+                base_name,
+                &ordinary,
+                lowerer.constant_selection.as_ref(),
             )?;
             let (lowered_arguments, receiving_application) = lower_indexed_argument_slice(
-                lowerer, syntax_trees, lower_name(syntax_trees, base_name), &ordinary,
+                lowerer,
+                syntax_trees,
+                lower_name(syntax_trees, base_name),
+                &ordinary,
             )?;
             Ok(TypeReference::Generic(GenericTypeReference {
                 storage: GenericTypeReferenceStorage {

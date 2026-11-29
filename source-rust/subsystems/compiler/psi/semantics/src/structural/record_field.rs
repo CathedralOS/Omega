@@ -1,8 +1,8 @@
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{CanonicalStructuralPathSegment, StructuralCaseId, StructuralTypeId};
 use terminal_psi::{
-    StructuralAccess, StructuralFieldDeclaration, StructuralPathSegment,
-    StructuralTypeDeclaration, StructuralTypeShape, find_structural_case, live_field_by_id,
+    StructuralAccess, StructuralFieldDeclaration, StructuralPathSegment, StructuralTypeDeclaration,
+    StructuralTypeShape, find_structural_case, live_field_by_id,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -36,16 +36,16 @@ pub fn sequence_field_allows_observation<'types>(
             StructuralTypeShape::ByteSequence(
                 terminal_psi::ByteSequenceCarrier::BoundedOwned { .. },
             ) => StructuralAccess::Owned,
-            StructuralTypeShape::ByteSequence(
-                terminal_psi::ByteSequenceCarrier::BoundedView { access, .. },
-            ) => access.unwrap_or(StructuralAccess::SharedBorrow),
+            StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BoundedView {
+                access,
+                ..
+            }) => access.unwrap_or(StructuralAccess::SharedBorrow),
             _ => return false,
         }
     } else {
         return false;
     };
-    observation == SequenceFieldObservation::Length
-        || access != StructuralAccess::WriteOnlyBorrow
+    observation == SequenceFieldObservation::Length || access != StructuralAccess::WriteOnlyBorrow
 }
 
 pub struct RecordFieldCarrier {
@@ -132,8 +132,7 @@ pub fn static_field_projection<'types>(
         Some((StructuralPathSegment::Case(case), prefix)) => (prefix, Some(*case)),
         _ => (path, None),
     };
-    let (mut canonical, carrier) =
-        crate::canonical_static_projection(types.clone(), root, prefix)?;
+    let (mut canonical, carrier) = crate::canonical_static_projection(types.clone(), root, prefix)?;
     let fields = if let Some(case) = selected_case {
         let cases = carrier.shape.sum_cases()?;
         let selected = exactly_one(cases.iter(), |candidate| candidate.id == case)?;
@@ -210,9 +209,7 @@ pub fn resolved_structural_path<'types>(
                     .id,
             ),
             StructuralPathSegment::AllElements | StructuralPathSegment::FixedRange { .. } => {
-                return Err(
-                    "storage projection outside plain records and fixed array elements",
-                );
+                return Err("storage projection outside plain records and fixed array elements");
             }
         });
     }
@@ -301,8 +298,7 @@ fn walk_record_fields<'types>(
             runtime_path.push(StructuralPathSegment::Case(*case));
             continue;
         }
-        if payload_fields.is_some()
-            && !matches!(segment, CanonicalStructuralPathSegment::Field(_))
+        if payload_fields.is_some() && !matches!(segment, CanonicalStructuralPathSegment::Field(_))
         {
             return None;
         }

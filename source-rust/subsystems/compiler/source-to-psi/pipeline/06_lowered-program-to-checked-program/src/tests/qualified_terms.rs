@@ -4,6 +4,47 @@
 use super::*;
 
 #[test]
+fn projecting_a_called_record_retains_every_fields_formation() {
+    let source = |kept, count| {
+        format!(
+            "data Flag [copy] {{ kept: bool; count: i32; }}
+             machine project(value: bool) -> Flag {{
+                 Flag {{ kept: {kept}, count: {count} }}
+             }}
+             domain bool::Held requires project(self).kept;
+             machine entry() {{ let held: bool in Held = true as +Held; }}"
+        )
+    };
+    let accepted = judge(invocation(&source("value", "1i32"))).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+    let wrong_field = judge(invocation(&source("false", "1i32"))).unwrap();
+    assert!(
+        matches!(&wrong_field, RouteVerdict::Rejected { unproved, .. }
+        if unproved.iter().any(|row| row.statement.contains("domain `bool::Held`"))),
+        "{wrong_field:?}"
+    );
+    let invalid_sibling = judge(invocation(&source("value", "1i32 / 0i32"))).unwrap();
+    assert!(
+        matches!(&invalid_sibling, RouteVerdict::Rejected { violations, .. }
+        if violations.iter().any(|row| row.statement.contains("contract arithmetic is not proved total"))),
+        "{invalid_sibling:?}"
+    );
+    let invalid_record = source("value", "1i32").replace(
+        "data Flag [copy] {",
+        "data Flag [copy] requires self.count == 0 {",
+    );
+    let bad_return = judge(invocation(&invalid_record)).unwrap();
+    assert!(
+        matches!(&bad_return, RouteVerdict::Rejected { unproved, .. }
+        if unproved.iter().any(|row| row.statement.contains("data type in machine `project`"))),
+        "{bad_return:?}"
+    );
+}
+
+#[test]
 fn the_lowered_scalar_type_retains_its_declared_domain() {
     // This is the ordinary static unit-domain transport used by the kept
     // qualified_operator_home program, without depending on operator selection.
@@ -235,7 +276,13 @@ fn a_boundary_formal_keeps_its_domain_and_independent_requirement() {
     let [boundary] = elaboration.module.interfaces.boundary_machines.as_slice() else {
         panic!("the source calls one qualified scalar boundary");
     };
-    let [domain] = elaboration.module.types.scalar_qualifications.domains.as_slice() else {
+    let [domain] = elaboration
+        .module
+        .types
+        .scalar_qualifications
+        .domains
+        .as_slice()
+    else {
         panic!("the source retains its one routed scalar domain");
     };
     let [required] = boundary.scalar_domain_requirements.as_slice() else {
@@ -684,6 +731,49 @@ machine entry(path: @mutable [u16; 2] in Claimed) {{ {body} }}
 }
 
 #[test]
+fn a_mutable_reference_that_keeps_its_domain_checks_each_store() {
+    let program = |value: u32| {
+        format!(
+            "domain u32::Small requires self <= 100u32;
+        data Cell {{ value: u32 in Small; }}
+        machine write(cell: @mutable Cell) {{
+            let view: @mutable u32 in Small = @mutable cell.value as =Small;
+            $view = {value}u32 as +Small;
+        }}
+        machine entry() {{
+            let mutable cell: Cell = Cell {{ value: 0u32 as +Small }};
+            write(@mutable cell);
+        }}"
+        )
+    };
+    let at_limit = invocation(&program(100)).unwrap();
+    assert!(
+        at_limit
+            .module
+            .types
+            .scalar_qualifications
+            .primitives
+            .iter()
+            .any(|home| {
+                home.value_type.qualifications
+                    != semantic_vocabulary::ScalarQualificationSetId::ZERO
+            })
+    );
+    let accepted = judge(Ok(at_limit)).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+    let rejected = judge(invocation(&program(101))).unwrap();
+    assert!(
+        matches!(&rejected, RouteVerdict::Rejected { unproved, .. }
+            if unproved.iter().any(|failure| matches!(failure.kind, ObligationKind::ArrivalInvariant { .. })
+                && failure.statement.contains("domain `u32::Small` requires `self <= 100`"))),
+        "{rejected:?}"
+    );
+}
+
+#[test]
 fn mutable_scalar_domain_removal_keeps_its_reference_type() {
     let text = format!(
         r#"
@@ -930,7 +1020,7 @@ requires packet.before == 11 && packet.after == 37
 ensures packet.before == 11 && packet.after == 37
 {{
     let view: @mutable [u16; 8] = @mutable packet.bytes as -Terminated;
-    view = [0, 0, 0, 0, 0, 0, 0, {last}];
+    $view = [0, 0, 0, 0, 0, 0, 0, {last}];
 }}
 "#
         )
