@@ -139,7 +139,8 @@ pub(super) fn assign_contract_reference_symbols(
         assign_callable_value_symbols(
             symbols,
             &scope,
-            &[],
+            data_type_parameters.span_or_empty(machine.type_parameters),
+            &machine.conformance_bounds,
             entry_parameters,
             entry.and_then(|state| state.return_type.as_ref()),
             entry_symbol,
@@ -156,6 +157,7 @@ pub(super) fn assign_contract_reference_symbols(
             assign_callable_value_symbols(
                 symbols,
                 &scope,
+                &[],
                 &[],
                 state_parameters.span_or_empty(state.parameters),
                 state.return_type.as_ref(),
@@ -193,6 +195,7 @@ pub(super) fn assign_contract_reference_symbols(
                 symbols,
                 &scope,
                 data_type_parameters.span_or_empty(signature.type_parameters),
+                &signature.conformance_bounds,
                 state_parameters.span_or_empty(signature.parameters),
                 signature.return_type.as_ref(),
                 signature.symbol,
@@ -227,6 +230,7 @@ pub(super) fn assign_contract_reference_symbols(
         assign_callable_value_symbols(
             symbols,
             &scope,
+            data_type_parameters.span_or_empty(operator.type_parameters),
             &[],
             state_parameters.span_or_empty(operator.parameters),
             operator.return_type.as_ref(),
@@ -244,14 +248,6 @@ pub(super) fn assign_contract_reference_symbols(
         let Some(signature) = parameter.kind.contract_signature() else {
             continue;
         };
-        let scope = scope_context.scope(
-            signature.symbol,
-            super::scopes::LexicalRequirements::none(),
-            data_type_parameters.span_or_empty(signature.type_parameters),
-            SymbolHandle::invalid(),
-            None,
-            &[],
-        );
         let owner_parameters = roots
             .machines
             .iter()
@@ -265,10 +261,19 @@ pub(super) fn assign_contract_reference_symbols(
                     .then(|| parameters.to_vec())
             })
             .unwrap_or_default();
+        let scope = scope_context.scope(
+            signature.symbol,
+            super::scopes::LexicalRequirements::none(),
+            &owner_parameters,
+            SymbolHandle::invalid(),
+            None,
+            &[],
+        );
         assign_callable_value_symbols(
             symbols,
             &scope,
-            &owner_parameters,
+            data_type_parameters.span_or_empty(signature.type_parameters),
+            &signature.conformance_bounds,
             state_parameters.span_or_empty(signature.parameters),
             signature.return_type.as_ref(),
             signature.symbol,
@@ -295,6 +300,7 @@ pub(super) fn assign_contract_reference_symbols(
             symbols,
             &scope,
             data_type_parameters.span_or_empty(signature.type_parameters),
+            &signature.conformance_bounds,
             state_parameters.span_or_empty(signature.parameters),
             signature.return_type.as_ref(),
             signature.symbol,
@@ -314,6 +320,7 @@ fn assign_callable_value_symbols(
     symbols: &SymbolTable,
     machine: &MachineScope<'_>,
     signature_type_parameters: &[crate::source_resolved::data::TypeParameter],
+    evidence_bounds: &[crate::source_resolved::machine::GenericConformanceBound],
     parameters: &[crate::source_resolved::signature::StateParameter],
     return_type: Option<&crate::source_resolved::types::TypeReference>,
     state_symbol: SymbolHandle,
@@ -338,9 +345,28 @@ fn assign_callable_value_symbols(
             .unwrap_or_default(),
         ..*machine
     };
-    for reference in parameters
-        .iter()
-        .map(|parameter| &parameter.type_reference)
+    for bound in evidence_bounds {
+        super::type_references::assign_type_argument_value_expression_symbols(
+            symbols,
+            contract_scope,
+            bound.trait_symbol,
+            expression_table,
+            child_type_references,
+            bound.arguments,
+        );
+    }
+    // A static formal's carrier may itself read a value argument, as in
+    // Reading<K>. Bind that use with the same lexical scope as the result.
+    let static_carriers = signature_type_parameters.iter().filter_map(|parameter| {
+        use crate::source_resolved::data::TypeParameterKind;
+        match &parameter.kind {
+            TypeParameterKind::Const { type_reference }
+            | TypeParameterKind::Value { type_reference } => Some(type_reference),
+            _ => None,
+        }
+    });
+    for reference in static_carriers
+        .chain(parameters.iter().map(|parameter| &parameter.type_reference))
         .chain(return_type)
     {
         let mut reference = reference.clone();

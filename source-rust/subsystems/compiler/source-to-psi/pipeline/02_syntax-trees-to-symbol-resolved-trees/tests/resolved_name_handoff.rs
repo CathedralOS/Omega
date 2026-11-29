@@ -448,3 +448,92 @@ fn a_computed_parent_trait_argument_selects_its_written_machine() {
     assert_eq!(entry.kind, symbols::SymbolKind::State);
     assert_eq!(entry.parent, size.symbol);
 }
+
+#[test]
+fn indexed_record_parameters_and_evidence_bounds_read_their_own_machine_binders() {
+    use crate::source_resolved::data::TypeParameterKind;
+    use crate::source_resolved::types::TypeReference;
+
+    let trees = resolved(&[(
+        "main.omg",
+        "const K: u8 = 9u8;
+         trait Reading<const Count: u8> {}
+         machine check<const K: u8, const Source: Reading<K>>() -> u8 { K }
+         machine bound<const K: u8, Source satisfies Reading<K>>() -> u8 { K }",
+    )]);
+    let machine = trees
+        .machines
+        .iter()
+        .find(|machine| machine.name.as_str() == "check")
+        .unwrap();
+    let [index, record] = trees.machine_type_parameters(machine) else {
+        panic!("expected two static parameters")
+    };
+    let TypeParameterKind::Const {
+        type_reference: TypeReference::Generic(reading),
+    } = &record.kind
+    else {
+        panic!("expected an applied record carrier")
+    };
+    let [TypeReference::Named { symbol, .. }] = trees.child_type_references(reading.arguments)
+    else {
+        panic!("expected one indexed argument")
+    };
+    assert!(index.symbol.is_valid());
+    assert_eq!(*symbol, index.symbol);
+
+    let bound_machine = trees
+        .machines
+        .iter()
+        .find(|machine| machine.name.as_str() == "bound")
+        .unwrap();
+    let bound_index = trees
+        .machine_type_parameters(bound_machine)
+        .iter()
+        .find(|parameter| parameter.name.as_str() == "K")
+        .unwrap();
+    let [bound] = bound_machine.conformance_bounds.as_slice() else {
+        panic!("expected one conformance bound")
+    };
+    let [TypeReference::Named { symbol, .. }] = trees.child_type_references(bound.arguments) else {
+        panic!("expected a named evidence argument")
+    };
+    assert!(bound_index.symbol.is_valid());
+    assert_ne!(index.symbol, bound_index.symbol);
+    assert_eq!(*symbol, bound_index.symbol);
+}
+
+#[test]
+fn computed_indexes_in_callable_schemas_select_the_authored_machine() {
+    let trees = resolved(&[(
+        "main.omg",
+        "trait Reading<const Count: u64> {}
+         machine size() -> u64 { 7u64 }
+         machine stored<const S: Reading<size()>>() {}
+         machine bounded<S satisfies Reading<size()>>() {}",
+    )]);
+    let size = trees
+        .machines
+        .iter()
+        .find(|machine| machine.name.as_str() == "size")
+        .unwrap();
+    let calls = trees
+        .tables
+        .bodies
+        .expressions
+        .iter_expressions()
+        .filter_map(|(_, expression)| match expression {
+            ExpressionNode::Call(call) if call.target.as_str() == "size" => {
+                Some(call.target_symbol)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(calls.len(), 2);
+    for target in calls {
+        assert!(target.is_valid());
+        let state = trees.symbols.get(target);
+        assert_eq!(state.kind, symbols::SymbolKind::State);
+        assert_eq!(state.parent, size.symbol);
+    }
+}
