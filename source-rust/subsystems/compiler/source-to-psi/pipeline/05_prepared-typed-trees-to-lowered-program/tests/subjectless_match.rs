@@ -20,9 +20,7 @@
 mod program;
 
 use program::{GUARDED, Prepared, machine, prepare_source, subjectless_matches};
-use source_compiler::representations::source_state::expression::{
-    BinaryOperator, ExpressionNode, MatchPattern,
-};
+use source_compiler::representations::source_state::expression::{BinaryOperator, ExpressionNode};
 use source_compiler::test_support::preparation::PreparedTypedTrees;
 use terminal_psi::{OperationKind, OperationResult, TerminalMachine, Terminator};
 
@@ -77,11 +75,7 @@ fn branch(machine: &TerminalMachine) -> ([usize; 2], bool) {
 fn with_operator(fixture: &Prepared, operator: BinaryOperator) -> PreparedTypedTrees {
     fixture.prepared_with(|trees| {
         let (_, larger) = subjectless_matches(trees)[0];
-        let MatchPattern::Guard(condition) =
-            trees.expression_table.match_arms(larger.arms)[0].pattern
-        else {
-            panic!("`larger`'s first arm is a condition")
-        };
+        let condition = trees.expression_table.match_arms(larger.arms)[0].guard;
         let ExpressionNode::Binary(condition) = trees.expression_table.expression_mut(condition)
         else {
             panic!("the condition is a comparison")

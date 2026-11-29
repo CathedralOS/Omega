@@ -1085,12 +1085,14 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
             }
         }
         ExpressionKind::Match {
-            subject,
+            subjects,
             arms,
             default,
             ..
         } => {
-            expression(subject, false, sites);
+            for subject in subjects {
+                expression(&subject.value, false, sites);
+            }
             for (selector, arm) in arms {
                 if let Some(pattern) = selector.test() {
                     expression(pattern, false, sites);

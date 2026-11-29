@@ -202,8 +202,8 @@ pub use body::outcome::Outcome;
 #[cfg(any(test, feature = "test-support"))]
 pub use body::{
     ArmGuard, Axis, Body, Borrowed, BorrowedReferent, CaseSelector, CaseType, Ceiling,
-    CrashCeiling, DomainInstance, Expression, ExpressionKind, Policy, Qualification, Ranking,
-    RecordField, RecordType, Selector, Signature, Statement, StorageShape, Strict, Target,
+    CrashCeiling, DomainInstance, Expression, ExpressionKind, MatchOperand, Policy, Qualification,
+    Ranking, RecordField, RecordType, Selector, Signature, Statement, StorageShape, Strict, Target,
     Termination, ValueType, self_place,
 };
 #[cfg(not(any(test, feature = "test-support")))]

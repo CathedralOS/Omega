@@ -165,12 +165,9 @@ pub(super) fn expression_contains(
                 || (block.tail.is_valid() && contains(block.tail))
         }
         ExpressionNode::Match(dispatch) => {
-            contains(dispatch.subject)
+            expressions.match_subject_values(*dispatch).any(contains)
                 || expressions.match_arms(dispatch.arms).iter().any(|arm| {
-                    expressions
-                        .match_pattern_dependencies(arm.pattern)
-                        .any(contains)
-                        || contains(arm.value)
+                    expressions.match_row_dependencies(arm).any(contains) || contains(arm.value)
                 })
         }
         ExpressionNode::SavedSubject(_) => false,
