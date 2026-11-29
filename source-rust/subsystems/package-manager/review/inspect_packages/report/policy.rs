@@ -10,6 +10,8 @@ use std::fmt::{self, Write};
 
 #[path = "policy_callables.rs"]
 mod callables;
+#[path = "policy_domains.rs"]
+mod domains;
 #[path = "policy_native.rs"]
 mod native;
 
@@ -49,6 +51,9 @@ pub(super) fn render(
             output,
             "  public type aliases unavailable in this review format"
         )?,
+    }
+    for domain in policy.public_domains() {
+        names.domain(output, domain)?;
     }
     for constant in policy.public_consts() {
         writeln!(output, "  constant {}", names.name(constant.identity()))?;

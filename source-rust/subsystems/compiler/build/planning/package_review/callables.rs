@@ -538,7 +538,7 @@ impl PolicySource<'_> {
                         .machine_contracts(declaration)
                         .iter()
                         .chain(typed.state_contracts(state)),
-                    super::declarations::ContractScope {
+                    super::contracts::ContractScope {
                         owner: state.symbol,
                         subject: None,
                         parameters: typed.state_parameters(state),
@@ -561,7 +561,7 @@ impl PolicySource<'_> {
                 .machine_contracts(declaration)
                 .iter()
                 .chain(typed.state_contracts(state)),
-            super::declarations::ContractScope {
+            super::contracts::ContractScope {
                 owner: state.symbol,
                 subject: None,
                 parameters: typed.state_parameters(state),
@@ -577,7 +577,7 @@ impl PolicySource<'_> {
         clauses: impl IntoIterator<
             Item = &'clause source_compiler::representations::source_state::signature::SignatureContract,
         >,
-        scope: super::declarations::ContractScope<'_>,
+        scope: super::contracts::ContractScope<'_>,
         return_type: source_compiler::representations::source_state::types::TypeReferenceHandle,
     ) -> Result<Vec<review_evidence::record::PackageReviewCallableContract>, Vec<Diagnostic>> {
         use review_evidence::record::{
@@ -603,7 +603,7 @@ impl PolicySource<'_> {
                 ),
                 SignatureContractKind::Crashes { .. } => continue,
             };
-            let scope = super::declarations::ContractScope {
+            let scope = super::contracts::ContractScope {
                 result: (kind == PackageReviewContractKind::Ensures).then_some(return_type),
                 ..scope
             };
@@ -635,7 +635,7 @@ impl PolicySource<'_> {
         clauses: impl IntoIterator<
             Item = &'clause source_compiler::representations::source_state::signature::SignatureContract,
         >,
-        scope: super::declarations::ContractScope<'_>,
+        scope: super::contracts::ContractScope<'_>,
     ) -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>> {
         use review_evidence::record::PackageReviewContractFact;
         use source_compiler::representations::source_state::signature::SignatureContractKind;
@@ -686,44 +686,6 @@ impl PolicySource<'_> {
         }
         routes.sort_by_key(|route| route.cause);
         Ok(routes)
-    }
-
-    pub(super) fn review_fact(
-        &self,
-        fact: &source_compiler::representations::source_state::domain::ProofFact,
-        scope: super::declarations::ContractScope<'_>,
-    ) -> Result<review_evidence::record::PackageReviewContractFact, Vec<Diagnostic>> {
-        use review_evidence::record::PackageReviewContractFact;
-        Ok(match fact {
-            source_compiler::representations::source_state::domain::ProofFact::Expression(
-                expression,
-            ) => PackageReviewContractFact::Expression(self.scoped_expression(
-                *expression,
-                scope,
-                0,
-            )?),
-            source_compiler::representations::source_state::domain::ProofFact::Membership(
-                membership,
-            ) => {
-                let application = self
-                    .typed()
-                    .runtime_membership_domain_identity(
-                        membership,
-                        self.sources().exact_toolchain_sources(),
-                        &[],
-                        &[],
-                    )
-                    .map_err(unavailable)?;
-                PackageReviewContractFact::Membership {
-                    value: self.scoped_expression(membership.value, scope, 0)?,
-                    domain: self.nominal(membership.domain_symbol)?,
-                    application,
-                }
-            }
-            _ => {
-                return Err(unavailable("this callable clause's proposition binding"));
-            }
-        })
     }
 }
 
