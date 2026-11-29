@@ -321,6 +321,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Establish repository, source semantics, Build and packages, native matrix, diagnostics and representative programs independently. Record expected outputs, intended rejection reasons and matching-host native runs. Include saved-Psi consumption after the producer exits. A gate with missing coverage stays open.
   - Recheck the [two-borrow provider call](https://github.com/CathedralOS/Omega/pull/3733) under `TargetOperationCorrespondence`. The provider writes 41 and 43 to distinct `@mutable i64` arguments. Require both results, validator acceptance, and rejection if the provider record is substituted. [Target checker](source-rust/subsystems/compiler/psi-to-native/verification/stage_validators.rs)
 
+- **PUBLIC-COMPILER-REPORT.** Publish a reproducible public compiler report under [measurements](wiki/drafts/measurements/README.md) once it reflects release-grade behavior rather than a dev-profile snapshot. Measure with a release-profile compiler and runtime-input workloads from [omega-bench-workload](tools/benchmark/src/bin/omega-bench-workload.rs), resolve the diagnostic mismatch in [samples/cli/facts/length/invalid_local](samples/cli/facts/length/invalid_local/sample.json), and reproduce exclusively through repository commands (`mbx xtask sample-gate`, `omega build --compare-tests`, `omega-bench`) rather than PR-comment scripts.
+
 ## Omega-written compiler
 
 - **OMEGA-PRODUCT-COMPILER-SOURCE.** Compile the [Omega compiler](source/README.md) through its [public request](wiki/spec/build/compiler_request.md) and [construction application](source/application/construction/README.md).

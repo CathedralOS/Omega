@@ -1,8 +1,8 @@
 # Omega
 
-Omega is a systems language built around explicit state machines, mathematical proofs, and ownership of memory and resources. It rules out whole classes of bugs while matching C's performance.
+Omega is a systems language built around explicit state machines, mathematical proofs, and ownership of memory and resources. Its design aims to rule out classes of bugs while delivering C-level performance.
 
-A program can only misbehave when a premise it trusts is false, such as an operating system API breaking its contract. In Omega, there is no general language-approved `unsafe` escape hatch. Even high performance low-level code works without this, using checked inline assembly instead.
+A proof covers the property a program declares and depends on its assumptions, including contracts with the operating system. In Omega, there is no general language-approved `unsafe` escape hatch. Even high performance low-level code works without this, using checked inline assembly instead.
 
 Because Omega programs are state machines, your codebase becomes a queryable graph that answers hard questions quickly:
 - Does a library API access the filesystem, including through its dependencies?
@@ -25,6 +25,7 @@ design is ahead of its implementation; native support is not finished.
 [Language guide](wiki/language_guide/language_guide.md) ·
 [Specification](wiki/README.md#current-specification-subjects) ·
 [Examples](samples) ·
+[Measurements](wiki/drafts/measurements/README.md) ·
 [VS Code extension](tools/vscode-omega/README.md) ·
 [Contributing](#development)
 
@@ -39,7 +40,7 @@ These are design guarantees, within the stated trust boundaries:
 | Stack overflow | ✅ Prevented | Worst case stack calculations and tail-recursion only |
 | Data races | ✅ Prevented| Borrow-checking and synchronization. |
 | Hidden or unexpected service reach | ✅ Prevented | Queryable call reachability graphs with no circumvention. |
-| Deadlocks / indefinite waits | ✅ Prevented | Protocol proofs. |
+| Deadlocks / indefinite waits | ✅ Prevented | Protocol proofs for accounted participants and waits ([concurrency specification](wiki/spec/language/concurrency.md#default-admission-obligation)). |
 | Integer overflow / division by zero | 🌟 Prevented by default | Compile-time checked by default. |
 | Unintended infinite loops | 🌟 Opt-in Prevention | Termination proofs. |
 | Dependency supply-chain attacks | 🌟 Preventable | Reviewable reach graphs, package manager reports. |
