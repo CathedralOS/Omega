@@ -347,3 +347,28 @@ fn machine_identity_arguments_require_callable_declarations() {
         );
     }
 }
+
+#[test]
+fn a_copied_trait_default_reads_its_static_binder_even_beside_a_matching_constant() {
+    let trees = resolved(&[(
+        "main.omg",
+        "const Count: u64 = 37u64;
+         trait Stamp<const Count: u64> {
+             machine value() -> u64 { Count }
+         }
+         Selected satisfies Stamp<7u64> {}",
+    )]);
+    let definition = trees
+        .traits
+        .iter()
+        .find(|declaration| declaration.name.as_str() == "Stamp")
+        .unwrap();
+    let parameter = &trees.trait_type_parameters(definition)[0];
+    let expected = selection(&trees, parameter.symbol);
+    let reads = uses(&trees, "Count");
+    assert!(!reads.is_empty());
+    assert!(
+        reads.iter().all(|(_, selected)| *selected == expected),
+        "{reads:?}"
+    );
+}
