@@ -63,7 +63,7 @@ use std::cell::LazyCell;
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::{Justification, ValueOrigin};
 use terminal_check_tables::{
-    Checked, Construct, KnowledgeId, MachineTables, ProgramPoint, RefusalReason,
+    Checked, Construct, KnowledgeId, MachineTables, NumericId, ProgramPoint, RefusalReason,
 };
 use terminal_psi::{ScalarBlockInvariant, SuccessorEdge, TerminalMachine, Terminator};
 
@@ -637,6 +637,8 @@ fn infer<'a>(
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<()> {
+    let mut dom_index: Option<DominanceRowIndex> = None;
+    let mut dominating_rows = Vec::new();
     for candidate in &plan.candidates {
         let join = &lowered.blocks[candidate.position];
         let snapshots = &candidate.snapshots;
@@ -665,25 +667,23 @@ fn infer<'a>(
                 .parameters
                 .iter()
                 .any(|parameter| matches!(parameter.scalar_type, ScalarType::Integer(_)));
-        let mut knowledge = if has_int_params {
+        let incoming = &plan.incoming[candidate.edges.clone()];
+        if !skip && !incoming.is_empty() && dom_index.is_none() {
+            dom_index = Some(DominanceRowIndex::new(graph, tables)?);
+        }
+        let mut knowledge = if has_int_params && !incoming.is_empty() {
             Some(crate::KnowledgeIndex::new(graph, tables)?)
         } else {
             None
         };
         let mut disjuncts = Vec::new();
-        for &(edge, source) in &plan.incoming[candidate.edges.clone()] {
+        for &(edge, source) in incoming {
             let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
                 .expect("the prepared arrival belongs to this body");
             let at_edge = ProgramPoint::Edge(edge);
             // A later backedge or dispatch arm discards the whole predicate.
-            // Keep validating the preceding arrivals even in that case.
-            let bounds = if let Some(knowledge) = &mut knowledge {
-                argument_bounds(
-                    id, tables, graph, knowledge, context, join, edge, at_edge, arguments, activity,
-                )
-            } else {
-                Vec::new()
-            };
+            // Keep validating the preceding snapshot arrivals even in that case,
+            // without spending work building a disjunct that will be discarded.
             let mut snapshot_bindings = Vec::new();
             if !snapshots.is_empty() {
                 let concerns = Construct::Edge(edge);
@@ -722,11 +722,25 @@ fn infer<'a>(
                     }
                 }
             }
+            if skip {
+                continue;
+            }
+            let bounds = if let Some(knowledge) = &mut knowledge {
+                argument_bounds(
+                    id, tables, graph, knowledge, context, join, edge, at_edge, arguments, activity,
+                )
+            } else {
+                Vec::new()
+            };
             disjuncts.push(describe(
                 lowered,
                 id,
                 tables,
                 graph,
+                dom_index
+                    .as_mut()
+                    .expect("dominance index built for non-skipped incoming edges"),
+                &mut dominating_rows,
                 context,
                 join,
                 at_edge,
@@ -784,6 +798,11 @@ fn infer<'a>(
                     ProgramPoint::BlockEntry(join.id),
                     Justification::BlockInvariant { block: join.id },
                 );
+                if let Some(index) = &mut dom_index
+                    && let Some(row_id) = KnowledgeId::new(tables.knowledge.len() as u64)
+                {
+                    index.push_block_entry(join.id, row_id);
+                }
             }
         }
     }
@@ -927,6 +946,161 @@ fn argument_bounds(
     bounds
 }
 
+/// Lightweight dominator-tree index of knowledge rows for `joins::describe`.
+/// Built once per `joins::infer` call and updated in O(1) when a new
+/// `BlockInvariant` row is appended at a block entry.
+struct DominanceRowIndex {
+    row_ids: Vec<KnowledgeId>,
+    row_points: Vec<ProgramPoint>,
+    row_block: Vec<Option<(BlockId, usize)>>,
+    edge_target: Vec<Option<BlockId>>,
+    block_rows: Vec<Vec<(usize, u32)>>,
+    edge_target_rows: Vec<Vec<u32>>,
+    exact_edge_rows: Vec<(EdgeId, u32)>,
+    cleanup_rows: Vec<u32>,
+    kept: Vec<u32>,
+}
+
+impl DominanceRowIndex {
+    fn new(graph: &Graph, tables: &MachineTables) -> Checked<Self> {
+        let block_count = graph.block_count();
+        let row_count = tables.knowledge.len();
+        let mut row_ids = Vec::with_capacity(row_count);
+        let mut row_points = Vec::with_capacity(row_count);
+        let mut row_block = Vec::with_capacity(row_count);
+        let mut edge_target = Vec::with_capacity(row_count);
+        let mut block_rows = vec![Vec::new(); block_count];
+        let mut edge_target_rows = vec![Vec::new(); block_count];
+        let mut exact_edge_rows = Vec::new();
+        let mut cleanup_rows = Vec::new();
+        for (row_pos, (row_id, row)) in tables.knowledge.iter().enumerate() {
+            let row_idx = u32::try_from(row_pos).unwrap_or(u32::MAX);
+            row_ids.push(row_id);
+            row_points.push(row.available_from);
+            match row.available_from {
+                ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
+                    let (block, pos, _) = graph.locate_with_dominance_info(row.available_from)?;
+                    block_rows[usize::try_from(block.get() - 1).unwrap_or(usize::MAX)]
+                        .push((pos, row_idx));
+                    row_block.push(Some((block, pos)));
+                    edge_target.push(None);
+                }
+                ProgramPoint::Edge(edge) => {
+                    exact_edge_rows.push((edge, row_idx));
+                    row_block.push(None);
+                    if let Some(target) = graph.edge_dominator(edge)? {
+                        edge_target_rows[usize::try_from(target.get() - 1).unwrap_or(usize::MAX)]
+                            .push(row_idx);
+                        edge_target.push(Some(target));
+                    } else {
+                        edge_target.push(None);
+                    }
+                }
+                ProgramPoint::BeforeCleanup { .. } | ProgramPoint::AfterCleanup { .. } => {
+                    cleanup_rows.push(row_idx);
+                    row_block.push(None);
+                    edge_target.push(None);
+                }
+            }
+        }
+        for rows in &mut block_rows {
+            rows.sort_unstable();
+        }
+        exact_edge_rows.sort_unstable();
+        Ok(Self {
+            row_ids,
+            row_points,
+            row_block,
+            edge_target,
+            block_rows,
+            edge_target_rows,
+            exact_edge_rows,
+            cleanup_rows,
+            kept: Vec::new(),
+        })
+    }
+
+    fn push_block_entry(&mut self, block: BlockId, row_id: KnowledgeId) {
+        let row_idx = u32::try_from(self.row_ids.len()).unwrap_or(u32::MAX);
+        self.row_ids.push(row_id);
+        self.row_points.push(ProgramPoint::BlockEntry(block));
+        self.row_block.push(Some((block, 0)));
+        self.edge_target.push(None);
+        let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+        let rows = &mut self.block_rows[slot];
+        let insert_at = rows.partition_point(|&(pos, _)| pos == 0);
+        rows.insert(insert_at, (0, row_idx));
+    }
+
+    fn dominating_rows(
+        &mut self,
+        graph: &Graph,
+        at_edge: ProgramPoint,
+        entry: ProgramPoint,
+        out: &mut Vec<(KnowledgeId, bool)>,
+    ) -> Checked<()> {
+        let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(at_edge)?;
+        self.kept.clear();
+        let mut cur = Some(used_block);
+        while let Some(block) = cur {
+            let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+            let rows = &self.block_rows[slot];
+            let limit = if block == used_block {
+                rows.partition_point(|&(pos, _)| pos <= used_pos)
+            } else {
+                rows.len()
+            };
+            for &(_, row_idx) in &rows[..limit] {
+                self.kept.push(row_idx);
+            }
+            self.kept.extend_from_slice(&self.edge_target_rows[slot]);
+            cur = graph.immediate_dominator(block)?;
+        }
+        if let ProgramPoint::Edge(used_edge) = at_edge {
+            let start = self
+                .exact_edge_rows
+                .partition_point(|&(edge, _)| edge < used_edge);
+            for &(edge, row_idx) in &self.exact_edge_rows[start..] {
+                if edge != used_edge {
+                    break;
+                }
+                let already_counted = self.edge_target[row_idx as usize].is_some_and(|target| {
+                    graph
+                        .dominance_of(target)
+                        .is_ok_and(|dom| dom.dominates(used_dom))
+                });
+                if !already_counted {
+                    self.kept.push(row_idx);
+                }
+            }
+        }
+        for &row_idx in &self.cleanup_rows {
+            if graph.dominates(self.row_points[row_idx as usize], at_edge)? {
+                self.kept.push(row_idx);
+            }
+        }
+        self.kept.sort_unstable();
+        let (entry_block, entry_pos, entry_dom) = graph.locate_with_dominance_info(entry)?;
+        out.clear();
+        out.reserve(self.kept.len());
+        for &row_idx in &self.kept {
+            let idx = row_idx as usize;
+            let dominates_entry = match self.row_block[idx] {
+                Some((block, pos)) => {
+                    if block == entry_block {
+                        pos <= entry_pos
+                    } else {
+                        graph.dominance_of(block)?.dominates(entry_dom)
+                    }
+                }
+                None => graph.dominates(self.row_points[idx], entry)?,
+            };
+            out.push((self.row_ids[idx], !dominates_entry));
+        }
+        Ok(())
+    }
+}
+
 /// What one arrival knows that the join does not, in the join's scope.
 #[allow(clippy::too_many_arguments)]
 fn describe(
@@ -934,6 +1108,8 @@ fn describe(
     id: MachineId,
     tables: &MachineTables,
     graph: &Graph,
+    dom_index: &mut DominanceRowIndex,
+    dominating_rows: &mut Vec<(KnowledgeId, bool)>,
     context: &PropositionContext,
     join: &terminal_psi::Block,
     at_edge: ProgramPoint,
@@ -949,11 +1125,12 @@ fn describe(
     let in_scope = |proposition: &Proposition| {
         in_scope(lowered, tables, dominating_bindings, join.id, proposition)
     };
-    let mut available = Vec::new();
-    for (_, row) in tables.knowledge.iter() {
-        if !graph.dominates(row.available_from, at_edge)? {
+    dom_index.dominating_rows(graph, at_edge, entry, dominating_rows)?;
+    let mut available = Vec::with_capacity(dominating_rows.len());
+    for &(row_id, path) in dominating_rows.iter() {
+        let Some(row) = tables.knowledge.get(row_id) else {
             continue;
-        }
+        };
         let proposition = tables.propositions.get(row.proposition).ok_or_else(|| {
             refusal(
                 RefusalReason::ForeignIdentity,
@@ -962,7 +1139,6 @@ fn describe(
                 "a knowledge row has no proposition",
             )
         })?;
-        let path = !graph.dominates(row.available_from, entry)?;
         available.push((row.justification, proposition, path));
     }
     // Operation equations name immutable scalar results, including computed
@@ -1130,10 +1306,19 @@ fn describe(
         // the original fact dominates this join (including read premises
         // supplied by operation semantics). Every arrival still proves the
         // inferred predicate; no storage observation is re-read here.
-        let stated = rename(proposition, &renaming);
-        if stated != *proposition && in_scope(&stated) {
-            parts.push(stated);
-        }
+        let mut renamed_pushed = false;
+        let stated = if renaming.is_empty() {
+            None
+        } else {
+            let stated = rename(proposition, &renaming);
+            if stated != *proposition && in_scope(&stated) {
+                parts.push(stated);
+                renamed_pushed = true;
+                None
+            } else {
+                Some(stated)
+            }
+        };
         if matches!(justification, Justification::OperationSemantics(_)) {
             continue;
         }
@@ -1156,9 +1341,16 @@ fn describe(
         // Keep a predicate that already crosses under the exact argument
         // substitution. Expanding its Boolean equalities into cases would
         // discard the reusable form the preceding join established.
-        let stated = rename(proposition, &renaming);
-        if in_scope(&stated) {
-            parts.push(stated);
+        if renamed_pushed {
+            continue;
+        }
+        if let Some(stated) = stated {
+            if in_scope(&stated) {
+                parts.push(stated);
+                continue;
+            }
+        } else if in_scope(proposition) {
+            parts.push(proposition.clone());
             continue;
         }
         let denotation = definitions
