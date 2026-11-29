@@ -616,6 +616,74 @@ public machine run_all(
         && test_pe64_general_contracts(ts, prog, ir, cs, out, img)
         && test_pe64_loop_invariants(ts, prog, ir, cs, out, img)
         && run_m4_abi_and_scaling(ts, prog, ir, cs, out, img)
+        && run_m5_ownership_and_lifetimes(ts, prog, ir, cs, out, img)
+}
+
+machine test_pe64_m5_affine_copy_linear(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    let pos: [u8; 282] = "data Box { x: u64; } data Tok [linear] { id: u64; } machine take(b: Box) -> u64 { b.x } machine close(t: Tok) -> u64 { move t.id } machine main() -> u8 { let b: Box = Box { x: 20 }; let t: Tok = Tok { id: 22 }; let a: u64 = take(move b); let c: u64 = close(move t); (a & 63) as u8 }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 66560;
+
+    let neg: [u8; 86] = "data Tok [linear] { id: u64; } machine main() -> u64 { let t: Tok = Tok { id: 7 }; 0 }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
+machine test_pe64_m5_nll_reborrow_and_write(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    let pos: [u8; 340] = "data Pt [copy] { x: u64; y: u64; } machine init_w(w: @write u64) { let w2: @write u64 = @write $w; $w2 = 30; } machine main() -> u8 { let mutable p: Pt = Pt { x: 1, y: 2 }; let rx: @mutable u64 = @mutable p.x; let ry: @mutable u64 = @mutable p.y; $rx = 12; $ry = 20; let mutable z: u64 = 0; init_w(@write z); ((p.x & 63) + (z & 63)) as u8 }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 66560;
+
+    let neg: [u8; 69] = "machine bad_w(w: @write u64) -> u64 { $w } machine main() -> u8 { 0 }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
+machine test_pe64_m5_lifetimes_and_restoration(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    let pos: [u8; 397] = "data Box { x: u64; } data Wrap { b: Box; } machine take(b: Box) -> u64 { b.x } machine make_b() -> Box { let b: Box = Box { x: 9 }; b } machine swap_w(r: @mutable Wrap) -> u64 { let old: u64 = take(move r.b); r.b = make_b(); old } machine id<'a>(x: @'a u64) -> @'a u64 { x } machine main() -> u8 { let mutable w: Wrap = Wrap { b: Box { x: 42 } }; let r: u64 = swap_w(@mutable w); (r & 255) as u8 }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 66560;
+
+    let neg: [u8; 71] = "machine esc() -> @u64 { let x: u64 = 1; @x } machine main() -> u8 { 0 }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
+machine run_m5_ownership_and_lifetimes(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    test_pe64_m5_affine_copy_linear(ts, prog, ir, cs, out, img)
+        && test_pe64_m5_nll_reborrow_and_write(ts, prog, ir, cs, out, img)
+        && test_pe64_m5_lifetimes_and_restoration(ts, prog, ir, cs, out, img)
 }
 
 machine run_m4_abi_and_scaling(

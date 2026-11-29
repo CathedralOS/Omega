@@ -41,6 +41,11 @@ public const FLAG_PUBLIC: u8 = 1;
 public const FLAG_COPY: u8 = 2;
 public const FLAG_HAS_BODY: u8 = 4;
 public const FLAG_IS_SUM: u8 = 8;
+public const FLAG_LINEAR: u8 = 16;
+
+public const COPY_AFFINE: u8 = 0; // Default owned multiplicity (move at most once).
+public const COPY_COPY: u8 = 1;   // Explicitly [copy] or primitive/@T/@[u8].
+public const COPY_LINEAR: u8 = 2; // Explicitly [linear] or contains a [linear] field.
 
 public const MEMBER_NONE: u8 = 0;
 public const MEMBER_FIELD: u8 = 1;
@@ -70,16 +75,24 @@ public const TYF_MUT: u8 = 4;
 public const TYF_BOOL: u8 = 8;
 public const TYF_UNIT: u8 = 16;
 public const TYF_NEVER: u8 = 32;
+public const TYF_WRITE: u8 = 64;
 
 public data TypeEntry [copy] {
-    kind: u8;       // TYK_* constant; 0 = None (ZII).
-    flags: u8;      // TYF_* bitmask.
-    elem_ty: u16;   // Element or pointee TypeId.
-    decl_id: u64;   // Owning DeclId for TYK_RECORD / TYK_SUM.
-    array_len: u64; // Element count N for TYK_ARRAY.
-    bit_width: u64; // 0/1/8/16/32/64 for scalars.
-    byte_size: u64; // Packed/aligned byte size.
-    align: u64;     // Required byte alignment (1, 2, 4, 8).
+    kind: u8;        // TYK_* constant; 0 = None (ZII).
+    flags: u8;       // TYF_* bitmask.
+    copy_kind: u8;   // COPY_AFFINE(0), COPY_COPY(1), COPY_LINEAR(2).
+    lifetime_id: u8; // 0 = none/elided, 1..=8 = 1-based binder on owning Decl.
+    elem_ty: u16;    // Element or pointee TypeId.
+    decl_id: u64;    // Owning DeclId for TYK_RECORD / TYK_SUM.
+    array_len: u64;  // Element count N for TYK_ARRAY.
+    bit_width: u64;  // 0/1/8/16/32/64 for scalars.
+    byte_size: u64;  // Packed/aligned byte size.
+    align: u64;      // Required byte alignment (1, 2, 4, 8).
+}
+
+public data LifetimeParam [copy] {
+    name_start: u64; // Byte offset of `'a` token in src.
+    name_len: u64;
 }
 
 public data ReqClause [copy] {
@@ -106,9 +119,11 @@ public data Import [copy] {
 }
 
 public data Param [copy] {
-    name_start: u64; // Byte offset of parameter name in src.
+    type_id: u16;     // Resolved TypeId (0 if unresolved).
+    lifetime_id: u8;  // 0 = none/elided, 1..=8 = 1-based binder on owning Decl.
+    name_start: u64;  // Byte offset of parameter name in src.
     name_len: u64;
-    type_start: u64; // Raw type span in src (resolved to TypeId in Step 1d).
+    type_start: u64;  // Raw type span in src (resolved to TypeId in Step 1d).
     type_len: u64;
 }
 
@@ -140,27 +155,31 @@ public data ContractSpan [copy] {
 }
 
 public data Decl [copy] {
-    kind: u8;           // DECL_* constant; 0 = None (ZII).
-    flags: u8;          // Bitmask of FLAG_* bits.
-    file_id: u64;       // Owning SourceFile id (1..=file_count; 0 = single-file default).
-    parent_decl: u64;   // Owning outer machine DeclId for nested machines (0 = top-level).
-    name_start: u64;    // Byte offset of declaration identifier in src.
+    kind: u8;               // DECL_* constant; 0 = None (ZII).
+    flags: u8;              // Bitmask of FLAG_* bits.
+    copy_kind: u8;          // Effective COPY_* multiplicity for DECL_DATA.
+    ret_lifetime_origin: u8; // 0 = non-borrow return, 1..=param_count = param idx, 255 = caller-chosen.
+    file_id: u64;           // Owning SourceFile id (1..=file_count; 0 = single-file default).
+    parent_decl: u64;       // Owning outer machine DeclId for nested machines (0 = top-level).
+    name_start: u64;        // Byte offset of declaration identifier in src.
     name_len: u64;
-    body_start: u64;    // Byte offset of '{' for machine body (0 if no body).
-    body_len: u64;      // Byte length of "{ ... }" span (0 if no body).
-    first_param: u64;   // Contiguous slice start in ProgramArena.params[].
+    body_start: u64;        // Byte offset of '{' for machine body (0 if no body).
+    body_len: u64;          // Byte length of "{ ... }" span (0 if no body).
+    first_param: u64;       // Contiguous slice start in ProgramArena.params[].
     param_count: u64;
-    first_member: u64;  // Contiguous slice start in ProgramArena.members[] (or variants[] if FLAG_IS_SUM).
+    first_member: u64;      // Contiguous slice start in ProgramArena.members[] (or variants[] if FLAG_IS_SUM).
     member_count: u64;
-    ret_type_start: u64; // Raw return type span after `->` (0 if Unit / omitted).
+    ret_type_start: u64;    // Raw return type span after `->` (0 if Unit / omitted).
     ret_type_len: u64;
-    first_req: u64;     // Contiguous slice start in ProgramArena.reqs[].
+    first_req: u64;         // Contiguous slice start in ProgramArena.reqs[].
     req_count: u64;
-    first_contract: u64; // Contiguous slice start in ProgramArena.contracts[].
+    first_contract: u64;    // Contiguous slice start in ProgramArena.contracts[].
     contract_count: u64;
-    byte_size: u64;     // Packed/aligned record/sum size in bytes (for DECL_DATA).
-    align: u64;         // Required record/sum alignment in bytes (for DECL_DATA, >= 1).
-    const_val: u64;     // Constant integer value (for DECL_CONST).
+    first_lifetime: u64;    // Contiguous slice start in ProgramArena.lifetimes[].
+    lifetime_count: u64;
+    byte_size: u64;         // Packed/aligned record/sum size in bytes (for DECL_DATA).
+    align: u64;             // Required record/sum alignment in bytes (for DECL_DATA, >= 1).
+    const_val: u64;         // Constant integer value (for DECL_CONST).
 }
 
 // --- Scaled arena capacities (slot 0 = ZII sentinel) ---
@@ -185,6 +204,8 @@ public data ProgramArena {
     decls: [Decl; 512];        // :ProgramSentinelZero — live entries 1..=decl_count.
     decl_count: u64;           // Always <= 511.
     decl_buckets: [u16; 1024]; // Open-addressed FNV-1a hash table keyed by (name, parent_decl); 0 = empty.
+    dirty_buckets: [u16; 512]; // Indices written into decl_buckets[] for O(active) reset_program.
+    dirty_bucket_count: u64;   // Always <= 512.
     params: [Param; 1024];     // :ProgramSentinelZero — live entries 1..=param_count.
     param_count: u64;          // Always <= 1023.
     members: [Member; 512];    // :ProgramSentinelZero — live entries 1..=member_count.
@@ -195,11 +216,14 @@ public data ProgramArena {
     req_count: u64;            // Always <= 255.
     contracts: [ContractSpan; 128]; // :ProgramSentinelZero — live entries 1..=contract_count.
     contract_count: u64;       // Always <= 127.
-    types: [TypeEntry; 128];   // :ProgramSentinelZero — 1..=17 builtin, 18..=type_count interned.
+    lifetimes: [LifetimeParam; 128]; // :ProgramSentinelZero — live entries 1..=lifetime_count.
+    lifetime_count: u64;       // Always <= 127.
+    types: [TypeEntry; 128];   // :ProgramSentinelZero — 1..=18 builtin, 19..=type_count interned.
     type_count: u64;           // Always <= 127.
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
+    err_kind: u8; // Optional CHK_* verdict code for Pass 1 semantic failures (e.g. CHK_COPY_CONTAINS_NONCOPY).
     ok: bool;     // True only when Pass 1 completed cleanly.
 }
 
@@ -311,6 +335,11 @@ public machine index_decl(src: @[u8], prog: @mutable ProgramArena, did: u64) -> 
     machine write_b(prog: @mutable ProgramArena, did: u64, slot: u64) -> bool
     requires did < 512, slot < 1024 {
         prog.decl_buckets[slot] = did as u16;
+        let dc: u64 = prog.dirty_bucket_count;
+        match dc < 512 {
+            true -> { prog.dirty_buckets[dc] = slot as u16; prog.dirty_bucket_count = dc + 1; },
+            _ -> {}
+        };
         true
     }
 }
@@ -354,30 +383,33 @@ public machine align_up(offset: u64, align: u64) -> u64 {
 }
 
 public machine seed_builtin_types(prog: @mutable ProgramArena) {
-    // Pre-seeded builtin TypeIds 1..=16 (matching arena/flat_ir.omg TY_* constants):
-    prog.types[1]  = TypeEntry { kind: TYK_PRIM,   flags: TYF_UNIT,   elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_UNIT
-    prog.types[2]  = TypeEntry { kind: TYK_PRIM,   flags: TYF_BOOL,   elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 1,  byte_size: 1,  align: 1 }; // TY_BOOL
-    prog.types[3]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 8,  byte_size: 1,  align: 1 }; // TY_U8
-    prog.types[4]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_U32
-    prog.types[5]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_U64
-    prog.types[6]  = TypeEntry { kind: TYK_ARRAY,  flags: 0,          elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_ARRAY
-    prog.types[7]  = TypeEntry { kind: TYK_BORROW, flags: 0,          elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 8,  align: 8 }; // TY_BORROW
-    prog.types[8]  = TypeEntry { kind: TYK_BORROW, flags: TYF_MUT,    elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 8,  align: 8 }; // TY_BORROW_MUT
-    prog.types[9]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 16, byte_size: 2,  align: 2 }; // TY_U16
-    prog.types[10] = TypeEntry { kind: TYK_SLICE,  flags: 0,          elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 16, align: 8 }; // TY_SLICE
-    prog.types[11] = TypeEntry { kind: TYK_PRIM,   flags: TYF_WRAP,   elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_U32_WRAP
-    prog.types[12] = TypeEntry { kind: TYK_PRIM,   flags: TYF_WRAP,   elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_U64_WRAP
-    prog.types[13] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 8,  byte_size: 1,  align: 1 }; // TY_I8
-    prog.types[14] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 16, byte_size: 2,  align: 2 }; // TY_I16
-    prog.types[15] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_I32
-    prog.types[16] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_I64
-    prog.types[17] = TypeEntry { kind: TYK_PRIM,   flags: TYF_NEVER,  elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_NEVER
-    prog.type_count = 17;
+    // Pre-seeded builtin TypeIds 1..=18 (matching arena/flat_ir.omg TY_* constants):
+    prog.types[1]  = TypeEntry { kind: TYK_PRIM,   flags: TYF_UNIT,   copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_UNIT
+    prog.types[2]  = TypeEntry { kind: TYK_PRIM,   flags: TYF_BOOL,   copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 1,  byte_size: 1,  align: 1 }; // TY_BOOL
+    prog.types[3]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 8,  byte_size: 1,  align: 1 }; // TY_U8
+    prog.types[4]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_U32
+    prog.types[5]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_U64
+    prog.types[6]  = TypeEntry { kind: TYK_ARRAY,  flags: 0,          copy_kind: COPY_AFFINE, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_ARRAY
+    prog.types[7]  = TypeEntry { kind: TYK_BORROW, flags: 0,          copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 8,  align: 8 }; // TY_BORROW
+    prog.types[8]  = TypeEntry { kind: TYK_BORROW, flags: TYF_MUT,    copy_kind: COPY_AFFINE, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 8,  align: 8 }; // TY_BORROW_MUT
+    prog.types[9]  = TypeEntry { kind: TYK_PRIM,   flags: 0,          copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 16, byte_size: 2,  align: 2 }; // TY_U16
+    prog.types[10] = TypeEntry { kind: TYK_SLICE,  flags: 0,          copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 16, align: 8 }; // TY_SLICE
+    prog.types[11] = TypeEntry { kind: TYK_PRIM,   flags: TYF_WRAP,   copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_U32_WRAP
+    prog.types[12] = TypeEntry { kind: TYK_PRIM,   flags: TYF_WRAP,   copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_U64_WRAP
+    prog.types[13] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 8,  byte_size: 1,  align: 1 }; // TY_I8
+    prog.types[14] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 16, byte_size: 2,  align: 2 }; // TY_I16
+    prog.types[15] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_I32
+    prog.types[16] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_I64
+    prog.types[17] = TypeEntry { kind: TYK_PRIM,   flags: TYF_NEVER,  copy_kind: COPY_COPY,   lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_NEVER
+    prog.types[18] = TypeEntry { kind: TYK_BORROW, flags: TYF_WRITE,  copy_kind: COPY_AFFINE, lifetime_id: 0, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 8,  align: 8 }; // TY_BORROW_WRITE
+    prog.type_count = 18;
 }
 
 machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
     a.kind == b.kind
         && a.flags == b.flags
+        && a.copy_kind == b.copy_kind
+        && a.lifetime_id == b.lifetime_id
         && a.elem_ty == b.elem_ty
         && a.decl_id == b.decl_id
         && a.array_len == b.array_len
@@ -386,7 +418,7 @@ machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
 
 // Intern a structural TypeEntry into prog.types[1..=127] (2-state scan).
 public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16 {
-    transition prog.type_count < 17 {
+    transition prog.type_count < 18 {
         true -> seed_then_find(prog, entry),
         _ -> walk(prog, entry, 1)
     }
@@ -423,7 +455,7 @@ public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16
 }
 
 public machine reset_program(prog: @mutable ProgramArena) {
-    let had_decls: bool = prog.decl_count > 0;
+    let dbc: u64 = prog.dirty_bucket_count;
     prog.file_count = 0;
     prog.import_count = 0;
     prog.decl_count = 0;
@@ -432,30 +464,31 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.variant_count = 0;
     prog.req_count = 0;
     prog.contract_count = 0;
-    seed_builtin_types(prog);
+    prog.lifetime_count = 0;
+    prog.dirty_bucket_count = 0;
+    match prog.type_count >= 18 {
+        true -> { prog.type_count = 18; },
+        _ -> seed_builtin_types(prog)
+    };
     prog.err_pos = 0;
+    prog.err_kind = 0;
     prog.ok = false;
-    transition had_decls {
-        true -> zero_buckets(prog, 0),
-        _ -> {}
-    }
-    machine zero_buckets(prog: @mutable ProgramArena, i: u64) {
-        transition i <= 1016 {
-            true -> step8(prog, i),
+    clear_dirty(prog, 0, dbc);
+
+    machine clear_dirty(prog: @mutable ProgramArena, i: u64, lim: u64) {
+        transition i < lim && i < 512 {
+            true -> step_d(prog, i, lim),
             _ -> {}
         }
     }
-    machine step8(prog: @mutable ProgramArena, i: u64)
-    requires i <= 1016 {
-        prog.decl_buckets[i] = 0;
-        prog.decl_buckets[i + 1] = 0;
-        prog.decl_buckets[i + 2] = 0;
-        prog.decl_buckets[i + 3] = 0;
-        prog.decl_buckets[i + 4] = 0;
-        prog.decl_buckets[i + 5] = 0;
-        prog.decl_buckets[i + 6] = 0;
-        prog.decl_buckets[i + 7] = 0;
-        transition { _ -> zero_buckets(prog, i + 8) }
+    machine step_d(prog: @mutable ProgramArena, i: u64, lim: u64)
+    requires i < 512 {
+        let b: u64 = prog.dirty_buckets[i] as u64;
+        match b < 1024 {
+            true -> { prog.decl_buckets[b] = 0; },
+            _ -> {}
+        };
+        transition { _ -> clear_dirty(prog, i + 1, lim) }
     }
 }
 
@@ -579,4 +612,25 @@ public machine push_contract(prog: @mutable ProgramArena, c: ContractSpan, err_p
         prog.contract_count = next;
         true
     }
+}
+
+public machine push_lifetime(prog: @mutable ProgramArena, lt: LifetimeParam, err_pos: u64) -> bool {
+    transition prog.lifetime_count < 127 {
+        true -> write_lt(prog, lt),
+        _ -> fail_program(prog, err_pos)
+    }
+    machine write_lt(prog: @mutable ProgramArena, lt: LifetimeParam) -> bool
+    requires prog.lifetime_count < 127 {
+        let next: u64 = prog.lifetime_count + 1;
+        prog.lifetimes[next] = lt;
+        prog.lifetime_count = next;
+        true
+    }
+}
+
+public machine fail_program_kind(prog: @mutable ProgramArena, kind: u8, pos: u64) -> bool {
+    prog.ok = false;
+    prog.err_kind = kind;
+    prog.err_pos = pos;
+    false
 }

@@ -71,13 +71,13 @@ public machine reset_pe64(img: @mutable Pe64Image) {
         zero_range(img, 66048, 66560);
     }
     machine zero_range(img: @mutable Pe64Image, i: u64, end_i: u64) {
-        transition i < end_i && i <= 66552 {
-            true -> step8(img, i, end_i),
+        transition i < end_i && i <= 66544 {
+            true -> step16(img, i, end_i),
             _ -> {}
         }
     }
-    machine step8(img: @mutable Pe64Image, i: u64, end_i: u64)
-    requires i <= 66552 {
+    machine step16(img: @mutable Pe64Image, i: u64, end_i: u64)
+    requires i <= 66544 {
         img.bytes[i] = 0;
         img.bytes[i + 1] = 0;
         img.bytes[i + 2] = 0;
@@ -86,7 +86,15 @@ public machine reset_pe64(img: @mutable Pe64Image) {
         img.bytes[i + 5] = 0;
         img.bytes[i + 6] = 0;
         img.bytes[i + 7] = 0;
-        transition { _ -> zero_range(img, i + 8, end_i) }
+        img.bytes[i + 8] = 0;
+        img.bytes[i + 9] = 0;
+        img.bytes[i + 10] = 0;
+        img.bytes[i + 11] = 0;
+        img.bytes[i + 12] = 0;
+        img.bytes[i + 13] = 0;
+        img.bytes[i + 14] = 0;
+        img.bytes[i + 15] = 0;
+        transition { _ -> zero_range(img, i + 16, end_i) }
     }
 }
 
@@ -285,10 +293,23 @@ machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off
     }
     machine copy_code(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
     requires out.len <= 65200 {
-        transition i < out.len && i < 65200 {
-            true -> step(img, out, i),
+        transition {
+            i <= 65192 && i + 8 <= out.len -> step8(img, out, i),
+            i < out.len && i < 65200 -> step(img, out, i),
             _ -> {}
         }
+    }
+    machine step8(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
+    requires out.len <= 65200, i <= 65192 {
+        img.bytes[848 + i] = out.bytes[i];
+        img.bytes[848 + i + 1] = out.bytes[i + 1];
+        img.bytes[848 + i + 2] = out.bytes[i + 2];
+        img.bytes[848 + i + 3] = out.bytes[i + 3];
+        img.bytes[848 + i + 4] = out.bytes[i + 4];
+        img.bytes[848 + i + 5] = out.bytes[i + 5];
+        img.bytes[848 + i + 6] = out.bytes[i + 6];
+        img.bytes[848 + i + 7] = out.bytes[i + 7];
+        transition { _ -> copy_code(img, out, i + 8) }
     }
     machine step(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
     requires out.len <= 65200, i < 65200 {

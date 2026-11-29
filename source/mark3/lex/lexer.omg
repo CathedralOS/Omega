@@ -46,6 +46,7 @@ public const TOK_EOF: u16 = 0;
 public const TOK_IDENT: u16 = 1;
 public const TOK_INT: u16 = 2;
 public const TOK_STRING: u16 = 3;
+public const TOK_TICK_IDENT: u16 = 4; // 'a lifetime identifier
 
 public const TOK_MACHINE: u16 = 10;
 public const TOK_DATA: u16 = 11;
@@ -68,6 +69,8 @@ public const TOK_SATISFIES: u16 = 27;
 public const TOK_CONST: u16 = 28;
 public const TOK_BOUNDARY: u16 = 29;
 public const TOK_MATCH: u16 = 30;
+public const TOK_WRITE: u16 = 31;
+public const TOK_MOVE: u16 = 32;
 
 public const TOK_LBRACE: u16 = 40;    // {
 public const TOK_RBRACE: u16 = 41;    // }
@@ -93,6 +96,7 @@ public const TOK_BANG: u16 = 60;      // !
 public const TOK_AMP: u16 = 61;       // &
 public const TOK_TILDE: u16 = 62;     // ~
 public const TOK_CARET: u16 = 63;     // ^
+public const TOK_DOLLAR: u16 = 64;    // $
 
 public const TOK_ARROW: u16 = 70;     // ->
 public const TOK_COLON2: u16 = 71;    // ::
@@ -375,55 +379,101 @@ public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt {
     }
 }
 
-// @Speed[2026-11-28]: Linear check over 20 keywords compares length first inside
-// span_eq, so most mismatches reject in one integer compare. Only switch to a
-// length-bucketed dispatch if /perfaware profiling flags keyword classification.
+// Length-bucketed keyword classification (fast path for len < 2 || len > 10).
 machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16 {
-    let k_machine: [u8; 7] = "machine";
-    let k_data: [u8; 4] = "data";
-    let k_use: [u8; 3] = "use";
-    let k_as: [u8; 2] = "as";
-    let k_public: [u8; 6] = "public";
-    let k_let: [u8; 3] = "let";
-    let k_mutable: [u8; 7] = "mutable";
-    let k_transition: [u8; 10] = "transition";
-    let k_requires: [u8; 8] = "requires";
-    let k_ensures: [u8; 7] = "ensures";
-    let k_reaches: [u8; 7] = "reaches";
-    let k_crashes: [u8; 7] = "crashes";
-    let k_true: [u8; 4] = "true";
-    let k_false: [u8; 5] = "false";
-    let k_in: [u8; 2] = "in";
-    let k_case: [u8; 4] = "case";
-    let k_trait: [u8; 5] = "trait";
-    let k_satisfies: [u8; 9] = "satisfies";
-    let k_const: [u8; 5] = "const";
-    let k_boundary: [u8; 8] = "boundary";
-    let k_match: [u8; 5] = "match";
-
     transition {
-        span_eq(src, start, len, @k_machine[..]) -> TOK_MACHINE,
-        span_eq(src, start, len, @k_data[..]) -> TOK_DATA,
-        span_eq(src, start, len, @k_use[..]) -> TOK_USE,
-        span_eq(src, start, len, @k_as[..]) -> TOK_AS,
-        span_eq(src, start, len, @k_public[..]) -> TOK_PUBLIC,
-        span_eq(src, start, len, @k_let[..]) -> TOK_LET,
-        span_eq(src, start, len, @k_mutable[..]) -> TOK_MUTABLE,
-        span_eq(src, start, len, @k_transition[..]) -> TOK_TRANSITION,
-        span_eq(src, start, len, @k_requires[..]) -> TOK_REQUIRES,
-        span_eq(src, start, len, @k_ensures[..]) -> TOK_ENSURES,
-        span_eq(src, start, len, @k_reaches[..]) -> TOK_REACHES,
-        span_eq(src, start, len, @k_crashes[..]) -> TOK_CRASHES,
-        span_eq(src, start, len, @k_true[..]) -> TOK_TRUE,
-        span_eq(src, start, len, @k_false[..]) -> TOK_FALSE,
-        span_eq(src, start, len, @k_in[..]) -> TOK_IN,
-        span_eq(src, start, len, @k_case[..]) -> TOK_CASE,
-        span_eq(src, start, len, @k_trait[..]) -> TOK_TRAIT,
-        span_eq(src, start, len, @k_satisfies[..]) -> TOK_SATISFIES,
-        span_eq(src, start, len, @k_const[..]) -> TOK_CONST,
-        span_eq(src, start, len, @k_boundary[..]) -> TOK_BOUNDARY,
-        span_eq(src, start, len, @k_match[..]) -> TOK_MATCH,
+        len == 2 -> kw2(src, start, len),
+        len == 3 -> kw3(src, start, len),
+        len == 4 -> kw4(src, start, len),
+        len == 5 -> kw5(src, start, len),
+        len == 6 -> kw6(src, start, len),
+        len == 7 -> kw7(src, start, len),
+        len == 8 -> kw8(src, start, len),
+        len == 9 -> kw9(src, start, len),
+        len == 10 -> kw10(src, start, len),
         _ -> TOK_IDENT
+    }
+    machine kw2(src: @[u8], start: u64, len: u64) -> u16 {
+        let k_as: [u8; 2] = "as";
+        let k_in: [u8; 2] = "in";
+        transition {
+            span_eq(src, start, len, @k_as[..]) -> TOK_AS,
+            span_eq(src, start, len, @k_in[..]) -> TOK_IN,
+            _ -> TOK_IDENT
+        }
+    }
+    machine kw3(src: @[u8], start: u64, len: u64) -> u16 {
+        let k_let: [u8; 3] = "let";
+        let k_use: [u8; 3] = "use";
+        transition {
+            span_eq(src, start, len, @k_let[..]) -> TOK_LET,
+            span_eq(src, start, len, @k_use[..]) -> TOK_USE,
+            _ -> TOK_IDENT
+        }
+    }
+    machine kw4(src: @[u8], start: u64, len: u64) -> u16 {
+        let k_data: [u8; 4] = "data";
+        let k_true: [u8; 4] = "true";
+        let k_case: [u8; 4] = "case";
+        let k_move: [u8; 4] = "move";
+        transition {
+            span_eq(src, start, len, @k_data[..]) -> TOK_DATA,
+            span_eq(src, start, len, @k_true[..]) -> TOK_TRUE,
+            span_eq(src, start, len, @k_case[..]) -> TOK_CASE,
+            span_eq(src, start, len, @k_move[..]) -> TOK_MOVE,
+            _ -> TOK_IDENT
+        }
+    }
+    machine kw5(src: @[u8], start: u64, len: u64) -> u16 {
+        let k_false: [u8; 5] = "false";
+        let k_trait: [u8; 5] = "trait";
+        let k_const: [u8; 5] = "const";
+        let k_match: [u8; 5] = "match";
+        let k_write: [u8; 5] = "write";
+        transition {
+            span_eq(src, start, len, @k_false[..]) -> TOK_FALSE,
+            span_eq(src, start, len, @k_trait[..]) -> TOK_TRAIT,
+            span_eq(src, start, len, @k_const[..]) -> TOK_CONST,
+            span_eq(src, start, len, @k_match[..]) -> TOK_MATCH,
+            span_eq(src, start, len, @k_write[..]) -> TOK_WRITE,
+            _ -> TOK_IDENT
+        }
+    }
+    machine kw6(src: @[u8], start: u64, len: u64) -> u16 {
+        let k_public: [u8; 6] = "public";
+        match span_eq(src, start, len, @k_public[..]) { true -> TOK_PUBLIC, _ -> TOK_IDENT }
+    }
+    machine kw7(src: @[u8], start: u64, len: u64) -> u16 {
+        let k_machine: [u8; 7] = "machine";
+        let k_mutable: [u8; 7] = "mutable";
+        let k_ensures: [u8; 7] = "ensures";
+        let k_reaches: [u8; 7] = "reaches";
+        let k_crashes: [u8; 7] = "crashes";
+        transition {
+            span_eq(src, start, len, @k_machine[..]) -> TOK_MACHINE,
+            span_eq(src, start, len, @k_mutable[..]) -> TOK_MUTABLE,
+            span_eq(src, start, len, @k_ensures[..]) -> TOK_ENSURES,
+            span_eq(src, start, len, @k_reaches[..]) -> TOK_REACHES,
+            span_eq(src, start, len, @k_crashes[..]) -> TOK_CRASHES,
+            _ -> TOK_IDENT
+        }
+    }
+    machine kw8(src: @[u8], start: u64, len: u64) -> u16 {
+        let k_requires: [u8; 8] = "requires";
+        let k_boundary: [u8; 8] = "boundary";
+        transition {
+            span_eq(src, start, len, @k_requires[..]) -> TOK_REQUIRES,
+            span_eq(src, start, len, @k_boundary[..]) -> TOK_BOUNDARY,
+            _ -> TOK_IDENT
+        }
+    }
+    machine kw9(src: @[u8], start: u64, len: u64) -> u16 {
+        let k_satisfies: [u8; 9] = "satisfies";
+        match span_eq(src, start, len, @k_satisfies[..]) { true -> TOK_SATISFIES, _ -> TOK_IDENT }
+    }
+    machine kw10(src: @[u8], start: u64, len: u64) -> u16 {
+        let k_transition: [u8; 10] = "transition";
+        match span_eq(src, start, len, @k_transition[..]) { true -> TOK_TRANSITION, _ -> TOK_IDENT }
     }
 }
 
@@ -459,6 +509,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
             is_alpha(b) -> scan_ident(src, idx, idx + 1, ts),
             is_digit(b) -> scan_int(src, idx, idx + 1, ts),
             b == 34 -> scan_string(src, idx, idx + 1, ts), // '"'
+            b == 39 -> scan_tick_start(src, idx, idx + 1, ts), // ''' lifetime ident
             b == 47 -> check_slash(src, idx, ts),          // '/'
             _ -> scan_punct(src, idx, b, ts)
         }
@@ -485,6 +536,44 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         let len: u64 = end - start;
         let kind: u16 = classify_keyword(src, start, len);
         transition push_token(ts, kind, start, len) {
+            true -> next_tok(src, end, ts),
+            _ -> false
+        }
+    }
+
+    // --- Lifetime identifiers ('a, 'buf) ---
+
+    machine scan_tick_start(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx <= src.length {
+        transition idx < src.length {
+            true -> check_tick_first(src, start, idx, ts),
+            _ -> fail_at(ts, start)
+        }
+    }
+    machine check_tick_first(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx < src.length {
+        transition is_alpha(src[idx]) {
+            true -> scan_tick_cont(src, start, idx + 1, ts),
+            _ -> fail_at(ts, start)
+        }
+    }
+    machine scan_tick_cont(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx <= src.length {
+        transition idx < src.length {
+            true -> check_tick_cont(src, start, idx, ts),
+            _ -> emit_tick(src, start, idx, ts)
+        }
+    }
+    machine check_tick_cont(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx < src.length {
+        transition is_ident_cont(src[idx]) {
+            true -> scan_tick_cont(src, start, idx + 1, ts),
+            _ -> emit_tick(src, start, idx, ts)
+        }
+    }
+    machine emit_tick(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
+    requires start <= end, end <= src.length {
+        transition push_token(ts, TOK_TICK_IDENT, start, end - start) {
             true -> next_tok(src, end, ts),
             _ -> false
         }
@@ -684,6 +773,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
             37  -> emit_one(src, idx, TOK_PERCENT, ts),
             126 -> emit_one(src, idx, TOK_TILDE, ts),
             94  -> emit_one(src, idx, TOK_CARET, ts),
+            36  -> emit_one(src, idx, TOK_DOLLAR, ts),
             45  -> check_two(src, idx, 62, TOK_ARROW, TOK_MINUS, ts),  // '-' / '->'
             58  -> check_two(src, idx, 58, TOK_COLON2, TOK_COLON, ts), // ':' / '::'
             61  -> check_two(src, idx, 61, TOK_EQ2, TOK_EQ, ts),       // '=' / '=='

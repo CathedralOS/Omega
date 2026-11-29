@@ -556,22 +556,30 @@ machine emit_field_read(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64,
     requires vb <= 8192, dst_v <= 512, src_p < 128 {
         let base: u64 = place_off(ir, src_p);
         transition base > f_byte_off {
-            true -> (emit_rbp_load_typed(out, base - f_byte_off, ty) && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+            true -> match ty > |fir|::TY_DATA_BASE {
+                true -> (emit_rbp_byte(out, 141, base - f_byte_off) && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+                _ -> (emit_rbp_load_typed(out, base - f_byte_off, ty) && emit_rbp_byte(out, 137, val_off(vb, dst_v)))
+            },
             _ -> false
         }
     }
 }
 
-machine emit_field_write(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_p: u64, src_v: u64, f_byte_off: u64, ty: u16) -> bool {
+machine emit_field_write(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_p: u64, src_v: u64, f_byte_off: u64, ty: u16) -> bool {
     transition vb <= 8192 && src_v > 0 && src_v <= 512 && dst_p > 0 && dst_p <= ir.place_count && dst_p < 128 {
-        true -> do_fw(ir, out, vb, dst_p, src_v, f_byte_off, ty),
+        true -> do_fw(prog, ir, out, vb, dst_p, src_v, f_byte_off, ty),
         _ -> false
     }
-    machine do_fw(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_p: u64, src_v: u64, f_byte_off: u64, ty: u16) -> bool
+    machine do_fw(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_p: u64, src_v: u64, f_byte_off: u64, ty: u16) -> bool
     requires vb <= 8192, src_v <= 512, dst_p < 128 {
         let base: u64 = place_off(ir, dst_p);
         transition base > f_byte_off {
-            true -> (emit_rbp_byte(out, 139, val_off(vb, src_v)) && emit_rbp_store_typed(out, base - f_byte_off, ty)),
+            true -> match ty > |fir|::TY_DATA_BASE {
+                true -> (emit_rbp_rex_byte(out, 76, 139, 149, val_off(vb, src_v))
+                    && emit_rbp_rex_byte(out, 76, 141, 157, base - f_byte_off)
+                    && emit_mem_copy(out, type_byte_size(prog, ty))),
+                _ -> (emit_rbp_byte(out, 139, val_off(vb, src_v)) && emit_rbp_store_typed(out, base - f_byte_off, ty))
+            },
             _ -> false
         }
     }
@@ -616,6 +624,39 @@ machine emit_borrow(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst
     transition vb <= 8192 && dst_v > 0 && dst_v <= 512 && target_p > 0 && target_p <= ir.place_count && target_p < 128 {
         true -> (emit_rbp_byte(out, 141, place_off(ir, target_p)) && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
         _ -> false
+    }
+}
+
+// Borrow field: lea rax, [rbp - (target.byte_offset - f_off)]; mov [dst], rax
+machine emit_borrow_field(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, target_p: u64, f_off: u64) -> bool {
+    transition vb <= 8192 && dst_v > 0 && dst_v <= 512 && target_p > 0 && target_p <= ir.place_count && target_p < 128 && f_off <= 65536 {
+        true -> do_bf(ir, out, vb, dst_v, target_p, f_off),
+        _ -> false
+    }
+    machine do_bf(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, target_p: u64, f_off: u64) -> bool
+    requires vb <= 8192, dst_v <= 512, target_p < 128 {
+        let base: u64 = place_off(ir, target_p);
+        transition base > f_off {
+            true -> (emit_rbp_byte(out, 141, base - f_off) && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+            _ -> false
+        }
+    }
+}
+
+// Reborrow: mov rax, [rbp - parent.byte_offset]; (if f_off > 0: add rax, f_off); mov [dst], rax
+machine emit_reborrow(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, parent_p: u64, f_off: u64) -> bool {
+    transition vb <= 8192 && dst_v > 0 && dst_v <= 512 && parent_p > 0 && parent_p <= ir.place_count && parent_p < 128 && f_off <= 65536 {
+        true -> do_rb(ir, out, vb, dst_v, parent_p, f_off as u32),
+        _ -> false
+    }
+    machine do_rb(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, parent_p: u64, f_off: u32) -> bool
+    requires vb <= 8192, dst_v <= 512, parent_p < 128 {
+        let ok_ld: bool = emit_rbp_byte(out, 139, place_off(ir, parent_p));
+        let ok_add: bool = match f_off > 0 {
+            true -> (push_u8(out, 72) && push_u8(out, 5) && push_u32_le(out, f_off)), // 48 05 imm32: add rax, f_off
+            _ -> true
+        };
+        ok_ld && ok_add && emit_rbp_byte(out, 137, val_off(vb, dst_v))
     }
 }
 
@@ -818,19 +859,25 @@ machine emit_deref_field_read(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb
         let sz: u64 = |fir|::scalar_byte_size(ty);
         let sig: bool = |fir|::is_signed_type(ty);
         let ok_ld: bool = emit_rbp_byte(out, 139, place_off(ir, borrow_p));
-        let ok_f: bool = match sz == 1 && !sig {
-            true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 128) && push_u32_le(out, f_off)),
-            _ -> match sz == 1 && sig {
-                true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 190) && push_u8(out, 128) && push_u32_le(out, f_off)),
-                _ -> match sz == 2 && !sig {
-                    true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 183) && push_u8(out, 128) && push_u32_le(out, f_off)),
-                    _ -> match sz == 2 && sig {
-                        true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 191) && push_u8(out, 128) && push_u32_le(out, f_off)),
-                        _ -> match sz == 4 && !sig {
-                            true -> (push_u8(out, 139) && push_u8(out, 128) && push_u32_le(out, f_off)),
-                            _ -> match sz == 4 && sig {
-                                true -> (push_u8(out, 72) && push_u8(out, 99) && push_u8(out, 128) && push_u32_le(out, f_off)),
-                                _ -> (push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 128) && push_u32_le(out, f_off))
+        let ok_f: bool = match ty > |fir|::TY_DATA_BASE {
+            true -> match f_off > 0 {
+                true -> (push_u8(out, 72) && push_u8(out, 5) && push_u32_le(out, f_off)),
+                _ -> true
+            },
+            _ -> match sz == 1 && !sig {
+                true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 128) && push_u32_le(out, f_off)),
+                _ -> match sz == 1 && sig {
+                    true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 190) && push_u8(out, 128) && push_u32_le(out, f_off)),
+                    _ -> match sz == 2 && !sig {
+                        true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 183) && push_u8(out, 128) && push_u32_le(out, f_off)),
+                        _ -> match sz == 2 && sig {
+                            true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 191) && push_u8(out, 128) && push_u32_le(out, f_off)),
+                            _ -> match sz == 4 && !sig {
+                                true -> (push_u8(out, 139) && push_u8(out, 128) && push_u32_le(out, f_off)),
+                                _ -> match sz == 4 && sig {
+                                    true -> (push_u8(out, 72) && push_u8(out, 99) && push_u8(out, 128) && push_u32_le(out, f_off)),
+                                    _ -> (push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 128) && push_u32_le(out, f_off))
+                                }
                             }
                         }
                     }
@@ -841,12 +888,24 @@ machine emit_deref_field_read(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb
     }
 }
 
-// Deref field write through `@mutable Record` (positive `+f_off`, width-aware):
-//   mov rcx, [rbp - borrow.byte_offset]; mov rax, [src_v]; mov [rcx + f_off], al/ax/eax/rax
-machine emit_deref_field_write(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, borrow_p: u64, src_v: u64, f_off: u64, ty: u16) -> bool {
+// Deref field write through `@mutable`/`@write` (positive `+f_off`, width-aware or aggregate copy):
+machine emit_deref_field_write(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, borrow_p: u64, src_v: u64, f_off: u64, ty: u16) -> bool {
     transition vb <= 8192 && src_v > 0 && src_v <= 512 && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < 128 && f_off <= 65536 {
-        true -> do_dfw(ir, out, vb, borrow_p, src_v, f_off as u32, ty),
+        true -> match ty > |fir|::TY_DATA_BASE {
+            true -> do_dfw_agg(prog, ir, out, vb, borrow_p, src_v, f_off as u32, ty),
+            _ -> do_dfw(ir, out, vb, borrow_p, src_v, f_off as u32, ty)
+        },
         _ -> false
+    }
+    machine do_dfw_agg(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, borrow_p: u64, src_v: u64, f_off: u32, ty: u16) -> bool
+    requires vb <= 8192, src_v <= 512, borrow_p < 128 {
+        let ok_p: bool = emit_rbp_rex_byte(out, 76, 139, 149, val_off(vb, src_v))     // mov r10, [src_v]
+            && emit_rbp_rex_byte(out, 76, 139, 157, place_off(ir, borrow_p));         // mov r11, [borrow_p]
+        let ok_add: bool = match f_off > 0 {
+            true -> (push_u8(out, 73) && push_u8(out, 129) && push_u8(out, 195) && push_u32_le(out, f_off)), // 49 81 C3 imm32: add r11, f_off
+            _ -> true
+        };
+        ok_p && ok_add && emit_mem_copy(out, type_byte_size(prog, ty))
     }
     machine do_dfw(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, borrow_p: u64, src_v: u64, f_off: u32, ty: u16) -> bool
     requires vb <= 8192, src_v <= 512, borrow_p < 128 {
@@ -1853,6 +1912,10 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
         transition {
             ins.op == |fir|::OP_CONST_INT   -> emit_const(out, vb, ins.dst, ins.arg0, ins.imm),
             ins.op == |fir|::OP_READ        -> emit_read(ir, out, vb, ins.dst, ins.arg0, ins.type_id),
+            ins.op == |fir|::OP_MOVE        -> match ins.arg1 == |fir|::FIELD_WHOLE {
+                true -> emit_read(ir, out, vb, ins.dst, ins.arg0, ins.type_id),
+                _ -> emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id)
+            },
             ins.op == |fir|::OP_STORE       -> emit_store(prog, ir, out, vb, ins.dst, ins.arg0, ins.type_id),
             ins.op == |fir|::OP_ADD_TRAP    -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 3),  // 0x03 = ADD
             ins.op == |fir|::OP_SUB_TRAP    -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 43), // 0x2B = SUB
@@ -1867,10 +1930,15 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
             ins.op == |fir|::OP_JUMP        -> emit_jump(out, ins.arg0),
             ins.op == |fir|::OP_CALL        -> emit_call(prog, ir, vb, ins, abi, call_sret_off, out),
             ins.op == |fir|::OP_FIELD_READ  -> emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
-            ins.op == |fir|::OP_FIELD_WRITE -> emit_field_write(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
+            ins.op == |fir|::OP_FIELD_WRITE -> emit_field_write(prog, ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
             ins.op == |fir|::OP_INDEX_READ  -> emit_index_read(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.type_id),
             ins.op == |fir|::OP_INDEX_WRITE -> emit_index_write(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.type_id),
             ins.op == |fir|::OP_BORROW      -> emit_borrow(ir, out, vb, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_BORROW_FIELD -> emit_borrow_field(ir, out, vb, ins.dst, ins.arg0, ins.imm & 4294967295),
+            ins.op == |fir|::OP_REBORROW    -> emit_reborrow(ir, out, vb, ins.dst, ins.arg0, ins.imm & 4294967295),
+            ins.op == |fir|::OP_DEREF_READ  -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, 0, ins.type_id),
+            ins.op == |fir|::OP_DEREF_WRITE -> emit_deref_field_write(prog, ir, out, vb, ins.dst, ins.arg0, 0, ins.type_id),
+            ins.op == |fir|::OP_DEREF_MOVE_FIELD -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
             ins.op == |fir|::OP_MUL_TRAP    -> emit_mul(out, vb, ins.dst, ins.arg0, ins.arg1),
             ins.op == |fir|::OP_DIV_TRAP    -> emit_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, false, op_sig),
             ins.op == |fir|::OP_MOD_TRAP    -> emit_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, true, op_sig),
@@ -1886,7 +1954,7 @@ public machine emit_x64_append(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
             ins.op == |fir|::OP_LOG_OR      -> emit_binop(out, vb, ins.dst, ins.arg0, ins.arg1, 11),
             ins.op == |fir|::OP_LOG_NOT           -> emit_log_not(out, vb, ins.dst, ins.arg0),
             ins.op == |fir|::OP_DEREF_FIELD_READ  -> emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
-            ins.op == |fir|::OP_DEREF_FIELD_WRITE -> emit_deref_field_write(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
+            ins.op == |fir|::OP_DEREF_FIELD_WRITE -> emit_deref_field_write(prog, ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
             ins.op == |fir|::OP_MAKE_SLICE         -> emit_make_slice(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm),
             ins.op == |fir|::OP_MAKE_SUBSLICE      -> emit_make_subslice(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm),
             ins.op == |fir|::OP_SLICE_LEN          -> emit_slice_len(ir, out, vb, ins.dst, ins.arg0),

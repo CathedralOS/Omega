@@ -83,12 +83,19 @@ machine test_lex_neg_bad_escapes(ts: @mutable |lex|::TokenStream) -> bool {
 }
 
 machine test_lex_neg_whitespace_and_illegal(ts: @mutable |lex|::TokenStream) -> bool {
-    // Closed whitespace set: vertical tab (0x0B) and '$' must reject.
+    // Closed whitespace set: vertical tab (0x0B) and '#' must reject; M5 tokens ($, 'a, write, move) must lex.
     let s1: [u8; 3] = [97, 11, 98]; // "a\x0Bb"
-    let s2: [u8; 11] = "let x = $1;";
+    let s2: [u8; 11] = "let x = #1;";
+    let s3: [u8; 22] = "@'a write $r = move x;";
     let r1: bool = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 1;
     let r2: bool = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 8;
-    r1 && r2
+    let r3: bool = |lex|::lex_slice(@s3[..], ts) && ts.count == 9
+        && ts.tokens[1].kind == |lex|::TOK_AT
+        && ts.tokens[2].kind == |lex|::TOK_TICK_IDENT
+        && ts.tokens[3].kind == |lex|::TOK_WRITE
+        && ts.tokens[4].kind == |lex|::TOK_DOLLAR
+        && ts.tokens[7].kind == |lex|::TOK_MOVE;
+    r1 && r2 && r3
 }
 
 machine test_lex_neg_unterminated(ts: @mutable |lex|::TokenStream) -> bool {

@@ -53,7 +53,7 @@ machine test_check_mutated_ir_controls(prog: @mutable |arena|::ProgramArena, ir:
     // 1. Read an uninitialized PLACE_LOCAL -> CHK_UNINIT_READ
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_U8;
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U8, def_inst: 1, src_tok: 9 }, 9);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U8, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 9 }, 9);
     _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 1, term_inst: 1 }, 0);
@@ -63,7 +63,7 @@ machine test_check_mutated_ir_controls(prog: @mutable |arena|::ProgramArena, ir:
     // 2. Overwrite a live immutable PLACE_PARAM -> CHK_IMMUTABLE_WRITE
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: 1, src_tok: 12 }, 12);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: 1, arg0: 0, arg1: 0, imm: 5, src_tok: 12 }, 12);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U8, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 14 }, 14);
@@ -74,8 +74,8 @@ machine test_check_mutated_ir_controls(prog: @mutable |arena|::ProgramArena, ir:
     // 3. D1 soundness control: mutating `i` after proving `i < s.length` MUST invalidate the relational bound -> CHK_INDEX_OOB!
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_U8;
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 1, type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 1 }, 1);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: 1, arg0: 2, arg1: 0, imm: 0, src_tok: 1 }, 1);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 2 }, 2);
@@ -232,8 +232,8 @@ machine test_dag_loan_merge(prog: @mutable |arena|::ProgramArena, ir: @mutable |
     |arena|::reset_program(prog);
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_UNIT;
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_BOOL, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_BOOL, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_BOOL, def_inst: 1, src_tok: 1 }, 1);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_BOOL, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 1 }, 1);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_BOOL, dst: 0, arg0: 1, arg1: 2, imm: 3, src_tok: 2 }, 2);
@@ -259,8 +259,8 @@ machine test_dag_rel_intersect(prog: @mutable |arena|::ProgramArena, ir: @mutabl
     |arena|::reset_program(prog);
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_U8;
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 1, type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 1 }, 1);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: 1, arg0: 2, arg1: 0, imm: 0, src_tok: 1 }, 1);
     _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 2 }, 2);
@@ -467,6 +467,137 @@ machine test_check_loop_invariants(ts: @mutable |lex|::TokenStream, prog: @mutab
     ok_p && ok_n
 }
 
+// --- Milestone 5 (D6-D7): Affine Ownership, [copy]/[linear], Per-Field NLL Loans, Reborrows, @write, Lifetimes ---
+
+machine check_decl_id(src: @[u8], did: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    |index|::scan_file(src, ts, prog)
+        && |lower|::lower_machine(src, prog, did, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+}
+
+machine test_check_m5_affine_and_copy(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // T1 Positive: default affine move once.
+    let t1_p: [u8; 123] = "data Box { x: u64; } machine take(b: Box) -> u64 { b.x } machine main() -> u64 { let b: Box = Box { x: 42 }; take(move b) }";
+    let ok1p: bool = check_decl_id(@t1_p[..], 3, ts, prog, ir, cs) && cs.ok;
+
+    // T1 Negative: move affine `b` twice -> CHK_USE_AFTER_MOVE!
+    let t1_n: [u8; 150] = "data Box { x: u64; } machine take(b: Box) -> u64 { b.x } machine main() -> u64 { let b: Box = Box { x: 42 }; let a: u64 = take(move b); take(move b) }";
+    let ok1n: bool = !check_decl_id(@t1_n[..], 3, ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_USE_AFTER_MOVE;
+
+    // T2 Positive: `[copy]` record passed by value twice.
+    let t2_p: [u8; 177] = "data Pt [copy] { x: u64; y: u64; } machine sum(p: Pt) -> u64 { p.x + p.y } machine main() -> u64 { let p: Pt = Pt { x: 10, y: 20 }; let a: u64 = sum(p); let b: u64 = sum(p); a }";
+    let ok2p: bool = check_decl_id(@t2_p[..], 3, ts, prog, ir, cs) && cs.ok;
+
+    // T2 Negative: `[copy]` record containing affine field -> CHK_COPY_CONTAINS_NONCOPY!
+    let t2_n: [u8; 76] = "data Box { x: u64; } data Bad [copy] { b: Box; } machine main() -> u64 { 0 }";
+    let ok2n: bool = !|index|::scan_file(@t2_n[..], ts, prog) && prog.err_kind == |chk|::CHK_COPY_CONTAINS_NONCOPY;
+
+    ok1p && ok1n && ok2p && ok2n
+}
+
+machine test_check_m5_linear_and_cfg_join(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // T3 Positive: `[linear]` value consumed before return.
+    let t3_p: [u8; 136] = "data Tok [linear] { id: u64; } machine close(t: Tok) -> u64 { t.id } machine main() -> u64 { let t: Tok = Tok { id: 7 }; close(move t) }";
+    let ok3p: bool = check_decl_id(@t3_p[..], 3, ts, prog, ir, cs) && cs.ok;
+
+    // T3 Negative: `[linear]` value dropped without consuming -> CHK_LINEAR_UNCONSUMED!
+    let t3_n: [u8; 86] = "data Tok [linear] { id: u64; } machine main() -> u64 { let t: Tok = Tok { id: 7 }; 0 }";
+    let ok3n: bool = !check_decl_id(@t3_n[..], 2, ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_LINEAR_UNCONSUMED;
+
+    // T4 Positive: `[linear]` consumed on both arms of CFG join.
+    let t4_p: [u8; 183] = "data Tok [linear] { id: u64; } machine close(t: Tok) -> u64 { t.id } machine main(c: bool) -> u64 { let t: Tok = Tok { id: 7 }; match c { true -> close(move t), _ -> close(move t) } }";
+    let ok4p: bool = check_decl_id(@t4_p[..], 3, ts, prog, ir, cs) && cs.ok;
+
+    // T4 Negative: `[linear]` consumed on true arm only -> CHK_LINEAR_JOIN_MISMATCH!
+    let t4_n: [u8; 187] = "data Tok [linear] { id: u64; } machine close(t: Tok) -> u64 { t.id } machine main(c: bool) -> u64 { let t: Tok = Tok { id: 7 }; let r: u64 = match c { true -> close(move t), _ -> 0 }; r }";
+    let ok4n: bool = !check_decl_id(@t4_n[..], 3, ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_LINEAR_JOIN_MISMATCH;
+
+    ok3p && ok3n && ok4p && ok4n
+}
+
+machine test_check_m5_partial_move_and_restore(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // T5 Positive: move `p.a`, then move disjoint sibling `p.b`.
+    let t5_p: [u8; 213] = "data Box { x: u64; } data Pair { a: Box; b: Box; } machine take(b: Box) -> u64 { b.x } machine main() -> u64 { let p: Pair = Pair { a: Box { x: 1 }, b: Box { x: 2 } }; let x: u64 = take(move p.a); take(move p.b) }";
+    let ok5p: bool = check_decl_id(@t5_p[..], 4, ts, prog, ir, cs) && cs.ok;
+
+    // T5 Negative: move `p.a` twice -> CHK_USE_AFTER_MOVE!
+    let t5_n: [u8; 213] = "data Box { x: u64; } data Pair { a: Box; b: Box; } machine take(b: Box) -> u64 { b.x } machine main() -> u64 { let p: Pair = Pair { a: Box { x: 1 }, b: Box { x: 2 } }; let x: u64 = take(move p.a); take(move p.a) }";
+    let ok5n: bool = !check_decl_id(@t5_n[..], 4, ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_USE_AFTER_MOVE;
+
+    // T6 Positive: move `p.a`, restore `p.a = make_b()`, then move whole `p`.
+    let t6_p: [u8; 335] = "data Box { x: u64; } data Pair { a: Box; b: Box; } machine take(b: Box) -> u64 { b.x } machine take_p(p: Pair) -> u64 { p.b.x } machine make_b() -> Box { let b: Box = Box { x: 9 }; b } machine main() -> u64 { let mutable p: Pair = Pair { a: Box { x: 1 }, b: Box { x: 2 } }; let x: u64 = take(move p.a); p.a = make_b(); take_p(move p) }";
+    let ok6p: bool = check_decl_id(@t6_p[..], 6, ts, prog, ir, cs) && cs.ok;
+
+    // T6 Negative: move `p.a`, then move whole `p` without restoring -> CHK_USE_AFTER_MOVE!
+    let t6_n: [u8; 262] = "data Box { x: u64; } data Pair { a: Box; b: Box; } machine take(b: Box) -> u64 { b.x } machine take_p(p: Pair) -> u64 { p.b.x } machine main() -> u64 { let mutable p: Pair = Pair { a: Box { x: 1 }, b: Box { x: 2 } }; let x: u64 = take(move p.a); take_p(move p) }";
+    let ok6n: bool = !check_decl_id(@t6_n[..], 5, ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_USE_AFTER_MOVE;
+
+    ok5p && ok5n && ok6p && ok6n
+}
+
+machine test_check_m5_per_field_nll_and_reborrow(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // T7 Positive: disjoint per-field `@mutable p.x` and `@mutable p.y`.
+    let t7_p: [u8; 219] = "data Pt [copy] { x: u64; y: u64; } machine main() -> u64 { let mutable p: Pt = Pt { x: 1, y: 2 }; let rx: @mutable u64 = @mutable p.x; let ry: @mutable u64 = @mutable p.y; $rx = 10; $ry = 20; (p.x & 255) + (p.y & 255) }";
+    let ok7p: bool = check_decl_id(@t7_p[..], 2, ts, prog, ir, cs) && cs.ok;
+
+    // T7 Negative: overlapping `@mutable p.x` and `@p.x` -> CHK_BORROW_CONFLICT!
+    let t7_n: [u8; 173] = "data Pt [copy] { x: u64; y: u64; } machine main() -> u64 { let mutable p: Pt = Pt { x: 1, y: 2 }; let rx: @mutable u64 = @mutable p.x; let rx2: @u64 = @p.x; $rx = 10; $rx2 }";
+    let ok7n: bool = !check_decl_id(@t7_n[..], 2, ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_BORROW_CONFLICT;
+
+    // T8 Positive: NLL last-use loan release (`r` unused after `$r = 10`, so `x = 20` allowed).
+    let t8_p: [u8; 102] = "machine main() -> u64 { let mutable x: u64 = 1; let r: @mutable u64 = @mutable x; $r = 10; x = 20; x }";
+    let ok8p: bool = check_decl_id(@t8_p[..], 1, ts, prog, ir, cs) && cs.ok;
+
+    // T8 Negative: `r` still live across `x = 20` -> CHK_BORROW_CONFLICT!
+    let t8_n: [u8; 103] = "machine main() -> u64 { let mutable x: u64 = 1; let r: @mutable u64 = @mutable x; $r = 10; x = 20; $r }";
+    let ok8n: bool = !check_decl_id(@t8_n[..], 1, ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_BORROW_CONFLICT;
+
+    // T9 Positive: reborrow `r2 = @mutable $r1` ends before `$r1 = 6`.
+    let t9_p: [u8; 141] = "machine main() -> u64 { let mutable x: u64 = 1; let r1: @mutable u64 = @mutable x; let r2: @mutable u64 = @mutable $r1; $r2 = 5; $r1 = 6; x }";
+    let ok9p: bool = check_decl_id(@t9_p[..], 1, ts, prog, ir, cs) && cs.ok;
+
+    // T9 Negative: `$r1 = 6` while child `r2` still live -> CHK_BORROW_CONFLICT!
+    let t9_n: [u8; 141] = "machine main() -> u64 { let mutable x: u64 = 1; let r1: @mutable u64 = @mutable x; let r2: @mutable u64 = @mutable $r1; $r1 = 6; $r2 = 5; x }";
+    let ok9n: bool = !check_decl_id(@t9_n[..], 1, ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_BORROW_CONFLICT;
+
+    // T10 Positive: borrowed-storage restoration window opened by `move r.b` and closed by `r.b = make_b()`.
+    let t10_p: [u8; 230] = "data Box { x: u64; } data Wrap { b: Box; } machine take(b: Box) -> u64 { b.x } machine make_b() -> Box { let b: Box = Box { x: 9 }; b } machine swap_w(r: @mutable Wrap) -> u64 { let old: u64 = take(move r.b); r.b = make_b(); old }";
+    let ok10p: bool = check_decl_id(@t10_p[..], 5, ts, prog, ir, cs) && cs.ok;
+
+    // T10 Negative: return with open restoration window on `r.b` -> CHK_RESTORE_MISSING!
+    let t10_n: [u8; 136] = "data Box { x: u64; } data Wrap { b: Box; } machine take(b: Box) -> u64 { b.x } machine bad_w(r: @mutable Wrap) -> u64 { take(move r.b) }";
+    let ok10n: bool = !check_decl_id(@t10_n[..], 4, ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_RESTORE_MISSING;
+
+    ok7p && ok7n && ok8p && ok8n && ok9p && ok9n && ok10p && ok10n
+}
+
+machine test_check_m5_write_and_lifetimes(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // T11 Positive: `@write u64` reborrow `@write $w` + `$w2 = 42` + caller `@write x`.
+    let t11_p: [u8; 145] = "machine init_w(w: @write u64) { let w2: @write u64 = @write $w; $w2 = 42; } machine main() -> u64 { let mutable x: u64 = 1; init_w(@write x); x }";
+    let ok11p: bool = check_decl_id(@t11_p[..], 1, ts, prog, ir, cs) && cs.ok
+        && check_decl_id(@t11_p[..], 2, ts, prog, ir, cs) && cs.ok;
+
+    // T11 Negative: read `$w` through `@write u64` -> CHK_WRITE_ONLY_READ!
+    let t11_n: [u8; 42] = "machine bad_w(w: @write u64) -> u64 { $w }";
+    let ok11n: bool = !check_decl_id(@t11_n[..], 1, ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_WRITE_ONLY_READ;
+
+    // T12 Positive: explicit `<'a>` return + caller-chosen image-backed `"ok"`.
+    let t12_p1: [u8; 43] = "machine id<'a>(x: @'a u64) -> @'a u64 { x }";
+    let t12_p2: [u8; 31] = "machine tag() -> @[u8] { \"ok\" }";
+    let ok12p: bool = check_decl_id(@t12_p1[..], 1, ts, prog, ir, cs) && cs.ok
+        && check_decl_id(@t12_p2[..], 1, ts, prog, ir, cs) && cs.ok;
+
+    // T12 Negative 1: return borrow of local -> CHK_ESCAPE_LOCAL!
+    let t12_n1: [u8; 44] = "machine esc() -> @u64 { let x: u64 = 1; @x }";
+    let ok12n1: bool = !check_decl_id(@t12_n1[..], 1, ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_ESCAPE_LOCAL;
+
+    // T12 Negative 2: return input borrow for unrelated `'a` -> CHK_LIFETIME_MISMATCH!
+    let t12_n2: [u8; 43] = "machine bad<'a>(x: @[u8]) -> @'a [u8] { x }";
+    let ok12n2: bool = !check_decl_id(@t12_n2[..], 1, ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_LIFETIME_MISMATCH;
+
+    ok11p && ok11n && ok12p && ok12n1 && ok12n2
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
     |chk|::lifecycle_example()
         && test_check_pos_const_add(ts, prog, ir, cs)
@@ -489,4 +620,9 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::
         && test_check_never_type(ts, prog, ir, cs)
         && test_check_general_contracts(ts, prog, ir, cs)
         && test_check_loop_invariants(ts, prog, ir, cs)
+        && test_check_m5_affine_and_copy(ts, prog, ir, cs)
+        && test_check_m5_linear_and_cfg_join(ts, prog, ir, cs)
+        && test_check_m5_partial_move_and_restore(ts, prog, ir, cs)
+        && test_check_m5_per_field_nll_and_reborrow(ts, prog, ir, cs)
+        && test_check_m5_write_and_lifetimes(ts, prog, ir, cs)
 }

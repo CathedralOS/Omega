@@ -64,8 +64,9 @@ public const TY_I8: u16 = 13;        // Signed 8-bit integer.
 public const TY_I16: u16 = 14;       // Signed 16-bit integer.
 public const TY_I32: u16 = 15;       // Signed 32-bit integer.
 public const TY_I64: u16 = 16;       // Signed 64-bit integer.
-public const TY_NEVER: u16 = 17;     // Bottom type `Never` (uninhabited, 0 bytes).
-public const TY_DATA_BASE: u16 = 100; // User `data` decl_id (1..511) has TypeId = 100 + decl_id.
+public const TY_NEVER: u16 = 17;        // Bottom type `Never` (uninhabited, 0 bytes).
+public const TY_BORROW_WRITE: u16 = 18; // Write-only borrow `@write T`.
+public const TY_DATA_BASE: u16 = 100;   // User `data` decl_id (1..511) has TypeId = 100 + decl_id.
 
 public const INST_ERASED: u8 = 1; // Proof-only instruction (checked in Pass 3, skipped in Pass 4).
 
@@ -73,12 +74,16 @@ public machine is_signed_type(ty: u16) -> bool {
     ty == TY_I8 || ty == TY_I16 || ty == TY_I32 || ty == TY_I64
 }
 
+public machine is_borrow_type(ty: u16) -> bool {
+    ty == TY_BORROW || ty == TY_BORROW_MUT || ty == TY_BORROW_WRITE
+}
+
 public machine scalar_byte_size(ty: u16) -> u64 {
     transition {
         ty == TY_BOOL || ty == TY_U8 || ty == TY_I8 -> 1,
         ty == TY_U16 || ty == TY_I16 -> 2,
         ty == TY_U32 || ty == TY_U32_WRAP || ty == TY_I32 -> 4,
-        ty == TY_U64 || ty == TY_U64_WRAP || ty == TY_I64 || ty == TY_BORROW || ty == TY_BORROW_MUT || ty == TY_SLICE -> 8,
+        ty == TY_U64 || ty == TY_U64_WRAP || ty == TY_I64 || ty == TY_BORROW || ty == TY_BORROW_MUT || ty == TY_BORROW_WRITE || ty == TY_SLICE -> 8,
         _ -> 1
     }
 }
@@ -154,8 +159,19 @@ public const OP_GET_TAG: u8 = 45;       // dst = ValId (u8), arg0 = sum/borrow P
 public const OP_CASE_PAYLOAD: u8 = 46;  // dst = ValId, arg0 = sum/borrow PlaceId, arg1 = tag, imm = byte_off
 public const OP_UNREACHABLE: u8 = 47;   // Terminator: must be statically unreachable (else CHK_NON_EXHAUSTIVE)
 public const OP_ASSUME: u8 = 48;        // Erased: assume bool ValId arg0 == 1
-public const OP_ASSERT_REQ: u8 = 49;    // Erased: prove bool ValId arg0 == 1 (else CHK_CALL_PRECOND)
-public const OP_ASSERT_ENS: u8 = 50;    // Erased: prove bool ValId arg0 == 1 (else CHK_POSTCOND)
+public const OP_ASSERT_REQ: u8 = 49;      // Erased: prove bool ValId arg0 == 1 (else CHK_CALL_PRECOND)
+public const OP_ASSERT_ENS: u8 = 50;      // Erased: prove bool ValId arg0 == 1 (else CHK_POSTCOND)
+public const OP_MOVE: u8 = 51;            // dst = ValId, arg0 = src PlaceId, imm = field_idx (FIELD_WHOLE = whole place)
+public const OP_BORROW_FIELD: u8 = 52;    // dst = ValId, arg0 = target PlaceId, arg1 = field_idx, imm = access (1=sh, 2=mut, 3=write)
+public const OP_REBORROW: u8 = 53;        // dst = ValId, arg0 = parent borrow PlaceId, arg1 = field_idx (or FIELD_WHOLE), imm = access (1/2/3)
+public const OP_DEREF_READ: u8 = 54;      // dst = ValId, arg0 = borrow PlaceId (`$r`)
+public const OP_DEREF_WRITE: u8 = 55;     // dst = borrow PlaceId, arg0 = ValId (`$r = v`)
+public const OP_DEREF_MOVE_FIELD: u8 = 56; // dst = ValId, arg0 = @mutable borrow PlaceId, imm = field_idx (opens restoration window)
+
+public const FIELD_WHOLE: u64 = 18446744073709551615;
+public const ACCESS_SHARED: u64 = 1;
+public const ACCESS_MUT: u64 = 2;
+public const ACCESS_WRITE: u64 = 3;
 
 public const IO_READ_IN: u64 = 1;     // __io_read_in() -> u64 (0..=16384)
 public const IO_WRITE_OUT: u64 = 2;   // __io_write_out(len: u64) -> u64 (requires len <= 16384)
@@ -166,15 +182,17 @@ public const IO_OUT_GET: u64 = 5;     // __io_out_get(idx: u64) -> u8 (requires 
 // --- Flat POD records ---
 
 public data Place [copy] {
-    kind: u8;         // PLACE_* constant; 0 = None (ZII).
-    mutable_flag: u8; // 1 = mutable (`let mutable` or `@mutable`), 0 = immutable.
-    type_id: u16;     // TY_* scalar/array/borrow/slice type or TY_DATA_BASE + decl_id.
-    elem_type: u16;   // Element scalar TypeId for TY_ARRAY/TY_SLICE, or pointee TypeId for TY_BORROW*.
-    name_start: u64;  // Byte offset of binding name in src.
+    kind: u8;            // PLACE_* constant; 0 = None (ZII).
+    mutable_flag: u8;    // 1 = mutable (`let mutable` or `@mutable`), 0 = immutable.
+    copy_kind: u8;       // COPY_AFFINE(0), COPY_COPY(1), COPY_LINEAR(2).
+    lifetime_origin: u8; // For PLACE_PARAM borrows: 1..=param_count; for locals: 0.
+    type_id: u16;        // TY_* scalar/array/borrow/slice type or TY_DATA_BASE + decl_id.
+    elem_type: u16;      // Element scalar TypeId for TY_ARRAY/TY_SLICE, or pointee TypeId for TY_BORROW*.
+    name_start: u64;     // Byte offset of binding name in src.
     name_len: u64;
-    byte_offset: u64; // Low-address frame offset in bytes (`[rbp - byte_offset]`).
-    check_slot: u64;  // 1-based starting slot in Pass 3's 64-entry tracking table (1..63).
-    field_count: u64; // 1 for scalars/borrows; leaf count for `data`; N for `[T; N]`; 2 for slice hdr.
+    byte_offset: u64;    // Low-address frame offset in bytes (`[rbp - byte_offset]`).
+    check_slot: u64;     // 1-based starting slot in Pass 3's tracking table (1..127).
+    field_count: u64;    // 1 for scalars/borrows; leaf count for `data`; N for `[T; N]`; 2 for slice hdr.
 }
 
 public data Val [copy] {
@@ -204,6 +222,8 @@ public data FlatIR {
     // Lowered representation for ONE machine (reset between machines):
     places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
     place_buckets: [u16; 256]; // Open-addressed FNV-1a hash table keyed by Place name; 0 = empty.
+    dirty_buckets: [u8; 128];  // Indices written into place_buckets[] for O(active) reset_flat_ir.
+    dirty_bucket_count: u64;   // Always <= 128.
     place_count: u64;     // Always <= 127.
     frame_bytes: u64;     // Total packed/aligned frame bytes occupied by places[1..=place_count] (<= 8192).
     check_slots: u64;     // Total Pass 3 check slots occupied by places[1..=place_count] (<= 127).
@@ -213,6 +233,7 @@ public data FlatIR {
     inst_flags: [u8; 512]; // Parallel INST_* flags (INST_ERASED = 1 skipped in Pass 4).
     inst_count: u64;      // Always <= 511.
     erased_mode: u8;      // When INST_ERASED, push_inst stamps inst_flags[next] = INST_ERASED.
+    has_borrow: u8;       // 1 if any borrow/reborrow/slice op was pushed (O(1) NLL gate in Pass 3).
     blocks: [Block; 32];  // :IrSentinelZero — live entries 1..=block_count.
     block_count: u64;     // Always <= 31.
     cur_blk: u64;         // Active BlockId being appended to (0 if closed).
@@ -293,6 +314,11 @@ public machine index_place(src: @[u8], ir: @mutable FlatIR, pid: u64) {
     machine write_b(ir: @mutable FlatIR, pid: u64, slot: u64)
     requires pid < 128, slot < 256 {
         ir.place_buckets[slot] = pid as u16;
+        let dc: u64 = ir.dirty_bucket_count;
+        match dc < 128 {
+            true -> { ir.dirty_buckets[dc] = slot as u8; ir.dirty_bucket_count = dc + 1; },
+            _ -> {}
+        };
     }
 }
 
@@ -321,13 +347,15 @@ public machine lookup_place_bucket(src: @[u8], ir: @FlatIR, name_s: u64, name_l:
 }
 
 public machine reset_flat_ir(ir: @mutable FlatIR) {
-    let had_places: bool = ir.place_count > 0;
+    let dbc: u64 = ir.dirty_bucket_count;
     ir.place_count = 0;
+    ir.dirty_bucket_count = 0;
     ir.frame_bytes = 0;
     ir.check_slots = 0;
     ir.val_count = 0;
     ir.inst_count = 0;
     ir.erased_mode = 0;
+    ir.has_borrow = 0;
     ir.block_count = 0;
     ir.cur_blk = 0;
     ir.cur_blk_start = 0;
@@ -336,27 +364,19 @@ public machine reset_flat_ir(ir: @mutable FlatIR) {
     ir.ret_type = TY_NONE;
     ir.err_pos = 0;
     ir.ok = false;
-    transition had_places {
-        true -> zero_buckets(ir, 0),
-        _ -> {}
-    }
-    machine zero_buckets(ir: @mutable FlatIR, i: u64) {
-        transition i <= 248 {
-            true -> step8(ir, i),
+    clear_dirty(ir, 0, dbc);
+
+    machine clear_dirty(ir: @mutable FlatIR, i: u64, lim: u64) {
+        transition i < lim && i < 128 {
+            true -> step_d(ir, i, lim),
             _ -> {}
         }
     }
-    machine step8(ir: @mutable FlatIR, i: u64)
-    requires i <= 248 {
-        ir.place_buckets[i] = 0;
-        ir.place_buckets[i + 1] = 0;
-        ir.place_buckets[i + 2] = 0;
-        ir.place_buckets[i + 3] = 0;
-        ir.place_buckets[i + 4] = 0;
-        ir.place_buckets[i + 5] = 0;
-        ir.place_buckets[i + 6] = 0;
-        ir.place_buckets[i + 7] = 0;
-        transition { _ -> zero_buckets(ir, i + 8) }
+    machine step_d(ir: @mutable FlatIR, i: u64, lim: u64)
+    requires i < 128 {
+        let b: u64 = ir.dirty_buckets[i] as u64;
+        ir.place_buckets[b] = 0;
+        transition { _ -> clear_dirty(ir, i + 1, lim) }
     }
 }
 
@@ -390,6 +410,8 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
         ir.places[next] = Place {
             kind: p.kind,
             mutable_flag: p.mutable_flag,
+            copy_kind: p.copy_kind,
+            lifetime_origin: p.lifetime_origin,
             type_id: p.type_id,
             elem_type: p.elem_type,
             name_start: p.name_start,
@@ -450,6 +472,11 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
         ir.insts[next] = ins;
         ir.inst_flags[next] = ir.erased_mode;
         ir.inst_count = next;
+        let op: u8 = ins.op;
+        match op == OP_BORROW || op == OP_BORROW_FIELD || op == OP_REBORROW || op == OP_MAKE_SLICE || op == OP_MAKE_SUBSLICE {
+            true -> { ir.has_borrow = 1; },
+            _ -> {}
+        };
         next
     }
     machine fail_i(ir: @mutable FlatIR, pos: u64) -> u64 {
