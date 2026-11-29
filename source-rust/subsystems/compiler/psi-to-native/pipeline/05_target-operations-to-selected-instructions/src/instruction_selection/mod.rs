@@ -38,5 +38,6 @@ mod selection_views_and_bytes;
 
 #[cfg(test)]
 use legalized_operations::structural_inputs::structural_reference_input::reference_formation_geometry;
+#[cfg(any(test, feature = "test-support"))]
 pub use selection::ValidatedSelectedInstructions;
 pub(crate) use selection::{SelectedInstructionError, select_bound_instructions};
