@@ -108,10 +108,19 @@ fn shared_reading(typed: &TypedTrees) -> SharedReading {
         exact_toolchain_sources: Default::default(),
         calling_catalogs: Default::default(),
         declaration_references: Default::default(),
+        width_parameter_types: Default::default(),
     })
 }
 
+type WidthParameterTypes = std::collections::HashMap<
+    (semantic_vocabulary::IntegerSign, symbols::SymbolHandle),
+    crate::source_state::types::TypeReferenceHandle,
+>;
+
 pub(crate) struct SharedProgram {
+    /// Plain integer source types indexed by the declaration that supplies
+    /// the width. Each generic reading uses its own machine/value bindings.
+    width_parameter_types: std::sync::OnceLock<WidthParameterTypes>,
     incomplete_scopes: arena::HandleKeyMap<SymbolHandle, ()>,
     layout_plans: Vec<(
         crate::source_state::type_identity::NormalizedTypeIdentity,
