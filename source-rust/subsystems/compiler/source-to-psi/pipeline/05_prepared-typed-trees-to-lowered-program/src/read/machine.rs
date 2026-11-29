@@ -4132,11 +4132,24 @@ impl<'t> Program<'t> {
         // observe the inputs, a formal's fields and elements included;
         // guarantees choose owned inputs or borrowed completion storage in
         // the shared clause binding.
+        // A bodyless machine owns its signature and reach, but its entry
+        // owns the reserved result, just as it does for a machine with a body.
+        let result_owner = if let Some(machine) = self.typed.machine_by_symbol(owner) {
+            let Some([entry]) = self.typed.machine_states(machine).as_array() else {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Contract("machine result needs one entry"),
+                ));
+            };
+            entry.symbol
+        } else {
+            owner
+        };
         let required = ClauseScope {
             slots: &slots,
             values: &values,
             bound,
-            owner,
+            owner: result_owner,
             result: ResultTerm::Absent("result in an entry clause"),
             subject: None,
             formal_fields: true,
