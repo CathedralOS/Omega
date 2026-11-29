@@ -9,7 +9,7 @@ mod backing_geometry;
 
 use image_emission::{FragmentReplay, ObjectArtifact, RetainedTargetOperations};
 
-use machine::StagedOptimizedPostAllocationMachinePlan;
+use machine::RetainedPostAllocationMachine;
 use register_allocation::RetainedAllocation;
 use selected_instruction_analyses::SelectedOptimizationRecord;
 pub use selected_rewrites::SelectedOptimizationReplay;
@@ -18,7 +18,7 @@ pub use selected_rewrites::SelectedOptimizationReplay;
 #[derive(Debug)]
 pub struct RetainedPhysicalInputs {
     pub allocation: RetainedAllocation,
-    pub machine: StagedOptimizedPostAllocationMachinePlan,
+    pub machine: RetainedPostAllocationMachine,
     pub encoding: machine_code::EncodedMachineProgram,
     pub baseline_layout: machine_code::ResolvedMachineProgram,
     /// The stage 07 rewrite run behind the allocated program, when a rewrite
@@ -30,7 +30,7 @@ impl RetainedPhysicalInputs {
     /// Check that the retained encodings and physical roots describe this layout.
     pub fn belongs_to(&self, layout: &machine_code::OptimizedMachineLayout) -> bool {
         let program = &layout.program;
-        self.machine.current().identity == program.context.identity
+        self.machine.current_identity() == program.context.identity
             && self.allocation.publication() == &program.context.publication
             && self.machine.machine().shared_plan() == program.context.plan
             && program.bindings == self.encoding.bindings
@@ -66,7 +66,7 @@ impl RetainedPhysicalInputs {
             .fragment_replay()
             .and_then(FragmentReplay::original_encoding)
             .ok_or_else(missing_originals)?;
-        if original.physical.identity != self.machine.current().identity
+        if original.physical.identity != self.machine.current_identity()
             || !std::sync::Arc::ptr_eq(&self.encoding.encoding, &original.encoding)
         {
             return Err(diagnostics::Diagnostic::error(
