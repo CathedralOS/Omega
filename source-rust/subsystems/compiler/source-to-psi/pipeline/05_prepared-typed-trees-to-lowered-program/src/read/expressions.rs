@@ -399,6 +399,15 @@ impl<'t> Program<'t> {
                 }
                 true
             }
+            ExpressionNode::Match(_)
+                if inferred.is_valid()
+                    && matches!(
+                        self.typed.type_reference_table.type_reference(inferred),
+                        crate::source_state::types::TypeReferenceNode::Reference { .. }
+                    ) =>
+            {
+                true
+            }
             ExpressionNode::Integer(_)
             | ExpressionNode::Float(_)
             | ExpressionNode::String(_)

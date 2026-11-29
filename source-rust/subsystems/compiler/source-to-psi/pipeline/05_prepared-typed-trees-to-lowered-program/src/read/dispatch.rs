@@ -313,24 +313,31 @@ impl Program<'_> {
         // An earlier arm that produces no value supplies no expected type
         // for a later, returning arm. Its own expression remains unchanged.
         let expected = match *result {
-            ArmsDeliver::Value(value_type) if !self.type_excludes_values(value_type) => {
-                Some(value_type)
+            ArmsDeliver::Expected(value_type) if !self.type_excludes_values(value_type) => {
+                Some(self.match_arm_expected(id, value_type, false))
+            }
+            ArmsDeliver::Inferred(value_type) if !self.type_excludes_values(value_type) => {
+                Some(self.match_arm_expected(id, value_type, true))
             }
             _ => None,
         };
         let value = self.expression(id, slots, value, expected)?;
+        let value = self.retain_unannotated_mutable_view(id, slots, value)?;
         if value.diverges()
             || value
                 .result
                 .is_some_and(|value_type| self.type_excludes_values(value_type))
         {
             if let (ArmsDeliver::Unread, Some(value_type)) = (*result, value.result) {
-                *result = ArmsDeliver::Value(value_type);
+                *result = ArmsDeliver::Inferred(value_type);
             }
             return Ok(value);
         }
         let earlier = match *result {
-            ArmsDeliver::Value(value_type) if self.type_excludes_values(value_type) => {
+            ArmsDeliver::Inferred(value_type) if self.type_excludes_values(value_type) => {
+                ArmsDeliver::Unread
+            }
+            ArmsDeliver::Expected(value_type) if self.type_excludes_values(value_type) => {
                 ArmsDeliver::Unread
             }
             earlier => earlier,
@@ -343,7 +350,7 @@ impl Program<'_> {
                 return Err(unserved("match with a result of a rigid type"));
             }
             None => {
-                if let ArmsDeliver::Value(_) = earlier {
+                if matches!(earlier, ArmsDeliver::Expected(_) | ArmsDeliver::Inferred(_)) {
                     return Err(reject(
                         id,
                         delivered_at(&value),
@@ -357,8 +364,8 @@ impl Program<'_> {
                 return Ok(value);
             }
         };
-        match earlier {
-            ArmsDeliver::Unread => {}
+        let delivered = match earlier {
+            ArmsDeliver::Unread => ArmsDeliver::Inferred(value_type),
             ArmsDeliver::Unit => {
                 return Err(reject(
                     id,
@@ -369,8 +376,8 @@ impl Program<'_> {
                     ),
                 ));
             }
-            ArmsDeliver::Value(earlier) => {
-                if !self.agrees(Some(value_type), Some(earlier)) {
+            ArmsDeliver::Expected(earlier) => {
+                let Some(joined) = self.join_match_arm_type(id, earlier, value_type, false) else {
                     return Err(self.mistyped(
                         id,
                         delivered_at(&value),
@@ -379,11 +386,71 @@ impl Program<'_> {
                         value.result,
                         "match arm value type",
                     ));
-                }
+                };
+                ArmsDeliver::Expected(joined)
             }
-        }
-        *result = ArmsDeliver::Value(value_type);
+            ArmsDeliver::Inferred(earlier) => {
+                let Some(joined) = self.join_match_arm_type(id, earlier, value_type, true) else {
+                    return Err(self.mistyped(
+                        id,
+                        delivered_at(&value),
+                        super::rejections::Destination::MatchArm,
+                        Some(earlier),
+                        value.result,
+                        "match arm value type",
+                    ));
+                };
+                ArmsDeliver::Inferred(joined)
+            }
+        };
+        *result = delivered;
         Ok(value)
+    }
+
+    /// A `match` arm yielding a mutable view formal with no expected type still
+    /// produces an owned child descriptor at the join, not a move out of the
+    /// formal's access-free carrier.
+    fn retain_unannotated_mutable_view(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        value: Expression,
+    ) -> Checked<Expression> {
+        let (ExpressionKind::Slot(slot), Some(ValueType::Record(row, _, _))) =
+            (&value.kind, value.result)
+        else {
+            return Ok(value);
+        };
+        if slots.get(*slot).and_then(|slot| slot.borrowed)
+            != Some(language_core::ReferenceAccess::Mutable)
+        {
+            return Ok(value);
+        }
+        let needs_owned = matches!(
+            self.data_type(id, row)?.shape,
+            crate::body::StorageShape::ElementView { access: None, .. }
+                | crate::body::StorageShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { access: None }
+                )
+        );
+        if !needs_owned {
+            return Ok(value);
+        }
+        let owner = *terminal_check_tables::row(
+            &self.symbols,
+            id,
+            id,
+            terminal_check_tables::Construct::Machine,
+        )?;
+        let (_, state) = self.declaration(id, owner)?;
+        let Some(declared) = self
+            .typed
+            .declared_binding_type_by_symbol(state, slots[*slot].symbol)
+        else {
+            return Ok(value);
+        };
+        let owned = self.local_type(id, declared)?;
+        self.retain_view_input(id, slots, value, Some(owned))
     }
 
     /// How a warning about one value `match` arm names it: its pattern as
@@ -453,17 +520,19 @@ fn append_match_test(
 }
 
 /// What the arms of a `match` read so far deliver: nothing read yet, Unit,
-/// or one value type (which may be the expected type of the context).
+/// a type pinned by the surrounding context, or a type inferred from earlier
+/// arms.
 #[derive(Clone, Copy)]
 enum ArmsDeliver {
     Unread,
     Unit,
-    Value(ValueType),
+    Expected(ValueType),
+    Inferred(ValueType),
 }
 
 impl ArmsDeliver {
     fn expected(expected: Option<ValueType>) -> Self {
-        expected.map_or(Self::Unread, Self::Value)
+        expected.map_or(Self::Unread, Self::Expected)
     }
 
     /// The match's result: `Some(None)` for a Unit match, `None` when no
@@ -472,7 +541,7 @@ impl ArmsDeliver {
         match self {
             Self::Unread => None,
             Self::Unit => Some(None),
-            Self::Value(value_type) => Some(Some(value_type)),
+            Self::Expected(value_type) | Self::Inferred(value_type) => Some(Some(value_type)),
         }
     }
 }

@@ -70,7 +70,8 @@ fn a_record_retains_the_length_and_elements_of_a_reborrowed_slice() {
 /// A `@'a mutable [u32]` formal moved into a local keeps the formal's
 /// pointer-and-count view natively: a write through the local reaches only the
 /// selected element of the caller's array, and a local a `match` joins from
-/// two such formals keeps the length of the view that arrived.
+/// two formals (with explicit or omitted lifetimes) keeps the length and
+/// writes only the selected element of the backing that arrived.
 #[test]
 fn a_mutable_slice_formal_reborrowed_into_a_local_writes_the_callers_element() {
     assert_both("reborrowed_mutable_slice_local");

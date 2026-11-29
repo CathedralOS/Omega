@@ -5,7 +5,7 @@
 use super::*;
 use terminal_semantics::descriptor_results::DescriptorCallOrigin;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct CapturedRegion {
     place: Lineage,
     /// A captured window's enclosing place bounds overlap. A write through
@@ -174,6 +174,57 @@ impl Backing {
             native_operand: None,
             subject: owner.map(|owner| (owner, subject.clone())),
         })
+    }
+
+    /// Combines the possible storage backings of one joined view or reference.
+    /// Every alternative stays in the resulting region family for overlap and
+    /// conflict checks, without claiming that one address is always chosen.
+    pub(super) fn union(subject: &Lineage, mut parts: Vec<Self>) -> Result<Self, &'static str> {
+        let Some(first) = parts.first() else {
+            return Err("captured storage has no actual address");
+        };
+        if parts.len() == 1 {
+            return Ok(parts.pop().expect("single backing"));
+        }
+        if parts
+            .iter()
+            .skip(1)
+            .all(|other| first.same_single_region(other))
+        {
+            return Ok(parts.swap_remove(0));
+        }
+        let shared_native_operand = first.native_operand.filter(|address| {
+            parts
+                .iter()
+                .all(|part| part.native_operand == Some(*address))
+        });
+        let total = parts.iter().map(|part| part.regions.len()).sum();
+        let mut regions = Vec::with_capacity(total);
+        for part in parts {
+            regions.extend(part.regions);
+        }
+        regions.sort_by(|left, right| {
+            (
+                left.place.root,
+                left.native_storage,
+                &left.place.segments,
+                left.place_is_exact,
+                left.index_can_change_on_reentry,
+                &left.origin,
+            )
+                .cmp(&(
+                    right.place.root,
+                    right.native_storage,
+                    &right.place.segments,
+                    right.place_is_exact,
+                    right.index_can_change_on_reentry,
+                    &right.origin,
+                ))
+        });
+        regions.dedup();
+        let mut backing = Self::captured(subject, regions, None)?;
+        backing.native_operand = shared_native_operand;
+        Ok(backing)
     }
 
     /// The same borrowed block input keeps its selected address during this
