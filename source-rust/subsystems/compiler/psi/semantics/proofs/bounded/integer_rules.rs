@@ -3144,6 +3144,20 @@ pub(crate) mod wrapping_equality {
             ScalarTerm::Integer { value, .. } if carrier.admits(*value) => {
                 return Ok(Some(IntegerMathTerm::literal(*value)));
             }
+            ScalarTerm::IntegerBitwiseNot { operand, .. } => {
+                // Complement flips every bit, so x + ~x is the all-ones
+                // residue for both signed and unsigned interpretations.
+                return Ok(
+                    project(operand, carrier, remaining, depth + 1)?.map(|operand| {
+                        IntegerMathTerm::Subtract(
+                            Box::new(IntegerMathTerm::literal(
+                                semantic_vocabulary::IntegerValue::Signed(-1),
+                            )),
+                            Box::new(operand),
+                        )
+                    }),
+                );
+            }
             ScalarTerm::WrappingIntegerAdd { left, right, .. }
             | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
             | ScalarTerm::WrappingIntegerMultiply { left, right, .. } => (left, right),
