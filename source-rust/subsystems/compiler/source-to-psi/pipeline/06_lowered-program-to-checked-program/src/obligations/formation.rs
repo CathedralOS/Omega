@@ -328,6 +328,18 @@ impl ReplayScope<'_> {
         self.callers.get(machine).map_or(&[], Vec::as_slice)
     }
 
+    fn discard_contract_facts_for_machine(&mut self, id: MachineId) {
+        if let Some(structures) = &mut self.structures
+            && let Some(Ok(row)) = structures.get_mut(id)
+        {
+            row.inputs.take();
+            row.structure.join_plan.discard_checked();
+        }
+        if let Ok(slot) = usize::try_from(id.get() - 1) {
+            self.invalidated_analyses.push(slot);
+        }
+    }
+
     /// A contract can change the scalar facts of a borrowed slice, even across
     /// several calls. A copied loop head can also acquire a new invariant after
     /// its call became a jump. Recheck both against the new module.
@@ -462,9 +474,11 @@ impl ReplayScope<'_> {
         sites: &crate::entry_inputs::CallSites,
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
-        // This publisher forms the proposed contract before changing it.
-        self.discard_contract_facts_for(callee);
-        crate::entry_inputs::require(
+        // Adding a callee `requires` clause only changes the callee's entry
+        // knowledge and any copied loop head that receives a new
+        // `ScalarBlockInvariant`. Ordinary callers only gain a `CallRequirement`
+        // obligation and keep their cached `MachineProofInputs` and `JoinPlan`.
+        let changed = crate::entry_inputs::require(
             self.elaboration,
             &mut self.inferred_calls,
             &mut self.changed_contracts,
@@ -472,7 +486,11 @@ impl ReplayScope<'_> {
             predicate,
             sites,
             activity,
-        )
+        )?;
+        for id in changed {
+            self.discard_contract_facts_for_machine(id);
+        }
+        Ok(())
     }
 
     pub(crate) fn summarize(

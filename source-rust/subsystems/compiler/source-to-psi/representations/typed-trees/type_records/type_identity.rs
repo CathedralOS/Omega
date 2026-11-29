@@ -3470,18 +3470,21 @@ pub(crate) mod identity_context {
                 }
             }
             ExpressionNode::Binary(binary) => {
-                // A raw non-Exact operation needs its selected carrier as well
-                // as its policy. Until that complete operation is represented,
-                // refuse an exact identity instead of erasing its semantics.
-                if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact {
-                    return substitution::rejected(context);
+                let operator = index_binary_operator_name(binary.operator);
+                let operands = [binary.left, binary.right]
+                    .map(|operand| normalize_index_expression(program, operand, context));
+                if binary.policy == numerics::arithmetic::ArithmeticDomain::Exact {
+                    return compound(operator, operands);
                 }
+                let Some(carriers) = binary.policy_operands else {
+                    return substitution::rejected(context);
+                };
+                let policy = atom(Label::Domain, binary.policy.name());
                 compound(
-                    index_binary_operator_name(binary.operator),
-                    [
-                        normalize_index_expression(program, binary.left, context),
-                        normalize_index_expression(program, binary.right, context),
-                    ],
+                    operator,
+                    std::iter::once(policy)
+                        .chain(carriers.map(|carrier| atom(Label::Type, &carrier.to_string())))
+                        .chain(operands),
                 )
             }
             ExpressionNode::Integer(value) => substitution::index_integer(value, context),
@@ -5194,6 +5197,7 @@ pub(crate) mod package_policy_reading_tests {
             ) -> ExpressionHandle {
                 self.expression(ExpressionNode::Binary(TableBinaryExpression {
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                     left,
                     operator,
@@ -11762,6 +11766,7 @@ mod declared_array_extent_tests {
                         right,
                         operator: BinaryOperator::Add,
                         policy,
+                        policy_operands: None,
                         negation: false,
                     }));
                 let expression = fixture.index(expression);
@@ -11781,6 +11786,7 @@ mod declared_array_extent_tests {
             right,
             operator: BinaryOperator::Add,
             policy: ArithmeticDomain::Exact,
+            policy_operands: None,
             negation: false,
         }));
         let overflow = fixture.index(overflow);

@@ -41,7 +41,10 @@ pub(crate) fn prepare_in_cohort(
     let mut range_sites = Vec::new();
     let mut member_sites = Vec::new();
     for (handle, node) in program.expression_table.iter_expressions_from(frontier + 1) {
-        if crate::expressions::operator_calls::forms(program, handle)[0].is_some() {
+        if matches!(node, crate::source_state::expression::ExpressionNode::Binary(binary)
+            if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact)
+            || crate::expressions::operator_calls::forms(program, handle)[0].is_some()
+        {
             operator_sites.push(handle);
         }
         match node {

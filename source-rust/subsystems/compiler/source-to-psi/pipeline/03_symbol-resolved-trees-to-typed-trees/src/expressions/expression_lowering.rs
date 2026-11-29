@@ -146,6 +146,7 @@ pub(crate) mod expression {
                 expression_table_mut(target).insert(typed::expression::ExpressionNode::Binary(
                     typed::expression::TableBinaryExpression {
                         policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                        policy_operands: None,
                         negation: false,
                         left: value,
                         operator,
@@ -520,6 +521,7 @@ pub(crate) mod expression {
                     expression_table_mut(target).insert(typed::expression::ExpressionNode::Binary(
                         typed::expression::TableBinaryExpression {
                             policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                            policy_operands: None,
                             negation: false,
                             left: combined,
                             operator: typed::expression::BinaryOperator::And,
@@ -931,6 +933,7 @@ pub(crate) mod expression {
                             let tag = self.target().insert(ExpressionNode::Binary(
                                 TableBinaryExpression {
                                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                                    policy_operands: None,
                                     negation: false,
                                     left: saved,
                                     operator: BinaryOperator::CaseMembership,
@@ -940,6 +943,7 @@ pub(crate) mod expression {
                             self.target()
                                 .insert(ExpressionNode::Binary(TableBinaryExpression {
                                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                                    policy_operands: None,
                                     negation: false,
                                     left: tag,
                                     operator: BinaryOperator::And,
@@ -1540,6 +1544,7 @@ pub(crate) mod expression {
                                 operator: lower_binary_operator(binary.operator),
                                 right,
                                 policy: binary.policy,
+                                policy_operands: None,
                                 negation: binary.negation,
                             },
                         )))

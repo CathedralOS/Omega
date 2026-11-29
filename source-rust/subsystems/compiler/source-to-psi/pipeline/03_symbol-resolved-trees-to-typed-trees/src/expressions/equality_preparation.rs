@@ -1049,6 +1049,7 @@ impl Preparation<'_> {
     ) -> ExpressionHandle {
         self.insert(ExpressionNode::Binary(TableBinaryExpression {
             policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            policy_operands: None,
             negation: false,
             left,
             operator,
