@@ -595,6 +595,105 @@ pub fn borrowed_loan_source<'a>(
     borrowed_loan_sources(module, machine, analysis, at, descriptor, candidates)?.single()
 }
 
+/// Every captured address must belong to a borrowed input that admits the
+/// requested access to the same referent type. A local address supplies no
+/// incoming permission, even when its layout matches an input.
+fn input_storage_admits(
+    module: &terminal_psi::TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    family: &[crate::descriptor_results::DescriptorCallOrigin],
+    referent: Result<StructuralTypeId, &'static str>,
+    access: StructuralAccess,
+) -> Result<bool, &'static str> {
+    for origin in family {
+        let crate::descriptor_results::DescriptorCallOrigin::Argument { source, projection } =
+            origin
+        else {
+            return Ok(false);
+        };
+        let Some(parameter) =
+            crate::exactly_one::exactly_one(machine.structural_parameters.iter(), |parameter| {
+                parameter.place == *source
+            })
+            .filter(|parameter| parameter.access != StructuralAccess::Owned)
+        else {
+            return Ok(false);
+        };
+        let path = projection
+            .captured_storage_path()
+            .ok_or("borrowed successor has no exact captured original input path")?;
+        if !crate::projection_stays_in_inline_storage(
+            module.types.structural_types.iter(),
+            parameter.structural_type,
+            &path,
+        ) {
+            return Ok(false);
+        }
+        let original = crate::runtime_structural_path_tip(
+            module.types.structural_types.iter(),
+            parameter.structural_type,
+            &path,
+        )
+        .ok_or("borrowed successor has no exact original referent type")?;
+        if original.id != referent? {
+            return Err("borrowed successor changes its original incoming referent type");
+        }
+        if !crate::reference_source_projection_accessible(
+            module.types.structural_types.iter(),
+            parameter.structural_type,
+            parameter.multiplicity,
+            parameter.access,
+            &path,
+            access,
+        ) {
+            return Err("borrowed successor exceeds its original incoming access");
+        }
+    }
+    Ok(!family.is_empty())
+}
+
+/// A stored reference can retain an input loan through a worker or an
+/// aggregate. Only replay of the actual input addresses supplies a candidate;
+/// the caller still checks each parameter's referent and borrow permission.
+fn transported_input_reference(
+    module: &terminal_psi::TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    descriptor: &crate::descriptor_lifetimes::DescriptorLocation,
+    origins: &[crate::descriptor_results::DescriptorSourceOrigin],
+) -> Option<(
+    StructuralTypeId,
+    StructuralAccess,
+    Vec<crate::descriptor_results::DescriptorCallOrigin>,
+)> {
+    use crate::descriptor_results::{DescriptorCallOrigin, DescriptorSourceOrigin};
+    let types = &module.types.structural_types;
+    let carrier = machine.structural_place_type(descriptor.root)?;
+    let ty =
+        crate::descriptor_lifetimes::descriptor_location_type(types, carrier, &descriptor.path)?;
+    let StructuralTypeShape::Reference { referent, access } =
+        terminal_psi::find_structural_type(types, ty)?.shape
+    else {
+        return None;
+    };
+    let mut family = Vec::with_capacity(origins.len());
+    for origin in origins {
+        let DescriptorSourceOrigin::Backing(
+            argument @ DescriptorCallOrigin::Argument { projection, .. },
+        ) = origin
+        else {
+            return None;
+        };
+        if !projection.exact
+            || projection.upgraded_mutability
+            || projection.is_native_enclosing_storage()
+        {
+            return None;
+        }
+        family.push(argument.clone());
+    }
+    Some((referent, access, family))
+}
+
 /// Authenticate the resources carried by this borrowed transport.
 pub fn borrowed_loan_sources<'a>(
     module: &terminal_psi::TerminalModule,
@@ -778,74 +877,26 @@ pub fn borrowed_loan_sources<'a>(
     // An incoming storage argument can keep different original inputs
     // on different arrivals. Authenticate every address without choosing
     // one of those inputs as the parent of a new loan.
-    'incoming_storage: {
-        // A provider lends its payload independently of the variable that
-        // holds its view. Its invocation is checked below, not as an input address.
-        if provider {
-            break 'incoming_storage;
-        }
-        let Some(arrival) = crate::arrival_parameter(machine, descriptor.root)
+    if !provider
+        && let Some(arrival) = crate::arrival_parameter(machine, descriptor.root)
             .filter(|arrival| arrival.access != StructuralAccess::Owned)
-        else {
-            break 'incoming_storage;
-        };
+    {
         let family = analysis.captured_storage_family(machine.id, at, descriptor)?;
-        for origin in &family {
-            let crate::descriptor_results::DescriptorCallOrigin::Argument { source, projection } =
-                origin
-            else {
-                break 'incoming_storage;
-            };
-            let Some(parameter) = crate::exactly_one::exactly_one(
-                machine.structural_parameters.iter(),
-                |parameter| parameter.place == *source,
-            )
-            .filter(|parameter| parameter.access != StructuralAccess::Owned) else {
-                break 'incoming_storage;
-            };
-            let path = projection
-                .captured_storage_path()
-                .ok_or("borrowed successor has no exact captured original input path")?;
-            if !crate::projection_stays_in_inline_storage(
-                module.types.structural_types.iter(),
-                parameter.structural_type,
-                &path,
-            ) {
-                break 'incoming_storage;
-            }
-            let current_path = crate::descriptor_lifetimes::descriptor_path(
-                &module.types.structural_types,
-                arrival.structural_type,
-                &descriptor.path,
-            )
-            .ok_or("borrowed successor has no exact current referent path")?;
-            let original = crate::runtime_structural_path_tip(
-                module.types.structural_types.iter(),
-                parameter.structural_type,
-                &path,
-            )
-            .ok_or("borrowed successor has no exact original referent type")?;
-            let current = crate::runtime_structural_path_tip(
-                module.types.structural_types.iter(),
-                arrival.structural_type,
-                &current_path,
-            )
-            .ok_or("borrowed successor has no exact current referent type")?;
-            if original.id != current.id {
-                return Err("borrowed successor changes its original incoming referent type");
-            }
-            if !crate::reference_source_projection_accessible(
-                module.types.structural_types.iter(),
-                parameter.structural_type,
-                parameter.multiplicity,
-                parameter.access,
-                &path,
-                arrival.access,
-            ) {
-                return Err("borrowed successor exceeds its original incoming access");
-            }
+        let types = &module.types.structural_types;
+        let referent = crate::descriptor_lifetimes::descriptor_path(
+            types,
+            arrival.structural_type,
+            &descriptor.path,
+        )
+        .ok_or("borrowed successor has no exact current referent path")
+        .and_then(|path| {
+            crate::runtime_structural_path_tip(types.iter(), arrival.structural_type, &path)
+                .map(|ty| ty.id)
+                .ok_or("borrowed successor has no exact current referent type")
+        });
+        if input_storage_admits(module, machine, &family, referent, arrival.access)? {
+            return Ok(BorrowedLoanSources::Incoming(family));
         }
-        return Ok(BorrowedLoanSources::Incoming(family));
     }
     if source_origins.is_none()
         && analysis
@@ -864,6 +915,12 @@ pub fn borrowed_loan_sources<'a>(
     if view || incoming_view_occurrence(module, machine, &origins).is_ok() {
         incoming_view_occurrence(module, machine, &origins)?;
         return Ok(BorrowedLoanSources::Single(BorrowedLoanSource::Incoming));
+    }
+    if let Some((referent, access, family)) =
+        transported_input_reference(module, machine, descriptor, &origins)
+        && input_storage_admits(module, machine, &family, Ok(referent), access)?
+    {
+        return Ok(BorrowedLoanSources::Incoming(family));
     }
     let [origin] = origins.as_slice() else {
         return Err("reference descriptor has no single immediate incoming occurrence");
