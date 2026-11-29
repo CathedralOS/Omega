@@ -358,7 +358,17 @@ fn adapt_flow(
             field,
         )
     };
-    let mut private_tags = super::private_parameters::PrivateTags::new(
+    let mut local_homes = super::private_parameters::PrivateLocations::new(
+        machine
+            .operations()
+            .filter_map(|operation| {
+                let result = operation.result.structural()?;
+                matches!(operation.kind, OperationKind::EstablishStructuralLocal {})
+                    .then(|| DescriptorLocation::whole(result.place))
+            })
+            .collect(),
+    );
+    let mut private_tags = super::private_parameters::PrivateLocations::new(
         machine
             .blocks
             .iter()
@@ -540,6 +550,21 @@ fn adapt_flow(
                     _ => selected.as_ref(),
                 };
                 private_tags.observe(root, exposed);
+                // Initializing a local or moving a value out of it gives no
+                // other machine an address into that local's inline storage.
+                let value_only = match &operation.kind {
+                    OperationKind::StoreStructuralField {
+                        destination, value, ..
+                    } => *destination == root && value.place != root,
+                    OperationKind::MoveStructuralValue { source } => {
+                        source.place == root && source.access == StructuralAccess::Owned
+                    }
+                    OperationKind::PrimitiveScalarRead { .. } => true,
+                    _ => false,
+                };
+                if !value_only {
+                    local_homes.observe(root, None);
+                }
                 if let Some(selected) = selected {
                     let access = access.map(|access| {
                         (
@@ -768,8 +793,9 @@ fn adapt_flow(
                 } => {
                     payload_writes.push(payload_query(*destination, path, *field));
                 }
-                OperationKind::ByteSequenceWrite { .. }
-                | OperationKind::ByteSequenceStore { .. } => {
+                OperationKind::ByteSequenceWrite { destination, .. }
+                | OperationKind::ByteSequenceStore { destination, .. } => {
+                    step.byte_write = Some(*destination);
                     payload_writes.push(None);
                 }
                 OperationKind::ElementViewWrite {
@@ -2567,6 +2593,7 @@ fn adapt_flow(
                     .flat_map(|(_, call)| call.structural_arguments),
             )
         {
+            local_homes.observe(argument.place, None);
             private_tags.observe(
                 argument.place,
                 location(&graph, argument.place, &argument.path, None).as_ref(),
@@ -2575,6 +2602,7 @@ fn adapt_flow(
         for (_, actions) in block.terminator.cleanup_rosters() {
             for action in actions {
                 if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
+                    local_homes.observe(cleanup.subject.place, None);
                     private_tags.observe(
                         cleanup.subject.place,
                         location(&graph, cleanup.subject.place, &cleanup.subject.path, None)
@@ -2672,6 +2700,11 @@ fn adapt_flow(
         }
     }
     graph.private_storage.case_tags = private_tags.finish();
+    graph.private_storage.unexposed_locals = local_homes
+        .finish()
+        .into_iter()
+        .map(|location| location.root)
+        .collect();
     graph.finish_index_literals()
 }
 
