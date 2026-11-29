@@ -37,7 +37,7 @@ pub(crate) fn read(
     let mut definitions = Vec::new();
     for definition in typed.mathematical_definitions() {
         if (program.predicate_result(definition).is_none()
-            || program.higher_order_proposition(definition))
+            || program.kernel_term_proposition(definition))
             && !program.returns_indexed_data(definition)
             && program
                 .owned_by_subject(first, definition.symbol, subjects, *purpose)
