@@ -27,6 +27,8 @@ mod selection_interrupts;
 mod selection_scalar_graph;
 #[path = "selection/shared_parameters.rs"]
 mod selection_shared_parameters;
+#[path = "selection/shift_count.rs"]
+mod selection_shift_count;
 #[path = "selection/structural.rs"]
 mod selection_structural;
 #[path = "selection/views_and_bytes.rs"]

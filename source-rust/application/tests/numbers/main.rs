@@ -10,3 +10,4 @@ mod order_case_splits;
 mod out_of_reach_bound_search;
 mod right_shift_tokens;
 mod width_indexed_calls;
+mod wrapping_shift_counts;
