@@ -184,3 +184,60 @@ fn an_uninvoked_data_application_carries_its_type_arguments() {
     let selected = program.type_reference_table.type_symbol(*actual);
     assert_eq!(program.symbols.name(selected), "u32");
 }
+
+#[test]
+fn an_open_static_data_operand_retains_its_callers_field_type() {
+    let resolved = crate::resolve_fixture(
+        "data Ledger<T> { balance: T; }
+         machine inspect<Subject>() -> u32 { 0u32 }
+         machine describe<Balance>() -> u32 { inspect::<Ledger<Balance>>() }
+         machine main() -> u32 { describe::<u32>() }",
+    );
+    let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let (application, _) = program
+        .expression_table
+        .static_machine_applications()
+        .find(|(_, application)| {
+            program
+                .machine_by_own_or_state_symbol(application.lexical_owner)
+                .is_some_and(|owner| owner.name.as_str() == "describe")
+        })
+        .expect("the generic helper retains its static application");
+    let [subject] = program
+        .expression_table
+        .static_machine_application_arguments(application)
+    else {
+        panic!("one selected application");
+    };
+    let reference = subject.type_reference;
+    let TypeReferenceNode::Generic {
+        base_symbol,
+        arguments,
+        ..
+    } = program.type_reference_table.type_reference(reference)
+    else {
+        panic!("a selected Ledger application");
+    };
+    assert_eq!(program.symbols.name(*base_symbol), "Ledger");
+    let [actual] = program
+        .type_reference_table
+        .type_reference_handles(*arguments)
+    else {
+        panic!("one actual Ledger argument")
+    };
+    let parameter = program.type_reference_table.type_symbol(*actual);
+    assert_eq!(program.symbols.name(parameter), "Balance");
+    let view = program
+        .data_application_definition(reference)
+        .expect("the open selection retains its applied fields");
+    let Some([DataMember::Field(field)]) = program.data_members(view).as_array() else {
+        panic!("one field")
+    };
+    assert_eq!(
+        program
+            .type_reference_table
+            .type_symbol(field.type_reference),
+        parameter
+    );
+    assert!(!program.data_application_is_closed(reference));
+}

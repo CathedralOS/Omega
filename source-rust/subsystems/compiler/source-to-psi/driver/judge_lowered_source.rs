@@ -494,3 +494,128 @@ use {omega}/language/core/foundation.omg as proof;
         "{wrong:?}"
     );
 }
+
+#[test]
+fn an_open_schema_retains_the_subjects_type_parameters_even_when_a_field_does_not_use_them() {
+    use typed_trees::reflection::{SchemaNode, SemanticSchemaGraph, construction};
+    use typed_trees::{expression::ExpressionNode, references::StaticArgumentCall};
+
+    let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x47; 32]).unwrap();
+    let library = crate::test_support::fixture_repository::root().join("source/library");
+    let typed = crate::test_support::schema_customer_source::source_with_core(&library, r"
+use {omega}/language/core/reflect/reflect.omg;
+data Ledger<T, Tag> { balance: T; previous: T; }
+machine describe<Marker, Balance>() -> |reflect|::TypeSchema { |reflect|::schema::<Ledger<Balance, Marker>>() }
+machine other<Balance, Marker>() {}
+", package, &[]).unwrap();
+    let describe = typed
+        .machines()
+        .iter()
+        .find(|machine| {
+            machine.name.as_str() == "describe"
+                && typed.symbols.symbol_package_identity(machine.symbol) == Some(package)
+        })
+        .unwrap();
+    let call = typed
+        .expression_table
+        .iter_expressions()
+        .find_map(|(handle, node)| {
+            let ExpressionNode::Call(call) = node else {
+                return None;
+            };
+            let query = StaticArgumentCall::Expression(handle, call);
+            (typed
+                .machine_by_own_or_state_symbol(query.lexical_owner(&typed))
+                .is_some_and(|owner| owner.symbol == describe.symbol)
+                && construction::selected_declaration_query(&typed, call.target_symbol)
+                    .is_some_and(|(_, query)| {
+                        query == language_core::core_vocabulary::ReflectionDeclaration::Schema
+                    }))
+            .then_some(query)
+        })
+        .unwrap();
+    let [argument] = call.arguments(&typed) else {
+        panic!("one selected schema subject")
+    };
+    let graph = construction::construct_semantic_schema_graph_for_type(
+        &typed,
+        argument.type_reference,
+        construction::SchemaQuery::Authored(call.lexical_owner(&typed)),
+    )
+    .unwrap();
+    let graph = SemanticSchemaGraph::from_runtime_image(&graph.runtime_image()).unwrap();
+    let parameters = &graph.declaration().parameter_references;
+    assert_eq!(parameters.len(), 2);
+    for (&handle, position) in parameters.iter().zip([1, 0]) {
+        let formal = typed
+            .machine_type_parameters(describe)
+            .get(position)
+            .unwrap();
+        let owner = typed.symbols.get(formal.symbol).parent;
+        assert_eq!(
+            typed.machine_by_own_or_state_symbol(owner).unwrap().symbol,
+            describe.symbol
+        );
+        let SchemaNode::ParameterReference(reference) = graph.node(handle) else {
+            panic!("a retained type parameter")
+        };
+        assert_eq!(reference.name, formal.name.as_str());
+        assert_eq!(
+            reference.parameter_identity,
+            typed
+                .normalized_hermetic_symbol_identity(formal.symbol)
+                .unwrap()
+        );
+        assert_eq!(
+            reference.declaring_owner,
+            typed.normalized_hermetic_symbol_identity(owner).unwrap()
+        );
+        assert_eq!(
+            reference.declaring_source_revision,
+            construction::declaration_source_revision(&typed, owner).unwrap()
+        );
+        assert_eq!(
+            typed.machine_type_parameters(describe)[reference.declaration_position as usize].symbol,
+            formal.symbol
+        );
+    }
+    let fields = graph.governed_fields().unwrap();
+    assert_eq!(fields.len(), 2);
+    for (_, field) in fields {
+        assert_eq!(field.nominal_references, [parameters[0]]);
+    }
+    let other = typed
+        .machines()
+        .iter()
+        .find(|machine| {
+            machine.name.as_str() == "other"
+                && typed.symbols.symbol_package_identity(machine.symbol) == Some(package)
+        })
+        .unwrap();
+    let error = construction::construct_semantic_schema_graph_for_type(
+        &typed,
+        argument.type_reference,
+        construction::SchemaQuery::Authored(other.symbol),
+    )
+    .expect_err("another owner has no bindings for this occurrence");
+    assert!(
+        error.contains("outside its author's type binders"),
+        "{error}"
+    );
+    let error = construction::construct_semantic_schema_graph_for_type(
+        &typed,
+        argument.type_reference,
+        graph.authority().clone(),
+    )
+    .expect_err("a closed policy cannot replay a dependent subject");
+    assert!(error.contains("closed schema"), "{error}");
+}
+
+#[test]
+fn an_open_schema_is_checked_in_its_helper_and_at_two_applications() {
+    let project = crate::test_support::fixture_repository::root()
+        .join("source-rust/application/tests/fixtures/reflection/run/field_enumeration/main.omg");
+    let source = std::fs::read_to_string(project).unwrap();
+    judge_authored_product(&source, "main")
+        .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
+}

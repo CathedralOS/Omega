@@ -85,6 +85,31 @@ fn enumerating_fields_requires_a_type_operand() {
 }
 
 #[test]
+fn generic_schema_queries_require_a_declared_visible_subject() {
+    let build = include_str!("fixtures/reflection/run/field_enumeration/build.omg");
+    let fixture = include_str!("fixtures/reflection/run/field_enumeration/main.omg");
+    for (subject, expected) in [
+        ("Balance", "no exact data or scalar declaration"),
+        ("|vec|::Vec<Balance>", "not public to a foreign package"),
+    ] {
+        let main = format!(
+            "use {{omega}}/language/core/vec.omg;\n{}",
+            fixture.replace(
+                "schema::<Ledger<Balance>>()",
+                &format!("schema::<{subject}>()")
+            )
+        );
+        let project = project::stage(
+            "schema-author",
+            &[("build.omg", build), ("main.omg", &main)],
+        );
+        let (status, report) = run_project(&["--check"], project.path());
+        assert_ne!(status, Some(0), "{subject}: {report}");
+        assert!(report.contains(expected), "{subject}: {report}");
+    }
+}
+
+#[test]
 fn inspecting_a_record_calls_the_callback_once_per_field_when_interpreted_and_built() {
     for command in ["run", "build"] {
         let (success, report) = invoke(

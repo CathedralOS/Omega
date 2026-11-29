@@ -16,6 +16,7 @@ fn declaration(atom: BuiltinTypeAtom) -> DeclarationDescription {
         application_identity: Some(application_identity::type_identity::compiler_type_identity(
             &atom.identity(),
         )),
+        parameter_references: Vec::new(),
         members: Vec::new(),
         retired_identities: Vec::new(),
     }
@@ -129,4 +130,65 @@ fn a_saved_declaration_cannot_introduce_a_source_carry_policy() {
         SemanticSchemaGraph::from_runtime_image(&image).unwrap_err(),
         "a reflected declaration cannot have a carry policy"
     );
+}
+
+#[test]
+fn schema_parameter_edges_require_distinct_identified_binders_in_the_same_graph() {
+    let root = SchemaNodeHandle::from_index(1);
+    let parameter = SchemaNodeHandle::from_index(2);
+    let mut owner = declaration(BuiltinTypeAtom::U8);
+    owner.shape = SchemaShape::Record;
+    owner.name = "Ledger".into();
+    owner.owner_identity = "pkg::Ledger".into();
+    owner.application_identity = Some("pkg::Ledger<helper::T>".into());
+    let make = |references: &[SchemaNodeHandle], declaring_owner: &str, revision: &[u8]| {
+        let mut owner = owner.clone();
+        owner.parameter_references = references.to_vec();
+        SemanticSchemaGraph::from_nodes(
+            vec![
+                SchemaNode::Invalid,
+                SchemaNode::Declaration(owner),
+                SchemaNode::ParameterReference(ParameterReferenceDescription {
+                    declaring_owner: declaring_owner.into(),
+                    declaring_source_revision: revision.to_vec(),
+                    declaration_position: 0,
+                    parameter_identity: "helper::T".into(),
+                    name: "T".into(),
+                    application_identity: "type-argument".into(),
+                }),
+            ],
+            root,
+            SchemaQueryAuthority::OwningScope {
+                requester_identity: "helper".into(),
+            },
+            b"ledger revision".to_vec(),
+        )
+    };
+    let graph = make(&[parameter], "helper", b"revision").unwrap();
+    let decoded = SemanticSchemaGraph::from_runtime_image(&graph.runtime_image()).unwrap();
+    assert_eq!(decoded.declaration().parameter_references, [parameter]);
+    let observed = |nodes, revision| {
+        SemanticSchemaGraph::from_nodes(nodes, root, graph.authority().clone(), revision)
+    };
+    assert!(observed(graph.nodes().to_vec(), vec![]).is_err());
+    let mut detached = graph.nodes().to_vec();
+    let SchemaNode::Declaration(subject) = &mut detached[root.index()] else {
+        unreachable!()
+    };
+    subject.application_identity = None;
+    assert!(observed(detached, graph.source_revision().to_vec()).is_err());
+    assert_ne!(
+        graph.revision(),
+        make(&[parameter], "other", b"revision").unwrap().revision()
+    );
+    assert_ne!(
+        graph.revision(),
+        make(&[parameter], "helper", b"changed").unwrap().revision()
+    );
+    assert!(make(&[parameter], "helper", b"").is_err());
+    assert!(make(&[], "helper", b"revision").is_err());
+    assert!(make(&[root], "helper", b"revision").is_err());
+    assert!(make(&[SchemaNodeHandle::INVALID], "helper", b"revision").is_err());
+    assert!(make(&[parameter, parameter], "helper", b"revision").is_err());
+    assert!(make(&[parameter], "", b"revision").is_err());
 }
