@@ -213,7 +213,24 @@ pub fn check_signature_with_attribution(
     declarations: &[Declaration],
     budget: &mut Budget,
 ) -> Result<Signature, SignatureCheckError> {
-    check_from(arena, Signature::new(), declarations, 0, budget)
+    let mut inferred = crate::typing::InferredTypes::new();
+    check_from(
+        arena,
+        Signature::new(),
+        declarations,
+        0,
+        budget,
+        &mut inferred,
+    )
+}
+
+pub(crate) fn check_signature_with_cache(
+    arena: &mut TermArena,
+    declarations: &[Declaration],
+    budget: &mut Budget,
+    inferred: &mut crate::typing::InferredTypes,
+) -> Result<Signature, SignatureCheckError> {
+    check_from(arena, Signature::new(), declarations, 0, budget, inferred)
 }
 
 /// Checks `added` after `checked`, a signature this kernel already checked,
@@ -230,7 +247,15 @@ pub fn extend_signature(
     let start = checked.len();
     let mut declarations = checked.declarations().to_vec();
     declarations.extend_from_slice(added);
-    check_from(arena, checked.clone(), &declarations, start, budget)
+    let mut inferred = crate::typing::InferredTypes::new();
+    check_from(
+        arena,
+        checked.clone(),
+        &declarations,
+        start,
+        budget,
+        &mut inferred,
+    )
 }
 
 fn check_from(
@@ -239,6 +264,7 @@ fn check_from(
     declarations: &[Declaration],
     mut position: usize,
     budget: &mut Budget,
+    inferred: &mut crate::typing::InferredTypes,
 ) -> Result<Signature, SignatureCheckError> {
     while position < declarations.len() {
         let declaration = &declarations[position];
@@ -248,9 +274,30 @@ fn check_from(
                     let context = Context::with_level_arity(declaration.level_arity)
                         .with_signature(signature.clone());
                     (|| {
-                        infer_sort(arena, &context, declaration.ty, budget)?;
-                        if let Some(body) = declaration.body {
-                            check_type(arena, &context, body, declaration.ty, budget)?;
+                        if declaration.level_arity == 0 {
+                            inferred.clear_scoped();
+                            crate::typing::infer_sort_cached(
+                                arena,
+                                &context,
+                                declaration.ty,
+                                budget,
+                                inferred,
+                            )?;
+                            if let Some(body) = declaration.body {
+                                crate::typing::check_cached(
+                                    arena,
+                                    &context,
+                                    body,
+                                    declaration.ty,
+                                    budget,
+                                    inferred,
+                                )?;
+                            }
+                        } else {
+                            infer_sort(arena, &context, declaration.ty, budget)?;
+                            if let Some(body) = declaration.body {
+                                check_type(arena, &context, body, declaration.ty, budget)?;
+                            }
                         }
                         Ok::<_, CoreError>(())
                     })()

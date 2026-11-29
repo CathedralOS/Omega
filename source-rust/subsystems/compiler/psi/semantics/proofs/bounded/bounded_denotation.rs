@@ -8236,45 +8236,49 @@ impl<'a> Elaboration<'a> {
                     .map(|&i| self.cited_axiom(i))
                     .collect::<Result<Vec<_>, _>>()?;
                 let rb = &root_bound.conclusion;
-                let derived = self
-                    .denotation
-                    .correlated_add_sub_bound_evidence(
-                        false,
-                        rb,
-                        root,
-                        witness,
-                        &proof.conclusion,
-                        &defs,
-                    )?
-                    .or(self.denotation.correlated_add_sub_bound_evidence(
-                        true,
-                        rb,
-                        root,
-                        witness,
-                        &proof.conclusion,
-                        &defs,
-                    )?)
-                    .or(self.denotation.correlated_multiply_bound_evidence(
-                        rb,
-                        root,
-                        witness,
-                        &proof.conclusion,
-                        &defs,
-                    )?)
-                    .or(self.denotation.direct_binary_bound_evidence(
-                        &BINARY_BOUND_SPECS[0],
-                        rb,
-                        root,
-                        witness,
-                        &proof.conclusion,
-                    )?)
-                    .or(self.denotation.direct_binary_bound_evidence(
+                let derived = if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
+                    false,
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                    &defs,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.correlated_add_sub_bound_evidence(
+                    true,
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                    &defs,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.correlated_multiply_bound_evidence(
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                    &defs,
+                )? {
+                    Some(ev)
+                } else if let Some(ev) = self.denotation.direct_binary_bound_evidence(
+                    &BINARY_BOUND_SPECS[0],
+                    rb,
+                    root,
+                    witness,
+                    &proof.conclusion,
+                )? {
+                    Some(ev)
+                } else {
+                    self.denotation.direct_binary_bound_evidence(
                         &BINARY_BOUND_SPECS[1],
                         rb,
                         root,
                         witness,
                         &proof.conclusion,
-                    )?);
+                    )?
+                };
                 if let Some(ev) = derived {
                     self.rules.insert(AcceptedProofRule::IntegerAffineBound);
                     return Ok(ev);
