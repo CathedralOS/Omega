@@ -1239,16 +1239,7 @@ fn check_prepared_machine(
             if let Proposition::DeclarationIdentity(clause) = &goal
                 && !clause.is_float_meaning()
             {
-                // Arithmetic can certify the same-type comparison directly. An
-                // enclosing record's identity or a cited law can also prove
-                // these operands identical through the mathematical signature.
-                if clause.integer_subjects().is_some() {
-                    match certify(goal.clone()) {
-                        Err(refusal) if matches!(refusal.reason, RefusalReason::Unproved(_)) => {}
-                        verdict => return verdict,
-                    }
-                }
-                return match row.kind {
+                return decide_identity(clause, certify, || match row.kind {
                     ObligationKind::NormalGuarantee { exit, .. } => {
                         let mut at_exit = storage.at_return(
                             references,
@@ -1285,7 +1276,7 @@ fn check_prepared_machine(
                         &mut storage.at_entry(references, tables),
                     )
                     .map(Discharged::Identity),
-                };
+                });
             }
             if let Some(carry) = &carrier
                 && let Ok(evidence) = carry.certify(
@@ -3414,6 +3405,52 @@ fn decide(
         activity,
     )?;
     verify(context, id, obligation, goal, hypotheses, certificate)
+}
+
+/// A portable identity over scalar values may follow from the alternatives
+/// in a premise. The bounded prover checks that inference against the exact
+/// obligation. Place-dependent identities still need the storage checks in
+/// the mathematical equality prover.
+fn decide_identity(
+    clause: &ClauseIdentity,
+    mut certify: impl FnMut(Proposition) -> Checked<Discharged>,
+    derive: impl FnOnce() -> Checked<Discharged>,
+) -> Checked<Discharged> {
+    if clause.integer_subjects().is_some() {
+        return match certify(Proposition::DeclarationIdentity(clause.clone())) {
+            Err(refused) if matches!(refused.reason, RefusalReason::Unproved(_)) => derive(),
+            verdict => verdict,
+        };
+    }
+    let refused = match derive() {
+        Ok(proof) => return Ok(proof),
+        Err(refused) => refused,
+    };
+    if !matches!(
+        refused.reason,
+        RefusalReason::Unproved(UnprovedCause::NoDerivation)
+    ) || !clause.is_portable()
+    {
+        return Err(refused);
+    }
+    let goal = Proposition::DeclarationIdentity(clause.clone());
+    // The value walk is incomplete if any operand depends directly on storage.
+    if !goal.visit_value_ids(|_| {}) {
+        return Err(refused);
+    }
+    match certify(goal) {
+        Err(error)
+            if matches!(
+                error.reason,
+                RefusalReason::Unproved(
+                    UnprovedCause::NoDerivation | UnprovedCause::NoRuleForGoalForm
+                )
+            ) =>
+        {
+            Err(refused)
+        }
+        verdict => verdict,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

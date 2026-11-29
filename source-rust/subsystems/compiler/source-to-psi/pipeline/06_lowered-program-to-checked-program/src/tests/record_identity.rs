@@ -776,3 +776,33 @@ First satisfies Choice<{carrier}> {{
         );
     }
 }
+
+#[test]
+fn a_guarded_identity_needs_the_guard_that_excludes_the_other_alternative() {
+    let program = "use {omega}/language/core/foundation.omg as proof;
+public machine law(a: bool, b: bool, guard: bool)
+requires (guard || |proof|::Identity::<bool>(a,b)), !guard
+ensures |proof|::Identity::<bool>(a,b) {}";
+    let accepted = check_implementation(program);
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+    let opposite_guard = program.replace(", !guard", ", guard");
+    let refused = check_implementation(&opposite_guard);
+    assert!(
+        matches!(refused, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "{refused:?}"
+    );
+
+    let overwritten = "use {omega}/language/core/foundation.omg as proof;
+public machine law(a: @mutable bool, b: bool, guard: bool)
+requires (guard || |proof|::Identity::<bool>($a,b)), !guard
+ensures |proof|::Identity::<bool>($a,b)
+{ $a = !b; }";
+    let refused = check_implementation(overwritten);
+    assert!(
+        matches!(refused, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "{refused:?}"
+    );
+}

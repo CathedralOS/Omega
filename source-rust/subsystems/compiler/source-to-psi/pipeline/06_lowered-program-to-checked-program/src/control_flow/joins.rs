@@ -1406,27 +1406,22 @@ pub(crate) fn check<'a>(
                 if let Proposition::DeclarationIdentity(clause) = &goal
                     && !clause.is_float_meaning()
                 {
-                    if clause.integer_subjects().is_some() {
-                        match certify(goal.clone()) {
-                            Err(refusal)
-                                if matches!(refusal.reason, RefusalReason::Unproved(_)) => {}
-                            verdict => return verdict,
-                        }
-                    }
-                    return crate::equality::discharge(
-                        machine.module,
-                        machine.lowered,
-                        tables,
-                        machine.graph,
-                        machine.storage,
-                        point,
-                        obligation,
-                        clause,
-                        machine.law_instances.instances,
-                        machine.law_instances.identities,
-                        &mut machine.storage.at_entry(references, tables),
-                    )
-                    .map(Discharged::Identity);
+                    return crate::decide_identity(clause, certify, || {
+                        crate::equality::discharge(
+                            machine.module,
+                            machine.lowered,
+                            tables,
+                            machine.graph,
+                            machine.storage,
+                            point,
+                            obligation,
+                            clause,
+                            machine.law_instances.instances,
+                            machine.law_instances.identities,
+                            &mut machine.storage.at_entry(references, tables),
+                        )
+                        .map(Discharged::Identity)
+                    });
                 }
                 certify(goal)
             });
