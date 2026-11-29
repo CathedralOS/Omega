@@ -16,52 +16,6 @@ use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 
-machine hex_nibble(n: u8) -> u8 {
-    transition n < 10 {
-        true -> (48 + n),
-        _ -> (55 + n)
-    }
-}
-
-machine dump_pe64_hex(label: @[u8], img: @|pe64|::Pe64Image) reaches |process_authority|::StandardOutput {
-    |console|::Console::write_line(label);
-    row(img, 0);
-    |console|::Console::write_line("--- END PE64 HEX ---");
-
-    machine row(img: @|pe64|::Pe64Image, off: u64) reaches |process_authority|::StandardOutput {
-        transition off <= 9184 {
-            true -> emit_row(img, off),
-            _ -> {}
-        }
-    }
-
-    machine emit_row(img: @|pe64|::Pe64Image, off: u64) reaches |process_authority|::StandardOutput
-    requires off <= 9184 {
-        let mutable line: [u8; 64];
-        fill(img, off, 0, @mutable line);
-        |console|::Console::write_line(@line[..]);
-        transition { _ -> row(img, off + 32) }
-    }
-
-    machine fill(img: @|pe64|::Pe64Image, off: u64, k: u64, line: @mutable [u8; 64])
-    requires off <= 9184 {
-        transition k < 32 {
-            true -> step_f(img, off, k, line),
-            _ -> {}
-        }
-    }
-
-    machine step_f(img: @|pe64|::Pe64Image, off: u64, k: u64, line: @mutable [u8; 64])
-    requires off <= 9184, k < 32 {
-        let b: u8 = img.bytes[off + k];
-        let hi: u8 = (b >> 4) & 15;
-        let lo: u8 = b & 15;
-        line[k * 2] = hex_nibble(hi);
-        line[k * 2 + 1] = hex_nibble(lo);
-        transition { _ -> fill(img, off, k + 1, line) }
-    }
-}
-
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     let mutable ts: |lex|::TokenStream;
     let mutable prog: |arena|::ProgramArena;
@@ -120,12 +74,6 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
     machine all_pass(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) {
         |console|::Console::write_line("PASS [Layer 6 — pass4_emit/pe64_test.omg + elf64]: 11/11 groups passed");
         |console|::Console::write_line("ALL 6 MARK III LAYERS PASSED (55/55 groups).");
-
-        // Emit native Windows PE32+ Win32 file I/O test binary (reads in.omg -> writes out.exe):
-        let demo_io: [u8; 413] = "machine finish(n: u64) -> u8 requires n <= 16384 { let w: u64 = __io_write_out(n); (w & 255) as u8 } machine step(i: u64, n: u64) -> u8 requires i < 16384, n <= 16384 { let b: u8 = __io_in_get(i); __io_out_set(i, b); copy(i + 1, n) } machine copy(i: u64, n: u64) -> u8 requires n <= 16384 { transition i < n { true -> step(i, n), _ -> finish(n) } } machine main() -> u8 { let n: u64 = __io_read_in(); copy(0, n) }";
-        _ = |pe64|::compile_program_to_pe64(@demo_io[..], ts, prog, ir, cs, out, img);
-        dump_pe64_hex("--- BEGIN PE64 DEMO_IO (Win32 file copy) ---", img);
-
         |process_exit|::ProcessExit::exit_process(0);
     }
 

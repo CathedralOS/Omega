@@ -311,13 +311,13 @@ machine spans_eq(src: @[u8], s1: u64, l1: u64, s2: u64, l2: u64) -> bool {
 machine find_param_index(src: @[u8], prog: @|arena|::ProgramArena, first_p: u64, p_cnt: u64, n_s: u64, n_l: u64) -> u64 {
     walk(src, prog, first_p, p_cnt, n_s, n_l, 0)
     machine walk(src: @[u8], prog: @|arena|::ProgramArena, first_p: u64, p_cnt: u64, n_s: u64, n_l: u64, i: u64) -> u64 {
-        transition i < p_cnt && first_p <= 128 && i < 128 && first_p + i < 128 {
+        transition i < p_cnt && first_p <= 256 && i < 256 && first_p + i < 256 {
             true -> check(src, prog, first_p, p_cnt, n_s, n_l, i, first_p + i),
             _ -> 0
         }
     }
     machine check(src: @[u8], prog: @|arena|::ProgramArena, first_p: u64, p_cnt: u64, n_s: u64, n_l: u64, i: u64, slot: u64) -> u64
-    requires i < 128, slot < 128 {
+    requires i < 256, slot < 256 {
         let p: |arena|::Param = prog.params[slot];
         transition spans_eq(src, p.name_start, p.name_len, n_s, n_l) {
             true -> (i + 1), // 1-based parameter index
@@ -645,13 +645,13 @@ machine scan_nested_machines(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, 
     requires i < 509 {
         let next_i: u64 = scan_machine(src, ts, i, 0, prog);
         let new_did: u64 = prog.decl_count;
-        transition next_i > i && new_did > 0 && new_did < 64 {
+        transition next_i > i && new_did > 0 && new_did < 128 {
             true -> tag_parent(src, ts, next_i, end_i, new_did, parent_did, prog),
             _ -> false
         }
     }
     machine tag_parent(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, end_i: u64, new_did: u64, parent_did: u64, prog: @mutable |arena|::ProgramArena) -> bool
-    requires new_did < 64 {
+    requires new_did < 128 {
         prog.decls[new_did].parent_decl = parent_did;
         walk(src, ts, next_i, end_i, 1, parent_did, prog)
     }
@@ -661,7 +661,7 @@ machine scan_top_machine(src: @[u8], ts: @|lex|::TokenStream, idx: u64, flags: u
 requires idx < 509 {
     let next_i: u64 = scan_machine(src, ts, idx, flags, prog);
     let outer_did: u64 = prog.decl_count;
-    transition next_i > idx && outer_did > 0 && outer_did < 64 {
+    transition next_i > idx && outer_did > 0 && outer_did < 128 {
         true -> finish_nested(src, ts, idx, next_i, outer_did, prog),
         _ -> 0
     }
@@ -703,7 +703,7 @@ machine shift_tokens(ts: @mutable |lex|::TokenStream, base: u64) {
 }
 
 machine tag_file_entries(prog: @mutable |arena|::ProgramArena, fid: u64, old_imp: u64, old_decl: u64)
-requires old_imp < 32, old_decl < 64 {
+requires old_imp < 32, old_decl < 128 {
     tag_imps(prog, fid, old_imp + 1);
     tag_decls(prog, fid, old_decl + 1);
     machine tag_imps(prog: @mutable |arena|::ProgramArena, fid: u64, i: u64) {
@@ -718,15 +718,90 @@ requires old_imp < 32, old_decl < 64 {
         transition { _ -> tag_imps(prog, fid, i + 1) }
     }
     machine tag_decls(prog: @mutable |arena|::ProgramArena, fid: u64, i: u64) {
-        transition i <= prog.decl_count && i < 64 {
+        transition i <= prog.decl_count && i < 128 {
             true -> set_d(prog, fid, i),
             _ -> {}
         }
     }
     machine set_d(prog: @mutable |arena|::ProgramArena, fid: u64, i: u64)
-    requires i < 64 {
+    requires i < 128 {
         prog.decls[i].file_id = fid;
         transition { _ -> tag_decls(prog, fid, i + 1) }
+    }
+}
+
+// Stream top-level item boundaries in raw bytes so Pass 1 indexes arbitrarily large files using 512-token chunks.
+machine skip_ws_and_comments(src: @[u8], cur: u64, end: u64) -> u64
+requires end <= src.length {
+    transition cur < end {
+        true -> check(src, cur, end),
+        _ -> end
+    }
+    machine check(src: @[u8], cur: u64, end: u64) -> u64
+    requires cur < end, end <= src.length {
+        let c: u8 = src[cur];
+        transition {
+            c <= 32 -> skip_ws_and_comments(src, cur + 1, end),
+            c == 47 && cur + 1 < end && src[cur + 1] == 47 -> skip_nl(src, cur + 2, end),
+            _ -> cur
+        }
+    }
+    machine skip_nl(src: @[u8], cur: u64, end: u64) -> u64
+    requires end <= src.length {
+        transition cur < end {
+            true -> step_nl(src, cur, end),
+            _ -> end
+        }
+    }
+    machine step_nl(src: @[u8], cur: u64, end: u64) -> u64
+    requires cur < end, end <= src.length {
+        transition src[cur] == 10 {
+            true -> skip_ws_and_comments(src, cur + 1, end),
+            _ -> skip_nl(src, cur + 1, end)
+        }
+    }
+}
+
+machine find_top_item_end(src: @[u8], start: u64, end: u64) -> u64
+requires start <= end, end <= src.length {
+    scan(src, start, end, 0, false)
+
+    machine scan(src: @[u8], i: u64, end: u64, depth: u64, in_str: bool) -> u64
+    requires end <= src.length {
+        transition i < end {
+            true -> step(src, i, end, depth, in_str),
+            _ -> end
+        }
+    }
+    machine step(src: @[u8], i: u64, end: u64, depth: u64, in_str: bool) -> u64
+    requires i < end, end <= src.length {
+        let c: u8 = src[i];
+        transition {
+            in_str && c == 92 && i + 1 < end -> scan(src, i + 2, end, depth, true),
+            in_str && c == 34 -> scan(src, i + 1, end, depth, false),
+            in_str -> scan(src, i + 1, end, depth, true),
+            c == 34 -> scan(src, i + 1, end, depth, true),
+            c == 47 && i + 1 < end && src[i + 1] == 47 -> skip_c(src, i + 2, end, depth),
+            c == 123 && depth < 1000000 -> scan(src, i + 1, end, depth + 1, false),
+            c == 125 && depth == 1 -> (i + 1),
+            c == 125 && depth > 1 -> scan(src, i + 1, end, depth - 1, false),
+            c == 59 && depth == 0 -> (i + 1),
+            _ -> scan(src, i + 1, end, depth, false)
+        }
+    }
+    machine skip_c(src: @[u8], i: u64, end: u64, depth: u64) -> u64
+    requires end <= src.length {
+        transition i < end {
+            true -> step_c(src, i, end, depth),
+            _ -> end
+        }
+    }
+    machine step_c(src: @[u8], i: u64, end: u64, depth: u64) -> u64
+    requires i < end, end <= src.length {
+        transition src[i] == 10 {
+            true -> scan(src, i + 1, end, depth, false),
+            _ -> skip_c(src, i + 1, end, depth)
+        }
     }
 }
 
@@ -743,10 +818,55 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
         let fid: u64 = |arena|::push_file(prog, |arena|::SourceFile { path_start: path_start, path_len: path_len, src_start: src_start, src_len: src_len }, src_start);
         let old_imp: u64 = prog.import_count;
         let old_decl: u64 = prog.decl_count;
-        let lex_ok: bool = fid > 0 && |lex|::lex_slice(@src[src_start .. src_start + src_len], ts);
-        transition lex_ok && old_imp < 32 && old_decl < 64 {
-            true -> run_loop(src, fid, src_start, old_imp, old_decl, ts, prog),
+        transition fid > 0 && old_imp < 32 && old_decl < 128 {
+            true -> run_chunks(src, fid, src_start, src_start + src_len, old_imp, old_decl, ts, prog),
+            _ -> |arena|::fail_program(prog, src_start)
+        }
+    }
+
+    machine run_chunks(src: @[u8], fid: u64, start: u64, end: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
+    requires end <= src.length, old_imp < 32, old_decl < 128 {
+        transition chunk_loop(src, start, end, ts, prog) {
+            true -> mark_ok(prog, fid, old_imp, old_decl),
+            _ -> false
+        }
+    }
+
+    machine chunk_loop(src: @[u8], cur: u64, end: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
+    requires end <= src.length {
+        let item_s: u64 = skip_ws_and_comments(src, cur, end);
+        transition item_s < end {
+            true -> do_chunk(src, item_s, end, ts, prog),
+            _ -> true
+        }
+    }
+
+    machine do_chunk(src: @[u8], item_s: u64, end: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
+    requires item_s < end, end <= src.length {
+        let item_e: u64 = find_top_item_end(src, item_s, end);
+        transition item_e > item_s && item_e <= end {
+            true -> lex_chunk(src, item_s, item_e, end, ts, prog),
+            _ -> |arena|::fail_program(prog, item_s)
+        }
+    }
+
+    machine lex_chunk(src: @[u8], item_s: u64, item_e: u64, end: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
+    requires item_s < item_e, item_e <= end, end <= src.length {
+        let lex_ok: bool = |lex|::lex_slice(@src[item_s .. item_e], ts);
+        transition lex_ok {
+            true -> index_chunk(src, item_s, item_e, end, ts, prog),
             _ -> fail_lex(ts, prog)
+        }
+    }
+
+    machine index_chunk(src: @[u8], item_s: u64, item_e: u64, end: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
+    requires end <= src.length {
+        shift_tokens(ts, item_s);
+        let ok: bool = loop_items(src, ts, 1, prog);
+        |lex|::reset_tokens(ts);
+        transition ok {
+            true -> chunk_loop(src, item_e, end, ts, prog),
+            _ -> false
         }
     }
 
@@ -756,19 +876,8 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
         |arena|::fail_program(prog, pos)
     }
 
-    machine run_loop(src: @[u8], fid: u64, src_start: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool
-    requires old_imp < 32, old_decl < 64 {
-        shift_tokens(ts, src_start);
-        let ok: bool = loop_items(src, ts, 1, prog);
-        |lex|::reset_tokens(ts);
-        transition ok {
-            true -> mark_ok(prog, fid, old_imp, old_decl),
-            _ -> false
-        }
-    }
-
     machine mark_ok(prog: @mutable |arena|::ProgramArena, fid: u64, old_imp: u64, old_decl: u64) -> bool
-    requires old_imp < 32, old_decl < 64 {
+    requires old_imp < 32, old_decl < 128 {
         tag_file_entries(prog, fid, old_imp, old_decl);
         prog.ok = true;
         true

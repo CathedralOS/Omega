@@ -118,10 +118,10 @@ public data ProgramArena {
     file_count: u64;        // Always <= 7.
     imports: [Import; 32];  // :ProgramSentinelZero — live entries 1..=import_count.
     import_count: u64;      // Always <= 31.
-    decls: [Decl; 64];      // :ProgramSentinelZero — live entries 1..=decl_count.
-    decl_count: u64;        // Always <= 63.
-    params: [Param; 128];   // :ProgramSentinelZero — live entries 1..=param_count.
-    param_count: u64;       // Always <= 127.
+    decls: [Decl; 128];     // :ProgramSentinelZero — live entries 1..=decl_count.
+    decl_count: u64;        // Always <= 127.
+    params: [Param; 256];   // :ProgramSentinelZero — live entries 1..=param_count.
+    param_count: u64;       // Always <= 255.
     members: [Member; 128]; // :ProgramSentinelZero — live entries 1..=member_count.
     member_count: u64;      // Always <= 127.
     reqs: [ReqClause; 64];  // :ProgramSentinelZero — live entries 1..=req_count.
@@ -182,12 +182,12 @@ public machine push_import(prog: @mutable ProgramArena, imp: Import, err_pos: u6
 }
 
 public machine push_param(prog: @mutable ProgramArena, p: Param, err_pos: u64) -> bool {
-    transition prog.param_count < 127 {
+    transition prog.param_count < 255 {
         true -> write_param(prog, p),
         _ -> fail_program(prog, err_pos)
     }
     machine write_param(prog: @mutable ProgramArena, p: Param) -> bool
-    requires prog.param_count < 127 {
+    requires prog.param_count < 255 {
         let next: u64 = prog.param_count + 1;
         prog.params[next] = p;
         prog.param_count = next;
@@ -210,12 +210,12 @@ public machine push_member(prog: @mutable ProgramArena, m: Member, err_pos: u64)
 }
 
 public machine push_decl(prog: @mutable ProgramArena, d: Decl, err_pos: u64) -> bool {
-    transition prog.decl_count < 63 {
+    transition prog.decl_count < 127 {
         true -> write_decl(prog, d),
         _ -> fail_program(prog, err_pos)
     }
     machine write_decl(prog: @mutable ProgramArena, d: Decl) -> bool
-    requires prog.decl_count < 63 {
+    requires prog.decl_count < 127 {
         let next: u64 = prog.decl_count + 1;
         prog.decls[next] = d;
         prog.decl_count = next;
