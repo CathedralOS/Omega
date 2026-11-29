@@ -567,6 +567,8 @@ pub(crate) struct ElaborationView<'a> {
 pub(crate) struct PreparedDischarge<'l> {
     private_call_sites: Option<std::sync::Arc<entry_inputs::CallSites>>,
     structures: Option<MachineStructures>,
+    reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
+    invalidated_analyses: Vec<usize>,
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     unreached: Unreached,
     law_instances: Vec<MachineId>,
@@ -689,10 +691,15 @@ pub(crate) fn prepare_discharge<'l>(
     let identities =
         identities.map(|table| equality::check_identity_table(&scope.source().module, table));
     let private_call_sites = scope.private_call_sites.take();
-    let (inferred_calls, inferred_results, structures) = scope.into_inferred();
+    let (inferred_calls, inferred_results, structures, reusable_analyses, mut invalidated_analyses) =
+        scope.into_inferred();
+    invalidated_analyses.sort_unstable();
+    invalidated_analyses.dedup();
     Ok(PreparedDischarge {
         private_call_sites,
         structures,
+        reusable_analyses,
+        invalidated_analyses,
         inhabitation,
         unreached,
         law_instances,
@@ -716,6 +723,8 @@ pub(crate) fn finish_discharge<'m>(
     let PreparedDischarge {
         private_call_sites,
         structures,
+        reusable_analyses: _,
+        invalidated_analyses: _,
         inhabitation,
         unreached,
         law_instances,
@@ -863,9 +872,12 @@ pub(crate) fn discharge_inner(
     laws: &[laws::LawJudgment],
     activity: &mut ProofSearchActivity,
 ) -> Checked<Discharge> {
-    let prepared = prepare_discharge(elaboration, laws, None, activity)?;
+    let mut prepared = prepare_discharge(elaboration, laws, None, activity)?;
+    let reusable = prepared.reusable_analyses.take();
+    let invalidated = std::mem::take(&mut prepared.invalidated_analyses);
     let module = &elaboration.module;
-    let analyses = terminal_semantics::ModuleAnalyses::new(module).map_err(|error| {
+    let analyses =
+        ReplayScope::build_analyses(module, reusable, &invalidated).map_err(|error| {
         refusal(
             RefusalReason::Unsupported,
             error.machine(),

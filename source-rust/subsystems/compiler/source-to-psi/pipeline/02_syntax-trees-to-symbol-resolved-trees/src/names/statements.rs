@@ -478,6 +478,7 @@ mod routing {
                     state_symbol,
                     &call.target,
                     call.target_symbol,
+                    !call.receiver.is_empty(),
                     &mut call.storage.machine_arguments,
                 );
             }

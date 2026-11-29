@@ -97,6 +97,8 @@ pub(crate) fn infer(
                 scope.require(id, predicate, &sites, activity)?;
             }
         }
+        let (reusable, invalidated) = scope.take_reusable_analyses();
+        let reusable_slot = std::sync::Mutex::new(Some((reusable, invalidated)));
         let analyses = std::sync::OnceLock::new();
         let width = if workers > 1 && activity.has_full_search_allowance() {
             wave_len
@@ -109,6 +111,7 @@ pub(crate) fn infer(
             let result = describe_calls(
                 scope,
                 &analyses,
+                &reusable_slot,
                 *id,
                 &sites,
                 false,
@@ -123,6 +126,13 @@ pub(crate) fn infer(
         } else {
             batch.par_iter().with_max_len(1).map(describe).collect()
         };
+        if let Some(Ok(analyses)) = analyses.into_inner() {
+            scope.put_reusable_analyses(analyses.into_reusable());
+        } else if let Some((reusable, invalidated)) =
+            reusable_slot.into_inner().expect("unpoisoned")
+        {
+            scope.restore_reusable_analyses(reusable, invalidated);
+        }
         for (_, searched) in &mut results {
             activity.record_continuation_work(searched);
         }
@@ -166,6 +176,12 @@ fn input_requirement(
 fn describe_calls<'module>(
     scope: &'module crate::ReplayScope<'_>,
     analyses: &std::sync::OnceLock<crate::InferenceAnalyses<'module>>,
+    reusable_slot: &std::sync::Mutex<
+        Option<(
+            Option<terminal_semantics::ReusableModuleAnalyses>,
+            Vec<usize>,
+        )>,
+    >,
     id: MachineId,
     sites: &CallSites,
     recursive: bool,
@@ -202,7 +218,14 @@ fn describe_calls<'module>(
     let mut tables = original.clone();
     let (_, arrivals) = with_prepared_machine(
         scope.formed(),
-        Some(analyses.get_or_init(|| terminal_semantics::ModuleAnalyses::new(&elaboration.module))),
+        Some(analyses.get_or_init(|| {
+            let (reusable, invalidated) = reusable_slot
+                .lock()
+                .expect("unpoisoned")
+                .take()
+                .unwrap_or((None, Vec::new()));
+            crate::ReplayScope::build_analyses(&elaboration.module, reusable, &invalidated)
+        })),
         id,
         &mut tables,
         inhabitation,
