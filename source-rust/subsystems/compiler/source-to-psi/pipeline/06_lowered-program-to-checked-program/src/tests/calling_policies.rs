@@ -14,12 +14,16 @@ const TARGETS: [(&str, &str, &str); 4] = [
     (
         "WindowsX86_64",
         "windows_x86_64_entry_plan",
-        include_str!("../../../../../../../../source/library/system/targets/windows_x86_64/entry.omg"),
+        include_str!(
+            "../../../../../../../../source/library/system/targets/windows_x86_64/entry.omg"
+        ),
     ),
     (
         "LinuxX86_64",
         "linux_x86_64_entry_plan",
-        include_str!("../../../../../../../../source/library/system/targets/linux_x86_64/entry.omg"),
+        include_str!(
+            "../../../../../../../../source/library/system/targets/linux_x86_64/entry.omg"
+        ),
     ),
     (
         "LinuxArm64",
@@ -70,10 +74,7 @@ pub(super) fn prepared(
     .program
 }
 
-fn judged(
-    text: &str,
-    roots: &[&str],
-) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
+fn judged(text: &str, roots: &[&str]) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
     crate::judge_compilation(prepared(
         typed(text),
         roots,
@@ -85,9 +86,7 @@ fn verdict(text: &str, roots: &[&str]) -> String {
     describe_verdicts(judged(text, roots))
 }
 
-fn describe_verdicts(
-    verdicts: Vec<Result<RouteVerdict, crate::CompilationRefusal>>,
-) -> String {
+fn describe_verdicts(verdicts: Vec<Result<RouteVerdict, crate::CompilationRefusal>>) -> String {
     let parts: Vec<String> = verdicts
         .into_iter()
         .map(|verdict| match verdict {
@@ -132,11 +131,16 @@ fn typed_hosted_policy(policy: &str) -> crate::source_state::TypedTrees {
         parse(&mut syntax, id, &tokens).unwrap();
         id
     };
-    let library = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../../../source/library");
+    let library =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../../../source/library");
     let observations = add_file(
-        &library.join("core"), "byte_observation/byte_observation.omg",
-        include_str!("../../../../../../../../source/library/core/byte_observation/byte_observation.omg"),
-        None, source_admission::SourceOrigin::Toolchain,
+        &library.join("core"),
+        "byte_observation/byte_observation.omg",
+        include_str!(
+            "../../../../../../../../source/library/core/byte_observation/byte_observation.omg"
+        ),
+        None,
+        source_admission::SourceOrigin::Toolchain,
     );
     let mut add_system = |name, text| {
         add_file(
@@ -176,7 +180,9 @@ fn each_hosted_calling_policy_is_judged() {
     let mut verdicts = Vec::new();
     for (policy, plan, source) in TARGETS {
         let start = source
-            .find(&format!("{policy}CallingPolicy satisfies |abi|::CallingPolicy"))
+            .find(&format!(
+                "{policy}CallingPolicy satisfies |abi|::CallingPolicy"
+            ))
             .unwrap();
         let end = source[start..]
             .find(
@@ -186,7 +192,11 @@ boundary trait ",
             .unwrap()
             + start;
         let typed = typed_hosted_policy(&source[start..end]);
-        let program = prepared(typed, &[plan], terminal_codec::TerminalPublication::Invocation);
+        let program = prepared(
+            typed,
+            &[plan],
+            terminal_codec::TerminalPublication::Invocation,
+        );
         verdicts.push((policy, describe_verdicts(crate::judge_compilation(program))));
     }
     for (policy, verdict) in &verdicts {
@@ -694,7 +704,8 @@ ensures result == 9
     };
     let declaration = program
         .module
-        .types.structural_types
+        .types
+        .structural_types
         .iter()
         .find(|declaration| declaration.id == callee.structural_parameters[0].structural_type)
         .unwrap();
@@ -815,7 +826,9 @@ ensures result == 9
         Some((call.callee, Construct::Machine))
     );
     assert!(
-        refused.detail.contains("published write frame differs from its body"),
+        refused
+            .detail
+            .contains("published write frame differs from its body"),
         "{refused:?}"
     );
     let mut forged = received.clone();

@@ -37,20 +37,23 @@ fn query_artifact(selected: MachineId) -> Arc<CanonicalTerminalArtifact> {
         field(4, "regions", StructuralFieldType::Structural(view)),
     ];
     let mut declare = |id, name, multiplicity, shape| {
-        module.types.structural_types.push(StructuralTypeDeclaration {
-            id,
-            identity: identities.intern(name),
-            declaration_identity: Default::default(),
-            quotient_carrier: None,
-            multiplicity,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: multiplicity == StructuralMultiplicity::Affine,
-            descriptor_cleanup: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            requires: Vec::new(),
-            shape,
-        });
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                id,
+                identity: identities.intern(name),
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                multiplicity,
+                owns_linear_claim: false,
+                no_code_affine_cleanup: multiplicity == StructuralMultiplicity::Affine,
+                descriptor_cleanup: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                requires: Vec::new(),
+                shape,
+            });
     };
     declare(
         region,

@@ -17,7 +17,7 @@ pub(super) fn load_imports(
     package_inputs: Option<&PackageCompilationInputs>,
     phase: PackageImportPhase,
     timings: &mut CompileTimings,
-    catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+    catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<Vec<PendingPackageImport>, Vec<Diagnostic>> {
     load_source_frontiers(
         source_storage,
@@ -48,7 +48,7 @@ pub(super) fn load_provider_sources(
     routing: SourceRouting<'_>,
     providers: &crate::InterpretedProviderSelections,
     timings: &mut CompileTimings,
-    catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+    catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<(), Vec<Diagnostic>> {
     if providers.is_empty() {
         return Ok(());
@@ -79,7 +79,7 @@ pub(super) fn load_source_frontiers(
     imports: &mut ImportQueue,
     routing: SourceRouting<'_>,
     timings: &mut CompileTimings,
-    catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+    catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<Vec<PendingPackageImport>, Vec<Diagnostic>> {
     let mut retained_requests = Vec::new();
     while let Some(frontier) = imports.take_frontier() {
@@ -92,7 +92,7 @@ pub(super) fn load_source_frontiers(
             _ => frontier,
         };
         for (path, scope) in &frontier {
-            imports.enqueue(source_storage.operator_family_sources(path, *scope)?)?;
+            imports.enqueue(source_storage.operator_family_sources(path, *scope, catalogue)?)?;
         }
         let loaded = crate::source::source_loading::load_source_files(
             frontier,
@@ -106,7 +106,7 @@ pub(super) fn load_source_frontiers(
                     contents,
                     None,
                     SourceResolutionStratum::Base,
-                    catalogue,
+                    &mut catalogue.admission,
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -117,7 +117,12 @@ pub(super) fn load_source_frontiers(
                 .syntax_trees
                 .set_primary_source(first.source_id);
         }
-        let parsed = parse_admitted(source_storage, admitted.into_iter().collect(), timings)?;
+        let parsed = parse_admitted(
+            source_storage,
+            admitted.into_iter().collect(),
+            timings,
+            catalogue,
+        )?;
         let discovered = routing.discover(&parsed, source_storage, &mut retained_requests)?;
         imports.enqueue(discovered)?;
         source_storage.attach_parsed(parsed);
@@ -170,18 +175,22 @@ pub(super) fn parse_admitted(
     storage: &mut SourceStorage,
     admitted: source_admission::LoadedSources,
     timings: &mut CompileTimings,
+    catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<source_compiler::ParsedSourceBatch, Vec<Diagnostic>> {
-    let owners = &storage.package_roots;
-    SourceInput(admitted).append_reusing(
-        &mut storage.syntax_trees,
-        timings,
-        |source| {
-            storage
-                .entry
-                .as_ref()
-                .filter(|entry| entry.path == source.path)
-                .map(|entry| entry.syntax.as_ref())
-                .or_else(|| crate::source::source_imports::retained_unit(owners, &source.path))
-        },
-    )
+    let files = admitted.sources.span_or_empty(admitted.batch);
+    if let Some(entry) = &storage.entry {
+        catalogue.retain_parse(&entry.path, &entry.syntax);
+    }
+    for file in files {
+        if let Some(unit) =
+            crate::source::source_imports::retained_unit(&storage.package_roots, &file.path)
+        {
+            catalogue.retain_parse(&file.path, unit);
+        }
+    }
+    let units = catalogue.parsed_units(files, timings)?;
+    let mut units = units.iter();
+    SourceInput(admitted).append_reusing(&mut storage.syntax_trees, timings, |_| {
+        units.next().map(AsRef::as_ref)
+    })
 }

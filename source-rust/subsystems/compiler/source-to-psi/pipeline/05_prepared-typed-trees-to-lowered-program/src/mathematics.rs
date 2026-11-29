@@ -24,8 +24,7 @@ pub(crate) fn read(
     (subjects, purpose): &(Vec<Option<PackageKeyIdentity>>, DependencyScope),
     captures: crate::SharedReading,
 ) -> Result<MathematicalSignature, Vec<Refusal>> {
-    let mut program =
-        crate::read::Program::with_captures(typed, false, *purpose, captures);
+    let mut program = crate::read::Program::with_captures(typed, false, *purpose, captures);
     program.mathematical = true;
     program.local_summary_scope = Some(crate::read::LocalSummaryScope::Compilation(
         subjects.clone(),

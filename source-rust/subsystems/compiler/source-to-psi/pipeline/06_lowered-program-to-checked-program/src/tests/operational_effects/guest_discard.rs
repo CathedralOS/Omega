@@ -47,7 +47,10 @@ impl TerminalImportAdapter for Gate {
     }
 }
 impl TerminalEffectHandler for Gate {
-    fn poll_effect_readiness(&mut self, _: &TerminalEffect) -> Result<bool, TerminalEffectRejection> {
+    fn poll_effect_readiness(
+        &mut self,
+        _: &TerminalEffect,
+    ) -> Result<bool, TerminalEffectRejection> {
         if self.provider.failing.get() {
             return Err(TerminalEffectRejection::new("provider lost its device"));
         }

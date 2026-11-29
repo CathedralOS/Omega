@@ -123,9 +123,7 @@ impl TypedTrees {
                         .expression_table
                         .static_machine_application_is_valid(supplying)
                     {
-                        return Err(
-                            "Product implementation lost its supplying application",
-                        );
+                        return Err("Product implementation lost its supplying application");
                     }
                     crate::source_state::type_identity::portable_applied_index_identity(
                         self,
@@ -165,9 +163,7 @@ impl TypedTrees {
         } else if self.trait_machine_signature(declaration).is_some() {
             Ok(Some(ProductOperandRole::Requirement))
         } else {
-            Err(
-                "root grant application names neither a provider nor a boundary requirement",
-            )
+            Err("root grant application names neither a provider nor a boundary requirement")
         }
     }
 
@@ -176,8 +172,7 @@ impl TypedTrees {
     pub fn product_requirement_application(
         &self,
         handle: Handle<ProductOperandApplication>,
-    ) -> Result<crate::source_state::ClosedRequirementApplication<'_>, &'static str>
-    {
+    ) -> Result<crate::source_state::ClosedRequirementApplication<'_>, &'static str> {
         if !self.product_operand_applications.is_valid(handle) {
             return Err("Product requirement application has no live prepared row");
         }
@@ -199,12 +194,8 @@ impl TypedTrees {
             .scope
             .scope(self)
             .ok_or("Product requirement application lost its declaring trait scope")?;
-        if !self
-            .requirement_application_matches_contract_scope(application.declaration, &scope)
-        {
-            return Err(
-                "Product requirement application changed its declaring trait scope",
-            );
+        if !self.requirement_application_matches_contract_scope(application.declaration, &scope) {
+            return Err("Product requirement application changed its declaring trait scope");
         }
         Ok(closed)
     }

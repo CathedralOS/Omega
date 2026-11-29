@@ -63,9 +63,10 @@ pub fn collect_root_bindings(
                     .filter(|machine| typed.symbols.symbol_source_is_selected(machine.symbol))
                     .filter(|machine| scope.contains(typed, machine.symbol, machine.is_public))
                     .collect::<Vec<_>>();
-                if candidates.iter().any(|machine| {
-                    typed.symbols.display_path(machine.symbol, "::") == scope.path
-                }) {
+                if candidates
+                    .iter()
+                    .any(|machine| typed.symbols.display_path(machine.symbol, "::") == scope.path)
+                {
                     candidates.retain(|machine| {
                         typed.symbols.display_path(machine.symbol, "::") == scope.path
                     });
@@ -139,17 +140,21 @@ mod tests {
         let tokens = crate::test_support::frontend_fixture::Lexer::new(text)
             .tokenize()
             .expect("source lexes");
-        let syntax = crate::test_support::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
-            .expect("source parses");
-        let resolved = crate::test_support::resolution::resolve(crate::test_support::resolution::ResolutionRequest {
-            syntax,
-            sources: Some(std::sync::Arc::new(sources)),
-            top_level_bindings: Vec::new(),
-            retained_base: None,
-        })
+        let syntax =
+            crate::test_support::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens)
+                .expect("source parses");
+        let resolved = crate::test_support::resolution::resolve(
+            crate::test_support::resolution::ResolutionRequest {
+                syntax,
+                sources: Some(std::sync::Arc::new(sources)),
+                top_level_bindings: Vec::new(),
+                retained_base: None,
+            },
+        )
         .expect("source resolves");
-        let base = crate::test_support::typing::lower_symbol_resolved_trees_to_seeded_base(resolved)
-            .expect("source types");
+        let base =
+            crate::test_support::typing::lower_symbol_resolved_trees_to_seeded_base(resolved)
+                .expect("source types");
         (base.into_typed(), source_id)
     }
 
@@ -205,17 +210,22 @@ mod tests {
             .symbols
             .symbol_source_span(typed.machines()[0].symbol)
             .unwrap();
-        let declarations = crate::ProductDeclarations { typed: std::sync::Arc::new(typed) };
-        let schema = declarations.describe_schema(occurrence, b"Record")
+        let declarations = crate::ProductDeclarations {
+            typed: std::sync::Arc::new(typed),
+        };
+        let schema = declarations
+            .describe_schema(occurrence, b"Record")
             .expect("Record is a visible data declaration");
         let declaration = declarations.typed.data_definitions()[0].symbol;
         assert_eq!(schema.canonical_path, "Record");
         assert_eq!(
             schema.declaration,
-            crate::source_symbols::retain_declaration(&declarations.typed.symbols, declaration).unwrap()
+            crate::source_symbols::retain_declaration(&declarations.typed.symbols, declaration)
+                .unwrap()
         );
-        let error =
-            declarations.describe_schema(occurrence, b"main").unwrap_err();
+        let error = declarations
+            .describe_schema(occurrence, b"main")
+            .unwrap_err();
         assert!(error.contains("names no data declaration"), "{error}");
     }
 

@@ -148,11 +148,7 @@ fn every_rank_obligation_of_an_accepted_loop_has_checked_evidence() {
     // machine countdown(remaining: u32) -> u32 terminates by remaining
     //   { remaining > 0 -> countdown(remaining - 1); 0 }
     let mut elaboration = lower_ranked(less_one(), witnessed(0));
-    let result = discharge(
-        &mut elaboration,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .unwrap();
+    let result = discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap();
     let rows = verdicts(&elaboration, &result, 1, ranked);
     // One shared well-foundedness question and one comparison on each of
     // the cycle's two edges: the edge beneath the head and the jump back.
@@ -574,7 +570,11 @@ fn suffix_parser_proves_each_members_own_distance_and_cuts_the_cycle() {
             }
         }
     }
-    assert_eq!(activity.started(), searches_before_replay, "replay searched for new evidence");
+    assert_eq!(
+        activity.started(),
+        searches_before_replay,
+        "replay searched for new evidence"
+    );
     assert!(
         strict > 0 && preserving > 0,
         "the parser must both hand off and consume"
@@ -758,11 +758,7 @@ fn tampered(change: impl FnOnce(&mut terminal_psi::TerminalNaturalCycle)) -> Ref
         panic!("the loop is ranked");
     };
     change(&mut cycles[0]);
-    discharge(
-        &mut elaboration,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .unwrap_err()
+    discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap_err()
 }
 
 #[test]
@@ -817,11 +813,8 @@ fn a_terminating_machine_with_an_unranked_cycle_is_refused() {
     let mut elaboration = lower_ranked(less_one(), None);
     elaboration.module.machines[0].contract.termination =
         semantic_vocabulary::Termination::Terminates;
-    let refusal = discharge(
-        &mut elaboration,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .unwrap_err();
+    let refusal =
+        discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap_err();
     assert_eq!(refusal.reason, RefusalReason::Unsupported);
     assert_eq!(
         refusal.detail,

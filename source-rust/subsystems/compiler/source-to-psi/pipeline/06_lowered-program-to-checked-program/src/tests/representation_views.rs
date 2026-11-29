@@ -443,20 +443,25 @@ machine take(bytes: @[u8]) { }";
     )
     .validate_all()
     .expect("the original element owns its count evidence");
-    let mut wrappers = changed.module.types.structural_types.iter().filter_map(|row| {
-        let terminal_psi::StructuralTypeShape::Record { fields, .. } = &row.shape else {
-            return None;
-        };
-        let [field] = fields.as_slice() else {
-            return None;
-        };
-        let terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(integer)) =
-            field.field_type
-        else {
-            return None;
-        };
-        (integer.bits() == Some(8) && integer.sign() == IntegerSign::Unsigned).then_some(row.id)
-    });
+    let mut wrappers = changed
+        .module
+        .types
+        .structural_types
+        .iter()
+        .filter_map(|row| {
+            let terminal_psi::StructuralTypeShape::Record { fields, .. } = &row.shape else {
+                return None;
+            };
+            let [field] = fields.as_slice() else {
+                return None;
+            };
+            let terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(integer)) =
+                field.field_type
+            else {
+                return None;
+            };
+            (integer.bits() == Some(8) && integer.sign() == IntegerSign::Unsigned).then_some(row.id)
+        });
     let wrapper = wrappers
         .next()
         .expect("the source retains its ByteBox declaration");

@@ -2,8 +2,6 @@
 //! Parsing and typing produce the requests; these tests supply completed host
 //! events without executing another Build activation.
 
-use syntax_trees_to_symbol_resolved_trees::resolution;
-use symbol_resolved_trees_to_typed_trees as typing;
 use super::{
     CompositionMode, ProviderPlanningContext, ProviderSelection,
     collect_product_provider_selections,
@@ -17,7 +15,9 @@ use semantic_vocabulary::source_selections::ProductTarget;
 use source_admission::SourceOrigin;
 use source_provenance::DependencyScope;
 use std::sync::Arc;
+use symbol_resolved_trees_to_typed_trees as typing;
 use symbols::SymbolHandle;
+use syntax_trees_to_symbol_resolved_trees::resolution;
 
 const PRELUDE: &str = r#"
 public data Build { marker: u64; }
@@ -168,8 +168,10 @@ impl Fixture {
             match &mut syntax {
                 None => {
                     syntax = Some(
-                        crate::test_support::frontend_fixture::parse_syntax_trees_with_id(id, &tokens)
-                            .unwrap(),
+                        crate::test_support::frontend_fixture::parse_syntax_trees_with_id(
+                            id, &tokens,
+                        )
+                        .unwrap(),
                     )
                 }
                 Some(syntax) => {
@@ -263,16 +265,13 @@ impl Fixture {
 
 #[test]
 fn a_runnable_product_batch_requires_a_named_implementation() {
-    let pass = include_str!(
-        "../../../tests/fixtures/build/pass/product_declaration_batch/main.omg"
-    );
-    let fail = include_str!(
-        "../../../tests/fixtures/build/fail/product_declaration_batch/main.omg"
-    );
-    let expected = include_str!(
-        "../../../tests/fixtures/build/fail/product_declaration_batch/expected.txt"
-    )
-    .trim();
+    let pass =
+        include_str!("../../../tests/fixtures/build/pass/product_declaration_batch/main.omg");
+    let fail =
+        include_str!("../../../tests/fixtures/build/fail/product_declaration_batch/main.omg");
+    let expected =
+        include_str!("../../../tests/fixtures/build/fail/product_declaration_batch/expected.txt")
+            .trim();
     assert_eq!(
         pass, fail,
         "only the selected provider changes in the Build twin"

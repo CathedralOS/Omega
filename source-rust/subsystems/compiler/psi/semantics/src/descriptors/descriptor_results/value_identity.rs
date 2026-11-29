@@ -28,11 +28,9 @@ pub struct ValueIdentityAnalysis<'a> {
     analysis: DescriptorAnalysis<'a>,
     cuts: BTreeMap<DescriptorPosition, QueryResult<payload_reachability::Reachability>>,
     flows: BTreeMap<DescriptorPosition, QueryResult<IdentityFlow>>,
-    actuals:
-        BTreeMap<(DescriptorPosition, StructuralArgument), QueryResult<DescriptorLocation>>,
+    actuals: BTreeMap<(DescriptorPosition, StructuralArgument), QueryResult<DescriptorLocation>>,
     values: BTreeMap<(ValueIdentitySeed, DescriptorPosition), BTreeSet<DescriptorLocation>>,
-    results:
-        BTreeMap<(ValueIdentitySeed, InvocationSite, StructuralArgument), QueryResult<()>>,
+    results: BTreeMap<(ValueIdentitySeed, InvocationSite, StructuralArgument), QueryResult<()>>,
 }
 
 impl<'a> ValueIdentityAnalysis<'a> {
@@ -83,8 +81,7 @@ impl<'a> ValueIdentityAnalysis<'a> {
         if position_rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err("value identity operation is ambiguous");
         }
-        let positions = if let Some((first, last)) =
-            position_rows.first().zip(position_rows.last())
+        let positions = if let Some((first, last)) = position_rows.first().zip(position_rows.last())
         {
             let first = first.0.get();
             let length = last
@@ -209,9 +206,7 @@ impl<'a> ValueIdentityAnalysis<'a> {
                     .as_structural()
                     .ok_or("value identity seed has no structural result")?;
                 if position == observation {
-                    return Err(
-                        "value identity result has not completed before its observation",
-                    );
+                    return Err("value identity result has not completed before its observation");
                 }
                 (position, DescriptorLocation::whole(result.place), false)
             }
@@ -308,9 +303,7 @@ impl<'a> ValueIdentityAnalysis<'a> {
                                 .successors
                                 .iter()
                                 .enumerate()
-                                .filter(|(ordinal, _)| {
-                                    relevant.includes_edge(*position, *ordinal)
-                                })
+                                .filter(|(ordinal, _)| relevant.includes_edge(*position, *ordinal))
                                 .map(|(_, edge)| edge.clone())
                                 .collect(),
                             ..Default::default()

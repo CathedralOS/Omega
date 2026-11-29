@@ -13,6 +13,8 @@ Build, see
 
 An integer `Identity<T>(x, y)` in a contract retains its declared type and both operands in Psi. Naming that proposition with a `let` produces the same clause as writing it directly. The checker can then verify where a proof moves between typed identity and integer comparison.
 
+For a fixed array, lowering names the literal element paths that the machine or its contracts use. Dynamic indices retain the identity of their selector. Zero initialization and restoration still owe the requirements of the element type and any separately qualified index.
+
 Each emitted Psi machine carries the instruction catalog target required by its source body. When recursive transitions share a machine, their bodies must admit a common target.
 
 For a supplier export, this stage records which checked implementation supplies each member of the exported requirement. A target's private provider selection is separate, even when the two records satisfy the same requirement.
@@ -22,6 +24,12 @@ declared. Stage 05 adds its parameter types, result type and body to the
 mathematical signature. The kernel checks the definition even if no caller
 uses it. Applying the first arguments of a function leaves a term of the
 remaining function type. [Named mathematical definitions](../../../../../../wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)
+
+A mathematical function can construct a generic sum and match its cases.
+Stage 05 uses the same inductive declaration for open type parameters and
+closed types. Each constructor takes those types in declaration order. A
+match supplies one branch per case and binds its declared payload fields.
+The kernel checks the branch results at the function's declared type.
 
 Data that contains itself by value has no storage, so a machine over it never
 runs. Such declarations take a second route: [mathematics.rs](src/mathematics.rs)
@@ -1408,6 +1416,11 @@ A use of a named constant arrives with the symbol selected in its source scope.
 Lowering reads the materialized initializer on that declaration and keeps the
 use's source location. A target-dependent constant whose evaluation is pending
 retains its target observation.
+
+A scalar reference identifies the complete type of its referent's storage.
+For example, retaining `Small` on a mutable borrow of `u32 in Small` publishes
+the qualifier on the primitive storage row. The reference keeps its own lifetime.
+A domain on a record referent is carried at the path through the reference.
 
 ## How identity is fixed
 

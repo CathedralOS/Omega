@@ -413,6 +413,7 @@ pub(crate) fn prepare_closure<'source>(
             }
         };
     let mut source = crate::SourceCorrespondence {
+        entries: compilation.entries.to_vec(),
         forms: vec![primary_source],
     };
     let mut templates = Vec::new();
@@ -667,8 +668,7 @@ fn prepare_witnesses<'source>(
                         purpose,
                         outcome_subjects: Some(subjects),
                         callee_summaries: Some(callee_summaries),
-                        parallel_machines: worker_budget::current_workers() > 1
-                            && wave_end - next < 2,
+                        parallel_machines: worker_budget::current_workers() > 1,
                     },
                 )?;
                 // A witness can use the same generic declaration as the selected

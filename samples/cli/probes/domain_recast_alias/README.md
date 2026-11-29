@@ -1,10 +1,7 @@
-# domain_recast_alias
+# Retaining a domain through a mutable borrow
 
-First sample retaining a domain through a mutable recast:
-`@mutable value as @mutable u32` on a `u32 in Small` field stays
-`@mutable u32 in Small` — both views denote the same
-established value set; the view suspends the owner until
-its last use, then `main.value` reads again.
+`@mutable main.value as =Small` keeps the same qualified scalar on the borrowed field.
+The probe reads the field through the view, then through the owner after
+the view's last use. Its entry returns normally.
 
-Compile-checked only: no standard-library dependency and no
-`Main::exit` — run a check target, not native.
+Run `mbx xtask sample-gate --filter probes/domain_recast_alias` to compare native and Psi execution.

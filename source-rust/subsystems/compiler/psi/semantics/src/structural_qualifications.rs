@@ -44,8 +44,8 @@ use terminal_psi::{
     TargetMachineCallable, TerminalMachine, TerminalModule, Terminator,
 };
 
-use crate::domain_issuance::{DeniedEstablishment, excludes_machine, issuer_route_authorizes};
 use crate::descriptors::row_source::DescriptorRowSource;
+use crate::domain_issuance::{DeniedEstablishment, excludes_machine, issuer_route_authorizes};
 
 /// The one rule a lowered structural value breaks, and in which machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -532,7 +532,8 @@ impl<'a> DefaultRequirements<'a> {
             // Snapshot demand names predicate operands. Restoring storage additionally
             // owes the value's content, which predicate clauses cannot establish.
             if !domain.complete_predicate_theory
-                || matches!(demand, DefaultDemand::Restoration) && domain.content_projection.is_some()
+                || matches!(demand, DefaultDemand::Restoration)
+                    && domain.content_projection.is_some()
             {
                 return Err(self.error("a named default has no complete storage predicate theory"));
             }
@@ -645,12 +646,6 @@ impl<'a> DefaultRequirements<'a> {
                 let element_has_defaults = self.type_has_defaults(*element)?;
                 let mut selected = Vec::new();
                 let mut all = element_has_defaults;
-                if all && let DefaultDemand::Snapshot(observed) = demand
-                    && let Some(indices) = observed(root, path, *length)
-                {
-                    selected.extend(indices.into_iter().filter(|index| index < length));
-                    all = false;
-                }
                 if let Some(row) = self.declared.row(root) {
                     for qualified in &row.2.projected {
                         let Some(suffix) =
@@ -691,18 +686,58 @@ impl<'a> DefaultRequirements<'a> {
                         }
                     }
                 }
+                // A wildcard applies its predicate to every element. Only observed
+                // coordinates need snapshot identities. Explicit index qualifications
+                // above and the independent restoration obligations remain exact.
+                if all
+                    && let DefaultDemand::Snapshot(observed) = demand
+                    && let Some(indices) = observed(root, path, *length)
+                {
+                    selected.extend(indices.into_iter().filter(|index| index < length));
+                    all = false;
+                }
                 selected.sort_unstable();
                 selected.dedup();
-                let visit = |index| {
+                let mut visit = |index| {
                     path.push(StructuralPathSegment::FixedIndex(index));
-                    let result = self.walk(root, path, *element, demand, active, result);
+                    let before = result.len();
+                    let walked = self.walk(root, path, *element, demand, active, result);
                     path.pop();
-                    result
+                    walked.map(|()| result.len() != before)
                 };
-                if all {
-                    (0..*length).try_for_each(visit)?;
+                if all && zero {
+                    // An indexed qualification may distinguish its element. Every
+                    // other element starts with the same type, zero case, and
+                    // wildcard qualifications. If its active fields owe no clauses,
+                    // walking the rest cannot add an obligation.
+                    let prefix = selected
+                        .iter()
+                        .enumerate()
+                        .take_while(|(i, index)| **index == *i as u64)
+                        .count();
+                    let representative = prefix as u64;
+                    for &index in &selected[..prefix] {
+                        visit(index)?;
+                    }
+                    if representative < *length {
+                        if visit(representative)? {
+                            for index in representative + 1..*length {
+                                visit(index)?;
+                            }
+                        } else {
+                            for &index in &selected[prefix..] {
+                                visit(index)?;
+                            }
+                        }
+                    }
+                } else if all {
+                    for index in 0..*length {
+                        visit(index)?;
+                    }
                 } else {
-                    selected.into_iter().try_for_each(visit)?;
+                    for index in selected {
+                        visit(index)?;
+                    }
                 }
             }
             // A symbolic zero has no individual element coordinates. The
@@ -820,7 +855,8 @@ impl<'a> DefaultRequirements<'a> {
                             value,
                             ..
                         } if value.access == terminal_psi::StructuralAccess::Owned
-                    ) && root == displayed_root && path == displayed_path;
+                    ) && root == displayed_root
+                        && path == displayed_path;
                     if !delivers_to_backing {
                         self.append_lost(&mut result, displayed_root, displayed_path, root, &path)?;
                     }
@@ -852,9 +888,7 @@ impl<'a> DefaultRequirements<'a> {
         }
         self.changed_storage(module, operation, before, references, &mut |changed| {
             match changed {
-                Changed::Containing { root, path } => {
-                    self.append_routed(&mut result, root, &path)
-                }
+                Changed::Containing { root, path } => self.append_routed(&mut result, root, &path),
                 Changed::Replaced {
                     displayed_root,
                     displayed_path,
@@ -897,11 +931,15 @@ impl<'a> DefaultRequirements<'a> {
                 .ok()
                 .and_then(|position| self.domains[position].establishment_routes.as_deref())
                 .ok_or_else(|| self.error("a routed owner names a domain with no routes"))?;
-            let authorized = self.machine.declaration.as_ref().is_some_and(|declaration| {
-                routes.iter().any(|route| {
-                    issuer_route_authorizes(module, self.machine, declaration, route)
-                })
-            });
+            let authorized = self
+                .machine
+                .declaration
+                .as_ref()
+                .is_some_and(|declaration| {
+                    routes.iter().any(|route| {
+                        issuer_route_authorizes(module, self.machine, declaration, route)
+                    })
+                });
             if !authorized {
                 return Ok(Some(owner));
             }
@@ -1218,14 +1256,19 @@ impl<'a> DefaultRequirements<'a> {
                 }
                 let unique = references
                     .location(self.machine.id, before, &location)
-                    .ok_or_else(|| self.error("default restoration has no unique incoming lender"))?;
+                    .ok_or_else(|| {
+                        self.error("default restoration has no unique incoming lender")
+                    })?;
                 let ty = self
                     .declared
                     .row(unique.root)
                     .map(|row| row.1)
                     .ok_or_else(|| self.error("default restoration lost its incoming carrier"))?;
-                let path = crate::descriptor_lifetimes::descriptor_path(self.types, ty, &unique.path)
-                    .ok_or_else(|| self.error("default restoration lost its incoming storage path"))?;
+                let path =
+                    crate::descriptor_lifetimes::descriptor_path(self.types, ty, &unique.path)
+                        .ok_or_else(|| {
+                            self.error("default restoration lost its incoming storage path")
+                        })?;
                 (unique.root, path)
             };
             selected.extend_from_slice(suffix);
@@ -1275,10 +1318,18 @@ impl<'a> DefaultRequirements<'a> {
         // A representation view can change an element's nominal identity.
         // Only declared subobjects carry their own type invariant into the call.
         let handback = match write {
-            WindowWrite::ExclusiveCall(displayed) if path.iter().all(|step| {
-                matches!(step, StructuralPathSegment::AllElements
-                    | StructuralPathSegment::Case(_) | StructuralPathSegment::Field(_))
-            }) => Some(displayed),
+            WindowWrite::ExclusiveCall(displayed)
+                if path.iter().all(|step| {
+                    matches!(
+                        step,
+                        StructuralPathSegment::AllElements
+                            | StructuralPathSegment::Case(_)
+                            | StructuralPathSegment::Field(_)
+                    )
+                }) =>
+            {
+                Some(displayed)
+            }
             _ => None,
         };
         let mut empty_inventory = true;
@@ -1320,8 +1371,9 @@ impl<'a> DefaultRequirements<'a> {
                 // an invariant on the original, potentially longer collection.
                 if length == window_depth
                     && row.requires.is_empty()
-                    && let StructuralTypeShape::ElementView { element: expected, .. } =
-                        self.declaration(displayed)?.shape
+                    && let StructuralTypeShape::ElementView {
+                        element: expected, ..
+                    } = self.declaration(displayed)?.shape
                     && matches!(
                         row.shape,
                         StructuralTypeShape::ElementView { element, .. }
@@ -1473,22 +1525,39 @@ impl<'a> DefaultRequirements<'a> {
     /// are used only as goals, never as evidence that a mutable value satisfies
     /// its own default.
     pub fn clause(&self, required: &DefaultRequirement) -> Judged<Proposition> {
-        match required.origin {
-            DefaultClause::Type(position) => self
-                .declaration(required.carrier)?
-                .requires
-                .get(position)
-                .cloned()
-                .ok_or_else(|| self.error("a default type clause is absent")),
+        required
+            .clause(self.types, self.domains)
+            .map_err(|detail| self.error(detail))
+    }
+}
+
+impl DefaultRequirement {
+    /// Resolve the declaration supplying this restoration goal. Only the
+    /// type and domain catalogs enter this lookup after the goal is formed.
+    pub fn clause(
+        &self,
+        types: &[StructuralTypeDeclaration],
+        domains: &[StructuralDomainDeclaration],
+    ) -> Result<Proposition, &'static str> {
+        match self.origin {
+            DefaultClause::Type(position) => {
+                let owner = types
+                    .binary_search_by_key(&self.carrier, |row| row.id)
+                    .map_err(|_| "a default requirement names an absent carrier")?;
+                types[owner]
+                    .requires
+                    .get(position)
+                    .cloned()
+                    .ok_or("a default type clause is absent")
+            }
             DefaultClause::Domain(id) => {
-                let row = self
-                    .domains
+                let row = domains
                     .binary_search_by_key(&id, |row| row.id)
                     .ok()
-                    .map(|position| &self.domains[position])
-                    .filter(|row| row.carrier == required.carrier)
-                    .ok_or_else(|| self.error("a default domain clause is absent"))?;
-                default_domain_clause(self.types, row).map_err(|detail| self.error(detail))
+                    .map(|position| &domains[position])
+                    .filter(|row| row.carrier == self.carrier)
+                    .ok_or("a default domain clause is absent")?;
+                default_domain_clause(types, row)
             }
         }
     }
@@ -1574,8 +1643,7 @@ fn zero_defaults_supported(
         StructuralTypeShape::FixedArray {
             element,
             length:
-                terminal_psi::ArrayExtent::Parameter { .. }
-                | terminal_psi::ArrayExtent::Application(_),
+                terminal_psi::ArrayExtent::Parameter { .. } | terminal_psi::ArrayExtent::Application(_),
         } => {
             let supported = types
                 .binary_search_by_key(element, |row| row.id)
@@ -1724,7 +1792,8 @@ impl crate::substitution::clauses::ClauseBindings for DefaultBindings {
 
 fn domain(module: &TerminalModule, id: StructuralDomainId) -> Option<&StructuralDomainDeclaration> {
     module
-        .types.structural_domains
+        .types
+        .structural_domains
         .binary_search_by_key(&id, |domain| domain.id)
         .ok()
         .map(|index| &module.types.structural_domains[index])
@@ -2073,16 +2142,24 @@ fn validate_change(
             let casts = places.partition_casts.get_or_init(|| {
                 crate::content_transformations::partition::checked_casts(module, places.machine)
             });
-            let casts = casts.as_ref().map_err(|detail| StructuralQualificationError {
-                machine,
-                detail,
-                violation: None,
-            })?;
+            let casts = casts
+                .as_ref()
+                .map_err(|detail| StructuralQualificationError {
+                    machine,
+                    detail,
+                    violation: None,
+                })?;
             if *referent || !casts.contains(&(change.edge, change.destination, *id)) {
-                return malformed(machine, "a structural cast needs a proved transfer of this exact content projection");
+                return malformed(
+                    machine,
+                    "a structural cast needs a proved transfer of this exact content projection",
+                );
             }
             if change.establishments.iter().any(|row| row.domain == *id) {
-                return malformed(machine, "transferring conserved content cannot also introduce it");
+                return malformed(
+                    machine,
+                    "transferring conserved content cannot also introduce it",
+                );
             }
             true
         } else {
@@ -3512,11 +3589,9 @@ fn validate_access_policies(module: &TerminalModule) -> Judged<()> {
         // rules are checked below; profile observations and reach still need
         // their actual supply/lifecycle consumers.
         // Description-only plans can still be validated separately.
-        if domain
-            .access_policy
-            .as_ref()
-            .is_some_and(|plan| plan.requires_observation_backing() || plan.reach.services().len() != 0)
-        {
+        if domain.access_policy.as_ref().is_some_and(|plan| {
+            plan.requires_observation_backing() || plan.reach.services().len() != 0
+        }) {
             return malformed(
                 None,
                 "memory access checks for these saved rules are not implemented yet",
@@ -3590,7 +3665,8 @@ fn validate_shape_from_facts(
 
 fn validate_change_owners(module: &TerminalModule) -> Judged<()> {
     if module
-        .types.structural_qualification_changes
+        .types
+        .structural_qualification_changes
         .iter()
         .any(|change| module.machine(change.machine).is_none())
     {
@@ -3613,7 +3689,8 @@ pub fn byte_qualification_change_judgments_in(
     let places = Declared::new(machine)?;
     let mut changes = std::collections::BTreeMap::new();
     for change in module
-        .types.structural_qualification_changes
+        .types
+        .structural_qualification_changes
         .iter()
         .filter(|change| change.machine == machine.id)
     {

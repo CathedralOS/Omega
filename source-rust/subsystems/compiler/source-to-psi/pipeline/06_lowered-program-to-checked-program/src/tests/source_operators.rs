@@ -71,7 +71,10 @@ machine entry() -> bool {
     first(@mutable packet, 2u64) == 11u8
 }
 "#;
-    assert_operator_value(operator_program(&super::boundary_calls::typed(source)), true);
+    assert_operator_value(
+        operator_program(&super::boundary_calls::typed(source)),
+        true,
+    );
 }
 
 #[test]
@@ -507,11 +510,8 @@ fn logical_callable_witnesses_capture_headers_without_reading_indexed_bodies() {
             }
             let witness = witness
                 .expect("logical refinement reads the complete header, not its uninvoked body");
-            crate::prove_callable_refinement(
-                witness,
-                &mut crate::ProofSearchActivity::default(),
-            )
-            .expect("the public callable contract refines the requirement");
+            crate::prove_callable_refinement(witness, &mut crate::ProofSearchActivity::default())
+                .expect("the public callable contract refines the requirement");
         }
     }
 }
@@ -728,9 +728,8 @@ fn stored_byte_view_reads_keep_the_declarations_lifetime() {
 
 #[test]
 fn core_policy_comparisons_keep_the_selected_mixed_operand_signature() {
-    let source = include_str!(
-        "../../tests/fixtures/operators/run/core_policy_operator_selection/main.omg"
-    );
+    let source =
+        include_str!("../../tests/fixtures/operators/run/core_policy_operator_selection/main.omg");
     let mut typed = super::boundary_calls::typed(source);
     assert_operator_value(operator_program(&typed), true);
     let comparison = typed

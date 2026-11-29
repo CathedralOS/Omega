@@ -217,7 +217,7 @@ impl<'a> Storage<'a> {
                 // A borrowed formal has the same backing as its incoming
                 // loan. Use that backing for reads and overlapping writes.
                 let backed = self.backing(references, &leaf, block, 0, concerns)?;
-                self.observations[index(block.get())]
+                self.forming().observations[index(block.get())]
                     .at_entry
                     .entry(backed.place)
                     .or_insert(value);
@@ -313,7 +313,7 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         operation: &Operation,
     ) -> Checked<Vec<Proposition>> {
-        let Some(values) = self.returned_contents.get(index(operation.id.get())) else {
+        let Some(values) = self.boundaries.calls.get(index(operation.id.get())) else {
             return Ok(Vec::new());
         };
         let concerns = Construct::Operation(operation.id);
@@ -435,7 +435,7 @@ impl<'a> Storage<'a> {
         }
         let concerns = Construct::Machine;
         let mut owners = Vec::new();
-        for (slot, held) in self.initial_contents.iter().enumerate() {
+        for (slot, held) in self.boundaries.entry.iter().enumerate() {
             if held.is_none() {
                 continue;
             }
@@ -547,7 +547,7 @@ impl EntryOwner<'_, '_> {
         let held = storage
             .interned(self.tables, leaf, concerns)
             .map_err(crate::Unbound::Refused)?
-            .and_then(|place| storage.initial_contents.get(index(place.get())).copied())
+            .and_then(|place| storage.boundaries.entry.get(index(place.get())).copied())
             .flatten()
             .ok_or(crate::Unbound::Unproved(
                 "no operation names the field, so its entry content has no value identity",

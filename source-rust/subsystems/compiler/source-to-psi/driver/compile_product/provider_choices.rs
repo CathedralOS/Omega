@@ -243,15 +243,16 @@ fn declaration<'a>(
                     "provider policy lost its exact complete static application",
                 ));
             }
-            let retained = typed.product_operand_applications.get(
-                provider_choice_inputs::source_application(identity.application),
-            );
-            let actual = typed
-                .product_operand_application_identity(
-                    provider_choice_inputs::source_application(
+            let retained =
+                typed
+                    .product_operand_applications
+                    .get(provider_choice_inputs::source_application(
                         identity.application,
-                    ),
-                )
+                    ));
+            let actual = typed
+                .product_operand_application_identity(provider_choice_inputs::source_application(
+                    identity.application,
+                ))
                 .map_err(diagnostic)?;
             if retained.role != Some(role)
                 || retained.declaration != identity.symbol
