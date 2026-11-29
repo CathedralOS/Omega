@@ -69,6 +69,64 @@ machine build(plan: @mutable BuildPlan) {
 }
 
 #[test]
+fn a_successor_can_describe_a_supplied_boundary_with_a_calling_policy() {
+    let scratch = project::stage(
+        "staged-calling-boundary",
+        &[
+            (
+                "device/build.omg",
+                r#"use {omega}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "device" };
+    let mutable standard: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    |dependency|::with_alias(@mutable standard, "std");
+    _ = |dependency|::add(plan, standard);
+}"#,
+            ),
+            (
+                "device/api.omg",
+                r#"use {std}/calling.omg as abi;
+public boundary trait Device: |abi|::Calling<Policy> {
+    machine read() -> u64 reaches none crashes none;
+}
+public Policy satisfies |abi|::CallingPolicy {
+    machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        |abi|::BoundaryPlanResult::Rejected { reason: |abi|::CallingPolicyRejection {
+            reason: "no native provider" as + |abi|::Utf8
+        } }
+    }
+}"#,
+            ),
+            (
+                "consumer/build.omg",
+                r#"use {omega}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {
+    _ = |dependency|::add(plan, |dependency|::from_source(Source::Path { location: "../device" }));
+    plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
+}"#,
+            ),
+            (
+                "consumer/configure.omg",
+                r#"use {omega}/build/dependency.omg;
+use {device}/api.omg;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "consumer" };
+    let device: DependencyDescription = |dependency|::from_source(Source::Path { location: "../device" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|api|::Device>(plan)];
+    _ = |dependency|::add(plan, device, @allowed[..]);
+}"#,
+            ),
+            ("consumer/main.omg", "public machine result() -> u64 { 42 }"),
+        ],
+    );
+    let (success, report) = project::status(&project::omega(
+        &scratch.path().join("consumer"),
+        &["build", "--target", "linux_x86_64", "build.omg"],
+    ));
+    assert!(success, "{report}");
+}
+
+#[test]
 fn a_build_cannot_register_a_library_for_its_own_activation() {
     let source = r#"use {omega}/build/dependency.omg;
 machine build(plan: @mutable BuildPlan) {

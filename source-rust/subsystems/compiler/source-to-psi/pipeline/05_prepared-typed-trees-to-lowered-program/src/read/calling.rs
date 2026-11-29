@@ -351,12 +351,18 @@ impl Program<'_> {
             let declaration = typed
                 .normalized_hermetic_symbol_identity(scope.declaration.symbol)
                 .map_err(|reason| crate::read::unavailable(context, reason))?;
+            // Explicit nominations select Product calling contracts. A boundary
+            // read only to complete its inherited contract belongs to this compilation.
+            let nominated = applications.contains(environment)
+                || entries.iter().any(|entry| entry.application == environment);
+            let purpose = if nominated {
+                source_provenance::DependencyScope::Product
+            } else {
+                self.purpose
+            };
             let schema =
                 crate::source_state::service_declarations::projection::from_typed_application(
-                    crate::source_state::provider_declarations::ProviderPlanningContext::new(
-                        typed,
-                        source_provenance::DependencyScope::Product,
-                    ),
+                    ProviderPlanningContext::new(typed, purpose),
                     scope.clone(),
                 )
                 .map_err(|diagnostic| crate::read::unavailable(context, diagnostic.message))?;
@@ -375,9 +381,7 @@ impl Program<'_> {
             let request = match (requests.next(), requests.next()) {
                 (Some(request), None) => Some(request),
                 (None, None)
-                    if self.boundary_parent_contracts.contains(environment)
-                        && !applications.contains(environment)
-                        && !entries.iter().any(|entry| entry.application == environment) =>
+                    if self.boundary_parent_contracts.contains(environment) && !nominated =>
                 {
                     None
                 }
@@ -411,6 +415,13 @@ impl Program<'_> {
                         .join("; "),
                 )
             })?;
+            // The projection owns the arguments of an inherited contract. An
+            // unapplied boundary can be mentioned from several lexical owners.
+            let argument_owner = if nominated {
+                scope.argument_owner
+            } else {
+                schema.argument_owner
+            };
             let mut matched = None;
             for instance in instances {
                 let candidate = AppliedTraitScope::new(
@@ -436,7 +447,7 @@ impl Program<'_> {
                     )
                 })?;
                 if candidate == owner
-                    && instance.argument_owner == scope.argument_owner
+                    && instance.argument_owner == argument_owner
                     && matched.replace(instance).is_some()
                 {
                     return Err(crate::read::unavailable(
