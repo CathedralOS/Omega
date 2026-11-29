@@ -300,9 +300,11 @@ impl SourcePublication {
 }
 
 #[cfg(test)]
-fn judge_authored_product(
+fn judge_authored_product_with_roster(
     source: &str,
     entry: &str,
+    include_subject: bool,
+    select_as_entry: bool,
 ) -> Result<AcceptedTerminalSource, Vec<Diagnostic>> {
     let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x46; 32]).unwrap();
     let library = crate::test_support::fixture_repository::root().join("source/library");
@@ -323,14 +325,22 @@ fn judge_authored_product(
         .expect("the authored package entry")
         .symbol;
     let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let subjects_with_package = [Some(package)];
+    let subjects: &[Option<semantic_vocabulary::PackageKeyIdentity>] = if include_subject {
+        &subjects_with_package
+    } else {
+        &[]
+    };
+    let entries = if select_as_entry { &[entry][..] } else { &[] };
+    let selected = if select_as_entry { &[] } else { &[entry][..] };
     judge_terminal_source(
         prepared,
         TerminalSourceCompilation {
-            entries: &[entry],
-            subjects: &[Some(package)],
+            entries,
+            subjects,
             purpose: source_provenance::DependencyScope::Product,
             declaration_metadata: &[],
-            selected: &[],
+            selected,
             bindings: &[],
             calling: None,
             providers: None,
@@ -338,6 +348,14 @@ fn judge_authored_product(
         },
         terminal_codec::TerminalPublication::Invocation,
     )
+}
+
+#[cfg(test)]
+fn judge_authored_product(
+    source: &str,
+    entry: &str,
+) -> Result<AcceptedTerminalSource, Vec<Diagnostic>> {
+    judge_authored_product_with_roster(source, entry, true, true)
 }
 
 #[test]
@@ -353,6 +371,8 @@ fn a_machine_index_selects_an_opaque_owner_without_giving_a_field_record_runtime
         format!("{declarations} machine preserve<'storage>(x: {owner}) -> {owner} {{ move x }}");
     judge_authored_product(&opaque, "preserve")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
+    judge_authored_product_with_roster(&opaque, "preserve", false, false)
+        .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
 
     let record = format!(
         "{declarations} data Owner<const F: Worker> {{ value: u8; }}
@@ -365,6 +385,23 @@ fn a_machine_index_selects_an_opaque_owner_without_giving_a_field_record_runtime
         diagnostics::join_messages(&refused).contains("mathematical declaration of `observe`"),
         "{refused:?}"
     );
+
+    // Even with an empty subject roster, selecting `observe` must refuse
+    // executable storage for a finite record indexed by a machine binder.
+    for select_as_entry in [false, true] {
+        let Err(refused) =
+            judge_authored_product_with_roster(&record, "observe", false, select_as_entry)
+        else {
+            panic!(
+                "empty-roster selection (select_as_entry={select_as_entry}) must refuse machine-indexed finite record"
+            );
+        };
+        assert!(
+            diagnostics::join_messages(&refused)
+                .contains("finite-layout data cannot take a static machine binder"),
+            "{refused:?}"
+        );
+    }
 }
 
 #[test]

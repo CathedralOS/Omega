@@ -190,9 +190,18 @@ impl Program<'_> {
     /// Whether the declaration of `data` takes a static machine parameter,
     /// as the proof family `Sequence<S, const At: Sampler<S>>` and the
     /// opaque execution owner `ReadyActivation` both do.
-    fn has_machine_binder(&self, data: &DataDefinition) -> bool {
+    pub(super) fn has_machine_binder(&self, data: &DataDefinition) -> bool {
+        let template = data
+            .generic_instance
+            .and_then(
+                |origin| match self.typed.type_reference_table.type_reference(origin) {
+                    TypeReferenceNode::Generic { base_symbol, .. } => Some(*base_symbol),
+                    _ => None,
+                },
+            )
+            .unwrap_or(data.symbol);
         self.typed
-            .unique_data_definition_by_symbol(data.symbol)
+            .unique_data_definition_by_symbol(template)
             .is_some_and(|template| {
                 self.typed
                     .data_type_parameters(template)
