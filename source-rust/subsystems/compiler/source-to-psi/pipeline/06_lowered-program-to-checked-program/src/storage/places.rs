@@ -860,6 +860,9 @@ pub(crate) struct Reaching {
     /// Only an actual selected dispatch payload may condition type provenance.
     /// Ordinary reads, value equations and initialization leave this absent.
     selected_payload_case: Option<StructuralCaseId>,
+    /// A join may forget which case was selected while still observing the
+    /// same storage boundary on every arrival.
+    use_case_edges: bool,
     remaining: usize,
     crossed_entries: Vec<bool>,
     // Entries whose current selector evaluations justify a reaching store.
@@ -4785,7 +4788,8 @@ impl<'a> Storage<'a> {
                         budget.add_supply(destination, Supply::Direct(changed));
                         continue;
                     }
-                    if let Asked::Case(_, excluded) = asked
+                    if budget.use_case_edges
+                        && let Asked::Case(_, excluded) = asked
                         && let Some(selected) = self.case_on_edge(
                             references,
                             tables,
@@ -4853,6 +4857,7 @@ impl<'a> Storage<'a> {
             initialization: Initialization::NotAsked,
             observations: Observations::None,
             selected_payload_case: None,
+            use_case_edges: true,
             remaining: self.reaching_budget,
             crossed_entries: vec![false; self.graph.block_count()],
             selector_entries: Vec::new(),
@@ -5087,11 +5092,9 @@ impl<'a> Storage<'a> {
         }))
     }
 
-    /// A membership test of a sum that still holds the case it held at a
-    /// storage boundary computes that boundary's name of the case, so a
-    /// branch on the test decides the name on each edge, and what an entry
-    /// clause or a guarantee states over the name is known there. A test
-    /// structure decides already needs no equation: the edge says it.
+    /// Relate a membership result to the case held at the point of the
+    /// observation. A known case determines a Boolean even when the caller
+    /// returns the result directly. A boundary name tracks an unknown case.
     fn membership_equation(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -5130,13 +5133,15 @@ impl<'a> Storage<'a> {
             up_to,
             concerns,
         };
-        Ok(match held.case_at(&sum, case)? {
-            Some(CaseAnswer::Named(name)) => Some(Proposition::Equal(
-                ScalarTerm::value(result.id, result.scalar_type),
-                ScalarTerm::value(name, ScalarType::Boolean),
-            )),
-            Some(CaseAnswer::Holds(_)) | None => None,
-        })
+        let observed = match held.case_at(&sum, case)? {
+            Some(CaseAnswer::Named(name)) => ScalarTerm::value(name, ScalarType::Boolean),
+            Some(CaseAnswer::Holds(truth)) => ScalarTerm::Boolean(truth),
+            None => return Ok(None),
+        };
+        Ok(Some(Proposition::Equal(
+            ScalarTerm::value(result.id, result.scalar_type),
+            observed,
+        )))
     }
 
     /// What a read learns from the type of the storage it reads: each
@@ -9636,9 +9641,10 @@ impl Held<'_, '_> {
     fn case_at(&mut self, sum: &Lineage, case: StructuralCaseId) -> Checked<Option<CaseAnswer>> {
         let storage = self.storage;
         let concerns = self.concerns;
-        let mut read = |excluded| {
+        let mut read = |excluded, use_case_edges| {
             let mut budget = storage.budget();
             budget.used = self.point;
+            budget.use_case_edges = use_case_edges;
             storage.reaching(
                 self.references,
                 self.tables,
@@ -9648,20 +9654,21 @@ impl Held<'_, '_> {
                 concerns,
             )
         };
-        match read(None)? {
+        let named = |place, after: Option<OperationId>| {
+            let names = match after {
+                None => Some(storage.entry_case_names.as_slice()),
+                Some(call) => storage
+                    .returned_case_names
+                    .get(index(call.get()))
+                    .map(Vec::as_slice),
+            };
+            names
+                .and_then(|names| case_name(names, place, case))
+                .map(CaseAnswer::Named)
+        };
+        match read(None, true)? {
             Reached::Case(selected) => return Ok(Some(CaseAnswer::Holds(selected == case))),
-            Reached::NamedCase { place, after } => {
-                let names = match after {
-                    None => Some(storage.entry_case_names.as_slice()),
-                    Some(call) => storage
-                        .returned_case_names
-                        .get(index(call.get()))
-                        .map(Vec::as_slice),
-                };
-                return Ok(names
-                    .and_then(|names| case_name(names, place, case))
-                    .map(CaseAnswer::Named));
-            }
+            Reached::NamedCase { place, after } => return Ok(named(place, after)),
             _ => {}
         }
 
@@ -9675,12 +9682,18 @@ impl Held<'_, '_> {
         if !cases.iter().any(|declared| declared.id == case) {
             return Ok(None);
         }
-        if read(Some(case))? == Reached::ExcludedCase {
+        if read(Some(case), true)? == Reached::ExcludedCase {
             return Ok(Some(CaseAnswer::Holds(false)));
         }
         for other in cases.iter().filter(|declared| declared.id != case) {
-            if read(Some(other.id))? != Reached::ExcludedCase {
-                return Ok(None);
+            if read(Some(other.id), true)? != Reached::ExcludedCase {
+                // A case decision refines a boundary observation. When paths
+                // disagree on that refinement, their unchanged boundary can
+                // still identify the Boolean. Writes stay on the reaching walk.
+                return Ok(match read(None, false)? {
+                    Reached::NamedCase { place, after } => named(place, after),
+                    _ => None,
+                });
             }
         }
         Ok(Some(CaseAnswer::Holds(true)))
