@@ -16,8 +16,12 @@ pub(super) fn has_operation(
     executed: &[ExecutedProductSelection],
     operation: BuildOperation,
 ) -> bool {
-    declared.iter().any(|request| request.operation == operation)
-        || executed.iter().any(|event| event.request.operation == operation)
+    declared
+        .iter()
+        .any(|request| request.operation == operation)
+        || executed
+            .iter()
+            .any(|event| event.request.operation == operation)
 }
 
 type OccurrenceKey = (usize, usize, usize);
@@ -27,10 +31,7 @@ fn key(typed: &TypedTrees, request: &ProductDeclarationRequest) -> OccurrenceKey
     (span.source_id.0, span.span.start, span.span.end)
 }
 
-pub fn refusal(
-    request: &ProductDeclarationRequest,
-    reason: impl Into<String>,
-) -> Vec<Diagnostic> {
+pub fn refusal(request: &ProductDeclarationRequest, reason: impl Into<String>) -> Vec<Diagnostic> {
     vec![Diagnostic::error(reason).with_source_span(request.source_span)]
 }
 

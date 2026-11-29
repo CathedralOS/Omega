@@ -167,12 +167,12 @@ pub(crate) fn owned_conformance_namespace(
     or fresh invocation parameters. Referenced map rows capture nothing.
 */
 pub(super) struct DeclarationTypeScopes {
-    owned: Vec<(SymbolHandle, Vec<TypeParameter>)>,
+    owned: arena::HandleKeyMap<SymbolHandle, Vec<TypeParameter>>,
 }
 
 impl DeclarationTypeScopes {
     pub(super) fn of(program: &SymbolResolvedTrees) -> Result<Self, Vec<diagnostics::Diagnostic>> {
-        let mut owned = Vec::new();
+        let mut owned = arena::HandleKeyMap::default();
         let mut diagnostics = Vec::new();
         for conformance in program.conformances.iter() {
             for row in conformance
@@ -187,18 +187,18 @@ impl DeclarationTypeScopes {
                         continue;
                     }
                 };
-                if owned.iter().any(|(owner, _)| *owner == machine) {
+                if owned.contains_key(&machine) {
                     diagnostics.push(diagnostics::Diagnostic::error(
                         "owned conformance realization has ambiguous enclosing capture scope",
                     ));
                     continue;
                 }
-                owned.push((
+                owned.insert(
                     machine,
                     program
                         .data_type_parameters(conformance.type_parameters)
                         .to_vec(),
-                ));
+                );
             }
         }
         for machine in program
@@ -209,7 +209,7 @@ impl DeclarationTypeScopes {
             let parent = program.machines.get(machine.lexical_parent);
             let mut parameters = program.machine_type_parameters(parent).to_vec();
             parameters.extend(evidence_type_parameters(&parent.conformance_bounds));
-            if let Some((_, inherited)) = owned.iter().find(|(owner, _)| *owner == parent.symbol) {
+            if let Some(inherited) = owned.get(&parent.symbol) {
                 parameters = declaration_type_scope(&parameters, inherited);
             }
             if let Some(data) = program.data_definition_by_symbol(parent.attached_data_symbol) {
@@ -218,12 +218,10 @@ impl DeclarationTypeScopes {
                     program.data_type_parameters(data.type_parameters),
                 );
             }
-            if let Some((_, inherited)) =
-                owned.iter_mut().find(|(owner, _)| *owner == machine.symbol)
-            {
+            if let Some(inherited) = owned.get_mut(&machine.symbol) {
                 *inherited = declaration_type_scope(inherited, &parameters);
             } else {
-                owned.push((machine.symbol, parameters));
+                owned.insert(machine.symbol, parameters);
             }
         }
         if diagnostics.is_empty() {
@@ -234,14 +232,7 @@ impl DeclarationTypeScopes {
     }
 
     pub(super) fn parameters(&self, machine: SymbolHandle) -> &[TypeParameter] {
-        let mut owners = self.owned.iter().filter(|(owner, _)| *owner == machine);
-        let Some((_, parameters)) = owners.next() else {
-            return &[];
-        };
-        if owners.next().is_some() {
-            return &[];
-        }
-        parameters
+        self.owned.get(&machine).map(Vec::as_slice).unwrap_or(&[])
     }
 }
 
@@ -280,24 +271,26 @@ pub(super) fn attached_machines(program: &SymbolResolvedTrees) -> AttachedMachin
 }
 
 fn attached_machine_list(program: &SymbolResolvedTrees) -> Vec<AttachedMachine> {
+    let mut closed_ordinals = vec![false; program.machines.len()];
+    let mut closed_symbols = arena::HandleKeyMap::default();
+    for row in program.conformances.iter().flat_map(|c| &c.rows) {
+        if row.source.owns_realization() {
+            if let Some(index) = row.provisional_realization_ordinal {
+                if let Some(closed) = closed_ordinals.get_mut(index) {
+                    *closed = true;
+                }
+            } else if row.realization_machine.is_valid() {
+                closed_symbols.insert(row.realization_machine, ());
+            }
+        }
+    }
     program
         .machines
         .iter()
         .enumerate()
         .filter_map(|(ordinal, machine)| {
-            let closed_realization = program.conformances.iter().any(|conformance| {
-                let rows = &conformance.rows;
-                rows.iter().any(|row| {
-                    row.source.owns_realization()
-                        && row.provisional_realization_ordinal.map_or_else(
-                            || {
-                                row.realization_machine.is_valid()
-                                    && row.realization_machine == machine.symbol
-                            },
-                            |selected| selected == ordinal,
-                        )
-                })
-            });
+            let closed_realization =
+                closed_ordinals[ordinal] || closed_symbols.get(&machine.symbol).is_some();
             (!closed_realization
                 && machine.symbol.is_valid()
                 && machine.attached_data_symbol.is_valid()

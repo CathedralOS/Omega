@@ -57,9 +57,7 @@ impl DescriptorAnalysis<'_> {
                 origins.extend(
                     self.replay
                         .substitute_result(machine, before, call, origin)
-                        .ok_or(
-                            "descriptor result origin could not be substituted at the call",
-                        )?,
+                        .ok_or("descriptor result origin could not be substituted at the call")?,
                 );
             }
         }

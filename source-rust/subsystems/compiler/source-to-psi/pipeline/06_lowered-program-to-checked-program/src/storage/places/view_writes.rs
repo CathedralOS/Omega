@@ -60,8 +60,7 @@ impl<'a> Storage<'a> {
                             })
                     {
                         let actual = self.argument(argument, concerns)?;
-                        let actual =
-                            self.payload_descriptors(&actual, may_upgrade, concerns)?;
+                        let actual = self.payload_descriptors(&actual, may_upgrade, concerns)?;
                         inventory.descriptors.extend(actual.descriptors);
                         inventory.unknown_contents.extend(actual.unknown_contents);
                     }
@@ -210,12 +209,9 @@ impl<'a> Storage<'a> {
                 }
             }
             for descriptor in write.inventory.descriptors {
-                for backing in self.payload_backings(
-                    references,
-                    &descriptor,
-                    (block, position),
-                    concerns,
-                )? {
+                for backing in
+                    self.payload_backings(references, &descriptor, (block, position), concerns)?
+                {
                     writes.push(Logged {
                         destination: descriptor.clone(),
                         backing: Backing::direct(backing),
@@ -230,9 +226,11 @@ impl<'a> Storage<'a> {
         if writes.is_empty() {
             return Ok(());
         }
-        self.log.extend(writes);
+        self.forming().log.extend(writes);
         // Reaching walks choose the latest write in reverse operation order.
-        self.log.sort_by_key(|row| (row.block, row.position));
+        self.forming()
+            .log
+            .sort_by_key(|row| (row.block, row.position));
         Ok(())
     }
 
@@ -339,7 +337,9 @@ impl<'a> Storage<'a> {
                     .zip(call.contract.structural_parameters)
                 {
                     let scoped_address = actual.path.is_empty()
-                        && step.invocation_addresses.contains(&DescriptorLocation::whole(actual.place));
+                        && step
+                            .invocation_addresses
+                            .contains(&DescriptorLocation::whole(actual.place));
                     if !scoped_address
                         && formal.access != StructuralAccess::Owned
                         && matches!(
@@ -619,11 +619,7 @@ impl<'a> Storage<'a> {
                     .ok_or_else(|| {
                         self.foreign(concerns, "incoming payload lost its descriptor type")
                     })?;
-                    if !self
-                        .declaration(row, concerns)?
-                        .shape
-                        .is_view_descriptor()
-                    {
+                    if !self.declaration(row, concerns)?.shape.is_view_descriptor() {
                         return Err(self.unsupported(
                             concerns,
                             "incoming payload is not an authenticated view descriptor",

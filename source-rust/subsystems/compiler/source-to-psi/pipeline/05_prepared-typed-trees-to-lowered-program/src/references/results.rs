@@ -633,20 +633,17 @@ fn publish_results(
             .map_err(|reason| unavailable(selection.caller, reason))?;
         }
     }
-    let graph =
-        terminal_semantics::descriptor_results::terminal_borrowed_storage_graph_with_generic_calls(
-            module,
+    let analyses = ModuleAnalyses::new(module).map_err(|error| graph_unavailable(module, error))?;
+    let graph = analyses
+        .borrowed_storage_closure(
             selected.iter().copied(),
-            &[],
             nominal_calls,
-            &terminal_check_tables::contracts::scoped_requirement_addresses(&module.machines, schemas),
+            &terminal_check_tables::contracts::scoped_requirement_addresses(
+                &module.machines,
+                schemas,
+            ),
         )
         .map_err(|error| graph_unavailable(module, error))?;
-    // A returned generic value can carry a loan from a view inside an input
-    // record. Keep those views during replay, even though the return header
-    // names only the references found by `reference_result_contents`.
-    let analyses = ModuleAnalyses::new(module).map_err(|error| graph_unavailable(module, error))?;
-    let graph = DescriptorRows::from(graph);
     let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
     let mut published = Vec::with_capacity(selected.len());
     for id in selected {
@@ -1006,13 +1003,17 @@ fn publish_parents(
         return Ok(());
     }
     let roots = queries.iter().map(|(machine, _, _, _)| machine.id);
-    let graph = terminal_semantics::descriptor_results::terminal_borrowed_storage_graph_with_generic_calls(
-        module, roots, &[], &NO_NOMINAL_CALLS,
-        &terminal_check_tables::contracts::scoped_requirement_addresses(&module.machines, schemas),
-    )
-        .map_err(|error| graph_unavailable(module, error))?;
     let analyses = ModuleAnalyses::new(module).map_err(|error| graph_unavailable(module, error))?;
-    let graph = DescriptorRows::from(graph);
+    let graph = analyses
+        .borrowed_storage_closure(
+            roots,
+            &NO_NOMINAL_CALLS,
+            &terminal_check_tables::contracts::scoped_requirement_addresses(
+                &module.machines,
+                schemas,
+            ),
+        )
+        .map_err(|error| graph_unavailable(module, error))?;
     let summaries = &module_summaries(module);
     let solve_machine = |query: (
         &terminal_psi::TerminalMachine,

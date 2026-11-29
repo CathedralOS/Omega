@@ -13,6 +13,8 @@ Build, see
 
 An integer `Identity<T>(x, y)` in a contract retains its declared type and both operands in Psi. Naming that proposition with a `let` produces the same clause as writing it directly. The checker can then verify where a proof moves between typed identity and integer comparison.
 
+For a fixed array, lowering names the literal element paths that the machine or its contracts use. Dynamic indices retain the identity of their selector. Zero initialization and restoration still owe the requirements of the element type and any separately qualified index.
+
 Each emitted Psi machine carries the instruction catalog target required by its source body. When recursive transitions share a machine, their bodies must admit a common target.
 
 For a supplier export, this stage records which checked implementation supplies each member of the exported requirement. A target's private provider selection is separate, even when the two records satisfy the same requirement.

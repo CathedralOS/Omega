@@ -299,10 +299,7 @@ impl Program<'_> {
                 }
                 ExpressionKind::Boolean(_) => {
                     field.value_type
-                        == ValueType::Scalar(
-                            ScalarType::Boolean,
-                            crate::body::Qualification::NONE,
-                        )
+                        == ValueType::Scalar(ScalarType::Boolean, crate::body::Qualification::NONE)
                 }
                 _ => false,
             };

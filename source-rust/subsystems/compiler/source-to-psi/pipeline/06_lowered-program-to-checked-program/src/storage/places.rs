@@ -106,8 +106,8 @@ mod contents;
 mod goal_observations;
 mod leaves;
 mod loans;
-mod view_writes;
 mod log;
+mod view_writes;
 
 #[cfg(test)]
 pub(crate) use loans::reference_graph;
@@ -396,14 +396,124 @@ fn asked_root(asked: Asked<'_>) -> PlaceId {
     asked.place().root
 }
 
-/// Logical values indexed by exact place at its owner's entry and by
-/// (call, place) on return. The producer lists snapshots in (place, boundary) order, so
-/// duplicate or exchanged identities cannot change which leaf a clause names.
-struct Contents {
+/// Lowering fixes the snapshot names and control-flow shape before inference
+/// can publish contracts. Each proof phase reads the same boundary indices.
+pub(crate) struct StorageBoundaries {
     entry: Vec<Option<ValueId>>,
     calls: Vec<Vec<(ExactPlaceId, ValueId)>>,
     entry_cases: Vec<CaseName>,
     call_cases: Vec<Vec<CaseName>>,
+    reaching_budget: usize,
+}
+
+impl StorageBoundaries {
+    pub(crate) fn form(
+        machine: MachineId,
+        lowered: &TerminalMachine,
+        tables: &MachineTables,
+        graph: &Graph,
+    ) -> Checked<std::sync::Arc<Self>> {
+        // First, because every lineage below is read through the place
+        // table's parent links.
+        log::places_are_interned(machine, tables)?;
+        let reaching_budget = lowered
+            .blocks
+            .iter()
+            .map(|block| {
+                block.operations.len()
+                    + block
+                        .terminator
+                        .successor_block_arguments()
+                        .iter()
+                        .map(|arguments| arguments.len())
+                        .sum::<usize>()
+            })
+            .sum::<usize>()
+            + 1;
+        let mut contents = Self {
+            reaching_budget,
+            entry: vec![None; tables.places.len()],
+            calls: vec![Vec::new(); graph.operation_count()],
+            entry_cases: Vec::new(),
+            call_cases: vec![Vec::new(); graph.operation_count()],
+        };
+        let mut previous = None;
+        let mut previous_case = None;
+        for (value, row) in tables.values.iter() {
+            if let ValueOrigin::StorageCase { place, case, after } = row.origin {
+                let key = (place, after, case);
+                if previous_case.is_some_and(|previous| previous >= key) {
+                    return Err(refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine,
+                        Construct::Value(value),
+                        "storage case values are not in the order of their places, boundaries and cases",
+                    ));
+                }
+                previous_case = Some(key);
+                if index(place.get()) >= tables.places.len() {
+                    return Err(refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine,
+                        Construct::Value(value),
+                        "case of a place past the end of this machine",
+                    ));
+                }
+                let name = CaseName { place, case, value };
+                match after {
+                    None => contents.entry_cases.push(name),
+                    Some(call) => contents
+                        .call_cases
+                        .get_mut(index(call.get()))
+                        .ok_or_else(|| {
+                            refusal(
+                                RefusalReason::ForeignIdentity,
+                                machine,
+                                Construct::Value(value),
+                                "storage case names a call past the end of this machine",
+                            )
+                        })?
+                        .push(name),
+                }
+                continue;
+            }
+            let ValueOrigin::StorageContent { place, after } = row.origin else {
+                continue;
+            };
+            let key = (place, after);
+            if previous.is_some_and(|previous| previous >= key) {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    machine,
+                    Construct::Value(value),
+                    "storage content values are not in the order of their leaves and call boundaries",
+                ));
+            }
+            previous = Some(key);
+            let entry = contents.entry.get_mut(index(place.get())).ok_or_else(|| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    machine,
+                    Construct::Value(value),
+                    "content of a place past the end of this machine",
+                )
+            })?;
+            if let Some(call) = after {
+                let returned = contents.calls.get_mut(index(call.get())).ok_or_else(|| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine,
+                        Construct::Value(value),
+                        "storage content names a call past the end of this machine",
+                    )
+                })?;
+                returned.push((place, value));
+            } else {
+                *entry = Some(value);
+            }
+        }
+        Ok(std::sync::Arc::new(contents))
+    }
 }
 
 /// The Boolean that names whether one sum place holds one case at a
@@ -448,7 +558,7 @@ fn case_name(names: &[CaseName], place: ExactPlaceId, case: StructuralCaseId) ->
         .map(|found| names[found].value)
 }
 
-/// The names of one sum arrive in increasing value order from `initial_contents`.
+/// The names of one sum arrive in increasing value order from `StorageBoundaries::form`.
 /// Both the disjunction and every exclusion therefore have canonical operand order.
 fn sum_case_premises(names: &[CaseName]) -> impl Iterator<Item = Proposition> {
     let holds = |name: &CaseName, value| {
@@ -476,95 +586,6 @@ fn sum_case_premises(names: &[CaseName]) -> impl Iterator<Item = Proposition> {
         })
     });
     std::iter::once(some).chain(exclusions)
-}
-
-fn initial_contents(
-    machine: MachineId,
-    tables: &MachineTables,
-    operations: usize,
-) -> Checked<Contents> {
-    let mut contents = Contents {
-        entry: vec![None; tables.places.len()],
-        calls: vec![Vec::new(); operations],
-        entry_cases: Vec::new(),
-        call_cases: vec![Vec::new(); operations],
-    };
-    let mut previous = None;
-    let mut previous_case = None;
-    for (value, row) in tables.values.iter() {
-        if let ValueOrigin::StorageCase { place, case, after } = row.origin {
-            let key = (place, after, case);
-            if previous_case.is_some_and(|previous| previous >= key) {
-                return Err(refusal(
-                    RefusalReason::ForeignIdentity,
-                    machine,
-                    Construct::Value(value),
-                    "storage case values are not in the order of their places, boundaries and cases",
-                ));
-            }
-            previous_case = Some(key);
-            if index(place.get()) >= tables.places.len() {
-                return Err(refusal(
-                    RefusalReason::ForeignIdentity,
-                    machine,
-                    Construct::Value(value),
-                    "case of a place past the end of this machine",
-                ));
-            }
-            let name = CaseName { place, case, value };
-            match after {
-                None => contents.entry_cases.push(name),
-                Some(call) => contents
-                    .call_cases
-                    .get_mut(index(call.get()))
-                    .ok_or_else(|| {
-                        refusal(
-                            RefusalReason::ForeignIdentity,
-                            machine,
-                            Construct::Value(value),
-                            "storage case names a call past the end of this machine",
-                        )
-                    })?
-                    .push(name),
-            }
-            continue;
-        }
-        let ValueOrigin::StorageContent { place, after } = row.origin else {
-            continue;
-        };
-        let key = (place, after);
-        if previous.is_some_and(|previous| previous >= key) {
-            return Err(refusal(
-                RefusalReason::ForeignIdentity,
-                machine,
-                Construct::Value(value),
-                "storage content values are not in the order of their leaves and call boundaries",
-            ));
-        }
-        previous = Some(key);
-        let entry = contents.entry.get_mut(index(place.get())).ok_or_else(|| {
-            refusal(
-                RefusalReason::ForeignIdentity,
-                machine,
-                Construct::Value(value),
-                "content of a place past the end of this machine",
-            )
-        })?;
-        if let Some(call) = after {
-            let returned = contents.calls.get_mut(index(call.get())).ok_or_else(|| {
-                refusal(
-                    RefusalReason::ForeignIdentity,
-                    machine,
-                    Construct::Value(value),
-                    "storage content names a call past the end of this machine",
-                )
-            })?;
-            returned.push((place, value));
-        } else {
-            *entry = Some(value);
-        }
-    }
-    Ok(contents)
 }
 
 /// The declaration says which entry binds the snapshot. Joins apply that
@@ -1235,19 +1256,14 @@ pub(crate) struct Storage<'a> {
     /// every step, and a scan of the list costs its whole length each time.
     type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
     graph: &'a Graph,
-    initial_contents: Vec<Option<ValueId>>,
-    returned_contents: Vec<Vec<(ExactPlaceId, ValueId)>>,
-    /// The Booleans naming which case each named sum place holds at entry,
-    /// where structure says nothing. A clause that tests a case states a
-    /// proposition over them: `requires x in S::C` assumes `C`'s name is
-    /// true, and `(x in S::C) || y` assumes a disjunction over it. A payload
-    /// read that rests on a name is proved from those propositions
-    /// (`CaseGoal`).
-    entry_case_names: Vec<CaseName>,
-    /// The same names at each call's normal return.
-    returned_case_names: Vec<Vec<CaseName>>,
-    /// Bound actual operations and structural edge bindings once per machine.
-    reaching_budget: usize,
+    plan: std::sync::Arc<StoragePlan>,
+    arrivals: Vec<Vec<arrivals::Arrival>>,
+}
+
+/// All indices depend on instructions, places, write frames and layout.
+/// Scalar entry requirements and result guarantees can change between phases.
+pub(crate) struct StoragePlan {
+    boundaries: std::sync::Arc<StorageBoundaries>,
     log: Vec<Logged>,
     /// Captured write selectors whose SSA definitions identify one fixed cell.
     fixed_write_indices: IdTable<ValueId, Option<u64>>,
@@ -1256,10 +1272,8 @@ pub(crate) struct Storage<'a> {
     writes_by_block: Vec<Vec<(PlaceId, Vec<usize>)>>,
     /// Per-block `[begin..end)` ranges in `self.log` for multi-root queries.
     block_log_ranges: Vec<std::ops::Range<usize>>,
-    arrivals: Vec<Vec<arrivals::Arrival>>,
     cleanup_writes: Vec<crate::owned_cleanup::Write>,
     observations: Vec<BlockObservations>,
-    defaults: terminal_semantics::structural_qualifications::DefaultRequirements<'a>,
     default_operations: IdTable<
         OperationId,
         Vec<terminal_semantics::structural_qualifications::DefaultRequirement>,
@@ -1269,7 +1283,62 @@ pub(crate) struct Storage<'a> {
     routed_write: Option<(OperationId, semantic_vocabulary::StructuralDomainId)>,
 }
 
+impl std::ops::Deref for Storage<'_> {
+    type Target = StoragePlan;
+    fn deref(&self) -> &Self::Target {
+        &self.plan
+    }
+}
+
+#[cfg(test)]
+impl std::ops::DerefMut for Storage<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.forming()
+    }
+}
+
 impl<'a> Storage<'a> {
+    fn forming(&mut self) -> &mut StoragePlan {
+        std::sync::Arc::get_mut(&mut self.plan)
+            .expect("only the constructing storage view writes its plan")
+    }
+
+    pub(crate) fn for_plan(
+        machine: MachineId,
+        lowered: &'a TerminalMachine,
+        module: &'a terminal_psi::TerminalModule,
+        graph: &'a Graph,
+        type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
+        plan: std::sync::Arc<StoragePlan>,
+    ) -> Self {
+        Self {
+            machine,
+            lowered,
+            module,
+            graph,
+            type_index,
+            plan,
+            types: &module.types.structural_types,
+            native_write_services: Default::default(),
+            float_meanings: Default::default(),
+            arrivals: lowered
+                .blocks
+                .iter()
+                .map(|block| {
+                    block
+                        .structural_parameters
+                        .iter()
+                        .map(|_| arrivals::Arrival::default())
+                        .collect()
+                })
+                .collect(),
+        }
+    }
+
+    pub(crate) fn shared_plan(&self) -> std::sync::Arc<StoragePlan> {
+        self.plan.clone()
+    }
+
     /// A write that would keep a routed domain on a value it changes, in a
     /// machine that may not establish that domain. The caller refuses the
     /// machine; this model only finds the operation and the domain.
@@ -1279,6 +1348,7 @@ impl<'a> Storage<'a> {
         self.routed_write
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         machine: MachineId,
@@ -1290,24 +1360,32 @@ impl<'a> Storage<'a> {
         type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
         references: &mut DescriptorAnalysis<'a>,
     ) -> Checked<Self> {
-        // First, because every lineage below is read through the place
-        // table's parent links.
-        log::places_are_interned(machine, tables)?;
-        let reaching_budget = lowered
-            .blocks
-            .iter()
-            .map(|block| {
-                block.operations.len()
-                    + block
-                        .terminator
-                        .successor_block_arguments()
-                        .iter()
-                        .map(|arguments| arguments.len())
-                        .sum::<usize>()
-            })
-            .sum::<usize>()
-            + 1;
-        let contents = initial_contents(machine, tables, graph.operation_count())?;
+        let boundaries = StorageBoundaries::form(machine, lowered, tables, graph)?;
+        Self::from_boundaries(
+            machine,
+            lowered,
+            module,
+            graph,
+            tables,
+            value_types,
+            type_index,
+            references,
+            boundaries,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_boundaries(
+        machine: MachineId,
+        lowered: &'a TerminalMachine,
+        module: &'a terminal_psi::TerminalModule,
+        graph: &'a Graph,
+        tables: &MachineTables,
+        value_types: &IdTable<ValueId, ScalarType>,
+        type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
+        references: &mut DescriptorAnalysis<'a>,
+        boundaries: std::sync::Arc<StorageBoundaries>,
+    ) -> Checked<Self> {
         let defaults = terminal_semantics::structural_qualifications::DefaultRequirements::new(
             &module.types.structural_types,
             &module.types.structural_domains,
@@ -1374,46 +1452,31 @@ impl<'a> Storage<'a> {
                 })? = required;
             }
         }
-        let mut storage = Self {
-            machine,
-            lowered,
-            module,
-            native_write_services: std::cell::OnceCell::new(),
-            float_meanings: std::cell::OnceCell::new(),
-            types: &module.types.structural_types,
-            type_index,
-            graph,
-            initial_contents: contents.entry,
-            returned_contents: contents.calls,
-            entry_case_names: contents.entry_cases,
-            returned_case_names: contents.call_cases,
-            reaching_budget,
+        let plan = StoragePlan {
+            boundaries,
             log: Vec::new(),
             fixed_write_indices: IdTable::default(),
             writes_by_block: Vec::new(),
             block_log_ranges: Vec::new(),
-            arrivals: lowered
-                .blocks
-                .iter()
-                .map(|block| {
-                    block
-                        .structural_parameters
-                        .iter()
-                        .map(|_| arrivals::Arrival::default())
-                        .collect()
-                })
-                .collect(),
             cleanup_writes: Vec::new(),
             observations: (0..graph.block_count())
                 .map(|_| BlockObservations::default())
                 .collect(),
-            defaults,
             default_operations,
             routed_write,
         };
+        let mut storage = Self::for_plan(
+            machine,
+            lowered,
+            module,
+            graph,
+            type_index,
+            std::sync::Arc::new(plan),
+        );
         storage.initial_contents_are_declared(references, tables)?;
-        storage.log = storage.stores(references, tables, value_types)?;
-        storage.cleanup_writes = crate::owned_cleanup::writes(module, lowered, references)?;
+        storage.forming().log = storage.stores(references, tables, value_types)?;
+        storage.forming().cleanup_writes =
+            crate::owned_cleanup::writes(module, lowered, references)?;
         // All writes have been authenticated against their operations. Keep the
         // writes to original guest addresses for reaching-value queries. Provider
         // scalar cells have no captured guest address, including when lent to a
@@ -1474,7 +1537,7 @@ impl<'a> Storage<'a> {
                 Ok(Some(backing))
             })
             .collect::<Checked<Vec<_>>>()?;
-        storage.log = std::mem::take(&mut storage.log)
+        storage.forming().log = std::mem::take(&mut storage.forming().log)
             .into_iter()
             .zip(relocated)
             .filter_map(|(mut row, backing)| {
@@ -1507,7 +1570,7 @@ impl<'a> Storage<'a> {
                         storage.foreign(concerns, "a storage observation has no scalar result")
                     })?
                     .id;
-                storage.observations[index(block.id.get())]
+                storage.forming().observations[index(block.id.get())]
                     .reads
                     .entry(leaf.place)
                     .or_default()
@@ -1518,7 +1581,7 @@ impl<'a> Storage<'a> {
                     });
             }
         }
-        storage.fixed_write_indices =
+        storage.forming().fixed_write_indices =
             storage.resolve_write_indices(references, tables, value_types)?;
         Ok(storage)
     }
@@ -2255,9 +2318,10 @@ impl<'a> Storage<'a> {
     }
 
     fn clause(&self, owner: &Owner, concerns: Construct) -> Checked<Proposition> {
-        self.defaults
-            .clause(&owner.requirement)
-            .map_err(|error| self.foreign(concerns, error.detail))
+        owner
+            .requirement
+            .clause(self.types, &self.module.types.structural_domains)
+            .map_err(|detail| self.foreign(concerns, detail))
     }
 
     /// A clause with `self` replaced by what its place holds at the point
@@ -3666,7 +3730,8 @@ impl<'a> Storage<'a> {
                         .transpose()?
                         .flatten()
                         .and_then(|place| {
-                            self.returned_contents
+                            self.boundaries
+                                .calls
                                 .get(index(row.operation.get()))
                                 .and_then(|values| {
                                     values
@@ -3704,7 +3769,7 @@ impl<'a> Storage<'a> {
                 // call's return stand for. What the callee's `ensures`
                 // says of them is a proposition the caller assumes there.
                 (Stored::Established, Asked::Case(sum, _)) => {
-                    match self.returned_case_names.get(index(row.operation.get())) {
+                    match self.boundaries.call_cases.get(index(row.operation.get())) {
                         Some(names) => {
                             self.named_case(tables, sum, Some(row.operation), names, concerns)?
                         }
@@ -4328,7 +4393,8 @@ impl<'a> Storage<'a> {
             && match declaration.shape {
                 StructuralTypeShape::PrimitiveScalar(_) => true,
                 StructuralTypeShape::Reference {
-                    access: StructuralAccess::SharedBorrow, ..
+                    access: StructuralAccess::SharedBorrow,
+                    ..
                 } => stored_reference(),
                 _ => false,
             })
@@ -4367,7 +4433,9 @@ impl<'a> Storage<'a> {
                     self.initialized_native_contents(referent, tail, concerns, || {
                         original
                             .descriptor_location()
-                            .and_then(|cell| references.symbolic_source_origins(self.machine, at, &cell))
+                            .and_then(|cell| {
+                                references.symbolic_source_origins(self.machine, at, &cell)
+                            })
                             .is_some_and(|origins| !origins.is_empty())
                     })?
                 }
@@ -4742,7 +4810,7 @@ impl<'a> Storage<'a> {
                             } else {
                                 self.interned(tables, leaf, concerns)?
                                     .and_then(|place| {
-                                        self.initial_contents.get(index(place.get())).copied()
+                                        self.boundaries.entry.get(index(place.get())).copied()
                                     })
                                     .flatten()
                                     .map_or(Supply::Direct(Reached::Established(depth)), |value| {
@@ -4759,7 +4827,7 @@ impl<'a> Storage<'a> {
                             tables,
                             sum,
                             None,
-                            &self.entry_case_names,
+                            &self.boundaries.entry_cases,
                             concerns,
                         )?),
                         (
@@ -4858,7 +4926,7 @@ impl<'a> Storage<'a> {
             observations: Observations::None,
             selected_payload_case: None,
             use_case_edges: true,
-            remaining: self.reaching_budget,
+            remaining: self.boundaries.reaching_budget,
             crossed_entries: vec![false; self.graph.block_count()],
             selector_entries: Vec::new(),
             used: None,
@@ -5043,8 +5111,9 @@ impl<'a> Storage<'a> {
     ) -> Checked<impl Iterator<Item = (ProgramPoint, Option<OperationId>, Proposition)> + use<'s>>
     {
         let mut validated = Vec::new();
-        let boundaries = std::iter::once((None, self.entry_case_names.as_slice())).chain(
-            self.returned_case_names
+        let boundaries = std::iter::once((None, self.boundaries.entry_cases.as_slice())).chain(
+            self.boundaries
+                .call_cases
                 .iter()
                 .enumerate()
                 .map(|(position, names)| (Some(position), names.as_slice())),
@@ -5533,9 +5602,10 @@ impl<'a> Storage<'a> {
             return Ok(Vec::new());
         };
         let names = match after {
-            None => Some(self.entry_case_names.as_slice()),
+            None => Some(self.boundaries.entry_cases.as_slice()),
             Some(call) => self
-                .returned_case_names
+                .boundaries
+                .call_cases
                 .get(index(call.get()))
                 .map(Vec::as_slice),
         }
@@ -5804,7 +5874,9 @@ impl<'a> Storage<'a> {
     fn operation_changes(&self, operation: &Operation) -> Checked<Vec<StorageEffect>> {
         let concerns = Construct::Operation(operation.id);
         let payloads = self.call_payload_arguments(operation)?;
-        let may_upgrade = payloads.iter().any(|(access, _)| *access == StructuralAccess::SharedBorrow)
+        let may_upgrade = payloads
+            .iter()
+            .any(|(access, _)| *access == StructuralAccess::SharedBorrow)
             && self.native_write_ceiling(operation, concerns)?.0;
         let is_call = operation.kind.declared_invocation().is_some()
             || operation.kind.callable_invocation().is_some();
@@ -5834,9 +5906,11 @@ impl<'a> Storage<'a> {
                     StorageEffect::CallWrite {
                         place: row.destination.clone(),
                         backing: row.backing.clone(),
-                        may_upgrade: may_upgrade && payloads.iter().any(|(access, place)| {
-                            *access == StructuralAccess::SharedBorrow && place == &row.destination
-                        }),
+                        may_upgrade: may_upgrade
+                            && payloads.iter().any(|(access, place)| {
+                                *access == StructuralAccess::SharedBorrow
+                                    && place == &row.destination
+                            }),
                     }
                 } else {
                     StorageEffect::Storage(row.destination.clone())
@@ -7926,7 +8000,7 @@ impl AtEntry<'_, '_> {
         let held = storage
             .interned(self.tables, &leaf, concerns)
             .map_err(crate::Unbound::Refused)?
-            .and_then(|place| storage.initial_contents.get(index(place.get())).copied())
+            .and_then(|place| storage.boundaries.entry.get(index(place.get())).copied())
             .flatten()
             .ok_or(crate::Unbound::Unproved(
                 "no operation names the field, so its entry content has no value identity",
@@ -8065,7 +8139,7 @@ impl crate::Bindings for AtEntry<'_, '_> {
         self.storage
             .interned(self.tables, &place, Construct::Machine)
             .map_err(crate::Unbound::Refused)?
-            .and_then(|exact| case_name(&self.storage.entry_case_names, exact, case))
+            .and_then(|exact| case_name(&self.storage.boundaries.entry_cases, exact, case))
             .map(crate::CaseAnswer::Named)
             .ok_or(crate::Unbound::Unsupported(
                 "an entry clause tests the case of storage that has no entry name",
@@ -9656,9 +9730,10 @@ impl Held<'_, '_> {
         };
         let named = |place, after: Option<OperationId>| {
             let names = match after {
-                None => Some(storage.entry_case_names.as_slice()),
+                None => Some(storage.boundaries.entry_cases.as_slice()),
                 Some(call) => storage
-                    .returned_case_names
+                    .boundaries
+                    .call_cases
                     .get(index(call.get()))
                     .map(Vec::as_slice),
             };
@@ -10376,8 +10451,10 @@ mod observation_tests {
         // remain available, including unmodified neighbors in the destination.
         let mut source_cell = storage.log[*first].destination.clone();
         source_cell.root = machine.structural_parameters[1].place;
-        let scalar_store =
-            std::mem::replace(&mut storage.log[*second].stored, Stored::Moved(source_cell));
+        let scalar_store = std::mem::replace(
+            &mut storage.forming().log[*second].stored,
+            Stored::Moved(source_cell),
+        );
         fn whole<'a>(
             storage: &Storage<'a>,
             references: &mut DescriptorAnalysis<'a>,
@@ -10406,13 +10483,13 @@ mod observation_tests {
         // cannot re-establish all cells of the array unless it names that cell.
         let mut moved = storage.log[*first].destination.clone();
         moved.segments[0] = Segment::FixedIndex(1);
-        storage.log[*first].backing = Backing::direct(moved.clone());
-        storage.log[*first].destination = moved.clone();
-        storage.log[*first].stored = Stored::Vacated;
+        storage.forming().log[*first].backing = Backing::direct(moved.clone());
+        storage.forming().log[*first].destination = moved.clone();
+        storage.forming().log[*first].stored = Stored::Vacated;
         // The independent whole-array origin is insufficient after a vacancy,
         // even when a later transfer has an available source.
         assert!(!whole(&storage, &mut references, tables, &array, point));
-        storage.log[*second].stored = Stored::Moved(moved.clone());
+        storage.forming().log[*second].stored = Stored::Moved(moved.clone());
         assert!(
             !storage
                 .partial_write_preserves_initialization(
@@ -10423,13 +10500,13 @@ mod observation_tests {
                 )
                 .unwrap()
         );
-        storage.log[*second].stored = scalar_store;
+        storage.forming().log[*second].stored = scalar_store;
         let refused = available(&storage, &mut references, tables, &array, point).unwrap_err();
         assert_eq!(refused.reason, RefusalReason::Unestablished);
 
         // Exact restoration can succeed via the ordinary per-element walk.
-        storage.log[*second].backing = Backing::direct(moved.clone());
-        storage.log[*second].destination = moved;
+        storage.forming().log[*second].backing = Backing::direct(moved.clone());
+        storage.forming().log[*second].destination = moved;
         assert!(available(&storage, &mut references, tables, &array, point).is_ok());
 
         // A write through a captured reference can reach either lender. The
@@ -10450,7 +10527,7 @@ mod observation_tests {
         let captured = storage
             .captured_backing(&array, &[], origins, None, Construct::Machine)
             .unwrap();
-        storage.log[*second].backing = captured.clone();
+        storage.forming().log[*second].backing = captured.clone();
         storage.index_reaching_writes();
         let row = &storage.log[*second];
         for watched in [Backing::direct(array), Backing::direct(spare), captured] {
@@ -10902,7 +10979,7 @@ machine entry(plan: @mutable Plan, index: u64) -> u64 requires index < 2 {
         let mut projected = destination.place.clone();
         projected.segments.extend_from_slice(&leaf.segments);
         storage.log[row_index].backing = Backing::direct(projected);
-        if let Stored::Moved(source) = &mut storage.log[row_index].stored {
+        if let Stored::Moved(source) = &mut storage.forming().log[row_index].stored {
             source.segments.extend_from_slice(&leaf.segments);
         }
         for initialization_only in [false, true] {
@@ -11267,7 +11344,7 @@ machine entry(choose: bool, v: u32) -> u32 requires v < 50u32 {
                 unreachable!()
             };
             let saved_second = std::mem::replace(
-                &mut storage.log[x_writes[1]].stored,
+                &mut storage.forming().log[x_writes[1]].stored,
                 Stored::Value(shared_value),
             );
             let mut single = storage.snapshot_budget();

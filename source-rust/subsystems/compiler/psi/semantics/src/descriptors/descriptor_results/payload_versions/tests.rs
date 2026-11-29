@@ -1,7 +1,5 @@
 use super::*;
-use crate::descriptors::descriptor_lifetimes::{
-    DescriptorFlowBinding, DescriptorFlowEdge,
-};
+use crate::descriptors::descriptor_lifetimes::{DescriptorFlowBinding, DescriptorFlowEdge};
 use semantic_vocabulary::BlockId;
 
 fn position(value: u64) -> DescriptorPosition {
@@ -65,10 +63,7 @@ fn copy_graph() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine) {
         flow,
         case_constructors: BTreeMap::new(),
         case_successors: BTreeMap::new(),
-        payload_producers: BTreeMap::from([
-            (position(2), original.root),
-            (position(3), copy.root),
-        ]),
+        payload_producers: BTreeMap::from([(position(2), original.root), (position(3), copy.root)]),
         originations: BTreeMap::new(),
         projections: BTreeMap::new(),
         contents_queries: BTreeMap::new(),
@@ -93,20 +88,17 @@ fn copy_graph() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine) {
 }
 
 #[test]
-fn entry_storage_refuses_overlapping_clobbers_without_tainting_other_homes_or_earlier_cuts()
- {
+fn entry_storage_refuses_overlapping_clobbers_without_tainting_other_homes_or_earlier_cuts() {
     let (types, mut machine) = copy_graph();
     for step in machine.flow.values_mut() {
         step.definitions.clear();
         step.derivations.clear();
     }
     let original = payload();
-    let other =
-        DescriptorLocation::whole(semantic_vocabulary::PlaceId::new(2).unwrap());
+    let other = DescriptorLocation::whole(semantic_vocabulary::PlaceId::new(2).unwrap());
     let preserved = |machine: &DescriptorMachine| {
         let graph = std::slice::from_ref(machine);
-        let mut analysis =
-            DescriptorAnalysis::with_borrowed_storage_slots(&types, graph);
+        let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(&types, graph);
         require_unchanged_entry_storage(
             &types,
             graph,
@@ -117,10 +109,8 @@ fn entry_storage_refuses_overlapping_clobbers_without_tainting_other_homes_or_ea
         )
     };
     let writes = |machine: &DescriptorMachine, at| {
-        let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(
-            &types,
-            std::slice::from_ref(machine),
-        );
+        let mut analysis =
+            DescriptorAnalysis::with_borrowed_storage_slots(&types, std::slice::from_ref(machine));
         analysis.storage_writes(machine.id, at)
     };
     machine.payload_invalidations.insert(
@@ -269,9 +259,7 @@ fn opaque_output_identity_needs_unchanged_actual_storage() {
             payload(),
             ScalarTerm::value(
                 read,
-                ScalarType::Integer(
-                    IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
-                ),
+                ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
             ),
         )],
     );
@@ -315,8 +303,7 @@ fn copied_projection_names_its_pre_copy_source_and_keeps_its_own_version() {
     );
     let observe = |machine: &DescriptorMachine| {
         let graph = std::slice::from_ref(machine);
-        let mut analysis =
-            DescriptorAnalysis::with_borrowed_storage_slots(&types, graph);
+        let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(&types, graph);
         projected_stored_sources_in(
             &types,
             graph,
@@ -390,8 +377,7 @@ fn whole_borrowed_arrival_keeps_the_original_producer_and_invalidations() {
 
     let (types, mut machine) = copy_graph();
     let identity = machine.id;
-    let borrowed =
-        DescriptorLocation::whole(semantic_vocabulary::PlaceId::new(2).unwrap());
+    let borrowed = DescriptorLocation::whole(semantic_vocabulary::PlaceId::new(2).unwrap());
     machine.originations.insert(
         position(2),
         vec![(
@@ -456,10 +442,7 @@ fn ambiguous_producers_and_unfinished_results_do_not_supply_a_version() {
     let identity = machine.id;
     let mut graph = vec![machine];
     let original = DescriptorContentsQuery::from_location(&payload());
-    assert!(
-        unchanged_payload_producer(&types, &graph, identity, position(2), &original)
-            .is_err()
-    );
+    assert!(unchanged_payload_producer(&types, &graph, identity, position(2), &original).is_err());
     graph[0]
         .payload_producers
         .insert(position(4), payload().root);
@@ -612,8 +595,7 @@ fn all_arrivals_need_the_completed_unchanged_version() {
 #[test]
 fn transition_replacement_retires_only_the_overlapping_version() {
     let original = payload();
-    let other =
-        DescriptorLocation::whole(semantic_vocabulary::PlaceId::new(2).unwrap());
+    let other = DescriptorLocation::whole(semantic_vocabulary::PlaceId::new(2).unwrap());
     let field = DescriptorLocation {
         root: original.root,
         path: vec![
@@ -627,8 +609,7 @@ fn transition_replacement_retires_only_the_overlapping_version() {
         (original.clone(), false),
         (field, false),
     ] {
-        let mut diamond =
-            flow(&[(1, &[2]), (2, &[3, 4]), (3, &[5]), (4, &[5]), (5, &[])]);
+        let mut diamond = flow(&[(1, &[2]), (2, &[3, 4]), (3, &[5]), (4, &[5]), (5, &[])]);
         let edge = &mut diamond.get_mut(&position(4)).unwrap().successors[0];
         edge.parameters.push(parameter.clone());
         edge.bindings.push(

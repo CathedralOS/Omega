@@ -27,7 +27,8 @@ fn sequence_calls_keep_outer_and_element_regions_on_one_erased_row() {
     let views = accepted
         .elaboration
         .module
-        .types.structural_types
+        .types
+        .structural_types
         .iter()
         .filter(|row| {
             matches!(
@@ -240,7 +241,8 @@ fn mutable_view_inputs_can_be_retained_in_a_local_context() {
         assert_integer_result(*accepted, 1);
     }
     for competing in ["touch_bytes(bytes);", "touch_fields(fields);"] {
-        let constructor = "let mutable context: Context = Context { bytes: bytes, fields: fields };";
+        let constructor =
+            "let mutable context: Context = Context { bytes: bytes, fields: fields };";
         let conflicting = source.replace(constructor, &format!("{constructor} {competing}"));
         let negative = judge_build(&conflicting).unwrap();
         assert!(

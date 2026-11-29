@@ -1753,7 +1753,7 @@ impl ScalarTerm {
 
     integer_binary_term!(saturating_integer_multiply => SaturatingIntegerMultiply);
 
-    pub(super) fn append_operands<'a>(&'a self, operands: &mut Vec<&'a Self>) {
+    pub fn append_operands<'a>(&'a self, operands: &mut Vec<&'a Self>) {
         append_scalar_operands!(self, operands, iter, as_ref);
     }
 

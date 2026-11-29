@@ -18,10 +18,7 @@ pub fn type_authored_source_for_test(
     request: ResolveAndTypeRequest,
     timings: &mut crate::CompileTimings,
 ) -> Result<typed_trees::TypedTrees, Vec<diagnostics::Diagnostic>> {
-    Ok(request
-        .prepare(timings)?
-        .complete(timings)?
-        .typed)
+    Ok(request.prepare(timings)?.complete(timings)?.typed)
 }
 
 /// Inspect the frozen program and its preparation diagnostics.

@@ -318,6 +318,41 @@ pub(crate) mod build_provider {
             }
         }
 
+        /// Restore a closed provider from the release producer's exact Psi
+        /// artifact. The receiving Build still matches the selecting declaration,
+        /// requirement, application and every demanded slot before installation.
+        pub fn from_distribution(
+            code: &psi_authorization::AuthorizedTerminalArtifact,
+            path: String,
+            package: semantic_vocabulary::PackageKeyIdentity,
+            declaration: String,
+            requirement: String,
+            application: String,
+        ) -> Result<Self, String> {
+            let module = code.artifact().view().module();
+            if !module
+                .interfaces
+                .provider_candidates
+                .iter()
+                .any(|candidate| {
+                    module
+                        .identities
+                        .text(candidate.provider_declaration.identity())
+                        == Some(declaration.as_str())
+                })
+            {
+                return Err("bundled Psi does not supply the selected declaration".into());
+            }
+            Ok(Self::new(
+                Some(code.shared_artifact().clone()),
+                path,
+                package,
+                declaration,
+                requirement,
+                application,
+            ))
+        }
+
         pub fn artifact(
             &self,
         ) -> Option<&std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>> {

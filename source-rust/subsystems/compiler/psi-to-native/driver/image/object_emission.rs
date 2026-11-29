@@ -3,9 +3,8 @@
 // membership; merely available callbacks do not become emission roots.
 
 use super::callback_thunks::{PreparedCallbackBodies, prepare_installed_callbacks};
-use crate::driver::compile_body::{self, BodyEmissionError};
 use super::selected_physical_pipeline_failed;
-use verified_optimization_input::ValidatedNativeProgramEntrySettlement;
+use crate::driver::compile_body::{self, BodyEmissionError};
 use diagnostics::Diagnostic;
 use entry_planning::installation_binding;
 use native_artifact::{
@@ -13,6 +12,7 @@ use native_artifact::{
 };
 use provider_admission::realization_error;
 use published_object_verification::NativeStageReplay;
+use verified_optimization_input::ValidatedNativeProgramEntrySettlement;
 
 pub(crate) struct EmittedRealizationObject {
     pub stage_replay: NativeStageReplay,
@@ -27,20 +27,26 @@ struct BodyRoster<Root, Private> {
     private: Vec<Private>,
 }
 
-impl<Root, Private> BodyRoster<Root, Private> {
-    fn try_map<NextRoot, NextPrivate, Error>(
+impl<Root, Private: Send> BodyRoster<Root, Private> {
+    fn try_map<NextRoot, NextPrivate: Send, Error: Send>(
         self,
         root: impl FnOnce(Root) -> Result<NextRoot, Error>,
-        private: impl FnMut(Private) -> Result<NextPrivate, Error>,
+        private: impl Fn(Private) -> Result<NextPrivate, Error> + Send + Sync,
     ) -> Result<BodyRoster<NextRoot, NextPrivate>, Error> {
-        Ok(BodyRoster {
-            root: root(self.root)?,
-            private: self
-                .private
+        let root = root(self.root)?;
+        let private = if worker_budget::current_workers() > 1 && self.private.len() > 1 {
+            use rayon::prelude::*;
+            // Collect in declaration order so the same body owns the first
+            // diagnostic and each object keeps its original position.
+            let outcomes: Vec<_> = self.private.into_par_iter().map(private).collect();
+            outcomes.into_iter().collect::<Result<_, _>>()?
+        } else {
+            self.private
                 .into_iter()
                 .map(private)
-                .collect::<Result<_, _>>()?,
-        })
+                .collect::<Result<_, _>>()?
+        };
+        Ok(BodyRoster { root, private })
     }
 }
 
@@ -192,7 +198,10 @@ pub(crate) fn emit_realization_object(
         .transpose()?;
     let handlers =
         super::callback_thunks::retained_handler_measurements(&physical, &private_bodies)?;
-    let physical = physical.bind(&handlers, physical_root)?;
+    let physical = observation.timings.measure(
+        artifacts::compile_timings::StageMeta::new("Native binding", "PreparedRoot", "BoundRoot"),
+        || physical.bind(&handlers, physical_root),
+    )?;
     let private_bodies = private_bodies
         .into_iter()
         .map(|body| body.bind(&handlers))
@@ -207,8 +216,8 @@ pub(crate) fn emit_realization_object(
     });
     // Body membership, entry transport and installation resources are now closed.
     // Encoding consumes these plans and cannot discover or request another body.
-    let runtime_provisions =
-        runtime_provisions.map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::encode));
+    let runtime_provisions = runtime_provisions
+        .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::encode));
     let hosted_entry = hosted_entry
         .map(native_encoding::hosted_program::encode_hosted_program_entry)
         .transpose()
@@ -225,8 +234,8 @@ pub(crate) fn emit_realization_object(
         |body| compile_body::encode_physical_body(body, observation).map_err(root_error),
         |body| body.encode(),
     )?;
-    let runtime_provisions =
-        runtime_provisions.map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::place));
+    let runtime_provisions = runtime_provisions
+        .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::place));
     let hosted_entry = hosted_entry
         .map(placement::program_entry_layout::resolve_hosted_program)
         .transpose()
@@ -239,15 +248,20 @@ pub(crate) fn emit_realization_object(
         |body| compile_body::layout_encoded_body(body, observation).map_err(root_error),
         |body| body.layout(),
     )?;
-    let runtime_provisions =
-        runtime_provisions.map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::construct));
+    let runtime_provisions = runtime_provisions
+        .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::construct));
     let hosted_entry =
         hosted_entry.map(object_file::program_entry_object::HostedProgramObject::from_layout);
-    let physical_entry = physical_entry
-        .map(object_file::program_entry_object::PhysicalProgramObject::from_layout);
-    let objects = layouts.try_map(
-        |body| compile_body::construct_body_object(body).map_err(root_error),
-        |body| body.construct_object(),
+    let physical_entry =
+        physical_entry.map(object_file::program_entry_object::PhysicalProgramObject::from_layout);
+    let objects = observation.timings.measure(
+        artifacts::compile_timings::StageMeta::new("Native 14", "PlacedFunctions", "BodyObjects"),
+        || {
+            layouts.try_map(
+                |body| compile_body::construct_body_object(body).map_err(root_error),
+                |body| body.construct_object(),
+            )
+        },
     )?;
     let mut private_functions = Vec::with_capacity(objects.private.len());
     let mut private_originals = Vec::with_capacity(objects.private.len());
@@ -261,14 +275,19 @@ pub(crate) fn emit_realization_object(
     }
     let physical_originals = native_artifact::NativePhysicalOriginals::new(private_originals)
         .map_err(|reason| realization_error("private physical originals", reason))?;
-    let object = publish_fragment_object(
-        objects.root.projection,
-        FragmentObjectPublicationRequest {
-            runtime: runtime_provisions,
-            program_entry,
-            physical_entry,
-            hosted_entry,
-            private_functions: &private_functions,
+    let object = observation.timings.measure(
+        artifacts::compile_timings::StageMeta::new("Native 14", "BodyObjects", "FragmentObject"),
+        || {
+            publish_fragment_object(
+                objects.root.projection,
+                FragmentObjectPublicationRequest {
+                    runtime: runtime_provisions,
+                    program_entry,
+                    physical_entry,
+                    hosted_entry,
+                    private_functions: &private_functions,
+                },
+            )
         },
     )?;
     let stage_replay = NativeStageReplay::from_bodies(objects.root.originals, private_replays)
@@ -283,15 +302,15 @@ pub(crate) fn emit_realization_object(
 #[cfg(test)]
 mod tests {
     use super::BodyRoster;
-    use std::cell::RefCell;
+    use std::sync::Mutex;
 
     #[test]
     fn image_emission_waits_for_the_last_private_object() {
         let bodies = ["root", "callback", "installed handler"];
         for refused in [None, Some("installed handler")] {
-            let events = RefCell::new(Vec::new());
+            let events = Mutex::new(Vec::new());
             let construct = |body| {
-                events.borrow_mut().push(body);
+                events.lock().unwrap().push(body);
                 if refused == Some(body) {
                     Err(body)
                 } else {
@@ -303,7 +322,7 @@ mod tests {
                 private: bodies[1..].to_vec(),
             }
             .try_map(construct, construct)
-            .inspect(|_| events.borrow_mut().push("image"));
+            .inspect(|_| events.lock().unwrap().push("image"));
             let mut expected = bodies.to_vec();
             match refused {
                 Some(reason) => assert_eq!(result.err(), Some(reason)),
@@ -314,7 +333,13 @@ mod tests {
                     expected.push("image");
                 }
             }
-            assert_eq!(events.into_inner(), expected);
+            let mut events = events.into_inner().unwrap();
+            assert_eq!(events.len(), expected.len());
+            // Private callbacks may finish in either order. Both must finish
+            // after the root and before the image can be published.
+            events[1..bodies.len()].sort_unstable();
+            expected[1..bodies.len()].sort_unstable();
+            assert_eq!(events, expected);
         }
     }
 }

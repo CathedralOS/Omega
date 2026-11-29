@@ -58,6 +58,7 @@ language-core = { path = "../foundation/language-core" }
 layout-plans = { path = "../psi/layouts/geometry" }
 optimization = { path = "../psi/artifact/optimization-selections" }
 rayon = "1.11"
+closed-predicates = { path = "../psi/semantics/closed-predicates" }
 semantic-vocabulary = { path = "../foundation/semantic-records" }
 symbols = { path = "../foundation/declaration-identity" }
 syntax-trees = { path = "representations/syntax-trees" }

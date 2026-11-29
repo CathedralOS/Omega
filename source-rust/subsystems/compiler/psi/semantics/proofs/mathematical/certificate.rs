@@ -3,7 +3,7 @@ mod batch {
     use crate::term::MAX_SUBTERMS;
     use crate::{
         Budget, Context, CoreError, Declaration, Signature, Term, TermArena, TermHandle,
-        check_signature, check_type, infer_sort,
+        check_signature,
     };
     use std::collections::HashMap;
 
@@ -36,15 +36,10 @@ mod batch {
                     signatures.push((certificate.signature.clone(), signature.clone()));
                     signature
                 };
-                let mut context =
-                    Context::with_level_arity(certificate.level_arity).with_signature(signature);
-                for binding in certificate.context {
-                    infer_sort(imported.arena, &context, binding, budget)?;
-                    context = context.extend(binding);
-                }
-                check_type(
+                crate::typing::check_certificate_context(
                     imported.arena,
-                    &context,
+                    Context::with_level_arity(certificate.level_arity).with_signature(signature),
+                    &certificate.context,
                     certificate.term,
                     certificate.expected,
                     budget,
@@ -59,36 +54,72 @@ mod batch {
         arena: &mut TermArena,
         certificate: &MathematicalCertificate,
     ) -> Result<MathematicalCertificate, CoreError> {
-        // Authenticate the reachable source before new rows can occupy an
-        // invalid forward reference. Full generational handles stay frozen.
-        let mut pending = certificate
+        // Validate every original edge before allocation can fill a vacant slot.
+        // The postorder then lets parents reuse the canonical handles of their children.
+        let mut pending: Vec<_> = certificate
             .signature
             .iter()
             .flat_map(|declaration| std::iter::once(declaration.ty).chain(declaration.body))
             .chain(certificate.context.iter().copied())
             .chain([certificate.term, certificate.expected])
-            .collect::<Vec<_>>();
-        let mut source_generations = Vec::<Option<u32>>::new();
-        while let Some(handle) = pending.pop() {
+            .map(|root| (root, false))
+            .collect();
+        let mut visited = Vec::new();
+        let mut postorder = Vec::new();
+        while let Some((handle, leaving)) = pending.pop() {
             let node = arena.try_node(handle).ok_or(CoreError::DummyTerm)?;
             let slot = handle.arena_index() as usize;
-            if source_generations.get(slot).copied().flatten() == Some(handle.generation()) {
+            if leaving {
+                visited[slot] = 2;
+                postorder.push(handle);
                 continue;
             }
-            if slot >= source_generations.len() {
-                source_generations.resize(slot + 1, None);
+            if slot >= visited.len() {
+                visited.resize(slot + 1, 0);
             }
-            source_generations[slot] = Some(handle.generation());
-            pending.extend(node.subterms().iter().map(|(child, _)| child));
+            match visited[slot] {
+                2 => continue,
+                1 => return Err(CoreError::DummyTerm),
+                _ => (),
+            }
+            visited[slot] = 1;
+            pending.push((handle, true));
+            pending.extend(node.subterms().iter().map(|(child, _)| (child, false)));
         }
-        let mut imported = ImportedTerms::new(arena);
-        imported.certificate_from(ImportSource::Destination(&source_generations), certificate)
-    }
 
-    #[derive(Clone, Copy)]
-    enum ImportSource<'source> {
-        AnotherArena(&'source TermArena),
-        Destination(&'source [Option<u32>]),
+        let mut canonical = vec![TermHandle::invalid(); visited.len()];
+        let mut syntax = HashMap::with_capacity(postorder.len());
+        for handle in postorder {
+            let node = arena.node(handle);
+            let slots = node.subterms();
+            let mut children = [handle; MAX_SUBTERMS];
+            let mut changed = false;
+            for (index, (child, _)) in slots.iter().enumerate() {
+                children[index] = canonical[child.arena_index() as usize];
+                changed |= children[index] != child;
+            }
+            let shared = if changed {
+                let term = node.with_children(&children[..slots.len()]);
+                *syntax
+                    .entry(term)
+                    .or_insert_with_key(|term| arena.insert(term.clone()))
+            } else {
+                *syntax.entry(node.clone()).or_insert(handle)
+            };
+            canonical[handle.arena_index() as usize] = shared;
+        }
+        let shared = |handle: TermHandle| canonical[handle.arena_index() as usize];
+        let mut certificate = certificate.clone();
+        for declaration in &mut certificate.signature {
+            declaration.ty = shared(declaration.ty);
+            declaration.body = declaration.body.map(shared);
+        }
+        for binding in &mut certificate.context {
+            *binding = shared(*binding);
+        }
+        certificate.term = shared(certificate.term);
+        certificate.expected = shared(certificate.expected);
+        Ok(certificate)
     }
 
     struct ImportedTerms<'arena> {
@@ -106,14 +137,6 @@ mod batch {
         fn certificate(
             &mut self,
             source: &TermArena,
-            certificate: &MathematicalCertificate,
-        ) -> Result<MathematicalCertificate, CoreError> {
-            self.certificate_from(ImportSource::AnotherArena(source), certificate)
-        }
-
-        fn certificate_from(
-            &mut self,
-            source: ImportSource<'_>,
             certificate: &MathematicalCertificate,
         ) -> Result<MathematicalCertificate, CoreError> {
             let mut local = HashMap::new();
@@ -145,7 +168,7 @@ mod batch {
         }
         fn term(
             &mut self,
-            source: ImportSource<'_>,
+            source: &TermArena,
             handle: TermHandle,
             local: &mut HashMap<TermHandle, Option<TermHandle>>,
         ) -> Result<TermHandle, CoreError> {
@@ -162,22 +185,10 @@ mod batch {
                             continue;
                         }
                         local.insert(original, None);
-                        let node = match source {
-                            ImportSource::AnotherArena(source) => source.try_node(original),
-                            ImportSource::Destination(source_generations) => {
-                                if source_generations
-                                    .get(original.arena_index() as usize)
-                                    .copied()
-                                    .flatten()
-                                    != Some(original.generation())
-                                {
-                                    return Err(CoreError::DummyTerm);
-                                }
-                                self.arena.try_node(original)
-                            }
-                        }
-                        .cloned()
-                        .ok_or(CoreError::DummyTerm)?;
+                        let node = source
+                            .try_node(original)
+                            .cloned()
+                            .ok_or(CoreError::DummyTerm)?;
                         let slots = node.subterms();
                         pending.push(Pending::Finish { original, node });
                         for (child, _) in slots.iter().rev() {
@@ -609,7 +620,7 @@ use std::collections::BTreeSet;
 use super::conversion::Budget;
 use super::signature::{Declaration, Signature, check_signature, judgment_assumption_closure};
 use super::term::{TermArena, TermHandle};
-use super::typing::{Context, CoreError, check_type, infer_sort};
+use super::typing::{Context, CoreError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MathematicalCertificate {
@@ -655,14 +666,10 @@ pub fn verify_mathematical_certificate(
     // Keep shared syntax and inferred error terms in the caller's arena.
     let certificate = batch::share_certificate_in_place(arena, certificate)?;
     let signature = check_signature(arena, &certificate.signature, budget)?;
-    let mut context = Context::with_level_arity(certificate.level_arity).with_signature(signature);
-    for &binding in &certificate.context {
-        infer_sort(arena, &context, binding, budget)?;
-        context = context.extend(binding);
-    }
-    check_type(
+    crate::typing::check_certificate_context(
         arena,
-        &context,
+        Context::with_level_arity(certificate.level_arity).with_signature(signature),
+        &certificate.context,
         certificate.term,
         certificate.expected,
         budget,

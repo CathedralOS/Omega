@@ -87,6 +87,25 @@ pub fn check(
     source: SourceReach<'_>,
     findings: Findings,
 ) -> Result<Vec<AdmittedUnsafeCall>, Vec<Diagnostic>> {
+    check_provider_reach(
+        &super::logical_reach::ProviderReach::new(module),
+        entry,
+        implementations,
+        target,
+        source,
+        findings,
+    )
+}
+
+pub fn check_provider_reach(
+    provider_reach: &super::logical_reach::ProviderReach<'_>,
+    entry: Callable,
+    implementations: &[CallableBoundaryImplementation],
+    target: Option<&str>,
+    source: SourceReach<'_>,
+    findings: Findings,
+) -> Result<Vec<AdmittedUnsafeCall>, Vec<Diagnostic>> {
+    let module = provider_reach.module();
     let SourceReach {
         policy,
         unsafe_services,
@@ -118,7 +137,9 @@ pub fn check(
     };
     // The call graph, the reached invocations and the body service rows all
     // read one copy of the module's callable values.
-    let analyses = terminal_semantics::synchronous_calls::call_analyses(module).map_err(error)?;
+    let analyses = provider_reach
+        .analyses()
+        .map_err(|reason| error(reason.clone()))?;
     let graph = analyses
         .calls()
         .with_boundary_calls(

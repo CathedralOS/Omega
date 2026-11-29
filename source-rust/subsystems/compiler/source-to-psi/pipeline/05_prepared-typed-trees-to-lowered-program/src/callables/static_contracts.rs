@@ -358,7 +358,9 @@ impl StaticContracts {
                     }
                     StaticImplementation::Machine(machine)
                 }
-                SourceImplementation::Parameter(parameter) => StaticImplementation::Parameter(parameter),
+                SourceImplementation::Parameter(parameter) => {
+                    StaticImplementation::Parameter(parameter)
+                }
                 SourceImplementation::Native(source) => {
                     let candidate = native
                         .iter()

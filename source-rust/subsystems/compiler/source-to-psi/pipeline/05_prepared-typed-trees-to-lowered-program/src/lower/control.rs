@@ -73,8 +73,9 @@ impl Lowering<'_> {
         destination: Destination,
         source: SourceOrigin,
     ) -> Checked<EdgeId> {
+        let block = self.current()?;
         let edge = self.tables.edges.push(EdgeRow {
-            source: self.current()?,
+            source: block,
             destination,
             dispositions: Vec::new(),
         });
@@ -795,8 +796,9 @@ impl Lowering<'_> {
                 ));
             }
         }
+        let block = self.current()?;
         let edge = self.tables.edges.push(EdgeRow {
-            source: self.current()?,
+            source: block,
             destination: Destination::NoNormal,
             dispositions,
         });

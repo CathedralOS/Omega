@@ -50,9 +50,7 @@ fn verdicts(text: &str) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> 
 }
 
 /// The detail of each verdict that refuses a construct as not supported.
-fn not_supported(
-    verdicts: &[Result<RouteVerdict, crate::CompilationRefusal>],
-) -> Vec<String> {
+fn not_supported(verdicts: &[Result<RouteVerdict, crate::CompilationRefusal>]) -> Vec<String> {
     verdicts
         .iter()
         .filter_map(|verdict| match verdict {
@@ -218,6 +216,9 @@ fn every_machine_lowering_cannot_plan_is_its_own_verdict() {
     assert!(refused.iter().all(|refused| refused.detail.contains(
         "whole-referent restoration requires unqualified nonlinear owned storage without claims"
     )));
-    let machines: Vec<_> = refused.iter().map(|r| r.site.in_machine().unwrap().0).collect();
+    let machines: Vec<_> = refused
+        .iter()
+        .map(|r| r.site.in_machine().unwrap().0)
+        .collect();
     assert!(machines[0] < machines[1], "{refused:#?}");
 }

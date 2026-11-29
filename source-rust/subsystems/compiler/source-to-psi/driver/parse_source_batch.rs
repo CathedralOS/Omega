@@ -16,6 +16,65 @@ use diagnostics::Diagnostic;
 use source_files::{LoadedSource, LoadedSources};
 use syntax_trees::{ParsedSources, ParsedUnit, SyntaxTrees};
 
+/// Admitted file identities and their immutable parser output for one compilation.
+#[derive(Default)]
+pub struct CompilationSources {
+    pub admission: crate::source_inputs::SourceCatalogue,
+    parsed: std::collections::HashMap<std::path::PathBuf, std::sync::Arc<RetainedSourceParse>>,
+}
+
+impl CompilationSources {
+    pub fn retain_parse(
+        &mut self,
+        path: &std::path::Path,
+        unit: &std::sync::Arc<RetainedSourceParse>,
+    ) {
+        self.parsed.insert(path.to_owned(), unit.clone());
+    }
+
+    /// Different stages supply their own origins, roots and bindings. Only a
+    /// file's syntax can move between them on the strength of identical bytes.
+    pub fn parsed_units(
+        &mut self,
+        files: &[LoadedSource],
+        timings: &mut CompileTimings,
+    ) -> Result<Vec<std::sync::Arc<RetainedSourceParse>>, Vec<Diagnostic>> {
+        let retained = |file: &LoadedSource| {
+            self.parsed
+                .get(&file.path)
+                .filter(|unit| unit.unit.source == file.source)
+                .cloned()
+        };
+        let mut units: Vec<_> = files.iter().map(retained).collect();
+        let missing: Vec<_> = units
+            .iter()
+            .enumerate()
+            .filter_map(|(i, unit)| unit.is_none().then_some(i))
+            .collect();
+        if !missing.is_empty() {
+            let inputs = missing
+                .iter()
+                .map(|&i| LoadedSource {
+                    source_id: source_text::SourceId(usize::MAX - i),
+                    ..files[i].clone()
+                })
+                .collect();
+            for (i, unit) in missing
+                .into_iter()
+                .zip(SourceInput(inputs).into_parsed_units(timings)?)
+            {
+                let unit = std::sync::Arc::new(unit);
+                self.parsed.insert(files[i].path.clone(), unit.clone());
+                units[i] = Some(unit);
+            }
+        }
+        Ok(units
+            .into_iter()
+            .map(|unit| unit.expect("each source has its parsed unit"))
+            .collect())
+    }
+}
+
 pub struct SourceInput(pub LoadedSources);
 
 impl SourceInput {

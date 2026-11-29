@@ -1250,14 +1250,15 @@ fn judge_axes(
             .get(caller.id)
             .ok_or_else(|| fault(caller.id, "machine has no check tables"))?;
         let ceiling = machine_envelope(elaboration, caller.id)?;
-        for (invocation, row) in rows.invocations.iter() {
+        let sites = crate::call_contracts::MachineCalls::new(caller, rows)?;
+        for (_, row) in rows.invocations.iter() {
             let at = match row.site {
                 InvocationSite::Operation(operation) => Construct::Operation(operation),
                 InvocationSite::ExternalCompletion(edge)
                 | InvocationSite::InvokeNoNormal(edge)
                 | InvocationSite::Cleanup { edge, .. } => Construct::Edge(edge),
             };
-            let call = crate::call_contracts::invocation(module, caller, rows, invocation, row)?;
+            let call = sites.invocation(module, caller, rows, row)?;
             let envelope = envelope_for(elaboration, caller.id, call.inputs)?;
             let context = Calls {
                 module,

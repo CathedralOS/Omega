@@ -99,12 +99,20 @@ fn consistent_arms_and_arrivals_already_impossible_before_the_branch_stay_quiet(
         let branches = &elaboration.sources.get(id(1)).unwrap().branches;
         let graph = Graph::new(id(1), lowered, tables).unwrap();
         let context = PropositionContext::from_value_types(
-            tables.values.iter().map(|(value, row)| (value, row.scalar_type)),
-        ).unwrap();
+            tables
+                .values
+                .iter()
+                .map(|(value, row)| (value, row.scalar_type)),
+        )
+        .unwrap();
         let mut analysis = Analysis::new(&context, &graph, tables, lowered, id(1));
         let warnings = analysis.run(branches, &mut crate::ProofSearchActivity::default());
         if !contradictory {
-            assert_eq!(analysis.searches, branches.len(), "reachable arms need only their own point");
+            assert_eq!(
+                analysis.searches,
+                branches.len(),
+                "reachable arms need only their own point"
+            );
         }
         assert!(
             warnings.is_empty(),

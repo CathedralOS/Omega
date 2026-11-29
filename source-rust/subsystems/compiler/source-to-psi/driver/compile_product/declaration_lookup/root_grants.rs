@@ -248,7 +248,10 @@ public machine build_selection_receiver<'a>(builder: @'a mutable Build) -> @'a m
                 }
                 None => {
                     syntax = Some(
-                        crate::test_support::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap(),
+                        crate::test_support::frontend_fixture::parse_syntax_trees_with_id(
+                            id, &tokens,
+                        )
+                        .unwrap(),
                     );
                 }
             }

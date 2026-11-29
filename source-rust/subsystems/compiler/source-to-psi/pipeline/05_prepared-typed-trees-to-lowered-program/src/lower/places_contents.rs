@@ -260,50 +260,54 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// A scalar-returning, call-free reader only observes the elements selected
-    /// by its body and by the structural predicates on those values. Preserve
-    /// the full inventory when a runtime selector, structural handoff, or
-    /// formation can concern other elements.
-    fn read_only_default_indices(
+    /// Runtime selectors already have their own storage versions. Allocate
+    /// fixed-index snapshots for coordinates named by operations or clauses.
+    fn observed_default_indices(
         &self,
         machine: &terminal_psi::TerminalMachine,
         types: &[terminal_psi::StructuralTypeDeclaration],
-    ) -> Option<BTreeSet<u64>> {
-        if machine.result.structural().is_some()
-            || !machine.contract.requires.is_empty()
-            || !machine.contract.ensures.is_empty()
-            || !self.invariants.is_empty()
-            || machine.operations().any(|op| {
-                terminal_semantics::structural_qualifications::operation_writes_default_storage(
-                    &op.kind,
-                ) || op.kind.declared_invocation().is_some()
-                    || matches!(
-                        op.kind,
-                        terminal_psi::OperationKind::EstablishZeroedStructural {}
-                    )
-            })
-        {
-            return None;
-        }
+    ) -> BTreeSet<u64> {
         let mut indices = BTreeSet::new();
         for place in self.tables.places.values() {
-            let PlaceOrigin::Projection { segment, .. } = place.origin else {
-                continue;
-            };
-            match segment {
-                Segment::FixedIndex(index) => {
-                    indices.insert(index);
-                }
-                Segment::Field(_) | Segment::Case(_) | Segment::Extent | Segment::Referent => {}
-                _ => return None,
+            if let PlaceOrigin::Projection {
+                segment: Segment::FixedIndex(index),
+                ..
+            } = place.origin
+            {
+                indices.insert(index);
             }
         }
-        for clause in types.iter().flat_map(|ty| &ty.requires).chain(
-            self.qualifications
-                .structural
-                .iter()
-                .filter_map(|d| d.predicate.as_ref().map(|p| &p.proposition)),
-        ) {
+        for clause in types
+            .iter()
+            .flat_map(|ty| &ty.requires)
+            .chain(self.qualifications.structural.iter().filter_map(|domain| {
+                domain
+                    .predicate
+                    .as_ref()
+                    .map(|predicate| &predicate.proposition)
+            }))
+            .chain(&machine.contract.requires)
+            .chain(
+                machine
+                    .contract
+                    .ensures
+                    .iter()
+                    .map(|clause| &clause.proposition),
+            )
+            .chain(self.invariants.iter().map(|row| &row.predicate))
+        {
+            clause.visit_scalar_terms(|term| {
+                if let ScalarTerm::StructuralRead { path, .. } = term {
+                    for step in path {
+                        if let semantic_vocabulary::ScalarReadProjection::Static(
+                            CanonicalStructuralPathSegment::FixedIndex(index),
+                        ) = step
+                        {
+                            indices.insert(*index);
+                        }
+                    }
+                }
+            });
             for observation in Observation::in_clause(clause) {
                 for segment in observation.path {
                     if let CanonicalStructuralPathSegment::FixedIndex(index) = segment {
@@ -312,7 +316,7 @@ impl Lowering<'_> {
                 }
             }
         }
-        Some(indices)
+        indices
     }
 
     /// Named qualifications and type defaults name the same current storage
@@ -340,16 +344,14 @@ impl Lowering<'_> {
                             .iter()
                             .all(|invariant| invariant.predicate == Proposition::Truth);
                         (
-                            self.read_only_default_indices(machine, types),
+                            self.observed_default_indices(machine, types),
                             formal_fields::observed(machine, types, unconditional, self.signatures),
                         )
                     });
                     if fields.excludes(root, path) {
                         return Some(Vec::new());
                     }
-                    indices
-                        .as_ref()
-                        .map(|set| set.range(..length).copied().collect())
+                    Some(indices.range(..length).copied().collect())
                 })
                 .map_err(|error| self.internal(error.detail))?;
             // Keep the paths in their original allocation. Only the clause index

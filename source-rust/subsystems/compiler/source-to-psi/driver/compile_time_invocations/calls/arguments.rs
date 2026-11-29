@@ -15,6 +15,8 @@ use symbols::{SymbolHandle, SymbolKind};
 use typed_trees::data_applications;
 
 pub(super) struct MaterializedArguments {
+    pub(super) has_schema_input: bool,
+    pub(super) schema_type: Option<TypeReferenceHandle>,
     pub(super) expressions: Vec<ExpressionHandle>,
     pub(super) input_values: Vec<BuildTimeValue>,
 }
@@ -25,9 +27,12 @@ pub(super) fn materialize(
     parameters: &[StateParameter],
     arguments: &[BuildTimeValue],
     input_types: &[TypeReferenceHandle],
+    schema_input: bool,
 ) -> Result<MaterializedArguments, String> {
     let mut expressions = Vec::with_capacity(arguments.len());
     let mut input_values = Vec::new();
+    let mut has_schema_input = false;
+    let mut schema_type = None;
     for (position, ((parameter, argument), destination)) in parameters
         .iter()
         .zip(arguments)
@@ -48,7 +53,19 @@ pub(super) fn materialize(
         };
         let sequence_input = matches!(reference, Some((referee, _))
                     if matches!(probe.type_reference_table.type_reference(referee), TypeReferenceNode::Slice { .. }));
-        let value = if sequence_input {
+        let owned_schema = schema_input && position == 0 && reference.is_none();
+        let value = if owned_schema {
+            let value = canonical_input_value(probe, destination, argument)?;
+            has_schema_input = true;
+            schema_type = Some(destination);
+            Ok(bind_input(
+                probe,
+                state,
+                &mut input_values,
+                destination,
+                value,
+            ))
+        } else if sequence_input {
             // A host view supplies its real backing as an entry input. A local
             // array literal would instead borrow storage owned by this caller.
             materialize_input(probe, state, &mut input_values, destination, argument)
@@ -101,6 +118,8 @@ pub(super) fn materialize(
         expressions.push(actual);
     }
     Ok(MaterializedArguments {
+        has_schema_input,
+        schema_type,
         expressions,
         input_values,
     })
@@ -286,6 +305,195 @@ fn validate_input_declarations(
     }
 }
 
+pub(super) fn canonical_input_value_readonly(
+    program: &TypedTrees,
+    destination: TypeReferenceHandle,
+    value: &BuildTimeValue,
+) -> Result<BuildTimeValue, String> {
+    match program
+        .type_reference_table
+        .type_reference(destination)
+        .clone()
+    {
+        TypeReferenceNode::Constrained { base_type, .. } => {
+            canonical_input_value_readonly(program, base_type, value)
+        }
+        TypeReferenceNode::FixedArray { element_type, .. } => {
+            let BuildTimeValue::Array(data) = value else {
+                return Err("expected fixed array".into());
+            };
+            if Some(data.len()) != program.closed_fixed_array_length(destination) {
+                return Err("array extent mismatch".into());
+            }
+            let mut elements = Vec::with_capacity(data.len());
+            for run in data.chunk_by(|left, right| left == right) {
+                let item = canonical_input_value_readonly(program, element_type, &run[0])?;
+                elements.resize(elements.len() + run.len(), item);
+            }
+            Ok(BuildTimeValue::Array(elements))
+        }
+        TypeReferenceNode::Named { symbol, .. }
+            if program.symbols.builtin_type_atom(symbol).is_some() =>
+        {
+            Ok(value.clone())
+        }
+        _ => {
+            let definition = program
+                .closed_data_definition(destination)
+                .cloned()
+                .ok_or("invocation value has no exact closed data application")?;
+            let (case_symbol, declared, supplied): (
+                Option<SymbolHandle>,
+                Vec<DataField>,
+                &[(String, BuildTimeValue)],
+            ) = match value {
+                BuildTimeValue::Struct { type_name, fields } => {
+                    if type_name != definition.name.as_str()
+                        && *type_name != program.normalized_type_identity_text(destination)
+                    {
+                        return Err("invocation record names another declaration".into());
+                    }
+                    (
+                        None,
+                        program
+                            .data_members(&definition)
+                            .iter()
+                            .filter_map(DataMember::as_field)
+                            .cloned()
+                            .collect(),
+                        fields.as_slice(),
+                    )
+                }
+                BuildTimeValue::Case { variant, payload } => {
+                    let mut cases = program
+                        .data_members(&definition)
+                        .iter()
+                        .filter_map(DataMember::as_variant)
+                        .filter(|case| selects_member(variant, &case.member_identity()));
+                    let selected = cases.next().ok_or_else(|| {
+                        format!(
+                            "invocation case `{variant}` is not declared by formal `{}`",
+                            program.normalized_type_identity_text(destination),
+                        )
+                    })?;
+                    if cases.next().is_some() {
+                        return Err("invocation case is ambiguous".into());
+                    }
+                    (
+                        Some(selected.symbol),
+                        program.data_payload_fields(selected).to_vec(),
+                        payload.as_slice(),
+                    )
+                }
+                _ => return Err("invocation value differs from its declared data type".into()),
+            };
+            if declared.len() != supplied.len() {
+                return Err("invocation value differs from its complete field roster".into());
+            }
+            let mut fields = Vec::with_capacity(declared.len());
+            for field in &declared {
+                fields.push((
+                    field.member_identity().spelling(),
+                    canonical_input_value_readonly(
+                        program,
+                        field.type_reference,
+                        field_argument(field, supplied)?,
+                    )?,
+                ));
+            }
+            if let Some(symbol) = case_symbol {
+                let variant = program
+                    .data_members(&definition)
+                    .iter()
+                    .filter_map(DataMember::as_variant)
+                    .find(|case| case.symbol == symbol)
+                    .ok_or("lost case identity")?
+                    .member_identity()
+                    .spelling();
+                Ok(BuildTimeValue::Case {
+                    variant,
+                    payload: fields,
+                })
+            } else {
+                Ok(BuildTimeValue::Struct {
+                    type_name: definition.name.as_str().to_owned(),
+                    fields,
+                })
+            }
+        }
+    }
+}
+
+fn canonical_input_value(
+    program: &mut TypedTrees,
+    destination: TypeReferenceHandle,
+    value: &BuildTimeValue,
+) -> Result<BuildTimeValue, String> {
+    match program
+        .type_reference_table
+        .type_reference(destination)
+        .clone()
+    {
+        TypeReferenceNode::Constrained { base_type, .. } => {
+            canonical_input_value(program, base_type, value)
+        }
+        TypeReferenceNode::FixedArray { element_type, .. } => {
+            let BuildTimeValue::Array(data) = value else {
+                return Err("expected fixed array".into());
+            };
+            if Some(data.len()) != program.closed_fixed_array_length(destination) {
+                return Err("array extent mismatch".into());
+            }
+            Ok(BuildTimeValue::Array({
+                let mut elements = Vec::with_capacity(data.len());
+                for run in data.chunk_by(|left, right| left == right) {
+                    let item = canonical_input_value(program, element_type, &run[0])?;
+                    elements.resize(elements.len() + run.len(), item);
+                }
+                elements
+            }))
+        }
+        TypeReferenceNode::Named { symbol, .. }
+            if program.symbols.builtin_type_atom(symbol).is_some() =>
+        {
+            Ok(value.clone())
+        }
+        _ => {
+            let data = data_argument(program, destination, value)?;
+            let mut fields = Vec::with_capacity(data.declared.len());
+            for field in &data.declared {
+                fields.push((
+                    field.member_identity().spelling(),
+                    canonical_input_value(
+                        program,
+                        field.type_reference,
+                        field_argument(field, data.supplied)?,
+                    )?,
+                ));
+            }
+            if let Some(symbol) = data.case_symbol {
+                let variant = program
+                    .data_members(&data.definition)
+                    .iter()
+                    .filter_map(DataMember::as_variant)
+                    .find(|case| case.symbol == symbol)
+                    .ok_or("lost case identity")?
+                    .member_identity()
+                    .spelling();
+                Ok(BuildTimeValue::Case {
+                    variant,
+                    payload: fields,
+                })
+            } else {
+                Ok(BuildTimeValue::Struct {
+                    type_name: data.definition.name.as_str().to_owned(),
+                    fields,
+                })
+            }
+        }
+    }
+}
+
 fn materialize_input(
     program: &mut TypedTrees,
     state: &mut State,
@@ -294,6 +502,22 @@ fn materialize_input(
     value: &BuildTimeValue,
 ) -> Result<ExpressionHandle, String> {
     validate_input_declarations(program, destination, value)?;
+    Ok(bind_input(
+        program,
+        state,
+        input_values,
+        destination,
+        value.clone(),
+    ))
+}
+
+fn bind_input(
+    program: &mut TypedTrees,
+    state: &mut State,
+    input_values: &mut Vec<BuildTimeValue>,
+    destination: TypeReferenceHandle,
+    value: BuildTimeValue,
+) -> ExpressionHandle {
     let name = format!("@input-{}", input_values.len());
     let symbol = program
         .symbols
@@ -314,9 +538,9 @@ fn materialize_input(
             relevance: language_core::BindingRelevance::Relevant,
         },
     );
-    input_values.push(value.clone());
+    input_values.push(value);
     let path = name_path(program, symbol, name);
-    Ok(program.expression_table.insert(ExpressionNode::Name(path)))
+    program.expression_table.insert(ExpressionNode::Name(path))
 }
 
 fn materialize_argument(
@@ -431,7 +655,9 @@ fn materialize_argument(
             let BuildTimeValue::Array(elements) = value else {
                 return Err("expected an array value".into());
             };
-            let length = program.closed_fixed_array_length(destination).ok_or("array type has no evaluated extent")?;
+            let length = program
+                .closed_fixed_array_length(destination)
+                .ok_or("array type has no evaluated extent")?;
             if elements.len() != length {
                 return Err("array argument differs from its declared extent".into());
             }

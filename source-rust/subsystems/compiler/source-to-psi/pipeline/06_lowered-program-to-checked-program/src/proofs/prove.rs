@@ -814,6 +814,10 @@ pub struct ProofSearchActivity {
 }
 
 impl ProofSearchActivity {
+    pub(crate) fn has_full_search_allowance(&self) -> bool {
+        self.exhausted_steps == 0
+    }
+
     /// Each result search in an immutable inference batch starts with the
     /// same spent allowance as the serial search it may replace.
     pub(crate) fn continuation(&self) -> Self {
