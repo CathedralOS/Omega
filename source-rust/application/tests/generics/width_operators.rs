@@ -1,0 +1,29 @@
+//! Checked arithmetic keeps the const binder that determines an operand's width.
+
+use super::program;
+
+const SUCCESSOR: &str = r"
+machine advance<const N: u64>(value: u<N>, limit: u<N>) -> u<N>
+requires N > 0u64 && value < limit crashes none { value + 1 }
+machine main() crashes Trap {
+    match advance::<8u64>(254u8, 255u8) == 255u8 && advance::<32u64>(7u32, 9u32) == 8u32 {
+        true -> {}, false -> { crash Trap; },
+    }
+}";
+
+#[test]
+fn a_proved_successor_runs_at_two_widths() {
+    program::assert_silent_return(SUCCESSOR);
+}
+
+#[test]
+fn an_unbounded_successor_still_requires_an_overflow_proof() {
+    let unchecked = SUCCESSOR.replace(" && value < limit", "");
+    let (out, report) = program::invoke(&unchecked, &["--check"]);
+    assert!(!out.status.success(), "{report}");
+    assert!(report.contains("may overflow"), "{report}");
+    assert!(
+        !report.contains("remains unresolved as CheckedOperator"),
+        "{report}"
+    );
+}

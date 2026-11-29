@@ -165,6 +165,64 @@ impl Program<'_> {
             )
     }
 
+    /// A rigid width has no concrete builtin atom. Use a source reference
+    /// whose integer family and const binder denote the value the reader formed.
+    pub(super) fn scalar_operator_source_reference(
+        &self,
+        machine: MachineId,
+        owner: SymbolHandle,
+        expression: ExpressionHandle,
+        operand: ValueType,
+    ) -> Option<TypeReferenceHandle> {
+        let ValueType::Scalar(ScalarType::Integer(integer), Qualification::NONE) = operand else {
+            return self.operator_operand_reference(operand);
+        };
+        if !matches!(
+            integer.width(),
+            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+        ) {
+            return self.operator_operand_reference(operand);
+        }
+        let typed = self.typed;
+        let table = &typed.expression_table;
+        let represents_operand = |reference: &TypeReferenceHandle| {
+            typed
+                .type_reference_table
+                .contains_type_reference(*reference)
+                && matches!(typed.type_reference_table.type_reference(*reference),
+                    crate::source_state::types::TypeReferenceNode::Generic { base_symbol, .. }
+                    if typed.symbols.integer_family(*base_symbol).is_some())
+                && self.scalar_type(machine, *reference).ok() == Some(ScalarType::Integer(integer))
+        };
+        let retained = table.constructed_value_type_reference(expression);
+        if retained.is_valid() {
+            return Some(retained).filter(represents_operand);
+        }
+        let state = typed.state_by_symbol(owner).or_else(|| {
+            typed
+                .machine_by_symbol(owner)
+                .and_then(|machine| typed.machine_states(machine).first())
+        })?;
+        if let ExpressionNode::Name(name) = table.expression(expression) {
+            let reference = if name.reserved_result_of.is_valid() {
+                state.return_type
+            } else {
+                typed.declared_binding_type(state, expression)?
+            };
+            return Some(reference).filter(represents_operand);
+        }
+        // A literal or a nested value can inherit its carrier. Reuse a
+        // checked spelling from this signature only when its full binder agrees.
+        std::iter::once(state.return_type)
+            .chain(
+                typed
+                    .state_parameters(state)
+                    .iter()
+                    .map(|parameter| parameter.type_reference),
+            )
+            .find(represents_operand)
+    }
+
     /// A structural operator keeps the exact source operand type, including
     /// its domains. Physical record metadata describes the plain carrier and
     /// cannot stand in for a qualified source during user-operator lookup.
@@ -367,13 +425,14 @@ impl Program<'_> {
                     .iter_mut()
                     .zip([(binary.left, left.result), (binary.right, right.result)])
                 {
-                    *target = match operand {
-                        Some(operand @ ValueType::Record(..)) => {
-                            self.structural_operator_operand_reference(machine, source, operand)?
-                        }
-                        Some(operand) => self.operator_operand_reference(operand),
-                        None => None,
-                    };
+                    *target =
+                        match operand {
+                            Some(operand @ ValueType::Record(..)) => self
+                                .structural_operator_operand_reference(machine, source, operand)?,
+                            Some(operand) => self
+                                .scalar_operator_source_reference(machine, owner, source, operand),
+                            None => None,
+                        };
                 }
                 self.complete_builtin_operator(machine, owner, expression, &operands)
             }
