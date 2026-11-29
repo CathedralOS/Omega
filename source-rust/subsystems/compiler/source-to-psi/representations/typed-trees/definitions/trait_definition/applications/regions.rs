@@ -12,12 +12,25 @@ use crate::source_state::type_identity::{
 };
 use symbols::SymbolHandle;
 
-// Declaration-only machine parameters retain their named declaration. Only
-// value and executable machine binders require a checked index value.
-fn uses_index_value(kind: &TypeParameterKind) -> bool {
-    kind.is_const_or_value()
-        || matches!(kind, TypeParameterKind::Machine { contract }
-            if !matches!(contract, MachineParameterContract::RequirementIdentity))
+impl TypedTrees {
+    /// A selected trait requirement has a declaration, but no executable
+    /// machine or entry state. A concrete machine and its entry select the
+    /// same callable index even when the argument only describes it.
+    pub(crate) fn trait_argument_uses_index_value(
+        &self,
+        kind: &TypeParameterKind,
+        reference: crate::source_state::types::TypeReferenceHandle,
+    ) -> bool {
+        match kind {
+            TypeParameterKind::Machine {
+                contract: MachineParameterContract::RequirementIdentity,
+            } => !self
+                .static_operand_from_type_reference(reference)
+                .is_ok_and(|operand| self.trait_machine_signature(operand.symbol).is_some()),
+            TypeParameterKind::Machine { .. } => true,
+            _ => kind.is_const_or_value(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,7 +170,7 @@ impl AppliedTraitScope<'_> {
             .map(|parameter| {
                 let (reference, outer) = self.parameter_application(parameter.symbol)?;
                 let supplying = &scopes[..outer + preceding];
-                if uses_index_value(&parameter.kind) {
+                if program.trait_argument_uses_index_value(&parameter.kind, reference) {
                     portable_applied_index_identity(
                         program,
                         IndexIdentityArgument::TypeReference(reference),
@@ -201,7 +214,7 @@ impl AppliedTraitScope<'_> {
                 .trait_type_parameters(self.declaration)
                 .iter()
                 .find(|binder| binder.symbol == parameter)?;
-            if uses_index_value(&binder.kind) {
+            if program.trait_argument_uses_index_value(&binder.kind, reference) {
                 portable_applied_index_identity(
                     program,
                     IndexIdentityArgument::TypeReference(reference),
@@ -267,7 +280,7 @@ impl AppliedTraitScope<'_> {
             .iter()
             .find(|binder| binder.symbol == parameter)?;
         self.with_identity_scopes(program, |scopes| {
-            if uses_index_value(&binder.kind) {
+            if program.trait_argument_uses_index_value(&binder.kind, reference) {
                 applied_index_identity(
                     program,
                     IndexIdentityArgument::TypeReference(reference),
@@ -300,7 +313,14 @@ impl AppliedTraitScope<'_> {
                     .map(|(parameter, argument)| {
                         let is_type = program
                             .data_type_parameter_by_symbol(*parameter)
-                            .is_some_and(|binder| binder.kind == TypeParameterKind::Type);
+                            .is_some_and(|binder| {
+                                binder.kind == TypeParameterKind::Type
+                                    || (matches!(binder.kind, TypeParameterKind::Machine { .. })
+                                        && !program.trait_argument_uses_index_value(
+                                            &binder.kind,
+                                            *argument,
+                                        ))
+                            });
                         (
                             *parameter,
                             if is_type {
@@ -337,7 +357,7 @@ impl AppliedTraitScope<'_> {
                     else {
                         return program.normalized_nominal_type_identity(parameter.symbol);
                     };
-                    if uses_index_value(&parameter.kind) {
+                    if program.trait_argument_uses_index_value(&parameter.kind, reference) {
                         applied_index_identity(
                             program,
                             IndexIdentityArgument::TypeReference(reference),
