@@ -1301,6 +1301,19 @@ name = "lowered-source-publication-issuer"
 version = "0.1.0"
 
 [[package]]
+name = "machine-body"
+version = "0.1.0"
+dependencies = [
+ "machine-body-issuer",
+ "physical-program",
+ "post-allocation-machine",
+]
+
+[[package]]
+name = "machine-body-issuer"
+version = "0.1.0"
+
+[[package]]
 name = "machine-code"
 version = "0.1.0"
 dependencies = [
@@ -2037,6 +2050,7 @@ dependencies = [
  "diagnostics",
  "frame-admission",
  "installation-admission",
+ "machine-body",
  "machine-code",
  "operation-operands",
  "optimization-core",
@@ -2045,7 +2059,6 @@ dependencies = [
  "post-allocation-machine",
  "register-environment",
  "register-homes",
- "register-homes-to-post-allocation-machine",
  "register-model",
  "runtime-abi",
  "selected-instructions",
@@ -2609,6 +2622,8 @@ name = "register-homes-to-post-allocation-machine"
 version = "0.1.0"
 dependencies = [
  "allocated-body",
+ "machine-body",
+ "machine-body-issuer",
  "optimization-core",
  "physical-program",
  "post-allocation-machine",

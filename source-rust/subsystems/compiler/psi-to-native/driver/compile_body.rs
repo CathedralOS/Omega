@@ -63,7 +63,7 @@ pub fn plan_native_body(
 struct PhysicalPlanningOriginals {
     selected_optimization: Option<selected_rewrites::SelectedOptimizationReplay>,
     allocation: allocation::RetainedAllocation,
-    machine: machine::StagedOptimizedPostAllocationMachinePlan,
+    machine: machine::RetainedPostAllocationMachine,
 }
 
 #[derive(Debug)]
@@ -211,11 +211,11 @@ pub(crate) fn prepare_physical_body(
             || machine::stage_optimized_post_allocation_machine_plan(&allocation.program),
         )
         .map_err(OptimizedVerifiedPhysicalPipelineError::PostAllocationMachine)?;
-    let (frame, original_machine) = observation
+    let frame = observation
         .timings
         .measure(
             StageMeta::new("Native 09 frame", "PostAllocationMachine", "FramedMachine"),
-            || frame_planning::plan_function_frame(machine),
+            || frame_planning::plan_function_frame(machine.program),
         )
         .map_err(|error| match error {
             frame_planning::PhysicalFrameError::CalleeSaveStorage(error) => {
@@ -228,7 +228,7 @@ pub(crate) fn prepare_physical_body(
                 FunctionRelativeOptimizationRealizationError::FrameProtocol(error)
             }
         })?;
-    let originals = match (original_machine, allocation.replay) {
+    let originals = match (machine.replay, allocation.replay) {
         (Some(machine), Some(allocation)) => Some(PhysicalPlanningOriginals {
             selected_optimization,
             allocation,

@@ -28,6 +28,9 @@ const SELECTED_BODY_ISSUER: &str =
     native!("/representations/selected-instructions/published/issuer");
 const ALLOCATED_BODY: &str = native!("/representations/register-homes/published");
 const ALLOCATION_ISSUER: &str = native!("/representations/register-homes/published/issuer");
+const MACHINE_BODY: &str = native!("/representations/post-allocation-machine/published");
+const MACHINE_BODY_ISSUER: &str =
+    native!("/representations/post-allocation-machine/published/issuer");
 /// Program forms instruction selection consumes. Later stages read the facts
 /// they need from the target vocabulary and the physical program instead.
 const EARLIER_FORMS: [&str; 5] = [
@@ -153,6 +156,27 @@ pub(super) fn rules() -> Vec<Rule> {
         allowed: vec![Allowance {
             owner: stages[6],
             dependency: ALLOCATION_ISSUER,
+        }],
+    });
+    rules.push(Rule {
+        owners: vec![stages[8]],
+        forbidden: vec![stages[7]],
+        forbidden_packages: vec![],
+        reason: "frame planning consumes the issued machine representation, not machine lowering",
+        except_package: None,
+        except_owners: vec![],
+        allowed: vec![],
+    });
+    rules.push(Rule {
+        owners: vec![""],
+        forbidden: vec![],
+        forbidden_packages: vec![MACHINE_BODY_ISSUER],
+        reason: "only post-allocation machine lowering may issue a machine body",
+        except_package: Some(MACHINE_BODY),
+        except_owners: vec![],
+        allowed: vec![Allowance {
+            owner: stages[7],
+            dependency: MACHINE_BODY_ISSUER,
         }],
     });
     rules.push(Rule {
@@ -304,6 +328,29 @@ mod tests {
             (DRIVER, ALLOCATION_ISSUER, false),
             (NATIVE_STAGES[6], ALLOCATION_ISSUER, true),
             (ALLOCATED_BODY, ALLOCATION_ISSUER, true),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg("reader", owner, &[("dependency", dependency, None)])],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {dependency}: {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn frame_planning_reads_the_machine_product_without_its_producer_or_issuer() {
+        for (owner, dependency, permitted) in [
+            (NATIVE_STAGES[8], MACHINE_BODY, true),
+            (NATIVE_STAGES[8], NATIVE_STAGES[7], false),
+            (NATIVE_STAGES[8], MACHINE_BODY_ISSUER, false),
+            (DRIVER, MACHINE_BODY_ISSUER, false),
+            (NATIVE_STAGES[7], MACHINE_BODY_ISSUER, true),
+            (MACHINE_BODY, MACHINE_BODY_ISSUER, true),
         ] {
             let metadata = Metadata {
                 workspace_root: "/repo".into(),
