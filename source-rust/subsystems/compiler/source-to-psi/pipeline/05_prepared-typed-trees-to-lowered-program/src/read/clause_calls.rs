@@ -147,7 +147,8 @@ impl Program<'_> {
     ) -> Checked<UnfoldedCall> {
         let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
         let machine = self.selected_clause_machine(id, call)?;
-        let mut bound = self.clause_static_arguments(id, scope, machine, call)?;
+        let mut bound = Vec::new();
+        self.bind_static_arguments(id, scope, machine, call, &mut bound)?;
         let typed = self.typed;
         let (declaration, state) = self.declaration(id, machine)?;
         self.served(id, machine)?;
@@ -463,13 +464,14 @@ impl Program<'_> {
     }
 
     /// Bind a generic helper in the same scalar scope that forms its enclosing clause.
-    fn clause_static_arguments(
+    fn bind_static_arguments(
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
         machine: SymbolHandle,
         call: &TableCallExpression,
-    ) -> Checked<Vec<(SymbolHandle, ScalarTerm)>> {
+        bound: &mut Vec<(SymbolHandle, ScalarTerm)>,
+    ) -> Checked<()> {
         use crate::source_state::data::TypeParameterKind;
         use crate::source_state::static_applications::StaticMachineBindingValue;
 
@@ -481,7 +483,7 @@ impl Program<'_> {
                 call.authored_machine_application,
                 &[],
             )?;
-            return Ok(Vec::new());
+            return Ok(());
         }
         let typed = self.typed;
         let caller = typed
@@ -494,7 +496,7 @@ impl Program<'_> {
             call.authored_machine_application,
             &call.machine_arguments,
         )?;
-        let mut bound = Vec::with_capacity(applied.parameters.len());
+        bound.reserve(applied.parameters.len());
         for parameter in applied.parameters.iter() {
             let TypeParameterKind::Const { type_reference } = parameter.kind else {
                 return Err(unavailable(
@@ -547,7 +549,7 @@ impl Program<'_> {
             };
             bound.push((parameter.symbol, supplied));
         }
-        Ok(bound)
+        Ok(())
     }
 
     pub(super) fn clause_call_machine(
