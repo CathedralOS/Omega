@@ -536,60 +536,6 @@ fn union<T: Ord + Clone>(to: &mut Vec<T>, from: &[T]) {
     to.dedup();
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::source_state::trait_definition::{AppliedTraitScope, TraitDefinition};
-    use crate::source_symbols::SymbolTableBuilder;
-    use symbols::{SymbolKind, SymbolNameRef};
-
-    #[test]
-    fn ordinary_contract_traits_cannot_enter_the_service_namespace() {
-        let mut symbols = SymbolTableBuilder::default();
-        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
-        let declaration = symbols
-            .insert_children(
-                root,
-                [(SymbolKind::Trait, SymbolNameRef::Static("Contract"))],
-            )
-            .handle_at(0);
-        let typed = TypedTrees {
-            symbols: symbols.finish(),
-            ..Default::default()
-        };
-        let ordinary = TraitDefinition {
-            symbol: declaration,
-            name: crate::source_state::name::Identifier::generated("Contract"),
-            is_boundary: false,
-            ..Default::default()
-        };
-        let mut registry = IdTable::default();
-        registry.push((AppliedTraitScope::abstract_scope(&ordinary), Vec::new()));
-        let context = crate::source_state::provider_declarations::ProviderPlanningContext::new(
-            &typed,
-            source_provenance::DependencyScope::Product,
-        );
-        let catalog = std::sync::Arc::new(
-            crate::source_state::service_declarations::PreparedServiceCatalog::prepare(
-                context,
-                &[],
-            ),
-        );
-        let refusal = ServiceMap::prepare(
-            &typed,
-            MachineId::new(1).unwrap(),
-            &registry,
-            Vec::new(),
-            catalog.bind(context).unwrap(),
-        )
-        .unwrap_err();
-        assert_eq!(
-            refusal.detail,
-            "machine ordinary trait cannot enter the service namespace"
-        );
-    }
-}
-
 /// A conformance witness can call a generic helper whose service reach closes
 /// only once its exact callback arguments have been applied to the lowered calls.
 pub(crate) fn retain_check_form_envelopes(
@@ -643,4 +589,58 @@ pub(crate) fn retain_check_form_envelopes(
             });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::trait_definition::{AppliedTraitScope, TraitDefinition};
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn ordinary_contract_traits_cannot_enter_the_service_namespace() {
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let declaration = symbols
+            .insert_children(
+                root,
+                [(SymbolKind::Trait, SymbolNameRef::Static("Contract"))],
+            )
+            .handle_at(0);
+        let typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let ordinary = TraitDefinition {
+            symbol: declaration,
+            name: crate::source_state::name::Identifier::generated("Contract"),
+            is_boundary: false,
+            ..Default::default()
+        };
+        let mut registry = IdTable::default();
+        registry.push((AppliedTraitScope::abstract_scope(&ordinary), Vec::new()));
+        let context = crate::source_state::provider_declarations::ProviderPlanningContext::new(
+            &typed,
+            source_provenance::DependencyScope::Product,
+        );
+        let catalog = std::sync::Arc::new(
+            crate::source_state::service_declarations::PreparedServiceCatalog::prepare(
+                context,
+                &[],
+            ),
+        );
+        let refusal = ServiceMap::prepare(
+            &typed,
+            MachineId::new(1).unwrap(),
+            &registry,
+            Vec::new(),
+            catalog.bind(context).unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            refusal.detail,
+            "machine ordinary trait cannot enter the service namespace"
+        );
+    }
 }
