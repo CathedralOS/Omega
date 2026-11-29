@@ -44,6 +44,11 @@ fn a_static_record_is_indexed_by_the_exact_selected_requirement() {
         }
     "#;
     program::assert_silent_return(source);
+    let concrete = source.replace("Timer::tick", "selected");
+    let concrete = format!("{concrete}\nmachine selected() {{}}");
+    let (output, report) = program::invoke(&concrete, &["--check"]);
+    assert!(output.status.success(), "{report}");
+
     let wrong = source.replace("const C: Slot<Timer::tick>", "const C: Slot<Timer::tock>");
     let (output, report) = program::invoke(&wrong, &["--check"]);
     assert!(!output.status.success(), "{report}");
