@@ -214,6 +214,34 @@ impl Fact<'_> {
         None
     }
 
+    /// Whether this fact originates from an assumption at or after `start`
+    /// (for example, a local premise introduced after `assumptions.original`).
+    pub(crate) fn derives_from_assumption_at_or_after(&self, facts: &[Fact], start: usize) -> bool {
+        let mut selected = self;
+        for _ in 0..=facts.len() {
+            match &selected.origin {
+                Origin::Assumption(index) => return *index >= start,
+                Origin::Conjunction { parent, .. } => {
+                    let Some(parent) = facts.get(*parent) else {
+                        return false;
+                    };
+                    selected = parent;
+                }
+                Origin::IntegerEquality { premise }
+                | Origin::TypedIntegerIdentity { premise }
+                | Origin::EqualitySymmetry { premise }
+                | Origin::Transport { premise, .. } => {
+                    let Some(parent) = facts.get(*premise) else {
+                        return false;
+                    };
+                    selected = parent;
+                }
+                Origin::SemanticAxiom(_) | Origin::PendingConjunct => return false,
+            }
+        }
+        false
+    }
+
     /// Expand a selected derivation. The checker visits the parent for every use of a conjunct.
     pub(crate) fn proof(&self, facts: &[Fact]) -> ProofNode {
         self.proof_with_work(facts, &mut FactProofWork::default())
