@@ -337,7 +337,7 @@ impl Converter<'_, '_> {
             let [left, right] = typed.expression_table.expression_handles(call.arguments) else {
                 return Err(unserved(id, "identity needs both endpoints"));
             };
-            let carrier = self.named_reference(id, scope, levels, argument.type_reference)?;
+            let carrier = self.named_type_argument(id, scope, levels, argument)?;
             let left = self.named_term(id, scope, levels, *left, Some(carrier))?;
             let right = self.named_term(id, scope, levels, *right, Some(carrier))?;
             return Ok(self.signature.arena.insert(Term::Id {
@@ -368,6 +368,20 @@ impl Converter<'_, '_> {
             }
         }
         Ok(term)
+    }
+
+    fn named_type_argument(
+        &mut self,
+        id: MachineId,
+        scope: &[NamedBinder],
+        levels: &[SymbolHandle],
+        argument: &StaticMachineArgument,
+    ) -> Checked<TermHandle> {
+        if argument.type_reference.is_valid() {
+            self.named_reference(id, scope, levels, argument.type_reference)
+        } else {
+            self.named_variable(id, scope, argument.symbol)
+        }
     }
 
     fn named_application(
@@ -425,11 +439,7 @@ impl Converter<'_, '_> {
                     })?;
                 applied_levels[position] = Some(level);
             } else {
-                let domain = if argument.type_reference.is_valid() {
-                    self.named_reference(id, scope, levels, argument.type_reference)?
-                } else {
-                    self.named_variable(id, scope, argument.symbol)?
-                };
+                let domain = self.named_type_argument(id, scope, levels, argument)?;
                 values.push(domain);
                 // Elided levels are fixed by the universe of each type argument.
                 if let TypeParameterKind::Value { type_reference } = binder.kind
