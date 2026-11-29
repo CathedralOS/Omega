@@ -145,11 +145,13 @@ fn storage_has_slots(
         return Ok(false);
     };
     let native = module
-        .layouts.native_layouts
+        .layouts
+        .native_layouts
         .record(record)
         .ok_or("callback backing record lost its native layout association")?;
     if module
-        .layouts.native_layouts
+        .layouts
+        .native_layouts
         .for_target(native, target)?
         .is_some_and(|row| !row.report.private_callback_demands.is_empty())
     {

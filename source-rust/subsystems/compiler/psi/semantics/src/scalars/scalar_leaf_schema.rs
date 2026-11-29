@@ -152,10 +152,9 @@ pub(crate) const fn goal_free_scalar_leaf(
             (ScalarLeafResultShape::Boolean, _) => {
                 ScalarLeafFactShape::BooleanResultEquationAndPolarityImplications
             }
-            (
-                ScalarLeafResultShape::DeclaredInteger | ScalarLeafResultShape::DeclaredFloat,
-                _,
-            ) => ScalarLeafFactShape::ResultEquation,
+            (ScalarLeafResultShape::DeclaredInteger | ScalarLeafResultShape::DeclaredFloat, _) => {
+                ScalarLeafFactShape::ResultEquation
+            }
         },
         crash: ScalarLeafCrashPolicy::Never,
         work: ScalarLeafWorkPolicy::ConsumeOne,

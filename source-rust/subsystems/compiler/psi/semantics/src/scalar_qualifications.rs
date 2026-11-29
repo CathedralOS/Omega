@@ -126,7 +126,8 @@ fn validate_transfers(module: &TerminalModule) -> Result<(), ScalarQualification
     let catalog = &module.types.scalar_qualifications;
     validate_field_types(module)?;
     for contract in module
-        .execution.declaration_contracts
+        .execution
+        .declaration_contracts
         .iter()
         .chain(module.machines.iter().map(|machine| &machine.contract))
     {
@@ -147,7 +148,8 @@ fn validate_transfers(module: &TerminalModule) -> Result<(), ScalarQualification
     }
     for primitive in &catalog.primitives {
         if module
-            .types.structural_types
+            .types
+            .structural_types
             .iter()
             .find(|ty| ty.id == primitive.structural_type)
             .is_none_or(|ty| {
@@ -377,7 +379,8 @@ fn validate_machine_transfers(
                         }
                     }
                 }
-                OperationKind::PackedIntegerUnary { .. } | OperationKind::PackedIntegerBinary { .. } => {
+                OperationKind::PackedIntegerUnary { .. }
+                | OperationKind::PackedIntegerBinary { .. } => {
                     let result = operation.result.structural().ok_or(
                         ScalarQualificationError::MalformedStructuralFoundation(
                             "packed integer operation requires an array result",
@@ -387,11 +390,15 @@ fn validate_machine_transfers(
                         module.types.structural_types.iter(),
                         result.structural_type,
                     )
-                    .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
-                        "packed integer result has no scalar lanes",
-                    ))?;
+                    .ok_or(
+                        ScalarQualificationError::MalformedStructuralFoundation(
+                            "packed integer result has no scalar lanes",
+                        ),
+                    )?;
                     if primitive_qualifications(module, leaf.id) != ScalarQualificationSetId::ZERO {
-                        return malformed("packed integer arithmetic cannot establish scalar membership");
+                        return malformed(
+                            "packed integer arithmetic cannot establish scalar membership",
+                        );
                     }
                 }
                 OperationKind::EstablishScalarArray { elements } => {
@@ -856,15 +863,20 @@ fn checked_introduction(
             .iter()
             .filter(|domain| !before.contains(domain))
             .all(|domain| {
-                module.types.scalar_qualifications.returns.iter().any(|row| {
-                    row.machine == machine
-                        && row.edge == edge
-                        && row.source == source.id
-                        && row.result == destination.id
-                        && row.site == site
-                        && row.domain == *domain
-                        && !row.origins.is_empty()
-                })
+                module
+                    .types
+                    .scalar_qualifications
+                    .returns
+                    .iter()
+                    .any(|row| {
+                        row.machine == machine
+                            && row.edge == edge
+                            && row.source == source.id
+                            && row.result == destination.id
+                            && row.site == site
+                            && row.domain == *domain
+                            && !row.origins.is_empty()
+                    })
             }))
 }
 
@@ -887,7 +899,8 @@ fn storage_type_qualifications(
     root: semantic_vocabulary::StructuralTypeId,
     path: &[terminal_psi::StructuralPathSegment],
 ) -> Result<ScalarQualificationSetId, ScalarQualificationError> {
-    if let Some(field) = crate::runtime_structural_field(module.types.structural_types.iter(), root, path)
+    if let Some(field) =
+        crate::runtime_structural_field(module.types.structural_types.iter(), root, path)
     {
         return Ok(field_qualifications(module, field.id));
     }
@@ -902,7 +915,8 @@ fn storage_type_qualifications(
         return malformed("scalar storage path does not select a primitive carrier");
     }
     Ok(module
-        .types.scalar_qualifications
+        .types
+        .scalar_qualifications
         .primitives
         .iter()
         .find(|row| row.structural_type == tip.id)
@@ -1200,9 +1214,7 @@ fn validate_bodies_into(
             || source.id == destination.id
             || source_domains == destination_domains
         {
-            return malformed(
-                "scalar coercion must change memberships on the same carrier",
-            );
+            return malformed("scalar coercion must change memberships on the same carrier");
         }
         let erases = source_domains
             .iter()
@@ -1578,8 +1590,7 @@ fn validate_bodies_into(
                         ScalarReturnSite::Completion {
                             argument_ordinal: ordinal as u32,
                         },
-                    )?
-                    {
+                    )? {
                         return malformed(
                             "scalar successor changes membership without its explicit cast or checked completion",
                         );

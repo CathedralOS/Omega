@@ -130,9 +130,7 @@ impl Replay<'_> {
                 Origin::Provider(provider.map_dependencies(Self::source_origin)?)
             }
             DescriptorSourceOrigin::Backing(origin) => Origin::Backing(origin.clone()),
-            DescriptorSourceOrigin::IncomingSlot(location) => {
-                Origin::Incoming(location.clone())
-            }
+            DescriptorSourceOrigin::IncomingSlot(location) => Origin::Incoming(location.clone()),
             DescriptorSourceOrigin::IncomingContents { query, projection } => {
                 Origin::IncomingContents(query.clone(), projection.clone())
             }

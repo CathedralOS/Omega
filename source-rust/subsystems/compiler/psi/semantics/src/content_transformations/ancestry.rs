@@ -1,10 +1,9 @@
-
 use semantic_vocabulary::{
     ClaimId, ContentProjectionIdentity, ContentTerm, MachineId, OperationId,
 };
 use terminal_psi::{
-    ContentLineageStep, ContentTransformationDerivation, Operation, OperationKind,
-    TerminalMachine, TerminalModule,
+    ContentLineageStep, ContentTransformationDerivation, Operation, OperationKind, TerminalMachine,
+    TerminalModule,
 };
 
 pub(crate) mod arrivals;
@@ -135,14 +134,12 @@ pub(crate) fn validate_producers(
             .ok_or("content ancestry has no input")?
             .projection;
         for step in &derived.ancestry {
-            let producer = position(step.producer_operation)
-                .ok_or("content ancestry producer is absent")?;
+            let producer =
+                position(step.producer_operation).ok_or("content ancestry producer is absent")?;
             if (producer.0 == consumer.0 && producer.1 >= consumer.1)
                 || !dominators.dominates(producer.0, consumer.0)
             {
-                return Err(
-                    "content ancestry producer does not precede the consuming completion",
-                );
+                return Err("content ancestry producer does not precede the consuming completion");
             }
             let producer = machine
                 .blocks
@@ -195,18 +192,14 @@ fn authenticate_step(
     }
     for input in &step.inputs {
         if !inputs.contains(input)
-            && retirement::call_input_is_retired(
-                module, producer, *input, projection, traversal,
-            )?
+            && retirement::call_input_is_retired(module, producer, *input, projection, traversal)?
         {
             inputs.push(*input);
         }
     }
     inputs.sort();
     if inputs != step.inputs {
-        return Err(
-            "content ancestry call inputs differ from its exact returned claim origins",
-        );
+        return Err("content ancestry call inputs differ from its exact returned claim origins");
     }
     Ok(())
 }
@@ -434,9 +427,10 @@ pub(super) fn local_roots(
                     candidates.push(parents);
                 }
             } else if operation.kind.direct_callee().is_some()
-                && operation.result.as_structural().is_some_and(|result| {
-                    result.claims.iter().any(|output| output.claim == claim)
-                })
+                && operation
+                    .result
+                    .as_structural()
+                    .is_some_and(|result| result.claims.iter().any(|output| output.claim == claim))
             {
                 candidates.push(call_input_origins(
                     module, operation, claim, projection, traversal,
@@ -454,8 +448,7 @@ pub(super) fn local_roots(
             for parents in candidates {
                 let mut candidate = Vec::new();
                 for parent in parents {
-                    for ancestor in local_roots(module, machine, parent, projection, traversal)?
-                    {
+                    for ancestor in local_roots(module, machine, parent, projection, traversal)? {
                         if !candidate.contains(&ancestor) {
                             candidate.push(ancestor);
                         }

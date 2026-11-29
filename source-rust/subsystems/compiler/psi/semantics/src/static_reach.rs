@@ -287,7 +287,8 @@ pub fn derive<'bounds>(
             })
         } else {
             module
-                .execution.callables
+                .execution
+                .callables
                 .machine_envelope(machine.id)
                 .map(|envelope| StaticReachTerm {
                     concrete: envelope.service_reach.clone(),

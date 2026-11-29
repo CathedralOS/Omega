@@ -1,4 +1,3 @@
-
 use crate::runtime_structural_path_tip;
 use semantic_vocabulary::StructuralTypeId;
 use semantic_vocabulary::{BlockId, PlaceId, StructuralPlaceKind};
@@ -216,12 +215,8 @@ pub fn pure_byte_qualifications<'types, 'domain>(
             crate::qualification_path_carrier(types.clone(), root, &row.path).is_some_and(
                 |carrier| {
                     byte_predicate_carrier(types.clone(), carrier)
-                        && byte_qualification_predicates_in(
-                            domains.clone(),
-                            carrier,
-                            &[row.domain],
-                        )
-                        .is_some()
+                        && byte_qualification_predicates_in(domains.clone(), carrier, &[row.domain])
+                            .is_some()
                 },
             )
         })
@@ -281,7 +276,8 @@ pub fn byte_owned_call_result<'machine>(
 ) -> Option<&'machine terminal_psi::StructuralOperationResult> {
     let result = authenticated_call_result(module, machine, source)?;
     module
-        .types.structural_types
+        .types
+        .structural_types
         .iter()
         .any(|declaration| {
             declaration.id == result.structural_type
@@ -374,8 +370,7 @@ pub fn byte_sequence_argument_predicates(
     if source.access == StructuralAccess::WriteOnlyBorrow {
         return None;
     }
-    if let Some(predicates) = super::fixed_arrays::argument_predicates(module, machine, source)
-    {
+    if let Some(predicates) = super::fixed_arrays::argument_predicates(module, machine, source) {
         return Some(predicates);
     }
     if source.path.is_empty() {
@@ -485,10 +480,7 @@ fn unchanged_shared_view_predicates(
         let mut facts = byte_sequence_argument_predicates(
             module,
             machine,
-            &terminal_psi::StructuralArgument::whole(
-                entry.root,
-                StructuralAccess::SharedBorrow,
-            ),
+            &terminal_psi::StructuralArgument::whole(entry.root, StructuralAccess::SharedBorrow),
         )?;
         if !whole {
             facts = facts.subslice();
@@ -538,7 +530,11 @@ pub fn byte_transfer_qualifications_hold(
             .iter()
             .map(|row| (row.path.as_slice(), &row.domain)),
     ) {
-        let mut matching = module.types.structural_domains.iter().filter(|row| row.id == *id);
+        let mut matching = module
+            .types
+            .structural_domains
+            .iter()
+            .filter(|row| row.id == *id);
         let domain = matching.next().ok_or("byte transfer domain is absent")?;
         if matching.next().is_some() {
             return Err("byte transfer domain is ambiguous");
@@ -798,8 +794,7 @@ fn byte_sequence_source_predicates_with(
         let index = memo.len();
         memo.push((source, None));
         let result = (|| match place.kind {
-            StructuralPlaceKind::Parameter { .. }
-            | StructuralPlaceKind::BlockParameter { .. } => {
+            StructuralPlaceKind::Parameter { .. } | StructuralPlaceKind::BlockParameter { .. } => {
                 let parameter =
                     crate::storage::arrival_storage::arrival_parameter(machine, source)?;
                 // A join owns its shared descriptor, whose byte facts
@@ -1340,9 +1335,10 @@ impl ScalarConstants {
                         }
                         ScalarConstantOrigin::Incoming(values) => {
                             let mut values = values.into_iter();
-                            values.next().and_then(known).filter(|first| {
-                                values.all(|value| known(value) == Some(*first))
-                            })
+                            values
+                                .next()
+                                .and_then(known)
+                                .filter(|first| values.all(|value| known(value) == Some(*first)))
                         }
                         ScalarConstantOrigin::Computed(term) => {
                             crate::inhabitation::known_scalar_value_with(&term, known)
@@ -1374,9 +1370,7 @@ pub fn scalar_operation_origin(
         crate::proof_bearing_scalar_leaf_semantics(operation, types).ok()?
     {
         meaning.result_equation().clone()
-    } else if let Some(meaning) =
-        crate::goal_free_scalar_leaf_semantics(operation, types).ok()?
-    {
+    } else if let Some(meaning) = crate::goal_free_scalar_leaf_semantics(operation, types).ok()? {
         meaning.result_equation().clone()
     } else {
         crate::trapping_integer_semantics(operation, types)
@@ -1613,7 +1607,10 @@ impl<'machine> MachineScalarIndex<'machine> {
     fn scalar_definition(
         &self,
         value: semantic_vocabulary::ValueId,
-    ) -> Option<(semantic_vocabulary::BlockId, semantic_vocabulary::ScalarType)> {
+    ) -> Option<(
+        semantic_vocabulary::BlockId,
+        semantic_vocabulary::ScalarType,
+    )> {
         let start = self.parameters.partition_point(|(id, ..)| *id < value);
         let parameter = self.parameters.get(start).filter(|(id, ..)| *id == value);
         if parameter.is_some()

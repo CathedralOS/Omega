@@ -302,14 +302,8 @@ pub fn validate_accounted_descendants(
         }
         if relevant {
             let mut visit_child = |child_path: &[StructuralPathSegment], child| {
-                if !contains_owned_boundary(
-                    types,
-                    boundaries,
-                    cache,
-                    &mut BTreeSet::new(),
-                    child,
-                )
-                .ok_or("owned descendant graph is unresolved")?
+                if !contains_owned_boundary(types, boundaries, cache, &mut BTreeSet::new(), child)
+                    .ok_or("owned descendant graph is unresolved")?
                 {
                     return Ok(());
                 }
