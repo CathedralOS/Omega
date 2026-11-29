@@ -47,6 +47,10 @@ body at two points: after stage 04, for the callee closure in
 phases, for handler measurement and entry planning in
 [`object_emission.rs`](driver/image/object_emission.rs).
 
+When a call returns a tagged value, instruction selection and frame planning
+check its stored layout against the declared type. Frame planning also checks
+that the return address or register fragments write to the selected result area.
+
 Stage 09 runs in two phases because one body's installed-handler stack bound
 depends on other bodies. First it frames each body on its own. The driver then
 measures every retained installed handler across the whole body roster. Last,

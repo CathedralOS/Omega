@@ -1521,11 +1521,10 @@ pub(crate) mod normalized_foreign {
             ) => {
                 let (producer, result) = home.operation_result().ok_or_else(|| invalid!())?;
                 source.structural.as_ref().ok_or_else(|| invalid!())?;
-                let storage = crate::instruction_selection::structural_inputs::structural_reference_input::shape(
-                    result.structural_type,
-                    source.geometry(),
-                )
-                .ok_or_else(|| invalid!())?;
+                let storage = home
+                    .layout
+                    .checked_shape(result.structural_type, source.geometry())
+                    .ok_or_else(|| invalid!())?;
                 let expected_codec =
                     TargetBoundaryResult::declared_reference_codec(result.structural_type, |id| {
                         source.geometry().declaration(id).ok()
@@ -1538,30 +1537,12 @@ pub(crate) mod normalized_foreign {
                 } else {
                     call_value_shape(result.structural_type, storage)?
                 };
-                let declaration = source
-                    .geometry()
-                    .declaration(result.structural_type)
-                    .map_err(|_| invalid!())?;
-                let layout = if matches!(
-                    declaration.shape,
-                    terminal_psi::sum_or_mixed_shape_pattern!()
-                ) {
-                    target_vocabulary::TargetStructuralHomeLayout::Sum(
-                        source
-                            .geometry()
-                            .sum_layout(result.structural_type)
-                            .map_err(|_| invalid!())?,
-                    )
-                } else {
-                    target_vocabulary::TargetStructuralHomeLayout::Aggregate(storage)
-                };
                 if Some(producer) != invocation_site.operation()
                     || call.result.scalar_reference_codec() != expected_codec
                     || crate::instruction_selection::selection::aggregate_result_input::home(
                         source,
                         result.place,
                     ) != Some((producer, result))
-                    || home.layout != layout
                     || placement.shape != shape
                 {
                     return Err(invalid!());

@@ -61,6 +61,10 @@ and rejects changed bounds, proof keys, strides or scalar correspondences.
 Recovery encoding stores these fields with the argument. A direct call is
 built from only its plan row, not earlier function or unit bodies.
 
+For a call through a native adapter, the result area carries the layout of the
+returned type. Selection checks the tag and each payload field of a sum as well
+as the size and alignment used by the call.
+
 Function headers likewise use the retained target storage contract, scalar
 ABI parameters and entry block, and scalar definitions follow their parameter
 ordinals. The audit compares the whole structural contract, claims and
