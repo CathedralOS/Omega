@@ -11,11 +11,6 @@ what it supports is refused. To check a source program without running its
 Build, see
 [Running the checker on a source program](../06_lowered-program-to-checked-program/README.md#running-the-checker-on-a-source-program).
 
-The `fields` query consumes the prepared type operand and constructs the same
-immutable schema graph as `schema`. Both operations check the lexical
-author's authority for the selected type. The core library reads the graph's
-field descriptions in declaration order. [Reflection lowering](src/read/reflection.rs)
-
 Each emitted Psi machine carries the instruction catalog target required by its source body. When recursive transitions share a machine, their bodies must admit a common target.
 
 For a supplier export, this stage records which checked implementation supplies each member of the exported requirement. A target's private provider selection is separate, even when the two records satisfy the same requirement.
@@ -1086,6 +1081,11 @@ specification's "A private acyclic body needs no annotation and derives a
 local `Terminates` summary".
 
 ### Records
+
+The `fields` query consumes the prepared type operand and constructs the same
+immutable schema graph as `schema`. Both operations check the lexical
+author's authority for the selected type. The core library reads the graph's
+field descriptions in declaration order. [Reflection lowering](src/read/reflection.rs)
 
 A formal, a local, a result, a field and an argument may also be a
 plain record whose fields are builtin integers, `bool` or other such records.
