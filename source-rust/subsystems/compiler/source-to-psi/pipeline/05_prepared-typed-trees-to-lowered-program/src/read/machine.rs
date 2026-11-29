@@ -189,13 +189,36 @@ impl<'t> Program<'t> {
     }
 
     fn generic_scope(
-        &self,
+        &mut self,
         id: MachineId,
         machine: &'t Machine,
     ) -> Checked<Vec<(SymbolHandle, ValueType)>> {
-        Ok(super::type_parameters::rigid_type_scope(
-            self.generic_parameters(id, machine)?,
-        ))
+        let mut scope =
+            super::type_parameters::rigid_type_scope(self.generic_parameters(id, machine)?);
+        if self.mathematical {
+            for (symbol, value) in &mut scope {
+                let position = match self
+                    .mathematical_type_binders
+                    .iter()
+                    .position(|known| known == symbol)
+                {
+                    Some(position) => position,
+                    None => {
+                        self.mathematical_type_binders.push(*symbol);
+                        self.mathematical_type_binders.len() - 1
+                    }
+                };
+                *value = ValueType::Rigid(terminal_check_tables::values::RigidType(
+                    u32::try_from(position).map_err(|_| {
+                        refuse_at(
+                            id,
+                            Unserved::Machine("too many mathematical type parameters"),
+                        )
+                    })?,
+                ));
+            }
+        }
+        Ok(scope)
     }
 
     /// A helper with no written input requirement can use what every caller
@@ -702,6 +725,11 @@ impl<'t> Program<'t> {
             if self.implementation_body != Some(id)
                 && self.symbols.get(id) == Some(&symbol)
                 && self.row_is_read(id)
+                && (!self.open_type_template(declared)
+                    || self
+                        .applied
+                        .iter()
+                        .any(|(read, _, caller)| *read == id && caller.is_none()))
             {
                 return Ok(id);
             }
@@ -745,6 +773,7 @@ impl<'t> Program<'t> {
             // over indexed data, whatever types the data is at (`families`).
             None if self.typed.machine_by_symbol(symbol).is_some_and(|machine| {
                 self.mathematical_template(machine)
+                    || self.open_type_template(machine)
                     || (self.mathematical && self.is_family_theorem(machine))
             }) =>
             {
@@ -887,11 +916,25 @@ impl<'t> Program<'t> {
                         .iter()
                         .map(|(_, value)| *value)
                         .collect();
-                self.applied.push((id, arguments, None));
+                self.register_application(id, arguments, None);
             }
         }
         self.closed_callback_requirements(id, symbol)?;
         Ok(id)
+    }
+
+    /// Reading a contract can discover another application before the caller
+    /// finishes. Lookups by machine ID require the order of allocation.
+    fn register_application(
+        &mut self,
+        machine: MachineId,
+        arguments: Vec<ValueType>,
+        caller: Option<MachineId>,
+    ) {
+        let position = self
+            .applied
+            .partition_point(|(known, _, _)| *known < machine);
+        self.applied.insert(position, (machine, arguments, caller));
     }
 
     /// The rows of machine `id`, `symbol` read as `reading`.
@@ -1092,7 +1135,7 @@ impl<'t> Program<'t> {
         let read = self.read_machine(diagnostic, symbol, Reading::Applied(arguments.clone()));
         self.source_scope = outer;
         let id = read?;
-        self.applied.push((id, arguments, Some(caller)));
+        self.register_application(id, arguments, Some(caller));
         // The body is read under its own public input contract. Reading it
         // for effect inference does not let caller facts narrow that boundary.
         self.fixed_contracts

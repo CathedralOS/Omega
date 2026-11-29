@@ -144,8 +144,10 @@ fn add_identity(table: &mut IdentityTable, identity: &ClauseIdentity) {
             ClauseOperand::Scalar(term) => {
                 carrier(table, ClauseCarrier::Scalar(term.scalar_type()))
             }
-            ClauseOperand::Input(_) | ClauseOperand::Formal(_) | ClauseOperand::FloatMeaning(_) => {
-            }
+            ClauseOperand::Input(_)
+            | ClauseOperand::Formal(_)
+            | ClauseOperand::MathematicalApplication { .. }
+            | ClauseOperand::FloatMeaning(_) => {}
         }
     }
 }
