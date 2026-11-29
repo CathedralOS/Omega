@@ -227,7 +227,7 @@ fn an_open_static_data_operand_retains_its_callers_field_type() {
     let view = program
         .data_application_definition(reference)
         .expect("the open selection retains its applied fields");
-    let [DataMember::Field(field)] = program.data_members(view) else {
+    let Some([DataMember::Field(field)]) = program.data_members(view).as_array() else {
         panic!("one field")
     };
     assert_eq!(

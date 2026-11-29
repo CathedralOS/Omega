@@ -474,7 +474,10 @@ machine other<Balance, Marker>() {}
     let parameters = &graph.declaration().parameter_references;
     assert_eq!(parameters.len(), 2);
     for (&handle, position) in parameters.iter().zip([1, 0]) {
-        let formal = &typed.machine_type_parameters(describe)[position];
+        let formal = typed
+            .machine_type_parameters(describe)
+            .get(position)
+            .unwrap();
         let owner = typed.symbols.get(formal.symbol).parent;
         assert_eq!(
             typed.machine_by_own_or_state_symbol(owner).unwrap().symbol,

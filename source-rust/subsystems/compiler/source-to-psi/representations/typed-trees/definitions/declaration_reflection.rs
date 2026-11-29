@@ -1333,10 +1333,11 @@ pub mod reflection {
                 {
                     continue;
                 }
-                let Err(index) = seen.binary_search(symbol) else {
+                let key = (symbol.arena_index(), symbol.generation());
+                let Err(index) = seen.binary_search(&key) else {
                     continue;
                 };
-                seen.insert(index, *symbol);
+                seen.insert(index, key);
                 let owner = typed.symbols.get(*symbol).parent;
                 let mut scope = author;
                 while symbols.is_valid(scope) && scope != owner {
@@ -1371,7 +1372,9 @@ pub mod reflection {
                 !symbols.is_valid(symbol)
                     || ((typed.data_type_parameter_by_symbol(symbol).is_some()
                         || typed.symbols.get(symbol).kind == SymbolKind::Parameter)
-                        && seen.binary_search(&symbol).is_err())
+                        && seen
+                            .binary_search(&(symbol.arena_index(), symbol.generation()))
+                            .is_err())
             });
             if parameters.is_empty() || missing {
                 return Err(
