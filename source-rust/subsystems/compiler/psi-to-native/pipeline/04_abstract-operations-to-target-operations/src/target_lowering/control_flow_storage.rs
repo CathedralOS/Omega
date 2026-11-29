@@ -2881,7 +2881,7 @@ pub(crate) mod primitive_storage {
     }
 
     pub(crate) fn native_shape(scalar: ScalarType) -> Option<ValueShape> {
-        ValueShape::for_scalar(scalar)
+        calling_conventions::terminal_layout::register_storage_shape(scalar)
     }
 
     fn unsigned(function: &AbstractFunction, bits: u16) -> Result<ScalarType, LoweringError> {

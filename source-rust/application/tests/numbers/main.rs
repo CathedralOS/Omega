@@ -13,4 +13,5 @@ mod right_shift_tokens;
 mod width_indexed_calls;
 mod word_integer_conversions;
 mod word_saturation;
+mod word_storage;
 mod wrapping_shift_counts;

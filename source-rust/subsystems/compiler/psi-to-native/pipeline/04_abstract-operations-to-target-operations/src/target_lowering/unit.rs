@@ -2312,7 +2312,6 @@ mod structural_scalar {
     use terminal_psi::StructuralAccess;
 
     use super::super::scalar::scalar_shape;
-    use super::super::scalar_abi::fixed_native_scalar_shape;
     use super::super::structural_layout::{
         direct_scalar_field_geometry, runtime_projection, static_field_geometry,
     };
@@ -2490,7 +2489,8 @@ mod structural_scalar {
                     parameter.value == value.value && parameter.scalar_type == value.scalar_type
                 }),
             TargetUnitScalarArgumentSource::Home(home) => {
-                Some(home.shape) == fixed_native_scalar_shape(value.scalar_type)
+                Some(home.shape)
+                    == calling_conventions::ValueShape::for_internal_scalar(value.scalar_type)
             }
             TargetUnitScalarArgumentSource::IntegerImmediate { .. }
             | TargetUnitScalarArgumentSource::BooleanImmediate { .. }
@@ -2584,7 +2584,6 @@ mod structural_scalar {
 }
 pub(crate) use structural_scalar::lower_field_store;
 pub(crate) mod write_only_primitive_store {
-    use super::super::scalar_abi::fixed_native_integer_shape;
     use super::known_integers::KnownUnitInteger;
     use crate::target_lowering::LoweringError;
     use crate::target_lowering::control_flow::scalar_sources::runtime_indices;
@@ -2741,28 +2740,24 @@ pub(crate) mod write_only_primitive_store {
         let runs = projection.selector_runs();
         let indices = runtime_indices(runs, function, scalar_sources, structural_types)
             .map_err(|_| invalid())?;
-        let (byte_size, source) = if let Some(block_value) = block_value {
+        let stored =
+            calling_conventions::terminal_layout::register_storage_shape(value.scalar_type)
+                .ok_or_else(invalid)?;
+        let source = if let Some(block_value) = block_value {
             if block_value.value != value.value || block_value.scalar_type != value.scalar_type {
                 return Err(invalid());
             }
-            let shape = super::super::scalar_abi::fixed_native_scalar_shape(value.scalar_type)
-                .ok_or_else(invalid)?;
-            (
-                shape.byte_size,
-                TargetUnitWriteOnlyPrimitiveStoreSource::BlockParameter(block_value),
-            )
+            TargetUnitWriteOnlyPrimitiveStoreSource::BlockParameter(block_value)
         } else {
             match value.scalar_type {
                 ScalarType::Integer(integer_type) => {
-                    let referent_shape =
-                        fixed_native_integer_shape(integer_type).ok_or_else(invalid)?;
                     let Some(known_value) = scalar_values.get(&value.value).copied() else {
                         return Err(invalid());
                     };
                     if known_value.scalar_type() != integer_type {
                         return Err(invalid());
                     }
-                    let source = match known_value {
+                    match known_value {
                         KnownUnitInteger::Parameter {
                             parameter_index,
                             scalar_type,
@@ -2800,19 +2795,19 @@ pub(crate) mod write_only_primitive_store {
                                 },
                             )
                         }
-                    };
-                    (referent_shape.byte_size, source)
+                    }
                 }
                 scalar_type => {
-                    let shape = super::super::scalar_abi::fixed_native_scalar_shape(scalar_type)
-                        .ok_or_else(invalid)?;
-                    let source = if let Some((parameter_index, _)) = function
-                        .parameters
-                        .iter()
-                        .enumerate()
-                        .find(|(_, parameter)| {
-                            parameter.value == value.value && parameter.scalar_type == scalar_type
-                        }) {
+                    if let Some((parameter_index, _)) =
+                        function
+                            .parameters
+                            .iter()
+                            .enumerate()
+                            .find(|(_, parameter)| {
+                                parameter.value == value.value
+                                    && parameter.scalar_type == scalar_type
+                            })
+                    {
                         TargetUnitWriteOnlyPrimitiveStoreSource::Parameter {
                             parameter_index: u32::try_from(parameter_index)
                                 .map_err(|_| invalid())?,
@@ -2822,7 +2817,8 @@ pub(crate) mod write_only_primitive_store {
                     } else if let Some(home) = scalar_homes.get(&value.value) {
                         if home.source_value != value.value
                             || home.scalar_type != scalar_type
-                            || home.shape != shape
+                            || Some(home.shape)
+                                != calling_conventions::ValueShape::for_internal_scalar(scalar_type)
                         {
                             return Err(invalid());
                         }
@@ -2858,8 +2854,7 @@ pub(crate) mod write_only_primitive_store {
                                 return Err(invalid());
                             }
                         }
-                    };
-                    (shape.byte_size, source)
+                    }
                 }
             }
         };
@@ -2871,7 +2866,7 @@ pub(crate) mod write_only_primitive_store {
             destination_storage,
             source,
             byte_offset,
-            byte_size,
+            byte_size: stored.byte_size,
             indices,
         });
         provenance.operations.push(*psi_operation);
