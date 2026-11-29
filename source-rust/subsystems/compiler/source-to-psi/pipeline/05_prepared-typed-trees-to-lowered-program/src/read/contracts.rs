@@ -686,7 +686,9 @@ impl Program<'_> {
             return self.byte_predicate_clause(id, scope, predicate, argument);
         }
         match typed.expression_table.expression(expression) {
-            ExpressionNode::Match(matched) => return self.contract_case_match(id, scope, matched),
+            ExpressionNode::Match(matched) => {
+                return self.contract_case_match(id, scope, expression, matched);
+            }
             ExpressionNode::Boolean(value) => {
                 return Ok(if *value {
                     Proposition::Truth

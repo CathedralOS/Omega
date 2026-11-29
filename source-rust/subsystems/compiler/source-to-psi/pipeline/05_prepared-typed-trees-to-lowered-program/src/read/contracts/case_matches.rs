@@ -46,19 +46,22 @@ impl Program<'_> {
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
         matched: &TableMatchExpression,
     ) -> Checked<Proposition> {
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let table = &self.typed.expression_table;
-        if !table.contains_value_capture(matched.capture) {
+        let &[subject_capture] = table.match_captures(*matched) else {
+            return Err(unserved("case contract requires a single match subject"));
+        };
+        if !table.contains_value_capture(subject_capture) {
             return Err(unserved("match without its contract subject"));
         }
-        let capture = table.value_capture(matched.capture);
-        if !matches!(capture.owner, ValueCaptureOwner::Match) || capture.subject != matched.subject
-        {
+        let capture = table.value_capture(subject_capture);
+        if capture.owner != ValueCaptureOwner::Match || capture.definition != expression {
             return Err(unserved("match without its contract subject"));
         }
-        let Some((root, path, value_type)) = self.projected(id, scope, matched.subject)? else {
+        let Some((root, path, value_type)) = self.projected(id, scope, capture.subject)? else {
             return Err(unserved("match on a value without a structural path"));
         };
         let record = self
@@ -70,7 +73,7 @@ impl Program<'_> {
         }
         let mut clauses = Vec::new();
         self.clause_match_subjects.push(ClauseMatchSubject {
-            capture: matched.capture,
+            capture: subject_capture,
             owner: scope.owner,
             root,
             path: path.clone(),
@@ -78,7 +81,11 @@ impl Program<'_> {
         });
         let result = (|| {
             for arm in table.match_arms(matched.arms) {
-                let MatchPattern::Destructure(pattern) = &arm.pattern else {
+                if arm.guard.is_valid() {
+                    return Err(unserved("case contract with a guarded row"));
+                }
+                let [MatchPattern::Destructure(pattern)] = table.match_patterns(arm.patterns)
+                else {
                     return Err(unserved(
                         "contract match with a pattern other than a sum case",
                     ));

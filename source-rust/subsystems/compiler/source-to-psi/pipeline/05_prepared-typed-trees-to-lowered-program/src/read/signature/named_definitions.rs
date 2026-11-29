@@ -276,7 +276,7 @@ impl Converter<'_, '_> {
                 return self.named_constructor(id, scope, levels, literal, expected);
             }
             ExpressionNode::Match(matched) => {
-                return self.named_match(id, scope, levels, *matched, expected);
+                return self.named_match(id, scope, levels, expression, *matched, expected);
             }
             ExpressionNode::Member(member) => {
                 if let ExpressionNode::SavedSubject(saved) =

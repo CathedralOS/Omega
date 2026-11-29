@@ -251,16 +251,16 @@ fn assign_expression_symbols_in_role(
                             ),
                         );
                     }
+                    if let MatchPattern::Destructure(pattern) = component {
+                        super::expression_paths::assign_pattern_field_symbols(
+                            symbols,
+                            expressions,
+                            pattern,
+                        );
+                    }
                 }
                 if arm.guard.is_valid() {
                     recurse!(arm.guard);
-                }
-                if let MatchPattern::Destructure(pattern) = arm.pattern {
-                    super::expression_paths::assign_pattern_field_symbols(
-                        symbols,
-                        expressions,
-                        pattern,
-                    );
                 }
                 recurse!(arm.value);
             }
