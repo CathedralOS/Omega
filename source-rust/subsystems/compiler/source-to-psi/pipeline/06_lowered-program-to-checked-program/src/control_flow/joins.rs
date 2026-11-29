@@ -510,11 +510,6 @@ pub(crate) fn infer<'a>(
         }
         let entry = ProgramPoint::BlockEntry(join.id);
         let declared = predicate_row(tables, join.id);
-        // Acyclic arrivals can retain dominating values beside the checked
-        // declaration, including when a qualification edge declares Truth.
-        // At a declared cyclic head only the inductive telescope is available.
-        let dominating_bindings =
-            (declared.is_none() || !graph.in_cycle(join.id)?).then_some(graph);
         arrivals.clear();
         // A block entered by a cycle, or by an edge that passes no arguments
         // (a dispatch arm, whose parameters the payload binds through
@@ -535,6 +530,13 @@ pub(crate) fn infer<'a>(
             };
             arrivals.push((edge, arguments));
         }
+        // A block with a single forward arrival binds the value supplied
+        // on that edge, even inside a larger loop. A back edge to the
+        // destination itself was excluded above. Keep the inductive
+        // telescope for cyclic joins with several incoming alternatives.
+        let dominating_bindings =
+            (declared.is_none() || arrivals.len() == 1 || !graph.in_cycle(join.id)?)
+                .then_some(graph);
         let mut disjuncts = Vec::new();
         for &(edge, arguments) in &arrivals {
             let at_edge = ProgramPoint::Edge(edge);
