@@ -367,6 +367,13 @@ pub(crate) struct Program<'t> {
     /// clauses are currently being read, so clause unfolding can verify
     /// called-machine preconditions.
     enclosing_requires: Vec<semantic_vocabulary::Proposition>,
+    reading_clause_calls: Option<Vec<terminal_check_tables::program::ClauseCall>>,
+    clause_at_completion: bool,
+    pub(crate) clause_applications: Vec<(
+        MachineId,
+        Signature,
+        Vec<terminal_check_tables::program::ClauseCall>,
+    )>,
     /// The services a Build selection awaits a provider for, in first-read
     /// order (`designate`, `publish_readiness`).
     readiness: Vec<semantic_vocabulary::ServiceId>,
@@ -700,6 +707,9 @@ impl<'t> Program<'t> {
             lifted_operations: Vec::new(),
             clause_arguments: Vec::new(),
             enclosing_requires: Vec::new(),
+            reading_clause_calls: None,
+            clause_at_completion: false,
+            clause_applications: Vec::new(),
             readiness: Vec::new(),
             rigid,
             requirements: Vec::new(),

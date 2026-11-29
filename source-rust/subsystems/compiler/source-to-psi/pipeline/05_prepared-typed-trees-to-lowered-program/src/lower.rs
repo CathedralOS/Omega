@@ -373,6 +373,41 @@ fn callable_header(
     })
 }
 
+/// Resolve the same scalar and structural identities that the enclosing
+/// signature uses. Formation has no executable call, block or result value.
+pub(crate) fn clause_applications(
+    id: MachineId,
+    signature: &Signature,
+    calls: &[terminal_check_tables::program::ClauseCall],
+    signatures: Signatures<'_>,
+    outcomes: &IdTable<MachineId, Outcome>,
+    records: &Records<'_>,
+    callables: &crate::callables::CallableNamespace,
+    boundaries: &crate::declare::boundaries::BoundaryNamespace,
+    qualifications: &crate::qualifications::Qualifications,
+) -> Checked<terminal_check_tables::program::ClauseApplications> {
+    let mut lowering = Lowering::new(
+        id,
+        signature,
+        signatures,
+        outcomes,
+        records,
+        callables,
+        boundaries,
+        &signature.parameters,
+        qualifications,
+    );
+    let (mut formals, result) = lowering.formals()?;
+    formals.scalars.append(&mut formals.erased);
+    Ok(terminal_check_tables::program::ClauseApplications {
+        diagnostic: id,
+        inputs: formals.scalars,
+        places: formals.records,
+        result,
+        calls: calls.to_vec(),
+    })
+}
+
 fn begin<'a>(
     id: MachineId,
     signature: &'a Signature,

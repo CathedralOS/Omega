@@ -4,6 +4,7 @@
 //! every partial computation uses the ordinary scalar goal and proof kernel.
 
 use terminal_semantics::content_transformations::declarations as content_guarantees;
+mod clause_applications;
 mod content_projections;
 
 use std::borrow::Cow;
@@ -189,6 +190,11 @@ pub fn prepare_replay<'source>(
     module(
         &elaboration.module,
         &elaboration.predicate_sources,
+        activity,
+    )?;
+    clause_applications::check(
+        &elaboration.module,
+        &elaboration.clause_applications,
         activity,
     )?;
     // A caller may retain old contents only outside the callee's actual
