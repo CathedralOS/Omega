@@ -83,3 +83,57 @@ fn a_requirement_keeps_its_declaration_in_a_machine_slot_and_its_contract_in_a_t
         *symbol
     );
 }
+
+#[test]
+fn a_record_and_a_bound_read_the_requirement_declared_by_their_trait() {
+    use crate::source_state::data::TypeParameterKind;
+    use crate::source_state::types::TypeReferenceNode;
+
+    let source = "
+        boundary trait Timer { machine tick() reaches none crashes none; }
+        trait Slot<machine Requirement> {}
+        TimerSlot satisfies Slot<Timer::tick> {}
+        machine record<const C: Slot<Timer::tick>>() {}
+        machine bounded<C satisfies Slot<Timer::tick>>() {}
+        machine main() { record::<TimerSlot>(); bounded::<TimerSlot>(); }
+    ";
+    let trees = packages(&[(31, "main.omg", source)], &[]).unwrap();
+    let types = &trees.type_reference_table;
+    let machine = |name| {
+        trees
+            .machines()
+            .iter()
+            .find(|m| m.name.as_str() == name)
+            .unwrap()
+    };
+    let [slot] = types.type_reference_handles(trees.conformances()[0].arguments) else {
+        panic!("the conformance names one slot");
+    };
+    let TypeParameterKind::Const { type_reference } =
+        trees.machine_type_parameters(machine("record"))[0].kind
+    else {
+        panic!("expected an operation record");
+    };
+    let TypeReferenceNode::Generic { arguments, .. } = types.type_reference(type_reference) else {
+        panic!("expected an applied trait");
+    };
+    let [record] = types.type_reference_handles(*arguments) else {
+        panic!("the record type names one slot");
+    };
+    let [bound] = machine("bounded").conformance_bounds[0]
+        .arguments
+        .as_slice()
+    else {
+        panic!("the generic bound names one slot");
+    };
+    for argument in [slot, record, bound] {
+        let TypeReferenceNode::Named { symbol, .. } = types.type_reference(*argument) else {
+            panic!("the operand must name the requirement declaration");
+        };
+        let (owner, member) = trees.trait_machine_signature(*symbol).unwrap();
+        assert_eq!(
+            (owner.name.as_str(), member.name.as_str()),
+            ("Timer", "tick")
+        );
+    }
+}

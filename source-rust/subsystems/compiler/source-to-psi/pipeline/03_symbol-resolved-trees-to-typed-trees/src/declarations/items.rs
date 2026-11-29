@@ -34,28 +34,17 @@ pub(crate) mod conformance {
             crate::declaration_selection::AuthoredDeclarationSelectionKind::TypeReference,
         )?;
         let source_type_parameters = conformance.type_parameters;
-        let mut arguments = HandleSpan::empty();
-        let parameters = trait_definition
-            .map(|definition| symbol_resolved_trees.trait_type_parameters(definition))
-            .unwrap_or_default();
-        for (index, argument) in symbol_resolved_trees
-            .child_type_references(conformance.arguments)
-            .iter()
-            .enumerate()
-        {
-            let argument = crate::types::type_reference::lower_declared_operand(
-                symbol_resolved_trees,
-                &mut lowerer.typed_trees,
-                lowerer.source_owner,
-                Some(conformance_exposure),
-                argument,
-                parameters.get(index),
-            )?;
-            lowerer
-                .typed_trees
-                .type_reference_table
-                .push_type_reference_handle(&mut arguments, argument);
-        }
+        let operands = lowerer.with_type_reference_exposure(conformance_exposure, |lowerer| {
+            crate::types::type_reference::lower_trait_arguments(
+                lowerer,
+                conformance.trait_symbol,
+                conformance.arguments,
+            )
+        })?;
+        let arguments = lowerer
+            .typed_trees
+            .type_reference_table
+            .insert_type_reference_handles(operands);
         let trait_lifetime_arguments = conformance
         .trait_lifetime_arguments
         .iter()
@@ -259,12 +248,7 @@ pub(crate) mod data {
                         .equivalence
                         .as_ref()
                         .map(|selection| {
-                            let trait_arguments = lowerer
-                                .source_trees
-                                .child_type_references(selection.trait_arguments)
-                                .iter()
-                                .map(|argument| lower_type_reference_into_table(lowerer, argument))
-                                .collect::<Result<Vec<_>, _>>()?;
+                            let trait_arguments = crate::types::type_reference::lower_trait_arguments(lowerer, selection.trait_symbol, selection.trait_arguments)?;
                             Ok::<_, Diagnostic>(typed::data::QuotientEquivalenceSelection {
                                 relation: lower_names(&selection.relation),
                                 relation_symbol: selection.relation_symbol,
@@ -979,19 +963,15 @@ pub(crate) mod machine {
                 lowerer.type_reference_exposure,
                 AuthoredDeclarationSelectionKind::TypeReference,
             )?;
-            let mut arguments = HandleSpan::empty();
-            for argument in lowerer
-                .source_trees
-                .child_type_references(conformance.arguments)
-            {
-                let argument = crate::types::type_reference::lower_type_reference_into_table(
-                    lowerer, argument,
-                )?;
-                lowerer
-                    .typed_trees
-                    .type_reference_table
-                    .push_type_reference_handle(&mut arguments, argument);
-            }
+            let operands = crate::types::type_reference::lower_trait_arguments(
+                lowerer,
+                conformance.symbol,
+                conformance.arguments,
+            )?;
+            let arguments = lowerer
+                .typed_trees
+                .type_reference_table
+                .insert_type_reference_handles(operands);
             let trait_lifetime_arguments = conformance
             .lifetime_arguments
             .iter()
@@ -2273,9 +2253,7 @@ pub(crate) mod trait_definition {
     use crate::source_resolved as resolved;
     use crate::source_resolved::signature::StateSignature;
     use crate::source_state as typed;
-    use crate::types::type_reference::{
-        lower_type_reference_into_table, retain_type_reference_selection,
-    };
+    use crate::types::type_reference::retain_type_reference_selection;
     use arena::HandleSpan;
     use diagnostics::Diagnostic;
     use typed::trait_definition::TraitRefinementClause;
@@ -2318,18 +2296,15 @@ pub(crate) mod trait_definition {
                 lowerer.type_reference_exposure,
                 AuthoredDeclarationSelectionKind::TypeReference,
             )?;
-            let mut arguments = HandleSpan::empty();
-            let source_arguments = lowerer
-                .source_trees
-                .child_type_references(requirement.arguments)
-                .to_vec();
-            for argument in &source_arguments {
-                let argument = lower_type_reference_into_table(lowerer, argument)?;
-                lowerer
-                    .typed_trees
-                    .type_reference_table
-                    .push_type_reference_handle(&mut arguments, argument);
-            }
+            let operands = crate::types::type_reference::lower_trait_arguments(
+                lowerer,
+                requirement.symbol,
+                requirement.arguments,
+            )?;
+            let arguments = lowerer
+                .typed_trees
+                .type_reference_table
+                .insert_type_reference_handles(operands);
             lowerer.typed_trees.push_trait_requirement(
                 &mut typed_trait,
                 typed::trait_definition::TraitRequirement {
@@ -2371,14 +2346,15 @@ pub(crate) mod trait_definition {
                 lowerer.type_reference_exposure,
                 AuthoredDeclarationSelectionKind::TypeReference,
             )?;
-            let mut base_arguments = HandleSpan::empty();
-            for argument in lowerer.source_trees.child_type_references(base.arguments) {
-                let argument = lower_type_reference_into_table(lowerer, argument)?;
-                lowerer
-                    .typed_trees
-                    .type_reference_table
-                    .push_type_reference_handle(&mut base_arguments, argument);
-            }
+            let operands = crate::types::type_reference::lower_trait_arguments(
+                lowerer,
+                base.symbol,
+                base.arguments,
+            )?;
+            let base_arguments = lowerer
+                .typed_trees
+                .type_reference_table
+                .insert_type_reference_handles(operands);
             typed_trait.refines = Some(typed::trait_definition::TraitRequirement {
                 symbol: base.symbol,
                 name: lower_name(&base.name),

@@ -2902,7 +2902,7 @@ pub(crate) mod identity_context {
                         matches!(
                             parameter.kind,
                             crate::source_state::data::TypeParameterKind::Machine { .. }
-                        )
+                        ) && program.trait_argument_uses_index_value(&parameter.kind, *argument)
                     })
                 {
                     return IdentityPart::Text(
@@ -6998,8 +6998,7 @@ pub(crate) mod portable_machine_applications {
                     application_scopes: supplying,
                     ..*context
                 };
-                let operand = if parameter.kind.is_const_or_value()
-                    || matches!(parameter.kind, TypeParameterKind::Machine { .. })
+                let operand = if program.trait_argument_uses_index_value(&parameter.kind, reference)
                 {
                     IndexIdentityArgument::TypeReference(reference)
                 } else {
