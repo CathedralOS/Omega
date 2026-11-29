@@ -1,0 +1,31 @@
+data Flag { case On; case Off; }
+data Marker { retired: bool; }
+data MarkedFlag<'m> dropped by retire_flag { flag: Flag; marker: @'m mutable Marker; }
+
+machine retire_flag<'m>(subject: MarkedFlag<'m>) {
+    let { flag as _, marker } = move subject;
+    marker.retired = true;
+}
+machine marked_flag<'m>(marker: @'m mutable Marker, first: bool) -> MarkedFlag<'m> {
+    let flag: Flag = match first { true -> Flag::On, false -> Flag::Off };
+    MarkedFlag { flag: flag, marker: move marker }
+}
+
+machine score(first: bool, second: bool) -> u32 {
+    let mutable outer: Marker = Marker { retired: false };
+    let mutable inner: Marker = Marker { retired: false };
+    let selected: u32 = match (marked_flag(@mutable outer, first).flag, marked_flag(@mutable inner, second).flag) {
+        (Flag::On, Flag::On) -> 11u32,
+        (Flag::Off, _) -> 13u32,
+        _ -> 17u32,
+    };
+    transition outer.retired && inner.retired { true -> selected, false -> 0u32 }
+}
+machine main() crashes Trap {
+    transition score(true, true) == 11u32 && score(true, false) == 17u32
+        && score(false, false) == 13u32 && score(false, true) == 13u32 {
+        true -> done(), false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

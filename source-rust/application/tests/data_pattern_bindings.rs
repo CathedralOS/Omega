@@ -180,3 +180,10 @@ fn dispatch_in_a_value_and_a_transition_evaluates_the_same_subjects_once() {
         .replace("    machine answer(value: u64) -> u64 { value }", "");
     program::assert_silent_return(&source.replace("answer(", "("));
 }
+
+#[test]
+fn each_computed_subject_releases_its_owner_after_the_selected_value() {
+    program::assert_silent_return(include_str!(
+        "fixtures/patterns/run/computed_case_subjects/main.omg"
+    ));
+}
