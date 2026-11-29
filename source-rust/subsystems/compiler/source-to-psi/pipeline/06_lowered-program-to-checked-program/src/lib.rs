@@ -1724,7 +1724,7 @@ fn form_body_facts<'a>(
                 .read_premises(references, tables, operation)?
                 .into_iter()
                 .chain(storage.returned_type_premises(references, tables, operation)?)
-                .chain(storage.subslice_predicate_premises(references, operation)?)
+                .chain(storage.subslice_predicate_premises(references, tables, operation)?)
             {
                 push_knowledge(
                     tables,
