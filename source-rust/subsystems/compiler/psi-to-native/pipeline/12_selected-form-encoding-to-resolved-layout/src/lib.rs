@@ -155,6 +155,3 @@ fn compute(
 
 pub mod entry_layout;
 pub mod program_entry_layout;
-
-/// The immutable local activation routine issued by selected-form encoding.
-pub type IssuedFixedActivationCall = encoded_body::entries::IssuedFixedActivationCall;

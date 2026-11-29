@@ -34,8 +34,18 @@ pub use text_placement::{
 
 /// Place the function-relative alternatives and their carried frame bytes into
 /// one closed text section, including internal calls and external relocations.
+///
+/// ```compile_fail,E0308
+/// fn skip_layout(raw: machine_code::OptimizedMachineLayout, count: &std::sync::atomic::AtomicU64) {
+///     let _ = function_layout::place_function_text(raw, count);
+/// }
+/// ```
+/// Only stage 12 imports the layout issuer.
+/// ```compile_fail,E0432
+/// use resolved_layout_issuer::RESOLVER;
+/// ```
 pub fn place_function_text<Contracts>(
-    layout: placement::ResolvedFunctionLayout<Contracts>,
+    layout: resolved_layout::ResolvedFunctionLayout<Contracts>,
     fragments_entered: &std::sync::atomic::AtomicU64,
 ) -> Result<FunctionPlacement<Contracts>, FunctionTextLayoutError> {
     use FunctionTextLayoutError::*;

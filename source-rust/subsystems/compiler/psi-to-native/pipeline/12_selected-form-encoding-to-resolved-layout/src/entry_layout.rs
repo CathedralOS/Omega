@@ -41,21 +41,12 @@ impl std::fmt::Display for BridgePlacementError {
 }
 impl std::error::Error for BridgePlacementError {}
 
-/// Resolve the call field against the bytes carried by the encoded entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedBridge<Code> {
-    code: Code,
-    call: AdapterCallField,
-}
-
-pub type ResolvedNativeEntryBridge = ResolvedBridge<NativeEntryBridgeCode>;
-pub type ResolvedNativeForeignBridge = ResolvedBridge<NativeForeignBridgeCode>;
-
-impl<Code> ResolvedBridge<Code> {
-    pub fn into_parts(self) -> (Code, AdapterCallField) {
-        (self.code, self.call)
-    }
-}
+use physical_recipes::native_foreign_bridge::ForeignAdapterParts;
+pub use resolved_layout::entries::{
+    ResolvedBridge, ResolvedCallableEntry, ResolvedForeignAdapter, ResolvedNativeEntryBridge,
+    ResolvedNativeForeignBridge, ResolvedPrivateEntry,
+};
+use resolved_layout_issuer::RESOLVER;
 
 pub(crate) fn resolve_native_entry_bridge(
     encoded: NativeEntryBridgeCode,
@@ -66,10 +57,7 @@ pub(crate) fn resolve_native_entry_bridge(
         encoded.call_field_offset(),
     )
     .ok_or(BridgePlacementError)?;
-    Ok(ResolvedBridge {
-        code: encoded,
-        call,
-    })
+    Ok(ResolvedBridge::from_resolution(RESOLVER, encoded, call))
 }
 
 pub(crate) fn resolve_native_foreign_bridge(
@@ -81,25 +69,7 @@ pub(crate) fn resolve_native_foreign_bridge(
         encoded.call_field_offset(),
     )
     .ok_or(BridgePlacementError)?;
-    Ok(ResolvedBridge {
-        code: encoded,
-        call,
-    })
-}
-
-use machine_code::import_code::EncodedImportProgram;
-use physical_recipes::native_foreign_bridge::ForeignAdapterParts;
-
-pub struct ResolvedForeignAdapter(
-    ForeignAdapterParts<ResolvedNativeForeignBridge, EncodedImportProgram>,
-);
-
-impl ResolvedForeignAdapter {
-    pub fn into_parts(
-        self,
-    ) -> ForeignAdapterParts<ResolvedNativeForeignBridge, EncodedImportProgram> {
-        self.0
-    }
+    Ok(ResolvedBridge::from_resolution(RESOLVER, encoded, call))
 }
 
 pub fn resolve_foreign_adapter(
@@ -111,28 +81,15 @@ pub fn resolve_foreign_adapter(
         locator,
         application,
     } = adapter.into_parts();
-    Ok(ResolvedForeignAdapter(ForeignAdapterParts {
-        bridge: resolve_native_foreign_bridge(bridge)?,
-        imports,
-        locator,
-        application,
-    }))
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedCallableEntry {
-    context: physical_recipes::callable_entry::CallableContext,
-    bridge: Option<ResolvedNativeEntryBridge>,
-}
-impl ResolvedCallableEntry {
-    pub fn into_parts(
-        self,
-    ) -> (
-        physical_recipes::callable_entry::CallableContext,
-        Option<ResolvedNativeEntryBridge>,
-    ) {
-        (self.context, self.bridge)
-    }
+    Ok(ResolvedForeignAdapter::from_resolution(
+        RESOLVER,
+        ForeignAdapterParts {
+            bridge: resolve_native_foreign_bridge(bridge)?,
+            imports,
+            locator,
+            application,
+        },
+    ))
 }
 
 pub fn resolve_callable_entry(
@@ -140,32 +97,20 @@ pub fn resolve_callable_entry(
 ) -> Result<ResolvedCallableEntry, BridgePlacementError> {
     let (context, bridge) = encoded.into_parts();
     let bridge = bridge.map(resolve_native_entry_bridge).transpose()?;
-    Ok(ResolvedCallableEntry { context, bridge })
-}
-
-pub struct ResolvedPrivateEntry {
-    identity: function_identity::MachineFunctionIdentity,
-    transport: ResolvedCallableEntry,
-}
-impl ResolvedPrivateEntry {
-    pub fn into_parts(
-        self,
-    ) -> (
-        function_identity::MachineFunctionIdentity,
-        ResolvedCallableEntry,
-    ) {
-        (self.identity, self.transport)
-    }
+    Ok(ResolvedCallableEntry::from_resolution(
+        RESOLVER, context, bridge,
+    ))
 }
 
 pub fn resolve_private_entry(
     encoded: encoded_body::entries::EncodedPrivateEntry,
 ) -> Result<ResolvedPrivateEntry, BridgePlacementError> {
     let (identity, transport) = encoded.into_parts();
-    Ok(ResolvedPrivateEntry {
+    Ok(ResolvedPrivateEntry::from_resolution(
+        RESOLVER,
         identity,
-        transport: resolve_callable_entry(transport)?,
-    })
+        resolve_callable_entry(transport)?,
+    ))
 }
 
 #[cfg(test)]

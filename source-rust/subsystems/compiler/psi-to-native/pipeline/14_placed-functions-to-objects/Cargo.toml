@@ -8,7 +8,8 @@ version.workspace = true
 name = "object_file"
 
 [dependencies]
-placement = { package = "selected-form-encoding-to-resolved-layout", path = "../12_selected-form-encoding-to-resolved-layout" }
+encoded-body = { path = "../../representations/machine-code/encoded" }
+resolved-layout = { path = "../../representations/machine-code/resolved" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
 runtime-abi = { path = "../../targets/runtime-abi" }
 target-vocabulary = { path = "../../representations/target-operations/target-vocabulary" }

@@ -12,6 +12,8 @@ target-aarch64 = { path = "../../targets/target-aarch64" }
 target-x86_64 = { path = "../../targets/target-x86_64" }
 physical-recipes = { path = "../../representations/selected-instructions/physical-recipes" }
 encoded-body = { path = "../../representations/machine-code/encoded" }
+resolved-layout = { path = "../../representations/machine-code/resolved" }
+resolved-layout-issuer = { path = "../../representations/machine-code/resolved/issuer" }
 machine-code = { path = "../../representations/machine-code" }
 post-allocation-machine = { path = "../../representations/post-allocation-machine" }
 register-model = { path = "../../targets/register-model" }

@@ -1,25 +1,10 @@
 //! Resolve the layout of each declared entry field before the object assigns its relocation.
 use diagnostics::Diagnostic;
 use encoded_body::entries::{EncodedHostedProgramEntry, EncodedPhysicalEntry};
-use machine_code::{
-    hosted_entry::{EncodedHostedEntry, EntryFixupKind, EntrySymbol},
-    import_code::EncodedImportProgram,
-};
-use physical_recipes::physical_stack_switch::StackSwitch;
+use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol};
+pub use resolved_layout::entries::{ResolvedHostedProgram, ResolvedPhysicalProgram};
+use resolved_layout_issuer::RESOLVER;
 use target::Architecture;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedHostedProgram<Context> {
-    context: Context,
-    entry: EncodedHostedEntry,
-    imports: EncodedImportProgram,
-}
-
-impl<Context> ResolvedHostedProgram<Context> {
-    pub fn into_parts(self) -> (Context, EncodedHostedEntry, EncodedImportProgram) {
-        (self.context, self.entry, self.imports)
-    }
-}
 
 pub fn resolve_hosted_program<Context>(
     encoded: EncodedHostedProgramEntry<Context>,
@@ -55,29 +40,9 @@ pub fn resolve_hosted_program<Context>(
         }
         previous_end = end;
     }
-    Ok(ResolvedHostedProgram {
-        context,
-        entry,
-        imports,
-    })
-}
-
-pub struct ResolvedPhysicalProgram<Context> {
-    context: Context,
-    bridge: crate::entry_layout::ResolvedNativeEntryBridge,
-    switch: StackSwitch,
-}
-
-impl<Context> ResolvedPhysicalProgram<Context> {
-    pub fn into_parts(
-        self,
-    ) -> (
-        Context,
-        crate::entry_layout::ResolvedNativeEntryBridge,
-        StackSwitch,
-    ) {
-        (self.context, self.bridge, self.switch)
-    }
+    Ok(ResolvedHostedProgram::from_resolution(
+        RESOLVER, context, entry, imports,
+    ))
 }
 
 pub fn resolve_physical_program<Context>(
@@ -100,9 +65,7 @@ pub fn resolve_physical_program<Context>(
     }
     let bridge = crate::entry_layout::resolve_native_entry_bridge(bridge)
         .map_err(|error| Diagnostic::error(error.to_string()))?;
-    Ok(ResolvedPhysicalProgram {
-        context,
-        bridge,
-        switch,
-    })
+    Ok(ResolvedPhysicalProgram::from_resolution(
+        RESOLVER, context, bridge, switch,
+    ))
 }
