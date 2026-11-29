@@ -199,3 +199,43 @@ fn uncalled_layout_queries_still_require_positive_widths() {
         );
     }
 }
+
+#[test]
+fn evaluated_integer_widths_form_the_same_field_and_query_types_as_literals() {
+    let source = r"machine width() -> u64 { 13u64 }
+const Bits: u64 = width();
+const Wide: u64 = 60u64 + 5u64;
+data Computed { low: u<Bits>; high: i<Wide>; }
+data Written { low: u<13u64>; high: i65; }
+machine main() crashes Trap {
+    match size_of::<Computed>() == size_of::<Written>()
+        && align_of::<Computed>() == align_of::<Written>()
+        && size_of::<i<Wide>>() == size_of::<i65>()
+        && align_of::<u<Bits>>() == align_of::<u13>() {
+        true -> {}, false -> { crash Trap; },
+    }
+}";
+    let fixture = project::stage(
+        "computed-width-layout",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+}
+
+#[test]
+fn explicit_integer_widths_must_have_the_receiving_carrier() {
+    for width in ["13u32", "13i64"] {
+        let source = format!(
+            "data Cell {{ value: u<{width}>; }}
+machine read(cell: Cell) -> u13 {{ cell.value }}
+machine main() {{}}"
+        );
+        let fixture = project::stage("numeric-input", &[("main.omg", &source)]);
+        let (output, report) = check(fixture.path(), "main.omg");
+        assert!(!output.status.success(), "{report}");
+        assert!(
+            report.contains("const argument for `width` of `u` must be a `u64`"),
+            "{report}"
+        );
+    }
+}

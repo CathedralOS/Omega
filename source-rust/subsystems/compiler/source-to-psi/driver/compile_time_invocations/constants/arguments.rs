@@ -164,11 +164,14 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
                 if has_expression(arguments)
                     && program.symbols.symbols().nodes().is_valid(*base_symbol)
                 {
-                    collect(
-                        *base_symbol,
-                        program.declaration_type_parameters(*base_symbol),
-                        arguments,
-                    );
+                    let builtin = program.integer_family_parameter(*base_symbol);
+                    let parameters = match builtin.as_ref() {
+                        Some(parameter) => {
+                            arena::RootRows::from_slice(std::slice::from_ref(parameter))
+                        }
+                        None => program.declaration_type_parameters(*base_symbol),
+                    };
+                    collect(*base_symbol, parameters, arguments);
                 }
             }
             TypeReferenceNode::Constrained { constraints, .. } => {

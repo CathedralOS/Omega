@@ -2294,18 +2294,9 @@ fn substitute_widths(
                     program.symbols.name(operand.parameter),
                 )));
             };
-            let atom = symbols::BuiltinTypeAtom::Integer(carrier);
-            program.symbols.install_integer_types([carrier]);
-            let symbol = program
-                .symbols
-                .builtin_atom_symbol(atom)
-                .ok_or(Stop::Defect("an installed integer carrier has no symbol"))?;
             let replacement = program
-                .type_reference_table
-                .insert(TypeReferenceNode::Named {
-                    symbol,
-                    name: Identifier::generated(carrier.to_string()),
-                });
+                .fixed_integer_reference(carrier)
+                .map_err(Stop::Defect)?;
             program
                 .type_reference_table
                 .substitute_from(occurrence, replacement)

@@ -1866,7 +1866,7 @@ pub(crate) mod const_arguments {
         }
 
         fn parameter_declarations(
-            program: &TypedTrees,
+            program: &mut TypedTrees,
             declaration: symbols::SymbolHandle,
         ) -> Option<Vec<crate::source_state::data::TypeParameter>> {
             fn unique<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
@@ -1875,6 +1875,15 @@ pub(crate) mod const_arguments {
             }
             if !declaration.is_valid() {
                 return None;
+            }
+            if program.symbols.integer_family(declaration).is_some() {
+                if let Some(parameter) = program.integer_family_parameter(declaration) {
+                    return Some(vec![parameter]);
+                }
+                program
+                    .fixed_integer_reference(numerics::integer_carrier::FixedInteger::U64)
+                    .ok()?;
+                return Some(vec![program.integer_family_parameter(declaration)?]);
             }
             match program.symbols.get(declaration).kind {
                 symbols::SymbolKind::Domain => {
