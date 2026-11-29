@@ -110,6 +110,11 @@ fn membership(reader: &mut Reader<'_>) -> Result<ServiceDomainMembership, Error>
                 subject = ServiceMembershipSubject::Input(reader.u32()?);
                 continue;
             },
+            5 => {
+                if position != 0 { return Err(Error::InvalidValue); }
+                subject = ServiceMembershipSubject::NormalInput(reader.u32()?);
+                continue;
+            },
         }));
     }
     Ok(ServiceDomainMembership {
@@ -161,6 +166,7 @@ mod tests {
         for subject in [
             ServiceMembershipSubject::NormalResult,
             ServiceMembershipSubject::Input(1),
+            ServiceMembershipSubject::NormalInput(1),
         ] {
             let row = ServiceDomainMembership {
                 subject,
@@ -171,9 +177,14 @@ mod tests {
             let encoded = encoder.finish().unwrap();
             let mut expected = match subject {
                 ServiceMembershipSubject::NormalResult => 1u64.to_le_bytes().to_vec(),
-                ServiceMembershipSubject::Input(ordinal) => {
+                ServiceMembershipSubject::Input(ordinal)
+                | ServiceMembershipSubject::NormalInput(ordinal) => {
                     let mut prefix = 2u64.to_le_bytes().to_vec();
-                    prefix.push(4);
+                    prefix.push(if matches!(subject, ServiceMembershipSubject::Input(_)) {
+                        4
+                    } else {
+                        5
+                    });
                     prefix.extend(ordinal.to_le_bytes());
                     prefix
                 }

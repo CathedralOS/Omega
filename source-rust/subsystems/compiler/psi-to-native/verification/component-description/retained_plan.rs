@@ -333,17 +333,21 @@ impl<'a> Reader<'a> {
             let mut subject = service_surface::ServiceMembershipSubject::NormalResult;
             let mut path = Vec::new();
             for ordinal in 0..self.count()? {
-                path.push(match self.tag(4)? {
+                path.push(match self.tag(5)? {
                     1 => ServiceMembershipProjection::Field(self.nonempty_string()?.to_owned()),
                     2 => ServiceMembershipProjection::Case(self.nonempty_string()?.to_owned()),
                     3 => ServiceMembershipProjection::FixedIndex(self.number()?),
-                    4 if ordinal == 0 => {
+                    tag @ (4 | 5) if ordinal == 0 => {
                         let index = u32::from_le_bytes(
                             self.take(4)?
                                 .try_into()
                                 .map_err(|_| "membership parameter width")?,
                         );
-                        subject = service_surface::ServiceMembershipSubject::Input(index);
+                        subject = if tag == 4 {
+                            service_surface::ServiceMembershipSubject::Input(index)
+                        } else {
+                            service_surface::ServiceMembershipSubject::NormalInput(index)
+                        };
                         continue;
                     }
                     _ => return Err("invalid provider membership selector"),

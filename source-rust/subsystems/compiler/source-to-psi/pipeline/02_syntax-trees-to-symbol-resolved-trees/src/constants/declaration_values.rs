@@ -396,6 +396,8 @@ pub(crate) fn selected_expression_constant(
     if path.static_application.is_valid() {
         return None;
     }
+    // A static call's bare receiver already names its selected owner. Replacing
+    // that occurrence with a same-spelled constant would turn it into a value.
     if matches!(
         program.symbols.get(path.head_symbol).kind,
         SymbolKind::Local
@@ -404,7 +406,13 @@ pub(crate) fn selected_expression_constant(
             | SymbolKind::TypeParameter
             | SymbolKind::ConformanceParameter
             | SymbolKind::Field
-    ) {
+    ) || (path.members.count() == 1
+        && path.symbol.is_valid()
+        && matches!(
+            program.symbols.get(path.symbol).kind,
+            SymbolKind::Trait | SymbolKind::Conformance | SymbolKind::Domain
+        ))
+    {
         return None;
     }
     let members = table.name_path_members(path.members);

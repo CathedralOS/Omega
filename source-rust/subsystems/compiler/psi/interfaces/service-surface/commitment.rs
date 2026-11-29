@@ -208,12 +208,13 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
         self.len(method.domain_memberships.len());
         for membership in &method.domain_memberships {
             let input = match membership.subject {
-                ServiceMembershipSubject::Input(index) => Some(index),
+                ServiceMembershipSubject::Input(index) => Some((4, index)),
+                ServiceMembershipSubject::NormalInput(index) => Some((5, index)),
                 ServiceMembershipSubject::NormalResult => None,
             };
             self.len(membership.path.len() + usize::from(input.is_some()));
-            if let Some(index) = input {
-                self.byte(4);
+            if let Some((tag, index)) = input {
+                self.byte(tag);
                 self.output.service_contract_bytes(&index.to_le_bytes());
             }
             for projection in &membership.path {
@@ -369,6 +370,14 @@ mod declared_type_tests {
             subject: ServiceMembershipSubject::Input(1),
             ..result.clone()
         };
+        let normal_input = ServiceDomainMembership {
+            subject: ServiceMembershipSubject::NormalInput(0),
+            ..result.clone()
+        };
+        assert!(normal_input.has_subject(1, false));
+        assert!(!normal_input.has_subject(0, true));
+        assert_ne!(hash(&first), hash(&normal_input));
+        assert_ne!(hash(&normal_input), hash(&result));
         assert!(first.has_subject(1, false));
         assert!(!second.has_subject(1, true));
         assert!(!result.has_subject(2, false));

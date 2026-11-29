@@ -28,11 +28,14 @@ fn service_memberships(
     let scalar = boundary
         .scalar_contract_parameters()
         .ok_or("membership surface lost its boundary parameters")?;
-    let outputs = boundary
-        .membership_ensures
-        .iter()
-        .map(|row| Ok((ServiceMembershipSubject::NormalResult, binding.clone(), row)));
-    let inputs = boundary.membership_requires.iter().map(|row| {
+    let project = |row, normal| {
+        if normal && is_result_subject(&binding, row) {
+            return Ok::<_, &'static str>((
+                ServiceMembershipSubject::NormalResult,
+                binding.clone(),
+                row,
+            ));
+        }
         let (kind, index, binding) =
             inputs::formal_binding(module, &scalar, &boundary.structural_parameters, row, None)
                 .map_err(|error| error.detail)?;
@@ -41,8 +44,21 @@ fn service_memberships(
             .nth(index)
             .and_then(|position| u32::try_from(position).ok())
             .ok_or("input membership does not identify one ordered formal")?;
-        Ok::<_, &'static str>((ServiceMembershipSubject::Input(position), binding, row))
-    });
+        let subject = if normal {
+            ServiceMembershipSubject::NormalInput(position)
+        } else {
+            ServiceMembershipSubject::Input(position)
+        };
+        Ok((subject, binding, row))
+    };
+    let outputs = boundary
+        .membership_ensures
+        .iter()
+        .map(|row| project(row, true));
+    let inputs = boundary
+        .membership_requires
+        .iter()
+        .map(|row| project(row, false));
     let mut actual =
         Vec::with_capacity(boundary.membership_ensures.len() + boundary.membership_requires.len());
     for projected in inputs.chain(outputs) {
