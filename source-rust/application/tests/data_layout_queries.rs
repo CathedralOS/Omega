@@ -6,8 +6,6 @@
 
 #[path = "support/declared_exit.rs"]
 mod declared_exit;
-#[path = "support/program.rs"]
-mod program;
 use declared_exit::project;
 mod support;
 
@@ -93,13 +91,19 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }"#;
-    program::assert_silent_return(source);
+    let fixture = project::stage(
+        "stored-field-layout-guard",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
 
     let overwritten = source.replace(
         "cell.field = 3u16;",
         "cell.field = 3u16;\n    cell.field = 4u16;",
     );
-    let (run, report) = program::invoke(&overwritten, &["run"]);
+    project::write(fixture.path(), &[("main.omg", &overwritten)]);
+    let run = project::omega(fixture.path(), &["run", "main.omg"]);
+    let report = String::from_utf8_lossy(&run.stderr);
     assert!(
         !run.status.success() && report.contains("Psi crash: Trap"),
         "{report}"
