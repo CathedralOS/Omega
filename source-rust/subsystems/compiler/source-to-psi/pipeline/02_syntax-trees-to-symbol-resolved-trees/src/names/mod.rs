@@ -238,7 +238,8 @@ fn assign_program_symbols(
 
 /*
     The integer carriers this forest spells that have no fixed root slot:
-    `u13` as a type, `7u13` as a literal suffix, `u13` qualifying a path.
+    `u13` as a type, a path qualifier or a static selection, and `7u13` as
+    a literal with that carrier.
     Names can only be bound to symbols that exist, so the table is given one
     builtin type per carrier before any reference is resolved. Whether a
     spelling is used as a type is not decided here: an unused symbol binds

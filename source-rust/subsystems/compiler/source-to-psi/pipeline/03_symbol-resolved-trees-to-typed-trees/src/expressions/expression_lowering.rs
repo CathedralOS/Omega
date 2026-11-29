@@ -4356,14 +4356,15 @@ pub(crate) mod expression {
             captured.extend(std::mem::take(&mut application.arguments));
             application.arguments = captured.into_boxed_slice();
         }
+        // Keep the applied type on the operand so every receiving binder reads the same reference.
         if !selected.type_reference.is_valid()
             && selected
                 .application
                 .as_ref()
-                .is_none_or(|application| !application.member.is_valid())
+                .is_some_and(|application| !application.member.is_valid())
             && selected.symbol.is_valid()
-            && target.symbols.get(selected.symbol).kind == symbols::SymbolKind::Data
-            && selected.application.is_some()
+            && (target.symbols.get(selected.symbol).kind == symbols::SymbolKind::Data
+                || target.symbols.integer_family(selected.symbol).is_some())
         {
             let type_reference = target
                 .static_operand_type_reference(&selected)
