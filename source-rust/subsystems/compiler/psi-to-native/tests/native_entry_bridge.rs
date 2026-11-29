@@ -806,4 +806,112 @@ mod entry_tests {
             assert!(verify_entry_translation(&bridge, &changed).is_err());
         }
     }
+
+    #[test]
+    fn hosted_receiver_planning_and_encoding_close_across_hosted_targets() {
+        use entry_planning::hosted_entry::{ReceiverStorage, plan_hosted_entry};
+        use entry_planning::imports::plan_import_program;
+        use machine_code::hosted_entry::{
+            EntryFixupKind, EntrySymbol, HostedEntryMode, WINDOWS_RECEIVER_IMPORTS,
+        };
+        use native_encoding::hosted_entry::encode_hosted_entry;
+        use native_encoding::imports::encode_import_program;
+
+        let storage = [ReceiverStorage {
+            contents: vec![41, 0, 0, 0, 3, 0, 0, 0],
+            observation_header: b"OMEGARAM-STAGE-CHECK".to_vec(),
+            runtime_position: 0,
+        }];
+        for (profile, expected_imports) in [
+            (
+                target::TargetProfile::WindowsArm64,
+                WINDOWS_RECEIVER_IMPORTS.len(),
+            ),
+            (
+                target::TargetProfile::WindowsX64,
+                WINDOWS_RECEIVER_IMPORTS.len(),
+            ),
+            (target::TargetProfile::LinuxArm64, 0),
+            (target::TargetProfile::MacosArm64, 0),
+            (target::TargetProfile::LinuxX64, 0),
+        ] {
+            let target = profile.native_target();
+            assert!(
+                verified_optimization_input::hosted_receiver::supports_hosted_receiver_profile(
+                    profile
+                ),
+                "{profile:?}"
+            );
+            let entry = plan_hosted_entry(target, HostedEntryMode::Receiver, &storage)
+                .expect("Stage 09 hosted receiver plan");
+            assert_eq!(entry.imports().len(), expected_imports, "{target:?}");
+            let imports =
+                plan_import_program(target, entry.imports().iter().cloned().map(Into::into))
+                    .expect("Stage 09 hosted receiver import plan");
+            let encoded_entry =
+                encode_hosted_entry(entry).expect("Stage 11 hosted receiver encoding");
+            let encoded_imports = encode_import_program(imports);
+            assert_eq!(encoded_entry.imports.len(), expected_imports, "{target:?}");
+            assert_eq!(
+                encoded_imports.imports.len(),
+                expected_imports,
+                "{target:?}"
+            );
+            // Verify Stage 12 placeholder invariants on every emitted fixup field.
+            let mut previous_end = 0usize;
+            for fixup in &encoded_entry.fixups {
+                assert!(fixup.offset >= previous_end, "{target:?}");
+                let word = u32::from_le_bytes(
+                    encoded_entry.bytes[fixup.offset..fixup.offset + 4]
+                        .try_into()
+                        .unwrap(),
+                );
+                match (target.architecture, fixup.kind) {
+                    (Architecture::X86_64, EntryFixupKind::X86Relative32) => assert_eq!(word, 0),
+                    (Architecture::Aarch64, EntryFixupKind::Aarch64Branch26) => {
+                        assert_eq!(word, 0x9400_0000);
+                    }
+                    (Architecture::Aarch64, EntryFixupKind::Aarch64Page21) => {
+                        assert_eq!(word & !31, 0x9000_0000);
+                    }
+                    (Architecture::Aarch64, EntryFixupKind::Aarch64PageOffset12) => {
+                        assert_eq!(word & !1023, 0x9100_0000);
+                    }
+                    other => panic!("unexpected fixup pair {other:?}"),
+                }
+                previous_end = fixup.offset + 4;
+            }
+            if expected_imports > 0 {
+                let import_calls: Vec<usize> = encoded_entry
+                    .fixups
+                    .iter()
+                    .filter_map(|fixup| match fixup.destination {
+                        EntrySymbol::Import(index) => Some(index),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    import_calls,
+                    vec![0, 1, 2, 2, 3, 4],
+                    "{target:?}: GetEnvironmentVariableA, CreateFileA, WriteFile x2, FlushFileBuffers, CloseHandle"
+                );
+            }
+        }
+        assert!(
+            !verified_optimization_input::hosted_receiver::supports_hosted_receiver_profile(
+                target::TargetProfile::UefiX64
+            )
+        );
+        assert!(
+            !verified_optimization_input::hosted_receiver::supports_hosted_receiver_profile(
+                target::TargetProfile::MacosX64
+            )
+        );
+        assert!(
+            machine_code::hosted_entry::windows_receiver_import_locators(
+                NativeTarget::linux_arm64()
+            )
+            .is_err()
+        );
+    }
 }

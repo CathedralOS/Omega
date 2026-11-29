@@ -93,14 +93,10 @@ pub fn publish_fragment_object(
                         || !loan.referent.qualifications.is_empty()
                 })
             || !entry.private_entry_ram().is_empty()
-                && !([
-                    target::NativeTarget::linux_x64(),
-                    target::NativeTarget::linux_arm64(),
-                    target::NativeTarget::macos_arm64(),
-                ]
-                .contains(&object.target())
-                    || object.target() == target::NativeTarget::windows_x64()
-                        && entry.source().target_slot().owner == target::TargetProfile::WindowsX64)
+                && !(verified_optimization_input::hosted_receiver::supports_hosted_receiver_profile(
+                    entry.source().target_slot().owner,
+                ) && entry.source().target_slot().owner.native_realization()
+                    == Some(object.target()))
         {
             return Err(native_artifact_error(
                 "ProgramEntry access-view custody",

@@ -59,6 +59,20 @@ pub enum A64Template {
     RestoreLoaderFrame,
     ReturnZero,
     LinuxExitZero,
+    WindowsSaveLoaderStack,
+    WindowsEnvironmentArguments,
+    WindowsCheckBool,
+    WindowsCheckEnvironmentExtent,
+    WindowsOpenFileArguments,
+    WindowsCheckFileHandle,
+    WindowsStoreHandle,
+    WindowsRestoreObserverStack,
+    WindowsLoadHandle,
+    WindowsWriteArguments,
+    WindowsCheckWritten,
+    WindowsObserverSuccess,
+    WindowsObserverFailure,
+    WindowsRestoreAndReturn,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +103,7 @@ pub enum Operation {
         bytes: u32,
         windows: bool,
     },
-    X86Failure(FailureCondition),
+    Failure(FailureCondition),
     FailureLabel,
     A64Fixed(A64Template),
     A64Address {
