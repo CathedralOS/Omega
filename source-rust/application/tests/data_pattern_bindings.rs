@@ -167,7 +167,8 @@ fn a_value_match_reads_a_borrowed_case_only_on_the_selected_row() {
     let (output, report) = program::invoke(&uncovered, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("cannot prove the last guard covers every remaining arrival"),
+        report.contains("cannot prove the last guard covers every remaining arrival")
+            && report.contains("main.omg:11:9"),
         "{report}"
     );
 }
