@@ -113,8 +113,6 @@ superseded run is not a current correctness or performance claim.
   one published dependency term per axis; delete after publication and import work.
 - [Owning some packages](designs/owning_some_packages.md): hidden owned state,
   uniform representation and lifecycle; delete when the owning task closes.
-- [Target-realized float arithmetic](designs/target_realized_float_arithmetic.md):
-  exact selected target meaning; delete after delivery.
 - [Operation-record implementations](designs/operation_record_implementations.md):
   static selections and evidence in ordinary records; delete after migration.
 - [Owned activations and typed replies](designs/owned_activations.md): retained

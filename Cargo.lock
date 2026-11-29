@@ -2469,6 +2469,7 @@ version = "0.1.0"
 dependencies = [
  "application-identity",
  "diagnostics",
+ "language-core",
  "record-storage",
  "schema-reflection",
  "semantic-vocabulary",

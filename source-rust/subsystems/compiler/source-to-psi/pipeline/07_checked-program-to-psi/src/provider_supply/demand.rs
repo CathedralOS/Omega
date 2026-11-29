@@ -85,6 +85,7 @@ impl SourcePublication {
         native_supplies: &[NativeBuildSupply],
         review_package: bool,
         reach_policy: &semantic_vocabulary::dependency_reach::ExecutionReachPolicy,
+        numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
     ) -> Result<SourceProviderFacts<SourceProviderDemand>, Vec<Diagnostic>> {
         let accepted = self.accepted_owner()?;
         let module = accepted.module();
@@ -162,7 +163,12 @@ impl SourcePublication {
                 SourceProviderDemand::Unscoped { roots },
             ));
         };
-        let closed = provider_reach.close(deployment, entry, &selected)?;
+        let closed = provider_reach.close_with_numeric_support(
+            deployment,
+            entry,
+            &selected,
+            numeric_support,
+        )?;
         // An installation may export a selected provider with no process entry. Check its
         // executable body as a root even when no ordinary entry calls it.
         let roots = entry

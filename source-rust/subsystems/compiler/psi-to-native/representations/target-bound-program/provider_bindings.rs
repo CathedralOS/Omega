@@ -53,6 +53,62 @@ impl SelectedProviderAdapters {
         self
     }
 
+    /// Append checked-machine realizations owned by direct boundary leaves
+    /// (such as target-realized checked float machines) while preserving the
+    /// selected provider closure identity.
+    pub fn with_direct_checked_adapters(
+        mut self,
+        direct_leaves: &[direct_boundary_bindings::DirectBoundaryLeaf],
+    ) -> Result<Self, String> {
+        let mut extra = Vec::new();
+        for leaf in direct_leaves {
+            let direct_boundary_bindings::DirectBoundaryExecution::CheckedMachine {
+                provider_declaration,
+                provider_identity,
+                machine_identity,
+            } = &leaf.execution
+            else {
+                continue;
+            };
+            let [row] = leaf.plan.rows.as_slice() else {
+                return Err("checked direct leaf does not retain one callable row".into());
+            };
+            let build_providers::plans::ProviderBinding::CheckedAdapter {
+                machine_identity: row_machine,
+                machine_package_identity,
+            } = &row.binding
+            else {
+                return Err("checked direct leaf lost its checked-adapter binding".into());
+            };
+            let requirement = leaf.plan.identities.text(row.requirement_identity);
+            if provider_declaration.is_empty()
+                || provider_identity.is_empty()
+                || machine_identity.is_empty()
+                || requirement.is_empty()
+                || leaf.plan.provider_declaration.as_deref() != Some(provider_declaration.as_str())
+                || leaf.plan.provider_type != *provider_identity
+                || leaf.plan.identity_text(*row_machine) != *machine_identity
+                || *machine_package_identity != leaf.plan.origin_package_identity
+            {
+                return Err("checked direct leaf has incomplete checked-adapter custody".into());
+            }
+            extra.push(SelectedProviderAdapter {
+                provider_declaration: provider_declaration.clone(),
+                provider_plan_digest: leaf.plan.identity_digest(),
+                selected_requirement_identity: requirement.to_owned(),
+                requirement_identity: requirement.to_owned(),
+                provider_identity: provider_identity.clone(),
+                machine_identity: machine_identity.clone(),
+            });
+        }
+        if !extra.is_empty() {
+            let mut rows = self.rows.to_vec();
+            rows.extend(extra);
+            self.rows = rows.into();
+        }
+        Ok(self)
+    }
+
     pub fn require_selection(
         &self,
         selected: &build_providers::selections::SelectedProviderPlanFacts,

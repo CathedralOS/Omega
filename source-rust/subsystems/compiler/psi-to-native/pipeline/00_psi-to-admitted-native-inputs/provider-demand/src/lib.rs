@@ -189,13 +189,16 @@ impl IssuedProviderDemand<()> {
         }
         requested_boundaries.sort_unstable();
         requested_boundaries.dedup();
-        let (logical, bodies) = psi_provider_selections::logical_reach::close_providers(
-            module,
-            name,
-            Some(contract.entry),
-            &requested_boundaries,
-        )?
-        .into_parts();
+        let numeric_support = profile.numeric_source_capabilities();
+        let (logical, bodies) =
+            psi_provider_selections::logical_reach::close_providers_with_numeric_support(
+                module,
+                name,
+                Some(contract.entry),
+                &requested_boundaries,
+                Some(&numeric_support),
+            )?
+            .into_parts();
         let labels = logical
             .requirements()
             .iter()

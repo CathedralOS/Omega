@@ -33,12 +33,6 @@ pub enum SealedIntrinsic {
     EqualityEvidence,
     /// A bodyless machine supplied by a closed portable compiler catalog.
     CompilerPrimitive(CompilerPrimitive),
-    /// A member of core's `NativeFloats` realization of `FloatNativeOperations`.
-    NativeFloatOperation,
-    /// Core's `NativeFloats` map itself.
-    NativeFloatMap,
-    /// The private `FloatNativeOperations` trait `NativeFloats` realizes.
-    NativeFloatOperationsTrait,
     /// A public `Float`, `F32`, `F64` or integer-from-float conversion
     /// operation in core `float_operations.omg`.
     FloatOperationRequirement,
@@ -664,18 +658,6 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreNat,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NaturalRanking),
     ),
-    row(
-        "float_provider.omg",
-        "NativeFloats",
-        BundledFile::CoreFloatProvider,
-        SealedIntrinsic::NativeFloatMap,
-    ),
-    row(
-        "float_provider.omg",
-        "FloatNativeOperations",
-        BundledFile::CoreFloatProvider,
-        SealedIntrinsic::NativeFloatOperationsTrait,
-    ),
     member_row(
         "float_operations.omg",
         "Float",
@@ -896,12 +878,6 @@ const ROWS: &[SealedIntrinsicRow] = &[
             FixedImageOperation::ProgramImageRetainedSuffixStart,
         ),
     ),
-    SealedIntrinsicRow {
-        file: "float_provider.omg",
-        declaration: SealedDeclaration::MemberOf("NativeFloats"),
-        source: BundledFile::CoreFloatProvider,
-        intrinsic: SealedIntrinsic::NativeFloatOperation,
-    },
     SealedIntrinsicRow {
         file: "static_interrupt.omg",
         declaration: SealedDeclaration::Exact("X86StaticInterruptScope::run"),

@@ -238,6 +238,27 @@ pub(super) fn selected_boundary_implementations(
             }
         }
     }
+    for leaf in realization.direct_boundary_leaves() {
+        let Some(target::CanonicalFloatRealization::CheckedMachine { machine, .. }) =
+            leaf.target_realization
+        else {
+            continue;
+        };
+        let boundary = leaf
+            .bound_calling_declaration(module)
+            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        let (_, candidate) =
+            terminal_semantics::numeric_primitives::checked_float_machine_candidate(
+                module,
+                boundary.id,
+                machine,
+            )
+            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        bindings.push(CallableBoundaryImplementation {
+            boundary: candidate.boundary,
+            machine: candidate.candidate,
+        });
+    }
     bindings.sort_unstable();
     bindings.dedup();
     Ok(bindings)

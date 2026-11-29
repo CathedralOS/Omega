@@ -55,9 +55,10 @@ fn selected_intrinsic_provenance<'a>(
                     direct_boundary_bindings::DirectBoundaryExecution::Intrinsic(identity) => {
                         std::slice::from_ref(identity)
                     }
-                    direct_boundary_bindings::DirectBoundaryExecution::Foreign(_) => {
-                        &NON_INTRINSIC_EXECUTION
-                    }
+                    direct_boundary_bindings::DirectBoundaryExecution::Foreign(_)
+                    | direct_boundary_bindings::DirectBoundaryExecution::CheckedMachine {
+                        ..
+                    } => &NON_INTRINSIC_EXECUTION,
                 };
             Ok(CompilerIntrinsicPlanProvenance {
                 plan,

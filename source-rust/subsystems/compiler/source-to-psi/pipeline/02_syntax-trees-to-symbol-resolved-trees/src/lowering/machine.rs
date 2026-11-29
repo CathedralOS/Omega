@@ -378,25 +378,6 @@ fn lower_lexical_machine_parts(
         .as_ref()
         .map(|name| lower_name(syntax_trees, name));
     let satisfies = lower_machine_trait_conformances(lowerer, syntax_trees, machine.satisfies)?;
-    let inferred_float_binding = if is_sealed_float_provider_member(lowerer, syntax_trees, machine)
-    {
-        let binding = lowerer
-            .symbol_resolved_trees
-            .external_bindings
-            .intern(semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic);
-        for edge in lowerer
-            .symbol_resolved_trees
-            .tables
-            .declarations
-            .machine_trait_conformances
-            .span_mut_or_empty(satisfies)
-        {
-            edge.external_binding = Some(binding);
-        }
-        Some(binding)
-    } else {
-        None
-    };
     let conformance_bounds =
         lower_generic_conformance_bounds(lowerer, syntax_trees, &machine.conformance_bounds)?;
     let ranking_subjects =
@@ -454,11 +435,6 @@ fn lower_lexical_machine_parts(
             // meaning. Exact sealed source custody nominates the declaration;
             // typing and receiving still authenticate its full numeric contract.
             source_declarations::MachineSupplyMode::TopLevelRequirement
-        } else if let Some(binding) = inferred_float_binding {
-            source_declarations::MachineSupplyMode::ExternalRealization {
-                binding: Some(binding),
-                mechanism: Some(semantic_vocabulary::ExternalBindingMechanism::CompilerIntrinsic),
-            }
         } else if machine.bodyless && (via_binding.is_some() || has_via_expression) {
             let (binding, mechanism) = via_binding
                 .map(|identity| {
@@ -1018,29 +994,6 @@ pub(super) fn sealed_intrinsic(
         bundled,
         machine.name.as_str(syntax_trees),
     )
-}
-
-/*
-    A core `NativeFloats` member declares implicit compiler-intrinsic supply
-    only in its exact bodyless single-relation shape. Typed validation must
-    still authenticate the exact public relation, complete scalar signature
-    and numeric meaning before it can be consumed.
-*/
-fn is_sealed_float_provider_member(
-    lowerer: &Lowerer,
-    syntax_trees: &SyntaxTrees,
-    machine: &syntax::item::Machine,
-) -> bool {
-    let [edge] = syntax_trees.items.satisfies_clauses(machine.satisfies) else {
-        return false;
-    };
-    machine.bodyless
-        && machine.boundary
-        && machine.attached_data.is_none()
-        && edge.via.is_none()
-        && !edge.via_expression.is_valid()
-        && sealed_intrinsic(lowerer, syntax_trees, machine)
-            == Some(language_core::sealed_intrinsics::SealedIntrinsic::NativeFloatOperation)
 }
 
 /*

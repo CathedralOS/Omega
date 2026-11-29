@@ -661,13 +661,46 @@ fn compile_target(
             };
             test_roster = tests.execute()?;
             // Publication consumes the program. Retain its process-exit capability
-            // with the report so artifact tests can distinguish return from exit(0).
+            // and realized canonical float operations with the report.
+            let mut float_realizations = Vec::new();
             let can_exit = arguments.report_file.as_ref().and_then(|_| {
                 product.retained_native_program().map(|program| {
-                    program
-                        .psi_artifact()
-                        .semantic_module()
-                        .can_end_the_process()
+                    let module = program.psi_artifact().semantic_module();
+                    for boundary in &module.interfaces.boundary_machines {
+                        if !boundary.declaration.as_ref().is_some_and(|declaration| {
+                            declaration.execution
+                                == terminal_psi::CheckedBoundaryExecution::NumericPrimitive
+                        }) {
+                            continue;
+                        }
+                        let Some(requirement) = module.identities.text(boundary.identity) else {
+                            continue;
+                        };
+                        if let Some(realization) = profile.canonical_float_realization(requirement)
+                        {
+                            let label = target::canonical_float_operation_name(requirement)
+                                .map(|name| {
+                                    if name.starts_with("Float::") {
+                                        match boundary.scalar_parameters.first() {
+                                            Some(semantic_vocabulary::ScalarType::IeeeFloat(
+                                                semantic_vocabulary::IeeeFloatFormat::Binary32,
+                                            )) => format!("{name}(f32)"),
+                                            Some(semantic_vocabulary::ScalarType::IeeeFloat(
+                                                semantic_vocabulary::IeeeFloatFormat::Binary64,
+                                            )) => format!("{name}(f64)"),
+                                            _ => name.to_owned(),
+                                        }
+                                    } else {
+                                        name.to_owned()
+                                    }
+                                })
+                                .unwrap_or_else(|| requirement.to_owned());
+                            float_realizations.push((label, realization.report_summary()));
+                        }
+                    }
+                    float_realizations.sort();
+                    float_realizations.dedup();
+                    module.can_end_the_process()
                 })
             });
             if arguments.report_file.is_some()
@@ -714,6 +747,9 @@ fn compile_target(
                 let trap = project_build::observations::trap_presentation(profile)
                     .map_or_else(|| "unknown".into(), |status| status.describe());
                 writeln!(process_evidence, "{admission}\ntrap-presentation: {trap}").unwrap();
+                for (operation, summary) in &float_realizations {
+                    writeln!(process_evidence, "float-realization {operation}: {summary}").unwrap();
+                }
             }
             if let Some(package) = published.checked_native_package_path() {
                 writeln!(

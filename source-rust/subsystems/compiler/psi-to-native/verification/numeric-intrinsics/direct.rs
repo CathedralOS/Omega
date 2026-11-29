@@ -2,7 +2,7 @@
 use crate::AdmittedTerminalIntrinsics;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{BoundaryMachineId, IeeeFloatFormat};
-use target::{CanonicalFloatRealization, FloatIsaAdmission, TargetProfile};
+use target::{FloatIsaAdmission, TargetProfile};
 
 pub fn direct_numeric_target(
     module: &terminal_psi::TerminalModule,
@@ -58,11 +58,7 @@ impl AdmittedTerminalIntrinsics {
             let mut operation =
                 crate::signature::float_arithmetic_signature(operation, boundary, module)
                     .map_err(|reason| fail(&reason))?;
-            if let CanonicalFloatRealization::CatalogIntrinsic {
-                isa: FloatIsaAdmission::X86AvxFma3,
-                ..
-            } = entry
-            {
+            if entry.isa_admission() == Some(FloatIsaAdmission::X86AvxFma3) {
                 operation.x86_scalar_fma =
                     Some(deployed_fma(profile, operation.format, x86_fma).map_err(fail)?);
             }

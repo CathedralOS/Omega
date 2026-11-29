@@ -104,6 +104,7 @@ pub(crate) struct CompletedProductSource {
     pub(crate) terminal_publication: Arc<judge_lowered_source::SourcePublication>,
     review_package: bool,
     deployments: Vec<String>,
+    numeric_supports: Vec<language_core::float_operations::NumericTargetCapabilities>,
     pub(crate) explicit_providers: Vec<provider_choice_inputs::ProviderSelection>,
     pub(crate) native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
     pub(crate) declaration_usage: crate::DeclarationUsageAdvisories,
@@ -182,6 +183,7 @@ impl CompletedProductSource {
                 &self.native_supplies,
                 self.review_package,
                 &self.reach_policy,
+                None,
             )?;
         } else {
             for target in &self.deployments {
@@ -208,12 +210,17 @@ impl CompletedProductSource {
                 "source compilation did not select deployment `{target}`",
             ))]);
         }
+        let numeric_support = self
+            .numeric_supports
+            .iter()
+            .find(|support| support.target == target);
         self.terminal_publication.prepare_provider_demand(
             Some(target),
             &self.explicit_providers,
             &self.native_supplies,
             self.review_package,
             &self.reach_policy,
+            numeric_support,
         )
     }
 }
@@ -530,6 +537,12 @@ pub(crate) fn prepare_lower_and_check(
             .calling_targets
             .iter()
             .map(|target| (*target).to_owned())
+            .collect(),
+        numeric_supports: pass
+            .inputs
+            .targets
+            .iter()
+            .map(|profile| profile.numeric_support.clone())
             .collect(),
         explicit_providers: pass.explicit_providers,
         grants: admitted.grants,
