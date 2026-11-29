@@ -15,7 +15,7 @@ fn computed_alias_arguments_select_their_defining_and_supplying_machines() {
     let source = r#"
         use types.omg;
         data Word = bool;
-        machine choose<T>(value: T) -> u64 { 9u64 }
+        machine choose<T>(value: T, extra: u64) -> T { value }
         machine id(value: u64) -> u64 { 9u64 }
         machine size() -> u64 { 8u64 }
         machine defined(value: |types|::Seven) -> u8 { value.value }

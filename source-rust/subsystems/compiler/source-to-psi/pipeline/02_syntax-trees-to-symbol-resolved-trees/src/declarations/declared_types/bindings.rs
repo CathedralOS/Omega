@@ -7,7 +7,7 @@ use crate::resolution::declarations::generic_data::{
     collect_expression_handles, visit_expression_type_inputs,
 };
 use arena::HandleSpan;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
 
 pub(super) struct Expansion {
@@ -43,7 +43,7 @@ pub(super) fn instantiate(
     if let Some(operand) = bindings.unresolved.first() {
         return Err(Diagnostic::error("transparent alias expansion cannot yet retain the declaration and supplying scopes of this expression operand").with_source_span(forest.expressions.source_span(*operand)));
     }
-    let supplied_expressions = supplied_expressions(syntax, &bindings.uses)
+    let supplied_expressions = supplied_expressions(syntax, arguments, &bindings.uses)
         .map_err(|diagnostic| diagnostic.with_source_span(application))?;
     let (expanded, supplied_copies) = syntax.instantiate_type_reference_from(
         forest,
@@ -66,7 +66,7 @@ struct Bindings<'a> {
     arguments: &'a [TypeReferenceHandle],
     lifetimes: &'a [Identifier],
     types: Vec<(TypeReferenceHandle, TypeReferenceHandle)>,
-    uses: Vec<(ExpressionHandle, TypeReferenceHandle)>,
+    uses: Vec<(ExpressionHandle, usize)>,
     lifetime_uses: Vec<(SourceSpan, String, Identifier)>,
     static_name_uses: Vec<(SourceSpan, String, TypeReferenceHandle)>,
     declaration_references: Vec<SourceSpan>,
@@ -125,6 +125,7 @@ impl<'a> Bindings<'a> {
         &mut self,
         part: &StaticMachineArgument,
         operand: bool,
+        proof_bindings: &[String],
         callable_scope: Option<(&SignatureInputs, usize)>,
         children: &mut Vec<TypeReferenceHandle>,
     ) {
@@ -137,6 +138,9 @@ impl<'a> Bindings<'a> {
                 && part.application.is_none()
                 && part.evidence_projection.is_none()
                 && let [name] = part.path.as_ref()
+                && !proof_bindings
+                    .iter()
+                    .any(|proof| proof == name.as_str(templates))
                 && !callable_scope
                     .is_some_and(|(inputs, scope)| inputs.hides_type(scope, name.as_str(templates)))
                 && let Some(position) = templates
@@ -185,9 +189,19 @@ impl<'a> Bindings<'a> {
         let mut children = Vec::new();
         for expression in expressions {
             let node = templates.expressions.expression(expression);
+            let proof_bindings = proofs
+                .get(&expression)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
             if let ExpressionNode::Call(call) = node {
                 for argument in &call.machine_arguments {
-                    self.static_operand(argument, true, callable_scope, &mut children);
+                    self.static_operand(
+                        argument,
+                        true,
+                        proof_bindings,
+                        callable_scope,
+                        &mut children,
+                    );
                 }
             } else {
                 visit_expression_type_inputs(templates, expression, &mut |reference| {
@@ -226,9 +240,7 @@ impl<'a> Bindings<'a> {
                 continue;
             };
             let name = head.as_str(templates);
-            let proof = proofs
-                .get(&expression)
-                .is_some_and(|bindings| bindings.iter().any(|binding| binding.as_str() == name));
+            let proof = proof_bindings.iter().any(|binding| binding == name);
             if callable_scope.is_some_and(|(inputs, scope)| {
                 proof || name == "result" || inputs.hides_value(scope, name)
             }) {
@@ -243,7 +255,7 @@ impl<'a> Bindings<'a> {
                     && matches!(node, ExpressionNode::Name { .. })
                     && matches!(parameters[position].kind, TypeParameterKind::Const { .. })
                 {
-                    self.uses.push((expression, self.arguments[position]));
+                    self.uses.push((expression, position));
                 } else {
                     self.unresolved.push(expression);
                 }
@@ -310,7 +322,7 @@ impl<'a> Bindings<'a> {
             }
             TypeReferenceNode::StaticSelection(path) => {
                 let mut children = Vec::new();
-                self.static_operand(path, false, callable_scope, &mut children);
+                self.static_operand(path, false, &[], callable_scope, &mut children);
                 children
             }
             TypeReferenceNode::ConstExpression(expression) => {
@@ -393,13 +405,15 @@ impl<'a> Bindings<'a> {
 }
 fn supplied_expressions(
     syntax: &mut SyntaxTrees,
-    uses: &[(ExpressionHandle, TypeReferenceHandle)],
+    arguments: &[TypeReferenceHandle],
+    uses: &[(ExpressionHandle, usize)],
 ) -> Result<Vec<(ExpressionHandle, ExpressionHandle)>, Diagnostic> {
-    let mut actuals: HashMap<TypeReferenceHandle, ExpressionHandle> = HashMap::new();
+    let mut actuals = vec![None; arguments.len()];
     let mut substitutions = Vec::with_capacity(uses.len());
-    for &(source, argument) in uses {
-        let actual = if let Some(actual) = actuals.get(&argument) {
-            *actual
+    for &(source, position) in uses {
+        let argument = arguments[position];
+        let actual = if let Some(actual) = actuals[position] {
+            actual
         } else {
             let owner = syntax
                 .type_references
@@ -438,7 +452,7 @@ fn supplied_expressions(
                     ));
                 }
             };
-            actuals.insert(argument, expression);
+            actuals[position] = Some(expression);
             expression
         };
         substitutions.push((source, actual));
