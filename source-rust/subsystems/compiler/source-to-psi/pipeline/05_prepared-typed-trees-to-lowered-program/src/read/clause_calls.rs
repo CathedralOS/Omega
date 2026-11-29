@@ -146,7 +146,8 @@ impl Program<'_> {
         call: &TableCallExpression,
     ) -> Checked<UnfoldedCall> {
         let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
-        let machine = self.clause_call_machine(id, call)?;
+        let machine = self.selected_clause_machine(id, call)?;
+        let mut bound = self.clause_static_arguments(id, scope, machine, call)?;
         let typed = self.typed;
         let (declaration, state) = self.declaration(id, machine)?;
         self.served(id, machine)?;
@@ -160,9 +161,11 @@ impl Program<'_> {
         if !declaration.body_is_present
             || declaration.suspends
             || declaration.blocks
-            || !declaration.type_parameters.is_empty()
+            || bound.len() != declaration.type_parameters.len()
         {
-            return unserved("called machine in a clause is not a closed, contract-free body");
+            return unserved(
+                "called machine in a clause has an unbound input or operational effect",
+            );
         }
         let Some(result) = self
             .result_type(id, state.return_type)?
@@ -178,7 +181,6 @@ impl Program<'_> {
         if arguments.len() != parameters.len() {
             return unserved("call in a clause with the wrong number of arguments");
         }
-        let mut bound = Vec::new();
         let mut qualifications: Vec<(usize, Qualification)> = Vec::new();
         let mut callee_slots: Vec<super::Slot> = scope
             .slots
@@ -460,7 +462,110 @@ impl Program<'_> {
         .map_err(unserved)
     }
 
+    /// Bind a generic helper in the same scalar scope that forms its enclosing clause.
+    fn clause_static_arguments(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        machine: SymbolHandle,
+        call: &TableCallExpression,
+    ) -> Checked<Vec<(SymbolHandle, ScalarTerm)>> {
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::static_applications::StaticMachineBindingValue;
+
+        let unavailable = |reason| refuse_at(id, Unserved::Contract(reason));
+        if call.machine_arguments.is_empty() {
+            self.applies_nothing(
+                id,
+                call.target_symbol,
+                call.authored_machine_application,
+                &[],
+            )?;
+            return Ok(Vec::new());
+        }
+        let typed = self.typed;
+        let caller = typed
+            .machine_by_own_or_state_symbol(scope.owner)
+            .map_or(scope.owner, |machine| machine.symbol);
+        let applied = self.application_bindings(
+            id,
+            caller,
+            machine,
+            call.authored_machine_application,
+            &call.machine_arguments,
+        )?;
+        let mut bound = Vec::with_capacity(applied.parameters.len());
+        for parameter in applied.parameters.iter() {
+            let TypeParameterKind::Const { type_reference } = parameter.kind else {
+                return Err(unavailable(
+                    "a clause helper requires a scalar static parameter",
+                ));
+            };
+            let binding = applied
+                .bindings
+                .get(&parameter.symbol)
+                .ok_or_else(|| unavailable("a clause helper lost a static binding"))?;
+            let StaticMachineBindingValue::Const(reference) = binding.value else {
+                return Err(unavailable(
+                    "a clause helper expected a static scalar argument",
+                ));
+            };
+            let scalar = self.scalar_type(id, type_reference)?;
+            let operand = typed
+                .static_operand_from_type_reference(reference)
+                .map_err(unavailable)?;
+            let static_formal = operand.is_bare_declaration()
+                && typed
+                    .declaration_type_parameters(caller)
+                    .iter()
+                    .any(|formal| {
+                        formal.symbol == operand.symbol
+                            && matches!(formal.kind, TypeParameterKind::Const { .. })
+                    });
+            let supplied = if static_formal
+                && let Some((position, (_, value))) = scope
+                    .bound
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (symbol, _))| *symbol == operand.symbol)
+            {
+                let qualification = self.use_unfolded_argument(id, scope.owner, position)?;
+                let actual = ValueType::Scalar(value.scalar_type(), qualification);
+                if actual != ValueType::plain(scalar) {
+                    return Err(self.mistyped(
+                        id,
+                        self.declared_at(operand.symbol),
+                        super::rejections::Destination::Parameter,
+                        Some(ValueType::plain(scalar)),
+                        Some(actual),
+                        "static argument in a clause call differs from its parameter type",
+                    ));
+                }
+                value.clone()
+            } else {
+                self.bound_scalar_value(id, scalar, &operand, static_formal)?
+            };
+            bound.push((parameter.symbol, supplied));
+        }
+        Ok(bound)
+    }
+
     pub(super) fn clause_call_machine(
+        &mut self,
+        id: MachineId,
+        call: &TableCallExpression,
+    ) -> Checked<SymbolHandle> {
+        let machine = self.selected_clause_machine(id, call)?;
+        self.applies_nothing(
+            id,
+            call.target_symbol,
+            call.authored_machine_application,
+            &call.machine_arguments,
+        )?;
+        Ok(machine)
+    }
+
+    fn selected_clause_machine(
         &mut self,
         id: MachineId,
         call: &TableCallExpression,
@@ -497,12 +602,6 @@ impl Program<'_> {
             target,
             call.authored_call_selection,
             call.authored_call_binding,
-        )?;
-        self.applies_nothing(
-            id,
-            target,
-            call.authored_machine_application,
-            &call.machine_arguments,
         )?;
         Ok(machine)
     }
