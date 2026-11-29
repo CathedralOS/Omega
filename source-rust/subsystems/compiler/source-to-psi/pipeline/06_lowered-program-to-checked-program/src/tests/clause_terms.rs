@@ -420,3 +420,24 @@ fn a_guarded_payload_guarantee_is_known_in_the_arm_that_selects_its_case() {
         "the bounds do not decide the comparison"
     );
 }
+
+#[test]
+fn both_truth_values_of_an_integer_comparison_can_establish_an_equivalence() {
+    let template =
+        include_str!("../../tests/fixtures/clause_terms/pass/integer_order_equivalence/build.omg");
+    let strict = "(x < y) == (x <= y && x != y)";
+    for (equivalence, wrong) in [
+        (strict, "(x < y) == (x <= y && x == y)"),
+        (
+            "(x <= y) == (x < y || x == y)",
+            "(x < y) == (x < y || x == y)",
+        ),
+        (
+            "(x == y) == (x <= y && y <= x)",
+            "(x == y) == (x <= y && x <= y)",
+        ),
+    ] {
+        accepted(&template.replace(strict, equivalence));
+        assert!(!unproved(&template.replace(strict, wrong)).is_empty());
+    }
+}
