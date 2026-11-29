@@ -608,6 +608,59 @@ machine emit_call(ir: @|fir|::FlatIR, p_cnt: u64, ins: |fir|::Inst, out: @mutabl
     }
 }
 
+// Make borrowed slice header (data_ptr, len) in 2-slot hdr_p and return pointer to hdr_p in dst_v.
+machine emit_make_slice(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, arr_p: u64, hdr_p: u64, arr_len: u64) -> bool {
+    transition p_slots <= 64 && dst_v > 0 && dst_v <= 128 && arr_p > 0 && arr_p <= ir.place_count && arr_p < 64 && hdr_p > 0 && hdr_p <= ir.place_count && hdr_p < 64 {
+        true -> do_ms(ir, out, p_slots, dst_v, arr_p, hdr_p, arr_len),
+        _ -> false
+    }
+    machine do_ms(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, arr_p: u64, hdr_p: u64, arr_len: u64) -> bool
+    requires p_slots <= 64, dst_v <= 128, arr_p < 64, hdr_p < 64 {
+        let a_slot: u64 = place_slot(ir, arr_p);
+        let h_slot: u64 = place_slot(ir, hdr_p);
+        transition h_slot < 255 {
+            true -> (emit_rbp_op(out, 141, a_slot)             // lea rax, [rbp - a_slot*8]
+                && emit_rbp_op(out, 137, h_slot)               // mov [rbp - h_slot*8], rax (data_ptr)
+                && push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, arr_len)
+                && emit_rbp_op(out, 137, h_slot + 1)           // mov [rbp - (h_slot+1)*8], arr_len
+                && emit_rbp_op(out, 141, h_slot)               // lea rax, [rbp - h_slot*8]
+                && emit_rbp_op(out, 137, p_slots + dst_v)),
+            _ -> false
+        }
+    }
+}
+
+// Slice length: mov rcx, [slice_p]; mov rax, [rcx - 8] (48 8B 41 F8); mov [dst], rax
+machine emit_slice_len(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, slice_p: u64) -> bool {
+    transition p_slots <= 64 && dst_v > 0 && dst_v <= 128 && slice_p > 0 && slice_p <= ir.place_count && slice_p < 64 {
+        true -> do_sl(ir, out, p_slots, dst_v, slice_p),
+        _ -> false
+    }
+    machine do_sl(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, slice_p: u64) -> bool
+    requires p_slots <= 64, dst_v <= 128, slice_p < 64 {
+        emit_rbp_reg_op(out, 139, 141, place_slot(ir, slice_p)) // mov rcx, [slice_p]
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 65) && push_u8(out, 248) // mov rax, [rcx - 8]
+            && emit_rbp_op(out, 137, p_slots + dst_v)
+    }
+}
+
+// Slice read (bounds proved by Pass 3): mov rcx,[slice_p]; mov rdx,[rcx]; mov rcx,[idx]; neg rcx; mov rax,[rdx+rcx*8]; mov [dst],rax
+machine emit_slice_read(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, slice_p: u64, idx_v: u64) -> bool {
+    transition p_slots <= 64 && dst_v > 0 && dst_v <= 128 && idx_v > 0 && idx_v <= 128 && slice_p > 0 && slice_p <= ir.place_count && slice_p < 64 {
+        true -> do_sr(ir, out, p_slots, dst_v, slice_p, idx_v),
+        _ -> false
+    }
+    machine do_sr(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, slice_p: u64, idx_v: u64) -> bool
+    requires p_slots <= 64, dst_v <= 128, idx_v <= 128, slice_p < 64 {
+        emit_rbp_reg_op(out, 139, 141, place_slot(ir, slice_p))        // mov rcx, [slice_p]
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 17) // 48 8B 11: mov rdx, [rcx]
+            && emit_rbp_reg_op(out, 139, 141, p_slots + idx_v)         // mov rcx, [idx]
+            && push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 217) // 48 F7 D9: neg rcx
+            && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 4) && push_u8(out, 202) // 48 8B 04 CA: mov rax, [rdx+rcx*8]
+            && emit_rbp_op(out, 137, p_slots + dst_v)
+    }
+}
+
 // Win32 I/O runtime call to fixed PE32+ runtime stubs at RVA 0x1020..0x1140.
 // User code starts at RVA 0x1150 (4432), so next_rip after `E8 rel32` is 4432 + out.len + 5.
 machine emit_io_call(out: @mutable OutputBuffer, p_slots: u64, ins: |fir|::Inst) -> bool {
@@ -867,6 +920,9 @@ public machine emit_x64_append(ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out: 
             ins.op == |fir|::OP_LOG_NOT           -> emit_log_not(out, p_slots, ins.dst, ins.arg0),
             ins.op == |fir|::OP_DEREF_FIELD_READ  -> emit_deref_field_read(ir, out, p_slots, ins.dst, ins.arg0, ins.imm),
             ins.op == |fir|::OP_DEREF_FIELD_WRITE -> emit_deref_field_write(ir, out, p_slots, ins.dst, ins.arg0, ins.imm),
+            ins.op == |fir|::OP_MAKE_SLICE         -> emit_make_slice(ir, out, p_slots, ins.dst, ins.arg0, ins.arg1, ins.imm),
+            ins.op == |fir|::OP_SLICE_LEN          -> emit_slice_len(ir, out, p_slots, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_SLICE_READ         -> emit_slice_read(ir, out, p_slots, ins.dst, ins.arg0, ins.arg1),
             ins.op == |fir|::OP_IO_CALL            -> emit_io_call(out, p_slots, ins),
             ins.op == |fir|::OP_RETURN            -> emit_return(out, p_slots, ins.arg0),
             _                               -> false

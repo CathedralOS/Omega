@@ -72,8 +72,8 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
     }
 
     machine all_pass(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) {
-        |console|::Console::write_line("PASS [Layer 6 — pass4_emit/pe64_test.omg + elf64]: 11/11 groups passed");
-        |console|::Console::write_line("ALL 6 MARK III LAYERS PASSED (55/55 groups).");
+        |console|::Console::write_line("PASS [Layer 6 — pass4_emit/pe64_test.omg + elf64]: 12/12 groups passed");
+        |console|::Console::write_line("ALL 6 MARK III LAYERS PASSED (56/56 groups).");
         |process_exit|::ProcessExit::exit_process(0);
     }
 

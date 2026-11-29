@@ -211,6 +211,26 @@ machine test_pe64_win32_io_intrinsics(
     ok_p && ok_n
 }
 
+machine test_pe64_slices_and_relational_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive twin: borrowed @[u8] slice passed via @msg[..] with dynamic relational guard `i < s.length` -> `s[i]`.
+    let pos: [u8; 168] = "machine get_byte(s: @[u8], i: u64) -> u8 { transition i < s.length { true -> s[i], _ -> 0 } } machine main() -> u8 { let msg: [u8; 5] = \"hello\"; get_byte(@msg[..], 1) }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 25600;
+
+    // Negative twin: unguarded `s[i]` without proving `i < s.length` -> MUST REJECT (CHK_INDEX_OOB)!
+    let neg: [u8; 114] = "machine bad(s: @[u8], i: u64) -> u8 { s[i] } machine main() -> u8 { let msg: [u8; 5] = \"hello\"; bad(@msg[..], 1) }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -230,4 +250,5 @@ public machine run_all(
         && test_pe64_strings_and_wrapping(ts, prog, ir, cs, out, img)
         && test_pe64_multi_arm_transition(ts, prog, ir, cs, out, img)
         && test_pe64_win32_io_intrinsics(ts, prog, ir, cs, out, img)
+        && test_pe64_slices_and_relational_bounds(ts, prog, ir, cs, out, img)
 }

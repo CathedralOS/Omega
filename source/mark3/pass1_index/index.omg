@@ -359,7 +359,51 @@ data ReqScanResult [copy] {
     req_count: u64;
 }
 
-// Scan optional `requires <param> (<= | < | >=) <int>, ...` before `{`.
+// Standalone acyclic parser for one `requires <param> (<= | < | >=) <int>` clause -> next_tok (0 = error).
+machine scan_one_req(src: @[u8], ts: @|lex|::TokenStream, i: u64, first_p: u64, p_cnt: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+    transition i < 508
+        && tok_kind(ts, i) == |lex|::TOK_IDENT
+        && tok_kind(ts, i + 2) == |lex|::TOK_INT
+    {
+        true -> check_op(src, ts, i, first_p, p_cnt, prog),
+        _ -> fail_zero(prog, tok_start(ts, i))
+    }
+
+    machine check_op(src: @[u8], ts: @|lex|::TokenStream, i: u64, first_p: u64, p_cnt: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires i < 508 {
+        let op_k: u16 = tok_kind(ts, i + 1);
+        let req_op: u8 = match op_k {
+            74 -> |arena|::REQ_LE, // TOK_LE
+            58 -> |arena|::REQ_LT, // TOK_LT
+            75 -> |arena|::REQ_GE, // TOK_GE
+            _  -> |arena|::REQ_NONE
+        };
+        let p_s: u64 = tok_start(ts, i);
+        let p_e: u64 = tok_end(ts, i);
+        let v_s: u64 = tok_start(ts, i + 2);
+        let v_e: u64 = tok_end(ts, i + 2);
+        transition req_op != |arena|::REQ_NONE && p_e >= p_s && v_e >= v_s {
+            true -> resolve_and_push(src, i + 3, req_op, p_s, p_e - p_s, v_s, v_e - v_s, first_p, p_cnt, prog),
+            _ -> fail_zero(prog, p_s)
+        }
+    }
+
+    machine resolve_and_push(src: @[u8], next_i: u64, req_op: u8, p_s: u64, p_l: u64, v_s: u64, v_l: u64, first_p: u64, p_cnt: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+        let pidx: u64 = find_param_index(src, prog, first_p, p_cnt, p_s, p_l);
+        let bnd: ParsedBound = parse_u64_span(src, v_s, v_l);
+        transition pidx > 0 && bnd.ok {
+            true -> push_it(next_i, req_op, pidx, bnd.val, p_s, prog),
+            _ -> fail_zero(prog, p_s)
+        }
+    }
+
+    machine push_it(next_i: u64, req_op: u8, pidx: u64, imm: u64, pos: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+        let ok: bool = |arena|::push_req(prog, |arena|::ReqClause { op: req_op, param_index: pidx, imm: imm }, pos);
+        match ok { true -> next_i, _ -> 0 }
+    }
+}
+
+// Scan optional `requires <param> (<= | < | >=) <int>, ...` before `{` (2-state loop).
 machine scan_requires(src: @[u8], ts: @|lex|::TokenStream, i: u64, first_p: u64, p_cnt: u64, prog: @mutable |arena|::ProgramArena) -> ReqScanResult {
     transition tok_kind(ts, i) == |lex|::TOK_REQUIRES && i < 507 {
         true -> begin_reqs(src, ts, i + 1, first_p, p_cnt, prog),
@@ -380,48 +424,11 @@ machine scan_requires(src: @[u8], ts: @|lex|::TokenStream, i: u64, first_p: u64,
     }
 
     machine parse_one(src: @[u8], ts: @|lex|::TokenStream, i: u64, first_p: u64, p_cnt: u64, first_r: u64, r_cnt: u64, prog: @mutable |arena|::ProgramArena) -> ReqScanResult {
-        transition i < 508 && r_cnt < 64
-            && tok_kind(ts, i) == |lex|::TOK_IDENT
-            && tok_kind(ts, i + 2) == |lex|::TOK_INT
-        {
-            true -> check_op(src, ts, i, first_p, p_cnt, first_r, r_cnt, prog),
-            _ -> err_req(prog, tok_start(ts, i))
-        }
-    }
-
-    machine check_op(src: @[u8], ts: @|lex|::TokenStream, i: u64, first_p: u64, p_cnt: u64, first_r: u64, r_cnt: u64, prog: @mutable |arena|::ProgramArena) -> ReqScanResult
-    requires i < 508, r_cnt < 64 {
-        let op_k: u16 = tok_kind(ts, i + 1);
-        let req_op: u8 = match op_k {
-            74 -> |arena|::REQ_LE, // TOK_LE
-            58 -> |arena|::REQ_LT, // TOK_LT
-            75 -> |arena|::REQ_GE, // TOK_GE
-            _  -> |arena|::REQ_NONE
+        let next_i: u64 = match r_cnt < 64 {
+            true -> scan_one_req(src, ts, i, first_p, p_cnt, prog),
+            _ -> fail_zero(prog, tok_start(ts, i))
         };
-        let p_s: u64 = tok_start(ts, i);
-        let p_e: u64 = tok_end(ts, i);
-        let v_s: u64 = tok_start(ts, i + 2);
-        let v_e: u64 = tok_end(ts, i + 2);
-        transition req_op != |arena|::REQ_NONE && p_e >= p_s && v_e >= v_s {
-            true -> resolve_and_push(src, ts, i, req_op, p_s, p_e - p_s, v_s, v_e - v_s, first_p, p_cnt, first_r, r_cnt, prog),
-            _ -> err_req(prog, p_s)
-        }
-    }
-
-    machine resolve_and_push(src: @[u8], ts: @|lex|::TokenStream, i: u64, req_op: u8, p_s: u64, p_l: u64, v_s: u64, v_l: u64, first_p: u64, p_cnt: u64, first_r: u64, r_cnt: u64, prog: @mutable |arena|::ProgramArena) -> ReqScanResult
-    requires i < 508, r_cnt < 64 {
-        let pidx: u64 = find_param_index(src, prog, first_p, p_cnt, p_s, p_l);
-        let bnd: ParsedBound = parse_u64_span(src, v_s, v_l);
-        transition pidx > 0 && bnd.ok {
-            true -> push_it(src, ts, i + 3, req_op, pidx, bnd.val, p_s, first_p, p_cnt, first_r, r_cnt, prog),
-            _ -> err_req(prog, p_s)
-        }
-    }
-
-    machine push_it(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, req_op: u8, pidx: u64, imm: u64, pos: u64, first_p: u64, p_cnt: u64, first_r: u64, r_cnt: u64, prog: @mutable |arena|::ProgramArena) -> ReqScanResult
-    requires r_cnt < 64 {
-        let ok: bool = |arena|::push_req(prog, |arena|::ReqClause { op: req_op, param_index: pidx, imm: imm }, pos);
-        transition ok {
+        transition next_i > 0 && r_cnt < 64 {
             true -> after_one(src, ts, next_i, first_p, p_cnt, first_r, r_cnt + 1, prog),
             _ -> ReqScanResult { next_tok: 0, first_req: 0, req_count: 0 }
         }

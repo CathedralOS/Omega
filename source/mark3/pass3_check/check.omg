@@ -72,6 +72,12 @@ public data CheckState {
     loan_shared: [u8; 64]; // Count of active shared `@` borrows on this Place.
     loan_mut: [u8; 64];    // 1 if an active exclusive `@mutable` borrow holds this Place.
 
+    // Engine B+: relational strict-less facts `rel_lhs[k] < rel_rhs[k]` and per-slice length ValId:
+    rel_lhs: [u64; 16];
+    rel_rhs: [u64; 16];
+    rel_count: u64;
+    slice_len_val: [u64; 64];
+
     // Final verdict:
     ok: bool;
     err_kind: u8;  // CHK_* constant.
@@ -84,6 +90,7 @@ public machine reset_check_state(cs: @mutable CheckState) {
     cs.err_kind = CHK_OK;
     cs.err_inst = 0;
     cs.err_pos = 0;
+    cs.rel_count = 0;
     clear_places(cs, 0);
     clear_vals(cs, 0);
 
@@ -101,6 +108,7 @@ public machine reset_check_state(cs: @mutable CheckState) {
         cs.place_hi[i] = 0;
         cs.loan_shared[i] = 0;
         cs.loan_mut[i] = 0;
+        cs.slice_len_val[i] = 0;
         transition { _ -> clear_places(cs, i + 1) }
     }
 
@@ -343,14 +351,15 @@ machine check_store_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mu
         let allowed: bool = cs.place_live[slot] == 0 || ir.places[pid].mutable_flag == 1;
         transition {
             cs.loan_shared[pid] != 0 || cs.loan_mut[pid] != 0 -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
-            cs.val_known[vid] == 1 && allowed -> apply_store(slot, vid, cs),
+            cs.val_known[vid] == 1 && allowed -> apply_store(ir, pid, slot, vid, cs),
             _ -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok)
         }
     }
-    machine apply_store(slot: u64, vid: u64, cs: @mutable CheckState) -> bool
+    machine apply_store(ir: @|fir|::FlatIR, pid: u64, slot: u64, vid: u64, cs: @mutable CheckState) -> bool
     requires slot < 64 {
         cs.place_live[slot] = 1;
         cs.place_val[slot] = vid;
+        invalidate_rel_place(ir, pid, cs);
         true
     }
 }
@@ -585,8 +594,10 @@ machine copy_check_state(src: @CheckState, dst: @mutable CheckState) {
     dst.err_kind = src.err_kind;
     dst.err_inst = src.err_inst;
     dst.err_pos = src.err_pos;
+    dst.rel_count = src.rel_count;
     cp_places(src, dst, 0);
     cp_vals(src, dst, 0);
+    cp_rels(src, dst, 0);
 
     machine cp_places(src: @CheckState, dst: @mutable CheckState, i: u64) {
         transition i < 64 {
@@ -602,6 +613,7 @@ machine copy_check_state(src: @CheckState, dst: @mutable CheckState) {
         dst.place_hi[i] = src.place_hi[i];
         dst.loan_shared[i] = src.loan_shared[i];
         dst.loan_mut[i] = src.loan_mut[i];
+        dst.slice_len_val[i] = src.slice_len_val[i];
         transition { _ -> cp_places(src, dst, i + 1) }
     }
     machine cp_vals(src: @CheckState, dst: @mutable CheckState, i: u64) {
@@ -616,6 +628,118 @@ machine copy_check_state(src: @CheckState, dst: @mutable CheckState) {
         dst.val_hi[i] = src.val_hi[i];
         dst.val_known[i] = src.val_known[i];
         transition { _ -> cp_vals(src, dst, i + 1) }
+    }
+    machine cp_rels(src: @CheckState, dst: @mutable CheckState, i: u64) {
+        transition i < 16 {
+            true -> r_one(src, dst, i),
+            _ -> {}
+        }
+    }
+    machine r_one(src: @CheckState, dst: @mutable CheckState, i: u64)
+    requires i < 16 {
+        dst.rel_lhs[i] = src.rel_lhs[i];
+        dst.rel_rhs[i] = src.rel_rhs[i];
+        transition { _ -> cp_rels(src, dst, i + 1) }
+    }
+}
+
+machine record_rel_lt(a: u64, b: u64, cs: @mutable CheckState) {
+    let cnt: u64 = cs.rel_count;
+    transition cnt < 16 {
+        true -> write_rel(cnt, a, b, cs),
+        _ -> {}
+    }
+    machine write_rel(idx: u64, a: u64, b: u64, cs: @mutable CheckState)
+    requires idx < 16 {
+        cs.rel_lhs[idx] = a;
+        cs.rel_rhs[idx] = b;
+        cs.rel_count = idx + 1;
+    }
+}
+
+// Check if two ValIds refer to the same value, same Place read, same slice length, or same integer constant.
+machine same_val_source(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool {
+    transition {
+        v1 == v2 -> true,
+        v1 > 0 && v1 < 128 && v2 > 0 && v2 < 128 -> check_defs(ir, v1, v2),
+        _ -> false
+    }
+    machine check_defs(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool
+    requires v1 < 128, v2 < 128 {
+        let d1: u64 = ir.vals[v1].def_inst;
+        let d2: u64 = ir.vals[v2].def_inst;
+        transition d1 > 0 && d1 < 128 && d2 > 0 && d2 < 128 {
+            true -> cmp_insts(ir, d1, d2),
+            _ -> false
+        }
+    }
+    machine cmp_insts(ir: @|fir|::FlatIR, d1: u64, d2: u64) -> bool
+    requires d1 < 128, d2 < 128 {
+        let i1: |fir|::Inst = ir.insts[d1];
+        let i2: |fir|::Inst = ir.insts[d2];
+        transition {
+            i1.op == |fir|::OP_READ && i2.op == |fir|::OP_READ -> (i1.arg0 == i2.arg0),
+            i1.op == |fir|::OP_SLICE_LEN && i2.op == |fir|::OP_SLICE_LEN -> (i1.arg0 == i2.arg0),
+            i1.op == |fir|::OP_CONST_INT && i2.op == |fir|::OP_CONST_INT -> (i1.imm == i2.imm),
+            _ -> false
+        }
+    }
+}
+
+machine val_reads_place(ir: @|fir|::FlatIR, vid: u64, pid: u64) -> bool {
+    transition vid > 0 && vid < 128 {
+        true -> check_def(ir, vid, pid),
+        _ -> false
+    }
+    machine check_def(ir: @|fir|::FlatIR, vid: u64, pid: u64) -> bool
+    requires vid < 128 {
+        let d: u64 = ir.vals[vid].def_inst;
+        transition d > 0 && d < 128 {
+            true -> check_op(ir, d, pid),
+            _ -> false
+        }
+    }
+    machine check_op(ir: @|fir|::FlatIR, d: u64, pid: u64) -> bool
+    requires d < 128 {
+        let ins: |fir|::Inst = ir.insts[d];
+        (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_SLICE_LEN) && ins.arg0 == pid
+    }
+}
+
+// Invalidate all relational facts mentioning a PlaceId when that place is mutated.
+machine invalidate_rel_place(ir: @|fir|::FlatIR, pid: u64, cs: @mutable CheckState) {
+    walk(ir, pid, 0, cs);
+    machine walk(ir: @|fir|::FlatIR, pid: u64, k: u64, cs: @mutable CheckState) {
+        transition k < cs.rel_count && k < 16 {
+            true -> step(ir, pid, k, cs),
+            _ -> {}
+        }
+    }
+    machine step(ir: @|fir|::FlatIR, pid: u64, k: u64, cs: @mutable CheckState)
+    requires k < 16 {
+        let drop: bool = val_reads_place(ir, cs.rel_lhs[k], pid) || val_reads_place(ir, cs.rel_rhs[k], pid);
+        cs.rel_lhs[k] = match drop { true -> 0, _ -> cs.rel_lhs[k] };
+        cs.rel_rhs[k] = match drop { true -> 0, _ -> cs.rel_rhs[k] };
+        transition { _ -> walk(ir, pid, k + 1, cs) }
+    }
+}
+
+machine has_rel_lt(ir: @|fir|::FlatIR, cs: @CheckState, idx_v: u64, len_v: u64) -> bool {
+    scan(ir, cs, idx_v, len_v, 0)
+    machine scan(ir: @|fir|::FlatIR, cs: @CheckState, idx_v: u64, len_v: u64, k: u64) -> bool {
+        transition k < cs.rel_count && k < 16 {
+            true -> step(ir, cs, idx_v, len_v, k),
+            _ -> false
+        }
+    }
+    machine step(ir: @|fir|::FlatIR, cs: @CheckState, idx_v: u64, len_v: u64, k: u64) -> bool
+    requires k < 16 {
+        let lhs: u64 = cs.rel_lhs[k];
+        let rhs: u64 = cs.rel_rhs[k];
+        transition lhs > 0 && rhs > 0 && same_val_source(ir, lhs, idx_v) && same_val_source(ir, rhs, len_v) {
+            true -> true,
+            _ -> scan(ir, cs, idx_v, len_v, k + 1)
+        }
     }
 }
 
@@ -718,14 +842,24 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
         transition {
             // a <= b (true): hi(a) <= hi(b), lo(b) >= lo(a)
             op == |fir|::OP_CMP_LE && is_true -> set_le(ir, a, b, lo_a, hi_a, lo_b, hi_b, cs),
-            // !(a <= b) => a >= b + 1 (false): lo(a) >= lo(b) + 1
-            op == |fir|::OP_CMP_LE && !is_true && lo_b < 18446744073709551615 -> set_ge(ir, a, lo_a, lo_b + 1, cs),
-            // a < b (true): hi(a) <= hi(b) - 1
-            op == |fir|::OP_CMP_LT && is_true && hi_b > 0 -> set_le(ir, a, b, lo_a, hi_a, lo_b, hi_b - 1, cs),
+            // !(a <= b) => b < a (false): lo(a) >= lo(b) + 1 AND relational b < a
+            op == |fir|::OP_CMP_LE && !is_true && lo_b < 18446744073709551615 -> set_gt(ir, a, b, lo_a, lo_b + 1, cs),
+            // a < b (true): hi(a) <= hi(b) - 1 AND relational a < b
+            op == |fir|::OP_CMP_LT && is_true && hi_b > 0 -> set_lt(ir, a, b, lo_a, hi_a, lo_b, hi_b - 1, cs),
             // !(a < b) => a >= b (false): lo(a) >= lo(b)
             op == |fir|::OP_CMP_LT && !is_true -> set_ge(ir, a, lo_a, lo_b, cs),
             _ -> {}
         }
+    }
+    machine set_lt(ir: @|fir|::FlatIR, a: u64, b: u64, lo_a: u64, hi_a: u64, lo_b: u64, cap_b: u64, cs: @mutable CheckState)
+    requires a < 128, b < 128 {
+        record_rel_lt(a, b, cs);
+        set_le(ir, a, b, lo_a, hi_a, lo_b, cap_b, cs);
+    }
+    machine set_gt(ir: @|fir|::FlatIR, a: u64, b: u64, lo_a: u64, floor_a: u64, cs: @mutable CheckState)
+    requires a < 128 {
+        record_rel_lt(b, a, cs);
+        set_ge(ir, a, lo_a, floor_a, cs);
     }
     machine set_le(ir: @|fir|::FlatIR, a: u64, b: u64, lo_a: u64, hi_a: u64, lo_b: u64, cap_b: u64, cs: @mutable CheckState)
     requires a < 128, b < 128 {
@@ -839,66 +973,56 @@ machine check_call_reqs_loop(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, f
     }
 }
 
-// Release temporary OP_BORROW loans passed into OP_CALL and invalidate mutable targets.
-machine release_call_loans(ir: @|fir|::FlatIR, first_a: u64, argc: u64, cs: @mutable CheckState) {
-    walk(ir, first_a, 0, argc, cs);
-    machine walk(ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64, cs: @mutable CheckState) {
-        transition k < argc && first_a < 64 && k < 64 {
-            true -> check_slot(ir, first_a, k, argc, first_a + k, cs),
-            _ -> {}
-        }
+// Standalone acyclic helper for one call-argument loan release (keeps release_call_loans 2-state).
+machine release_one_call_loan(ir: @|fir|::FlatIR, slot: u64, cs: @mutable CheckState) {
+    transition slot < 64 {
+        true -> inspect(ir, slot, cs),
+        _ -> {}
     }
-    machine check_slot(ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64, slot: u64, cs: @mutable CheckState)
-    requires first_a < 64, k < 64 {
-        transition slot < 64 {
-            true -> inspect(ir, first_a, k, argc, slot, cs),
-            _ -> {}
-        }
-    }
-    machine inspect(ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64, slot: u64, cs: @mutable CheckState)
-    requires first_a < 64, k < 64, slot < 64 {
+    machine inspect(ir: @|fir|::FlatIR, slot: u64, cs: @mutable CheckState)
+    requires slot < 64 {
         let vid: u64 = ir.call_args[slot];
         transition vid > 0 && vid < 128 {
-            true -> check_def(ir, first_a, k, argc, vid, cs),
-            _ -> walk(ir, first_a, k + 1, argc, cs)
+            true -> check_def(ir, vid, cs),
+            _ -> {}
         }
     }
-    machine check_def(ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64, vid: u64, cs: @mutable CheckState)
-    requires first_a < 64, k < 64, vid < 128 {
+    machine check_def(ir: @|fir|::FlatIR, vid: u64, cs: @mutable CheckState)
+    requires vid < 128 {
         let di: u64 = ir.vals[vid].def_inst;
         transition di > 0 && di < 128 {
-            true -> check_borrow(ir, first_a, k, argc, di, cs),
-            _ -> walk(ir, first_a, k + 1, argc, cs)
+            true -> check_borrow(ir, di, cs),
+            _ -> {}
         }
     }
-    machine check_borrow(ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64, di: u64, cs: @mutable CheckState)
-    requires first_a < 64, k < 64, di < 128 {
+    machine check_borrow(ir: @|fir|::FlatIR, di: u64, cs: @mutable CheckState)
+    requires di < 128 {
         let b_ins: |fir|::Inst = ir.insts[di];
-        transition b_ins.op == |fir|::OP_BORROW && b_ins.arg0 > 0 && b_ins.arg0 < 64 {
-            true -> release_one(ir, first_a, k, argc, b_ins.arg0, b_ins.imm, cs),
-            _ -> walk(ir, first_a, k + 1, argc, cs)
+        let is_mut: u64 = match b_ins.op == |fir|::OP_MAKE_SLICE { true -> 0, _ -> b_ins.imm };
+        transition (b_ins.op == |fir|::OP_BORROW || b_ins.op == |fir|::OP_MAKE_SLICE) && b_ins.arg0 > 0 && b_ins.arg0 < 64 {
+            true -> release_one(ir, b_ins.arg0, is_mut, cs),
+            _ -> {}
         }
     }
-    machine release_one(ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64, pid: u64, is_mut: u64, cs: @mutable CheckState)
-    requires first_a < 64, k < 64, pid < 64 {
+    machine release_one(ir: @|fir|::FlatIR, pid: u64, is_mut: u64, cs: @mutable CheckState)
+    requires pid < 64 {
         let cur_sh: u8 = cs.loan_shared[pid];
         transition is_mut == 1 {
-            true -> clear_mut(ir, first_a, k, argc, pid, cs),
-            _ -> dec_sh(ir, first_a, k, argc, pid, cur_sh, cs)
+            true -> clear_mut(ir, pid, cs),
+            _ -> dec_sh(pid, cur_sh, cs)
         }
     }
-    machine dec_sh(ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64, pid: u64, cur_sh: u8, cs: @mutable CheckState)
-    requires first_a < 64, k < 64, pid < 64 {
+    machine dec_sh(pid: u64, cur_sh: u8, cs: @mutable CheckState)
+    requires pid < 64 {
         cs.loan_shared[pid] = match cur_sh > 0 { true -> cur_sh - 1, _ -> 0 };
-        transition { _ -> walk(ir, first_a, k + 1, argc, cs) }
     }
-    machine clear_mut(ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64, pid: u64, cs: @mutable CheckState)
-    requires first_a < 64, k < 64, pid < 64 {
+    machine clear_mut(ir: @|fir|::FlatIR, pid: u64, cs: @mutable CheckState)
+    requires pid < 64 {
         cs.loan_mut[pid] = 0;
+        invalidate_rel_place(ir, pid, cs);
         let base: u64 = place_slot(ir, pid);
         let fc: u64 = ir.places[pid].field_count;
         clear_slots(base, fc, 0, cs);
-        transition { _ -> walk(ir, first_a, k + 1, argc, cs) }
     }
     machine clear_slots(base: u64, fc: u64, j: u64, cs: @mutable CheckState) {
         transition j < fc && base < 64 && j < 64 && base + j < 64 {
@@ -910,6 +1034,22 @@ machine release_call_loans(ir: @|fir|::FlatIR, first_a: u64, argc: u64, cs: @mut
     requires base < 64, j < 64, slot < 64 {
         cs.place_val[slot] = 0;
         transition { _ -> clear_slots(base, fc, j + 1, cs) }
+    }
+}
+
+// Release temporary OP_BORROW / OP_MAKE_SLICE loans passed into OP_CALL and invalidate mutable targets.
+machine release_call_loans(ir: @|fir|::FlatIR, first_a: u64, argc: u64, cs: @mutable CheckState) {
+    walk(ir, first_a, 0, argc, cs);
+    machine walk(ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64, cs: @mutable CheckState) {
+        transition k < argc && first_a < 64 && k < 64 {
+            true -> step(ir, first_a, k, argc, cs),
+            _ -> {}
+        }
+    }
+    machine step(ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64, cs: @mutable CheckState)
+    requires first_a < 64, k < 64 {
+        release_one_call_loan(ir, first_a + k, cs);
+        transition { _ -> walk(ir, first_a, k + 1, argc, cs) }
     }
 }
 
@@ -1259,6 +1399,77 @@ machine check_deref_field_read_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u
     }
 }
 
+machine check_make_slice_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 128 && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < 64 && ins.arg1 > 0 && ins.arg1 <= ir.place_count && ins.arg1 < 64 {
+        true -> verify(ir, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, arr_pid: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, arr_pid < 64 {
+        let p: |fir|::Place = ir.places[arr_pid];
+        let cur_sh: u8 = cs.loan_shared[arr_pid];
+        transition {
+            cs.loan_mut[arr_pid] != 0 -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
+            p.type_id == |fir|::TY_ARRAY && cur_sh < 255 -> record(dst, arr_pid, cur_sh, cs),
+            _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+    machine record(dst: u64, arr_pid: u64, cur_sh: u8, cs: @mutable CheckState) -> bool
+    requires dst < 128, arr_pid < 64, cur_sh < 255 {
+        cs.loan_shared[arr_pid] = cur_sh + 1;
+        cs.val_lo[dst] = 0;
+        cs.val_hi[dst] = 0;
+        cs.val_known[dst] = 1;
+        true
+    }
+}
+
+machine check_slice_len_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 128 && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < 64 {
+        true -> verify(ir, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, pid < 64 {
+        transition ir.places[pid].type_id == |fir|::TY_SLICE {
+            true -> record(dst, pid, cs),
+            _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+    machine record(dst: u64, pid: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, pid < 64 {
+        cs.val_lo[dst] = 0;
+        cs.val_hi[dst] = carrier_max(|fir|::TY_U64);
+        cs.val_known[dst] = 1;
+        cs.slice_len_val[pid] = dst;
+        true
+    }
+}
+
+machine check_slice_read_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 128 && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < 64 && ins.arg1 > 0 && ins.arg1 < 128 {
+        true -> verify(ir, ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, idx_v: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, pid < 64, idx_v < 128 {
+        let p: |fir|::Place = ir.places[pid];
+        let len_v: u64 = cs.slice_len_val[pid];
+        transition {
+            p.type_id != |fir|::TY_SLICE -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+            cs.val_known[idx_v] == 1 && len_v > 0 && has_rel_lt(ir, cs, idx_v, len_v) -> record(dst, p.elem_type, cs),
+            _ -> reject(cs, CHK_INDEX_OOB, idx, ins.src_tok)
+        }
+    }
+    machine record(dst: u64, ety: u16, cs: @mutable CheckState) -> bool
+    requires dst < 128 {
+        cs.val_lo[dst] = 0;
+        cs.val_hi[dst] = carrier_max(ety);
+        cs.val_known[dst] = 1;
+        true
+    }
+}
+
 machine check_io_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition {
         ins.dst == 0 || ins.dst >= 128 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
@@ -1323,7 +1534,50 @@ data BlockOutcome [copy] {
     false_blk: u64;
 }
 
-// Check one straight-line basic block; stops at OP_BRANCH or end-of-block (acyclic).
+// Standalone acyclic single-instruction checker dispatch (keeps check_linear_block 2-state).
+machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition {
+        ins.op == |fir|::OP_CONST_INT -> check_const_inst(ins, idx, cs),
+        ins.op == |fir|::OP_READ      -> check_read_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_STORE     -> check_store_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_ADD_TRAP  -> check_add_inst(ins, idx, cs),
+        ins.op == |fir|::OP_SUB_TRAP  -> check_sub_inst(ins, idx, cs),
+        ins.op == |fir|::OP_ADD_WRAP  -> check_wrap_bin_inst(ins, idx, cs),
+        ins.op == |fir|::OP_SUB_WRAP  -> check_wrap_bin_inst(ins, idx, cs),
+        ins.op == |fir|::OP_CMP_LT    -> check_cmp_inst(ins, idx, cs),
+        ins.op == |fir|::OP_CMP_LE    -> check_cmp_inst(ins, idx, cs),
+        ins.op == |fir|::OP_CMP_EQ    -> check_cmp_inst(ins, idx, cs),
+        ins.op == |fir|::OP_CMP_NEQ   -> check_cmp_inst(ins, idx, cs),
+        ins.op == |fir|::OP_CALL        -> check_call_inst(prog, ir, ins, idx, cs),
+        ins.op == |fir|::OP_FIELD_READ  -> check_field_read_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_FIELD_WRITE -> check_field_write_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_INDEX_READ  -> check_index_read_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_INDEX_WRITE -> check_index_write_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_BORROW      -> check_borrow_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_MUL_TRAP    -> check_mul_inst(ins, idx, cs),
+        ins.op == |fir|::OP_DIV_TRAP    -> check_divmod_inst(ins, idx, false, cs),
+        ins.op == |fir|::OP_MOD_TRAP    -> check_divmod_inst(ins, idx, true, cs),
+        ins.op == |fir|::OP_BIT_AND     -> check_bitwise_inst(ins, idx, true, cs),
+        ins.op == |fir|::OP_BIT_OR      -> check_bitwise_inst(ins, idx, false, cs),
+        ins.op == |fir|::OP_CAST        -> check_cast_inst(ins, idx, cs),
+        ins.op == |fir|::OP_SELECT      -> check_select_inst(ins, idx, cs),
+        ins.op == |fir|::OP_SHL         -> check_shift_inst(ins, idx, cs),
+        ins.op == |fir|::OP_SHR         -> check_shift_inst(ins, idx, cs),
+        ins.op == |fir|::OP_LOG_AND     -> check_cmp_inst(ins, idx, cs),
+        ins.op == |fir|::OP_LOG_OR      -> check_cmp_inst(ins, idx, cs),
+        ins.op == |fir|::OP_LOG_NOT           -> check_log_not_inst(ins, idx, cs),
+        ins.op == |fir|::OP_DEREF_FIELD_READ  -> check_deref_field_read_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_DEREF_FIELD_WRITE -> check_deref_field_write_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_MAKE_SLICE         -> check_make_slice_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_SLICE_LEN          -> check_slice_len_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_SLICE_READ         -> check_slice_read_inst(ir, ins, idx, cs),
+        ins.op == |fir|::OP_IO_CALL            -> check_io_inst(ins, idx, cs),
+        ins.op == |fir|::OP_RETURN            -> check_return_inst(ir, ins, idx, cs),
+        _                             -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+}
+
+// Check one straight-line basic block; stops at OP_BRANCH or end-of-block (2-state loop).
 machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cs: @mutable CheckState) -> BlockOutcome {
     transition blk_id > 0 && blk_id <= ir.block_count && blk_id < 16 {
         true -> start_b(prog, ir, blk_id, cs),
@@ -1354,57 +1608,10 @@ machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk
     machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, end_idx: u64, cs: @mutable CheckState) -> BlockOutcome
     requires idx < 128 {
         let ins: |fir|::Inst = ir.insts[idx];
-        transition ins.op == |fir|::OP_BRANCH {
-            true -> BlockOutcome { ok: true, branched: true, cond_val: ins.arg0, true_blk: ins.arg1, false_blk: ins.imm },
-            _ -> step_normal(prog, ir, ins, idx, end_idx, cs)
-        }
-    }
-
-    machine step_normal(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, end_idx: u64, cs: @mutable CheckState) -> BlockOutcome
-    requires idx < 128 {
-        let ok: bool = dispatch(prog, ir, ins, idx, cs);
-        transition ok {
-            true -> walk(prog, ir, idx + 1, end_idx, cs),
-            _ -> BlockOutcome { ok: false, branched: false, cond_val: 0, true_blk: 0, false_blk: 0 }
-        }
-    }
-
-    machine dispatch(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
         transition {
-            ins.op == |fir|::OP_CONST_INT -> check_const_inst(ins, idx, cs),
-            ins.op == |fir|::OP_READ      -> check_read_inst(ir, ins, idx, cs),
-            ins.op == |fir|::OP_STORE     -> check_store_inst(ir, ins, idx, cs),
-            ins.op == |fir|::OP_ADD_TRAP  -> check_add_inst(ins, idx, cs),
-            ins.op == |fir|::OP_SUB_TRAP  -> check_sub_inst(ins, idx, cs),
-            ins.op == |fir|::OP_ADD_WRAP  -> check_wrap_bin_inst(ins, idx, cs),
-            ins.op == |fir|::OP_SUB_WRAP  -> check_wrap_bin_inst(ins, idx, cs),
-            ins.op == |fir|::OP_CMP_LT    -> check_cmp_inst(ins, idx, cs),
-            ins.op == |fir|::OP_CMP_LE    -> check_cmp_inst(ins, idx, cs),
-            ins.op == |fir|::OP_CMP_EQ    -> check_cmp_inst(ins, idx, cs),
-            ins.op == |fir|::OP_CMP_NEQ   -> check_cmp_inst(ins, idx, cs),
-            ins.op == |fir|::OP_CALL        -> check_call_inst(prog, ir, ins, idx, cs),
-            ins.op == |fir|::OP_FIELD_READ  -> check_field_read_inst(ir, ins, idx, cs),
-            ins.op == |fir|::OP_FIELD_WRITE -> check_field_write_inst(ir, ins, idx, cs),
-            ins.op == |fir|::OP_INDEX_READ  -> check_index_read_inst(ir, ins, idx, cs),
-            ins.op == |fir|::OP_INDEX_WRITE -> check_index_write_inst(ir, ins, idx, cs),
-            ins.op == |fir|::OP_BORROW      -> check_borrow_inst(ir, ins, idx, cs),
-            ins.op == |fir|::OP_MUL_TRAP    -> check_mul_inst(ins, idx, cs),
-            ins.op == |fir|::OP_DIV_TRAP    -> check_divmod_inst(ins, idx, false, cs),
-            ins.op == |fir|::OP_MOD_TRAP    -> check_divmod_inst(ins, idx, true, cs),
-            ins.op == |fir|::OP_BIT_AND     -> check_bitwise_inst(ins, idx, true, cs),
-            ins.op == |fir|::OP_BIT_OR      -> check_bitwise_inst(ins, idx, false, cs),
-            ins.op == |fir|::OP_CAST        -> check_cast_inst(ins, idx, cs),
-            ins.op == |fir|::OP_SELECT      -> check_select_inst(ins, idx, cs),
-            ins.op == |fir|::OP_SHL         -> check_shift_inst(ins, idx, cs),
-            ins.op == |fir|::OP_SHR         -> check_shift_inst(ins, idx, cs),
-            ins.op == |fir|::OP_LOG_AND     -> check_cmp_inst(ins, idx, cs),
-            ins.op == |fir|::OP_LOG_OR      -> check_cmp_inst(ins, idx, cs),
-            ins.op == |fir|::OP_LOG_NOT           -> check_log_not_inst(ins, idx, cs),
-            ins.op == |fir|::OP_DEREF_FIELD_READ  -> check_deref_field_read_inst(ir, ins, idx, cs),
-            ins.op == |fir|::OP_DEREF_FIELD_WRITE -> check_deref_field_write_inst(ir, ins, idx, cs),
-            ins.op == |fir|::OP_IO_CALL            -> check_io_inst(ins, idx, cs),
-            ins.op == |fir|::OP_RETURN            -> check_return_inst(ir, ins, idx, cs),
-            _                             -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+            ins.op == |fir|::OP_BRANCH -> BlockOutcome { ok: true, branched: true, cond_val: ins.arg0, true_blk: ins.arg1, false_blk: ins.imm },
+            dispatch_check_inst(prog, ir, ins, idx, cs) -> walk(prog, ir, idx + 1, end_idx, cs),
+            _ -> BlockOutcome { ok: false, branched: false, cond_val: 0, true_blk: 0, false_blk: 0 }
         }
     }
 }

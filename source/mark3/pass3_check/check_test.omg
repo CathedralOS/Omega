@@ -71,7 +71,36 @@ machine test_check_mutated_ir_controls(prog: @mutable |arena|::ProgramArena, ir:
     ir.ok = true;
     let r2: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_IMMUTABLE_WRITE && cs.err_pos == 14;
 
-    r1 && r2
+    // 3. D1 soundness control: mutating `i` after proving `i < s.length` MUST invalidate the relational bound -> CHK_INDEX_OOB!
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_U8;
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 1 }, 1);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: 1, arg0: 2, arg1: 0, imm: 0, src_tok: 1 }, 1);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 2 }, 2);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SLICE_LEN, type_id: |fir|::TY_U64, dst: 2, arg0: 1, arg1: 0, imm: 0, src_tok: 2 }, 2);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_BOOL, def_inst: 3, src_tok: 3 }, 3);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CMP_LT, type_id: |fir|::TY_BOOL, dst: 3, arg0: 1, arg1: 2, imm: 0, src_tok: 3 }, 3);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_BOOL, dst: 0, arg0: 3, arg1: 2, imm: 3, src_tok: 4 }, 4);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: 5, src_tok: 5 }, 5);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: 4, arg0: 0, arg1: 0, imm: 999, src_tok: 5 }, 5);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: 2, arg0: 4, arg1: 0, imm: 0, src_tok: 6 }, 6);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 7, src_tok: 7 }, 7);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: 5, arg0: 2, arg1: 0, imm: 0, src_tok: 7 }, 7);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U8, def_inst: 8, src_tok: 77 }, 77);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SLICE_READ, type_id: |fir|::TY_U8, dst: 6, arg0: 1, arg1: 5, imm: 0, src_tok: 77 }, 77);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U8, dst: 0, arg0: 6, arg1: 0, imm: 0, src_tok: 8 }, 8);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 5, inst_count: 5, term_inst: 9 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: 10, src_tok: 9 }, 9);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: 7, arg0: 0, arg1: 0, imm: 0, src_tok: 9 }, 9);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U8, dst: 0, arg0: 7, arg1: 0, imm: 0, src_tok: 10 }, 10);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 10, inst_count: 2, term_inst: 11 }, 0);
+    ir.ok = true;
+    let r3: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_INDEX_OOB && cs.err_pos == 77;
+
+    r1 && r2 && r3
 }
 
 machine test_check_transition_guards(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
