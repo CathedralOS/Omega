@@ -611,7 +611,10 @@ fn summarize<'module>(
             entry_inputs::describe(
                 &known,
                 &prepared.context,
-                &[(result.clone(), *value)],
+                &[(
+                    result.clone(),
+                    ScalarTerm::value(*value, declared.scalar_type),
+                )],
                 &mut Returned {
                     lowered,
                     value: *value,

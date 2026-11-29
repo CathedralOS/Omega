@@ -360,6 +360,33 @@ OTHER_BODY
 }
 
 #[test]
+fn a_private_writer_receives_the_extent_of_the_slice_each_caller_passes() {
+    let source = r"
+machine entry() {
+    let mutable backing: [u8; 16];
+    forward(@mutable backing[WINDOW]);
+}
+machine forward(bytes: @mutable [u8]) { write_back(bytes); }
+machine write_back(bytes: @mutable [u8]) { bytes[0] = 1u8; }
+";
+    for (window, nonempty) in [("..", true), ("1..1", false)] {
+        let result = judge_source_arrivals(
+            &source.replace("WINDOW", window),
+            &["forward", "write_back"],
+        );
+        match result {
+            RouteVerdict::Accepted(accepted) if nonempty => {
+                accepted.publish_invocation().unwrap();
+            }
+            RouteVerdict::Rejected { unproved, .. } if !nonempty => {
+                assert!(unproved.iter().any(|row| safety(&row.kind)), "{unproved:?}");
+            }
+            other => panic!("unexpected judgment for window {window}: {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn private_arrival_retains_a_guard_on_the_computed_argument() {
     let source = r#"
 machine entry(bytes: @[u8], index: u64) -> u8 {
