@@ -935,7 +935,7 @@ dependencies = [
  "function-identity",
  "image",
  "machine-code",
- "object-file",
+ "native-object",
  "target",
  "target-aarch64",
  "target-x86_64",
@@ -950,7 +950,7 @@ dependencies = [
  "diagnostics",
  "image",
  "machine-code",
- "object-file",
+ "native-object",
  "target",
 ]
 
@@ -1008,7 +1008,7 @@ dependencies = [
  "calling-conventions",
  "diagnostics",
  "image",
- "object-file",
+ "native-object",
  "sha2",
  "target",
  "target-aarch64",
@@ -1027,7 +1027,7 @@ dependencies = [
  "image",
  "machine-code",
  "native-encoding",
- "object-file",
+ "native-object",
  "runtime-abi",
  "target",
 ]
@@ -1619,6 +1619,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-object"
+version = "0.1.0"
+dependencies = [
+ "arena",
+ "calling-conventions",
+ "function-identity",
+ "machine-code",
+ "optimization-core",
+ "selected-instructions",
+ "semantic-vocabulary",
+ "target",
+ "terminal-psi",
+]
+
+[[package]]
 name = "native-provider-runtime"
 version = "0.1.0"
 dependencies = [
@@ -1766,6 +1781,7 @@ dependencies = [
  "function-identity",
  "installation-admission",
  "machine-code",
+ "native-object",
  "optimization-core",
  "physical-program",
  "physical-recipes",

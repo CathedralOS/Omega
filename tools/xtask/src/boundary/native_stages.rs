@@ -13,6 +13,10 @@ pub(super) const DRIVER: &str = native!("");
 const HOST_PROVIDERS: &str = native!("/pipeline/00_psi-to-admitted-native-inputs/host-providers");
 const ANALYSES: &str =
     native!("/pipeline/06_selected-instructions-to-selected-instructions/analyses");
+const IMAGE: &str = native!("/pipeline/15_objects-to-image/image");
+const IMAGE_ELF: &str = native!("/pipeline/15_objects-to-image/image-elf");
+const IMAGE_MACHO: &str = native!("/pipeline/15_objects-to-image/image-macho");
+const IMAGE_PE: &str = native!("/pipeline/15_objects-to-image/image-pe");
 pub(super) const IMAGE_EMISSION: &str = native!("/pipeline/15_objects-to-image/image-emission");
 pub(super) const NATIVE_ARTIFACT: &str = native!("/pipeline/15_objects-to-image/native-artifact");
 pub(super) const OBJECT_REPLAY: &str = native!("/verification/published-objects");
@@ -243,6 +247,15 @@ pub(super) fn rules() -> Vec<Rule> {
             owner: stages[11],
             dependency: PLACED_BODY_ISSUER,
         }],
+    });
+    rules.push(Rule {
+        owners: vec![IMAGE, IMAGE_ELF, IMAGE_MACHO, IMAGE_PE],
+        forbidden: vec![stages[12]],
+        forbidden_packages: vec![],
+        reason: "image format writers consume the native-object representation, not stage 14 object construction",
+        except_package: None,
+        except_owners: vec![],
+        allowed: vec![],
     });
     rules.push(Rule {
         owners: vec![stages[6]],
@@ -502,6 +515,25 @@ mod tests {
                 permitted,
                 "{owner} -> {dependency}: {violations:?}"
             );
+        }
+    }
+
+    #[test]
+    fn image_writers_read_the_object_representation_without_stage_14() {
+        let native_object = native!("/representations/object-file");
+        for writer in [IMAGE, IMAGE_ELF, IMAGE_MACHO, IMAGE_PE] {
+            for (dependency, permitted) in [(native_object, true), (NATIVE_STAGES[12], false)] {
+                let metadata = Metadata {
+                    workspace_root: "/repo".into(),
+                    packages: vec![pkg("writer", writer, &[("dependency", dependency, None)])],
+                };
+                let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
+                assert_eq!(
+                    violations.is_empty(),
+                    permitted,
+                    "{writer} -> {dependency}: {violations:?}"
+                );
+            }
         }
     }
 

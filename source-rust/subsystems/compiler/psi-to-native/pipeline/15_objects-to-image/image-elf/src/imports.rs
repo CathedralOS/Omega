@@ -10,7 +10,7 @@ use image::{
     FinalImage, FinalImageImportPlan, FinalImageRelocation, FinalImageSection,
     FinalImageSymbolHandle,
 };
-use object_file::SymbolKind;
+use native_object::SymbolKind;
 use target::{ForeignLocatorCandidate, NormalizedImportLocator, TargetProfile};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

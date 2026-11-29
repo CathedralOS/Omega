@@ -1059,7 +1059,7 @@ mod memory {
 
 mod relocations {
     use arena::{Arena, Handle};
-    use object_file::RelocationKind;
+    use native_object::RelocationKind;
 
     use crate::final_image::{FinalImageSection, FinalImageSymbolHandle};
 
@@ -1185,7 +1185,7 @@ mod root {
 mod symbols {
     use crate::final_image::FinalImage;
     use arena::{Arena, Handle};
-    use object_file::SymbolKind;
+    use native_object::SymbolKind;
 
     image_digest!(FinalImageSymbolDigest);
 
@@ -1320,7 +1320,7 @@ mod symbols {
             FinalImage, FinalImageMemory, FinalImageSymbol, final_image_symbol_digest,
         };
         use arena::Handle;
-        use object_file::SymbolKind;
+        use native_object::SymbolKind;
         use target::NativeTarget;
 
         #[test]

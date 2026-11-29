@@ -19,6 +19,7 @@ physical-program = { path = "../../representations/post-allocation-machine/body-
 wire = { path = "../../../../../foundation/wire" }
 calling-conventions = { path = "../../targets/calling-conventions" }
 placed-body = { path = "../../representations/machine-code/placed" }
+native-object = { path = "../../representations/object-file" }
 machine-code = { path = "../../representations/machine-code" }
 function-identity = { path = "../../representations/function-identity" }
 optimization-core = { path = "../../representations/optimization-records" }

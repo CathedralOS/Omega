@@ -23,48 +23,6 @@ type BodyPublication = machine_code::layout::EncodedBodyPublication<
 >;
 type PlacedFunctionText = IssuedPlacedText<BodyPublication>;
 
-impl crate::ObjectPlan {
-    /// Each encoded import needs exactly one object symbol. A callback or
-    /// private address must still name the function selected before encoding.
-    pub fn check_bindings(
-        &self,
-        bindings: &machine_code::import_code::EncodedBodyBindings,
-    ) -> Result<(), &'static str> {
-        let layout = &self.layout;
-        let imports = &bindings.imports.imports;
-        let mismatch = "encoded import bodies differ from the object's import symbols";
-        if imports.len() != layout.normalized_imports.len() {
-            return Err(mismatch);
-        }
-        let mut encoded: Vec<_> = imports
-            .iter()
-            .map(|entry| (entry.identity.identity_digest(), &entry.identity))
-            .collect();
-        let mut symbols: Vec<_> = layout
-            .normalized_imports
-            .iter()
-            .map(|symbol| (symbol.locator.identity_digest(), &symbol.locator))
-            .collect();
-        encoded.sort_unstable_by_key(|(digest, _)| *digest);
-        symbols.sort_unstable_by_key(|(digest, _)| *digest);
-        if encoded != symbols || encoded.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(mismatch);
-        }
-        let mut references: Vec<_> = layout
-            .function_symbols
-            .iter()
-            .map(|(_, reference)| reference.identity)
-            .collect();
-        references.sort_unstable_by_key(|identity| identity.to_bytes());
-        if references.as_slice() != bindings.private_references.as_ref() {
-            return Err(
-                "object publication changed the closed physical program's private references",
-            );
-        }
-        Ok(())
-    }
-}
-
 /// Publish one placed body as a relocation-free object.
 ///
 /// ```compile_fail,E0308

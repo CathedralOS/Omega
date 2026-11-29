@@ -53,10 +53,7 @@ pub use foreign_calls::{
     fragment_instruction_span, place_foreign_call, resolve_instruction_sequence,
 };
 mod fragment_container;
-mod names;
-mod object_plan;
-mod relocation_free_object;
-mod target_matrix;
+pub mod text_section;
 
 pub use fragment_container::{
     ObjectPublication, PublishedFunctionObject, RelocationFreeObjectContainerError,
@@ -70,34 +67,26 @@ pub use machine_code::{
     PlacedNormalizedForeignCallResolution, RelocationFreeTextSectionPlacement,
     TextSectionPlacementPolicy, TextSectionRelocationRequirements,
 };
-pub use names::{
-    entry_symbol_name, normalized_foreign_import_symbol_name, normalized_import_symbol_name,
-    object_function_reference, object_function_symbol, object_symbol_handle_by_foreign_locator,
-    object_symbol_handle_by_import_locator, object_symbol_name, private_function_symbol_name,
-    section_name,
-};
-pub use object_plan::{
+pub use native_object::{
     FunctionSymbolPlan, FunctionUnwindPlan, ImportRelocationError, NormalizedImportPlan,
-    ObjectContainerOutput, ObjectPlan, ObjectSymbolHandle, PlacedImportCall, RelocationKind,
+    ObjectContainerOutput, ObjectFileLayout, ObjectLocalSymbolId, ObjectPlan, ObjectSymbolHandle,
+    PlacedImportCall, RelocationFreeFunctionSymbol, RelocationFreeObjectError,
+    RelocationFreeObjectNormalizedImport, RelocationFreeObjectPlan,
+    RelocationFreeObjectRelocationRequirements, RelocationFreeObjectSymbolLinkage,
+    RelocationFreeObjectSymbolPolicy, RelocationFreeObjectSymbolRole,
+    RelocationFreeObjectTextSection, RelocationFreeObjectUnresolvedForeignCall, RelocationKind,
     RelocationOrigin, RelocationPlan, RelocationRecord, SectionKind, SectionPlan, SymbolKind,
-    SymbolPlan, SymbolSection, invocation_relocation_origin, relocation_kind_tag,
+    SymbolPlan, SymbolSection, canonical_normalized_foreign_import_symbol_name,
+    canonical_private_machine_symbol_name, entry_symbol_name, invocation_relocation_origin,
+    normalized_foreign_import_symbol_name, normalized_import_symbol_name,
+    object_function_reference, object_function_symbol, object_symbol_handle_by_foreign_locator,
+    object_symbol_handle_by_import_locator, object_symbol_name, object_target_policy,
+    private_function_symbol_name, relocation_kind_tag, section_name,
+    validate_relocation_free_object,
 };
-pub use relocation_free_object::text_section;
-pub(crate) use relocation_free_object::text_section::{
+pub(crate) use text_section::{
     RelocationFreeObjectFromTextError, construct_relocation_free_object_from_text,
     validate_relocation_free_object_from_text,
 };
-pub use relocation_free_object::{
-    ObjectLocalSymbolId, RelocationFreeFunctionSymbol, RelocationFreeObjectNormalizedImport,
-    RelocationFreeObjectPlan, RelocationFreeObjectRelocationRequirements,
-    RelocationFreeObjectSymbolLinkage, RelocationFreeObjectSymbolPolicy,
-    RelocationFreeObjectSymbolRole, RelocationFreeObjectTextSection,
-    RelocationFreeObjectUnresolvedForeignCall, canonical_normalized_foreign_import_symbol_name,
-    canonical_private_machine_symbol_name,
-};
-pub(crate) use relocation_free_object::{
-    RelocationFreeObjectError, validate_relocation_free_object,
-};
-pub(crate) use target_matrix::object_target_policy;
 
 pub mod program_entry_object;

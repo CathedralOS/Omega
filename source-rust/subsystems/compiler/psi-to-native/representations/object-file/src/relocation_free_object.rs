@@ -9,8 +9,6 @@ publishing an object.
 
 use std::collections::BTreeSet;
 
-pub mod text_section;
-
 use crate::object_target_policy;
 use machine_code::{NormalizedForeignCallResolutionKind, PlacedNormalizedForeignCallResolution};
 use optimization_core::OptimizationSelectionIdentity;
@@ -72,6 +70,20 @@ pub struct RelocationFreeObjectTextSection {
 }
 
 impl RelocationFreeObjectTextSection {
+    pub fn new(
+        name: String,
+        alignment: u64,
+        byte_count: u64,
+        placement: std::sync::Arc<machine_code::RelocationFreeTextSectionPlacement>,
+    ) -> Self {
+        Self {
+            name,
+            alignment,
+            byte_count,
+            placement,
+        }
+    }
+
     pub fn bytes(&self) -> &[u8] {
         &self.placement.bytes
     }
@@ -194,7 +206,7 @@ fn foreign_field_byte_width(kind: NormalizedForeignCallResolutionKind) -> u8 {
     }
 }
 
-pub(crate) fn validate_relocation_free_object(
+pub fn validate_relocation_free_object(
     object: &RelocationFreeObjectPlan,
 ) -> Result<(), RelocationFreeObjectError> {
     let policy = object_target_policy(object.target);
@@ -433,12 +445,12 @@ mod tests {
         canonical_private_machine_symbol_name, validate_relocation_free_object,
     };
 
-    use crate::{
+    use machine_code::{
         PlacedFunctionFragment, RelocationFreeTextSectionPlacement, TextSectionPlacementPolicy,
         TextSectionRelocationRequirements,
     };
 
-    pub(super) fn text_with_target(target: NativeTarget) -> RelocationFreeTextSectionPlacement {
+    fn text_with_target(target: NativeTarget) -> RelocationFreeTextSectionPlacement {
         let machine = MachineId::new(7).unwrap();
         RelocationFreeTextSectionPlacement {
             psi: TerminalPsiIdentity {

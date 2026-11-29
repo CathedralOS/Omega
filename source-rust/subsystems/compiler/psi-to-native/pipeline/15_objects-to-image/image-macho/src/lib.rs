@@ -170,7 +170,7 @@ mod tests {
     use image::{
         FinalImage, FinalImageMemory, FinalImageRelocation, FinalImageSection, FinalImageSymbol,
     };
-    use object_file::{RelocationKind, SymbolKind};
+    use native_object::{RelocationKind, SymbolKind};
     use target::{ForeignLocatorCandidate, TargetProfile, normalize_foreign_locator};
 
     fn dylib_import(

@@ -22,7 +22,7 @@ use image::{
     place_executable_regions, validate_final_text_relocation_envelope,
     validate_placed_data_region_inventory, validate_placed_executable_region_inventory,
 };
-use object_file::{
+use native_object::{
     ObjectPlan, ObjectSymbolHandle, RelocationKind, RelocationOrigin, RelocationPlan,
     RelocationRecord, SectionKind, SectionPlan, SymbolKind, SymbolPlan, SymbolSection,
 };
