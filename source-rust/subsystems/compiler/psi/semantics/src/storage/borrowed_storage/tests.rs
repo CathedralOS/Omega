@@ -214,6 +214,25 @@ fn successive_windows_from_one_site_keep_their_source_without_claiming_an_offset
     let end = ValueId::new(2).unwrap();
     let window = Projection::window(start, end, at);
     let recurring = window.then(&window);
+    let field = StructuralPathSegment::Field(TerminalIdentityIndex(7));
+    let projected = Projection::new(std::slice::from_ref(&field)).then(&recurring);
+    assert_eq!(
+        projected.captured_window_input_path(|pos| pos == at),
+        Some(std::slice::from_ref(&field))
+    );
+    assert!(projected.captured_window_input_path(|_| false).is_none());
+    assert!(
+        projected
+            .then(&Projection::new(&[StructuralPathSegment::FixedIndex(0)]))
+            .captured_window_input_path(|_| true)
+            .is_none()
+    );
+    assert!(
+        projected
+            .without_runtime_coordinates()
+            .captured_window_input_path(|_| true)
+            .is_none()
+    );
     assert_eq!(recurring.then(&window), recurring);
     assert_eq!(
         recurring.validate_captured_storage_address(|pos| pos == at),

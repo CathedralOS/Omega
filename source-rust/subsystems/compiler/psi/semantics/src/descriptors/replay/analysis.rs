@@ -983,13 +983,39 @@ impl<'a> DescriptorAnalysis<'a> {
         position: DescriptorPosition,
         location: &DescriptorLocation,
     ) -> Option<Vec<DescriptorSourceOrigin>> {
+        self.symbolic_read_at(identity, position, |replay, machine, state| {
+            replay.read(machine, state, location)
+        })
+    }
+
+    /// A byte view can be selected from a field or an indexed collection of
+    /// views. Read the selected value before the operation changes the program.
+    pub(crate) fn symbolic_contents_origins(
+        &mut self,
+        identity: MachineId,
+        position: DescriptorPosition,
+        query: &DescriptorContentsQuery,
+    ) -> Option<Vec<DescriptorSourceOrigin>> {
+        if let Some(location) = query.exact_location() {
+            return self.symbolic_source_origins(identity, position, &location);
+        }
+        self.symbolic_read_at(identity, position, |replay, machine, state| {
+            replay.read_contents(machine, state, query)
+        })
+    }
+
+    fn symbolic_read_at(
+        &mut self,
+        identity: MachineId,
+        position: DescriptorPosition,
+        read: impl FnOnce(&Replay<'_>, &DescriptorMachine, &State) -> super::engine::Value,
+    ) -> Option<Vec<DescriptorSourceOrigin>> {
         self.replay.prepare_states(identity)?;
         let machine = self.replay.machine(identity)?;
         let states = &self.replay.snapshots.get(&identity)?.ready()?.before;
         self.replay.symbolic(
             machine,
-            self.replay
-                .read(machine, states.get(&position)?, location)?,
+            read(&self.replay, machine, states.get(&position)?)?,
         )
     }
 
