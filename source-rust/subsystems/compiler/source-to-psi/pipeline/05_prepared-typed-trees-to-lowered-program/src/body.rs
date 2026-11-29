@@ -674,7 +674,8 @@ pub(crate) struct Signatures<'a> {
     pub inferred_inputs: Option<&'a [MachineId]>,
     pub theorems: &'a [terminal_psi::TheoremParameter],
     pub machines: &'a IdTable<MachineId, Signature>,
-    pub declarations: &'a IdTable<semantic_vocabulary::ContractId, Signature>,
+    pub declarations:
+        &'a IdTable<semantic_vocabulary::ContractId, crate::read::DeclarationContract<'a>>,
     pub declaration_aliases:
         Option<&'a IdTable<semantic_vocabulary::ContractId, semantic_vocabulary::ContractId>>,
     pub boundaries: &'a crate::declare::boundaries::BoundaryNamespace,
@@ -713,7 +714,8 @@ impl<'a> Signatures<'a> {
                 required,
                 caller,
                 terminal_check_tables::Construct::Machine,
-            ),
+            )
+            .map(|contract| &contract.signature),
         }
     }
 

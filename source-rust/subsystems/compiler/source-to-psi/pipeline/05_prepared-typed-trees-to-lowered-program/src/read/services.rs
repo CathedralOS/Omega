@@ -330,12 +330,13 @@ impl Program<'_> {
                         invocation.required_contract,
                     )?;
                     let envelope = if let Some(required) = invocation.required_contract {
-                        self.declaration_envelopes.get(required).ok_or_else(|| {
-                            unavailable(
-                                id,
-                                "selected public contract has no complete envelope coordinate",
-                            )
-                        })?
+                        let declaration = terminal_check_tables::row(
+                            &self.declarations,
+                            required,
+                            id,
+                            Construct::Machine,
+                        )?;
+                        &declaration.envelope
                     } else {
                         match invocation.target {
                             CallTarget::Machine(callee) => terminal_check_tables::row(
@@ -483,34 +484,26 @@ impl Program<'_> {
                 }
             }
             for (contract, policy) in declaration_policies.iter() {
-                let selected = self.declaration_selections.get(contract).ok_or_else(|| {
+                let declaration = self.declarations.get_mut(contract).ok_or_else(|| {
                     unavailable(
                         MachineId::new(1).expect("nonzero diagnostic"),
                         "public contract lost its selection coordinate",
                     )
                 })?;
-                let Some((caller, callee, ..)) = selected else {
+                let Some(selection) = &declaration.selection else {
                     continue;
                 };
                 let reached = published
-                    .get(*callee)
+                    .get(selection.body)
                     .ok_or_else(|| {
                         unavailable(
-                            *caller,
+                            selection.caller,
                             "selected public contract has no actual body envelope",
                         )
                     })?
                     .clone();
                 let next = policy.complete(reached);
-                let previous = self
-                    .declaration_envelopes
-                    .get_mut(contract)
-                    .ok_or_else(|| {
-                        unavailable(
-                            *caller,
-                            "selected public contract lost its complete envelope coordinate",
-                        )
-                    })?;
+                let previous = &mut declaration.envelope;
                 if *previous != next {
                     *previous = next;
                     changed = true;
@@ -522,14 +515,14 @@ impl Program<'_> {
         }
         // Public invocation contracts must be finite at publication. An open
         // static requirement elsewhere in the body graph is independent.
-        for (contract, selected) in self.declaration_selections.iter() {
-            if let Some((caller, ..)) = selected
+        for (contract, declaration) in self.declarations.iter() {
+            if let Some(selection) = &declaration.selection
                 && !self
-                    .declaration_axes(*caller, contract, &declaration_policies, &known)?
+                    .declaration_axes(selection.caller, contract, &declaration_policies, &known)?
                     .is_complete()
             {
                 return Err(unavailable(
-                    *caller,
+                    selection.caller,
                     "selected public contract depends on an unknown operational bound of its implementation",
                 ));
             }
@@ -672,9 +665,9 @@ impl Program<'_> {
         let policy = policies.get(contract).ok_or_else(|| {
             unavailable(caller, "selected public contract lost its declared policy")
         })?;
-        match self.declaration_selections.get(contract) {
-            Some(Some((_, selected, ..))) => known
-                .get(*selected)
+        match self.declarations.get(contract).map(|row| &row.selection) {
+            Some(Some(selection)) => known
+                .get(selection.body)
                 .map(|axes| axes.with_policy(policy))
                 .ok_or_else(|| {
                     unavailable(
@@ -692,21 +685,10 @@ impl Program<'_> {
 
     fn declaration_policies(&self) -> Checked<IdTable<ContractId, Policy>> {
         let diagnostic = MachineId::new(1).expect("nonzero diagnostic identity");
-        if self.declaration_signatures.len() != self.declaration_sources.len()
-            || self.declaration_signatures.len() != self.declaration_selections.len()
-            || self.declaration_signatures.len() != self.declaration_envelopes.len()
-        {
-            return Err(unavailable(
-                diagnostic,
-                "public contracts lost their exact source coordinate tables",
-            ));
-        }
         let mut policies = IdTable::default();
-        for (contract, signature) in self.declaration_signatures.iter() {
-            let envelope = self
-                .declaration_envelopes
-                .get(contract)
-                .ok_or_else(|| unavailable(diagnostic, "public contract has no source envelope"))?;
+        for (contract, declaration) in self.declarations.iter() {
+            let signature = &declaration.signature;
+            let envelope = &declaration.envelope;
             let policy = Policy {
                 reach: matches!(signature.reaches, crate::Ceiling::Authored(_))
                     .then(|| envelope.service_reach.clone()),
@@ -716,7 +698,7 @@ impl Program<'_> {
                 blocks: signature.operational.blocking,
                 termination: envelope.termination.clone(),
             };
-            if matches!(self.declaration_selections.get(contract), Some(None))
+            if declaration.selection.is_none()
                 && (policy.reach.is_none()
                     || policy.invokes.is_none()
                     || policy.suspends.is_none()
@@ -913,15 +895,12 @@ fn call_terminates(
     named: &IdTable<MachineId, bool>,
 ) -> bool {
     if let Some(required) = invocation.required_contract {
-        return program
-            .declaration_envelopes
-            .get(required)
-            .is_some_and(|envelope| {
-                matches!(
-                    envelope.termination,
-                    TerminalCallableTermination::Terminates { .. }
-                )
-            });
+        return program.declarations.get(required).is_some_and(|contract| {
+            matches!(
+                contract.envelope.termination,
+                TerminalCallableTermination::Terminates { .. }
+            )
+        });
     }
     match invocation.target {
         CallTarget::Machine(machine) => named.get(*machine) == Some(&true),
@@ -1574,8 +1553,8 @@ impl Program<'_> {
                 source_roots(row, &mut roots);
             }
         }
-        for (_, row) in self.declaration_envelopes.iter() {
-            source_roots(row, &mut roots);
+        for row in self.declarations.values() {
+            source_roots(&row.envelope, &mut roots);
         }
         for (_, row) in self.boundaries.rows.iter() {
             source_roots(&row.envelope, &mut roots);
