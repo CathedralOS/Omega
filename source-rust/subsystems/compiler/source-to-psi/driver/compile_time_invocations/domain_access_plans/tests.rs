@@ -425,6 +425,27 @@ fn judge_activation(
 }
 
 #[test]
+fn a_static_callback_can_change_a_sibling_of_owned_protected_storage() {
+    let source = include_str!("../../../tests/fixtures/access/run/isolated_callback/main.omg");
+    let separate = "Op::inspect(input.key, input.endpoint);";
+    let twice = source.replace(separate, &format!("{separate} {separate}"));
+    judge_activation(&twice, &["main"]).expect("both calls can change the independent cell");
+
+    let protected = source.replace(separate, "Op::inspect(input.key, @input.protected.state);");
+    let refused = judge_activation(&protected, &["main"])
+        .expect_err("the selected writer cannot change the protected cell");
+    assert!(
+        refused.iter().any(|error| {
+            error.message.contains("not allowed to write this value")
+                || error
+                    .message
+                    .contains("a helper's memory accesses are unresolved in machine `relay`")
+        }),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn park_requires_the_source_revision_of_its_nominal_reply() {
     use language_core::sealed_intrinsics::ActivationOperation::Park;
     use terminal_psi::{CheckedBoundaryExecution, ClosedReachArgument};

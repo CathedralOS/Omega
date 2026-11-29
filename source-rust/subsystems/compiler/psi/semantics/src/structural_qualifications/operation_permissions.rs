@@ -907,13 +907,23 @@ impl<'a> Permissions<'a> {
         Ok(())
     }
 }
-pub(super) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
+mod isolated_requirement;
+
+fn has_operation_rules(module: &TerminalModule, id: StructuralDomainId) -> bool {
+    domain(module, id).is_none_or(|entry| {
+        entry
+            .access_policy
+            .as_ref()
+            .is_some_and(|policy| policy.has_operation_rules())
+    })
+}
+
+pub(super) fn validate(
+    rows: &DescriptorRowSource<'_, '_>,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+) -> Judged<()> {
     let module = rows.module();
-    let has_rules = |id| {
-        domain(module, id)
-            .and_then(|row| row.access_policy.as_ref())
-            .is_some_and(|plan| plan.has_operation_rules())
-    };
+    let has_rules = |id| has_operation_rules(module, id);
     let mut governed_public_inputs: Vec<_> = module
         .execution
         .declaration_contracts
@@ -1125,12 +1135,33 @@ pub(super) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
         if !checked.insert(identity) {
             continue;
         }
-        let accesses = permissions
+        let unresolved = || failure(identity, "a helper's memory accesses are unresolved");
+        let accesses = match permissions
             .analysis
             .storage_access_frame(identity)
             .map_err(|detail| failure(identity, detail))?
-            .ok_or_else(|| failure(identity, "a helper's memory accesses are unresolved"))?
-            .to_vec();
+        {
+            Some(frame) => frame.to_vec(),
+            None => {
+                // A helper inherits its callers' access rules. Its local proof
+                // can only account for this standalone generic declaration.
+                if permissions.incoming.iter().any(|row| row.0 == identity) {
+                    return Err(unresolved());
+                }
+                let sites = isolated_requirement::sites(
+                    module,
+                    permissions.machine(identity)?,
+                    permissions.descriptor(identity)?,
+                    static_parameters,
+                )
+                .ok_or_else(unresolved)?;
+                permissions
+                    .analysis
+                    .accesses_outside_isolated_calls(identity, &sites)
+                    .map_err(|detail| failure(identity, detail))?
+                    .ok_or_else(unresolved)?
+            }
+        };
         for (position, input) in accesses {
             permissions.operation(identity, position, input)?;
         }

@@ -923,6 +923,16 @@ impl<'a> DescriptorAnalysis<'a> {
             .and_then(|accesses| accesses.as_ref().as_deref()))
     }
 
+    /// The permission checker proved these abstract calls cannot reach
+    /// its governed storage. Keep that local proof out of shared caller summaries.
+    pub(crate) fn accesses_outside_isolated_calls(
+        &mut self,
+        identity: MachineId,
+        sites: &[(DescriptorPosition, terminal_psi::InvocationOwner)],
+    ) -> Result<Option<Vec<(DescriptorPosition, usize)>>, &'static str> {
+        self.replay.infer_access_frame(identity, sites)
+    }
+
     pub fn storage_access(
         &self,
         identity: MachineId,
