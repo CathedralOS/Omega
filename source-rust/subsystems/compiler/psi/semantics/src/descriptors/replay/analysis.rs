@@ -361,6 +361,41 @@ impl<'a> DescriptorAnalysis<'a> {
             flows: Vec::new(),
         }
     }
+
+    pub(crate) fn with_borrowed_storage_slots_precomputed(
+        types: &'a [StructuralTypeDeclaration],
+        type_index: &'a crate::descriptor_lifetimes::locations::StructuralTypeIndex<'a>,
+        machines: &'a [DescriptorMachine],
+        precomputed: &'a [Option<Option<std::sync::Arc<super::engine::Summary>>>],
+    ) -> Self {
+        let mut replay = Replay::with_type_index(
+            types,
+            type_index,
+            machines.into(),
+            DescriptorSlotKind::BorrowedStorage,
+        );
+        replay.precomputed = Some(precomputed);
+        Self {
+            replay,
+            package_sites: None,
+            storage_queries: StorageQueries::default(),
+            flows: Vec::new(),
+        }
+    }
+
+    pub(crate) fn prepare_write_frame_only(
+        &mut self,
+        identity: MachineId,
+    ) -> Result<(), &'static str> {
+        self.replay.prepare_write_frame(identity)
+    }
+
+    pub(crate) fn summary_for(
+        &self,
+        identity: MachineId,
+    ) -> Option<Option<std::sync::Arc<super::engine::Summary>>> {
+        self.replay.summaries.get(&identity).cloned()
+    }
     /// Package certificates replayed on the same immutable module as these rows.
     pub fn checked_package_sites(
         &self,
