@@ -536,6 +536,19 @@ machine emit_branch(out: @mutable OutputBuffer, p_cnt: u64, cond_v: u64, t_blk: 
     }
 }
 
+// Unconditional jump: E9 rel32(target_blk) with FIXUP_BLOCK.
+machine emit_jump(out: @mutable OutputBuffer, target_blk: u64) -> bool {
+    transition target_blk > 0 && target_blk < 16 {
+        true -> do_jmp(out, target_blk),
+        _ -> false
+    }
+    machine do_jmp(out: @mutable OutputBuffer, target_blk: u64) -> bool {
+        let ok_op: bool = push_u8(out, 233); // 0xE9: jmp rel32
+        let p_jmp: u64 = out.len;
+        ok_op && push_u32_le(out, 0) && push_fixup(out, FIXUP_BLOCK, p_jmp, target_blk)
+    }
+}
+
 // Spill incoming parameter regs (rdi, rsi, rdx, rcx) into Place[1..=param_count].
 machine emit_param_spills(ir: @|fir|::FlatIR, out: @mutable OutputBuffer) -> bool {
     walk(ir, 1, 0, out)
@@ -900,6 +913,7 @@ public machine emit_x64_append(ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out: 
             ins.op == |fir|::OP_CMP_EQ      -> emit_cmp(out, p_slots, ins.dst, ins.arg0, ins.arg1, 148),  // 0x94 = sete
             ins.op == |fir|::OP_CMP_NEQ     -> emit_cmp(out, p_slots, ins.dst, ins.arg0, ins.arg1, 149),  // 0x95 = setne
             ins.op == |fir|::OP_BRANCH      -> emit_branch(out, p_slots, ins.arg0, ins.arg1, ins.imm),
+            ins.op == |fir|::OP_JUMP        -> emit_jump(out, ins.arg0),
             ins.op == |fir|::OP_CALL        -> emit_call(ir, p_slots, ins, out),
             ins.op == |fir|::OP_FIELD_READ  -> emit_field_read(ir, out, p_slots, ins.dst, ins.arg0, ins.imm),
             ins.op == |fir|::OP_FIELD_WRITE -> emit_field_write(ir, out, p_slots, ins.dst, ins.arg0, ins.imm),

@@ -356,9 +356,11 @@ machine check_store_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mu
         }
     }
     machine apply_store(ir: @|fir|::FlatIR, pid: u64, slot: u64, vid: u64, cs: @mutable CheckState) -> bool
-    requires slot < 64 {
+    requires slot < 64, vid < 128 {
         cs.place_live[slot] = 1;
         cs.place_val[slot] = vid;
+        cs.place_lo[slot] = cs.val_lo[vid];
+        cs.place_hi[slot] = cs.val_hi[vid];
         invalidate_rel_place(ir, pid, cs);
         true
     }
@@ -397,13 +399,16 @@ machine check_field_read_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs
         let cur_v: u64 = cs.place_val[slot];
         transition cur_v > 0 && cur_v < 128 {
             true -> from_val(ins, idx, dst, cur_v, cs),
-            _ -> from_carrier(dst, ins.type_id, cs)
+            _ -> from_place(dst, slot, ins.type_id, cs)
         }
     }
-    machine from_carrier(dst: u64, ty: u16, cs: @mutable CheckState) -> bool
-    requires dst < 128 {
-        cs.val_lo[dst] = 0;
-        cs.val_hi[dst] = carrier_max(ty);
+    machine from_place(dst: u64, slot: u64, ty: u16, cs: @mutable CheckState) -> bool
+    requires dst < 128, slot < 64 {
+        let cmax: u64 = carrier_max(ty);
+        let phi: u64 = cs.place_hi[slot];
+        let plo: u64 = cs.place_lo[slot];
+        cs.val_lo[dst] = match plo <= cmax { true -> plo, _ -> 0 };
+        cs.val_hi[dst] = match phi <= cmax { true -> phi, _ -> cmax };
         cs.val_known[dst] = 1;
         true
     }
@@ -453,9 +458,11 @@ machine check_field_write_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, c
         }
     }
     machine apply_fw(slot: u64, vid: u64, cs: @mutable CheckState) -> bool
-    requires slot < 64 {
+    requires slot < 64, vid < 128 {
         cs.place_live[slot] = 1;
         cs.place_val[slot] = vid;
+        cs.place_lo[slot] = cs.val_lo[vid];
+        cs.place_hi[slot] = cs.val_hi[vid];
         true
     }
 }
@@ -759,16 +766,26 @@ machine bind_read_place(ir: @|fir|::FlatIR, vid: u64, cs: @mutable CheckState) {
         }
     }
     machine check_read(ir: @|fir|::FlatIR, vid: u64, di: u64, cs: @mutable CheckState)
-    requires di < 128 {
+    requires vid < 128, di < 128 {
         let pid: u64 = ir.insts[di].arg0;
         transition ir.insts[di].op == |fir|::OP_READ && pid > 0 && pid < 64 {
-            true -> update_pv(vid, pid, cs),
+            true -> resolve_slot(ir, vid, pid, cs),
             _ -> {}
         }
     }
-    machine update_pv(vid: u64, pid: u64, cs: @mutable CheckState)
-    requires pid < 64 {
-        cs.place_val[pid] = vid;
+    machine resolve_slot(ir: @|fir|::FlatIR, vid: u64, pid: u64, cs: @mutable CheckState)
+    requires vid < 128, pid < 64 {
+        let slot: u64 = place_slot(ir, pid);
+        transition slot > 0 && slot < 64 {
+            true -> update_pv(vid, slot, cs),
+            _ -> {}
+        }
+    }
+    machine update_pv(vid: u64, slot: u64, cs: @mutable CheckState)
+    requires vid < 128, slot < 64 {
+        cs.place_val[slot] = vid;
+        cs.place_lo[slot] = cs.val_lo[vid];
+        cs.place_hi[slot] = cs.val_hi[vid];
     }
 }
 
@@ -797,8 +814,25 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
     requires di < 128 {
         let ins: |fir|::Inst = ir.insts[di];
         transition {
+            ins.op == |fir|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < 128 -> invert_not(ir, ins.arg0, !is_t, cs),
             is_t && ins.op == |fir|::OP_LOG_AND -> tighten_and(ir, ins.arg0, ins.arg1, cs),
             ins.arg0 > 0 && ins.arg0 < 128 && ins.arg1 > 0 && ins.arg1 < 128 -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
+            _ -> 0
+        }
+    }
+    machine invert_not(ir: @|fir|::FlatIR, inner_v: u64, is_t: bool, cs: @mutable CheckState) -> u64
+    requires inner_v < 128 {
+        let di: u64 = ir.vals[inner_v].def_inst;
+        transition di > 0 && di < 128 {
+            true -> not_apply(ir, di, is_t, cs),
+            _ -> 0
+        }
+    }
+    machine not_apply(ir: @|fir|::FlatIR, di: u64, is_t: bool, cs: @mutable CheckState) -> u64
+    requires di < 128 {
+        let ins: |fir|::Inst = ir.insts[di];
+        transition ins.arg0 > 0 && ins.arg0 < 128 && ins.arg1 > 0 && ins.arg1 < 128 {
+            true -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
             _ -> 0
         }
     }
@@ -848,8 +882,48 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
             op == |fir|::OP_CMP_LT && is_true && hi_b > 0 -> set_lt(ir, a, b, lo_a, hi_a, lo_b, hi_b - 1, cs),
             // !(a < b) => a >= b (false): lo(a) >= lo(b)
             op == |fir|::OP_CMP_LT && !is_true -> set_ge(ir, a, lo_a, lo_b, cs),
+            // a == b (true) or a != b (false): intersect [max(lo), min(hi)]
+            (op == |fir|::OP_CMP_EQ && is_true) || (op == |fir|::OP_CMP_NEQ && !is_true)
+                -> set_eq(ir, a, b, lo_a, hi_a, lo_b, hi_b, cs),
+            // a != b (true) or a == b (false): exclude singleton endpoint (e.g. d != 0 => d >= 1)
+            (op == |fir|::OP_CMP_EQ && !is_true) || (op == |fir|::OP_CMP_NEQ && is_true)
+                -> set_neq(ir, a, b, lo_a, hi_a, lo_b, hi_b, cs),
             _ -> {}
         }
+    }
+    machine set_eq(ir: @|fir|::FlatIR, a: u64, b: u64, lo_a: u64, hi_a: u64, lo_b: u64, hi_b: u64, cs: @mutable CheckState)
+    requires a < 128, b < 128 {
+        let new_lo: u64 = match lo_a > lo_b { true -> lo_a, _ -> lo_b };
+        let new_hi: u64 = match hi_a < hi_b { true -> hi_a, _ -> hi_b };
+        transition new_lo <= new_hi {
+            true -> commit_eq(ir, a, b, new_lo, new_hi, cs),
+            _ -> {}
+        }
+    }
+    machine commit_eq(ir: @|fir|::FlatIR, a: u64, b: u64, new_lo: u64, new_hi: u64, cs: @mutable CheckState)
+    requires a < 128, b < 128 {
+        cs.val_lo[a] = new_lo;
+        cs.val_hi[a] = new_hi;
+        cs.val_lo[b] = new_lo;
+        cs.val_hi[b] = new_hi;
+        bind_read_place(ir, a, cs);
+        bind_read_place(ir, b, cs);
+    }
+    machine set_neq(ir: @|fir|::FlatIR, a: u64, b: u64, lo_a: u64, hi_a: u64, lo_b: u64, hi_b: u64, cs: @mutable CheckState)
+    requires a < 128, b < 128 {
+        transition {
+            lo_b == hi_b && lo_a == lo_b && lo_a < 18446744073709551615 -> set_ge(ir, a, lo_a, lo_a + 1, cs),
+            lo_b == hi_b && hi_a == hi_b && hi_a > 0 -> set_le_hi(ir, a, hi_a - 1, cs),
+            lo_a == hi_a && lo_b == lo_a && lo_b < 18446744073709551615 -> set_ge(ir, b, lo_b, lo_b + 1, cs),
+            lo_a == hi_a && hi_b == hi_a && hi_b > 0 -> set_le_hi(ir, b, hi_b - 1, cs),
+            _ -> {}
+        }
+    }
+    machine set_le_hi(ir: @|fir|::FlatIR, a: u64, cap: u64, cs: @mutable CheckState)
+    requires a < 128 {
+        let cur_hi: u64 = cs.val_hi[a];
+        cs.val_hi[a] = match cap < cur_hi { true -> cap, _ -> cur_hi };
+        bind_read_place(ir, a, cs);
     }
     machine set_lt(ir: @|fir|::FlatIR, a: u64, b: u64, lo_a: u64, hi_a: u64, lo_b: u64, cap_b: u64, cs: @mutable CheckState)
     requires a < 128, b < 128 {
@@ -1022,18 +1096,22 @@ machine release_one_call_loan(ir: @|fir|::FlatIR, slot: u64, cs: @mutable CheckS
         invalidate_rel_place(ir, pid, cs);
         let base: u64 = place_slot(ir, pid);
         let fc: u64 = ir.places[pid].field_count;
-        clear_slots(base, fc, 0, cs);
+        let pty: u16 = ir.places[pid].type_id;
+        let wide_hi: u64 = match pty > |fir|::TY_DATA_BASE { true -> 18446744073709551615, _ -> carrier_max(pty) };
+        clear_slots(base, fc, wide_hi, 0, cs);
     }
-    machine clear_slots(base: u64, fc: u64, j: u64, cs: @mutable CheckState) {
+    machine clear_slots(base: u64, fc: u64, wide_hi: u64, j: u64, cs: @mutable CheckState) {
         transition j < fc && base < 64 && j < 64 && base + j < 64 {
-            true -> zero_val(base, fc, j, base + j, cs),
+            true -> zero_val(base, fc, wide_hi, j, base + j, cs),
             _ -> {}
         }
     }
-    machine zero_val(base: u64, fc: u64, j: u64, slot: u64, cs: @mutable CheckState)
+    machine zero_val(base: u64, fc: u64, wide_hi: u64, j: u64, slot: u64, cs: @mutable CheckState)
     requires base < 64, j < 64, slot < 64 {
         cs.place_val[slot] = 0;
-        transition { _ -> clear_slots(base, fc, j + 1, cs) }
+        cs.place_lo[slot] = 0;
+        cs.place_hi[slot] = wide_hi;
+        transition { _ -> clear_slots(base, fc, wide_hi, j + 1, cs) }
     }
 }
 
@@ -1526,12 +1604,35 @@ machine check_deref_field_write_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: 
     }
 }
 
+const TERM_FALLTHROUGH: u8 = 0;
+const TERM_BRANCH: u8 = 1;
+const TERM_JUMP: u8 = 2;
+
 data BlockOutcome [copy] {
     ok: bool;
-    branched: bool;
+    term_kind: u8;
     cond_val: u64;
     true_blk: u64;
     false_blk: u64;
+}
+
+// Flat SoA per-block incoming state table (indexed by blk_id 1..=15).
+// Flat 1D arrays keep Psi 05/06 field-path tracking O(14) instead of O(16 * 17).
+data CfgStates {
+    reached: [u8; 16];
+    place_live: [u8; 1024];     // blk_id * 64 + slot
+    place_val: [u64; 1024];     // blk_id * 64 + slot
+    place_lo: [u64; 1024];      // blk_id * 64 + slot
+    place_hi: [u64; 1024];      // blk_id * 64 + slot
+    loan_shared: [u8; 1024];    // blk_id * 64 + pid
+    loan_mut: [u8; 1024];       // blk_id * 64 + pid
+    slice_len_val: [u64; 1024]; // blk_id * 64 + pid
+    val_lo: [u64; 2048];        // blk_id * 128 + vid
+    val_hi: [u64; 2048];        // blk_id * 128 + vid
+    val_known: [u8; 2048];      // blk_id * 128 + vid
+    rel_lhs: [u64; 256];        // blk_id * 16 + k
+    rel_rhs: [u64; 256];        // blk_id * 16 + k
+    rel_count: [u64; 16];       // blk_id
 }
 
 // Standalone acyclic single-instruction checker dispatch (keeps check_linear_block 2-state).
@@ -1577,7 +1678,7 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
     }
 }
 
-// Check one straight-line basic block; stops at OP_BRANCH or end-of-block (2-state loop).
+// Check one straight-line basic block; stops at OP_BRANCH, OP_JUMP, or end-of-block (2-state loop).
 machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cs: @mutable CheckState) -> BlockOutcome {
     transition blk_id > 0 && blk_id <= ir.block_count && blk_id < 16 {
         true -> start_b(prog, ir, blk_id, cs),
@@ -1586,7 +1687,7 @@ machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk
 
     machine err_out(cs: @mutable CheckState, kind: u8, inst_id: u64, pos: u64) -> BlockOutcome {
         _ = reject(cs, kind, inst_id, pos);
-        BlockOutcome { ok: false, branched: false, cond_val: 0, true_blk: 0, false_blk: 0 }
+        BlockOutcome { ok: false, term_kind: TERM_FALLTHROUGH, cond_val: 0, true_blk: 0, false_blk: 0 }
     }
 
     machine start_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cs: @mutable CheckState) -> BlockOutcome
@@ -1601,7 +1702,7 @@ machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk
     machine walk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, end_idx: u64, cs: @mutable CheckState) -> BlockOutcome {
         transition idx < end_idx && idx < 128 {
             true -> step(prog, ir, idx, end_idx, cs),
-            _ -> BlockOutcome { ok: true, branched: false, cond_val: 0, true_blk: 0, false_blk: 0 }
+            _ -> BlockOutcome { ok: true, term_kind: TERM_FALLTHROUGH, cond_val: 0, true_blk: 0, false_blk: 0 }
         }
     }
 
@@ -1609,10 +1710,289 @@ machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk
     requires idx < 128 {
         let ins: |fir|::Inst = ir.insts[idx];
         transition {
-            ins.op == |fir|::OP_BRANCH -> BlockOutcome { ok: true, branched: true, cond_val: ins.arg0, true_blk: ins.arg1, false_blk: ins.imm },
+            ins.op == |fir|::OP_BRANCH -> check_br(ins, idx, cs),
+            ins.op == |fir|::OP_JUMP   -> BlockOutcome { ok: true, term_kind: TERM_JUMP, cond_val: 0, true_blk: ins.arg0, false_blk: 0 },
             dispatch_check_inst(prog, ir, ins, idx, cs) -> walk(prog, ir, idx + 1, end_idx, cs),
-            _ -> BlockOutcome { ok: false, branched: false, cond_val: 0, true_blk: 0, false_blk: 0 }
+            _ -> BlockOutcome { ok: false, term_kind: TERM_FALLTHROUGH, cond_val: 0, true_blk: 0, false_blk: 0 }
         }
+    }
+
+    machine check_br(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> BlockOutcome {
+        transition ins.arg0 > 0 && ins.arg0 < 128 {
+            true -> check_br_known(ins, idx, ins.arg0, cs),
+            _ -> err_out(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+
+    machine check_br_known(ins: |fir|::Inst, idx: u64, cv: u64, cs: @mutable CheckState) -> BlockOutcome
+    requires cv < 128 {
+        transition cs.val_known[cv] == 1 {
+            true -> BlockOutcome { ok: true, term_kind: TERM_BRANCH, cond_val: cv, true_blk: ins.arg1, false_blk: ins.imm },
+            _ -> err_out(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+}
+
+// --- DAG CFG state load/store/meet on flat SoA CfgStates (all 2-state loops) ---
+
+machine store_cfg_state(cfg: @mutable CfgStates, target: u64, src: @CheckState)
+requires target < 16 {
+    let bp: u64 = target * 64;
+    let bv: u64 = target * 128;
+    let br: u64 = target * 16;
+    cfg.rel_count[target] = src.rel_count;
+    st_p(cfg, bp, src, 0);
+    st_v(cfg, bv, src, 0);
+    st_r(cfg, br, src, 0);
+    cfg.reached[target] = 1;
+
+    machine st_p(cfg: @mutable CfgStates, bp: u64, src: @CheckState, i: u64)
+    requires bp <= 960 {
+        transition i < 64 {
+            true -> do_p(cfg, bp, src, i),
+            _ -> {}
+        }
+    }
+    machine do_p(cfg: @mutable CfgStates, bp: u64, src: @CheckState, i: u64)
+    requires bp <= 960, i < 64 {
+        let idx: u64 = bp + i;
+        cfg.place_live[idx] = src.place_live[i];
+        cfg.place_val[idx] = src.place_val[i];
+        cfg.place_lo[idx] = src.place_lo[i];
+        cfg.place_hi[idx] = src.place_hi[i];
+        cfg.loan_shared[idx] = src.loan_shared[i];
+        cfg.loan_mut[idx] = src.loan_mut[i];
+        cfg.slice_len_val[idx] = src.slice_len_val[i];
+        transition { _ -> st_p(cfg, bp, src, i + 1) }
+    }
+    machine st_v(cfg: @mutable CfgStates, bv: u64, src: @CheckState, i: u64)
+    requires bv <= 1920 {
+        transition i < 128 {
+            true -> do_v(cfg, bv, src, i),
+            _ -> {}
+        }
+    }
+    machine do_v(cfg: @mutable CfgStates, bv: u64, src: @CheckState, i: u64)
+    requires bv <= 1920, i < 128 {
+        let idx: u64 = bv + i;
+        cfg.val_lo[idx] = src.val_lo[i];
+        cfg.val_hi[idx] = src.val_hi[i];
+        cfg.val_known[idx] = src.val_known[i];
+        transition { _ -> st_v(cfg, bv, src, i + 1) }
+    }
+    machine st_r(cfg: @mutable CfgStates, br: u64, src: @CheckState, i: u64)
+    requires br <= 240 {
+        transition i < 16 {
+            true -> do_r(cfg, br, src, i),
+            _ -> {}
+        }
+    }
+    machine do_r(cfg: @mutable CfgStates, br: u64, src: @CheckState, i: u64)
+    requires br <= 240, i < 16 {
+        let idx: u64 = br + i;
+        cfg.rel_lhs[idx] = src.rel_lhs[i];
+        cfg.rel_rhs[idx] = src.rel_rhs[i];
+        transition { _ -> st_r(cfg, br, src, i + 1) }
+    }
+}
+
+machine load_cfg_state(cfg: @CfgStates, blk_id: u64, dst: @mutable CheckState)
+requires blk_id < 16 {
+    let bp: u64 = blk_id * 64;
+    let bv: u64 = blk_id * 128;
+    let br: u64 = blk_id * 16;
+    dst.rel_count = cfg.rel_count[blk_id];
+    ld_p(cfg, bp, dst, 0);
+    ld_v(cfg, bv, dst, 0);
+    ld_r(cfg, br, dst, 0);
+
+    machine ld_p(cfg: @CfgStates, bp: u64, dst: @mutable CheckState, i: u64)
+    requires bp <= 960 {
+        transition i < 64 {
+            true -> do_p(cfg, bp, dst, i),
+            _ -> {}
+        }
+    }
+    machine do_p(cfg: @CfgStates, bp: u64, dst: @mutable CheckState, i: u64)
+    requires bp <= 960, i < 64 {
+        let idx: u64 = bp + i;
+        dst.place_live[i] = cfg.place_live[idx];
+        dst.place_val[i] = cfg.place_val[idx];
+        dst.place_lo[i] = cfg.place_lo[idx];
+        dst.place_hi[i] = cfg.place_hi[idx];
+        dst.loan_shared[i] = cfg.loan_shared[idx];
+        dst.loan_mut[i] = cfg.loan_mut[idx];
+        dst.slice_len_val[i] = cfg.slice_len_val[idx];
+        transition { _ -> ld_p(cfg, bp, dst, i + 1) }
+    }
+    machine ld_v(cfg: @CfgStates, bv: u64, dst: @mutable CheckState, i: u64)
+    requires bv <= 1920 {
+        transition i < 128 {
+            true -> do_v(cfg, bv, dst, i),
+            _ -> {}
+        }
+    }
+    machine do_v(cfg: @CfgStates, bv: u64, dst: @mutable CheckState, i: u64)
+    requires bv <= 1920, i < 128 {
+        let idx: u64 = bv + i;
+        dst.val_lo[i] = cfg.val_lo[idx];
+        dst.val_hi[i] = cfg.val_hi[idx];
+        dst.val_known[i] = cfg.val_known[idx];
+        transition { _ -> ld_v(cfg, bv, dst, i + 1) }
+    }
+    machine ld_r(cfg: @CfgStates, br: u64, dst: @mutable CheckState, i: u64)
+    requires br <= 240 {
+        transition i < 16 {
+            true -> do_r(cfg, br, dst, i),
+            _ -> {}
+        }
+    }
+    machine do_r(cfg: @CfgStates, br: u64, dst: @mutable CheckState, i: u64)
+    requires br <= 240, i < 16 {
+        let idx: u64 = br + i;
+        dst.rel_lhs[i] = cfg.rel_lhs[idx];
+        dst.rel_rhs[i] = cfg.rel_rhs[idx];
+        transition { _ -> ld_r(cfg, br, dst, i + 1) }
+    }
+}
+
+machine merge_cfg_state(ir: @|fir|::FlatIR, cfg: @mutable CfgStates, target: u64, inc: @CheckState)
+requires target < 16 {
+    let bp: u64 = target * 64;
+    let bv: u64 = target * 128;
+    let br: u64 = target * 16;
+    let rcnt: u64 = cfg.rel_count[target];
+    merge_p(cfg, bp, inc, 0);
+    merge_v(cfg, bv, inc, 0);
+    merge_r(ir, cfg, br, rcnt, inc, 0);
+
+    machine merge_p(cfg: @mutable CfgStates, bp: u64, inc: @CheckState, i: u64)
+    requires bp <= 960 {
+        transition i < 64 {
+            true -> step_p(cfg, bp, inc, i),
+            _ -> {}
+        }
+    }
+    machine step_p(cfg: @mutable CfgStates, bp: u64, inc: @CheckState, i: u64)
+    requires bp <= 960, i < 64 {
+        let idx: u64 = bp + i;
+        let both_live: bool = cfg.place_live[idx] == 1 && inc.place_live[i] == 1;
+        let d_lo: u64 = cfg.place_lo[idx];
+        let i_lo: u64 = inc.place_lo[i];
+        let d_hi: u64 = cfg.place_hi[idx];
+        let i_hi: u64 = inc.place_hi[i];
+        let min_lo: u64 = match i_lo < d_lo { true -> i_lo, _ -> d_lo };
+        let max_hi: u64 = match i_hi > d_hi { true -> i_hi, _ -> d_hi };
+        let d_sh: u8 = cfg.loan_shared[idx];
+        let i_sh: u8 = inc.loan_shared[i];
+        cfg.place_live[idx] = match both_live { true -> 1, _ -> 0 };
+        cfg.place_val[idx] = match both_live && cfg.place_val[idx] == inc.place_val[i] { true -> cfg.place_val[idx], _ -> 0 };
+        cfg.place_lo[idx] = match both_live { true -> min_lo, _ -> 0 };
+        cfg.place_hi[idx] = match both_live { true -> max_hi, _ -> 0 };
+        cfg.loan_shared[idx] = match i_sh > d_sh { true -> i_sh, _ -> d_sh };
+        cfg.loan_mut[idx] = match cfg.loan_mut[idx] != 0 || inc.loan_mut[i] != 0 { true -> 1, _ -> 0 };
+        cfg.slice_len_val[idx] = match cfg.slice_len_val[idx] == inc.slice_len_val[i] { true -> cfg.slice_len_val[idx], _ -> 0 };
+        transition { _ -> merge_p(cfg, bp, inc, i + 1) }
+    }
+
+    machine merge_v(cfg: @mutable CfgStates, bv: u64, inc: @CheckState, i: u64)
+    requires bv <= 1920 {
+        transition i < 128 {
+            true -> step_v(cfg, bv, inc, i),
+            _ -> {}
+        }
+    }
+    machine step_v(cfg: @mutable CfgStates, bv: u64, inc: @CheckState, i: u64)
+    requires bv <= 1920, i < 128 {
+        let idx: u64 = bv + i;
+        let both_known: bool = cfg.val_known[idx] == 1 && inc.val_known[i] == 1;
+        let d_lo: u64 = cfg.val_lo[idx];
+        let i_lo: u64 = inc.val_lo[i];
+        let d_hi: u64 = cfg.val_hi[idx];
+        let i_hi: u64 = inc.val_hi[i];
+        let min_lo: u64 = match i_lo < d_lo { true -> i_lo, _ -> d_lo };
+        let max_hi: u64 = match i_hi > d_hi { true -> i_hi, _ -> d_hi };
+        cfg.val_known[idx] = match both_known { true -> 1, _ -> 0 };
+        cfg.val_lo[idx] = match both_known { true -> min_lo, _ -> 0 };
+        cfg.val_hi[idx] = match both_known { true -> max_hi, _ -> 0 };
+        transition { _ -> merge_v(cfg, bv, inc, i + 1) }
+    }
+
+    machine merge_r(ir: @|fir|::FlatIR, cfg: @mutable CfgStates, br: u64, rcnt: u64, inc: @CheckState, k: u64)
+    requires br <= 240 {
+        transition k < rcnt && k < 16 {
+            true -> step_r(ir, cfg, br, rcnt, inc, k),
+            _ -> {}
+        }
+    }
+    machine step_r(ir: @|fir|::FlatIR, cfg: @mutable CfgStates, br: u64, rcnt: u64, inc: @CheckState, k: u64)
+    requires br <= 240, k < 16 {
+        let idx: u64 = br + k;
+        let lhs: u64 = cfg.rel_lhs[idx];
+        let rhs: u64 = cfg.rel_rhs[idx];
+        let keep: bool = lhs > 0 && rhs > 0 && has_rel_lt(ir, inc, lhs, rhs);
+        cfg.rel_lhs[idx] = match keep { true -> lhs, _ -> 0 };
+        cfg.rel_rhs[idx] = match keep { true -> rhs, _ -> 0 };
+        transition { _ -> merge_r(ir, cfg, br, rcnt, inc, k + 1) }
+    }
+}
+
+machine merge_into_block(ir: @|fir|::FlatIR, cfg: @mutable CfgStates, target: u64, incoming: @CheckState)
+requires target < 16 {
+    transition cfg.reached[target] == 0 {
+        true -> store_cfg_state(cfg, target, incoming),
+        _ -> merge_cfg_state(ir, cfg, target, incoming)
+    }
+}
+
+// Standalone acyclic helper for checking one block in forward topological order.
+machine check_one_cfg_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cfg: @mutable CfgStates, cs: @mutable CheckState) -> bool
+requires blk_id < 16 {
+    transition cfg.reached[blk_id] == 0 {
+        true -> true,
+        _ -> run_blk(prog, ir, blk_id, cfg, cs)
+    }
+    machine run_blk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cfg: @mutable CfgStates, cs: @mutable CheckState) -> bool
+    requires blk_id < 16 {
+        load_cfg_state(cfg, blk_id, cs);
+        let res: BlockOutcome = check_linear_block(prog, ir, blk_id, cs);
+        transition {
+            !res.ok -> false,
+            res.term_kind == TERM_FALLTHROUGH -> true,
+            res.term_kind == TERM_JUMP -> do_jump(ir, blk_id, res.true_blk, cfg, cs),
+            res.term_kind == TERM_BRANCH -> do_branch(ir, blk_id, res, cfg, cs),
+            _ -> reject(cs, CHK_BAD_IR, 0, 0)
+        }
+    }
+    machine do_jump(ir: @|fir|::FlatIR, blk_id: u64, tgt: u64, cfg: @mutable CfgStates, cs: @mutable CheckState) -> bool {
+        transition tgt > blk_id && tgt <= ir.block_count && tgt < 16 {
+            true -> commit_jump(ir, tgt, cfg, cs),
+            _ -> reject(cs, CHK_BAD_IR, 0, 0)
+        }
+    }
+    machine commit_jump(ir: @|fir|::FlatIR, tgt: u64, cfg: @mutable CfgStates, cs: @mutable CheckState) -> bool
+    requires tgt < 16 {
+        merge_into_block(ir, cfg, tgt, cs);
+        true
+    }
+    machine do_branch(ir: @|fir|::FlatIR, blk_id: u64, br: BlockOutcome, cfg: @mutable CfgStates, cs: @mutable CheckState) -> bool {
+        let t_ok: bool = br.true_blk > blk_id && br.true_blk <= ir.block_count && br.true_blk < 16;
+        let f_ok: bool = br.false_blk > blk_id && br.false_blk <= ir.block_count && br.false_blk < 16;
+        transition t_ok && f_ok {
+            true -> commit_branch(ir, br.cond_val, br.true_blk, br.false_blk, cfg, cs),
+            _ -> reject(cs, CHK_BAD_IR, 0, 0)
+        }
+    }
+    machine commit_branch(ir: @|fir|::FlatIR, cond_v: u64, t_blk: u64, f_blk: u64, cfg: @mutable CfgStates, cs: @mutable CheckState) -> bool
+    requires t_blk < 16, f_blk < 16 {
+        let mutable alt_cs: CheckState;
+        copy_check_state(cs, @mutable alt_cs);
+        tighten_branch(ir, cond_v, true, cs);
+        merge_into_block(ir, cfg, t_blk, cs);
+        copy_check_state(@alt_cs, cs);
+        tighten_branch(ir, cond_v, false, cs);
+        merge_into_block(ir, cfg, f_blk, cs);
+        true
     }
 }
 
@@ -1626,40 +2006,29 @@ public machine check_machine(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, c
     }
 
     machine run(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool {
+        let mutable cfg: CfgStates;
         seed_places(prog, ir, cs);
-        let entry: BlockOutcome = check_linear_block(prog, ir, 1, cs);
-        transition {
-            !entry.ok      -> false,
-            entry.branched -> check_arms(prog, ir, entry, 0, cs),
-            _              -> mark_ok(cs)
+        store_cfg_state(@mutable cfg, 1, cs);
+        walk_blocks(prog, ir, 1, @mutable cfg, cs)
+    }
+
+    machine walk_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cfg: @mutable CfgStates, cs: @mutable CheckState) -> bool {
+        transition blk_id <= ir.block_count && blk_id < 16 {
+            true -> step_block(prog, ir, blk_id, cfg, cs),
+            _ -> mark_ok(cs)
+        }
+    }
+
+    machine step_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cfg: @mutable CfgStates, cs: @mutable CheckState) -> bool
+    requires blk_id < 16 {
+        transition check_one_cfg_block(prog, ir, blk_id, cfg, cs) {
+            true -> walk_blocks(prog, ir, blk_id + 1, cfg, cs),
+            _ -> false
         }
     }
 
     machine mark_ok(cs: @mutable CheckState) -> bool {
         cs.ok = true;
         true
-    }
-
-    machine check_arms(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, br: BlockOutcome, depth: u64, cs: @mutable CheckState) -> bool {
-        let mutable alt_cs: CheckState;
-        copy_check_state(cs, @mutable alt_cs);
-        tighten_branch(ir, br.cond_val, true, cs);
-        let t_res: BlockOutcome = check_linear_block(prog, ir, br.true_blk, cs);
-        transition t_res.ok && !t_res.branched && depth < 16 {
-            true -> check_false_arm(prog, ir, br, depth, @alt_cs, cs),
-            _ -> false
-        }
-    }
-
-    machine check_false_arm(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, br: BlockOutcome, depth: u64, alt_cs: @CheckState, cs: @mutable CheckState) -> bool
-    requires depth < 16 {
-        copy_check_state(alt_cs, cs);
-        tighten_branch(ir, br.cond_val, false, cs);
-        let f_res: BlockOutcome = check_linear_block(prog, ir, br.false_blk, cs);
-        transition {
-            !f_res.ok      -> false,
-            f_res.branched -> check_arms(prog, ir, f_res, depth + 1, cs),
-            _              -> mark_ok(cs)
-        }
     }
 }

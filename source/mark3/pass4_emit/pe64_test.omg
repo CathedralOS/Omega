@@ -267,6 +267,71 @@ machine test_pe64_radix_escapes_and_slice_lit(
     ok_p && ok_n1 && ok_n2 && ok_n3 && ok_n4 && ok_n5
 }
 
+machine test_pe64_pratt_precedence(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive twin: `*` binds tighter than `+`, `+` tighter than `==`.
+    let pos: [u8; 86] = "machine main() -> u8 { let ok: bool = 1 + 2 * 3 == 7; match ok { true -> 1, _ -> 0 } }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 25600;
+
+    // Negative twin: chained comparison `a < b < c` MUST be rejected as non-associative!
+    let neg: [u8; 58] = "machine main(a: u64, b: u64, c: u64) -> bool { a < b < c }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
+machine test_pe64_short_circuit_and_or(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive 1: short-circuit `&&` proves `s[i]` in-bounds from LHS `i < s.length`!
+    let pos1: [u8; 167] = "machine check(s: @[u8], i: u64) -> bool { i < s.length && s[i] == 101 } machine main() -> u8 { let m: [u8; 5] = \"hello\"; match check(@m[..], 1) { true -> 1, _ -> 0 } }";
+    let ok_p1: bool = |pe64|::compile_program_to_pe64(@pos1[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 25600;
+
+    // Positive 2: multi-block short-circuit guard inside `transition`.
+    let pos2: [u8; 170] = "machine check(s: @[u8], i: u64) -> u8 { transition i < s.length && s[i] == 101 { true -> 1, _ -> 0 } } machine main() -> u8 { let m: [u8; 5] = \"hello\"; check(@m[..], 1) }";
+    let ok_p2: bool = |pe64|::compile_program_to_pe64(@pos2[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 25600;
+
+    // Negative twin: reversed `s[i] == 101 && i < s.length` MUST REJECT (CHK_INDEX_OOB)!
+    let neg: [u8; 96] = "machine bad(s: @[u8], i: u64) -> bool { s[i] == 101 && i < s.length } machine main() -> u8 { 0 }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p1 && ok_p2 && ok_n
+}
+
+machine test_pe64_lazy_match(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive twin: lazy `match d == 0` proves `d != 0` (`d >= 1`) in `_` arm so `100 / d` does NOT trap!
+    let pos: [u8; 127] = "machine safe_div(d: u64) -> u64 { match d == 0 { true -> 0, _ -> 100 / d } } machine main() -> u8 { (safe_div(5) & 255) as u8 }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 25600;
+
+    // Negative twin: `match d == 1` leaves `d == 0` possible in `_` arm -> MUST REJECT (CHK_DIV_ZERO)!
+    let neg: [u8; 102] = "machine bad_div(d: u64) -> u64 { match d == 1 { true -> 0, _ -> 100 / d } } machine main() -> u8 { 0 }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -288,4 +353,7 @@ public machine run_all(
         && test_pe64_win32_io_intrinsics(ts, prog, ir, cs, out, img)
         && test_pe64_slices_and_relational_bounds(ts, prog, ir, cs, out, img)
         && test_pe64_radix_escapes_and_slice_lit(ts, prog, ir, cs, out, img)
+        && test_pe64_pratt_precedence(ts, prog, ir, cs, out, img)
+        && test_pe64_short_circuit_and_or(ts, prog, ir, cs, out, img)
+        && test_pe64_lazy_match(ts, prog, ir, cs, out, img)
 }

@@ -155,6 +155,8 @@ public data FlatIR {
     inst_count: u64;     // Always <= 127.
     blocks: [Block; 16]; // :IrSentinelZero — live entries 1..=block_count.
     block_count: u64;    // Always <= 15.
+    cur_blk: u64;        // Active BlockId being appended to (0 if closed).
+    cur_blk_start: u64;  // First InstId of cur_blk (ir.inst_count + 1 when opened).
     call_args: [u64; 64]; // :IrSentinelZero — ValIds passed to OP_CALLs (1..=call_arg_count).
     call_arg_count: u64;  // Always <= 63.
 
@@ -173,6 +175,8 @@ public machine reset_flat_ir(ir: @mutable FlatIR) {
     ir.val_count = 0;
     ir.inst_count = 0;
     ir.block_count = 0;
+    ir.cur_blk = 0;
+    ir.cur_blk_start = 0;
     ir.call_arg_count = 0;
     ir.decl_id = 0;
     ir.ret_type = TY_NONE;
@@ -285,5 +289,83 @@ public machine push_call_arg(ir: @mutable FlatIR, vid: u64, err_pos: u64) -> u64
     machine fail_ca(ir: @mutable FlatIR, pos: u64) -> u64 {
         _ = fail_ir(ir, pos);
         0
+    }
+}
+
+// --- Open/close block & forward-edge patching helpers (strict DAG topological order) ---
+
+public machine open_block(ir: @mutable FlatIR, pos: u64) -> u64 {
+    let ic: u64 = ir.inst_count;
+    transition ic < 128 {
+        true -> do_open(ir, ic + 1, pos),
+        _ -> fail_open(ir, pos)
+    }
+    machine do_open(ir: @mutable FlatIR, start: u64, pos: u64) -> u64 {
+        let bid: u64 = push_block(ir, Block { first_inst: start, inst_count: 0, term_inst: 0 }, pos);
+        transition bid > 0 {
+            true -> set_open(ir, bid, start),
+            _ -> 0
+        }
+    }
+    machine set_open(ir: @mutable FlatIR, bid: u64, start: u64) -> u64 {
+        ir.cur_blk = bid;
+        ir.cur_blk_start = start;
+        bid
+    }
+    machine fail_open(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> bool {
+    let bid: u64 = ir.cur_blk;
+    let first: u64 = ir.cur_blk_start;
+    transition bid > 0 && bid <= ir.block_count && bid < 16 && term_inst >= first && term_inst <= ir.inst_count && term_inst < 128 {
+        true -> commit(ir, bid, first, term_inst),
+        _ -> fail_ir(ir, pos)
+    }
+    machine commit(ir: @mutable FlatIR, bid: u64, first: u64, term_inst: u64) -> bool
+    requires bid < 16, term_inst >= first, term_inst < 128 {
+        ir.blocks[bid] = Block { first_inst: first, inst_count: term_inst - first + 1, term_inst: term_inst };
+        ir.cur_blk = 0;
+        ir.cur_blk_start = 0;
+        true
+    }
+}
+
+public machine patch_jump(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 128 && target_blk > 0 && target_blk < 16 {
+        true -> write_j(ir, inst_id, target_blk),
+        _ -> false
+    }
+    machine write_j(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool
+    requires inst_id < 128 {
+        ir.insts[inst_id].arg0 = target_blk;
+        true
+    }
+}
+
+public machine patch_branch_true(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 128 && target_blk > 0 && target_blk < 16 {
+        true -> write_bt(ir, inst_id, target_blk),
+        _ -> false
+    }
+    machine write_bt(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool
+    requires inst_id < 128 {
+        ir.insts[inst_id].arg1 = target_blk;
+        true
+    }
+}
+
+public machine patch_branch_false(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 128 && target_blk > 0 && target_blk < 16 {
+        true -> write_bf(ir, inst_id, target_blk),
+        _ -> false
+    }
+    machine write_bf(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool
+    requires inst_id < 128 {
+        ir.insts[inst_id].imm = target_blk;
+        true
     }
 }

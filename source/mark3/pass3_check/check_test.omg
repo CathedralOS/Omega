@@ -225,6 +225,73 @@ machine test_check_u16_shifts_and_logic(ts: @mutable |lex|::TokenStream, prog: @
     ok_p1 && ok_p2 && ok_n
 }
 
+machine test_dag_loan_merge(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Conservative loan merge across join (direct FlatIR diamond):
+    // blk1: branch c -> blk2, blk3; blk2: @mutable x -> blk4; blk3 -> blk4; blk4: store x = 5 -> CHK_BORROW_CONFLICT!
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_UNIT;
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_BOOL, elem_type: 0, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 1, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_BOOL, def_inst: 1, src_tok: 1 }, 1);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_BOOL, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 1 }, 1);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_BOOL, dst: 0, arg0: 1, arg1: 2, imm: 3, src_tok: 2 }, 2);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_BORROW_MUT, def_inst: 3, src_tok: 3 }, 3);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BORROW, type_id: |fir|::TY_BORROW_MUT, dst: 2, arg0: 2, arg1: 0, imm: 1, src_tok: 3 }, 3);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 4 }, 4);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 3, inst_count: 2, term_inst: 4 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 5 }, 5);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 5, inst_count: 1, term_inst: 5 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: 6, src_tok: 6 }, 6);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: 3, arg0: 0, arg1: 0, imm: 5, src_tok: 6 }, 6);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U8, dst: 2, arg0: 3, arg1: 0, imm: 0, src_tok: 88 }, 88);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 7 }, 7);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 6, inst_count: 3, term_inst: 8 }, 0);
+    ir.ok = true;
+    !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_BORROW_CONFLICT && cs.err_pos == 88
+}
+
+machine test_dag_rel_intersect(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Relational fact intersection across join (direct FlatIR diamond):
+    // blk1: branch (i < s.length) -> blk2, blk3; blk2 -> blk4; blk3 -> blk4; blk4: s[i] -> CHK_INDEX_OOB!
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_U8;
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 1 }, 1);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: 1, arg0: 2, arg1: 0, imm: 0, src_tok: 1 }, 1);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 2 }, 2);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SLICE_LEN, type_id: |fir|::TY_U64, dst: 2, arg0: 1, arg1: 0, imm: 0, src_tok: 2 }, 2);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_BOOL, def_inst: 3, src_tok: 3 }, 3);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CMP_LT, type_id: |fir|::TY_BOOL, dst: 3, arg0: 1, arg1: 2, imm: 0, src_tok: 3 }, 3);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_BOOL, dst: 0, arg0: 3, arg1: 2, imm: 3, src_tok: 4 }, 4);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 5 }, 5);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 5, inst_count: 1, term_inst: 5 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 6 }, 6);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 6, inst_count: 1, term_inst: 6 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U8, def_inst: 7, src_tok: 99 }, 99);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SLICE_READ, type_id: |fir|::TY_U8, dst: 4, arg0: 1, arg1: 1, imm: 0, src_tok: 99 }, 99);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U8, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 8 }, 8);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 7, inst_count: 2, term_inst: 8 }, 0);
+    ir.ok = true;
+    !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_INDEX_OOB && cs.err_pos == 99
+}
+
+machine test_check_dag_cfg_joins(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // 1. Join-block interval hull positive twin: match yields [10, 20]; 20 + 235 = 255 <= 255 -> OK!
+    let pos: [u8; 81] = "machine f(c: bool) -> u8 { let x: u8 = match c { true -> 10, _ -> 20 }; x + 235 }";
+    let ok_p: bool = compile_and_check(@pos[..], ts, prog, ir, cs) && cs.ok;
+
+    // 2. Join-block interval hull negative twin: [10, 20] + 236 = [246, 256] > 255 -> CHK_ADD_OVERFLOW!
+    let neg: [u8; 81] = "machine f(c: bool) -> u8 { let x: u8 = match c { true -> 10, _ -> 20 }; x + 236 }";
+    let ok_n: bool = !compile_and_check(@neg[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_ADD_OVERFLOW;
+
+    ok_p && ok_n && test_dag_loan_merge(prog, ir, cs) && test_dag_rel_intersect(prog, ir, cs)
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
     |chk|::lifecycle_example()
         && test_check_pos_const_add(ts, prog, ir, cs)
@@ -238,4 +305,5 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::
         && test_check_arrays_and_borrows(ts, prog, ir, cs)
         && test_check_const_ops_and_casts(ts, prog, ir, cs)
         && test_check_u16_shifts_and_logic(ts, prog, ir, cs)
+        && test_check_dag_cfg_joins(ts, prog, ir, cs)
 }
