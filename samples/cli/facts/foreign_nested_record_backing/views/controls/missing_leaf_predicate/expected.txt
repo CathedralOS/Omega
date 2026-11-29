@@ -1,2 +1,2 @@
-cannot prove requires contract for call observed_gap
-ResidentValue
+this value's type carries no domain and the parameter it is passed for declares `u64::ResidentValue`
+while reading the body of `use_unqualified`
