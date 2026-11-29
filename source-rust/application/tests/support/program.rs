@@ -35,8 +35,23 @@ pub fn invoke(source: &str, arguments: &[&str]) -> (Output, String) {
     observations::run(&source_project(source), arguments, &["main.omg"])
 }
 
+pub fn invoke_files(files: &[(&str, &str)], arguments: &[&str]) -> (Output, String) {
+    observations::run(
+        &project::stage("omega-test-program", files),
+        arguments,
+        &["main.omg"],
+    )
+}
+
 pub fn assert_silent_return(source: &str) {
     observations::assert_silent_return(|| source_project(source), &["main.omg"]);
+}
+
+pub fn assert_files_silent_return(files: &[(&str, &str)]) {
+    observations::assert_silent_return(
+        || project::stage("omega-test-program", files),
+        &["main.omg"],
+    );
 }
 
 pub fn check_fixture(fixture: &Path) -> (Output, String) {

@@ -863,27 +863,42 @@ impl Program<'_> {
                 ));
             }
         }
-        for member in typed.data_members(data) {
-            let fields = match member {
-                DataMember::Field(field) => {
-                    arena::RootRows::from_slice(std::slice::from_ref(field))
-                }
-                DataMember::Variant(variant) => typed.data_payload_fields(variant),
-            };
-            for field in fields {
-                // Erased evidence of indexed data is the mathematical
-                // signature's to read (`families`); it must be at the
-                // header's own value binders or at numbers.
-                if field.relevance == language_core::BindingRelevance::Erased
-                    && self.names_indexed_data(field.type_reference)
-                {
-                    self.evidence_field_indices(entry, parameters, field.type_reference)?;
-                    continue;
-                }
-                self.template_type(entry, data.symbol, parameters, field.type_reference, 0)?;
-            }
+        let package_parameters = typed
+            .data_type_parameters
+            .span_or_empty(data.package_parameters);
+        if package_parameters.iter().any(|parameter| {
+            parameter.kind != TypeParameterKind::Type
+                || !typed.symbols.symbols().nodes().is_valid(parameter.symbol)
+                || typed.symbols.get(parameter.symbol).parent != data.symbol
+        }) {
+            return Err(unserved("generic data with an unsupported package witness"));
         }
-        Ok(())
+        let outer_lifetime_owner = std::mem::replace(&mut self.lifetime_owner, data.symbol);
+        let result = (|| -> Checked<()> {
+            for member in typed.data_members(data) {
+                let fields = match member {
+                    DataMember::Field(field) => {
+                        arena::RootRows::from_slice(std::slice::from_ref(field))
+                    }
+                    DataMember::Variant(variant) => typed.data_payload_fields(variant),
+                };
+                for field in fields {
+                    // Erased evidence of indexed data is the mathematical
+                    // signature's to read (`families`); it must be at the
+                    // header's own value binders or at numbers.
+                    if field.relevance == language_core::BindingRelevance::Erased
+                        && self.names_indexed_data(field.type_reference)
+                    {
+                        self.evidence_field_indices(entry, parameters, field.type_reference)?;
+                        continue;
+                    }
+                    self.template_type(entry, data.symbol, parameters, field.type_reference, 0)?;
+                }
+            }
+            Ok(())
+        })();
+        self.lifetime_owner = outer_lifetime_owner;
+        result
     }
 
     /// Form a scalar index under the static parameters of its declaration.
@@ -967,6 +982,19 @@ impl Program<'_> {
                 .iter()
                 .any(|parameter| parameter.symbol == symbol && accepts(&parameter.kind))
         };
+        let own_package_witness = |symbol: SymbolHandle| {
+            typed
+                .unique_data_definition_by_symbol(declaration)
+                .is_some_and(|data| {
+                    typed
+                        .data_type_parameters
+                        .span_or_empty(data.package_parameters)
+                        .iter()
+                        .any(|parameter| {
+                            parameter.symbol == symbol && parameter.kind == TypeParameterKind::Type
+                        })
+                })
+        };
         let type_binder: fn(&TypeParameterKind) -> bool = |kind| *kind == TypeParameterKind::Type;
         let const_binder: fn(&TypeParameterKind) -> bool =
             |kind| matches!(kind, TypeParameterKind::Const { .. });
@@ -977,7 +1005,7 @@ impl Program<'_> {
                 match typed.symbols.builtin_type_atom(*symbol) {
                     Some(Atom::Bool | Atom::Integer(_) | Atom::F32 | Atom::F64) => Ok(()),
                     Some(_) => Err(unserved()),
-                    None if own(*symbol, type_binder) => Ok(()),
+                    None if own(*symbol, type_binder) || own_package_witness(*symbol) => Ok(()),
                     None if self.data_declaration(*symbol).is_some() => {
                         self.record_at(entry, reference).map(|_| ())
                     }
@@ -1020,9 +1048,6 @@ impl Program<'_> {
                 lifetime_arguments,
                 ..
             } => {
-                if !lifetime_arguments.is_empty() {
-                    return Err(unserved());
-                }
                 // Applied at closed arguments it is a type like any other.
                 if typed.closed_data_definition(reference).is_some() {
                     return self.record_at(entry, reference).map(|_| ());
@@ -1032,6 +1057,41 @@ impl Program<'_> {
                 let applied = typed
                     .unique_data_definition_by_symbol(*base_symbol)
                     .ok_or_else(unserved)?;
+                if !lifetime_arguments.is_empty() || !applied.lifetime_parameters.is_empty() {
+                    use super::places::RetainedLifetime;
+                    use crate::source_state::type_identity::{
+                        lifetime_parameter_identity, lifetime_parameter_name,
+                    };
+                    let table = &typed.type_reference_table;
+                    let retained: Vec<RetainedLifetime<'_>> = table
+                        .operand_lifetimes(reference)
+                        .iter()
+                        .map(|region| {
+                            if region.declaration.is_valid() {
+                                RetainedLifetime::Resolved(
+                                    lifetime_parameter_name(typed, *region)
+                                        .map(|name| name.as_str()),
+                                )
+                            } else {
+                                RetainedLifetime::Open
+                            }
+                        })
+                        .collect();
+                    let owner = match table.operand_lifetime_owner(reference) {
+                        retained if retained.is_valid() => retained,
+                        _ => declaration,
+                    };
+                    super::places::lifetime_application(
+                        entry,
+                        applied.lifetime_parameters.len(),
+                        lifetime_arguments,
+                        &retained,
+                        |tag| {
+                            owner.is_valid()
+                                && lifetime_parameter_identity(typed, owner, tag).is_some()
+                        },
+                    )?;
+                }
                 let formals = typed.data_type_parameters(applied);
                 let arguments = typed
                     .type_reference_table

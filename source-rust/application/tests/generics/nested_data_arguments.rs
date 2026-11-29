@@ -65,3 +65,192 @@ fn applied_alias_cases_drive_transition_coverage_and_bindings() {
         "../fixtures/generics/run/applied_transition_heads/main.omg"
     ));
 }
+
+#[test]
+fn a_lifetime_and_static_owner_passes_its_some_witness_only_through_nested_parameters() {
+    let source = r#"
+data Outer<'a, T> {
+    inner: Inner;
+    data Inner { value: @'a T; }
+}
+data Packet<'a, T, some S> {
+    header: T;
+    payload: Payload<S>;
+    data Payload<U> { head: T; value: @'a U; }
+}
+data Item { flag: bool; }
+machine make_outer<'a>(item: @'a Item) -> Outer<'a, Item> {
+    Outer::<'a, Item> { inner: Outer::<'a, Item>::Inner { value: item } }
+}
+machine check<'a>(p: @Packet<'a, u32>::Payload<Item>) -> bool {
+    p.head == 5u32 && p.value.flag
+}
+machine exercise<'a>(item: @'a Item) -> bool {
+    let outer: Outer<'a, Item> = make_outer(item);
+    let p: Packet<'a, u32>::Payload<Item> =
+        Packet::<'a, u32>::Payload::<Item> { head: 5u32, value: item };
+    outer.inner.value.flag && check(@p)
+}
+machine main() crashes Trap {
+    let item: Item = Item { flag: true };
+    transition exercise(@item) { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+    program::assert_silent_return(source);
+
+    let constructed_package = source.replace(
+        "    outer.inner.value.flag && check(@p)",
+        "    let pkt: Packet<'a, u32> = Packet::<'a, u32> {\n        header: 5u32,\n        payload: Packet::<'a, u32>::Payload::<Item> { head: 5u32, value: item },\n    };\n    outer.inner.value.flag && check(@p) && pkt.header == 5u32",
+    );
+    let (output, report) = program::invoke(&constructed_package, &["run"]);
+    assert!(output.status.success(), "{report}");
+    assert!(report.contains("Psi exit 0"), "{report}");
+
+    let direct_some = r#"
+data Packet<'a, T, some S> {
+    header: T;
+    payload: Payload;
+    data Payload { head: T; value: @'a S; }
+}
+machine main() {}
+"#;
+    let (output, report) = program::invoke(direct_some, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("unknown type `S`"), "{report}");
+
+    let extra_owner_arg = source.replace(
+        "@Packet<'a, u32>::Payload<Item>",
+        "@Packet<'a, u32, Item>::Payload<Item>",
+    );
+    let (output, report) = program::invoke(&extra_owner_arg, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("nested data path requires 1 argument on `Packet`, received 2"),
+        "{report}"
+    );
+
+    let undeclared_lifetime = r#"
+data Holder<'x, U> { value: @'x U; }
+data Outer<'a, T> { inner: Holder<'b, T>; }
+machine main() {}
+"#;
+    let (output, report) = program::invoke(undeclared_lifetime, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report
+            .contains("this type names the lifetime `'b`, which its declaration does not declare"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_nested_alias_under_a_lifetime_generic_owner_constructs_and_runs() {
+    let source = r#"
+data Frame<'a, T> {
+    data Ref { value: @'a T; }
+    data Alias = Ref;
+}
+data Item { flag: bool; }
+machine exercise<'a>(item: @'a Item) -> bool {
+    let r: Frame<'a, Item>::Alias = Frame::<'a, Item>::Alias { value: item };
+    r.value.flag
+}
+machine main() crashes Trap {
+    let item: Item = Item { flag: true };
+    transition exercise(@item) { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+    program::assert_silent_return(source);
+
+    let undeclared = source.replace(
+        "Frame::<'a, Item>::Alias { value: item }",
+        "Frame::<'b, Item>::Alias { value: item }",
+    );
+    let (output, report) = program::invoke(&undeclared, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("lifetime argument `'b` must name a lifetime in its supplying declaration"),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_imported_nested_generic_record_decomposes_in_a_let_pattern() {
+    let env = r#"
+public data Envelope<T> {
+    data Marker [copy] { flag: bool; }
+}
+"#;
+    let main = r#"
+use env.omg;
+machine main() crashes Trap {
+    let m: |env|::Envelope<u32>::Marker = |env|::Envelope::<u32>::Marker { flag: true };
+    let |env|::Envelope<u32>::Marker { flag } = m;
+    transition flag { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+    program::assert_files_silent_return(&[("env.omg", env), ("main.omg", main)]);
+
+    let mismatched = main.replace(
+        "let |env|::Envelope<u32>::Marker { flag } = m;",
+        "let |env|::Envelope<bool>::Marker { flag } = m;",
+    );
+    let (output, report) =
+        program::invoke_files(&[("env.omg", env), ("main.omg", &mismatched)], &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains(
+            "the record pattern requires `Envelope::Marker` with `T = bool`, but this value carries `u32`"
+        ),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_owners_runtime_value_index_is_not_inherited_by_nested_data() {
+    let source = r#"
+data Frame<T, Limit: u32> {
+    value: Holder<Limit>;
+    data Holder<Bound: u32> [copy] {
+        item: T;
+    }
+}
+machine read(h: Frame<u32>::Holder<10u32>) -> u32 { h.item }
+machine main() crashes Trap {
+    let h: Frame<u32>::Holder<10u32> = Frame::<u32>::Holder::<10u32> { item: 5u32 };
+    transition read(h) == 5u32 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+    program::assert_silent_return(source);
+
+    let applied_on_owner = source.replace(
+        "Frame<u32>::Holder<10u32>",
+        "Frame<u32, 10u32>::Holder<10u32>",
+    );
+    let (output, report) = program::invoke(&applied_on_owner, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("nested data path requires 1 argument on `Frame`, received 2"),
+        "{report}"
+    );
+
+    let direct_index = r#"
+data Frame<Limit: u32> {
+    data Bad requires self.value < Limit {
+        value: u32;
+    }
+}
+machine main() {}
+"#;
+    let (output, report) = program::invoke(direct_index, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("no visible value declaration"), "{report}");
+}
