@@ -1679,6 +1679,92 @@ fn a_selected_external_observation_survives_evaluation_before_supply() {
     accounting.validate_charges().unwrap();
 }
 
+#[test]
+fn a_selected_trait_reader_uses_only_its_authorized_ticket() {
+    let original = include_str!("selected_access_plan_family.omg");
+    let constructor = "|access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(stamp)] })";
+    let policy = format!(
+        r"let mutable plan: |layout|::AccessPlan = {constructor};
+        |access|::allow_readers(@mutable plan, |layout|::AccessRegion::Subject {{ schema: schema }}, READERS);
+        plan"
+    );
+    let selected = original.replacen(constructor, &policy, 1).replace(
+        "machine number(ticket: Ticket in Stamped) -> i32 { ticket.number }",
+        r"trait Inspect { machine field(ticket: @Ticket in Stamped) -> i32 reaches none crashes none; }
+        TicketReader satisfies Inspect {
+            machine field(ticket: @Ticket in Stamped) -> i32 reaches none crashes none { ticket.number }
+        }
+        machine forward<const Ops: Inspect>(ticket: @Ticket in Stamped) -> i32 reaches none crashes none {
+            Ops::field(ticket)
+        }
+        machine number(ticket: Ticket in Stamped) -> i32 { forward::<TicketReader>(@ticket) }",
+    );
+    for reader in ["number", "Inspect::field", "complete"] {
+        let source = selected.replace("READERS", &format!("[|reflect|::callable({reader})]"));
+        let mut typed = typed_source(&source);
+        let entries = [typed.realized_machine_named("main").unwrap().symbol];
+        let request = production::TerminalSourceCompilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        };
+        evaluate(
+            &mut typed,
+            request,
+            &mut SourceCompletionAccounting::default(),
+        )
+        .unwrap();
+        let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+        let lowered = prepared_typed_trees_to_lowered_program::lower_for_publication(
+            prepared,
+            request,
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .unwrap();
+        let terminal_check_tables::TerminalCompilation::Prepared(compilation) = lowered.program()
+        else {
+            panic!("the selected Ticket reader has a concrete implementation")
+        };
+        let module = &compilation
+            .closure
+            .as_ref()
+            .expect("the selected main closure")
+            .module;
+        let check = terminal_semantics::structural_qualifications::validate_shape;
+        let denial = "this function is not allowed to read this value";
+        if reader == "complete" {
+            let denied = check(module).expect_err("an unrelated caller cannot read this Ticket");
+            assert_eq!(denied.detail, denial);
+        } else {
+            check(module).expect("the listed caller may delegate its own Ticket");
+            if reader == "Inspect::field" {
+                let mut direct = module.clone();
+                let mut calls = direct
+                    .machines
+                    .iter_mut()
+                    .flat_map(|machine| &mut machine.blocks)
+                    .flat_map(|block| &mut block.operations)
+                    .filter(|op| op.required_contract.is_some());
+                let call = calls.next().expect("the selected public call");
+                assert!(
+                    calls.next().is_none(),
+                    "this fixture makes one selected call"
+                );
+                call.required_contract = None;
+                let refused = check(&direct)
+                    .expect_err("calling the same body directly has no public authority");
+                assert_eq!(refused.detail, denial);
+            }
+        }
+    }
+}
+
 // The writer lends its permission only through the actual borrowed subject.
 // The helper is deliberately absent from the policy's writer list; ordinary
 // checked reborrowing must retain the caller's grant and its exact backing.
