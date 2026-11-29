@@ -440,8 +440,7 @@ fn a_machine_index_selects_an_opaque_owner_without_giving_a_field_record_runtime
         "data Owner<const F: Worker> { value: u8; }",
     );
     let refused = judge_activation(&record, &["preserve"])
-        .err()
-        .expect("a finite field record cannot declare a machine binder");
+        .expect_err("a finite field record cannot declare a machine binder");
     assert!(
         refused
             .iter()
