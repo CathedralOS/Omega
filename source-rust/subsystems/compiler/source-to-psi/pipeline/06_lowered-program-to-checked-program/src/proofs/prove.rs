@@ -3271,17 +3271,23 @@ impl<'a> Prover<'a> {
         None
     }
 
-    fn cast_definition(&self, value: ValueId) -> Option<(usize, &ScalarTerm)> {
+    fn value_definition(&self, value: ValueId) -> Option<(usize, &ScalarTerm)> {
         let equation = self.equations[(*self.definitions.get(value)?)?];
         let fact = &self.facts[equation];
-        let Proposition::Equal(
-            ScalarTerm::Value { id, .. },
-            ScalarTerm::IntegerExactCast { operand, .. } | ScalarTerm::IntegerWiden { operand, .. },
-        ) = fact.proposition()
+        let Proposition::Equal(ScalarTerm::Value { id, .. }, definition) = fact.proposition()
         else {
             return None;
         };
-        (*id == value).then_some((fact.axiom?, operand.as_ref()))
+        (*id == value).then_some((fact.axiom?, definition))
+    }
+
+    fn cast_definition(&self, value: ValueId) -> Option<(usize, &ScalarTerm)> {
+        let (axiom, definition) = self.value_definition(value)?;
+        match definition {
+            ScalarTerm::IntegerExactCast { operand, .. }
+            | ScalarTerm::IntegerWiden { operand, .. } => Some((axiom, operand)),
+            _ => None,
+        }
     }
 
     /// Compare mathematical values using ordered upper and lower bounds.
@@ -3365,6 +3371,12 @@ impl<'a> Prover<'a> {
         } else {
             Proposition::LessOrEqual(left.clone(), right.clone())
         };
+        if let Some(proof) = self
+            .relative_wrapping_order(right, left, &carrier_order)
+            .or_else(|| self.relative_wrapping_order(left, right, &carrier_order))
+        {
+            return Ok(proof);
+        }
         if let Some(proof) = self
             .positive_difference(&carrier_order)
             .or_else(|| self.sum_order(&carrier_order))
