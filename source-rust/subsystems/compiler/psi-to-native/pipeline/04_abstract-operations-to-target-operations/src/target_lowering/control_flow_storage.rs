@@ -1921,10 +1921,39 @@ pub(crate) mod leaf_copy {
             .structural_observation_type(function, source)
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         if transfer.is_none()
-            && let Some(home) = site.live.structural_homes.get(&source)
-            && home.has_claims()
+            && let Some((_, origin)) = site
+                .live
+                .structural_homes
+                .get(&source)
+                .and_then(|home| home.operation_result())
+            && !origin.claims.is_empty()
         {
-            return Err(LoweringError::unsupported_control_flow(function.machine));
+            // A case can carry a copyable reply beside an owned permit.
+            // Only the fields touched by this copy can duplicate custody.
+            let storage_path;
+            let path = match path {
+                abstract_operations::StructuralCopyPath::Ordinary(path) => path.as_slice(),
+                abstract_operations::StructuralCopyPath::Case(path) => {
+                    storage_path = terminal_semantics::canonical_structural_storage_path(
+                        types.values().copied(),
+                        root_type,
+                        path,
+                    )
+                    .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+                    &storage_path
+                }
+            };
+            for claim in &origin.claims {
+                if terminal_semantics::structural_claim_paths_may_overlap(
+                    types.values().copied(),
+                    root_type,
+                    &claim.path,
+                    path,
+                ) != Some(false)
+                {
+                    return Err(LoweringError::unsupported_control_flow(function.machine));
+                }
+            }
         }
         let mut relocations = Vec::new();
         let mut moved_leaves = BTreeSet::new();
