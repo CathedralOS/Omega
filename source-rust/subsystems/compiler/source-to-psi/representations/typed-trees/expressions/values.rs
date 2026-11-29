@@ -338,6 +338,7 @@ pub mod const_integer {
                 operator,
                 right,
                 policy: ArithmeticDomain::Exact,
+                policy_operands: None,
                 negation: false,
             }));
             closed_literal(&expressions, root).map(|literal| {
@@ -424,6 +425,7 @@ pub mod const_integer {
                 operator,
                 right,
                 policy,
+                policy_operands: None,
                 negation: false,
             }))
         }
@@ -1545,6 +1547,7 @@ pub mod expression {
                 let child = source.insert(ExpressionNode::Boolean(true));
                 let root = source.insert(ExpressionNode::Binary(TableBinaryExpression {
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                     left: child,
                     operator: BinaryOperator::And,
@@ -2308,6 +2311,7 @@ pub mod expression {
                         );
                         self.insert(ExpressionNode::Binary(TableBinaryExpression {
                             policy: binary.policy,
+                            policy_operands: binary.policy_operands,
                             negation: binary.negation,
                             left,
                             operator: binary.operator,
@@ -2861,6 +2865,7 @@ pub mod expression {
                         operator: BinaryOperator::Subtract,
                         right: one,
                         policy,
+                        policy_operands: None,
                         negation,
                     }))
                 };
@@ -2893,6 +2898,7 @@ pub mod expression {
                 let expected = table.insert(ExpressionNode::Boolean(true));
                 let equality = table.insert(ExpressionNode::Binary(TableBinaryExpression {
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                     left: observed,
                     operator: BinaryOperator::Equal,
@@ -2901,6 +2907,7 @@ pub mod expression {
                 let guard = table.insert(ExpressionNode::Boolean(true));
                 let condition = table.insert(ExpressionNode::Binary(TableBinaryExpression {
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                     left: equality,
                     operator: BinaryOperator::And,
@@ -4995,10 +5002,10 @@ pub mod expression {
         /// (`+%`, `+|`, `+!`); `Exact` for the bare operator. Executable code,
         /// contracts and mathematical definitions may retain this suffix for
         /// their policy-aware lowering; constant type positions reject it.
-        /// Canonical identities support raw Exact recipes. A non-Exact raw
-        /// recipe needs a complete selected operation identity, including its
-        /// carrier, and refuses until that representation is available.
+        /// A callable identity includes the selected policy and both operand carriers.
         pub policy: numerics::arithmetic::ArithmeticDomain,
+        /// Typing retains the exact operand carriers for a suffixed core operation.
+        pub policy_operands: Option<[numerics::integer_carrier::FixedInteger; 2]>,
         /// `true` when the parser formed this subtraction from prefix negation
         /// `-right`; `left` is then the implied zero. Operator selection reads
         /// it to select a declared one-operand `-` (expressions.md, "Operator
@@ -6663,6 +6670,7 @@ mod storage_ownership_tests {
             operator: BinaryOperator::Equal,
             right: leaves[8],
             policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            policy_operands: None,
             negation: false,
         }));
         let dropped = leaves[5];
