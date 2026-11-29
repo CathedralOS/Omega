@@ -1,0 +1,23 @@
+const Count: u64 = 37u64;
+
+trait Stamp<const Count: u64> {
+    machine value() -> u64 reaches none crashes none { Count }
+    machine echo(Count: u64) -> u64 reaches none crashes none { Count }
+}
+
+machine size() -> u64 reaches none crashes none terminates { 9u64 }
+Seven satisfies Stamp<7u64> {}
+Nine satisfies Stamp<size()> {}
+trait FixedStamp: Stamp<11u64> {}
+Eleven satisfies FixedStamp {}
+
+machine main() crashes Trap {
+    let direct: bool = Seven::value() == 7u64 && Nine::value() == 9u64;
+    let inherited: bool = Eleven::value() == 11u64;
+    transition direct && inherited && Seven::echo(19u64) == 19u64 && Count == 37u64 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

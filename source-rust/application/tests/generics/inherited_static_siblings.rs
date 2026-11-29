@@ -20,6 +20,11 @@ fn selected_trait_defaults_keep_their_lexical_helpers() {
 }
 
 #[test]
+fn selected_trait_defaults_read_distinct_const_arguments() {
+    assert_runs_when_interpreted_and_built("trait_default_indices");
+}
+
+#[test]
 fn selected_maps_pass_their_own_private_callback() {
     assert_runs_when_interpreted_and_built("private_map_callback");
 }
