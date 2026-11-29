@@ -149,3 +149,29 @@ fn selecting_one_subject_cannot_establish_another_subjects_payload() {
         "{report}"
     );
 }
+
+#[test]
+fn a_final_value_pattern_still_uses_its_own_subject_type() {
+    let program = |second, argument| {
+        format!(
+            r#"machine choose(flag: bool, other: {second}) {{
+    transition (flag, other) {{
+        (true, _) -> {{}},
+        (false, _) -> {{}},
+        (_, true) -> {{}},
+    }}
+}}
+machine main() {{ choose(true, {argument}); }}
+"#
+        )
+    };
+    let (valid, report) = program::invoke(&program("bool", "false"), &["--check"]);
+    assert!(valid.status.success(), "{report}");
+    let (invalid, report) = program::invoke(&program("u64", "0u64"), &["--check"]);
+    assert!(!invalid.status.success(), "{report}");
+    assert!(
+        report.contains("built-in equality cannot compare u64 with bool")
+            && report.contains("main.omg:5:13"),
+        "{report}"
+    );
+}
