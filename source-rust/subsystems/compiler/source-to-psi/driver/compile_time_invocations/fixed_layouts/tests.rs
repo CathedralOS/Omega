@@ -42,6 +42,7 @@ fn evaluate_selected(
                 bindings: &[],
                 supplies: &[],
             },
+            constant_providers: Default::default(),
             layout_scopes: scopes,
             authority: None,
             source_consent: None,

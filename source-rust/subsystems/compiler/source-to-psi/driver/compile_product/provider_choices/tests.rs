@@ -403,8 +403,13 @@ fn interpreted_build_checks_and_executes_the_provider_chosen_for_its_source() {
         .unwrap()
         .1;
         let artifact = evaluated.view();
-        let checked =
-            psi_provider_selections::logical_reach::admit_interpreted_providers(artifact).unwrap();
+        let checked = psi_provider_selections::logical_reach::admit_interpreted_providers(
+            artifact,
+            Some(
+                semantic_vocabulary::source_selections::ProductTarget::Interpreter.canonical_name(),
+            ),
+        )
+        .unwrap();
         let program = TerminalProgram::borrow(artifact).unwrap();
         let supplies = program
             .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {

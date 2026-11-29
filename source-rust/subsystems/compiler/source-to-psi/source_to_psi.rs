@@ -188,6 +188,7 @@ pub fn publish_product_source(
         StageSource {
             parsed: source.parsed,
             product: ProductSourceInputs {
+                realization_targets: &calling_targets,
                 calling_targets: &calling_targets,
                 ..source.product
             },

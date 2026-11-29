@@ -33,11 +33,22 @@ use super::{
 use crate::source_state::TypedTrees;
 use crate::source_state::references::ComputationDependencyRows;
 
+/// The evaluated Product rows available to a source constant. A row becomes
+/// an execution input only if the initializer's checked call graph selects it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ConstantProviderInputs<'a> {
+    pub targets: &'a [&'a str],
+    pub build: &'a [production::provider_choice_inputs::ProviderSelection],
+    pub defaults: &'a [production::provider_choice_inputs::TargetProviderDefaults],
+    pub native_bindings: &'a [production::provider_choice_inputs::NativeBuildSupply],
+}
+
 /// The request whose compile-time values are evaluated, with the custody
 /// every evaluation runs under.
 pub(crate) struct ValueDemand<'request> {
     pub compilation: production::TerminalSourceCompilation<'request>,
     pub layout_scopes: &'request [FixedLayoutTargetScope],
+    pub constant_providers: ConstantProviderInputs<'request>,
     pub authority: Option<Arc<PackageDeclarationScope>>,
     pub source_consent: Option<Arc<dyn InvocationSourceConsent>>,
 }
@@ -264,11 +275,13 @@ pub(crate) fn evaluate_demanded_values(
         &dependencies,
     )?;
     let mut plans = super::domain_access_plans::AccessPlans::demanded(program, &demanded);
-    let mut arguments = super::constants::Arguments::demanded(program, &demanded);
+    let mut arguments =
+        super::constants::Arguments::demanded(program, &demanded, demand.constant_providers);
     let mut initializers = super::constants::Initializers::demanded(
         program,
         &demanded,
         demand.layout_scopes,
+        demand.constant_providers,
         &dependencies,
     )?;
     settle_in_demand_order(

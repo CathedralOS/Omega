@@ -8,4 +8,5 @@ mod computed_array_extent;
 mod computed_constant_order;
 mod constant_array_index;
 mod nominal_const_extent;
+mod selected_providers;
 mod unannotated_constants;

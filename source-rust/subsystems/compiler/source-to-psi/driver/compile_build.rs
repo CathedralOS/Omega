@@ -298,6 +298,10 @@ impl CheckedBuildInvocation {
         let judged = request.judge(
             terminal_codec::TerminalPublication::Invocation,
             InvocationProviders {
+                targets: &[
+                    semantic_vocabulary::source_selections::ProductTarget::Interpreter
+                        .canonical_name(),
+                ],
                 overrides: &overrides,
                 defaults: &defaults,
             },

@@ -57,6 +57,7 @@ impl PreparedBuildMachineEntry {
 
     pub fn invoke_recorded_in_targets(
         &self,
+        provider_target: Option<&str>,
         targets: &[(&str, Option<&layout_plans::LayoutTargetFacts>)],
         accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
     ) -> Result<Vec<crate::compile_time_invocations::BuildTimeValue>, String> {
@@ -64,7 +65,7 @@ impl PreparedBuildMachineEntry {
         let module = produced.view().module();
         if !Self::uses_target_layout(module) {
             let target = InvocationTarget {
-                name: None,
+                name: provider_target,
                 layout_target: None,
                 carrier_layout: None,
                 address_model: None,
@@ -145,10 +146,12 @@ impl PreparedBuildMachineEntry {
         use terminal_interpreter::TerminalProgram;
         let program =
             TerminalProgram::borrow(produced.view()).map_err(|error| error.to_string())?;
-        let unselected =
-            psi_provider_selections::admit_provider_execution_installation(produced.view(), &[])
-                .map_err(|error| format!("source invocation provider admission: {error:?}"))?;
-        let layouts = Self::layout_supplies(produced, &unselected, target)?;
+        let providers = psi_provider_selections::logical_reach::admit_interpreted_providers(
+            produced.view(),
+            target.name,
+        )
+        .map_err(|errors| diagnostics::join_messages(&errors))?;
+        let layouts = Self::invocation_supplies(produced, &providers, target)?;
         let requirements = program
             .execution_requirements(layouts.as_ref())
             .map_err(|error| format!("source invocation demands: {error:?}"))?;
@@ -186,7 +189,7 @@ impl PreparedBuildMachineEntry {
             view,
             target.name,
             root,
-            unselected,
+            providers,
             requester,
             self.authority.as_deref().map(|scope| scope as _),
             source_selection.as_ref().map(|selection| {
@@ -202,22 +205,25 @@ impl PreparedBuildMachineEntry {
     /// the invocation runs with the geometry its target closure selected;
     /// without layout facts the program keeps no layout supply and refuses
     /// at its first layout demand.
-    fn layout_supplies(
+    fn invocation_supplies(
         produced: &production::ProducedTerminalProgram,
         providers: &psi_provider_selections::AdmittedProviderSelections,
         target: InvocationTarget<'_>,
     ) -> Result<Option<terminal_interpreter::TerminalRuntimeSupplies>, String> {
         let view = produced.view();
-        let (Some(name), Some(facts)) = (target.name, target.layout_target) else {
-            return Ok(None);
-        };
-        if view.module().layouts.target_layout_applications.is_empty() {
-            return Ok(None);
+        if let (Some(name), Some(facts)) = (target.name, target.layout_target)
+            && !view.module().layouts.target_layout_applications.is_empty()
+        {
+            let selected = psi_target_layouts::terminal_target_context(view, name);
+            let layouts = psi_target_layouts::admit_target_layouts(view, &selected, facts)
+                .map_err(|error| format!("source invocation target layouts: {error:?}"))?;
+            return Self::runtime_supplies(view, providers, Some(&selected), Some(&layouts))
+                .map(Some);
         }
-        let selected = psi_target_layouts::terminal_target_context(view, name);
-        let layouts = psi_target_layouts::admit_target_layouts(view, &selected, facts)
-            .map_err(|error| format!("source invocation target layouts: {error:?}"))?;
-        Self::runtime_supplies(view, providers, Some(&selected), Some(&layouts)).map(Some)
+        if providers.providers().next().is_some() {
+            return Self::runtime_supplies(view, providers, None, None).map(Some);
+        }
+        Ok(None)
     }
 
     fn runtime_supplies(
@@ -291,7 +297,7 @@ impl PreparedBuildMachineEntry {
             let scope = scalars.primary();
             Self::runtime_supplies(view, scope.providers(), scope.targets(), scope.layouts())?
         } else {
-            Self::layout_supplies(produced, providers, target)?
+            Self::invocation_supplies(produced, providers, target)?
                 .unwrap_or_else(|| terminal_interpreter::TerminalRuntimeSupplies::from(providers))
         };
         Ok(

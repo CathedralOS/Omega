@@ -86,6 +86,12 @@ pub(super) fn prepare_roster(
         invocation_sources: None,
         entry_applications: pass.roots.applications(),
         layout_scopes: &layout_scopes,
+        constant_providers: crate::compile_time_invocations::ConstantProviderInputs {
+            targets: build.realization_targets,
+            build: &pass.explicit_providers,
+            defaults: &pass.source_defaults,
+            native_bindings: &pass.native_supplies,
+        },
         layout_selection_authority: build.declaration_scope.clone(),
         representations: &pass.representations,
     };

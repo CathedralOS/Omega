@@ -97,10 +97,7 @@ impl FrozenSource {
             } else {
                 Some(crate::compile_product::provider_choices::prepare_in_scope(
                     &frozen,
-                    &[
-                        semantic_vocabulary::source_selections::ProductTarget::Interpreter
-                            .canonical_name(),
-                    ],
+                    providers.targets,
                     providers.overrides,
                     providers.defaults,
                     &[],
