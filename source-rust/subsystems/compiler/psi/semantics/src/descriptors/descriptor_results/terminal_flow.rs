@@ -334,12 +334,21 @@ fn adapt_flow(
         payload_scalar_parameters: BTreeMap::new(),
         payload_edge_predicates: BTreeMap::new(),
         payload_scalar_bindings: BTreeMap::new(),
-        private_observation_inputs: super::private_parameters::across_closed_observations(module, machine),
+        private_storage: super::private_parameters::across_closed_observations(module, machine),
         unresolved_contents_writes: BTreeSet::new(),
         storage_derivations: BTreeSet::new(),
         calls: BTreeMap::new(),
         normal_exits: Vec::new(),
     };
+    graph.private_storage.typed_memory = machine.operations().all(|operation| {
+        matches!(
+            crate::storage::native_borrows::required_authority(module, operation),
+            Ok(None)
+        ) && !matches!(
+            operation.kind,
+            OperationKind::PortWrite { .. } | OperationKind::RegisterAccess { .. }
+        )
+    });
     let declarations = definitions::adapt_places(machine, &mut graph)?;
     let location = |graph: &DescriptorMachine, root, path: &[StructuralPathSegment], field| {
         descriptor_location(
@@ -350,6 +359,24 @@ fn adapt_flow(
             field,
         )
     };
+    let mut private_tags = super::private_parameters::PrivateTags::new(
+        machine
+            .blocks
+            .iter()
+            .filter_map(|block| {
+                let Terminator::StructuralCase { source, path, .. } = &block.terminator else {
+                    return None;
+                };
+                if !matches!(
+                    machine.structural_place(*source)?.kind,
+                    StructuralPlaceKind::OperationResult { .. }
+                ) {
+                    return None;
+                }
+                location(&graph, *source, path, None)
+            })
+            .collect(),
+    );
     for block in &machine.blocks {
         graph.payload_scalar_parameters.insert(
             block.id,
@@ -510,6 +537,11 @@ fn adapt_flow(
                     }
                     StructuralStorageUse::Type(_) => continue,
                 };
+                let exposed = match operation.kind {
+                    OperationKind::StorageAddress { .. } => None,
+                    _ => selected.as_ref(),
+                };
+                private_tags.observe(root, exposed);
                 if let Some(selected) = selected {
                     let access = access.map(|access| {
                         (
@@ -2535,6 +2567,37 @@ fn adapt_flow(
             edge.definitions.dedup();
             *failure_successor = None;
         }
+        // The case test reads its tag. An argument on that same edge can still
+        // expose the whole value, as can a terminal invocation or cleanup.
+        for argument in block
+            .terminator
+            .successor_block_arguments()
+            .into_iter()
+            .flatten()
+            .chain(
+                block
+                    .terminator
+                    .declared_invocation()
+                    .into_iter()
+                    .flat_map(|(_, call)| call.structural_arguments),
+            )
+        {
+            private_tags.observe(
+                argument.place,
+                location(&graph, argument.place, &argument.path, None).as_ref(),
+            );
+        }
+        for (_, actions) in block.terminator.cleanup_rosters() {
+            for action in actions {
+                if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
+                    private_tags.observe(
+                        cleanup.subject.place,
+                        location(&graph, cleanup.subject.place, &cleanup.subject.path, None)
+                            .as_ref(),
+                    );
+                }
+            }
+        }
         if let Terminator::StructuralCase {
             source,
             path,
@@ -2626,6 +2689,7 @@ fn adapt_flow(
             return None;
         }
     }
+    graph.private_storage.case_tags = private_tags.finish();
     graph.finish_index_literals()
 }
 

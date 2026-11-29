@@ -762,7 +762,7 @@ fn payload_contract_at_cut(
                         }
                     }
                     None => {
-                        let private = machine.private_observation_inputs.at(current);
+                        let private = machine.private_storage.at(current);
                         clear_except(&mut after.values, |place| private.binary_search(place).is_ok());
                     }
 

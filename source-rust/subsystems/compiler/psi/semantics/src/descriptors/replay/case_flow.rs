@@ -532,13 +532,33 @@ pub(crate) fn transport<'locations>(
     let survival = Survival::new(storage, writes.as_deref());
     let keep_copy =
         |subject: &DescriptorLocation| survival.keeps(storage, subject, values::overlaps);
-    let mut cases = if writes.is_none() {
+    // Calls carry a conservative mutation ceiling for their arguments. It can
+    // leave a privately held tag intact even when their referents are unknown.
+    // The result and every consumed or replaced place still retire their facts,
+    // and the callee's checked effects are applied after this transfer.
+    let private_writes = position
+        .and_then(|at| machine.direct_call(at))
+        .filter(|call| storage.keeps_private_tags_through(call))
+        .filter(|_| writes.is_none() && !machine.private_storage.case_tags.is_empty())
+        .and(definitions);
+    let mut cases = if writes.is_none() && private_writes.is_none() {
         CurrentCases::default()
     } else {
         let mut cases = (*base.cases).clone();
-        cases
-            .facts
-            .retain(|subject, _| survival.keeps(storage, subject, values::overwrites_tag));
+        cases.facts.retain(|subject, _| {
+            survival.keeps(storage, subject, values::overwrites_tag)
+                || private_writes.is_some_and(|writes| {
+                    storage.owns_location(subject)
+                        && machine
+                            .private_storage
+                            .case_tags
+                            .binary_search(subject)
+                            .is_ok()
+                        && writes
+                            .iter()
+                            .all(|write| !values::overwrites_tag(write, subject))
+                })
+        });
         cases.copies.retain(keep_copy);
         cases
     };
