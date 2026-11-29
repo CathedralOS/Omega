@@ -883,31 +883,33 @@ impl Lowering<'_> {
         capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
         mut finish: impl FnMut(&mut Self, &Expression, Option<PlaceId>) -> Checked<()>,
     ) -> Evaluation<()> {
-        if let ExpressionKind::ShortCircuit { conjunction, .. } = &subject.kind
-            && let [(Selector::Value(pattern), first)] = arms
-            && let ExpressionKind::Boolean(expected) = pattern.kind
-            && let Some(other) = default
-        {
-            let (selected, remaining) = if expected == *conjunction {
-                (first, other)
-            } else {
-                (other, first)
-            };
-            return self.match_condition(
-                subject,
-                *conjunction,
-                (selected, remaining),
-                capture,
-                finish,
-            );
-        }
         if let Some(ValueType::Scalar(subject_type, _)) = subject.result {
-            // A match without a subject tests only its conditions.
-            let tested = if capture.is_none()
+            let tested = if let ExpressionKind::ShortCircuit { conjunction, .. } = &subject.kind
+                && let [(Selector::Value(pattern), first)] = arms
+                && let ExpressionKind::Boolean(expected) = pattern.kind
+                && let Some(other) = default
+            {
+                let (selected, remaining) = if expected == *conjunction {
+                    (first, other)
+                } else {
+                    (other, first)
+                };
+                match continuing!(self.match_condition(
+                    subject,
+                    *conjunction,
+                    (selected, remaining),
+                    capture,
+                    &mut finish,
+                )) {
+                    conditions::ConditionMatch::Dispatched => return Ok(Reached::Value(())),
+                    conditions::ConditionMatch::RemainingSubject(value) => Some(value),
+                }
+            } else if capture.is_none()
                 && arms
                     .iter()
                     .all(|(selector, _)| matches!(selector, Selector::Guard(_)))
             {
+                // A match without a subject tests only its conditions.
                 None
             } else {
                 Some(continuing!(self.scalar(subject)))

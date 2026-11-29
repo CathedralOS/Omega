@@ -42,3 +42,42 @@ fn an_arm_reached_without_the_read_cannot_assume_its_value() {
         "{report}"
     );
 }
+
+#[test]
+fn each_match_operand_runs_once_and_skips_an_unreached_crash() {
+    let source = r"
+machine next_bit(bits: @mutable u64) -> bool crashes none {
+    let before: u64 = $bits;
+    $bits = before >> 1u64;
+    (before & 1u64) == 1u64
+}
+machine stop() -> bool crashes Trap { crash Trap; }
+machine conjunction(bits: @mutable u64) -> u32 crashes Trap {
+    match next_bit(bits) && next_bit(bits) && stop() {
+        false -> 11u32, true -> 19u32,
+    }
+}
+machine disjunction(bits: @mutable u64) -> u32 crashes Trap {
+    match next_bit(bits) || next_bit(bits) || stop() {
+        true -> 17u32, false -> 23u32,
+    }
+}
+machine main() crashes Trap {
+    let mutable a: u64 = 13u64;
+    let mutable b: u64 = 10u64;
+    match conjunction(@mutable a) == 11u32 && a == 3u64
+        && disjunction(@mutable b) == 17u32 && b == 2u64 {
+        true -> {}, false -> { crash Trap; },
+    }
+}
+";
+    let (output, report) = program::invoke(source, &["--check"]);
+    assert!(output.status.success(), "{report}");
+    for arm in [
+        "the `true` arm of a match in machine `conjunction`",
+        "the `false` arm of a match in machine `disjunction`",
+    ] {
+        assert!(report.contains(arm), "{report}");
+    }
+    program::assert_silent_return(source);
+}

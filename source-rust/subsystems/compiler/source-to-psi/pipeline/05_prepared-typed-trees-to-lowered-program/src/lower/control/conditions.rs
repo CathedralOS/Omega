@@ -7,6 +7,13 @@ pub(super) struct RemainingCondition {
     pub(super) branch: crate::Branch,
 }
 
+pub(super) enum ConditionMatch {
+    Dispatched,
+    /// A later operand ended control. The preceding short-circuit edges
+    /// still supply a subject for the ordinary authored-arm dispatch.
+    RemainingSubject(ValueId),
+}
+
 impl Lowering<'_> {
     pub(super) fn match_condition(
         &mut self,
@@ -15,7 +22,7 @@ impl Lowering<'_> {
         (selected, remaining): (&Expression, &Expression),
         capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
         mut finish: impl FnMut(&mut Self, &Expression, Option<PlaceId>) -> Checked<()>,
-    ) -> Evaluation<()> {
+    ) -> Evaluation<ConditionMatch> {
         let path_len = self.path.len();
         let mut finish_arm = |this: &mut Self, arm: &Expression, value| {
             if let Some(subject) = capture {
@@ -27,12 +34,20 @@ impl Lowering<'_> {
             }
             result
         };
+        let mut selected_emitted = false;
         let exit = continuing!(self.branch_condition_chain(
             subject,
             required,
             selected.source,
-            |this, value| finish_arm(this, selected, value),
+            |this, value| {
+                selected_emitted = true;
+                finish_arm(this, selected, value)
+            },
         ));
+        if !selected_emitted {
+            self.path.truncate(path_len);
+            return Ok(Reached::Value(ConditionMatch::RemainingSubject(exit.value)));
+        }
         self.authored_arm(
             exit.branch.block,
             exit.branch.decided_in,
@@ -44,7 +59,7 @@ impl Lowering<'_> {
         self.path.truncate(path_len);
         self.slots = bound;
         result?;
-        Ok(Reached::Value(()))
+        Ok(Reached::Value(ConditionMatch::Dispatched))
     }
 
     /// Run the selected continuation when every operand has the required
