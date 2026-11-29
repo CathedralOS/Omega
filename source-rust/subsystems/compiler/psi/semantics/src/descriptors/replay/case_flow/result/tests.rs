@@ -66,7 +66,7 @@ fn machine(id: u64, root: u64, successors: &[Vec<u32>]) -> DescriptorMachine {
         payload_scalar_bindings: BTreeMap::new(),
         scalar_payload_writes: BTreeMap::new(),
         payload_invalidations: BTreeMap::new(),
-        private_observation_inputs: Default::default(),
+        private_storage: Default::default(),
         unresolved_contents_writes: BTreeSet::new(),
         storage_derivations: BTreeSet::new(),
         calls: BTreeMap::new(),
@@ -328,4 +328,41 @@ fn an_inactive_payload_can_be_excluded_only_at_its_exact_subject() {
     assert!(!facts.excludes_payload(&other_owner));
     facts.facts.insert(owner, CaseSet::singleton(selected));
     assert!(!facts.excludes_payload(&payload));
+}
+
+#[test]
+fn private_tags_require_typed_writes_through_the_entire_call_chain() {
+    let call = |target| DescriptorInvocation {
+        native_address_arguments: Vec::new(),
+        scalar_arguments: Vec::new(),
+        owner: DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap()),
+        target: DescriptorInvocationTarget::Machine(MachineId::new(target).unwrap()),
+        arguments: Vec::new(),
+        argument_contents: Vec::new(),
+        result: None,
+    };
+    let mut graph = vec![
+        machine(1, 1, &[vec![]]),
+        machine(2, 2, &[vec![]]),
+        machine(3, 3, &[vec![]]),
+    ];
+    graph[0].private_storage.case_tags.push(place(1));
+    for (index, body) in graph.iter_mut().enumerate() {
+        body.private_storage.typed_memory = true;
+        if index < 2 {
+            body.calls
+                .insert(position(0), Some(vec![call(index as u64 + 2)]));
+        }
+    }
+    let preserves = |graph: &[DescriptorMachine]| {
+        let replay = Replay::with_slot_kind(&[], graph, DescriptorSlotKind::References);
+        let storage = super::super::Storage::new(&replay, &graph[0]);
+        storage.keeps_private_tags_through(graph[0].direct_call(position(0)).unwrap())
+    };
+    assert!(preserves(&graph));
+    graph[2].private_storage.typed_memory = false;
+    assert!(!preserves(&graph));
+    graph[2].private_storage.typed_memory = true;
+    graph[2].calls.insert(position(0), None);
+    assert!(!preserves(&graph));
 }
