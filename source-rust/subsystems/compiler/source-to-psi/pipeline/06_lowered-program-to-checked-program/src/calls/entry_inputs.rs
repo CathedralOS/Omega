@@ -1617,10 +1617,47 @@ pub(crate) fn require(
     keyed.dedup_by(|left, right| left.0 == right.0);
     let clauses: Vec<_> = keyed.into_iter().map(|(_, clause)| clause).collect();
     let mut changed = Vec::new();
+    let has_runtime_indexed_store = clauses != previous
+        && target
+            .blocks
+            .iter()
+            .flat_map(|block| &block.operations)
+            .any(|operation| {
+                matches!(
+                    &operation.kind,
+                    OperationKind::StoreStructuralField { path, .. }
+                        if path.iter().any(|segment| {
+                            matches!(
+                                segment,
+                                terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+                            )
+                        })
+                )
+            });
     if clauses != previous {
         changed_contracts.insert(callee);
         changed.push(callee);
         target.contract.requires.clone_from(&clauses);
+    }
+    // An inferred index equality (such as `i == j` on a nested branch target)
+    // can resolve a runtime-indexed store whose disposition lowering could not
+    // yet classify before contract inference.
+    if has_runtime_indexed_store
+        && let Ok(plan) = terminal_semantics::plain_affine::plan_in(&elaboration.module, callee)
+        && !plan.stores.is_empty()
+        && let Some(target) = elaboration.module.machines.get_mut(machine)
+    {
+        for block in &mut target.blocks {
+            for operation in &mut block.operations {
+                if let OperationKind::StoreStructuralField { disposition, .. } = &mut operation.kind
+                    && let Ok(position) = plan
+                        .stores
+                        .binary_search_by_key(&operation.id, |(id, _)| *id)
+                {
+                    *disposition = plan.stores[position].1;
+                }
+            }
+        }
     }
     // Only a newly inserted clause belongs to this inference. An identical
     // written or type-derived condition keeps its original authority.

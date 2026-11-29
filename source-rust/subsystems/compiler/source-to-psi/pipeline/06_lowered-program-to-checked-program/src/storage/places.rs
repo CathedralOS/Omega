@@ -901,6 +901,8 @@ pub(crate) struct Reaching {
     // A later-discovered backedge retires this correspondence too.
     selector_entries: Vec<BlockId>,
     used: Option<ProgramPoint>,
+    origin_point: Option<(BlockId, usize)>,
+    checking_vacancy_closure: bool,
     #[cfg(test)]
     scanned_rows: usize,
 }
@@ -1267,6 +1269,27 @@ struct BoundPayload<'a> {
     parameter: &'a ValueDeclaration,
 }
 
+fn backing_index_selector(
+    segment: &Segment,
+) -> Option<terminal_semantics::plain_affine::IndexSelector> {
+    match segment {
+        Segment::FixedIndex(index) => Some(terminal_semantics::plain_affine::IndexSelector::Fixed(
+            *index,
+        )),
+        Segment::RuntimeIndex { selector } => Some(
+            terminal_semantics::plain_affine::IndexSelector::Runtime(*selector),
+        ),
+        _ => None,
+    }
+}
+
+fn single_inline_regions<'l, 'r>(
+    left: &'l Backing,
+    right: &'r Backing,
+) -> Option<(&'l Lineage, &'r Lineage)> {
+    left.single_inline_pair(right)
+}
+
 /// One machine's storage as the checker reads it: the stores its operations
 /// make, located in the graph, the entry contents, and the lowered
 /// declarations that say what lies beneath a place. Derived once per
@@ -1284,6 +1307,7 @@ pub(crate) struct Storage<'a> {
     float_meanings: std::cell::OnceCell<
         Result<terminal_semantics::float_meaning_sources::Sources, &'static str>,
     >,
+    index_relations: std::cell::OnceCell<terminal_semantics::plain_affine::IndexRelations>,
     types: &'a [StructuralTypeDeclaration],
     /// The same declarations by identity. Path walks read a declaration at
     /// every step, and a scan of the list costs its whole length each time.
@@ -1358,6 +1382,7 @@ impl<'a> Storage<'a> {
             read_selectors: Default::default(),
             native_write_services: Default::default(),
             float_meanings: Default::default(),
+            index_relations: Default::default(),
             arrivals: lowered
                 .blocks
                 .iter()
@@ -3615,12 +3640,52 @@ impl<'a> Storage<'a> {
             {
                 Some(suffix)
             } else if matches!(asked, Asked::Contents(_)) {
-                self.stored_scalar_suffix(tables, row, watched, budget, concerns)?
+                if let Some(suffix) =
+                    self.stored_scalar_suffix(tables, row, watched, budget, concerns)?
+                {
+                    Some(suffix)
+                } else if !matches!(
+                    row.stored,
+                    Stored::Vacated
+                        | Stored::MayChange { .. }
+                        | Stored::ViewPayload
+                        | Stored::UnknownPayloadWrite { .. }
+                ) {
+                    self.proved_index_suffix(row, watched, budget)
+                } else {
+                    None
+                }
             } else {
                 None
             };
             let Some(beneath) = beneath else {
+                if self.row_disjoint_from_watched(row, watched, budget) {
+                    return self.reaching_backing_supply(
+                        references,
+                        tables,
+                        asked,
+                        watched,
+                        (row.block, row.position - 1),
+                        0,
+                        budget,
+                        concerns,
+                    );
+                }
                 if matches!(row.stored, Stored::Vacated) {
+                    if self.vacancy_closed_before_use(references, tables, row, budget, concerns)? {
+                        return Ok(self
+                            .reaching_backing_supply(
+                                references,
+                                tables,
+                                asked,
+                                watched,
+                                (row.block, row.position - 1),
+                                0,
+                                budget,
+                                concerns,
+                            )?
+                            .without_identity());
+                    }
                     return Ok(Supply::Direct(Reached::Unestablished));
                 }
                 // A constructor first establishes its whole case, then its
@@ -4659,6 +4724,9 @@ impl<'a> Storage<'a> {
             if budget.used.is_none() {
                 budget.used = Some(self.block_point(block, up_to)?);
             }
+            if budget.origin_point.is_none() {
+                budget.origin_point = Some((block, up_to));
+            }
             // Each block is walked whole at most once, so a cycle ends the walk.
             // Allocate `walked` and `pending` only when the query leaves its
             // starting block, so same-block hits allocate nothing.
@@ -4676,15 +4744,30 @@ impl<'a> Storage<'a> {
                     {
                         budget.scanned_rows += 1;
                     }
-                    if !asked.observed_storage(budget.initialization).ended_by(
-                        resolved,
-                        row,
-                        &budget.crossed_entries,
-                    ) || budget.initialization == Initialization::WholeArray
-                        && !row.backing.definitely_contains(resolved)
-                        && self.partial_write_preserves_initialization(
-                            references, tables, row, concerns,
-                        )?
+                    let effective = asked.observed_storage(budget.initialization);
+                    let ended = effective.ended_by(resolved, row, &budget.crossed_entries)
+                        || matches!(
+                            effective,
+                            Asked::Window { by, .. }
+                                if !matches!(
+                                    row.stored,
+                                    Stored::Vacated
+                                        | Stored::MayChange { .. }
+                                        | Stored::ViewPayload
+                                        | Stored::UnknownPayloadWrite { .. }
+                                ) && self.row_covers_window_at(
+                                    row,
+                                    resolved,
+                                    by,
+                                    &budget.crossed_entries,
+                                )
+                        );
+                    if !ended
+                        || budget.initialization == Initialization::WholeArray
+                            && !row.backing.definitely_contains(resolved)
+                            && self.partial_write_preserves_initialization(
+                                references, tables, row, concerns,
+                            )?
                         || self.call_preserves_extent(references, asked, row, concerns)?
                     {
                         continue;
@@ -4953,9 +5036,240 @@ impl<'a> Storage<'a> {
             crossed_entries: vec![false; self.graph.block_count()],
             selector_entries: Vec::new(),
             used: None,
+            origin_point: None,
+            checking_vacancy_closure: false,
             #[cfg(test)]
             scanned_rows: 0,
         }
+    }
+
+    fn with_index_relations<R>(
+        &self,
+        f: impl FnOnce(&terminal_semantics::plain_affine::IndexRelations) -> R,
+    ) -> R {
+        let relations = self
+            .index_relations
+            .get_or_init(|| terminal_semantics::plain_affine::IndexRelations::new(self.lowered));
+        f(relations)
+    }
+
+    fn row_disjoint_from_watched(
+        &self,
+        row: &Logged,
+        watched: &Backing,
+        budget: &Reaching,
+    ) -> bool {
+        use terminal_semantics::plain_affine::IndexRelation;
+        let Some(use_point) = budget.used else {
+            return false;
+        };
+        let Ok((use_block, _)) = self.graph.locate(use_point) else {
+            return false;
+        };
+        let Some((left, right)) = single_inline_regions(&row.backing, watched) else {
+            return false;
+        };
+        if !left
+            .segments
+            .iter()
+            .chain(&right.segments)
+            .any(|segment| matches!(segment, Segment::RuntimeIndex { .. }))
+        {
+            return false;
+        }
+        self.with_index_relations(|relations| {
+            for segment in &left.segments {
+                if let Segment::RuntimeIndex { selector } = segment
+                    && !relations.same_evaluation(
+                        *selector,
+                        row.block,
+                        use_block,
+                        &budget.crossed_entries,
+                    )
+                {
+                    return false;
+                }
+            }
+            for segment in &right.segments {
+                if let Segment::RuntimeIndex { selector } = segment
+                    && !relations.same_evaluation(
+                        *selector,
+                        use_block,
+                        use_block,
+                        &budget.crossed_entries,
+                    )
+                {
+                    return false;
+                }
+            }
+            for (a, b) in left.segments.iter().zip(&right.segments) {
+                if let (Some(s1), Some(s2)) = (backing_index_selector(a), backing_index_selector(b))
+                {
+                    if relations.relation(use_block, s1, s2) == IndexRelation::NotEqual {
+                        return true;
+                    }
+                } else if a != b {
+                    return false;
+                }
+            }
+            false
+        })
+    }
+
+    fn proved_index_suffix<'b>(
+        &self,
+        row: &Logged,
+        watched: &'b Backing,
+        budget: &Reaching,
+    ) -> Option<&'b [Segment]> {
+        use terminal_semantics::plain_affine::IndexRelation;
+        let use_point = budget.used?;
+        let (use_block, _) = self.graph.locate(use_point).ok()?;
+        let (written, goal) = single_inline_regions(&row.backing, watched)?;
+        if written.segments.len() > goal.segments.len() {
+            return None;
+        }
+        let goal_prefix = &goal.segments[..written.segments.len()];
+        if !written
+            .segments
+            .iter()
+            .chain(goal_prefix)
+            .any(|segment| matches!(segment, Segment::RuntimeIndex { .. }))
+        {
+            return None;
+        }
+        let matched = self.with_index_relations(|relations| {
+            for segment in &written.segments {
+                if let Segment::RuntimeIndex { selector } = segment
+                    && !relations.same_evaluation(
+                        *selector,
+                        row.block,
+                        use_block,
+                        &budget.crossed_entries,
+                    )
+                {
+                    return false;
+                }
+            }
+            for segment in goal_prefix {
+                if let Segment::RuntimeIndex { selector } = segment
+                    && !relations.same_evaluation(
+                        *selector,
+                        use_block,
+                        use_block,
+                        &budget.crossed_entries,
+                    )
+                {
+                    return false;
+                }
+            }
+            for (a, b) in written.segments.iter().zip(goal_prefix) {
+                if a == b {
+                    continue;
+                }
+                let (Some(s1), Some(s2)) = (backing_index_selector(a), backing_index_selector(b))
+                else {
+                    return false;
+                };
+                if relations.relation(use_block, s1, s2) != IndexRelation::Equal {
+                    return false;
+                }
+            }
+            true
+        });
+        matched.then(|| &goal.segments[written.segments.len()..])
+    }
+
+    fn row_covers_window_at(
+        &self,
+        row: &Logged,
+        target: &Backing,
+        by: OperationId,
+        crossed: &[bool],
+    ) -> bool {
+        use terminal_semantics::plain_affine::IndexRelation;
+        let Ok((target_block, _)) = self.graph.locate(ProgramPoint::AfterOperation(by)) else {
+            return false;
+        };
+        let Some((written, goal)) = single_inline_regions(&row.backing, target) else {
+            return false;
+        };
+        if written.segments.len() > goal.segments.len() {
+            return false;
+        }
+        let goal_prefix = &goal.segments[..written.segments.len()];
+        if !written
+            .segments
+            .iter()
+            .chain(goal_prefix)
+            .any(|segment| matches!(segment, Segment::RuntimeIndex { .. }))
+        {
+            return false;
+        }
+        self.with_index_relations(|relations| {
+            for segment in goal_prefix {
+                if let Segment::RuntimeIndex { selector } = segment
+                    && !relations.same_evaluation(*selector, target_block, row.block, crossed)
+                {
+                    return false;
+                }
+            }
+            for segment in &written.segments {
+                if let Segment::RuntimeIndex { selector } = segment
+                    && !relations.same_evaluation(*selector, row.block, row.block, crossed)
+                {
+                    return false;
+                }
+            }
+            for (a, b) in written.segments.iter().zip(goal_prefix) {
+                if a == b {
+                    continue;
+                }
+                let (Some(s1), Some(s2)) = (backing_index_selector(a), backing_index_selector(b))
+                else {
+                    return false;
+                };
+                if relations.relation(row.block, s1, s2) != IndexRelation::Equal {
+                    return false;
+                }
+            }
+            true
+        })
+    }
+
+    fn vacancy_closed_before_use(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        row: &Logged,
+        budget: &Reaching,
+        concerns: Construct,
+    ) -> Checked<bool> {
+        if budget.checking_vacancy_closure {
+            return Ok(false);
+        }
+        let Some((use_block, use_up_to)) = budget.origin_point else {
+            return Ok(false);
+        };
+        if !row.backing.has_runtime_index() {
+            return Ok(false);
+        }
+        let mut sub = self.budget();
+        sub.checking_vacancy_closure = true;
+        sub.used = budget.used;
+        sub.origin_point = budget.origin_point;
+        Ok(self.reaching(
+            references,
+            tables,
+            Asked::Window {
+                backing: &row.backing,
+                by: row.operation,
+                restored: &[],
+            },
+            (use_block, use_up_to),
+            &mut sub,
+            concerns,
+        )? == Reached::Closed)
     }
 
     fn provenance_budget(&self) -> Reaching {

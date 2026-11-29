@@ -62,6 +62,20 @@ pub fn may_overlap(left: &[DescriptorPathSegment], right: &[DescriptorPathSegmen
         if left == right {
             continue;
         }
+        // Two indices into the same array may select the same element, so keep
+        // comparing deeper projections inside that shared element type.
+        if matches!(
+            (left, right),
+            (
+                DescriptorPathSegment::RuntimeIndex { .. },
+                DescriptorPathSegment::FixedIndex(_) | DescriptorPathSegment::RuntimeIndex { .. }
+            ) | (
+                DescriptorPathSegment::FixedIndex(_),
+                DescriptorPathSegment::RuntimeIndex { .. }
+            )
+        ) {
+            continue;
+        }
         // A view's extent is metadata in its descriptor, and its elements
         // are payload the descriptor permits access to: writing one never
         // changes the other.
@@ -88,7 +102,7 @@ pub fn may_overlap(left: &[DescriptorPathSegment], right: &[DescriptorPathSegmen
 #[cfg(test)]
 mod tests {
     use super::*;
-    use semantic_vocabulary::ValueId;
+    use semantic_vocabulary::{StructuralFieldId, ValueId};
 
     #[test]
     fn an_extent_is_disjoint_from_the_elements_it_bounds() {
@@ -112,5 +126,24 @@ mod tests {
             &extent,
             &[DescriptorPathSegment::UnknownContents]
         ));
+    }
+
+    #[test]
+    fn runtime_indexed_sibling_fields_do_not_overlap() {
+        let i = DescriptorPathSegment::RuntimeIndex {
+            selector: ValueId::new(1).unwrap(),
+        };
+        let j = DescriptorPathSegment::RuntimeIndex {
+            selector: ValueId::new(2).unwrap(),
+        };
+        let left = DescriptorPathSegment::Field(StructuralFieldId::new(1).unwrap());
+        let right = DescriptorPathSegment::Field(StructuralFieldId::new(2).unwrap());
+        assert!(!may_overlap(&[i, left], &[j, right]));
+        assert!(!may_overlap(
+            &[i, left],
+            &[DescriptorPathSegment::FixedIndex(0), right]
+        ));
+        assert!(may_overlap(&[i, left], &[j, left]));
+        assert!(may_overlap(&[i, left], &[j]));
     }
 }

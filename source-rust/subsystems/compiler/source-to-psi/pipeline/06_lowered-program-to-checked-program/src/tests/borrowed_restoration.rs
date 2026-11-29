@@ -41,7 +41,7 @@ fn verdict(body: &str) -> Result<Vec<String>, String> {
 }
 
 fn accepted(body: &str) {
-    assert_eq!(verdict(body).unwrap_err(), "accepted", "{body}");
+    assert_eq!(verdict(body), Err("accepted".into()), "{body}");
 }
 
 fn rejected(body: &str, rule: &str) {
@@ -1468,4 +1468,213 @@ machine build_entry() crashes Trap {
         matches!(rejected, RouteVerdict::Rejected { ref unestablished, .. } if unestablished.iter().any(|row| row.detail.contains("a replacement must be stored"))),
         "{rejected:?}"
     );
+}
+
+const AMBIGUOUS_INDEX_STORE: &str = "an indexed store targets a collection with an open vacancy, and the index is neither proved equal to the vacant slot nor proved distinct from it";
+
+#[test]
+fn runtime_indexed_borrowed_array_element_move_and_restore() {
+    // Positive: move and restore at the exact same runtime index.
+    accepted(
+        "machine edit(p: @mutable [Inner; 4], i: u64) requires i < 4 {\n\
+         let old: Inner = move p[i];\n\
+         p[i] = move old;\n\
+         }\n",
+    );
+
+    // Positive: restore at another runtime index proved equal by `requires i == j`.
+    accepted(
+        "machine edit_eq(p: @mutable [Inner; 4], i: u64, j: u64) requires i < 4 && j < 4 && i == j {\n\
+         let old: Inner = move p[i];\n\
+         p[j] = move old;\n\
+         }\n",
+    );
+
+    // Positive: mix fixed and runtime indices under proved equality.
+    accepted(
+        "machine edit_fixed_from_runtime(p: @mutable [Inner; 4], i: u64) requires i < 4 && i == 0u64 {\n\
+         let old: Inner = move p[i];\n\
+         p[0u64] = move old;\n\
+         }\n",
+    );
+    accepted(
+        "machine edit_runtime_from_fixed(p: @mutable [Inner; 4], i: u64) requires i < 4 && i == 0u64 {\n\
+         let old: Inner = move p[0u64];\n\
+         p[i] = move old;\n\
+         }\n",
+    );
+
+    // Positive: swap two distinct runtime-indexed elements under `requires i != j`.
+    accepted(
+        "machine swap(p: @mutable [Inner; 4], i: u64, j: u64) requires i < 4 && j < 4 && i != j {\n\
+         let a: Inner = move p[i];\n\
+         let b: Inner = move p[j];\n\
+         p[i] = move b;\n\
+         p[j] = move a;\n\
+         }\n",
+    );
+
+    // Positive: replace an occupied sibling `p[j]` under `i != j`, then restore `p[i]`.
+    accepted(
+        "machine replace_other(p: @mutable [Inner; 4], i: u64, j: u64, fresh: Inner) requires i < 4 && j < 4 && i != j {\n\
+         let old: Inner = move p[i];\n\
+         p[j] = move fresh;\n\
+         p[i] = move old;\n\
+         }\n",
+    );
+
+    // Positive: nested field at a runtime index, reading a sibling field while vacant.
+    accepted(
+        "machine edit_nested(p: @mutable [Holder; 4], i: u64, j: u64) -> u32 requires i < 4 && j < 4 && i == j {\n\
+         let old: Inner = move p[i].inner;\n\
+         let tag: u32 = p[j].tag;\n\
+         p[j].inner = move old;\n\
+         tag\n\
+         }\n",
+    );
+
+    // Positive: branch-guarded equality (`transition i == j`).
+    accepted(
+        "machine edit_branch(p: @mutable [Inner; 4], i: u64, j: u64) requires i < 4 && j < 4 {\n\
+         transition i == j {\n\
+             true -> same(p, i, j),\n\
+             false -> diff(p, i)\n\
+         }\n\
+         machine same(p: @mutable [Inner; 4], i: u64, j: u64) {\n\
+             let old: Inner = move p[i];\n\
+             p[j] = move old;\n\
+         }\n\
+         machine diff(p: @mutable [Inner; 4], i: u64) {\n\
+             let old: Inner = move p[i];\n\
+             p[i] = move old;\n\
+         }\n\
+         }\n",
+    );
+
+    // Positive: linear element moved out and restored at `j` under `i == j`, and swapped under `i != j`.
+    accepted(
+        "data LinearCell [linear] { value: u32; }\n\
+         machine edit_linear(p: @mutable [LinearCell; 4], i: u64, j: u64) requires i < 4 && j < 4 && i == j {\n\
+         let old: LinearCell = move p[i];\n\
+         p[j] = move old;\n\
+         }\n\
+         machine swap_linear(p: @mutable [LinearCell; 4], i: u64, j: u64) requires i < 4 && j < 4 && i != j {\n\
+         let a: LinearCell = move p[i];\n\
+         let b: LinearCell = move p[j];\n\
+         p[i] = move b;\n\
+         p[j] = move a;\n\
+         }\n",
+    );
+
+    // Negative: unrestored runtime-indexed move.
+    rejected(
+        "machine missing_restore(p: @mutable [Inner; 4], i: u64) -> Inner requires i < 4 {\n\
+         let old: Inner = move p[i];\n\
+         old\n\
+         }\n",
+        NOT_RESTORED,
+    );
+
+    // Negative: storing to `p[j]` under `requires i != j` displaces `p[j]` and leaves `p[i]` vacant.
+    rejected(
+        "machine wrong_index_neq(p: @mutable [Inner; 4], i: u64, j: u64) requires i < 4 && j < 4 && i != j {\n\
+         let old: Inner = move p[i];\n\
+         p[j] = move old;\n\
+         }\n",
+        NOT_RESTORED,
+    );
+
+    // Negative: storing to `p[j]` with no proved relation between `i` and `j` is refused.
+    rejected(
+        "machine unproved_index_store(p: @mutable [Inner; 4], i: u64, j: u64) requires i < 4 && j < 4 {\n\
+         let old: Inner = move p[i];\n\
+         p[j] = move old;\n\
+         }\n",
+        AMBIGUOUS_INDEX_STORE,
+    );
+
+    // Negative: double move of `p[i]`.
+    rejected(
+        "machine double_move_same(p: @mutable [Inner; 4], i: u64) requires i < 4 {\n\
+         let a: Inner = move p[i];\n\
+         let b: Inner = move p[i];\n\
+         p[i] = move a;\n\
+         }\n",
+        USED_VACANT,
+    );
+
+    // Negative: second move of `p[j]` without proving `i != j`.
+    rejected(
+        "machine double_move_unproved(p: @mutable [Inner; 4], i: u64, j: u64) requires i < 4 && j < 4 {\n\
+         let a: Inner = move p[i];\n\
+         let b: Inner = move p[j];\n\
+         p[i] = move a;\n\
+         p[j] = move b;\n\
+         }\n",
+        USED_VACANT,
+    );
+
+    // Negative: observing `p[i].value` or `p[j].value` (without `i != j`) while `p[i]` is vacant.
+    rejected(
+        "machine read_vacant_same(p: @mutable [Inner; 4], i: u64) -> u32 requires i < 4 {\n\
+         let old: Inner = move p[i];\n\
+         let peek: u32 = p[i].value;\n\
+         p[i] = move old;\n\
+         peek\n\
+         }\n",
+        USED_VACANT,
+    );
+    rejected(
+        "machine read_vacant_unproved(p: @mutable [Inner; 4], i: u64, j: u64) -> u32 requires i < 4 && j < 4 {\n\
+         let old: Inner = move p[i];\n\
+         let peek: u32 = p[j].value;\n\
+         p[i] = move old;\n\
+         peek\n\
+         }\n",
+        USED_VACANT,
+    );
+}
+
+#[test]
+fn runtime_indexed_borrowed_array_restoration_executes_in_psi() {
+    let source = r#"
+data Cell { value: u32; }
+
+machine edit_eq(p: @mutable [Cell; 4], i: u64, j: u64, replacement: Cell) -> Cell
+    requires i < 4 && j < 4 && i == j
+{
+    let old: Cell = move p[i];
+    p[j] = move replacement;
+    old
+}
+
+machine swap(p: @mutable [Cell; 4], i: u64, j: u64)
+    requires i < 4 && j < 4 && i != j
+{
+    let a: Cell = move p[i];
+    let b: Cell = move p[j];
+    p[i] = move b;
+    p[j] = move a;
+}
+
+machine main() crashes Trap {
+    let mutable cells: [Cell; 4] = [
+        Cell { value: 10u32 },
+        Cell { value: 20u32 },
+        Cell { value: 30u32 },
+        Cell { value: 40u32 }
+    ];
+    let removed: Cell = edit_eq(@mutable cells, 1u64, 1u64, Cell { value: 99u32 });
+    swap(@mutable cells, 1u64, 3u64);
+    let ok: bool = removed.value == 20u32
+        && cells[0u64].value == 10u32
+        && cells[1u64].value == 40u32
+        && cells[2u64].value == 30u32
+        && cells[3u64].value == 99u32;
+    transition ok { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() { crash Trap; }
+}
+"#;
+    execute_restoration(source);
 }
