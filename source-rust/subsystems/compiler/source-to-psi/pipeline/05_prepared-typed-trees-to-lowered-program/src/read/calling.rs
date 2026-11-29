@@ -1067,6 +1067,7 @@ mod header_reading_tests {
                     operator: BinaryOperator::And,
                     right: negation,
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                 }));
         for expression in [predicate, negation] {

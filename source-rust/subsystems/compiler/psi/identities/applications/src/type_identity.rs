@@ -1239,7 +1239,7 @@ mod index {
             | IndexForm::CaseComponent
             | IndexForm::MutableBorrow
             | IndexForm::WriteOnlyBorrow => compound(reader, visitor, expression),
-            IndexForm::Add
+            operator @ (IndexForm::Add
             | IndexForm::And
             | IndexForm::BitwiseAnd
             | IndexForm::BitwiseOr
@@ -1257,7 +1257,40 @@ mod index {
             | IndexForm::ShiftLeft
             | IndexForm::ShiftRight
             | IndexForm::Subtract
-            | IndexForm::CaseMembership => compound(reader, visitor, |reader, visitor| {
+            | IndexForm::CaseMembership) => compound(reader, visitor, |reader, visitor| {
+                if reader.peek::<Label>() == Some(Label::Domain) {
+                    if !matches!(
+                        operator,
+                        IndexForm::Add
+                            | IndexForm::Subtract
+                            | IndexForm::Multiply
+                            | IndexForm::Divide
+                            | IndexForm::Modulo
+                            | IndexForm::ShiftLeft
+                            | IndexForm::ShiftRight
+                    ) || ArithmeticDomain::from_name(&reader.atom(Label::Domain, visitor)?)
+                        .is_none()
+                    {
+                        return Err(Error::MalformedIdentity);
+                    }
+                    let mut carrier = || {
+                        reader.expect(b',')?;
+                        numerics::integer_carrier::FixedInteger::from_decimal_spelling(
+                            &reader.atom(Label::Type, visitor)?,
+                        )
+                        .ok_or(Error::MalformedIdentity)
+                    };
+                    let [left, right] = [carrier()?, carrier()?];
+                    if !matches!(operator, IndexForm::ShiftLeft | IndexForm::ShiftRight)
+                        && left != right
+                    {
+                        return Err(Error::MalformedIdentity);
+                    }
+                    reader.expect(b',')?;
+                    expression(reader, visitor)?;
+                    reader.expect(b',')?;
+                    return expression(reader, visitor);
+                }
                 let licensed = reader.peek::<Label>() == Some(Label::Operation);
                 if licensed {
                     embedded_operation(reader, visitor)?;
@@ -2350,6 +2383,34 @@ fn scoped<T>(
 #[cfg(test)]
 mod signature_region_tests {
     use super::*;
+
+    #[test]
+    fn word_policy_identity_checks_operand_carriers_and_operation() {
+        fn accepts(identity: &str) -> bool {
+            let mut reader = framing::Reader::new(identity);
+            index::expression(&mut reader, &mut DeclarationIdentitySyntax { depth: 0 }).is_ok()
+                && reader.finish().is_ok()
+        }
+        let addition = "add(domain(Wrapping),type(i8),type(i8),integer(127),integer(1))";
+        assert!(accepts(addition));
+        assert!(accepts(&addition.replace("Wrapping", "Trapping")));
+        assert!(accepts(&addition.replace("Wrapping", "Saturating")));
+        assert!(accepts(
+            "shift-left(domain(Wrapping),type(i8),type(u16),integer(1),integer(2))"
+        ));
+        for invalid in [
+            addition.replace("Wrapping", "Exact"),
+            addition.replace("Wrapping", "unknown"),
+            addition.replacen("type(i8)", "type(u8)", 1),
+            addition.replacen("type(i8)", "type(i16)", 1),
+            addition.replace("i8", "i08"),
+            addition.replacen("type(i8),", "", 1),
+            addition.replace("add(", "equal("),
+            addition.replace("add(", "bitwise-and("),
+        ] {
+            assert!(!accepts(&invalid), "{invalid}");
+        }
+    }
 
     #[test]
     fn schema_regions_describe_binders_without_admitting_value_regions() {

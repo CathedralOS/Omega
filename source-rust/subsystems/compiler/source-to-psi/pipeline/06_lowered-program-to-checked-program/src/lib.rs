@@ -566,6 +566,8 @@ pub(crate) struct ElaborationView<'a> {
 
 pub(crate) struct PreparedDischarge<'l> {
     structures: Option<MachineStructures>,
+    reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
+    invalidated_analyses: Vec<usize>,
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     unreached: Unreached,
     law_instances: Vec<MachineId>,
@@ -687,9 +689,14 @@ pub(crate) fn prepare_discharge<'l>(
         .collect();
     let identities =
         identities.map(|table| equality::check_identity_table(&scope.source().module, table));
-    let (inferred_calls, inferred_results, structures) = scope.into_inferred();
+    let (inferred_calls, inferred_results, structures, reusable_analyses, mut invalidated_analyses) =
+        scope.into_inferred();
+    invalidated_analyses.sort_unstable();
+    invalidated_analyses.dedup();
     Ok(PreparedDischarge {
         structures,
+        reusable_analyses,
+        invalidated_analyses,
         inhabitation,
         unreached,
         law_instances,
@@ -712,6 +719,8 @@ pub(crate) fn finish_discharge<'m>(
 ) -> Checked<Discharge> {
     let PreparedDischarge {
         structures,
+        reusable_analyses: _,
+        invalidated_analyses: _,
         inhabitation,
         unreached,
         law_instances,
@@ -858,9 +867,12 @@ pub(crate) fn discharge_inner(
     laws: &[laws::LawJudgment],
     activity: &mut ProofSearchActivity,
 ) -> Checked<Discharge> {
-    let prepared = prepare_discharge(elaboration, laws, None, activity)?;
+    let mut prepared = prepare_discharge(elaboration, laws, None, activity)?;
+    let reusable = prepared.reusable_analyses.take();
+    let invalidated = std::mem::take(&mut prepared.invalidated_analyses);
     let module = &elaboration.module;
-    let analyses = terminal_semantics::ModuleAnalyses::new(module).map_err(|error| {
+    let analyses =
+        ReplayScope::build_analyses(module, reusable, &invalidated).map_err(|error| {
         refusal(
             RefusalReason::Unsupported,
             error.machine(),
@@ -3453,6 +3465,136 @@ fn decide_identity(
     }
 }
 
+pub(crate) struct CachedArrivalEvidence {
+    goal: Proposition,
+    assumptions: Vec<Proposition>,
+    axioms: Vec<Proposition>,
+    certificate: CertificateEnvelope,
+    fact: AcceptedFact,
+}
+
+impl CachedArrivalEvidence {
+    fn matches(&self, goal: &Proposition, hypotheses: &Hypotheses) -> bool {
+        self.goal == *goal
+            && self.assumptions == hypotheses.assumptions
+            && self.axioms == hypotheses.axioms
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn decide_indexed_cached(
+    context: &PropositionContext,
+    graph: &Graph,
+    tables: &MachineTables,
+    knowledge: &mut KnowledgeIndex<'_>,
+    id: MachineId,
+    obligation: ObligationId,
+    point: ProgramPoint,
+    goal: Proposition,
+    unreached: &[ValueId],
+    cache: &std::sync::Mutex<Vec<Option<CachedArrivalEvidence>>>,
+    slot: usize,
+    activity: &mut ProofSearchActivity,
+) -> Checked<Evidence> {
+    if !activity.has_full_search_allowance() || goal == Proposition::Truth {
+        return decide_indexed(
+            context, graph, tables, knowledge, id, obligation, point, goal, unreached, activity,
+        );
+    }
+    let lookup = |goal: &Proposition, hypotheses: &Hypotheses| -> Option<Evidence> {
+        let guard = cache.lock().expect("verified arrivals cache");
+        guard
+            .get(slot)
+            .and_then(|entry| entry.as_ref())
+            .filter(|entry| entry.matches(goal, hypotheses))
+            .map(|entry| Evidence {
+                goal: goal.clone(),
+                assumptions: hypotheses.assumption_rows.clone(),
+                axioms: hypotheses.axiom_rows.clone(),
+                certificate: entry.certificate.clone(),
+                fact: entry.fact.clone(),
+            })
+    };
+    let store = |goal: &Proposition, hypotheses: &Hypotheses, evidence: &Evidence| {
+        let mut guard = cache.lock().expect("verified arrivals cache");
+        if let Some(cell) = guard.get_mut(slot) {
+            *cell = Some(CachedArrivalEvidence {
+                goal: goal.clone(),
+                assumptions: hypotheses.assumptions.clone(),
+                axioms: hypotheses.axioms.clone(),
+                certificate: evidence.certificate.clone(),
+                fact: evidence.fact.clone(),
+            });
+        }
+    };
+    let concerns = Construct::Obligation(obligation);
+    match knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)? {
+        NarrowedKnowledge::Narrowed(narrowed) => {
+            if let Some(evidence) = lookup(&goal, &narrowed) {
+                return Ok(evidence);
+            }
+            if let Ok(certificate) = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &narrowed.assumptions,
+                &narrowed.axioms_for(&goal),
+                unreached,
+                activity,
+            ) {
+                let goal_copy = goal.clone();
+                let narrowed_copy = narrowed.clone();
+                let evidence = verify(context, id, obligation, goal, narrowed, certificate)?;
+                store(&goal_copy, &narrowed_copy, &evidence);
+                return Ok(evidence);
+            }
+            let full = knowledge.full(graph, tables, id, concerns, point)?;
+            if let Some(evidence) = lookup(&goal, &full) {
+                return Ok(evidence);
+            }
+            let certificate = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &full.assumptions,
+                &full.axioms_for(&goal),
+                unreached,
+                activity,
+            )?;
+            let goal_copy = goal.clone();
+            let full_copy = full.clone();
+            let evidence = verify(context, id, obligation, goal, full, certificate)?;
+            store(&goal_copy, &full_copy, &evidence);
+            Ok(evidence)
+        }
+        NarrowedKnowledge::All(hypotheses) => {
+            if let Some(evidence) = lookup(&goal, &hypotheses) {
+                return Ok(evidence);
+            }
+            let certificate = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &hypotheses.assumptions,
+                &hypotheses.axioms_for(&goal),
+                unreached,
+                activity,
+            )?;
+            let goal_copy = goal.clone();
+            let hypotheses_copy = hypotheses.clone();
+            let evidence = verify(context, id, obligation, goal, hypotheses, certificate)?;
+            store(&goal_copy, &hypotheses_copy, &evidence);
+            Ok(evidence)
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn decide_indexed(
     context: &PropositionContext,
@@ -4441,6 +4583,7 @@ fn formed_observation_axioms<'a>(
 
 /// The knowledge available where an obligation sits, split as the kernel
 /// takes it: assumptions and semantic axioms, with their rows.
+#[derive(Clone)]
 pub(crate) struct Hypotheses {
     pub(crate) assumption_rows: Vec<KnowledgeId>,
     pub(crate) axiom_rows: Vec<KnowledgeId>,

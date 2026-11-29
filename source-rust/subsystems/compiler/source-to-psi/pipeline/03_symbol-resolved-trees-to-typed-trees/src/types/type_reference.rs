@@ -2269,6 +2269,7 @@ pub(crate) mod const_arguments {
                         program.expression_table.insert(ExpressionNode::Binary(
                             TableBinaryExpression {
                                 policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                                policy_operands: None,
                                 negation: false,
                                 left,
                                 operator: BinaryOperator::Add,

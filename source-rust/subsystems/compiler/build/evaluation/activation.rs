@@ -170,6 +170,11 @@ pub struct ReturnedBuild {
 }
 
 impl ReturnedBuild {
+    /// Authored output captured by this normally returned Build activation.
+    pub fn captured_log(&self) -> &[u8] {
+        self.output.log.as_bytes()
+    }
+
     /// Replace this activation's issued coordinates with their frozen subjects after return.
     pub fn resolve_validation_requests(
         &mut self,

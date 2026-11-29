@@ -209,6 +209,13 @@ descriptors and synchronous-entry rows
 of marker 257 and the flat term tables. Every earlier module marker rejects at
 the header; decoding cannot supply its missing records.
 
+The counted structural identity in a callable contract can include a suffixed
+integer operation. Its canonical text puts `domain`, the left `type` and the
+right `type` before the operand expressions, for example
+`add(domain(Wrapping),type(i8),type(i8),integer(127),integer(1))`.
+Older readers reject these new expressions. Existing bare expressions keep
+their encoding and the enclosing wire fields retain their lengths and tags.
+
 Content terms do not nest: a separation's members are projections, so a
 separated member that is itself a separation rejects, and content terms keep
 their inline encoding.

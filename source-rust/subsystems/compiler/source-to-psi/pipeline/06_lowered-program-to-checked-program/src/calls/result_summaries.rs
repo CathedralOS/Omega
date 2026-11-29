@@ -164,7 +164,9 @@ pub(crate) fn infer(
             for &id in &wave {
                 visited.insert(id);
             }
-            let analyses = terminal_semantics::ModuleAnalyses::new(&scope.source().module);
+            let (reusable, invalidated) = scope.take_reusable_analyses();
+            let analyses =
+                crate::ReplayScope::build_analyses(&scope.source().module, reusable, &invalidated);
             let evaluated: Vec<_> = if wave.len() >= 2 && activity.has_full_search_allowance() {
                 let scope_ref: &crate::ReplayScope<'_> = scope;
                 let unreached_ref: &crate::Unreached = unreached;
@@ -203,6 +205,9 @@ pub(crate) fn infer(
                     })
                     .collect()
             };
+            if let Ok(analyses) = analyses {
+                scope.put_reusable_analyses(analyses.into_reusable());
+            }
             let mut publications = Vec::new();
             let mut evaluated = evaluated;
             for (_, _, _, local_activity) in &mut evaluated {
@@ -234,7 +239,9 @@ pub(crate) fn infer(
             // A descriptor row includes the scalar postconditions of its callees.
             // One immutable revision serves the whole wave, until the next machine
             // can observe a proposed contract via a direct or indirect call.
-            let analyses = terminal_semantics::ModuleAnalyses::new(&scope.source().module);
+            let (reusable, invalidated) = scope.take_reusable_analyses();
+            let analyses =
+                crate::ReplayScope::build_analyses(&scope.source().module, reusable, &invalidated);
             let mut dependent = arena::IdSet::new();
             let mut publications = Vec::new();
             while let Some(&id) = remaining.peek() {
@@ -269,6 +276,9 @@ pub(crate) fn infer(
                     mark_callers(scope, id, &mut dependent);
                     publications.push(proposal);
                 }
+            }
+            if let Ok(analyses) = analyses {
+                scope.put_reusable_analyses(analyses.into_reusable());
             }
             for proposal in publications {
                 scope.summarize(proposal)?;

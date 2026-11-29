@@ -91,7 +91,7 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
     machine bad_value(main: @mutable Main) {
         |console|::Console::write_line("FAIL: wrong nested value field (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
@@ -105,7 +105,7 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
     machine bad_bonus(main: @mutable Main) {
         |console|::Console::write_line("FAIL: wrong nested bonus field (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 
@@ -119,7 +119,7 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
     machine bad_count(main: @mutable Main) {
         |console|::Console::write_line("FAIL: wrong counter value (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
 
@@ -133,7 +133,7 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
     machine bad_multiplier(main: @mutable Main) {
         |console|::Console::write_line("FAIL: wrong nested multiplier field (exit 75)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(75);
     }
 
@@ -151,14 +151,14 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
     machine bad_result(main: @mutable Main) {
         |console|::Console::write_line("FAIL: wrong combined result (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(74);
     }
 
     machine good(main: @mutable Main) {
         |console|::Console::write_line("PASS: 40 + 20 + 2*5 = 70 from nested fields (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 }

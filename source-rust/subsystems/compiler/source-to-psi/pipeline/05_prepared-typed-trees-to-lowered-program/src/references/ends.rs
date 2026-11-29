@@ -85,12 +85,17 @@ pub(crate) fn install(
     tables: &mut CheckTables,
     sources: &mut IdTable<MachineId, MachineSources>,
     further: &mut Vec<terminal_check_tables::Refusal>,
+    carried: Option<terminal_semantics::ReusableModuleAnalyses>,
+    dirty: &[usize],
     parallel: bool,
-) -> Checked<()> {
+) -> Checked<(
+    Option<terminal_semantics::ReusableModuleAnalyses>,
+    Vec<usize>,
+)> {
     let mut unsupported: Vec<terminal_check_tables::Refusal> = Vec::new();
     let (candidates, advance, carried) = {
         let module = &*module;
-        let walks = ModuleWalks::new(module);
+        let walks = ModuleWalks::from_reusable(module, carried, dirty);
         let candidates = walks
             .reference_end_candidates()
             .map_err(|error| candidates_refusal(error, sources))?;
@@ -141,7 +146,7 @@ pub(crate) fn install(
     // Note: re-planning reads `sources_ref` only when a machine's `plan` errors.
     // The inserted `ReleaseReference` ops are unpositioned, and `sources_ref` is
     // unchanged for existing operations, so `sources_ref` stays exact during `plan`.
-    crate::lower::machine_order::plan_then_apply_from_advance(
+    let (carried, dirty) = crate::lower::machine_order::plan_then_apply_from_advance(
         module,
         advance,
         carried,
@@ -341,7 +346,7 @@ pub(crate) fn install(
         further.append(&mut unsupported);
         return Err(first);
     }
-    Ok(())
+    Ok((carried, dirty))
 }
 
 #[cfg(test)]

@@ -85,6 +85,7 @@ pub fn resolve_build_sources(
     let acquired = acquisitions.retain_root(acquired)?;
     let mut host = SourceHost {
         staged: false,
+        check_log: None,
         root_programs: inputs.programs,
         root_network: inputs.network,
         session,
@@ -224,8 +225,11 @@ impl ExecutedBuild {
     }
 }
 
+type BuildLogSink<'a> = &'a dyn Fn(&[u8]) -> std::io::Result<()>;
+
 struct SourceHost<'session, 'policy> {
     staged: bool,
+    check_log: Option<BuildLogSink<'session>>,
     root_programs: package_compilation::build_execution::BuildProgramInvocation,
     root_network: package_compilation::build_execution::BuildNetworkInvocation,
     session: &'session mut PackageBuildSession,
@@ -684,10 +688,11 @@ pub fn open_products(
 /// A catalog may produce check subjects only when the invocation requests a check.
 enum OpenPurpose<'a> {
     Product,
-    Check,
+    Check(BuildLogSink<'a>),
     Member(
         &'a AcquiredBuildSource,
         &'a Arc<crate::resolution::source::LocalWorkspaceMembers>,
+        BuildLogSink<'a>,
     ),
 }
 
@@ -748,7 +753,7 @@ fn open_products_with(
     let staged = !matches!(input, ProjectInput::File(_));
     let preparation = open_timings
         .record_result(OPEN_PREPARE, || match purpose {
-            OpenPurpose::Member(source, _) => {
+            OpenPurpose::Member(source, ..) => {
                 crate::operations::LocalProjectPreparation::for_unlocked_member(
                     source, profiles, offline,
                 )
@@ -778,12 +783,12 @@ fn open_products_with(
             _ => None,
         };
         let acquired = match (&purpose, selected) {
-            (OpenPurpose::Member(source, _), _) => (*source).clone(),
+            (OpenPurpose::Member(source, ..), _) => (*source).clone(),
             (_, Some(selection)) => preparation.acquire_selected_root(selection)?,
             (_, None) => preparation.acquire_root()?,
         };
         let mut acquisitions = preparation.source_acquisitions()?;
-        if let OpenPurpose::Member(_, members) = purpose {
+        if let OpenPurpose::Member(_, members, _) = purpose {
             acquisitions.local_members = Some(Arc::clone(members));
         }
         let acquired = acquisitions.retain_root(acquired)?;
@@ -792,6 +797,10 @@ fn open_products_with(
         }
         let mut host = SourceHost {
             staged,
+            check_log: match purpose {
+                OpenPurpose::Product => None,
+                OpenPurpose::Check(log) | OpenPurpose::Member(_, _, log) => Some(log),
+            },
             root_programs: root_inputs.programs,
             root_network: root_inputs.network,
             session: &mut session,
@@ -803,7 +812,7 @@ fn open_products_with(
             active: Vec::new(),
             settled: Vec::new(),
         };
-        let entry = if matches!(purpose, OpenPurpose::Check)
+        let entry = if matches!(purpose, OpenPurpose::Check(_))
             && root.file_name().is_some_and(|name| name == "main.omg")
         {
             acquired.entry_path()
@@ -821,7 +830,7 @@ fn open_products_with(
         let returned = executed.stage;
         let name = match returned.returned().declaration() {
             Some(build_declarations::BuildDeclaration::Workspace(_)) => match purpose {
-                OpenPurpose::Check => {
+                OpenPurpose::Check(_) => {
                     preparation.require_unlocked_anonymous()?;
                     return Ok(OpenedRoot::Catalog(
                         returned.settle_workspace_declaration()?,
