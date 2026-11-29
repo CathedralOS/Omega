@@ -203,6 +203,7 @@ impl<'scope> Initializers<'scope> {
         if found.is_empty() {
             return Ok(Self {
                 jobs: Vec::new(),
+                providers,
                 values,
             });
         }
