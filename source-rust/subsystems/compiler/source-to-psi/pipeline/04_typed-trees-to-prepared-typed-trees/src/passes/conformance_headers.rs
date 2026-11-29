@@ -7,7 +7,6 @@ pub(crate) fn prepare(program: &mut TypedTrees) -> Result<(), &'static str> {
     let mut requests = Vec::new();
     let mut request = |receiver: AppliedTraitScope<'_>, required: &signature::StateSignature| {
         if !required.type_parameters.is_empty()
-            || !required.lifetime_parameters.is_empty()
             || receiver.keeps_declared_signatures(program)
             || program.require_receiving_trait_operands(&receiver).is_err()
         {

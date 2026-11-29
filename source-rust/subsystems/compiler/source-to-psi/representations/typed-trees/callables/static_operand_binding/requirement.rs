@@ -59,9 +59,12 @@ pub fn prepare_requirement_in_scope(
     if parameters.is_empty() && scope.keeps_declared_signatures(program) {
         return Ok(None);
     }
-    if !requirement.lifetime_parameters.is_empty() {
+    if !program
+        .static_machine_application_lifetimes(application)
+        .is_empty()
+    {
         return Err(unserved(
-            "a requirement application still has its own lifetime parameters",
+            "a requirement application still has its own lifetime arguments",
         ));
     }
     if parameters.len() != arguments.len() {
