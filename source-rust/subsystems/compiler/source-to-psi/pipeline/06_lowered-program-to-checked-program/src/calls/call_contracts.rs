@@ -506,7 +506,11 @@ fn empty_release_returns_memberships(
                 _ => false,
             })
         });
-        unconditional && prerequisites.is_some_and(|missing| missing.is_empty()) && authorized
+        // The closure includes the domain being issued. The issuer discharges
+        // that row; the returned backing must already satisfy every dependency.
+        unconditional
+            && authorized
+            && prerequisites.is_some_and(|missing| missing.iter().all(|row| row.id == *id))
     })
 }
 
