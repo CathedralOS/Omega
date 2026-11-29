@@ -39,8 +39,7 @@ fn compiler_builtin_execution(
     boundary_format: Option<semantic_vocabulary::IeeeFloatFormat>,
 ) -> Option<CompilerBuiltinExecution> {
     match identity {
-        CompilerIntrinsicExecutionIdentity::FixedActivation(_)
-        | CompilerIntrinsicExecutionIdentity::TaskRegisterActivate
+        CompilerIntrinsicExecutionIdentity::TaskRegisterActivate
         | CompilerIntrinsicExecutionIdentity::TaskRegisterRead
         | CompilerIntrinsicExecutionIdentity::SegmentReload(_)
         | CompilerIntrinsicExecutionIdentity::SegmentRead(_) => None,
@@ -56,6 +55,12 @@ fn compiler_builtin_execution(
                 operation,
             })
         }
+        CompilerIntrinsicExecutionIdentity::FixedActivation(operation) => Some(
+            CompilerBuiltinExecution::FixedActivation(target_operations::FixedActivationBinding {
+                boundary,
+                operation,
+            }),
+        ),
         CompilerIntrinsicExecutionIdentity::EmptyRunRelease => {
             Some(CompilerBuiltinExecution::EmptyRunRelease)
         }

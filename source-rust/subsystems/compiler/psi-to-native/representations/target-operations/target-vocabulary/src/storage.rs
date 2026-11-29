@@ -27,6 +27,24 @@ pub enum TargetStructuralHomeLayout {
 }
 
 impl TargetStructuralHomeLayout {
+    /// A caller using a tagged result must agree with every case's payload location.
+    pub fn checked_shape(
+        &self,
+        ty: StructuralTypeId,
+        geometry: &calling_conventions::terminal_layout::NativeGeometry<'_>,
+    ) -> Option<ValueShape> {
+        let declaration = geometry.declaration(ty).ok()?;
+        let expected = if matches!(
+            declaration.shape,
+            terminal_psi::sum_or_mixed_shape_pattern!()
+        ) {
+            Self::Sum(geometry.sum_layout(ty).ok()?)
+        } else {
+            Self::Aggregate(geometry.shape(ty).ok()?)
+        };
+        (self == &expected).then_some(expected.shape())
+    }
+
     pub const fn shape(&self) -> ValueShape {
         match self {
             Self::Aggregate(shape) => *shape,

@@ -2253,6 +2253,7 @@ dependencies = [
  "installation-conditions",
  "language-core",
  "layout-plans",
+ "legalized-operations",
  "native-binding-admission",
  "native-intrinsics",
  "numeric-intrinsic-admission",

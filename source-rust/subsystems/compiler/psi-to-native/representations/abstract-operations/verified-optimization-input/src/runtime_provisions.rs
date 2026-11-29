@@ -96,6 +96,28 @@ pub struct TerminalRuntimeHostProvision {
     pub realization: target_operations::BoundarySettlementRealization,
 }
 
+impl TerminalRuntimeHostProvision {
+    pub fn from_settlement(
+        settlement: &provider_admission::AdmittedBoundarySettlement<'_>,
+    ) -> Option<Self> {
+        // Psi runs an admitted worker itself. Its native stack adapter has no
+        // host import or source-declared foreign calling convention.
+        if let provider_admission::AdmittedBoundaryExecution::CompilerBuiltin(builtin) =
+            settlement.execution
+            && matches!(
+                builtin.execution(),
+                target_operations::CompilerBuiltinExecution::FixedActivation(_)
+            )
+        {
+            return None;
+        }
+        Some(Self {
+            boundary: settlement.boundary,
+            realization: settlement.realization.clone(),
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 struct RuntimeHostRequirement<A> {
     boundary: BoundaryMachineId,

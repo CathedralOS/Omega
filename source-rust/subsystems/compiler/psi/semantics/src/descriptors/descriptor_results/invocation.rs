@@ -517,10 +517,25 @@ pub fn writable_descriptor_slots(
 ) -> Option<Vec<DescriptorLocation>> {
     let ty = *place_types.get(&actual.place)?;
     let selected = descriptor_location(types, actual.place, ty, &actual.path, None);
+    let inventory = slot_kind.inventory(types, actual.place, ty)?;
+    // A whole owned argument moves its hidden loans with it. A borrowed
+    // argument or an unknown referent cannot establish that transfer.
+    if !inventory.unknown_contents.is_empty() {
+        let argument_type = crate::runtime_structural_path_tip(types.iter(), ty, &actual.path)?;
+        if actual.access != StructuralAccess::Owned
+            || selected.is_none()
+            || argument_type.is_copyable()
+            || inventory
+                .unknown_contents
+                .iter()
+                .any(|packet| packet.kind != UnknownContentsKind::Value)
+        {
+            return None;
+        }
+    }
     Some(
-        slot_kind
-            .slots(types, actual.place, ty)?
-            .into_iter()
+        inventory
+            .into_observations()
             .filter(|slot| {
                 !slot.path.is_empty()
                     && selected
@@ -574,4 +589,48 @@ pub fn public_realizations(
         }
     }
     Some(realizations)
+}
+
+#[cfg(test)]
+#[test]
+fn moving_an_opaque_owner_invalidates_the_loans_inside_that_value() {
+    let ty = StructuralTypeId::new(1).unwrap();
+    let home = PlaceId::new(1).unwrap();
+    let mut types = [StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        id: ty,
+        identity: terminal_psi::TerminalIdentityIndex::ABSENT,
+        owns_linear_claim: true,
+        no_code_affine_cleanup: false,
+        multiplicity: terminal_psi::StructuralMultiplicity::Linear,
+        descriptor_cleanup: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::BorrowingOpaque {
+            lifetime_count: std::num::NonZeroU32::MIN,
+        },
+        scalar_restriction: None,
+    }];
+    let places = BTreeMap::from([(home, ty)]);
+    let mut argument = StructuralArgument {
+        place: home,
+        path: Vec::new(),
+        access: StructuralAccess::Owned,
+    };
+    let kind = DescriptorSlotKind::References;
+    let hidden = DescriptorLocation {
+        root: home,
+        path: vec![DescriptorPathSegment::UnknownContents],
+    };
+    assert_eq!(
+        writable_descriptor_slots(&types, &places, &argument, kind),
+        Some(vec![hidden])
+    );
+    argument.access = StructuralAccess::MutableBorrow;
+    assert!(writable_descriptor_slots(&types, &places, &argument, kind).is_none());
+    argument.access = StructuralAccess::Owned;
+    types[0].multiplicity = terminal_psi::StructuralMultiplicity::Unrestricted;
+    types[0].owns_linear_claim = false;
+    assert!(writable_descriptor_slots(&types, &places, &argument, kind).is_none());
 }

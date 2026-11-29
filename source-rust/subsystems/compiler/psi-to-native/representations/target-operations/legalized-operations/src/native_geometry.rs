@@ -303,7 +303,9 @@ mod tests {
         owner.multiplicity = terminal_psi::StructuralMultiplicity::Linear;
         let witnesses = [witness.id];
         let homes = [runtime_abi::ExecutionOwnerHome::for_target(owner.id, target).unwrap()];
-        let rows = [witness, reference, owner];
+        let mut other_owner = owner.clone();
+        other_owner.id = StructuralTypeId::new(4).unwrap();
+        let rows = [witness, reference, owner, other_owner];
         let package = StorageLayoutInputs {
             package_witnesses: &witnesses,
             ..Default::default()
@@ -322,7 +324,18 @@ mod tests {
         assert_eq!(package_only.shape(rows[1].id).unwrap().byte_size, 16);
         assert!(package_only.shape(rows[2].id).is_err());
         assert_eq!(with_owner.shape(rows[1].id).unwrap().byte_size, 16);
-        assert_eq!(with_owner.shape(rows[2].id).unwrap().byte_size, 8);
+        let owner_shape = ValueShape::integer(8, 8);
+        assert_eq!(with_owner.shape(rows[2].id), Ok(owner_shape));
+        assert_eq!(
+            geometry::owned_storage_shape(rows[2].id, with_owner),
+            Some(owner_shape)
+        );
+        assert_eq!(
+            geometry::owned_storage_shape(rows[2].id, package_only),
+            None
+        );
+        assert_eq!(geometry::owned_storage_shape(rows[0].id, with_owner), None);
+        assert_eq!(geometry::owned_storage_shape(rows[3].id, with_owner), None);
     }
 
     #[test]

@@ -1127,7 +1127,8 @@ fn fixed_activation_sizes_a_staged_worker_and_does_not_substitute_a_windows_stac
     use calling_conventions::{
         CallSignature, CallingPolicy, ValueShape, evaluate_ordinary_boundary_entry_plan,
     };
-    use entry_planning::fixed_activation::FixedActivationLayout;
+    use entry_planning::fixed_activation::plan_transfer;
+    use post_allocation_machine::adapters::AdapterOperation;
     use target::TargetProfile;
     let artifact = constant_artifact(false);
     for profile in [TargetProfile::LinuxX64, TargetProfile::WindowsX64] {
@@ -1155,18 +1156,34 @@ fn fixed_activation_sizes_a_staged_worker_and_does_not_substitute_a_windows_stac
                     &[],
                 )
                 .unwrap();
-                let layout = FixedActivationLayout::for_worker(frame, transport);
+                let planned = plan_transfer(frame, transport);
                 if profile == TargetProfile::WindowsX64 {
                     assert_eq!(
-                        layout.unwrap_err(),
+                        planned.unwrap_err(),
                         "fixed activation has no stack-transfer layout for this target entry"
                     );
                 } else {
-                    let layout = layout.unwrap();
-                    // This leaf needs no local frame, but its call still pushes a
-                    // return address below the aligned top on the retained stack.
+                    let (layout, transfer) = planned.unwrap();
+                    let job_frame = transfer
+                        .transfer()
+                        .job
+                        .operations
+                        .iter()
+                        .find_map(|operation| match operation {
+                            AdapterOperation::Frame {
+                                bytes, enter: true, ..
+                            } => Some(*bytes),
+                            _ => None,
+                        })
+                        .expect("the scalar result travels through the job adapter");
+                    // This leaf has no local frame. The call into the adapter and
+                    // its call into the leaf each push an eight-byte return address.
+                    let demand = u64::from(job_frame) + 2 * 8;
                     let stack = layout.stack_range();
-                    assert_eq!(stack.end - stack.start, 16);
+                    assert_eq!(
+                        stack.end - stack.start,
+                        demand.next_multiple_of(layout.alignment())
+                    );
                     assert!(layout.fits(0x1000, stack.end));
                     assert!(!layout.fits(0x1000, stack.end - 1));
                 }

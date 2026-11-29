@@ -954,7 +954,8 @@ pub(crate) mod normalized_foreign {
         call: &LegalizedNormalizedForeignCall,
     ) -> register_model::RegisterConstraintFamily {
         match call.binding.mechanism {
-            target_vocabulary::NormalizedForeignCallMechanism::Import { .. }
+            target_vocabulary::NormalizedForeignCallMechanism::FixedActivation(_)
+            | target_vocabulary::NormalizedForeignCallMechanism::Import { .. }
             | target_vocabulary::NormalizedForeignCallMechanism::CompilerImport { .. }
             | target_vocabulary::NormalizedForeignCallMechanism::BuildImport { .. }
             | target_vocabulary::NormalizedForeignCallMechanism::Component { .. }
@@ -1099,6 +1100,23 @@ pub(crate) mod normalized_foreign {
         }
         let plan = &call.binding.boundary_entry_plan;
         let operands = call.binding.operand_placements();
+        // The compiler's worker adapter exchanges Omega values in their native
+        // storage layout, including tagged results such as Ready or Rejected.
+        let call_value_shape = |ty, storage| {
+            if matches!(
+                &call.binding.mechanism,
+                target_vocabulary::NormalizedForeignCallMechanism::FixedActivation(_)
+            ) {
+                Ok(storage)
+            } else {
+                calling_conventions::classified_boundary_shape(
+                    ty,
+                    source.geometry(),
+                    plan.call.policy,
+                )
+                .map_err(|_| invalid!())
+            }
+        };
         if call.binding.native_target() != Some(environment.target())
             || !call.binding.has_valid_entry_mechanism()
             || !call.binding.matches_execution(call.provider_execution)
@@ -1406,12 +1424,7 @@ pub(crate) mod normalized_foreign {
                     if !admitted_root {
                         return Err(invalid!());
                     }
-                    let classified = calling_conventions::classified_boundary_shape(
-                        projected_type,
-                        source.geometry(),
-                        plan.call.policy,
-                    )
-                    .map_err(|_| invalid!())?;
+                    let classified = call_value_shape(projected_type, projected_shape)?;
                     (projected_shape, classified)
                 }
                 terminal_psi::StructuralAccess::SharedBorrow
@@ -1422,12 +1435,7 @@ pub(crate) mod normalized_foreign {
                             && declaration.shape.is_borrowed_view_byte_sequence()
                     });
                     if descriptor {
-                        let classified = calling_conventions::classified_boundary_shape(
-                            projected_type,
-                            source.geometry(),
-                            plan.call.policy,
-                        )
-                        .map_err(|_| invalid!())?;
+                        let classified = call_value_shape(projected_type, projected_shape)?;
                         (
                             ValueShape::borrowed_reference(
                                 projected_shape.byte_size,
@@ -1513,11 +1521,10 @@ pub(crate) mod normalized_foreign {
             ) => {
                 let (producer, result) = home.operation_result().ok_or_else(|| invalid!())?;
                 source.structural.as_ref().ok_or_else(|| invalid!())?;
-                let storage = crate::instruction_selection::structural_inputs::structural_reference_input::shape(
-                    result.structural_type,
-                    source.geometry(),
-                )
-                .ok_or_else(|| invalid!())?;
+                let storage = home
+                    .layout
+                    .checked_shape(result.structural_type, source.geometry())
+                    .ok_or_else(|| invalid!())?;
                 let expected_codec =
                     TargetBoundaryResult::declared_reference_codec(result.structural_type, |id| {
                         source.geometry().declaration(id).ok()
@@ -1528,12 +1535,7 @@ pub(crate) mod normalized_foreign {
                     let descriptor = runtime_abi::ScalarReferenceLayout::NATIVE;
                     ValueShape::integer(descriptor.address_byte_size, descriptor.alignment)
                 } else {
-                    calling_conventions::classified_boundary_shape(
-                        result.structural_type,
-                        source.geometry(),
-                        plan.call.policy,
-                    )
-                    .map_err(|_| invalid!())?
+                    call_value_shape(result.structural_type, storage)?
                 };
                 if Some(producer) != invocation_site.operation()
                     || call.result.scalar_reference_codec() != expected_codec
@@ -1541,8 +1543,6 @@ pub(crate) mod normalized_foreign {
                         source,
                         result.place,
                     ) != Some((producer, result))
-                    || home.layout
-                        != target_vocabulary::TargetStructuralHomeLayout::Aggregate(storage)
                     || placement.shape != shape
                 {
                     return Err(invalid!());
