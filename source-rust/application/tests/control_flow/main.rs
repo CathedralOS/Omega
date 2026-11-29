@@ -11,6 +11,7 @@ mod inlined_scalar_arguments;
 mod nested_package_alias;
 mod parenthesized_guard;
 mod record_callback_loop;
+mod some_reader;
 mod straight_line_loop_value;
 mod unit_callable_alias;
 

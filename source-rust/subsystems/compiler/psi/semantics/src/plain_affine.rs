@@ -683,18 +683,6 @@ fn index(raw: u64) -> Result<usize, Error> {
         .ok_or(Error::malformed("zero or oversized dense identity"))
 }
 
-fn storage_root(used: terminal_psi::StructuralStorageUse<'_>) -> Option<PlaceId> {
-    use terminal_psi::StructuralStorageUse;
-    match used {
-        StructuralStorageUse::Place(root)
-        | StructuralStorageUse::Canonical { root, .. }
-        | StructuralStorageUse::ObservedField { root, .. } => Some(root),
-        StructuralStorageUse::Projection(projection) => Some(projection.root),
-        StructuralStorageUse::Element { descriptor, .. } => Some(descriptor.root),
-        StructuralStorageUse::Type(_) => None,
-    }
-}
-
 // Cleanup is output of this analysis, never an observation that keeps its
 // own root alive. Only actual outgoing values and case selection are inputs.
 fn terminator_roots(terminator: &terminal_psi::Terminator) -> Vec<PlaceId> {
@@ -979,7 +967,7 @@ fn live_entries(
                 .kind
                 .storage_uses()
                 .into_iter()
-                .filter_map(|(storage, _)| storage_root(storage))
+                .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
             {
                 observe(before, used)?;
             }
@@ -1174,7 +1162,7 @@ pub fn borrowed_address_liveness(
                 .kind
                 .storage_uses()
                 .into_iter()
-                .filter_map(|(storage, _)| storage_root(storage))
+                .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
             {
                 retain(place, position);
             }
