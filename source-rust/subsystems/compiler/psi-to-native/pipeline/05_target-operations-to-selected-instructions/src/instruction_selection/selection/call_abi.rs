@@ -1100,6 +1100,23 @@ pub(crate) mod normalized_foreign {
         }
         let plan = &call.binding.boundary_entry_plan;
         let operands = call.binding.operand_placements();
+        // The compiler's worker adapter exchanges Omega values in their native
+        // storage layout, including tagged results such as Ready or Rejected.
+        let call_value_shape = |ty, storage| {
+            if matches!(
+                &call.binding.mechanism,
+                target_vocabulary::NormalizedForeignCallMechanism::FixedActivation(_)
+            ) {
+                Ok(storage)
+            } else {
+                calling_conventions::classified_boundary_shape(
+                    ty,
+                    source.geometry(),
+                    plan.call.policy,
+                )
+                .map_err(|_| invalid!())
+            }
+        };
         if call.binding.native_target() != Some(environment.target())
             || !call.binding.has_valid_entry_mechanism()
             || !call.binding.matches_execution(call.provider_execution)
@@ -1407,12 +1424,7 @@ pub(crate) mod normalized_foreign {
                     if !admitted_root {
                         return Err(invalid!());
                     }
-                    let classified = calling_conventions::classified_boundary_shape(
-                        projected_type,
-                        source.geometry(),
-                        plan.call.policy,
-                    )
-                    .map_err(|_| invalid!())?;
+                    let classified = call_value_shape(projected_type, projected_shape)?;
                     (projected_shape, classified)
                 }
                 terminal_psi::StructuralAccess::SharedBorrow
@@ -1423,12 +1435,7 @@ pub(crate) mod normalized_foreign {
                             && declaration.shape.is_borrowed_view_byte_sequence()
                     });
                     if descriptor {
-                        let classified = calling_conventions::classified_boundary_shape(
-                            projected_type,
-                            source.geometry(),
-                            plan.call.policy,
-                        )
-                        .map_err(|_| invalid!())?;
+                        let classified = call_value_shape(projected_type, projected_shape)?;
                         (
                             ValueShape::borrowed_reference(
                                 projected_shape.byte_size,
@@ -1529,12 +1536,24 @@ pub(crate) mod normalized_foreign {
                     let descriptor = runtime_abi::ScalarReferenceLayout::NATIVE;
                     ValueShape::integer(descriptor.address_byte_size, descriptor.alignment)
                 } else {
-                    calling_conventions::classified_boundary_shape(
-                        result.structural_type,
-                        source.geometry(),
-                        plan.call.policy,
+                    call_value_shape(result.structural_type, storage)?
+                };
+                let declaration = source
+                    .geometry()
+                    .declaration(result.structural_type)
+                    .map_err(|_| invalid!())?;
+                let layout = if matches!(
+                    declaration.shape,
+                    terminal_psi::sum_or_mixed_shape_pattern!()
+                ) {
+                    target_vocabulary::TargetStructuralHomeLayout::Sum(
+                        source
+                            .geometry()
+                            .sum_layout(result.structural_type)
+                            .map_err(|_| invalid!())?,
                     )
-                    .map_err(|_| invalid!())?
+                } else {
+                    target_vocabulary::TargetStructuralHomeLayout::Aggregate(storage)
                 };
                 if Some(producer) != invocation_site.operation()
                     || call.result.scalar_reference_codec() != expected_codec
@@ -1542,8 +1561,7 @@ pub(crate) mod normalized_foreign {
                         source,
                         result.place,
                     ) != Some((producer, result))
-                    || home.layout
-                        != target_vocabulary::TargetStructuralHomeLayout::Aggregate(storage)
+                    || home.layout != layout
                     || placement.shape != shape
                 {
                     return Err(invalid!());
