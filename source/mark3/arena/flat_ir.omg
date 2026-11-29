@@ -46,6 +46,9 @@ public const TY_ARRAY: u16 = 6;      // Fixed array `[T; N]` (elem_type on Place
 public const TY_BORROW: u16 = 7;     // Shared borrow `@T`.
 public const TY_BORROW_MUT: u16 = 8; // Mutable borrow `@mutable T`.
 public const TY_U16: u16 = 9;        // Unsigned 16-bit integer.
+public const TY_SLICE: u16 = 10;     // Borrowed slice `@[u8]`.
+public const TY_U32_WRAP: u16 = 11;  // `u32 in Wrapping`.
+public const TY_U64_WRAP: u16 = 12;  // `u64 in Wrapping`.
 public const TY_DATA_BASE: u16 = 100; // User `data` decl_id (1..63) has TypeId = 100 + decl_id.
 
 // --- Place, Val, and Inst kind vocabularies (0 = ZII sentinel / None) ---
@@ -94,6 +97,9 @@ public const OP_DEREF_FIELD_READ: u8 = 31;  // dst = ValId, arg0 = borrow PlaceI
 public const OP_DEREF_FIELD_WRITE: u8 = 32; // dst = borrow PlaceId, arg0 = ValId, imm = field_index
 public const OP_ADD_WRAP: u8 = 33;    // dst = ValId, wrapping add (no overflow obligation)
 public const OP_SUB_WRAP: u8 = 34;    // dst = ValId, wrapping sub (no underflow obligation)
+public const OP_SLICE_LEN: u8 = 35;   // dst = ValId (u64), arg0 = slice PlaceId
+public const OP_SLICE_READ: u8 = 36;  // dst = ValId (u8), arg0 = slice PlaceId, arg1 = idx ValId
+public const OP_MAKE_SLICE: u8 = 37;  // dst = ValId (ptr to 2-slot hdr), arg0 = arr PlaceId, imm = len
 
 // --- Flat POD records ---
 

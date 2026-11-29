@@ -472,6 +472,19 @@ machine emit_binop(out: @mutable OutputBuffer, p_cnt: u64, dst_v: u64, a0: u64, 
     }
 }
 
+// Wrapping ADD/SUB: optional `89 C0` (mov eax, eax) truncates u32 wrap to modulo 2^32.
+machine emit_wrap_binop(out: @mutable OutputBuffer, p_cnt: u64, dst_v: u64, a0: u64, a1: u64, alu_op: u8, is_u32: bool) -> bool {
+    transition p_cnt <= 64 && dst_v > 0 && dst_v <= 128 && a0 > 0 && a0 <= 128 && a1 > 0 && a1 <= 128 {
+        true -> do_wrap(out, p_cnt + a0, p_cnt + a1, p_cnt + dst_v, alu_op, is_u32),
+        _ -> false
+    }
+    machine do_wrap(out: @mutable OutputBuffer, s0: u64, s1: u64, sd: u64, alu_op: u8, is_u32: bool) -> bool {
+        let ok: bool = emit_rbp_op(out, 139, s0) && emit_rbp_op(out, alu_op, s1);
+        let trunc_ok: bool = match is_u32 { true -> (push_u8(out, 137) && push_u8(out, 192)), _ -> true };
+        ok && trunc_ok && emit_rbp_op(out, 137, sd)
+    }
+}
+
 machine emit_return(out: @mutable OutputBuffer, p_cnt: u64, ret_v: u64) -> bool {
     transition {
         ret_v == 0 -> emit_epilogue(out),
@@ -783,6 +796,8 @@ public machine emit_x64_append(ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out: 
             ins.op == |fir|::OP_STORE       -> emit_store(ir, out, p_slots, ins.dst, ins.arg0),
             ins.op == |fir|::OP_ADD_TRAP    -> emit_binop(out, p_slots, ins.dst, ins.arg0, ins.arg1, 3),  // 0x03 = ADD
             ins.op == |fir|::OP_SUB_TRAP    -> emit_binop(out, p_slots, ins.dst, ins.arg0, ins.arg1, 43), // 0x2B = SUB
+            ins.op == |fir|::OP_ADD_WRAP    -> emit_wrap_binop(out, p_slots, ins.dst, ins.arg0, ins.arg1, 3, ins.type_id == |fir|::TY_U32_WRAP),
+            ins.op == |fir|::OP_SUB_WRAP    -> emit_wrap_binop(out, p_slots, ins.dst, ins.arg0, ins.arg1, 43, ins.type_id == |fir|::TY_U32_WRAP),
             ins.op == |fir|::OP_CMP_LT      -> emit_cmp(out, p_slots, ins.dst, ins.arg0, ins.arg1, 146),  // 0x92 = setb
             ins.op == |fir|::OP_CMP_LE      -> emit_cmp(out, p_slots, ins.dst, ins.arg0, ins.arg1, 150),  // 0x96 = setbe
             ins.op == |fir|::OP_CMP_EQ      -> emit_cmp(out, p_slots, ins.dst, ins.arg0, ins.arg1, 148),  // 0x94 = sete

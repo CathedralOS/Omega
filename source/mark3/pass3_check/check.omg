@@ -136,21 +136,25 @@ public machine lifecycle_example() -> bool {
 
 machine carrier_max(ty: u16) -> u64 {
     transition {
-        ty == |fir|::TY_BOOL -> 1,
-        ty == |fir|::TY_U8   -> 255,
-        ty == |fir|::TY_U16  -> 65535,
-        ty == |fir|::TY_U32  -> 4294967295,
-        ty == |fir|::TY_U64  -> 18446744073709551615,
+        ty == |fir|::TY_BOOL     -> 1,
+        ty == |fir|::TY_U8       -> 255,
+        ty == |fir|::TY_U16      -> 65535,
+        ty == |fir|::TY_U32      -> 4294967295,
+        ty == |fir|::TY_U64      -> 18446744073709551615,
+        ty == |fir|::TY_U32_WRAP -> 4294967295,
+        ty == |fir|::TY_U64_WRAP -> 18446744073709551615,
         _ -> 0
     }
 }
 
 machine carrier_bits(ty: u16) -> u64 {
     transition {
-        ty == |fir|::TY_U8  -> 8,
-        ty == |fir|::TY_U16 -> 16,
-        ty == |fir|::TY_U32 -> 32,
-        ty == |fir|::TY_U64 -> 64,
+        ty == |fir|::TY_U8       -> 8,
+        ty == |fir|::TY_U16      -> 16,
+        ty == |fir|::TY_U32      -> 32,
+        ty == |fir|::TY_U64      -> 64,
+        ty == |fir|::TY_U32_WRAP -> 32,
+        ty == |fir|::TY_U64_WRAP -> 64,
         _ -> 0
     }
 }
@@ -501,6 +505,28 @@ machine check_sub_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> b
     machine record(dst: u64, lo: u64, hi: u64, cs: @mutable CheckState) -> bool
     requires dst < 128 {
         cs.val_lo[dst] = lo;
+        cs.val_hi[dst] = hi;
+        cs.val_known[dst] = 1;
+        true
+    }
+}
+
+machine check_wrap_bin_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    let ty_ok: bool = ins.type_id == |fir|::TY_U32_WRAP || ins.type_id == |fir|::TY_U64_WRAP;
+    transition ty_ok && ins.dst > 0 && ins.dst < 128 && ins.arg0 > 0 && ins.arg0 < 128 && ins.arg1 > 0 && ins.arg1 < 128 {
+        true -> verify(ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine verify(ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, a0 < 128, a1 < 128 {
+        transition cs.val_known[a0] == 1 && cs.val_known[a1] == 1 {
+            true -> record(dst, carrier_max(ins.type_id), cs),
+            _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+    machine record(dst: u64, hi: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128 {
+        cs.val_lo[dst] = 0;
         cs.val_hi[dst] = hi;
         cs.val_known[dst] = 1;
         true
@@ -1271,6 +1297,8 @@ machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk
             ins.op == |fir|::OP_STORE     -> check_store_inst(ir, ins, idx, cs),
             ins.op == |fir|::OP_ADD_TRAP  -> check_add_inst(ins, idx, cs),
             ins.op == |fir|::OP_SUB_TRAP  -> check_sub_inst(ins, idx, cs),
+            ins.op == |fir|::OP_ADD_WRAP  -> check_wrap_bin_inst(ins, idx, cs),
+            ins.op == |fir|::OP_SUB_WRAP  -> check_wrap_bin_inst(ins, idx, cs),
             ins.op == |fir|::OP_CMP_LT    -> check_cmp_inst(ins, idx, cs),
             ins.op == |fir|::OP_CMP_LE    -> check_cmp_inst(ins, idx, cs),
             ins.op == |fir|::OP_CMP_EQ    -> check_cmp_inst(ins, idx, cs),
