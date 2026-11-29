@@ -249,6 +249,7 @@ fn assign_program_symbols(
     width is a const parameter or must be computed) names the family head,
     which is installed for the same reason.
 */
+#[derive(Default)]
 pub(crate) struct SpelledIntegers {
     carriers: Vec<numerics::integer_carrier::FixedInteger>,
     family_heads: bool,
@@ -261,34 +262,67 @@ impl SpelledIntegers {
             symbols.install_integer_families();
         }
     }
+
+    fn record_carrier(&mut self, carrier: numerics::integer_carrier::FixedInteger) {
+        if symbols::BuiltinTypeAtom::Integer(carrier)
+            .roster_ordinal()
+            .is_none()
+        {
+            self.carriers.push(carrier);
+        }
+    }
+
+    fn record_name(&mut self, name: &str) {
+        if matches!(name, "u" | "i") {
+            self.family_heads = true;
+        } else if let Some(carrier) =
+            numerics::integer_carrier::FixedInteger::from_decimal_spelling(name)
+        {
+            self.record_carrier(carrier);
+        }
+    }
+
+    fn record_selection(
+        &mut self,
+        syntax: &syntax_trees::SyntaxTrees,
+        argument: &syntax_trees::expression::StaticMachineArgument,
+    ) {
+        for name in &argument.path {
+            self.record_name(name.as_str(syntax));
+        }
+        if let Some(application) = &argument.application {
+            self.record_application(syntax, application);
+        }
+    }
+
+    fn record_application(
+        &mut self,
+        syntax: &syntax_trees::SyntaxTrees,
+        application: &syntax_trees::expression::StaticSymbolApplication,
+    ) {
+        for argument in &application.arguments {
+            self.record_selection(syntax, argument);
+        }
+        if let Some(member) = syntax.expressions.static_member(application.member) {
+            self.record_selection(syntax, member);
+        }
+    }
 }
 
 pub(crate) fn spelled_integers(syntax: &syntax_trees::SyntaxTrees) -> SpelledIntegers {
     use syntax_trees::expression::ExpressionNode;
     use syntax_trees::types::TypeReferenceNode;
-    let mut carriers = Vec::new();
-    let mut spelled = |carrier: Option<numerics::integer_carrier::FixedInteger>| {
-        if let Some(carrier) = carrier
-            && symbols::BuiltinTypeAtom::Integer(carrier)
-                .roster_ordinal()
-                .is_none()
-        {
-            carriers.push(carrier);
-        }
-    };
-    let mut family_heads = false;
+    let mut integers = SpelledIntegers::default();
     for (_, node) in syntax.type_references.iter_type_references() {
         match node {
-            TypeReferenceNode::Named(name) => {
-                family_heads |= matches!(name.as_str(syntax), "u" | "i");
-                spelled(
-                    numerics::integer_carrier::FixedInteger::from_decimal_spelling(
-                        name.as_str(syntax),
-                    ),
-                );
+            TypeReferenceNode::Named(name)
+            | TypeReferenceNode::Generic {
+                base_name: name, ..
+            } => {
+                integers.record_name(name.as_str(syntax));
             }
-            TypeReferenceNode::Generic { base_name, .. } => {
-                family_heads |= matches!(base_name.as_str(syntax), "u" | "i");
+            TypeReferenceNode::StaticSelection(selection) => {
+                integers.record_selection(syntax, selection)
             }
             _ => {}
         }
@@ -296,39 +330,42 @@ pub(crate) fn spelled_integers(syntax: &syntax_trees::SyntaxTrees) -> SpelledInt
     for (_, node) in syntax.expressions.iter_expressions() {
         match node {
             ExpressionNode::Integer(literal) => {
-                spelled(
-                    literal
-                        .landing()
-                        .and_then(|landing| match landing.landed_type {
-                            numeric_literals::LandedIntegerType::Fixed(carrier) => Some(carrier),
-                            numeric_literals::LandedIntegerType::Unbounded(_) => {
-                                family_heads = true;
-                                None
-                            }
-                            numeric_literals::LandedIntegerType::Addr => None,
-                        }),
-                );
+                if let Some(landing) = literal.landing() {
+                    match landing.landed_type {
+                        numeric_literals::LandedIntegerType::Fixed(carrier) => {
+                            integers.record_carrier(carrier)
+                        }
+                        numeric_literals::LandedIntegerType::Unbounded(_) => {
+                            integers.family_heads = true
+                        }
+                        numeric_literals::LandedIntegerType::Addr => {}
+                    }
+                }
             }
-            ExpressionNode::Name { members, .. } => {
-                /* Only a qualifier can be a type; a name alone is a value such as a local `i1`. */
+            ExpressionNode::Name {
+                members,
+                application,
+            } => {
                 let members = syntax.expressions.identifier_path_members(*members);
+                // A standalone expression name is a value. Only its qualifiers can name types.
                 for qualifier in members.split_last().map_or(&[][..], |(_, head)| head) {
-                    spelled(
-                        numerics::integer_carrier::FixedInteger::from_decimal_spelling(
-                            qualifier.as_str(syntax),
-                        ),
-                    );
+                    integers.record_name(qualifier.as_str(syntax));
+                }
+                if let Some(application) = application {
+                    integers.record_application(syntax, application);
+                }
+            }
+            ExpressionNode::Call(call) => {
+                for argument in &call.machine_arguments {
+                    integers.record_selection(syntax, argument);
                 }
             }
             _ => {}
         }
     }
-    carriers.sort_unstable();
-    carriers.dedup();
-    SpelledIntegers {
-        carriers,
-        family_heads,
-    }
+    integers.carriers.sort_unstable();
+    integers.carriers.dedup();
+    integers
 }
 
 pub(crate) fn assign_symbols(

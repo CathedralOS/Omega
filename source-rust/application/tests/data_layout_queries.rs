@@ -109,3 +109,21 @@ machine main() crashes Trap {
         "{report}"
     );
 }
+
+#[test]
+fn indexed_and_shorthand_integer_operands_query_the_same_storage() {
+    let source = r"machine main() crashes Trap {
+    let bytes: u64 = size_of::<u13>();
+    let alignment: u64 = align_of::<i<65>>();
+    match bytes >= 2u64 && bytes == size_of::<u<13>>()
+        && size_of::<i65>() >= 9u64 && alignment == align_of::<i65>()
+        && alignment > 0u64 {
+        true -> {}, false -> { crash Trap; },
+    }
+}";
+    let fixture = project::stage(
+        "indexed-integer-layout-queries",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+}

@@ -198,6 +198,7 @@ mod references {
                 state_symbol,
                 &call.target,
                 target_symbol,
+                call.receiver.is_valid(),
                 &mut call.machine_arguments,
             );
         }

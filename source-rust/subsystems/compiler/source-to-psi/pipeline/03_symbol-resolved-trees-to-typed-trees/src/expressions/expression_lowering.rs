@@ -2597,10 +2597,25 @@ pub(crate) mod expression {
                             .program
                             .filter(|_| operand.symbol.is_valid())
                             .map(|program| program.symbols.get(operand.symbol).kind);
-                        match self.layout_query_operand_type(operand)? {
-                            Some(type_reference) => lowered.type_reference = type_reference,
-                            None => {
-                                return Err(Diagnostic::error(match operand_kind {
+                        if matches!(
+                            operand_kind,
+                            Some(
+                                symbols::SymbolKind::Data
+                                    | symbols::SymbolKind::BuiltinType
+                                    | symbols::SymbolKind::TypeParameter
+                            )
+                        ) {
+                            lowered.type_reference = self
+                                .target_trees
+                                .static_operand_type_reference(&lowered)
+                                .map_err(|reason| {
+                                    Diagnostic::error(format!(
+                                        "`{spelling}` cannot form its type operand: {reason}"
+                                    ))
+                                    .with_source_span(call.target.source_span())
+                                })?;
+                        } else {
+                            return Err(Diagnostic::error(match operand_kind {
                         Some(symbols::SymbolKind::Machine | symbols::SymbolKind::State) => {
                             format!(
                                 "`{spelling}` takes a data type; a machine declaration is not a data carrier"
@@ -2620,82 +2635,11 @@ pub(crate) mod expression {
                         _ => format!("`{spelling}` requires a resolved data type operand"),
                     })
                     .with_source_span(call.target.source_span()));
-                            }
                         }
                     }
                     Ok(Some(typed::expression::DataLayoutQueryRequest::Type {
                         kind,
                         operand: lowered,
-                    }))
-                }
-
-                fn layout_query_operand_type(
-                    &mut self,
-                    operand: &resolved::expression::StaticMachineArgument,
-                ) -> Result<Option<typed::types::TypeReferenceHandle>, Diagnostic> {
-                    if operand.const_literal.is_some() || operand.evidence_projection.is_some() {
-                        return Ok(None);
-                    }
-                    let program = self.program.ok_or_else(|| {
-                        Diagnostic::error("layout query requires its resolved program")
-                    })?;
-                    if operand.type_reference.is_valid() {
-                        return lower_type_reference_into_trees_with_exposure(
-                            program,
-                            self.target_trees,
-                            program.child_type_reference(operand.type_reference),
-                            None,
-                        )
-                        .map(Some);
-                    }
-                    if !operand.symbol.is_valid() {
-                        return Ok(None);
-                    }
-                    if !matches!(
-                        program.symbols.get(operand.symbol).kind,
-                        symbols::SymbolKind::Data
-                            | symbols::SymbolKind::BuiltinType
-                            | symbols::SymbolKind::TypeParameter
-                    ) {
-                        return Ok(None);
-                    }
-                    let Some(base_name) = operand.path.last() else {
-                        return Ok(None);
-                    };
-                    let base_name = lower_name(base_name);
-                    Ok(Some(match &operand.application {
-                        None => self.target_trees.type_reference_table.insert(
-                            typed::types::TypeReferenceNode::Named {
-                                symbol: operand.symbol,
-                                name: base_name,
-                            },
-                        ),
-                        Some(application) => {
-                            let mut arguments = Vec::with_capacity(application.arguments.len());
-                            for argument in application.arguments.iter() {
-                                let Some(argument) = self.layout_query_operand_type(argument)?
-                                else {
-                                    return Ok(None);
-                                };
-                                arguments.push(argument);
-                            }
-                            let arguments = self
-                                .target_trees
-                                .type_reference_table
-                                .insert_type_reference_handles(arguments);
-                            self.target_trees.type_reference_table.insert(
-                                typed::types::TypeReferenceNode::Generic {
-                                    base_symbol: operand.symbol,
-                                    base_name,
-                                    lifetime_arguments: application
-                                        .lifetime_arguments
-                                        .iter()
-                                        .map(lower_name)
-                                        .collect(),
-                                    arguments,
-                                },
-                            )
-                        }
                     }))
                 }
 

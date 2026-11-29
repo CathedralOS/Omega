@@ -466,6 +466,33 @@ impl CallableApplication {
                 .iter()
                 .map(|argument| Self::selected_argument_reference(program, argument))
                 .collect::<Result<Vec<_>, _>>()?;
+            if let Some(sign) = program.symbols.integer_family(selected.symbol) {
+                let [width] = arguments.as_slice() else {
+                    return Err("an indexed integer type requires one width");
+                };
+                if !application.lifetime_arguments.is_empty() {
+                    return Err("an indexed integer type takes no lifetime arguments");
+                }
+                if let Some(literal) = program.static_const_literal_from_type_reference(*width) {
+                    let carrier = literal
+                        .value_u64()
+                        .and_then(|width| numerics::integer_carrier::FixedInteger::new(sign, width))
+                        .ok_or("an integer width must be a positive u64")?;
+                    program.symbols.install_integer_types([carrier]);
+                    let symbol = program
+                        .symbols
+                        .builtin_atom_symbol(symbols::BuiltinTypeAtom::Integer(carrier))
+                        .ok_or("a closed integer width lost its carrier")?;
+                    return Ok(program.type_reference_table.insert(
+                        types::TypeReferenceNode::Named {
+                            symbol,
+                            name: crate::source_state::name::Identifier::generated(
+                                carrier.to_string(),
+                            ),
+                        },
+                    ));
+                }
+            }
             types::TypeReferenceNode::Generic {
                 base_symbol: selected.symbol,
                 base_name: name,
