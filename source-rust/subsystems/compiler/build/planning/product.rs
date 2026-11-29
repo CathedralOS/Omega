@@ -35,6 +35,30 @@ pub struct ProductStage<'a> {
     proof_index_expansion_terms: u64,
 }
 
+/// Shared source publication and the Build that supplied its target rows.
+pub struct PublishedProduct<'a> {
+    stage: ProductStage<'a>,
+    publication: source_compiler::PublishedProductSource,
+}
+
+impl<'a> PublishedProduct<'a> {
+    pub fn stage(&self) -> &ProductStage<'a> {
+        &self.stage
+    }
+
+    pub fn program(
+        &self,
+        profile: TargetProfile,
+        assumptions: Vec<InstallationEnvironmentAssumption>,
+    ) -> Result<Program<'_>, Vec<Diagnostic>> {
+        self.stage.published_program(
+            profile,
+            self.publication.for_target(profile.target_name())?,
+            assumptions,
+        )
+    }
+}
+
 impl PlannedProduct {
     pub fn product_stage(
         &self,
@@ -144,7 +168,39 @@ impl PlannedProduct {
     }
 }
 
-impl ProductStage<'_> {
+impl<'a> ProductStage<'a> {
+    pub fn publish(
+        self,
+        advisories: &mut Vec<Diagnostic>,
+        declaration_usage: &mut source_compiler::DeclarationUsageAdvisories,
+        timings: &mut source_compiler::CompileTimings,
+    ) -> Result<PublishedProduct<'a>, Vec<Diagnostic>> {
+        let publication = source_compiler::publish_product_source(
+            self.source(),
+            Some(advisories),
+            Some(declaration_usage),
+            timings,
+        )?;
+        Ok(PublishedProduct {
+            stage: self,
+            publication,
+        })
+    }
+
+    fn published_program(
+        &self,
+        profile: TargetProfile,
+        publication: source_compiler::PublishedTargetProgram,
+        assumptions: Vec<InstallationEnvironmentAssumption>,
+    ) -> Result<Program<'_>, Vec<Diagnostic>> {
+        Ok(Program::CheckedSource {
+            publication,
+            suppliers: self.product,
+            runtime_consent: self.runtime_consent(profile)?,
+            target: self.native_target(profile, assumptions)?,
+        })
+    }
+
     pub fn apply_rollback(
         &mut self,
         request: &OptimizationRollback,
@@ -283,12 +339,7 @@ impl ProductStage<'_> {
         publication: source_compiler::PublishedTargetProgram,
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-        let program = Program::CheckedSource {
-            publication,
-            suppliers: self.product,
-            runtime_consent: self.runtime_consent(target)?,
-            target: self.native_target(target, Vec::new())?,
-        };
+        let program = self.published_program(target, publication, Vec::new())?;
         program.check_target(timings).map_err(|mut diagnostics| {
             if target != profile {
                 for diagnostic in &mut diagnostics {
@@ -318,10 +369,18 @@ impl ProductStage<'_> {
             parsed: Box::new(source.parsed.clone()),
             product: ProductSourceInputs {
                 reach_policy: {
-                    let mut policy = self.product.package_inputs()
-                        .map(|inputs| inputs.execution_reach_policy(build_declarations::DependencyPurpose::Product))
+                    let mut policy = self
+                        .product
+                        .package_inputs()
+                        .map(|inputs| {
+                            inputs.execution_reach_policy(
+                                build_declarations::DependencyPurpose::Product,
+                            )
+                        })
                         .unwrap_or_default();
-                    policy.enabled_unsafe.insert(policy.root, build.enabled_unsafe_atoms.clone());
+                    policy
+                        .enabled_unsafe
+                        .insert(policy.root, build.enabled_unsafe_atoms.clone());
                     std::sync::Arc::new(policy)
                 },
                 declaration_scope: self.scope.clone(),

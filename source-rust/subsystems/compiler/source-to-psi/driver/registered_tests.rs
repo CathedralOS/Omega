@@ -8,7 +8,10 @@ use crate::source_state::{
 use crate::*;
 use diagnostics::Diagnostic;
 use source_admission::RetainedDeclaration;
-pub use source_declarations::declaration_selection::{TestEnginePolicy, TestEngineSelection, TestTargetEngines, TestExpectations, TestFileExpectation, TestInvocationInputs};
+pub use source_declarations::declaration_selection::{
+    TestEnginePolicy, TestEngineSelection, TestExpectations, TestFileExpectation,
+    TestInvocationInputs, TestTargetEngines,
+};
 use source_declarations::source_selections::TestGroupRegistration;
 
 pub struct TestRoot {
@@ -172,6 +175,7 @@ pub(crate) fn satisfiers<'a>(
 }
 
 pub struct RegisteredTests<'a> {
+    target: &'a str,
     source: ProductSourceInputs<'a>,
     continuation: SourceTypingCheckpoint,
     pub roots: Vec<TestRoot>,
@@ -180,7 +184,7 @@ pub struct RegisteredTests<'a> {
 
 impl<'a> RegisteredTests<'a> {
     pub fn discover(
-        source: StageSource<'a>,
+        mut source: StageSource<'a>,
         target: &str,
         disabled: bool,
     ) -> Result<Option<Self>, Vec<Diagnostic>> {
@@ -189,11 +193,19 @@ impl<'a> RegisteredTests<'a> {
         }) {
             return Ok(None);
         }
-        if !source.product.calling_targets.contains(&target) {
-            return Err(vec![Diagnostic::error(
-                "test target is outside its Product deployment",
-            )]);
-        }
+        let selected = source
+            .product
+            .calling_targets
+            .iter()
+            .find(|&&deployment| deployment == target)
+            .ok_or_else(|| {
+                vec![Diagnostic::error(
+                    "test target is outside its Product deployment",
+                )]
+            })?;
+        // Each test nominates one entry for the target whose group selected it.
+        source.product.calling_targets = std::slice::from_ref(selected);
+        let target = *selected;
         let mut timings = crate::CompileTimings::default();
         let (source, continuation) = source.resolve(&mut timings)?;
         let checked = source.judge(
@@ -283,7 +295,10 @@ impl<'a> RegisteredTests<'a> {
                     name,
                     inputs: group.configuration.inputs.clone(),
                     expected: group.configuration.expected.clone(),
-                    engines: group.configuration.engines.iter()
+                    engines: group
+                        .configuration
+                        .engines
+                        .iter()
                         .find(|row| row.target.canonical_name() == target)
                         .map(|row| row.selection)
                         .unwrap_or_default(),
@@ -298,6 +313,7 @@ impl<'a> RegisteredTests<'a> {
             return Err(refusals);
         }
         Ok(Some(Self {
+            target,
             source,
             continuation,
             roots,
@@ -305,11 +321,8 @@ impl<'a> RegisteredTests<'a> {
         }))
     }
 
-    pub fn compile(
-        &self,
-        root: &TestRoot,
-        target: &str,
-    ) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
+    pub fn compile(&self, root: &TestRoot) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
+        let target = self.target;
         let checked = self.source.judge(
             self.continuation.clone(),
             crate::compile_product::ProductEntry::RegisteredTest { root, target },

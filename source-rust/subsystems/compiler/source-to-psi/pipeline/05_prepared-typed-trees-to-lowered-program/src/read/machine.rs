@@ -4680,15 +4680,8 @@ impl<'t> Program<'t> {
         };
         // Stage 01 sets `is_mutable` for an exclusive reference; a shared
         // one marked mutable would be a `mutable` binding of the carrier.
-        match access {
-            language_core::ReferenceAccess::Shared if !formal.is_mutable => {}
-            language_core::ReferenceAccess::Mutable => {}
-            language_core::ReferenceAccess::Shared => {
-                return unserved("mutable binding of a shared reference");
-            }
-            language_core::ReferenceAccess::WriteOnly => {
-                return unserved("write-only reference parameter");
-            }
+        if access == language_core::ReferenceAccess::Shared && formal.is_mutable {
+            return unserved("mutable binding of a shared reference");
         }
         let value_type = self.formal_value_type(id, carrier, referent)?;
         // Incoming data is already established, whether lent shared or
@@ -4902,7 +4895,7 @@ impl<'t> Program<'t> {
                     symbol,
                     value_type: *value_type,
                     assignable: match borrowed {
-                        Some(access) => access == language_core::ReferenceAccess::Mutable,
+                        Some(access) => access.is_exclusive(),
                         None => is_mutable,
                     },
                     homed: borrowed.is_some() && value_type.scalar().is_some(),

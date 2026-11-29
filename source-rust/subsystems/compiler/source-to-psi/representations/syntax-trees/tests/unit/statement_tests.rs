@@ -37,6 +37,7 @@ fn statement_table_stores_transition_payloads_as_handles() {
         guard: TransitionGuardNode::When(guard),
         proof_selectors: HandleSpan::empty(),
         exit: Default::default(),
+        subject_count: 0,
         ends_dispatch: true,
         source_span: Default::default(),
     }));

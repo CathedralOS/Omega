@@ -1508,22 +1508,7 @@ impl Program<'_> {
             && local.type_reference.is_valid()
             && let TypeReferenceNode::Generic { .. } = types.type_reference(local.type_reference)
         {
-            let head = self.local_type(id, local.type_reference)?;
-            // A record pattern preserves the subject's domains. Its explicit
-            // arguments must select the same carrier and lifetime arguments.
-            let carrier = subject
-                .result
-                .and_then(|ty| ty.qualified(Qualification::NONE));
-            if !self.same_type(carrier, head) {
-                return Err(self.mistyped(
-                    id,
-                    subject.source,
-                    super::rejections::Destination::RecordPattern,
-                    Some(head),
-                    carrier,
-                    "record pattern type arguments",
-                ));
-            }
+            self.check_pattern_carrier(id, local.type_reference, record, subject.source)?;
         }
         let source = terminal_check_tables::row(
             &self.record_sources,
@@ -1566,6 +1551,37 @@ impl Program<'_> {
         }
     }
 
+    /// An explicitly applied head selects its own carrier and lifetime arguments.
+    /// The subject may carry additional domains or be read through a borrow.
+    fn check_pattern_carrier(
+        &mut self,
+        id: MachineId,
+        application: crate::source_state::types::TypeReferenceHandle,
+        record: Opened,
+        at: SourceOrigin,
+    ) -> Checked<()> {
+        if application.is_valid() {
+            let head = self.local_type(id, application)?;
+            let carrier = Some(record.carrier());
+            if !self.same_type(carrier, head) {
+                let destination = if self.data_type(id, record.record())?.cases().is_empty() {
+                    super::rejections::Destination::RecordPattern
+                } else {
+                    super::rejections::Destination::CasePattern
+                };
+                return Err(self.mistyped(
+                    id,
+                    at,
+                    destination,
+                    Some(head),
+                    carrier,
+                    "pattern type arguments",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Check the arm's field coverage and read its optional predicate. The
     /// resolved predicate tests projected fields in order, followed by the
     /// authored guard. Both forms of dispatch evaluate it on their saved subject.
@@ -1578,9 +1594,7 @@ impl Program<'_> {
         at: SourceOrigin,
     ) -> Checked<Option<Expression>> {
         let unserved = |what| refuse_at(id, Unserved::Transition(what));
-        if pattern.application_type.is_valid() {
-            return Err(unserved("pattern of an applied type"));
-        }
+        self.check_pattern_carrier(id, pattern.application_type, record, at)?;
         if !pattern.proof_selectors.is_empty() {
             return Err(unserved("pattern with proof selectors"));
         }
@@ -2347,16 +2361,24 @@ impl Program<'_> {
     /// case decomposition"). A pattern that lists none may be a case named as
     /// a value, which this reader does not tell apart, and stays refused.
     pub(super) fn case_pattern(
-        &self,
+        &mut self,
         id: MachineId,
         record: Opened,
         pattern: &TableDestructurePattern,
         at: SourceOrigin,
     ) -> Checked<usize> {
         let unserved = |what| refuse_at(id, Unserved::Transition(what));
-        if pattern.application_type.is_valid() {
-            return Err(unserved("pattern of an applied type"));
-        }
+        let application = if pattern.application_type.is_valid() {
+            pattern.application_type
+        } else if pattern.head.is_valid()
+            && let ExpressionNode::StructLiteral(literal) =
+                self.typed.expression_table.expression(pattern.head)
+        {
+            literal.application_type
+        } else {
+            Default::default()
+        };
+        self.check_pattern_carrier(id, application, record, at)?;
         if !pattern.proof_selectors.is_empty() {
             return Err(unserved("pattern with proof selectors"));
         }

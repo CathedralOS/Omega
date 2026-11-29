@@ -7,7 +7,7 @@ removes it with `as -Small` and uses the established bound to prove that
 
 Each invalid program changes the assignment input to 6, directly or through
 the named constant in `const_name`. The checker rejects the cast because 6 is
-outside `Small`. These examples exercise **PROOF-KERNEL-CORE**.
+outside `Small`.
 
 The missing implementation was inside bounded denotation: a primitive closed
 order was installed as an assumption of its conclusion, even though the existing

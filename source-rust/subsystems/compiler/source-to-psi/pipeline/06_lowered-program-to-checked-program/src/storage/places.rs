@@ -2843,6 +2843,86 @@ impl<'a> Storage<'a> {
         self.stored_at(argument.place, &argument.path, concerns)
     }
 
+    pub(super) fn storage_access(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        concerns: Construct,
+        requested: StructuralAccess,
+    ) -> Checked<bool> {
+        let (multiplicity, authority) = if matches!(
+            self.root_kind(root, concerns)?,
+            StructuralPlaceKind::ByteSequenceLiteral { .. }
+        ) {
+            (
+                terminal_psi::StructuralMultiplicity::Unrestricted,
+                StructuralAccess::SharedBorrow,
+            )
+        } else {
+            let source = terminal_semantics::structural_argument_source(self.lowered, root, 0)
+                .ok_or_else(|| {
+                    self.foreign(concerns, "a storage operand has no actual declaration")
+                })?;
+            (source.multiplicity, source.access)
+        };
+        Ok(terminal_semantics::reference_source_projection_accessible(
+            self.types.iter(),
+            self.root_type(root, concerns)?,
+            multiplicity,
+            authority,
+            path,
+            requested,
+        ))
+    }
+
+    /// An operation reading a value needs permission for every reference or
+    /// view it crosses, even if a previous store established that value.
+    fn require_readable(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        at: Construct,
+    ) -> Checked<()> {
+        // A read within a produced value or literal uses its own storage.
+        // Only arrivals or a crossing into borrowed storage change authority.
+        let owns_contents = matches!(
+            self.root_kind(root, at)?,
+            StructuralPlaceKind::OperationResult { .. }
+                | StructuralPlaceKind::TrivialAffineLocal { .. }
+                | StructuralPlaceKind::ByteSequenceLiteral { .. }
+        ) && !path.iter().any(|step| {
+            matches!(
+                step,
+                StructuralPathSegment::Referent
+                    | StructuralPathSegment::RuntimeIndex { .. }
+                    | StructuralPathSegment::FixedIndex(_)
+            )
+        });
+        if !owns_contents && !self.storage_access(root, path, at, StructuralAccess::SharedBorrow)? {
+            return Err(refusal(
+                RefusalReason::Violation,
+                self.machine,
+                at,
+                "cannot read stored contents through write-only access",
+            ));
+        }
+        Ok(())
+    }
+
+    fn observed(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        at: Construct,
+    ) -> Checked<Lineage> {
+        self.require_readable(root, path, at)?;
+        self.stored_at(root, path, at)
+    }
+
+    fn observed_argument(&self, source: &StructuralArgument, at: Construct) -> Checked<Lineage> {
+        self.observed(source.place, &source.path, at)
+    }
+
     /// The scalar leaf a read operation observes, or `None` for any other
     /// operation.
     fn read_leaf(&self, operation: &Operation) -> Checked<Option<Lineage>> {
@@ -2882,6 +2962,26 @@ impl<'a> Storage<'a> {
                     path,
                 )
                 .map_err(|unbound| unbound.refusal(self.machine, concerns))?;
+                let crosses = path.iter().any(|step| {
+                    matches!(
+                        step,
+                        CanonicalStructuralPathSegment::Referent
+                            | CanonicalStructuralPathSegment::FixedIndex(_)
+                    )
+                });
+                if crosses {
+                    let runtime = terminal_semantics::descriptor_lifetimes::descriptor_path(
+                        self.types,
+                        self.root_type(*source, concerns)?,
+                        &leaf.segments,
+                    )
+                    .ok_or_else(|| {
+                        self.foreign(concerns, "a scalar field read has no storage path")
+                    })?;
+                    self.require_readable(*source, &runtime, concerns)?;
+                } else {
+                    self.require_readable(*source, &[], concerns)?;
+                }
                 leaf.segments.push(Segment::Field(*field));
                 if !matches!(self.shape(&leaf, concerns)?, Shape::Scalar(_)) {
                     return Err(
@@ -2891,7 +2991,7 @@ impl<'a> Storage<'a> {
                 Ok(Some(leaf))
             }
             OperationKind::PrimitiveScalarRead { source, path } => {
-                self.stored_at(*source, path, concerns).map(Some)
+                self.observed(*source, path, concerns).map(Some)
             }
             _ => Ok(None),
         }
@@ -5292,7 +5392,7 @@ impl<'a> Storage<'a> {
                     result: ScalarTerm::value(observed, scalar_type),
                     scalar_type,
                 };
-                match crate::substitute(clause, &mut bindings) {
+                match crate::substitute_observed_premise(clause, &mut bindings) {
                     Ok(Proposition::Truth | Proposition::Falsehood) => {}
                     Ok(premise) => premises.push(premise),
                     Err(crate::Unbound::Unproved(_)) => {}
@@ -5541,13 +5641,24 @@ impl<'a> Storage<'a> {
         }
         match &operation.kind {
             OperationKind::AtomicAccess { place, path, .. } => {
+                // Even a store selects the atomic operation on a shared receiver.
+                if !self.storage_access(*place, path, concerns, StructuralAccess::SharedBorrow)? {
+                    return Err(refusal(
+                        RefusalReason::Violation,
+                        self.machine,
+                        concerns,
+                        "an atomic operation requires a readable receiver",
+                    ));
+                }
                 Ok(vec![self.stored_at(*place, path, concerns)?])
             }
             OperationKind::StructuralLeafCopy { source, path } => {
-                Ok(vec![self.stored_at(*source, path, concerns)?])
+                Ok(vec![self.observed(*source, path, concerns)?])
             }
-            OperationKind::DecomposeStructuralValue { subject: source }
-            | OperationKind::UpgradeMutability { source }
+            OperationKind::DecomposeStructuralValue { subject } => {
+                Ok(vec![self.observed_argument(subject, concerns)?])
+            }
+            OperationKind::UpgradeMutability { source }
             | OperationKind::EstablishReference { source, .. } => {
                 Ok(vec![self.argument(source, concerns)?])
             }
@@ -5557,14 +5668,14 @@ impl<'a> Storage<'a> {
             // structural_access.md: "The source must be readable and
             // established on every incoming path."
             OperationKind::StructuralCaseMembership { source, path, .. } => {
-                Ok(vec![self.stored_at(*source, path, concerns)?])
+                Ok(vec![self.observed(*source, path, concerns)?])
             }
             kind if kind.constructor_arguments().next().is_some() => kind
                 .constructor_arguments()
-                .map(|argument| self.argument(argument, concerns))
+                .map(|argument| self.observed_argument(argument, concerns))
                 .collect(),
             OperationKind::StoreStructuralField { value, .. } => {
-                Ok(vec![self.argument(value, concerns)?])
+                Ok(vec![self.observed_argument(value, concerns)?])
             }
             // The stored descriptor is read whole from its own root.
             OperationKind::StructuralByteViewFieldStore { source, .. } => {
@@ -5587,11 +5698,11 @@ impl<'a> Storage<'a> {
                 concerns,
             )?]),
             OperationKind::PackedIntegerBinary { left, right, .. } => Ok(vec![
-                self.argument(left, concerns)?,
-                self.argument(right, concerns)?,
+                self.observed_argument(left, concerns)?,
+                self.observed_argument(right, concerns)?,
             ]),
             OperationKind::PackedIntegerUnary { source, .. } => {
-                Ok(vec![self.argument(source, concerns)?])
+                Ok(vec![self.observed_argument(source, concerns)?])
             }
             // Predicate and equality reads keep each operand's exact field
             // path, rather than treating its containing root as the view.
@@ -5623,15 +5734,17 @@ impl<'a> Storage<'a> {
         let concerns = Construct::Operation(operation.id);
         match &operation.kind {
             OperationKind::MoveStructuralValue { source } => {
-                self.argument(source, concerns).map(Some)
+                self.observed_argument(source, concerns).map(Some)
             }
             OperationKind::MoveStructuralField {
                 source,
                 path,
                 field,
-            } => self
-                .projected_storage(*source, path, *field, concerns)
-                .map(Some),
+            } => {
+                self.require_readable(*source, path, concerns)?;
+                self.projected_storage(*source, path, *field, concerns)
+                    .map(Some)
+            }
             _ => Ok(None),
         }
     }
@@ -6809,7 +6922,7 @@ impl<'a> Storage<'a> {
             let (edge, used) = match &block.terminator {
                 Terminator::EliminateEmpty { edge, source, path } => {
                     let at = Construct::Edge(*edge);
-                    let subject = vec![self.stored_at(*source, path, at)?];
+                    let subject = vec![self.observed(*source, path, at)?];
                     touches.push(Touch {
                         cleanup: None,
                         at,
@@ -6836,7 +6949,7 @@ impl<'a> Storage<'a> {
                     cases,
                 } => {
                     let at = Construct::Block(block.id);
-                    let subject = vec![self.stored_at(*source, path, at)?];
+                    let subject = vec![self.observed(*source, path, at)?];
                     let mut relied = Vec::new();
                     for (_, leaf, _) in self.payload_premises(references, tables, block)? {
                         if !relied.contains(&leaf) {
@@ -7659,14 +7772,6 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
             return self.held()?.field(version, subject, path, scalar_type);
         }
         let access = self.formal_access(root)?;
-        if !terminal_psi::structural_access_covers(
-            access,
-            terminal_psi::StructuralAccess::SharedBorrow,
-        ) {
-            return Err(crate::Unbound::Unsupported(
-                "a clause reads a write-only input",
-            ));
-        }
         if version == semantic_vocabulary::ContentPlaceVersion::Entry
             || access == terminal_psi::StructuralAccess::Owned
         {
@@ -7723,11 +7828,6 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
                 .field_alternatives(version, subject, path, scalar_type);
         }
         let access = self.formal_access(root)?;
-        if !terminal_psi::structural_access_covers(access, StructuralAccess::SharedBorrow) {
-            return Err(crate::Unbound::Unsupported(
-                "a clause reads a write-only input",
-            ));
-        }
         if version == semantic_vocabulary::ContentPlaceVersion::Entry
             || access == StructuralAccess::Owned
         {
@@ -7981,21 +8081,15 @@ impl<'a> InputPlaces<'a> for AtEntry<'_, 'a> {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
     ) -> Result<Lineage, crate::Unbound> {
-        let formal = terminal_psi::StructuralParameterDeclaration::find_by_place(
+        // An entry condition names the supplied value symbolically. Only an
+        // executable observation needs read permission from this formal.
+        terminal_psi::StructuralParameterDeclaration::find_by_place(
             &self.storage.lowered.structural_parameters,
             root,
         )
         .ok_or(crate::Unbound::Unsupported(
             "a clause names storage that is no input",
         ))?;
-        if !terminal_psi::structural_access_covers(
-            formal.access,
-            terminal_psi::StructuralAccess::SharedBorrow,
-        ) {
-            return Err(crate::Unbound::Unsupported(
-                "a clause reads a write-only input",
-            ));
-        }
         extended(
             Lineage {
                 root,
@@ -8200,7 +8294,7 @@ impl<'a> AtCall<'_, 'a> {
                 "clause names storage that is no record formal of the callee",
             ))?;
         self.storage.actual_projection(
-            self.readable_actual(formal)?,
+            self.contract_actual(formal)?,
             formal.structural_type,
             path,
             self.concerns,
@@ -8219,6 +8313,13 @@ impl<'a> AtCall<'_, 'a> {
                 "a clause reads a write-only input",
             ));
         }
+        self.contract_actual(formal)
+    }
+
+    fn contract_actual(
+        &self,
+        formal: &terminal_psi::StructuralParameterDeclaration,
+    ) -> Result<&Lineage, crate::Unbound> {
         usize::try_from(formal.position)
             .ok()
             .and_then(|position| self.places.get(position))

@@ -408,17 +408,16 @@ impl<'a> Storage<'a> {
                 continue;
             };
             let leaf = lineage(self.machine, &tables.places, place)?;
-            let readable = terminal_psi::StructuralParameterDeclaration::find_by_place(
+            // Every formal arrives with an established value. Its standing
+            // predicates apply to those entry versions, including the untouched
+            // siblings of a write-only replacement. Observing storage requires
+            // separate executable read permission.
+            if terminal_psi::StructuralParameterDeclaration::find_by_place(
                 &self.lowered.structural_parameters,
                 leaf.root,
             )
-            .is_some_and(|formal| {
-                terminal_psi::structural_access_covers(
-                    formal.access,
-                    terminal_psi::StructuralAccess::SharedBorrow,
-                )
-            });
-            if !readable {
+            .is_none()
+            {
                 continue;
             }
             for premise in self.premises(
@@ -451,13 +450,8 @@ impl<'a> Storage<'a> {
                 }
                 _ => continue,
             };
-            if !terminal_psi::StructuralParameterDeclaration::find_by_place(formals, leaf.root)
-                .is_some_and(|formal| {
-                    terminal_psi::structural_access_covers(
-                        formal.access,
-                        terminal_psi::StructuralAccess::SharedBorrow,
-                    )
-                })
+            if terminal_psi::StructuralParameterDeclaration::find_by_place(formals, leaf.root)
+                .is_none()
             {
                 continue;
             }

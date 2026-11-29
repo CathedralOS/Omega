@@ -238,6 +238,22 @@ mod static_operands {
             let mut expressions = HashSet::new();
             collect_statement_expression_handles(syntax, statement, &mut expressions);
             if let StatementNode::Transition(transition) = syntax.statements.statement(statement) {
+                let transition = *transition;
+                let patterns = syntax
+                    .statements
+                    .transition_patterns(transition.patterns)
+                    .iter()
+                    .map(|row| row.pattern)
+                    .filter(|pattern| pattern.application_type.is_valid())
+                    .collect::<Vec<_>>();
+                for pattern in patterns {
+                    self.reference(syntax, pattern.application_type, bound)?;
+                    super::super::constructor_aliases::expand_pattern_head(
+                        syntax,
+                        self.selection,
+                        &pattern,
+                    );
+                }
                 let selectors = syntax
                     .statements
                     .outcome_proof_selectors(transition.proof_selectors);
@@ -292,6 +308,7 @@ mod static_operands {
                     scoped
                 });
                 let bound = scoped_bound.as_deref().unwrap_or(bound);
+                self.applied_case_value(syntax, expression, bound)?;
                 if let ExpressionNode::Binary(binary) =
                     syntax.expressions.expression(expression).clone()
                     && matches!(
@@ -317,6 +334,28 @@ mod static_operands {
                 for reference in references {
                     self.reference(syntax, reference, bound)?;
                 }
+                if let ExpressionNode::Match(dispatch) = syntax.expressions.expression(expression) {
+                    let patterns = syntax
+                        .expressions
+                        .match_arms(dispatch.arms)
+                        .iter()
+                        .filter_map(|arm| match arm.pattern {
+                            syntax_trees::expression::MatchPattern::Destructure(pattern)
+                                if pattern.application_type.is_valid() =>
+                            {
+                                Some(pattern)
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    for pattern in patterns {
+                        super::super::constructor_aliases::expand_pattern_head(
+                            syntax,
+                            self.selection,
+                            &pattern,
+                        );
+                    }
+                }
                 if let ExpressionNode::StructLiteral(literal) =
                     syntax.expressions.expression(expression)
                     && let Some(name) = super::super::constructor_aliases::expanded_literal_name(
@@ -331,6 +370,88 @@ mod static_operands {
                         .expressions
                         .replace_expression(expression, ExpressionNode::StructLiteral(literal));
                 }
+            }
+            Ok(())
+        }
+
+        /// A fully selected payload-free variant denotes a value even without braces.
+        /// Keep the same carrier and declaration selection as an empty literal.
+        fn applied_case_value(
+            &mut self,
+            syntax: &mut SyntaxTrees,
+            expression: ExpressionHandle,
+            bound: &[String],
+        ) -> Result<(), Diagnostic> {
+            let Some(path) = syntax.expressions.applied_name(expression) else {
+                return Ok(());
+            };
+            if !path
+                .application
+                .as_ref()
+                .is_some_and(|app| app.member.is_valid())
+                || path
+                    .path
+                    .first()
+                    .is_none_or(|root| bound.iter().any(|name| name == root.as_str(syntax)))
+            {
+                return Ok(());
+            }
+            let Some(name) = path.selected_name(syntax) else {
+                return Ok(());
+            };
+            let selection = self.selection;
+            let payload_free = |syntax: &SyntaxTrees, name: &Identifier| {
+                selection
+                    .qualified_payload_free_case(syntax, name)
+                    .ok()
+                    .flatten()
+                    .is_some()
+            };
+            let direct = payload_free(syntax, &name);
+            if !direct {
+                let Some((prefix, _)) = name.as_str(syntax).rsplit_once("::") else {
+                    return Ok(());
+                };
+                let prefix = Identifier::new(prefix, name.source_span());
+                if self.selection.type_alias_source(syntax, &prefix).is_none() {
+                    return Ok(());
+                }
+            }
+            // Alias expansion can rewrite existing argument nodes. Commit those
+            // changes only when the selected member actually denotes a case value.
+            let mut through_alias = if direct {
+                None
+            } else {
+                syntax.share_pages();
+                Some(syntax.clone())
+            };
+            let formed = through_alias.as_mut().unwrap_or(syntax);
+            let reference = formed
+                .type_references
+                .insert(TypeReferenceNode::ConstructorCarrier(path));
+            let mut literal = syntax_trees::expression::TableStructLiteral {
+                constructor_name: name,
+                fields: Default::default(),
+                application_type: reference,
+                zero_omitted_fields: false,
+            };
+            if !direct {
+                self.reference(formed, reference, bound)?;
+                let expanded = super::super::constructor_aliases::expanded_literal_name(
+                    formed,
+                    self.selection,
+                    &literal,
+                );
+                let Some(case) = expanded.filter(|case| payload_free(formed, case)) else {
+                    return Ok(());
+                };
+                literal.constructor_name = case;
+            }
+            formed
+                .expressions
+                .replace_expression(expression, ExpressionNode::StructLiteral(literal));
+            if let Some(formed) = through_alias {
+                *syntax = formed;
             }
             Ok(())
         }
@@ -1366,6 +1487,8 @@ fn needs_normalization(syntax: &SyntaxTrees, selection: &ConstantSelection<'_>) 
             .type_references
             .iter_type_references()
             .any(|(_, node)| matches!(node, TypeReferenceNode::ConstructorCarrier(_)))
+        || syntax.expressions.iter_expressions().any(|(_, node)| matches!(node,
+            syntax_trees::expression::ExpressionNode::Name { application: Some(application), .. } if application.member.is_valid()))
         || syntax.items.type_parameter_entries().any(|parameter| {
             if matches!(parameter.kind, TypeParameterKind::SomeType) {
                 return true;

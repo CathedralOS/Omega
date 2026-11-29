@@ -300,10 +300,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **NORMALIZED-ABI-LOWERING.** (covers **OPAQUE-BY-VALUE-BOUNDARY-ABI**, **FOREIGN-RETAINED-ARGUMENT-BACKING**) Complete [calling plans](wiki/spec/build/calling_plans.md) and [outbound custody](wiki/spec/build/foreign_storage.md#outbound-custody).
 
-- **PROOF-KERNEL-CORE.** (covers **PROOF-CONTRACT-MIGRATION**, **QUOTIENT-THEOREM-LIFT**) Complete [source proofs](wiki/spec/proofs/foundation.md).
-  - [Proof kernel core audit](wiki/drafts/designs/proof_kernel_core_audit.md): what #2823 removed, the three general rules still needed, the changes to stage 05's clause readers and the build order.
-  - Finish [explicit identity](wiki/drafts/designs/explicit_identity.md#implementation-sequence). Carry plain `i` and `u` through source, Psi and the receiving verifier for the [same-type integer identity bridge](wiki/spec/terminal-psi/integer_certificates.md#same-type-integer-identity).
-
 ## Build-level behavior exclusions
 
 - **BUILD-SEMANTIC-EXCLUSIONS.** Complete [behavior exclusion verification](wiki/spec/build/behavior_exclusions.md#implementation-acceptance) from authored Build to installed product. Use the existing [native verifier](source-rust/subsystems/compiler/psi-to-native/verification/behavior-exclusions).

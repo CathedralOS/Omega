@@ -539,10 +539,22 @@ mod routing {
                         child_type_references,
                         retained.pattern.head,
                     );
+                    if let Some((head, application)) =
+                        crate::resolution::names::lookup::normalize_payload_free_head(
+                            symbols,
+                            expression_table,
+                            retained.pattern.head,
+                        )
+                    {
+                        retained.pattern.head = head;
+                        if !retained.pattern.application_type.is_valid() {
+                            retained.pattern.application_type = application;
+                        }
+                    }
                     let head = expression_table
                         .name_path_node(retained.pattern.head)
-                        .cloned();
-                    let selected = head.as_ref().map(|head| head.symbol).unwrap_or_default();
+                        .copied();
+                    let selected = head.map(|head| head.symbol).unwrap_or_default();
                     for position in 0..retained.pattern.fields.count() {
                         let handle = retained.pattern.fields.handle_at(position);
                         let field = &expression_table.match_fields(retained.pattern.fields)
@@ -567,13 +579,12 @@ mod routing {
                             symbols.get(selected).kind,
                             SymbolKind::Variant | SymbolKind::Domain
                         ) {
-                        let head = head.as_ref().expect("selected pattern head");
                         let is_case = symbols.get(selected).kind == SymbolKind::Variant;
                         Some(expression_table.insert(ExpressionNode::Membership(
                             TableMembershipExpression {
                                 is_pattern: true,
                                 value: retained.subject,
-                                domain: head.members,
+                                domain: head.expect("selected pattern head").members,
                                 domain_arguments: arena::HandleSpan::empty(),
                                 domain_symbol: if is_case {
                                     SymbolHandle::invalid()

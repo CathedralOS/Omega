@@ -43,6 +43,7 @@ impl DescriptorAnalysis<'_> {
             .replay
             .cached_invocation_summary(call)
             .ok_or("callee descriptor summary could not be reconstructed")?;
+        let summary = self.replay.result_for_arguments(identity, call, summary, 0);
         if !summary.result.unknown().is_empty() {
             return Err("callee descriptor result has no established origin");
         }

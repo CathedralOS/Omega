@@ -5,12 +5,11 @@
 //     later; the local keeps its own storage through assignment and
 //     observation, then takes a compound `+=` step.
 //   * `Session` is a gated record (`retries <= 3`) nested inside
-//     `Registry`; `Registry {}` zero-fills it, and the zero value itself
+//     `Registry`; `Registry { .. }` zero-fills it, and the zero value itself
 //     satisfies the gate — the `where` fact constrains the scalar field
 //     without hiding the record from establishment.
 //
-// Compile-checked only: no standard-library dependency, no ProcessExit
-// provider.
+// The entry traps if the local or the zero-filled record has the wrong value.
 data Session requires retries <= 3 {
     retries: u64;
     score: i32;
@@ -18,15 +17,16 @@ data Session requires retries <= 3 {
 
 data Registry { session: Session; }
 
-machine deferred_init_gated() {
-    let registry: Registry = Registry {};
+machine deferred_init_gated() crashes Trap {
+    let registry: Registry = Registry { .. };
     let mutable total: i32 in Wrapping;
-    total = 10;
+    total = 10i32 as +Wrapping;
     total += 60;
     transition total == 70 && registry.session.retries == 0 && registry.session.score == 0 {
-        true -> done(70),
-        _ -> done(71)
+        true -> done(),
+        _ -> bad()
     }
 
-    machine done(code: i32) {}
+    machine done() {}
+    machine bad() { crash Trap; }
 }

@@ -30,10 +30,10 @@ machine main() crashes Trap {
     let mutable other: u64 = 1;
     let flag: bool = true;
     let items: [u8; 4] = [4, 7, 8, 9];
-    let zero: u64 in Wrapping = 0;
+    let zero: u64 in Wrapping = 0u64 as +Wrapping;
     let marker: u64 in Wrapping = add(overwrite(choose(@mutable chosen, @mutable other, true)), zero);
     let index: u64 = joined_index(other, flag);
-    transition (marker as u64) == 1 && chosen == 9 && items[index] == 7 {
+    transition (marker as -Wrapping) == 1 && chosen == 9 && items[index] == 7 {
         true -> done(),
         _ -> bad()
     }

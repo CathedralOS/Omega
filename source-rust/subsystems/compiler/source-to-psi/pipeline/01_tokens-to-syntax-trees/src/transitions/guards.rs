@@ -17,6 +17,48 @@ pub(crate) struct DestructureBindings {
     pub(crate) fields: Vec<DestructureBinding>,
 }
 
+struct Decomposition {
+    capture: arena::Handle<syntax_trees::expression::MatchSubjectCapture>,
+    pattern: TableDestructurePattern,
+    bindings: DestructureBindings,
+}
+
+impl Decomposition {
+    fn capture(
+        trees: &mut SyntaxTrees,
+        subject: ExpressionHandle,
+        pattern: TableDestructurePattern,
+        fields: Vec<DestructureBinding>,
+    ) -> Self {
+        let capture = trees.expressions.insert_transition_subject(subject);
+        let saved = trees.expressions.insert(ExpressionNode::SavedSubject(
+            syntax_trees::expression::TableSavedSubject {
+                component: Default::default(),
+                capture,
+                pattern_head: pattern.head,
+            },
+        ));
+        Self {
+            capture,
+            pattern,
+            bindings: DestructureBindings {
+                subject: saved,
+                fields,
+            },
+        }
+    }
+
+    fn into_parts(self) -> (DispatchPattern, DestructureBindings) {
+        (
+            DispatchPattern {
+                capture: self.capture,
+                pattern: MatchPattern::Destructure(self.pattern),
+            },
+            self.bindings,
+        )
+    }
+}
+
 pub(crate) struct ArmCondition {
     pub(crate) guard: TransitionGuardNode,
     pub(crate) patterns: Box<[DispatchPattern]>,
@@ -31,10 +73,18 @@ pub(crate) fn parse_transition_guard_node<'tokens, 'source>(
     let (pattern_input, rest) =
         input.split_at_top_level_punctuation(PunctuationKind::Arrow, "expected `->`")?;
 
-    if subject.len() == 1
-        && let Some((pattern, bindings)) =
-            parse_destructure_pattern_arm(syntax_trees, pattern_input, subject[0])?
+    if let [subject] = subject
+        && let (Some(mut decomposition), tail) =
+            parse_decomposition(syntax_trees, pattern_input, *subject)?
     {
+        if let TransitionGuardNode::When(guard) = parse_row_guard(
+            syntax_trees,
+            tail,
+            std::slice::from_ref(&decomposition.bindings),
+        )? {
+            decomposition.pattern.guard = guard;
+        }
+        let (pattern, bindings) = decomposition.into_parts();
         return Ok((
             ArmCondition {
                 guard: TransitionGuardNode::Always,
@@ -45,10 +95,8 @@ pub(crate) fn parse_transition_guard_node<'tokens, 'source>(
         ));
     }
 
-    if subject.len() >= 2
-        && let Some(condition) =
-            parse_tuple_destructure_pattern_arm(syntax_trees, pattern_input, subject)?
-    {
+    if subject.len() >= 2 && pattern_input.at_punctuation(PunctuationKind::LeftParen) {
+        let condition = parse_tuple_pattern_arm(syntax_trees, pattern_input, subject)?;
         return Ok((condition, rest));
     }
 
@@ -118,165 +166,100 @@ pub(crate) fn parse_transition_guard_node<'tokens, 'source>(
     ))
 }
 
-fn parse_tuple_destructure_pattern_arm<'tokens, 'source>(
+fn parse_tuple_pattern_arm<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     subjects: &[ExpressionHandle],
-) -> Result<Option<ArmCondition>, ParseError> {
-    if !input.at_punctuation(PunctuationKind::LeftParen) {
-        return Ok(None);
-    }
-
-    let (tuple_input, guard_input) = match find_top_level_keyword(input, KeywordKind::If) {
-        Some(if_index) => {
-            let (tuple_tokens, guard_tokens_with_if) = input.tokens.split_at(if_index);
-            (
-                input.restarted(tuple_tokens),
-                Some(
-                    input.restarted(
-                        guard_tokens_with_if
-                            .get(1..)
-                            .expect("if keyword split should include guard tokens"),
-                    ),
-                ),
-            )
-        }
-        None => (input, None),
-    };
-    let components = split_tuple_pattern_components(tuple_input)?;
-    if !components.iter().any(|component| {
-        component
-            .tokens
-            .first()
-            .is_some_and(|token| token.kind == tokens::TokenKind::Identifier)
-            || component
-                .tokens
-                .iter()
-                .any(|token| token.punctuation() == Some(PunctuationKind::LeftBrace))
-    }) {
-        return Ok(None);
-    }
-    if components.len() != subjects.len() {
-        return Err(input.error_here(format!(
-            "transition pattern arity {} does not match subject arity {}",
-            components.len(),
-            subjects.len()
-        )));
-    }
-
+) -> Result<ArmCondition, ParseError> {
+    let mut cursor = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
     let mut patterns = Vec::with_capacity(subjects.len());
     let mut all_bindings = Vec::new();
-    for (component, subject) in components.into_iter().zip(subjects.iter().copied()) {
-        if component
-            .take_contextual("_")
-            .is_ok_and(|rest| rest.tokens.is_empty())
-        {
-            patterns.push(DispatchPattern::default());
-            continue;
-        }
-        if let Some((pattern, bindings)) =
-            parse_destructure_pattern_arm(syntax_trees, component, subject)?
-        {
+    while !cursor.at_punctuation(PunctuationKind::RightParen) {
+        let Some(&subject) = subjects.get(patterns.len()) else {
+            return Err(cursor.error_here(format!(
+                "transition pattern has more than the {} components its subjects require",
+                subjects.len()
+            )));
+        };
+        let (decomposition, tail) = parse_decomposition(syntax_trees, cursor, subject)?;
+        if let Some(decomposition) = decomposition {
+            let (pattern, bindings) = decomposition.into_parts();
             if !pattern.proof_selectors().is_empty() {
-                return Err(component.error_here(
+                return Err(cursor.error_here(
                     "outcome proof selectors are admitted only on a single exact result-case arm",
                 ));
             }
             patterns.push(pattern);
             all_bindings.push(bindings);
-            continue;
+            cursor = tail;
+        } else {
+            let (value, tail) = parse_transition_match_component(syntax_trees, cursor, true)?;
+            patterns.push(value_pattern(value));
+            cursor = tail;
         }
-
-        let (pattern, rest) = parse_transition_match_component::<Option<ExpressionHandle>>(
-            syntax_trees,
-            component,
-            true,
-        )?;
-        if !rest.tokens.is_empty() {
-            return Err(rest.error_here("expected tuple transition pattern component"));
+        if !cursor.at_punctuation(PunctuationKind::Comma) {
+            break;
         }
-        patterns.push(value_pattern(pattern));
+        cursor = cursor.take_punctuation(PunctuationKind::Comma, ",")?;
+    }
+    let cursor = cursor.take_punctuation(PunctuationKind::RightParen, ")")?;
+    if patterns.len() != subjects.len() {
+        return Err(input.error_here(format!(
+            "transition pattern arity {} does not match subject arity {}",
+            patterns.len(),
+            subjects.len()
+        )));
     }
 
-    for (binding_index, bindings) in all_bindings.iter().enumerate() {
+    let mut binding_subjects = std::collections::HashMap::new();
+    for (subject, bindings) in all_bindings.iter().enumerate() {
         for field in &bindings.fields {
-            if all_bindings[..binding_index].iter().any(|earlier| {
-                earlier.fields.iter().any(|other| {
-                    other.binding.as_str(syntax_trees) == field.binding.as_str(syntax_trees)
-                })
-            }) {
+            let name = field.binding.as_str(syntax_trees);
+            if binding_subjects
+                .insert(name, subject)
+                .is_some_and(|prior| prior != subject)
+            {
                 return Err(input.error_here(format!(
-                    "tuple destructure binding `{}` is introduced by more than one subject; rename one binding with `as`",
-                    field.binding.as_str(syntax_trees)
+                    "tuple destructure binding `{name}` is introduced by more than one subject; rename one binding with `as`"
                 )));
             }
         }
     }
 
-    let guard = if let Some(guard_input) = guard_input {
-        let (guard, rest) =
-            parse_expression_handle_without_struct_literals(syntax_trees, guard_input)?;
-        if !rest.tokens.is_empty() {
-            return Err(rest.error_here("expected transition pattern guard"));
-        }
-        let guard = all_bindings.iter().fold(guard, |guard, bindings| {
+    Ok(ArmCondition {
+        guard: parse_row_guard(syntax_trees, cursor, &all_bindings)?,
+        patterns: patterns.into_boxed_slice(),
+        bindings: all_bindings,
+    })
+}
+
+fn parse_row_guard(
+    syntax_trees: &mut SyntaxTrees,
+    tail: Input<'_, '_>,
+    bindings: &[DestructureBindings],
+) -> Result<TransitionGuardNode, ParseError> {
+    if tail.tokens.is_empty() {
+        return Ok(TransitionGuardNode::Always);
+    }
+    if !tail.at_keyword(KeywordKind::If) {
+        return Err(tail.error_here("expected `if` or `->` after this pattern"));
+    }
+    let input = tail.take_keyword(KeywordKind::If, "if")?;
+    let (guard, rest) = parse_expression_handle_without_struct_literals(syntax_trees, input)?;
+    if !rest.tokens.is_empty() {
+        return Err(rest.error_here("expected transition pattern guard"));
+    }
+    Ok(TransitionGuardNode::When(bindings.iter().fold(
+        guard,
+        |guard, binding| {
             rewrite_destructure_guard_expression(
                 syntax_trees,
                 guard,
-                bindings.subject,
-                &bindings.fields,
+                binding.subject,
+                &binding.fields,
             )
-        });
-        TransitionGuardNode::When(guard)
-    } else {
-        TransitionGuardNode::Always
-    };
-
-    Ok(Some(ArmCondition {
-        guard,
-        patterns: patterns.into_boxed_slice(),
-        bindings: all_bindings,
-    }))
-}
-
-fn split_tuple_pattern_components<'tokens, 'source>(
-    input: Input<'tokens, 'source>,
-) -> Result<Vec<Input<'tokens, 'source>>, ParseError> {
-    let tokens = input.tokens;
-    if tokens.first().and_then(|token| token.punctuation()) != Some(PunctuationKind::LeftParen) {
-        return Err(input.error_here("expected `(` to open tuple transition pattern"));
-    }
-
-    let mut paren = 0usize;
-    let mut bracket = 0usize;
-    let mut brace = 0usize;
-    let mut component_start = 1usize;
-    let mut components = Vec::new();
-    for (index, token) in tokens.iter().enumerate().skip(1) {
-        match token.punctuation() {
-            Some(PunctuationKind::LeftParen) => paren += 1,
-            Some(PunctuationKind::RightParen) if paren > 0 => paren -= 1,
-            Some(PunctuationKind::RightParen) if bracket == 0 && brace == 0 => {
-                if tokens[index + 1..].iter().any(|token| !token.is_trivia()) {
-                    return Err(input
-                        .restarted(&tokens[index + 1..])
-                        .error_here("expected `if` or `->` after tuple transition pattern"));
-                }
-                components.push(input.restarted(&tokens[component_start..index]));
-                return Ok(components);
-            }
-            Some(PunctuationKind::LeftBracket) => bracket += 1,
-            Some(PunctuationKind::RightBracket) => bracket = bracket.saturating_sub(1),
-            Some(PunctuationKind::LeftBrace) => brace += 1,
-            Some(PunctuationKind::RightBrace) => brace = brace.saturating_sub(1),
-            Some(PunctuationKind::Comma) if paren == 0 && bracket == 0 && brace == 0 => {
-                components.push(input.restarted(&tokens[component_start..index]));
-                component_start = index + 1;
-            }
-            _ => {}
-        }
-    }
-    Err(input.error_here("expected `)` to close tuple transition pattern"))
+        },
+    )))
 }
 
 fn value_pattern(value: Option<ExpressionHandle>) -> DispatchPattern {
@@ -354,51 +337,20 @@ where
     Ok((T::from_expression(expression), input))
 }
 
-fn parse_destructure_pattern_arm<'tokens, 'source>(
+fn parse_decomposition<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
-    input: Input<'tokens, 'source>,
+    pattern_input: Input<'tokens, 'source>,
     subject: ExpressionHandle,
-) -> Result<Option<(DispatchPattern, DestructureBindings)>, ParseError> {
-    let positional = crate::patterns::positional::starts_positional_arm(input);
-    if !positional && !input.at_path_head() {
-        return Ok(None);
+) -> ParseResult<'tokens, 'source, Option<Decomposition>> {
+    let positional = crate::patterns::positional::starts_positional_arm(pattern_input);
+    if !positional && (!pattern_input.at_path_head() || pattern_input.at_contextual("_")) {
+        return Ok((None, pattern_input));
     }
-
-    let (pattern_input, guard_input) = match find_top_level_keyword(input, KeywordKind::If) {
-        Some(if_index) => {
-            let (pattern_tokens, guard_tokens_with_if) = input.tokens.split_at(if_index);
-            (
-                input.restarted(pattern_tokens),
-                Some(
-                    input.restarted(
-                        guard_tokens_with_if
-                            .get(1..)
-                            .expect("if keyword split should include guard tokens"),
-                    ),
-                ),
-            )
-        }
-        None => (input, None),
-    };
-
     if positional {
         // A positional pattern has no head: its subject's record gives each
         // place its field once the subject is typed.
         let (written, pattern_rest) =
             crate::patterns::positional::parse_positional_pattern(syntax_trees, pattern_input)?;
-        if !pattern_rest.tokens.is_empty() {
-            return Err(pattern_rest.error_here("expected `if` or `->` after this pattern"));
-        }
-        let capture = syntax_trees.expressions.insert_transition_subject(subject);
-        let saved = syntax_trees
-            .expressions
-            .insert(ExpressionNode::SavedSubject(
-                syntax_trees::expression::TableSavedSubject {
-                    component: Default::default(),
-                    capture,
-                    pattern_head: Default::default(),
-                },
-            ));
         let fields = written
             .rows
             .iter()
@@ -416,40 +368,44 @@ fn parse_destructure_pattern_arm<'tokens, 'source>(
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let guard = if let Some(guard_input) = guard_input {
-            let (guard, rest) =
-                parse_expression_handle_without_struct_literals(syntax_trees, guard_input)?;
-            if !rest.tokens.is_empty() {
-                return Err(rest.error_here("expected transition pattern guard"));
-            }
-            rewrite_destructure_guard_expression(syntax_trees, guard, saved, &fields)
-        } else {
-            ExpressionHandle::invalid()
+        let pattern = TableDestructurePattern {
+            fields: syntax_trees.expressions.insert_match_fields(written.rows),
+            has_rest: written.has_rest,
+            ..Default::default()
         };
-        return Ok(Some((
-            DispatchPattern {
-                capture,
-                pattern: MatchPattern::Destructure(TableDestructurePattern {
-                    fields: syntax_trees.expressions.insert_match_fields(written.rows),
-                    has_rest: written.has_rest,
-                    guard,
-                    ..Default::default()
-                }),
-            },
-            DestructureBindings {
-                subject: saved,
+        return Ok((
+            Some(Decomposition::capture(
+                syntax_trees,
+                subject,
+                pattern,
                 fields,
-            },
-        )));
+            )),
+            pattern_rest,
+        ));
     }
 
-    let (path, after_path) = parse_path_handle_span(pattern_input, |member| {
-        syntax_trees
-            .expressions
-            .append_identifier_path_member(member)
-    })?;
+    let checkpoint = syntax_trees.append_checkpoint();
+    let applied = crate::expressions::primary::try_uninvoked_application(
+        syntax_trees,
+        pattern_input,
+        Some(PunctuationKind::LeftBrace),
+    );
+    let (path, application_type, after_path) = if let Some((path, rest)) = applied {
+        let (members, carrier) = crate::patterns::bindings::retain_applied_head(syntax_trees, path);
+        (members, carrier, rest)
+    } else {
+        let (members, rest) = parse_path_handle_span(pattern_input, |member| {
+            syntax_trees
+                .expressions
+                .append_identifier_path_member(member)
+        })?;
+        (members, Default::default(), rest)
+    };
     if path.count() == 1
-        && after_path.tokens.is_empty()
+        && (after_path.tokens.is_empty()
+            || after_path.at_keyword(KeywordKind::If)
+            || after_path.at_punctuation(PunctuationKind::Comma)
+            || after_path.at_punctuation(PunctuationKind::RightParen))
         && pattern_input
             .tokens
             .first()
@@ -466,16 +422,6 @@ fn parse_destructure_pattern_arm<'tokens, 'source>(
         syntax_trees
             .expressions
             .set_source_span(name, binding.source_span());
-        let capture = syntax_trees.expressions.insert_transition_subject(subject);
-        let saved = syntax_trees
-            .expressions
-            .insert(ExpressionNode::SavedSubject(
-                syntax_trees::expression::TableSavedSubject {
-                    component: Default::default(),
-                    capture,
-                    pattern_head: Default::default(),
-                },
-            ));
         let fields = vec![DestructureBinding {
             binding,
             member: None,
@@ -483,38 +429,24 @@ fn parse_destructure_pattern_arm<'tokens, 'source>(
             component: Default::default(),
             case_variant: None,
         }];
-        let guard = if let Some(input) = guard_input {
-            let (guard, rest) =
-                parse_expression_handle_without_struct_literals(syntax_trees, input)?;
-            if !rest.tokens.is_empty() {
-                return Err(rest.error_here("expected transition pattern guard"));
-            }
-            rewrite_destructure_guard_expression(syntax_trees, guard, saved, &fields)
-        } else {
-            Default::default()
+        let pattern = TableDestructurePattern {
+            subject_binding: name,
+            has_rest: true,
+            ..Default::default()
         };
-        return Ok(Some((
-            DispatchPattern {
-                capture,
-                pattern: MatchPattern::Destructure(TableDestructurePattern {
-                    subject_binding: name,
-                    guard,
-                    has_rest: true,
-                    ..Default::default()
-                }),
-            },
-            DestructureBindings {
-                subject: saved,
+        return Ok((
+            Some(Decomposition::capture(
+                syntax_trees,
+                subject,
+                pattern,
                 fields,
-            },
-        )));
+            )),
+            after_path,
+        ));
     }
     if !after_path.at_punctuation(PunctuationKind::LeftBrace) {
-        if guard_input.is_some() {
-            return Err(after_path
-                .error_here("expected `{` to open a destructure pattern before `if` guard"));
-        }
-        return Ok(None);
+        syntax_trees.rewind_appended(checkpoint);
+        return Ok((None, pattern_input));
     }
 
     let (parsed_fields, pattern_rest) =
@@ -522,107 +454,44 @@ fn parse_destructure_pattern_arm<'tokens, 'source>(
     let fields = parsed_fields
         .fields
         .iter()
-        .map(|field| {
-            let binding = match &field.action {
-                MatchFieldAction::Bind(binding) => Some(binding.clone()),
-                _ => None,
+        .filter_map(|field| {
+            let MatchFieldAction::Bind(binding) = &field.action else {
+                return None;
             };
-            (field.member.clone(), binding, field.component)
-        })
-        .collect::<Vec<_>>();
-    let has_rest = parsed_fields.has_rest;
-    let proof_selectors = parsed_fields.proof_selectors;
-    let head = syntax_trees.expressions.insert(ExpressionNode::Name {
-        members: path,
-        application: None,
-    });
-    let capture = syntax_trees.expressions.insert_transition_subject(subject);
-    let saved = syntax_trees
-        .expressions
-        .insert(ExpressionNode::SavedSubject(
-            syntax_trees::expression::TableSavedSubject {
-                component: Default::default(),
-                capture,
-                pattern_head: head,
-            },
-        ));
-    let fields = fields
-        .into_iter()
-        .filter_map(|(member, binding, component)| {
-            binding.map(|binding| DestructureBinding {
-                component,
-                binding,
-                member: Some(member),
+            Some(DestructureBinding {
+                component: field.component,
+                binding: binding.clone(),
+                member: Some(field.member.clone()),
                 position: None,
                 case_variant: None,
             })
         })
-        .collect::<Vec<_>>();
-    if !pattern_rest.tokens.is_empty() {
-        return Err(pattern_rest.error_here("expected data destructure pattern"));
-    }
-
-    let guard = if let Some(guard_input) = guard_input {
-        let (guard, rest) =
-            parse_expression_handle_without_struct_literals(syntax_trees, guard_input)?;
-        if !rest.tokens.is_empty() {
-            return Err(rest.error_here("expected transition pattern guard"));
-        }
-        rewrite_destructure_guard_expression(syntax_trees, guard, saved, &fields)
-    } else {
-        ExpressionHandle::invalid()
+        .collect();
+    let head = syntax_trees.expressions.insert(ExpressionNode::Name {
+        members: path,
+        application: None,
+    });
+    let pattern = TableDestructurePattern {
+        application_type,
+        head,
+        fields: syntax_trees
+            .expressions
+            .insert_match_fields(parsed_fields.fields),
+        has_rest: parsed_fields.has_rest,
+        proof_selectors: syntax_trees
+            .statements
+            .insert_outcome_proof_selectors(parsed_fields.proof_selectors),
+        ..Default::default()
     };
-
-    Ok(Some((
-        DispatchPattern {
-            capture,
-            pattern: MatchPattern::Destructure(TableDestructurePattern {
-                subject_binding: Default::default(),
-                application_type: Default::default(),
-                head,
-                fields: syntax_trees
-                    .expressions
-                    .insert_match_fields(parsed_fields.fields),
-                has_rest,
-                guard,
-                proof_selectors: syntax_trees
-                    .statements
-                    .insert_outcome_proof_selectors(proof_selectors),
-            }),
-        },
-        DestructureBindings {
-            subject: saved,
+    Ok((
+        Some(Decomposition::capture(
+            syntax_trees,
+            subject,
+            pattern,
             fields,
-        },
-    )))
-}
-
-fn find_top_level_keyword(input: Input<'_, '_>, keyword: KeywordKind) -> Option<usize> {
-    let mut paren_depth = 0usize;
-    let mut bracket_depth = 0usize;
-    let mut brace_depth = 0usize;
-
-    for (index, token) in input.tokens.iter().enumerate() {
-        match token.punctuation() {
-            Some(PunctuationKind::LeftParen) => paren_depth += 1,
-            Some(PunctuationKind::RightParen) => paren_depth = paren_depth.saturating_sub(1),
-            Some(PunctuationKind::LeftBracket) => bracket_depth += 1,
-            Some(PunctuationKind::RightBracket) => bracket_depth = bracket_depth.saturating_sub(1),
-            Some(PunctuationKind::LeftBrace) => brace_depth += 1,
-            Some(PunctuationKind::RightBrace) => brace_depth = brace_depth.saturating_sub(1),
-            _ => {}
-        }
-
-        if token.keyword() == Some(keyword)
-            && paren_depth == 0
-            && bracket_depth == 0
-            && brace_depth == 0
-        {
-            return Some(index);
-        }
-    }
-
-    None
+        )),
+        pattern_rest,
+    ))
 }
 
 trait FromTransitionMatchComponent {

@@ -249,7 +249,7 @@ pub fn reverify_at_call(
             RefusalReason::Unproved(UnprovedCause::KernelRefused),
             caller,
             concerns,
-            &format!("kernel {error:?}"),
+            &format!("kernel {error}"),
         )
     })
 }

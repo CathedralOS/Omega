@@ -82,9 +82,6 @@ impl<'a> Storage<'a> {
         }
         let access = reference_access(source.access)
             .ok_or_else(|| self.foreign(concerns, "reference formation has no borrowed access"))?;
-        if access == ReferenceAccess::WriteOnly {
-            return Err(self.unsupported(concerns, "a write-only persistent loan"));
-        }
         let raw = self.argument(source, concerns)?;
         let resource = if reference_referent.is_none()
             && match self.shape(&raw, concerns)? {

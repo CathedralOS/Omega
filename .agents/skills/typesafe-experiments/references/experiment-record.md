@@ -1522,8 +1522,8 @@ investigation only.
 ## 2026-09-18 (cont.) — first dogfood session: advisor in a real advance run
 
 Session: one bounded `advance` invocation, worktree `.codex/worktrees/adv-dogfood`
-(base `b4322cdbe2`), board item QUOTIENT-THEOREM-LIFT (bounded slice: sealed
-`Quotient` namespace reaching validation on the compiler route). Advisor invoked
+(base `b4322cdbe2`). The experiment followed the sealed `Quotient` namespace
+through validation on the compiler route. Advisor invoked
 twice on real rejections of the same fixture, zero API calls total:
 
 - `quotient_theorem_result_bearing_rejected`, pre-fix diagnostic:

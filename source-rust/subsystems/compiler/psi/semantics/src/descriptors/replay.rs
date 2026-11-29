@@ -86,7 +86,7 @@ impl<Dependency> ProducedContents<Dependency> {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum DescriptorStoredOrigin {
     Invocation {
         carrier_type: StructuralTypeId,

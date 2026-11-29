@@ -66,6 +66,7 @@ pub enum PackageReviewContractBinaryOperator {
 pub enum PackageReviewContractUnaryOperator {
     BitwiseNot,
     LogicalNot,
+    Dereference,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

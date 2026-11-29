@@ -1296,8 +1296,9 @@ call forms for it.
   A store through an exclusive reference owes the same data obligations as a
   store into owned storage. The checker's invariant windows require the
   predicate to hold again when the loan is handed back on a normal path. This
-  does not establish missing input storage or allow write-only reference
-  formals.
+  check uses the incoming data predicate and the fields the callee writes.
+  A write-only formal can replace a field without loading its previous value.
+  Reading a scalar or a stored descriptor through that formal is refused.
 - **When the call returns**, the loan has ended: each is formed for one call
   and returns with it, so no loan is live on any edge. An exclusive loan
   logs `Overwritten` on the lent place at the call's normal continuation:
@@ -1313,7 +1314,7 @@ refuses, by name, what the slice does not serve:
 
 | Construct | Refusal detail |
 | --- | --- |
-| `@write T`, a reference with a named lifetime, an `[erased]` reference, `mutable` on a shared reference, a reference of a requirement, a referent of a type parameter | `parameter write-only reference parameter`, `parameter reference parameter with a named lifetime`, `parameter erased reference parameter`, `parameter mutable binding of a shared reference`, `parameter reference parameter of a requirement`, `parameter reference to a value of a type parameter` |
+| A reference with a named lifetime, an `[erased]` reference, `mutable` on a shared reference, a reference of a requirement, a referent of a type parameter | `parameter reference parameter with a named lifetime`, `parameter erased reference parameter`, `parameter mutable binding of a shared reference`, `parameter reference parameter of a requirement`, `parameter reference to a value of a type parameter` |
 | a reference local, a reference result or field, a reference anywhere but a formal | `type reference` |
 | a borrow anywhere but the argument for a borrowed formal | `expression borrow` |
 | an owned argument that requires an explicit loan, a borrow with another access than its formal's, of a value that is not a place, of a case payload | `call argument for a borrowed formal that is not a borrow`, `call borrow whose access differs from its formal's`, `call borrow of a value that is not a place`, `call borrow of a case payload` |
