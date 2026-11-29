@@ -782,9 +782,15 @@ mod calls {
         state_symbol: SymbolHandle,
         target: &crate::source_resolved::name::DiagnosticName,
         target_symbol: SymbolHandle,
+        has_receiver: bool,
         machine_arguments: &mut [StaticMachineArgument],
     ) {
         let operand_route = build_operand_route(symbols, target, target_symbol);
+        let layout_query = language_core::data_layout_queries::is_data_layout_query_spelling(
+            target.as_str(),
+            target_symbol.is_valid(),
+            has_receiver,
+        );
         for (index, argument) in machine_arguments.iter_mut().enumerate() {
             match operand_route {
                 Some(BuildOperation::ProviderReadiness | BuildOperation::ServiceDescription)
@@ -822,6 +828,29 @@ mod calls {
                             | BuildOperation::BoundaryAcceptance
                     ) && index == 0,
                 ),
+                None if layout_query && index == 0 => {
+                    assign_role_argument_symbol(
+                        symbols,
+                        machine,
+                        state_symbol,
+                        argument,
+                        BinderRole::Type,
+                    );
+                    if !argument.symbol.is_valid() && !argument.path.is_empty() {
+                        // Retain a wrong-kind declaration for the query's diagnostic.
+                        let declaration = resolve_static_machine_argument_symbol(
+                            symbols,
+                            machine.symbol,
+                            &argument.path,
+                            BinderRole::Declaration,
+                        );
+                        if declaration.is_valid()
+                            && symbols.get(declaration).kind != SymbolKind::TypeParameter
+                        {
+                            argument.symbol = declaration;
+                        }
+                    }
+                }
                 None => assign_call_static_argument_symbol(
                     symbols,
                     machine,

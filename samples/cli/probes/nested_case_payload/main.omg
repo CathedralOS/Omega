@@ -96,31 +96,31 @@ machine apply_command(main: @mutable Main, cmd: Command) {
 
 machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("nested_case_payload: case-payload commands feeding a nested integer dispatch");
-    apply_command(main, Command::Run { op: 0, n: 10 });
+    apply_command(main, Command::Run { op: 0i32 as +Saturating, n: 10i32 as +Saturating });
     apply_command(main, Command::Noop);
-    apply_command(main, Command::Run { op: 2, n: 3 });
-    apply_command(main, Command::Run { op: 0, n: 15 });
-    apply_command(main, Command::Run { op: 1, n: 45 });
-    apply_command(main, Command::Run { op: 0, n: 5 });
-    apply_command(main, Command::Run { op: 2, n: 13 });
-    apply_command(main, Command::Run { op: 0, n: 5 });
+    apply_command(main, Command::Run { op: 2i32 as +Saturating, n: 3i32 as +Saturating });
+    apply_command(main, Command::Run { op: 0i32 as +Saturating, n: 15i32 as +Saturating });
+    apply_command(main, Command::Run { op: 1i32 as +Saturating, n: 45i32 as +Saturating });
+    apply_command(main, Command::Run { op: 0i32 as +Saturating, n: 5i32 as +Saturating });
+    apply_command(main, Command::Run { op: 2i32 as +Saturating, n: 13i32 as +Saturating });
+    apply_command(main, Command::Run { op: 0i32 as +Saturating, n: 5i32 as +Saturating });
 
     transition main.st.acc == 70 {
-        true -> good(main),
-        _ -> bad(main)
+        true -> block good(main),
+        _ -> block bad(main)
     }
 
     machine good(main: @mutable Main) {
         |console|::Console::write_line("PASS: accumulator reached 70 after 8 commands (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
     machine bad(main: @mutable Main) {
         |console|::Console::write_line("FAIL: wrong accumulator value (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 }

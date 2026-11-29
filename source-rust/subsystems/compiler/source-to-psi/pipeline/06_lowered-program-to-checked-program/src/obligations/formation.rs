@@ -32,6 +32,8 @@ pub struct ReplayScope<'a> {
     callers: arena::IdTable<MachineId, Vec<MachineId>>,
     pub(crate) private_call_sites: Option<std::sync::Arc<crate::entry_inputs::CallSites>>,
     structures: Option<crate::MachineStructures>,
+    reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
+    invalidated_analyses: Vec<usize>,
     elaboration: &'a mut terminal_check_tables::program::Elaboration,
     pub(crate) inferred_calls: crate::entry_inputs::InferredCalls,
     pub(crate) inferred_results: Vec<(MachineId, u32, terminal_psi::ContractClause)>,
@@ -256,6 +258,8 @@ pub fn prepare_replay<'source>(
         callers,
         changed_contracts: arena::IdSet::new(),
         structures: Some(structures),
+        reusable_analyses: None,
+        invalidated_analyses: Vec::new(),
         elaboration,
         inferred_calls: Default::default(),
         inferred_results: Vec::new(),
@@ -336,6 +340,9 @@ impl ReplayScope<'_> {
                     row.inputs.take();
                     row.structure.join_plan.discard_checked();
                 }
+                if let Ok(slot) = usize::try_from(id.get() - 1) {
+                    self.invalidated_analyses.push(slot);
+                }
             }
         }
     }
@@ -347,7 +354,52 @@ impl ReplayScope<'_> {
                     row.inputs.take();
                     row.structure.join_plan.discard_checked();
                 }
+                if let Ok(slot) = usize::try_from(id.get() - 1) {
+                    self.invalidated_analyses.push(slot);
+                }
             }
+        }
+    }
+
+    pub(crate) fn take_reusable_analyses(
+        &mut self,
+    ) -> (
+        Option<terminal_semantics::ReusableModuleAnalyses>,
+        Vec<usize>,
+    ) {
+        let reusable = self.reusable_analyses.take();
+        let mut invalidated = std::mem::take(&mut self.invalidated_analyses);
+        invalidated.sort_unstable();
+        invalidated.dedup();
+        (reusable, invalidated)
+    }
+
+    pub(crate) fn put_reusable_analyses(
+        &mut self,
+        reusable: terminal_semantics::ReusableModuleAnalyses,
+    ) {
+        self.reusable_analyses = Some(reusable);
+    }
+
+    pub(crate) fn restore_reusable_analyses(
+        &mut self,
+        reusable: Option<terminal_semantics::ReusableModuleAnalyses>,
+        invalidated: Vec<usize>,
+    ) {
+        self.reusable_analyses = reusable;
+        self.invalidated_analyses.extend(invalidated);
+    }
+
+    pub(crate) fn build_analyses<'m>(
+        module: &'m TerminalModule,
+        reusable: Option<terminal_semantics::ReusableModuleAnalyses>,
+        invalidated: &[usize],
+    ) -> crate::InferenceAnalyses<'m> {
+        match reusable {
+            Some(reusable) => {
+                terminal_semantics::ModuleAnalyses::from_reusable(module, reusable, invalidated)
+            }
+            None => terminal_semantics::ModuleAnalyses::new(module),
         }
     }
 
@@ -470,8 +522,16 @@ impl ReplayScope<'_> {
         crate::entry_inputs::InferredCalls,
         Vec<(MachineId, u32, terminal_psi::ContractClause)>,
         Option<crate::MachineStructures>,
+        Option<terminal_semantics::ReusableModuleAnalyses>,
+        Vec<usize>,
     ) {
-        (self.inferred_calls, self.inferred_results, self.structures)
+        (
+            self.inferred_calls,
+            self.inferred_results,
+            self.structures,
+            self.reusable_analyses,
+            self.invalidated_analyses,
+        )
     }
 
     pub(crate) fn finalize_callable_refinements(
