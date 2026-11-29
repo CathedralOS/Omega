@@ -6,6 +6,8 @@
 
 #[path = "support/declared_exit.rs"]
 mod declared_exit;
+#[path = "support/program.rs"]
+mod program;
 use declared_exit::project;
 mod support;
 
@@ -75,6 +77,31 @@ fn a_literal_cannot_stand_in_for_a_borrowed_locations_alignment() {
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains("cannot prove ensures contract for exit from alignment"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_layout_query_preserves_the_last_value_stored_in_a_field() {
+    let source = r#"data Cell { field: u16; }
+machine main() crashes Trap {
+    let mutable cell: Cell = Cell { field: 0u16 };
+    cell.field = 3u16;
+    transition size_of::<Cell>() == 2u64 && cell.field == 3u16 {
+        true -> done(), false -> bad()
+    }
+    machine done() {}
+    machine bad() { crash Trap; }
+}"#;
+    program::assert_silent_return(source);
+
+    let overwritten = source.replace(
+        "cell.field = 3u16;",
+        "cell.field = 3u16;\n    cell.field = 4u16;",
+    );
+    let (run, report) = program::invoke(&overwritten, &["run"]);
+    assert!(
+        !run.status.success() && report.contains("Psi crash: Trap"),
         "{report}"
     );
 }
