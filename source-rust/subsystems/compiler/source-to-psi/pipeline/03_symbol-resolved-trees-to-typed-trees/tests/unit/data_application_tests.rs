@@ -187,9 +187,6 @@ fn an_uninvoked_data_application_carries_its_type_arguments() {
 
 #[test]
 fn an_open_static_data_operand_retains_its_callers_field_type() {
-    use typed_trees::expression::ExpressionNode;
-    use typed_trees::references::StaticArgumentCall;
-
     let resolved = crate::resolve_fixture(
         "data Ledger<T> { balance: T; }
          machine inspect<Subject>() -> u32 { 0u32 }
@@ -197,25 +194,31 @@ fn an_open_static_data_operand_retains_its_callers_field_type() {
          machine main() -> u32 { describe::<u32>() }",
     );
     let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
-    let (expression, call) = program
+    let (application, _) = program
         .expression_table
-        .iter_expressions()
-        .find_map(|(handle, expression)| {
-            let ExpressionNode::Call(call) = expression else {
-                return None;
-            };
-            (program.symbols.name(call.target_symbol) == "inspect").then_some((handle, call))
+        .static_machine_applications()
+        .find(|(_, application)| {
+            program
+                .machine_by_own_or_state_symbol(application.lexical_owner)
+                .is_some_and(|owner| owner.name.as_str() == "describe")
         })
-        .expect("the generic helper retains its query");
-    let [subject] = StaticArgumentCall::Expression(expression, call).arguments(&program) else {
+        .expect("the generic helper retains its static application");
+    let [subject] = program
+        .expression_table
+        .static_machine_application_arguments(application)
+    else {
         panic!("one selected application");
     };
     let reference = subject.type_reference;
-    let TypeReferenceNode::Generic { arguments, .. } =
-        program.type_reference_table.type_reference(reference)
+    let TypeReferenceNode::Generic {
+        base_symbol,
+        arguments,
+        ..
+    } = program.type_reference_table.type_reference(reference)
     else {
-        panic!("a selected Ledger application")
+        panic!("a selected Ledger application");
     };
+    assert_eq!(program.symbols.name(*base_symbol), "Ledger");
     let [actual] = program
         .type_reference_table
         .type_reference_handles(*arguments)
