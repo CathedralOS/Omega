@@ -10,6 +10,8 @@ body, its admitted entry and stack requirements. It binds the surviving
 installations to that body, selects instructions using the target register
 environment and returns the selected program and its receipt to stage 06.
 
+When several cleanups run on one edge, each call records the claims transferred with its own argument. The return records its separate ownership events. Object verification compares the transferred claims with the source cleanup at the same edge and action ordinal.
+
 ## Installations
 
 The stage binds the interrupt and callback cohorts that survived target

@@ -4,6 +4,7 @@ data Units {}
 domain u64::AtMostSeven requires self <= 7;
 trait Bounded {
     machine value<const Units: u64>(input: u64) -> u64
+    reaches none crashes none
     requires input <= Units
     ensures result <= Units;
 }

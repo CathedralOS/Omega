@@ -3247,17 +3247,16 @@ pub(crate) mod primitive_storage {
                                     )
                                 })
                                 && (!writing
-                                    || ((parameter.multiplicity
-                                        == StructuralMultiplicity::Unrestricted
-                                        || (!path.is_empty()
-                                            && parameter.multiplicity
-                                                == StructuralMultiplicity::Affine))
-                                        && preserves(
-                                            parameter.structural_type,
-                                            &parameter.qualifications,
-                                            &parameter.projected_qualifications,
-                                            &parameter.additional_input_qualifications,
-                                        )))
+                                    || (terminal_semantics::primitive_store_preserves_custody(
+                                        parameter.multiplicity,
+                                        false,
+                                        path,
+                                    ) && preserves(
+                                        parameter.structural_type,
+                                        &parameter.qualifications,
+                                        &parameter.projected_qualifications,
+                                        &parameter.additional_input_qualifications,
+                                    )))
                         })
                         .map(|parameter| {
                             (
@@ -3276,7 +3275,8 @@ pub(crate) mod primitive_storage {
                         .find(|result| {
                             result.place == place
                                 && (!writing
-                                    || (result.claims.is_empty()
+                                    || ((result.claims.is_empty()
+                                        || path.contains(&StructuralPathSegment::Referent))
                                         && preserves(
                                             result.structural_type,
                                             &result.qualifications,

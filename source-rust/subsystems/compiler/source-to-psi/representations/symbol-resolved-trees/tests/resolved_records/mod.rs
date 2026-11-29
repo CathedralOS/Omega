@@ -170,6 +170,7 @@ fn tree_transition(occurrence: AuthoredDeclarationSelectionOccurrenceId) -> Stat
         guard: statement::TransitionGuard::Always,
         proof_selectors: Box::default(),
         exit: statement::TransitionExit::Ordinary,
+        subject_count: 0,
         ends_dispatch: true,
         source_span: SourceSpan::default(),
     })

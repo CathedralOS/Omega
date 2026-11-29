@@ -1713,6 +1713,30 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
 }
 
 #[test]
+fn a_qualification_belongs_to_the_reference_backing_only_after_dereference() {
+    use terminal_psi::{StructuralPathSegment as Step, TerminalIdentityIndex};
+
+    let mut types = reconvergence_types();
+    types[1].shape = StructuralTypeShape::Reference {
+        referent: id(3),
+        access: StructuralAccess::MutableBorrow,
+    };
+    let field = Step::Field(TerminalIdentityIndex(1));
+    let inline = owned_qualification_region(&types, id(1), std::slice::from_ref(&field));
+    assert_eq!(inline, Some(Some(vec![Segment::Field(id(1))])));
+    assert_eq!(
+        owned_qualification_region(&types, id(1), &[field.clone(), Step::Referent]),
+        None,
+    );
+
+    // A malformed route cannot exempt an inline qualification from conservation.
+    assert_eq!(
+        owned_qualification_region(&types, id(1), &[Step::Referent, field]),
+        Some(None),
+    );
+}
+
+#[test]
 fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
     use terminal_psi::{Operation, OperationKind, OperationResult, TerminalIdentityIndex};
 

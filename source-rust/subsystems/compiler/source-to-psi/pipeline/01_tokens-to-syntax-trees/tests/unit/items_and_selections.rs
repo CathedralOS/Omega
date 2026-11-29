@@ -342,6 +342,36 @@ fn opposite_boolean_subject_arms_retain_their_authored_patterns_and_shared_subje
 }
 
 #[test]
+fn tuple_components_own_their_static_arguments_and_delimiters() {
+    use syntax_trees::expression::MatchPattern;
+
+    let parsed = crate::tests::parse_source(
+        "machine pick(pair: @Duo<u64, bool>, flag: bool) {
+            transition (pair, flag) {
+                (Duo::<u64, bool> { first, second as _ }, true,) if first == 1u64 -> {},
+                (false, true) if flag -> {},
+                _ -> {},
+            }
+        }",
+    );
+    let statements = first_machine_statements(&parsed);
+    let dispatch = crate::tests::dispatch(&parsed, statements[0]);
+    let [record, enabled] = dispatch.arms[0].patterns.as_ref() else {
+        panic!("the comma inside the applied record belongs to its head")
+    };
+    assert!(
+        matches!(record.pattern, MatchPattern::Destructure(pattern) if pattern.application_type.is_valid())
+    );
+    assert!(matches!(enabled.pattern, MatchPattern::Value(_)));
+    assert_eq!(dispatch.arms[1].patterns.len(), 2);
+    assert!(
+        dispatch.arms[..2]
+            .iter()
+            .all(|arm| matches!(arm.guard, TransitionGuardNode::When(_)))
+    );
+}
+
+#[test]
 fn copying_a_dispatch_preserves_wildcard_positions_and_structural_bindings() {
     let source = "data Pair { v: u32; } machine inspect(first: Pair, second: bool) -> u32 {
         transition (first, second) { (Pair { v }, _) if v > 0u32 -> {}, (_, false) -> 7u32 }

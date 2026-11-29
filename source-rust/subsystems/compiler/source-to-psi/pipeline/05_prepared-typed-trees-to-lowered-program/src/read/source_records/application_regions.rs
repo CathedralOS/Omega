@@ -85,11 +85,13 @@ pub(in crate::read) fn retained_regions(
                     .is_valid()
                     .then(|| lifetime_parameter_identity(typed, owner, tag.as_str()))
                     .flatten();
-                let parameter = match actuals.get(ordinal) {
-                    Some(parameter) if parameter.declaration.is_valid() => *parameter,
-                    None => named?,
-                    _ => return None,
-                };
+                // Specialization can retain a lexical tag and owner in a slot
+                // whose declaration is still supplied by that owner.
+                let parameter = actuals
+                    .get(ordinal)
+                    .copied()
+                    .filter(|parameter| parameter.declaration.is_valid())
+                    .or(named)?;
                 if owner.is_valid() && named != Some(parameter)
                     || lifetime_parameter_name(typed, parameter)?.as_str() != tag.as_str()
                 {

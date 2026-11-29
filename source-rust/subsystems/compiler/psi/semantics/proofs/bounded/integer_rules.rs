@@ -2843,6 +2843,35 @@ pub(crate) mod open_terms {
         }
     }
 
+    /// Recognize a single integer subject plus a constant in the same
+    /// polynomial form used to check mathematical endpoint equalities.
+    pub fn integer_subject_offset(
+        term: &IntegerMathTerm,
+    ) -> Option<(
+        semantic_vocabulary::ValueId,
+        semantic_vocabulary::IntegerType,
+        BigInt,
+    )> {
+        if let IntegerMathTerm::MathValue { value, source_type } = term {
+            return Some((*value, *source_type, BigInt::zero()));
+        }
+        if matches!(term, IntegerMathTerm::IntegerLiteral(_)) {
+            return None;
+        }
+        check_integer_math_term_size(term, term).ok()?;
+        let mut form = Normalizer::default().normalize(term).ok()?;
+        let offset = form.remove(&Monomial::new()).unwrap_or_else(BigInt::zero);
+        let (monomial, coefficient) = form.pop_first()?;
+        if !form.is_empty() || coefficient != BigInt::from_u64(1) || monomial.len() != 1 {
+            return None;
+        }
+        let (IntegerMathTerm::MathValue { value, source_type }, 1) = monomial.first_key_value()?
+        else {
+            return None;
+        };
+        Some((*value, *source_type, offset))
+    }
+
     pub(crate) fn constant_difference(
         left: &IntegerMathTerm,
         right: &IntegerMathTerm,

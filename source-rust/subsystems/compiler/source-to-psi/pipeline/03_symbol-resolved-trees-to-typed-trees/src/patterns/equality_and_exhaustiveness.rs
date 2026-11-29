@@ -404,6 +404,18 @@ pub(crate) mod exhaustiveness {
         }
 
         #[test]
+        fn dispatch_checks_both_values_of_a_dereferenced_boolean() {
+            let complete = "machine encode(value: @bool) -> u64 { transition $value { true -> 1u64, false -> 0u64 } }";
+            crate::lower_symbol_resolved_trees(&resolve(complete))
+                .expect("a shared Boolean has two possible values");
+
+            let missing = complete.replace(", false -> 0u64", "");
+            let error = crate::lower_symbol_resolved_trees(&resolve(&missing))
+                .expect_err("the false value still needs an arm");
+            assert!(error.message.contains("can fall through"), "{error:?}");
+        }
+
+        #[test]
         fn unchanged_fields_and_captured_fields_keep_boolean_coverage() {
             for body in [
                 "machine covered(flags: @Flags) { transition { flags.flag == true -> {}, flags.flag == false -> {} } }",
@@ -1316,7 +1328,7 @@ pub(crate) mod exhaustiveness {
             ExpressionNode::Member(member) => {
                 shared_subject(scope, member.receiver)
                     && live_symbol(program, coverage_member_symbol(scope, member))
-                    && shared_member_type(scope, member)
+                    && selected_member_type(scope, member)
                         .is_some_and(|reference| shared_read_type(program, &reference, true))
             }
             ExpressionNode::Indexed(indexed) => {
@@ -1396,14 +1408,52 @@ pub(crate) mod exhaustiveness {
         .then_some(data)
     }
 
-    fn shared_member_type(
+    fn selected_member_type(
         scope: &DispatchScope<'_>,
         member: &resolved::expression::TableMemberExpression,
     ) -> Option<TypeReference> {
-        if live_symbol(scope.program, member.member_symbol) {
-            return field_declared_type(scope, member.member_symbol);
+        let program = scope.program;
+        let field = field_declared_type(scope, member.member_symbol).or_else(|| {
+            nominal_member_field(scope, member).map(|field| field.type_reference.clone())
+        })?;
+        let TypeReference::Named { symbol, .. } = &field else {
+            return Some(field);
+        };
+        let Some(receiver) = subject_declared_type(scope, member.receiver) else {
+            return Some(field);
+        };
+        let mut carrier = &receiver;
+        loop {
+            match carrier {
+                TypeReference::Reference(borrow) => {
+                    carrier = program.child_type_reference(borrow.referee)
+                }
+                TypeReference::Constrained(qualified) => {
+                    carrier = program.child_type_reference(qualified.base_type)
+                }
+                TypeReference::AliasUse { expansion, .. } => carrier = expansion,
+                TypeReference::Generic(application) => {
+                    let Some(owner) = ordinary_data_owner(program, application.base_symbol) else {
+                        return Some(field);
+                    };
+                    let parameters = program.data_type_parameters(owner.type_parameters);
+                    let arguments = program.child_type_references(application.arguments);
+                    // A field declared as T has the type supplied for that
+                    // exact parameter in this receiver's application.
+                    if let Some(index) = parameters
+                        .iter()
+                        .position(|parameter| parameter.symbol == *symbol)
+                    {
+                        if parameters.len() != arguments.len() {
+                            return None;
+                        }
+                        return arguments.get(index).cloned();
+                    }
+                    return Some(field);
+                }
+                _ => return Some(field),
+            }
         }
-        nominal_member_field(scope, member).map(|field| field.type_reference.clone())
     }
 
     fn nominal_member_field<'program>(
@@ -2257,12 +2307,7 @@ pub(crate) mod exhaustiveness {
         let expressions = &scope.program.tables.bodies.expressions;
 
         match expressions.expression(subject) {
-            ExpressionNode::Member(member) => field_declared_type(scope, member.member_symbol)
-                .or_else(|| {
-                    declared_member_field(scope, member)
-                        .or_else(|| nominal_member_field(scope, member))
-                        .map(|field| field.type_reference.clone())
-                }),
+            ExpressionNode::Member(member) => selected_member_type(scope, member),
             ExpressionNode::Boolean(_)
             | ExpressionNode::Membership(_)
             | ExpressionNode::Unary(resolved::expression::TableUnaryExpression {
@@ -2288,6 +2333,21 @@ pub(crate) mod exhaustiveness {
                 name: DiagnosticName::generated("bool"),
                 supplied_operand_owner: Default::default(),
             }),
+            ExpressionNode::Unary(unary)
+                if unary.operator == resolved::expression::UnaryOperator::Dereference =>
+            {
+                let TypeReference::Reference(reference) =
+                    subject_declared_type(scope, unary.operand)?
+                else {
+                    return None;
+                };
+                Some(
+                    scope
+                        .program
+                        .child_type_reference(reference.referee)
+                        .clone(),
+                )
+            }
             ExpressionNode::Indexed(indexed) => builtin_index_element_type(scope, indexed),
             ExpressionNode::Name(path) => name_declared_type(scope, path),
             ExpressionNode::Call(call) if call.target_symbol.is_valid() => {

@@ -2,9 +2,7 @@
 //! Other stores and other callers continue to use the ordinary conservative write frame.
 
 use super::{DescriptorPosition, PlaceId};
-use terminal_psi::{
-    OperationKind, StructuralAccess, StructuralStorageUse, TerminalMachine, TerminalModule,
-};
+use terminal_psi::{OperationKind, StructuralAccess, TerminalMachine, TerminalModule};
 
 /// All approved observations share the machine's same unexposed input roots.
 /// Both collections contain sorted declared identities, independent of their numbering.
@@ -111,18 +109,9 @@ pub(super) fn across_closed_observations(
                 continue;
             }
             for (storage, _) in operation.kind.storage_uses() {
-                let root = match storage {
-                    StructuralStorageUse::Type(_) => continue,
-                    StructuralStorageUse::Place(root)
-                    | StructuralStorageUse::Canonical { root, .. }
-                    | StructuralStorageUse::ObservedField { root, .. } => root,
-                    StructuralStorageUse::Projection(projected)
-                    | StructuralStorageUse::Element {
-                        descriptor: projected,
-                        ..
-                    } => projected.root,
-                };
-                expose(root);
+                if let Some(root) = crate::storage::storage_use_root(storage) {
+                    expose(root);
+                }
             }
         }
         for projection in block.terminator.storage_uses() {

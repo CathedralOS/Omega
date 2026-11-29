@@ -148,7 +148,8 @@ impl Program<'_> {
             .machine_by_symbol(machine)
             .filter(|declared| {
                 // Machine arguments are for a machine generic over machines.
-                call.machine_arguments.is_empty() != self.mathematical_template(declared)
+                (call.machine_arguments.is_empty() != self.mathematical_template(declared)
+                    || self.open_type_template(declared))
                     && self.proof_machine(declared)
                     && typed
                         .machine_states(declared)
@@ -156,6 +157,78 @@ impl Program<'_> {
                         .is_some_and(|entry| entry.return_type.is_valid())
             })
             .map(|declared| declared.symbol)
+    }
+
+    /// The selected check form supplies the domains and result of a clause
+    /// call. Its source declaration can have several applications in this
+    /// signature, including ones at different open type parameters.
+    fn open_mathematical_callee(
+        &mut self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        call: &crate::source_state::expression::TableCallExpression,
+        target: SymbolHandle,
+    ) -> Checked<Option<MachineId>> {
+        if !self
+            .typed
+            .machine_by_symbol(target)
+            .is_some_and(|machine| self.open_type_template(machine))
+        {
+            return Ok(None);
+        }
+        let invocation = self.static_invocation(
+            crate::source_state::references::StaticArgumentCall::Expression(expression, call),
+        );
+        if invocation.unsupported
+            || call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("mathematical application has another dispatch or effect"),
+            ));
+        }
+        self.direct_selection(
+            id,
+            call.target_symbol,
+            call.authored_call_selection,
+            call.authored_call_binding,
+        )?;
+        self.visible_to(id, target)?;
+        let caller = self.machine_symbol(id)?;
+        let actual = self.application_arguments(
+            id,
+            caller,
+            target,
+            call.authored_machine_application,
+            &call.machine_arguments,
+        )?;
+        self.application(
+            id,
+            target,
+            super::machine::ApplicationTypes::Machine(actual.types, actual.type_sources),
+        )
+        .map(Some)
+    }
+
+    fn mathematical_call_result(
+        &mut self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        call: &crate::source_state::expression::TableCallExpression,
+        target: SymbolHandle,
+    ) -> Checked<ValueType> {
+        if let Some(selected) = self.open_mathematical_callee(id, expression, call, target)? {
+            self.machine_signature(selected)?.result.ok_or_else(|| {
+                refuse_at(
+                    id,
+                    Unserved::Contract("mathematical function call has no result"),
+                )
+            })
+        } else {
+            let (_, entry) = self.declaration(id, target)?;
+            self.value_type(id, entry.return_type)
+        }
     }
 
     /// Read `expression` as a term of the sort `usage` asks for, with its
@@ -192,8 +265,7 @@ impl Program<'_> {
             ExpressionNode::Call(call) if self.mathematical => {
                 match self.mathematical_function(call) {
                     Some(target) => {
-                        let (_, entry) = self.declaration(id, target)?;
-                        Some(self.value_type(id, entry.return_type)?)
+                        Some(self.mathematical_call_result(id, receiver, call, target)?)
                     }
                     None => None,
                 }
@@ -1486,8 +1558,7 @@ impl Program<'_> {
                     ExpressionNode::Call(call) if self.mathematical => {
                         match self.mathematical_function(call) {
                             Some(target) => {
-                                let (_, entry) = self.declaration(id, target)?;
-                                self.value_type(id, entry.return_type)?
+                                self.mathematical_call_result(id, expression, call, target)?
                                     == ValueType::plain(ScalarType::Boolean)
                             }
                             None => false,
@@ -1569,20 +1640,32 @@ impl Program<'_> {
                     let target = self
                         .mathematical_function(call)
                         .expect("the guard found the machine");
-                    // The signature needs the applied machine's definition.
-                    self.machine(target)?;
-                    let (_, entry) = self.declaration(id, target)?;
-                    let result = self.value_type(id, entry.return_type)?;
+                    let applied = self.open_mathematical_callee(id, expression, call, target)?;
+                    let (result, parameters) = if let Some(selected) = applied {
+                        let selected = self.machine_signature(selected)?;
+                        let result = selected.result.ok_or_else(|| {
+                            unavailable("mathematical function call has no result")
+                        })?;
+                        (result, selected.parameters.clone())
+                    } else {
+                        self.machine(target)?;
+                        let (_, entry) = self.declaration(id, target)?;
+                        let result = self.value_type(id, entry.return_type)?;
+                        let parameters = typed
+                            .state_parameters
+                            .span(entry.parameters)
+                            .ok_or_else(|| unavailable("clause application lost its parameters"))?
+                            .iter()
+                            .map(|formal| self.value_type(id, formal.type_reference))
+                            .collect::<Checked<Vec<_>>>()?;
+                        (result, parameters)
+                    };
                     if expected.is_some_and(|expected| expected != result) {
                         return Err(unavailable(
                             "clause application result differs from the written carrier",
                         ));
                     }
                     expected = Some(result);
-                    let parameters = typed
-                        .state_parameters
-                        .span(entry.parameters)
-                        .ok_or_else(|| unavailable("clause application lost its parameters"))?;
                     let actuals = table.expression_handles(call.arguments);
                     if parameters.len() != actuals.len() {
                         return Err(unavailable(
@@ -1595,7 +1678,7 @@ impl Program<'_> {
                     // (`machine_argument`). Machine arguments come before
                     // the value arguments, as the generic machine's
                     // definition takes them.
-                    if !call.machine_arguments.is_empty() {
+                    if applied.is_none() && !call.machine_arguments.is_empty() {
                         let callee =
                             self.required_machine(id, target, "clause application target")?;
                         let required = self.required_callables(id, callee)?;
@@ -1608,19 +1691,25 @@ impl Program<'_> {
                             arguments.push(self.machine_argument(id, argument, required, values)?);
                         }
                     }
-                    for (formal, &actual) in parameters.iter().zip(actuals) {
-                        let ty = self.value_type(id, formal.type_reference)?;
+                    for (ty, &actual) in parameters.into_iter().zip(actuals) {
                         arguments.push(
                             self.clause_term(id, scope, actual, ClauseUse::Operand(ty, values))?
                                 .operand(id)?,
                         );
                     }
-                    ClauseOperand::Application {
-                        declaration: ClauseDeclaration {
-                            member: (target.arena_index(), target.generation()),
-                            supplier: None,
-                        },
-                        arguments,
+                    if let Some(selected) = applied {
+                        ClauseOperand::MathematicalApplication {
+                            machine: selected,
+                            arguments,
+                        }
+                    } else {
+                        ClauseOperand::Application {
+                            declaration: ClauseDeclaration {
+                                member: (target.arena_index(), target.generation()),
+                                supplier: None,
+                            },
+                            arguments,
+                        }
                     }
                 }
                 // A case of such data is a declaration too: the clause applies

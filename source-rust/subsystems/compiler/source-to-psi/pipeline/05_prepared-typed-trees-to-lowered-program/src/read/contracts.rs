@@ -38,10 +38,19 @@ fn compare_conditions(
     comparison: BinaryOperator,
 ) -> Checked<Proposition> {
     if left == right {
+        // The operands can contain projections or partial arithmetic. Keep
+        // the predicate in the obligation so formation checks its terms.
+        let reflexive = Proposition::Implication {
+            premise: Box::new(left),
+            conclusion: Box::new(right),
+        };
         return Ok(if comparison == BinaryOperator::Equal {
-            Proposition::Truth
+            reflexive
         } else {
-            Proposition::Falsehood
+            Proposition::Implication {
+                premise: Box::new(reflexive),
+                conclusion: Box::new(Proposition::Falsehood),
+            }
         });
     }
     let not = |condition: &Proposition| Proposition::Implication {
@@ -582,16 +591,27 @@ impl Program<'_> {
         })
     }
 
-    /// Whether `expression` is a case test, `x in S::C` or `x == S::C`.
-    fn tests_a_case(&self, expression: ExpressionHandle) -> bool {
-        expression.is_valid()
-            && matches!(
-                self.typed.expression_table.expression(expression),
-                ExpressionNode::Binary(binary)
-                    if binary.operator == BinaryOperator::CaseMembership
-                        || (binary.operator == BinaryOperator::Equal
-                            && self.named_case(binary.right).is_some())
-            )
+    /// A short-circuit connective or case test denotes a proposition in a clause.
+    fn is_clause_predicate(&self, expression: ExpressionHandle) -> bool {
+        if !expression.is_valid() {
+            return false;
+        }
+        match self.typed.expression_table.expression(expression) {
+            ExpressionNode::Binary(binary) => match binary.operator {
+                BinaryOperator::And | BinaryOperator::Or | BinaryOperator::CaseMembership => true,
+                BinaryOperator::Equal | BinaryOperator::NotEqual => {
+                    (binary.operator == BinaryOperator::Equal
+                        && self.named_case(binary.right).is_some())
+                        || self.is_clause_predicate(binary.left)
+                        || self.is_clause_predicate(binary.right)
+                }
+                _ => false,
+            },
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
+                self.is_clause_predicate(unary.operand)
+            }
+            _ => false,
+        }
     }
 
     /*
@@ -866,15 +886,10 @@ impl Program<'_> {
                 case,
             });
         }
-        // `flag == (x in S::C)`: a case test has no carrier value, but as an
-        // operand of `==` or `!=` it is the proposition it states (domains.md:
-        // "`x in A | B` states union membership", a proposition like any
-        // other). `L == R` is that both sides hold or neither does, and
-        // `L != R` that exactly one does, so the published clause vocabulary
-        // is unchanged and a proof splits on the two alternatives as for any
-        // `||`.
+        // Reading each operand as a clause keeps the same short-circuit
+        // guards and case tests it has as a standalone predicate.
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
-            && (self.tests_a_case(binary.left) || self.tests_a_case(binary.right))
+            && (self.is_clause_predicate(binary.left) || self.is_clause_predicate(binary.right))
         {
             *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
             let left = self.clause(id, scope, binary.left)?;
@@ -1206,12 +1221,15 @@ impl Program<'_> {
                     // A proposition generated at closed types copies the
                     // call's argument and its application's apart: the same
                     // written type in two rows.
-                    let table = &typed.type_reference_table;
+                    let retained = applied.type_reference;
                     let mut applied = applied.clone();
                     applied.type_reference = argument.type_reference;
                     applied == *argument
-                        && table.type_reference(applied_type(expressions, application_handle))
-                            == table.type_reference(argument.type_reference)
+                        && typed.contains_type_reference(retained)
+                        && (typed.type_reference_table.type_reference(retained)
+                            == typed.type_reference_table.type_reference(argument.type_reference)
+                            || matches!(typed.type_reference_table.type_reference(retained), TypeReferenceNode::Generic {..})
+                                && typed.normalized_type_identity(retained) == typed.normalized_type_identity(argument.type_reference))
                 }
             )
         {
@@ -1389,78 +1407,19 @@ impl Program<'_> {
         } else {
             false
         };
-        // A copy of a machine generic over `T` writes the subject where its
-        // template wrote `Identity::<T>` with the same call occurrence, and
-        // the copy's specialization binds `T` to the subject.
-        let specialized_type = written_type.is_none()
-            && !parameter_in_scope
-            && !supplied_type
-            && [owner, typed.symbols.get(owner).parent]
-                .into_iter()
-                .filter_map(|instance| typed.machine_instantiation(instance).ok().flatten())
-                .any(|instantiation| {
-                    let mut pending = Vec::new();
-                    let template = instantiation.template();
-                    let declarations = typed
-                        .machine_by_symbol(template)
-                        .into_iter()
-                        .flat_map(|machine| {
-                            typed.machine_states(machine).iter().map(move |state| (machine, state))
-                        })
-                        .chain(typed.machine_states_named(template));
-                    for (machine, state) in declarations {
-                        for contracts in [machine.contracts, state.contracts] {
-                            for contract in typed.signature_contracts.span_or_empty(contracts) {
-                                pending.extend(
-                                    typed
-                                        .proof_facts
-                                        .span_or_empty(contract.facts)
-                                        .iter()
-                                        .filter_map(|fact| fact.as_expression().copied()),
-                                );
-                            }
-                        }
-                    }
-                    let mut binder = None;
-                    while let Some(handle) = pending.pop() {
-                        if !expressions.expression_is_valid(handle) {
-                            continue;
-                        }
-                        let node = expressions.expression(handle);
-                        if let ExpressionNode::Call(written) = node
-                            && written.authored_call_selection == Some(selection)
-                            && let [written] = written.machine_arguments.as_ref()
-                            && typed.symbols.symbols().nodes().is_valid(written.symbol)
-                            && typed.symbols.get(written.symbol).kind
-                                == symbols::SymbolKind::TypeParameter
-                        {
-                            binder = Some(written.symbol);
-                            break;
-                        }
-                        typed.expression_children(node, |child| pending.push(child));
-                    }
-                    binder.is_some_and(|binder| {
-                        expressions
-                            .static_machine_application_bindings(
-                                instantiation.binding_application(),
-                            )
-                            .iter()
-                            .any(|binding| {
-                                binding.parameter == binder
-                                    && matches!(binding.value,
-                                        crate::source_state::static_applications::StaticMachineBindingValue::Type(
-                                            supplied,
-                                        ) if names_subject(supplied))
-                            })
-                    })
-                });
+        let specialized_type =
+            if (applied || written_type.is_none()) && !parameter_in_scope && !supplied_type {
+                self.specialized_identity_type(id, owner, call, argument.type_reference, applied)?
+            } else {
+                None
+            };
         // A member the compiler copied from its trait's requirement, such as
         // a synthesized equality evidence law, writes the implementation's
         // type where the requirement wrote `Identity::<T>` with the same call
         // occurrence.
         let copied_requirement = !parameter_in_scope
             && !supplied_type
-            && !specialized_type
+            && specialized_type.is_none()
             && [owner, typed.symbols.get(owner).parent]
                 .into_iter()
                 .filter_map(|member| typed.owned_conformance_realization(member))
@@ -1485,7 +1444,10 @@ impl Program<'_> {
                 });
         if !attached_call
             || written_type.map_or(
-                !(parameter_in_scope || supplied_type || specialized_type || copied_requirement),
+                !(parameter_in_scope
+                    || supplied_type
+                    || specialized_type.is_some()
+                    || copied_requirement),
                 |row| {
                     let typed_source = row.source_span();
                     // A copied requirement's type is the implementation's
@@ -1509,9 +1471,19 @@ impl Program<'_> {
         if applied {
             let head = written_type
                 .ok_or_else(|| unavailable("Identity lost its applied type selection"))?;
+            let (written, bindings) = specialized_type
+                .as_ref()
+                .map(|(authored, application)| {
+                    (
+                        *authored,
+                        expressions.static_machine_application_bindings(*application),
+                    )
+                })
+                .unwrap_or((argument.type_reference, &[]));
             self.check_identity_type_application(
                 id,
-                argument.type_reference,
+                written,
+                bindings,
                 source,
                 head.source_span(),
                 nested_types,
@@ -3029,12 +3001,4 @@ fn mathematical_relation(
         .map(Proposition::Disjunction),
         _ => Err(refuse_at(id, Unserved::Contract("comparison"))),
     }
-}
-
-/// The written type of the one argument of an `Identity` application.
-fn applied_type(
-    expressions: &crate::source_state::expression::ExpressionTable,
-    application: crate::source_state::static_applications::StaticMachineApplicationHandle,
-) -> crate::source_state::types::TypeReferenceHandle {
-    expressions.static_machine_application_arguments(application)[0].type_reference
 }

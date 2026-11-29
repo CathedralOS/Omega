@@ -357,7 +357,7 @@ ensures
 #[test]
 fn a_machine_generic_over_types_is_judged_at_each_closed_application() {
     // Typed preparation generates `count` at `u64` for the clause's call;
-    // the signature declares that machine and never the template.
+    // the law must use the definition at that element type.
     let verdicts = judged(&counted_at_a_type("Nat::Succ { prev: count::<u64>(t) }"));
     let judgment = signature(&verdicts);
     assert!(
@@ -371,6 +371,143 @@ fn a_machine_generic_over_types_is_judged_at_each_closed_application() {
 fn a_false_law_of_a_machine_generic_over_types_is_refused() {
     let verdicts = judged(&counted_at_a_type("count::<u64>(t)"));
     assert_eq!(unproved(&verdicts).machine, "count_more");
+}
+
+#[test]
+fn a_law_over_open_list_elements_requires_a_proof_without_any_callers() {
+    const SOURCE: &str = r#"
+use {omega}/language/core/foundation.omg as proof;
+public data List<T> { case Nil; case Cons(head: T, tail: List<T>); }
+public machine same<T>(xs: List<T>, ys: List<T>)
+ensures |proof|::Identity::<List<T>>(xs, xs) {}
+"#;
+    let accepted = judged(SOURCE);
+    let sig = signature(&accepted);
+    let law = sig.laws.iter().find(|law| law.machine == "same").unwrap();
+    let mut checked = terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
+    proof_admission::verify_mathematical_certificate(
+        &mut checked.arena,
+        &checked.certificate,
+        &mut Default::default(),
+    )
+    .unwrap();
+    let closure =
+        proof_admission::certificate_assumption_closure(&checked.arena, &checked.certificate);
+    assert_eq!(closure.len(), 1, "only the arbitrary element carrier");
+    let carrier = &checked.certificate.signature[*closure.first().unwrap() as usize];
+    assert!(carrier.body.is_none());
+    assert!(matches!(
+        checked.arena.get(carrier.ty),
+        proof_admission::Term::Sort(_)
+    ));
+    let rejected = judged(&SOURCE.replace("(xs, xs)", "(xs, ys)"));
+    assert_eq!(unproved(&rejected).machine, "same");
+    let separate = SOURCE
+        .replace("same<T>", "same<T, U>")
+        .replace("ys: List<T>", "ys: List<U>");
+    signature(&judged(&separate));
+    let crossed = judged(&separate.replace("(xs, xs)", "(xs, ys)"));
+    assert!(crossed.iter().any(|part| matches!(part, RouteVerdict::FallBack(refusal) if refusal.detail.contains("Identity operand has no exact input observation"))), "{crossed:?}");
+}
+
+#[test]
+fn open_list_reversal_uses_its_tail_induction_hypothesis() {
+    const SOURCE: &str =
+        include_str!("../../tests/fixtures/generic_list/pass/reverse_reverse/main.omg");
+    let judged_laws = judged(SOURCE);
+    let accepted = signature(&judged_laws);
+    let mut helper_keys = Vec::new();
+    for law in &accepted.laws {
+        let mut decoded =
+            terminal_codec::decode_mathematical_certificate(&law.certificate).unwrap();
+        proof_admission::verify_mathematical_certificate(
+            &mut decoded.arena,
+            &decoded.certificate,
+            &mut Default::default(),
+        )
+        .unwrap();
+        let closure =
+            proof_admission::certificate_assumption_closure(&decoded.arena, &decoded.certificate);
+        let mut citations = Vec::new();
+        let mut element_types = Vec::new();
+        for index in closure {
+            let entry = &decoded.certificate.signature[index as usize];
+            assert!(entry.body.is_none());
+            if matches!(
+                decoded.arena.get(entry.ty),
+                proof_admission::Term::Sort(proof_admission::Sort::Type(_))
+            ) {
+                element_types.push(index);
+            } else {
+                let mut premise = decoded.certificate.clone();
+                premise.expected = entry.ty;
+                citations.push(
+                    terminal_codec::theorem_implication_key(&decoded.arena, &premise).unwrap(),
+                );
+            }
+        }
+        assert_eq!(element_types.len(), 1, "one arbitrary element type");
+        let arena = &decoded.arena;
+        let proof_admission::Term::Pi { domain, .. } = arena.get(decoded.certificate.expected)
+        else {
+            panic!("expected a law quantified over lists");
+        };
+        let proof_admission::Term::Constant { declaration, .. } = arena.get(domain) else {
+            panic!("expected list carrier, got {:?}", arena.get(domain));
+        };
+        let list = decoded.certificate.signature[declaration as usize]
+            .body
+            .expect("applied List type");
+        let proof_admission::Term::Apply { argument, .. } = arena.get(list) else {
+            panic!("expected applied List, got {:?}", arena.get(list));
+        };
+        assert!(
+            matches!(arena.get(argument), proof_admission::Term::Constant { declaration, .. } if declaration == element_types[0]),
+            "the list input uses the arbitrary element type"
+        );
+        match law.machine.as_str() {
+            "aux_twice" => {
+                assert!(
+                    citations.is_empty(),
+                    "induction requires no axiom about the elements"
+                );
+                helper_keys.push(
+                    terminal_codec::theorem_implication_key(&decoded.arena, &decoded.certificate)
+                        .unwrap(),
+                );
+            }
+            "reverse_reverse" => {
+                assert_eq!(citations.len(), 1);
+                assert!(
+                    helper_keys.contains(&citations[0]),
+                    "the one hypothesis has the actual helper's checked type"
+                );
+            }
+            other => panic!("unexpected law {other}"),
+        }
+    }
+    assert!(
+        accepted
+            .laws
+            .iter()
+            .any(|law| law.machine == "reverse_reverse")
+    );
+    for (written, replacement, name) in [
+        (
+            "reverse::<T>(reverse::<T>(xs)), xs",
+            "reverse::<T>(xs), xs",
+            "reverse_reverse",
+        ),
+        (
+            "aux_twice::<T>(tail, List::Cons { head: head, tail: ys });",
+            "",
+            "aux_twice",
+        ),
+    ] {
+        assert_eq!(SOURCE.matches(written).count(), 1);
+        let denied = judged(&SOURCE.replace(written, replacement));
+        assert!(denied.iter().any(|verdict| matches!(verdict, RouteVerdict::UnprovedLaws(laws) if laws.iter().any(|law| law.machine == name))));
+    }
 }
 
 /// `same_count<T>`, a proposition generic over the element type, applied at

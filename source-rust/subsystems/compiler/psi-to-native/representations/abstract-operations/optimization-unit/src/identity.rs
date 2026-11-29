@@ -407,6 +407,11 @@ pub(crate) mod proposition_encoding {
                             encode_clause_declaration(bytes, *declaration);
                             bytes.slice(arguments, |bytes, argument| bytes.u32(*argument));
                         }
+                        ClauseOperand::MathematicalApplication { machine, arguments } => {
+                            bytes.u8(5);
+                            bytes.u64(machine.get());
+                            bytes.slice(arguments, |bytes, argument| bytes.u32(*argument));
+                        }
                         ClauseOperand::FloatMeaning(row) => {
                             use semantic_vocabulary::{
                                 FloatMeaningClauseOperand as Operand,

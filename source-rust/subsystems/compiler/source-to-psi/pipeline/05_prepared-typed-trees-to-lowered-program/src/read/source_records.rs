@@ -2088,6 +2088,11 @@ mod tests {
         };
         let first = borrow(left);
         let second = borrow(right);
+        fixture
+            .typed
+            .type_reference_table
+            .retain_operand_lifetimes(first, [LifetimeParameterIdentity::default()])
+            .unwrap();
         let nested = fixture.apply(first, first);
         let pair = fixture.apply(nested, nested);
         let expected = vec![LifetimeParameterIdentity {
@@ -2113,6 +2118,20 @@ mod tests {
             refusal.detail.contains("substituted member roster"),
             "{refusal:?}"
         );
+        // Identical names in different declarations cannot replace each
+        // other's binder, even when one is supplied as a resolved witness.
+        fixture
+            .typed
+            .type_reference_table
+            .retain_operand_lifetimes(
+                first,
+                [LifetimeParameterIdentity {
+                    declaration: right,
+                    ordinal: 0,
+                }],
+            )
+            .unwrap();
+        assert!(retained_regions(&fixture.typed, &Default::default(), first).is_none());
     }
 
     #[test]

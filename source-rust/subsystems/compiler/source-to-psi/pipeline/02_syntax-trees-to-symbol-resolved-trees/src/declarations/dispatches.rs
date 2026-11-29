@@ -9,8 +9,8 @@ use syntax_trees::expression::{
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::statement::{
-    DispatchArm, DispatchPattern, StatementHandle, StatementNode, TableDispatch, TableLocalData,
-    TableTransition, TransitionGuardNode, TransitionPattern,
+    DispatchPattern, StatementHandle, StatementNode, TableDispatch, TableLocalData,
+    TableTransition, TransitionPattern,
 };
 
 /// Evaluate transition subjects once before their ordered arms, including in
@@ -97,32 +97,25 @@ pub fn prepare(syntax: &mut SyntaxTrees) {
 
 fn expand(syntax: &mut SyntaxTrees, dispatch: TableDispatch, body: &mut Vec<StatementHandle>) {
     let subjects = capture_subjects(syntax, &dispatch, body);
-    let exhausts_booleans = covers_boolean_subjects(syntax, subjects.len(), &dispatch.arms);
     let arm_count = dispatch.arms.len();
     for (index, arm) in dispatch.arms.into_vec().into_iter().enumerate() {
         let last = index + 1 == arm_count;
-        let (patterns, guard) = if last && exhausts_booleans {
-            (HandleSpan::empty(), TransitionGuardNode::Always)
-        } else {
-            let patterns = arm
-                .patterns
-                .iter()
-                .zip(&subjects)
-                .filter_map(|(slot, &subject)| prepare_pattern(syntax, slot, subject))
-                .collect::<Vec<_>>();
-            (
-                syntax.statements.insert_transition_patterns(patterns),
-                arm.guard,
-            )
-        };
+        let patterns = arm
+            .patterns
+            .iter()
+            .zip(&subjects)
+            .filter_map(|(slot, &subject)| prepare_pattern(syntax, slot, subject))
+            .collect::<Vec<_>>();
+        let patterns = syntax.statements.insert_transition_patterns(patterns);
         let transition = syntax
             .statements
             .insert(StatementNode::Transition(TableTransition {
                 patterns,
-                guard,
+                guard: arm.guard,
                 target: arm.target,
                 proof_selectors: arm.proof_selectors(),
                 source_span: arm.source_span,
+                subject_count: dispatch.subjects.count(),
                 ends_dispatch: last,
                 ..Default::default()
             }));
@@ -253,34 +246,6 @@ fn closed_boolean(syntax: &SyntaxTrees, subject: ExpressionHandle) -> bool {
     }
 }
 
-fn covers_boolean_subjects(syntax: &SyntaxTrees, count: usize, arms: &[DispatchArm]) -> bool {
-    if !(1..=8).contains(&count) || (count == 1 && arms.len() != 2) {
-        return false;
-    }
-    let mut rows = Vec::with_capacity(arms.len());
-    for arm in arms {
-        if arm.patterns.len() != count || !matches!(arm.guard, TransitionGuardNode::Always) {
-            return false;
-        }
-        let mut mask = 0u32;
-        let mut bits = 0u32;
-        for (index, slot) in arm.patterns.iter().enumerate() {
-            let value = match slot.pattern {
-                MatchPattern::Wildcard => continue,
-                MatchPattern::Value(value) => value,
-                MatchPattern::Destructure(_) | MatchPattern::Guard(_) => return false,
-            };
-            let ExpressionNode::Boolean(value) = syntax.expressions.expression(value) else {
-                return false;
-            };
-            mask |= 1 << index;
-            bits |= u32::from(*value) << index;
-        }
-        rows.push((mask, bits));
-    }
-    (0..1 << count).all(|value| rows.iter().any(|&(mask, bits)| value & mask == bits))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,12 +282,13 @@ mod tests {
                 ExpressionNode::Call(_)
             ));
         }
-        for (index, tested, ends) in [(1, true, false), (2, false, true), (4, true, true)] {
+        for (index, ends) in [(1, false), (2, true), (4, true)] {
             let StatementNode::Transition(arm) = syntax.statements.statement(handles[index]) else {
                 panic!("arm")
             };
-            assert_eq!(!arm.patterns.is_empty(), tested);
+            assert_eq!(arm.patterns.len(), 1);
             assert_eq!(arm.ends_dispatch, ends);
+            assert_eq!(arm.subject_count, 1);
         }
     }
 
@@ -345,13 +311,16 @@ mod tests {
         let branches: Vec<_> = statements
             .iter()
             .filter_map(|handle| match syntax.statements.statement(*handle) {
-                StatementNode::Transition(arm) => Some((arm.patterns.len(), arm.ends_dispatch)),
+                StatementNode::Transition(arm) => {
+                    assert_eq!(arm.subject_count, 2);
+                    Some((arm.patterns.len(), arm.ends_dispatch))
+                }
                 _ => None,
             })
             .collect();
         assert_eq!(
             branches,
-            [(1, false), (2, false), (0, true), (1, false), (2, true)]
+            [(1, false), (2, false), (2, true), (1, false), (2, true)]
         );
         prepare(&mut syntax);
         assert_eq!(syntax.items.statement_bodies().next().unwrap().1, body);

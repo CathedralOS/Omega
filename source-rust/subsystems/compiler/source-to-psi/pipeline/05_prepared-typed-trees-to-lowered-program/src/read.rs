@@ -396,6 +396,9 @@ pub(crate) struct Program<'t> {
     reading_schema: bool,
     /// Runtime carriers keep their original binder even in applied callees.
     rigid_storage: Vec<Option<type_parameters::ParameterStorage>>,
+    /// Mathematical roots share one signature. Each open declaration binds
+    /// fresh types even when another declaration uses the same parameter name.
+    mathematical_type_binders: Vec<SymbolHandle>,
     /// Binds sibling operations while reading a law supplied by this record.
     clause_supplier: Option<SymbolHandle>,
     /// The implementation whose rows a requirement's clauses name while its
@@ -694,6 +697,7 @@ impl<'t> Program<'t> {
             source_scope: Default::default(),
             reading_schema: false,
             rigid_storage: Vec::new(),
+            mathematical_type_binders: Vec::new(),
             clause_supplier: None,
             witness_conformance: None,
             nominal_calls: Vec::new(),

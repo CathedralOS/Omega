@@ -366,6 +366,9 @@ fn encode_contract_expression_body(
                 match operator {
                     PackageReviewContractUnaryOperator::BitwiseNot => encoder.tag("bitwise_not", 0),
                     PackageReviewContractUnaryOperator::LogicalNot => encoder.tag("logical_not", 1),
+                    PackageReviewContractUnaryOperator::Dereference => {
+                        encoder.tag("dereference", 2)
+                    }
                 };
                 Ok(())
             })?;

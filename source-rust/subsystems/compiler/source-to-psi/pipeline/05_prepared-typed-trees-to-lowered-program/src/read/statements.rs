@@ -513,9 +513,11 @@ impl Program<'_> {
             self.zero_established(id, value_type, None, source)?;
             let home = match value_type {
                 ValueType::Rigid(_) => return unserved("local of a rigid type"),
-                // Its home would be declared with the identity of a
-                // primitive type the lowered form has no row for.
-                ValueType::Scalar(_, qualification) if !qualification.is_none() => {
+                // A policy changes arithmetic, but never excludes zero.
+                // Named domains still need their own storage predicates.
+                ValueType::Scalar(_, qualification)
+                    if qualification.domains.members().next().is_some() =>
+                {
                     return unserved("uninitialized local of a qualified type");
                 }
                 ValueType::Record(_, _, _) => None,
