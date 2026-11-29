@@ -2,7 +2,7 @@ machine identity(index: u64) -> u64 { index }
 machine select<const N: u64>() -> u64 { N }
 machine first<const Unit: u64>(index: u64, other: u64) -> u64 { index }
 
-machine flag(enabled: bool) -> bool { enabled }
+machine flag_value(enabled: bool) -> bool { enabled }
 
 data Tagged<const N: u64, const M: u64> [copy] { value: u8; }
 data Stored<const K: u64> [copy] { item: Tagged<identity(K), select::<11u64>()>; }
@@ -11,7 +11,7 @@ data Choice<const K: u64> [copy] { case Empty; case Item(item: Tagged<select::<K
 data Flag<const Enabled: bool> [copy] { active: bool; }
 data Chunk<const Size: u64, const Enabled: bool> [copy] {
     bytes: [u8; identity(Size)];
-    flag: Flag<flag(Enabled)>;
+    flag: Flag<flag_value(Enabled)>;
 }
 
 machine main() crashes Trap {
