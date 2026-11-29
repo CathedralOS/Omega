@@ -85,6 +85,13 @@ fn record(node: &SchemaNode) -> Vec<u8> {
                 26,
                 &numbers(value.retired_identities.iter().copied()),
             );
+            if !value.parameter_references.is_empty() {
+                span(
+                    &mut bytes,
+                    28,
+                    &numbers(value.parameter_references.iter().map(|h| h.index() as u64)),
+                );
+            }
             let mut parameters = Vec::new();
             for parameter in &value.type_parameters {
                 parameters.extend(strings([
@@ -137,6 +144,15 @@ fn record(node: &SchemaNode) -> Vec<u8> {
             span(&mut bytes, 10, value.name.as_bytes());
             span(&mut bytes, 14, value.owner_kind.as_bytes());
             span(&mut bytes, 16, value.application_identity.as_bytes());
+        }
+        SchemaNode::ParameterReference(value) => {
+            word(&mut bytes, 0, 5);
+            word(&mut bytes, 1, u64::from(value.declaration_position));
+            span(&mut bytes, 8, value.parameter_identity.as_bytes());
+            span(&mut bytes, 10, value.name.as_bytes());
+            span(&mut bytes, 16, value.application_identity.as_bytes());
+            span(&mut bytes, 18, value.declaring_owner.as_bytes());
+            span(&mut bytes, 20, &value.declaring_source_revision);
         }
     }
     bytes
@@ -326,6 +342,7 @@ fn image_node(bytes: &[u8]) -> Result<SchemaNode, String> {
                 type_parameters: parameters,
                 lifetime_parameters: image_strings(bytes, 32)?,
                 application_identity: optional(image_text(bytes, 16)?),
+                parameter_references: image_handles(bytes, 28)?,
                 members: image_handles(bytes, 24)?,
                 retired_identities: image_numbers(bytes, 26)?,
             })
@@ -354,6 +371,14 @@ fn image_node(bytes: &[u8]) -> Result<SchemaNode, String> {
         4 => SchemaNode::NominalReference(NominalReferenceDescription {
             owner_identity: image_text(bytes, 8)?,
             owner_kind: image_text(bytes, 14)?,
+            name: image_text(bytes, 10)?,
+            application_identity: image_text(bytes, 16)?,
+        }),
+        5 => SchemaNode::ParameterReference(super::ParameterReferenceDescription {
+            declaring_owner: image_text(bytes, 18)?,
+            declaring_source_revision: image_span(bytes, 20)?.to_vec(),
+            declaration_position: position()?,
+            parameter_identity: image_text(bytes, 8)?,
             name: image_text(bytes, 10)?,
             application_identity: image_text(bytes, 16)?,
         }),

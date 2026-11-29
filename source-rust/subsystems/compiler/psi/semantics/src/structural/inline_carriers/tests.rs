@@ -111,6 +111,7 @@ fn byte_literals_and_defaults_do_not_establish_extra_theory_or_access_rules() {
                 multiplicity: "Unrestricted".into(),
                 type_parameters: Vec::new(),
                 lifetime_parameters: Vec::new(),
+                parameter_references: Vec::new(),
                 application_identity: Some("test::Bytes".into()),
                 members: Vec::new(),
                 retired_identities: Vec::new(),

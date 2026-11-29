@@ -381,6 +381,7 @@ mod tests {
                 multiplicity: "Unrestricted".into(),
                 type_parameters: Vec::new(),
                 lifetime_parameters: Vec::new(),
+                parameter_references: Vec::new(),
                 application_identity: Some("test::Cell".into()),
                 members: if with_cases {
                     vec![left, right]

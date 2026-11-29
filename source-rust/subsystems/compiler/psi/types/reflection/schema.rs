@@ -16,7 +16,8 @@ mod tests;
 
 pub use nodes::{
     CaseDescription, DeclarationDescription, FieldDescription, NominalReferenceDescription,
-    SchemaNode, SchemaNodeHandle, SchemaQueryAuthority, SchemaShape, TypeParameterDescription,
+    ParameterReferenceDescription, SchemaNode, SchemaNodeHandle, SchemaQueryAuthority, SchemaShape,
+    TypeParameterDescription,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -56,14 +57,57 @@ impl SemanticSchemaGraph {
         authority: SchemaQueryAuthority,
         source_revision: Vec<u8>,
     ) -> Result<Self, String> {
-        if !root.is_valid() || !matches!(nodes.get(root.index()), Some(SchemaNode::Declaration(_)))
-        {
+        let Some(SchemaNode::Declaration(subject)) =
+            nodes.get(root.index()).filter(|_| root.is_valid())
+        else {
             return Err("semantic schema root is not its declaration node".into());
+        };
+        if !subject.parameter_references.is_empty()
+            && (!subject.identity_is_hermetic
+                || subject.owner_identity.is_empty()
+                || subject
+                    .application_identity
+                    .as_deref()
+                    .is_none_or(str::is_empty)
+                || source_revision.is_empty())
+        {
+            return Err(
+                "a dependent schema requires its exact owner, application and source revision"
+                    .into(),
+            );
         }
+        let mut parameter_count = 0;
         for node in &nodes {
+            if matches!(node, SchemaNode::ParameterReference(_)) {
+                parameter_count += 1;
+            }
             let SchemaNode::Declaration(declaration) = node else {
                 continue;
             };
+            let mut positions = Vec::with_capacity(declaration.parameter_references.len());
+            for &parameter in &declaration.parameter_references {
+                let Some(SchemaNode::ParameterReference(binder)) = nodes
+                    .get(parameter.index())
+                    .filter(|_| parameter.is_valid())
+                else {
+                    return Err("schema application parameter is not a retained binder".into());
+                };
+                if binder.name.is_empty()
+                    || binder.declaring_owner.is_empty()
+                    || binder.declaring_source_revision.is_empty()
+                    || binder.parameter_identity.is_empty()
+                    || binder.application_identity.is_empty()
+                {
+                    return Err(
+                        "schema application parameter lost its owner or type identity".into(),
+                    );
+                }
+                positions.push((&binder.declaring_owner, binder.declaration_position));
+            }
+            positions.sort_unstable();
+            if positions.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err("schema application repeats a type parameter".into());
+            }
             let SchemaShape::Primitive(atom) = declaration.shape else {
                 continue;
             };
@@ -88,6 +132,7 @@ impl SemanticSchemaGraph {
             }
             if !declaration.members.is_empty()
                 || !declaration.retired_identities.is_empty()
+                || !declaration.parameter_references.is_empty()
                 || !declaration.type_parameters.is_empty()
                 || !declaration.lifetime_parameters.is_empty()
                 || !declaration.supply.is_empty()
@@ -97,6 +142,9 @@ impl SemanticSchemaGraph {
                     "primitive schema adds data members or changes scalar properties".into(),
                 );
             }
+        }
+        if parameter_count != subject.parameter_references.len() {
+            return Err("schema parameter references do not cover its binder nodes".into());
         }
         let revision = revision::graph_revision(&authority, &nodes, &source_revision);
         Ok(Self {

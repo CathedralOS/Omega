@@ -30,6 +30,7 @@ pub enum SchemaNode {
     Field(FieldDescription),
     Case(CaseDescription),
     NominalReference(NominalReferenceDescription),
+    ParameterReference(ParameterReferenceDescription),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -43,6 +44,8 @@ pub struct DeclarationDescription {
     pub type_parameters: Vec<TypeParameterDescription>,
     pub lifetime_parameters: Vec<String>,
     pub application_identity: Option<String>,
+    /// Free type parameters of the selected application, in source occurrence order.
+    pub parameter_references: Vec<SchemaNodeHandle>,
     pub members: Vec<SchemaNodeHandle>,
     pub retired_identities: Vec<u64>,
 }
@@ -81,6 +84,16 @@ pub struct CaseDescription {
 pub struct NominalReferenceDescription {
     pub owner_identity: String,
     pub owner_kind: String,
+    pub name: String,
+    pub application_identity: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ParameterReferenceDescription {
+    pub declaring_owner: String,
+    pub declaring_source_revision: Vec<u8>,
+    pub declaration_position: u32,
+    pub parameter_identity: String,
     pub name: String,
     pub application_identity: String,
 }

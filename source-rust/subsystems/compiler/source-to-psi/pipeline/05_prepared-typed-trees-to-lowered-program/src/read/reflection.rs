@@ -4,6 +4,9 @@
 
 use crate::source_state::expression::{ExpressionHandle, TableCallExpression};
 use crate::source_state::references::StaticArgumentCall;
+use crate::source_state::reflection::construction::{
+    SchemaQuery, construct_semantic_schema_graph_for_type,
+};
 use crate::source_state::types::TypeReferenceHandle;
 use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
 use semantic_vocabulary::{MachineId, StructuralTypeId};
@@ -383,42 +386,12 @@ impl Program<'_> {
                 "a schema query lost its exact selected type application",
             ));
         }
-        let subject = crate::source_state::reflection::construction::schema_subject_symbol(
-            self.typed, reference,
+        let graph = construct_semantic_schema_graph_for_type(
+            self.typed,
+            reference,
+            SchemaQuery::Authored(application.lexical_owner(self.typed)),
         )
         .map_err(|reason| invalid(machine, reason))?;
-        let author = application.lexical_owner(self.typed);
-        let span = self
-            .typed
-            .symbols
-            .symbol_provenance_source_span(author)
-            .ok_or_else(|| fail("a schema query lost its actual source author"))?;
-        let authored_subject_is_valid = self.typed.symbols.builtin_type_atom(subject).is_some()
-            || self
-                .typed
-                .symbols
-                .symbol_provenance_source_span(subject)
-                .is_some_and(|declared| self.typed.symbols.source_file(declared).is_some());
-        if self.typed.symbols.source_file(span).is_none()
-            || !authored_subject_is_valid
-            || !self
-                .typed
-                .symbols
-                .source_reference_may_select_symbol(span, subject)
-        {
-            return Err(fail(
-                "a schema query is outside its author's declaration scope",
-            ));
-        }
-        let authority = crate::source_state::reflection::construction::schema_query_authority(
-            self.typed, author, subject,
-        )
-        .map_err(|reason| invalid(machine, reason))?;
-        let graph =
-            crate::source_state::reflection::construction::construct_semantic_schema_graph_for_type(
-                self.typed, reference, authority,
-            )
-            .map_err(|reason| invalid(machine, reason))?;
         // Describing and forming this type select the same actual application.
         // This constructs no inhabitant and establishes no domain or layout
         // permission.
