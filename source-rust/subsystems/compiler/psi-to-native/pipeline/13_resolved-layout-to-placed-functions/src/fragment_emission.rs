@@ -608,14 +608,13 @@ fn check_instruction_span(
                 && Some(actual.patch_function_offset)
                     == row.offset.checked_add(u64::from(source.patch_row_offset))
                 && Some(actual.reference_function_offset)
-                    == row.offset.checked_add(u64::from(source.reference_row_offset))
+                    == row
+                        .offset
+                        .checked_add(u64::from(source.reference_row_offset))
                 && actual.patch_byte_width == source.patch_byte_width
                 && actual.addend == source.addend,
         ),
-        (None, None, None) =>
-        {
-            Ok(())
-        }
+        (None, None, None) => Ok(()),
         _ => Err(ResolvedFragmentEmissionError::ArtifactMismatch),
     }
 }

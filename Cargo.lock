@@ -878,7 +878,7 @@ dependencies = [
  "register-environment",
  "register-homes",
  "register-model",
- "selected-form-encoding-to-resolved-layout",
+ "resolved-layout",
  "selected-instructions",
  "semantic-vocabulary",
  "target",
@@ -1492,6 +1492,7 @@ dependencies = [
  "component-description",
  "declaration-scope",
  "diagnostics",
+ "encoded-body",
  "encoding-admission",
  "entry-planning",
  "function-identity",
@@ -1759,6 +1760,7 @@ dependencies = [
  "arena",
  "calling-conventions",
  "diagnostics",
+ "encoded-body",
  "function-identity",
  "function-layout",
  "installation-admission",
@@ -1766,8 +1768,8 @@ dependencies = [
  "optimization-core",
  "physical-program",
  "physical-recipes",
+ "resolved-layout",
  "runtime-abi",
- "selected-form-encoding-to-resolved-layout",
  "selected-instructions",
  "semantic-vocabulary",
  "target",
@@ -2661,6 +2663,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "resolved-layout"
+version = "0.1.0"
+dependencies = [
+ "function-identity",
+ "machine-code",
+ "physical-recipes",
+ "resolved-layout-issuer",
+]
+
+[[package]]
+name = "resolved-layout-issuer"
+version = "0.1.0"
+
+[[package]]
 name = "resource-bounds"
 version = "0.1.0"
 dependencies = [
@@ -2809,6 +2825,8 @@ dependencies = [
  "physical-recipes",
  "post-allocation-machine",
  "register-model",
+ "resolved-layout",
+ "resolved-layout-issuer",
  "selected-instructions",
  "semantic-vocabulary",
  "target",

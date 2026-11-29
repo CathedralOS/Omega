@@ -1,9 +1,11 @@
 //! An adapter fragment and its unresolved object-relative call relocation.
 use crate::RelocationKind;
-use placement::entry_layout::{ResolvedBridge, ResolvedCallableEntry};
 use machine_code::layout::AdapterCallField;
 use physical_recipes::{
     native_entry_bridge::NativeEntryBridgeCode, native_foreign_bridge::NativeForeignBridgeCode,
+};
+use resolved_layout::entries::{
+    ResolvedBridge, ResolvedCallableEntry, ResolvedForeignAdapter, ResolvedPrivateEntry,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,9 +68,7 @@ pub struct ForeignAdapterObjectParts {
 }
 
 impl ForeignAdapterObject {
-    pub fn from_layout(
-        placed: placement::entry_layout::ResolvedForeignAdapter,
-    ) -> Result<Self, String> {
+    pub fn from_layout(placed: ResolvedForeignAdapter) -> Result<Self, String> {
         let ForeignAdapterParts {
             bridge,
             imports,
@@ -184,7 +184,11 @@ impl PrivateEntryObject {
     ///     let _ = object_file::PrivateEntryObject::from_layout(encoded_bytes);
     /// }
     /// ```
-    pub fn from_layout(placed: placement::entry_layout::ResolvedPrivateEntry) -> Self {
+    /// Only stage 12 imports the layout issuer.
+    /// ```compile_fail,E0432
+    /// use resolved_layout_issuer::RESOLVER;
+    /// ```
+    pub fn from_layout(placed: ResolvedPrivateEntry) -> Self {
         let (identity, transport) = placed.into_parts();
         Self {
             identity,

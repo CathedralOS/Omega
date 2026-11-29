@@ -1,11 +1,11 @@
 //! Object-relative relocation fields for entries already placed within their own function.
 use crate::{NativeEntryBridge, RelocationKind};
-use placement::program_entry_layout::{ResolvedHostedProgram, ResolvedPhysicalProgram};
 use machine_code::{
     hosted_entry::{EncodedHostedEntry, EntryFixup, EntryFixupKind},
     import_code::EncodedImportProgram,
 };
 use physical_recipes::physical_stack_switch::StackSwitch;
+use resolved_layout::entries::{ResolvedHostedProgram, ResolvedPhysicalProgram};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostedProgramObject<Context> {

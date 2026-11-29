@@ -20,6 +20,7 @@ wire = { path = "../../../foundation/wire" }
 provider-stack-contribution = { path = "verification/provider-admission/same-stack" }
 component-description = { path = "verification/component-description" }
 bound-framed-machine = { path = "representations/bound-framed-machine" }
+encoded-body = { path = "representations/machine-code/encoded" }
 native-behavior-exclusions = { path = "verification/behavior-exclusions" }
 provider-correspondence = { path = "verification/provider-correspondence" }
 psi-scalar-applications = { path = "../psi/execution-inputs/scalar-applications" }

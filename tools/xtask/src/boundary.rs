@@ -1470,7 +1470,7 @@ mod tests {
         let stages = linear_pipeline::NATIVE_STAGES;
         for (owner, dependency, kind, permitted) in [
             (native_stages::DRIVER, stages[6], None, true),
-            (stages[12], stages[10], None, true),
+            (stages[12], stages[10], None, false),
             (stages[13], stages[10], None, false),
             (linear_pipeline::PSI_STAGES[7], SOURCE_PROVIDER_PUBLICATION, None, true),
             (NATIVE_PROVIDER_DEMAND, SOURCE_PROVIDER_PUBLICATION, None, true),

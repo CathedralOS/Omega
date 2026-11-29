@@ -254,7 +254,7 @@ pub(crate) fn prepare_physical_body(
 }
 
 pub(crate) struct EncodedBody {
-    fixed_activations: Vec<placement::IssuedFixedActivationCall>,
+    fixed_activations: Vec<encoded_body::entries::IssuedFixedActivationCall>,
     program: native_encoding::EncodedFunctionBody<
         machine_code::layout::EncodedBodyPublication<installation_binding::BoundBodyPublication>,
     >,
@@ -271,7 +271,7 @@ impl EncodedBody {
 }
 
 pub(crate) struct LaidOutBody {
-    fixed_activations: Vec<placement::IssuedFixedActivationCall>,
+    fixed_activations: Vec<encoded_body::entries::IssuedFixedActivationCall>,
     originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
     placed: function_layout::FunctionPlacement<
         machine_code::layout::EncodedBodyPublication<installation_binding::BoundBodyPublication>,
@@ -284,7 +284,7 @@ pub(crate) fn encode_physical_body(
 ) -> Result<EncodedBody, BodyEmissionError> {
     let BoundPhysicalBody { stage, originals } = prepared;
     observation.enter(NativePipelineStage::SelectedFormEncoding);
-    let mut fixed_activations: Vec<placement::IssuedFixedActivationCall> = Vec::new();
+    let mut fixed_activations: Vec<encoded_body::entries::IssuedFixedActivationCall> = Vec::new();
     let frame = &stage.program().frame;
     for call in frame
         .instructions

@@ -73,7 +73,7 @@ pub fn publish_function_object(
 /// Publish the local routines issued for this body's fixed activation calls.
 pub fn publish_function_object_with_activations(
     placement: function_layout::FunctionPlacement<BodyPublication>,
-    fixed_activations: Vec<placement::IssuedFixedActivationCall>,
+    fixed_activations: Vec<encoded_body::entries::IssuedFixedActivationCall>,
 ) -> Result<PublishedFunctionObject, RelocationFreeObjectContainerError> {
     let (source, frame_application) = placement.into_parts();
     let bindings = &source.placed_body().bindings;
@@ -273,11 +273,11 @@ pub struct ObjectPublication {
     text: Arc<machine_code::RelocationFreeTextSectionPlacement>,
     native_layouts: Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError>,
     body: Arc<function_layout::PlacedBodyEvidence>,
-    fixed_activations: Arc<[placement::IssuedFixedActivationCall]>,
+    fixed_activations: Arc<[encoded_body::entries::IssuedFixedActivationCall]>,
 }
 
 impl ObjectPublication {
-    pub fn fixed_activations(&self) -> &[placement::IssuedFixedActivationCall] {
+    pub fn fixed_activations(&self) -> &[encoded_body::entries::IssuedFixedActivationCall] {
         &self.fixed_activations
     }
 

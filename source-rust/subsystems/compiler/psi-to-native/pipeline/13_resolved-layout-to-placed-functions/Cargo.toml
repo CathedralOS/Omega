@@ -8,7 +8,7 @@ version.workspace = true
 name = "function_layout"
 
 [dependencies]
-placement = { package = "selected-form-encoding-to-resolved-layout", path = "../12_selected-form-encoding-to-resolved-layout" }
+resolved-layout = { path = "../../representations/machine-code/resolved" }
 frame-admission = { path = "../../representations/machine-code/frame-admission" }
 register-environment = { path = "../../targets/register-environment" }
 register-model = { path = "../../targets/register-model" }
