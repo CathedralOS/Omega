@@ -740,6 +740,83 @@ pub(crate) mod exhaustiveness {
             )
             .expect("two independently complete dispatches remain valid");
         }
+
+        #[test]
+        fn uninhabited_payload_cases_need_no_arm_when_proved_empty_but_not_when_open_or_inhabited()
+        {
+            let valid = resolve(
+                r#"
+data Impossible requires false {}
+data Wrap { inner: Impossible; }
+data Outcome<T, E> {
+    case Ok(value: T);
+    case Err(error: E);
+}
+data Detailed {
+    case Live(value: u32);
+    case Multi(code: u32, dead: Impossible);
+    case Nested(wrapper: Wrap);
+}
+machine closed_generic(subject: Outcome<u32, Impossible>) {
+    transition subject {
+        Outcome::Ok { value } -> {},
+    }
+}
+machine closed_detailed(subject: Detailed) {
+    transition subject {
+        Detailed::Live { value } -> {},
+    }
+}
+"#,
+            );
+            validate_case_dispatch_exhaustiveness_in(&valid, &TypingCohort::default())
+                .expect("proved-empty payloads need no arm in closed transition dispatches");
+
+            let open_generic = resolve(
+                r#"
+data Outcome<T, E> {
+    case Ok(value: T);
+    case Err(error: E);
+}
+machine open<T, E>(subject: Outcome<T, E>) {
+    transition subject {
+        Outcome::Ok { value } -> {},
+    }
+}
+"#,
+            );
+            let error =
+                validate_case_dispatch_exhaustiveness_in(&open_generic, &TypingCohort::default())
+                    .expect_err("an unconstrained type parameter is not proved uninhabited");
+            assert!(
+                error.message.contains("Outcome::Err"),
+                "open generic should report missing Outcome::Err: {error:?}"
+            );
+
+            let inhabited_empty = resolve(
+                r#"
+data EmptyRecord {}
+data Outcome<T, E> {
+    case Ok(value: T);
+    case Err(error: E);
+}
+machine inhabited(subject: Outcome<u32, EmptyRecord>) {
+    transition subject {
+        Outcome::Ok { value } -> {},
+    }
+}
+"#,
+            );
+            let error = validate_case_dispatch_exhaustiveness_in(
+                &inhabited_empty,
+                &TypingCohort::default(),
+            )
+            .expect_err("an ordinary zero-field record without requires false is inhabited");
+            assert!(
+                error.message.contains("Outcome::Err"),
+                "inhabited empty record should still require Outcome::Err: {error:?}"
+            );
+        }
     }
 
     pub(crate) fn validate_case_dispatch_exhaustiveness_in(
@@ -1584,7 +1661,7 @@ pub(crate) mod exhaustiveness {
         }
         let possible_cases = match kind {
             FiniteAxisKind::Case { data_index } => {
-                possible_case_indexes(program, &program.data_definitions[data_index])
+                possible_case_indexes(scope, subject, &program.data_definitions[data_index])
             }
             FiniteAxisKind::Bool => Vec::new(),
         };
@@ -1597,9 +1674,12 @@ pub(crate) mod exhaustiveness {
     }
 
     fn possible_case_indexes(
-        program: &SymbolResolvedTrees,
+        scope: &DispatchScope<'_>,
+        subject: ExpressionHandle,
         definition: &DataDefinition,
     ) -> Vec<usize> {
+        let program = scope.program;
+        let bindings = subject_type_bindings(scope, subject, definition);
         program
             .data_members(definition.members)
             .iter()
@@ -1609,25 +1689,213 @@ pub(crate) mod exhaustiveness {
             })
             .enumerate()
             .filter_map(|(variant_index, variant)| {
-                (!variant_is_impossible(program, variant)).then_some(variant_index)
+                (!variant_is_impossible(program, variant, &bindings, &mut Vec::new()))
+                    .then_some(variant_index)
             })
             .collect()
     }
 
-    fn variant_is_impossible(program: &SymbolResolvedTrees, variant: &DataVariant) -> bool {
-        program
-            .proof_facts(variant.requires_facts)
+    fn subject_type_bindings(
+        scope: &DispatchScope<'_>,
+        subject: ExpressionHandle,
+        definition: &DataDefinition,
+    ) -> Vec<(SymbolHandle, TypeReference)> {
+        let program = scope.program;
+        let Some(declared) = subject_declared_type(scope, subject) else {
+            return Vec::new();
+        };
+        let mut current = &declared;
+        loop {
+            match current {
+                TypeReference::Reference(reference) => {
+                    current = program.child_type_reference(reference.referee);
+                }
+                TypeReference::Constrained(constrained) => {
+                    current = program.child_type_reference(constrained.base_type);
+                }
+                TypeReference::AliasUse { expansion, .. } => current = expansion,
+                TypeReference::Generic(generic) if generic.base_symbol == definition.symbol => {
+                    return bind_type_parameters(
+                        program,
+                        definition,
+                        program.child_type_references(generic.arguments),
+                        &[],
+                    );
+                }
+                _ => return Vec::new(),
+            }
+        }
+    }
+
+    fn bind_type_parameters(
+        program: &SymbolResolvedTrees,
+        definition: &DataDefinition,
+        arguments: &[TypeReference],
+        outer: &[(SymbolHandle, TypeReference)],
+    ) -> Vec<(SymbolHandle, TypeReference)> {
+        let parameters = program.data_type_parameters(definition.type_parameters);
+        if parameters.len() != arguments.len() {
+            return Vec::new();
+        }
+        parameters
             .iter()
-            .any(|fact| match fact {
-                resolved::domain::ProofFact::Expression(expression) => {
-                    match program.tables.bodies.expressions.expression(*expression) {
-                        ExpressionNode::Integer(literal) => literal.decimal_value_i128() == Some(0),
-                        ExpressionNode::Boolean(value) => !*value,
-                        _ => false,
+            .zip(arguments)
+            .filter(|(parameter, _)| {
+                matches!(parameter.kind, resolved::data::TypeParameterKind::Type)
+            })
+            .map(|(parameter, argument)| {
+                (parameter.symbol, substitute_type_reference(argument, outer))
+            })
+            .collect()
+    }
+
+    fn substitute_type_reference(
+        reference: &TypeReference,
+        bindings: &[(SymbolHandle, TypeReference)],
+    ) -> TypeReference {
+        if let TypeReference::Named { symbol, .. } = reference
+            && let Some((_, bound)) = bindings.iter().find(|(param, _)| *param == *symbol)
+        {
+            return bound.clone();
+        }
+        reference.clone()
+    }
+
+    fn facts_contain_false(
+        program: &SymbolResolvedTrees,
+        facts: arena::HandleSpan<resolved::domain::ProofFact>,
+    ) -> bool {
+        program.proof_facts(facts).iter().any(|fact| match fact {
+            resolved::domain::ProofFact::Expression(expression) => {
+                match program.tables.bodies.expressions.expression(*expression) {
+                    ExpressionNode::Integer(literal) => literal.decimal_value_i128() == Some(0),
+                    ExpressionNode::Boolean(value) => !*value,
+                    _ => false,
+                }
+            }
+            resolved::domain::ProofFact::Membership(_) => false,
+        })
+    }
+
+    fn variant_is_impossible(
+        program: &SymbolResolvedTrees,
+        variant: &DataVariant,
+        bindings: &[(SymbolHandle, TypeReference)],
+        visiting: &mut Vec<SymbolHandle>,
+    ) -> bool {
+        if facts_contain_false(program, variant.requires_facts) {
+            return true;
+        }
+        program
+            .data_payload_fields(variant.payload)
+            .iter()
+            .filter(|field| !field.relevance.is_erased())
+            .any(|field| {
+                type_is_proved_uninhabited(program, &field.type_reference, bindings, visiting)
+            })
+    }
+
+    fn type_is_proved_uninhabited(
+        program: &SymbolResolvedTrees,
+        reference: &TypeReference,
+        bindings: &[(SymbolHandle, TypeReference)],
+        visiting: &mut Vec<SymbolHandle>,
+    ) -> bool {
+        match reference {
+            TypeReference::AliasUse { expansion, .. } => {
+                type_is_proved_uninhabited(program, expansion, bindings, visiting)
+            }
+            TypeReference::Constrained(constrained) => type_is_proved_uninhabited(
+                program,
+                program.child_type_reference(constrained.base_type),
+                bindings,
+                visiting,
+            ),
+            TypeReference::FixedArray(array) => {
+                matches!(array.length, resolved::types::FixedArrayLength::Literal(n) if n > 0)
+                    && type_is_proved_uninhabited(
+                        program,
+                        program.child_type_reference(array.element_type),
+                        bindings,
+                        visiting,
+                    )
+            }
+            TypeReference::Named { symbol, .. } => {
+                if let Some((_, bound)) = bindings.iter().find(|(param, _)| *param == *symbol) {
+                    return type_is_proved_uninhabited(program, bound, &[], visiting);
+                }
+                let Some(definition) = program.data_definition_by_symbol(*symbol) else {
+                    return false;
+                };
+                data_is_proved_uninhabited(program, definition, &[], visiting)
+            }
+            TypeReference::Generic(generic) => {
+                let Some(definition) = program.data_definition_by_symbol(generic.base_symbol)
+                else {
+                    return false;
+                };
+                let child_bindings = bind_type_parameters(
+                    program,
+                    definition,
+                    program.child_type_references(generic.arguments),
+                    bindings,
+                );
+                data_is_proved_uninhabited(program, definition, &child_bindings, visiting)
+            }
+            TypeReference::Reference(_)
+            | TypeReference::Slice(_)
+            | TypeReference::Callable { .. }
+            | TypeReference::ConstExpression(_)
+            | TypeReference::Unit => false,
+        }
+    }
+
+    fn data_is_proved_uninhabited(
+        program: &SymbolResolvedTrees,
+        definition: &DataDefinition,
+        bindings: &[(SymbolHandle, TypeReference)],
+        visiting: &mut Vec<SymbolHandle>,
+    ) -> bool {
+        if facts_contain_false(program, definition.requires_facts) {
+            return true;
+        }
+        if visiting.contains(&definition.symbol) {
+            return false;
+        }
+        visiting.push(definition.symbol);
+        let members = program.data_members(definition.members);
+        let mut has_fields = false;
+        let mut has_variants = false;
+        let mut any_field_empty = false;
+        let mut all_variants_empty = true;
+        for member in members {
+            match member {
+                DataMember::Field(field) => {
+                    has_fields = true;
+                    if !field.relevance.is_erased()
+                        && type_is_proved_uninhabited(
+                            program,
+                            &field.type_reference,
+                            bindings,
+                            visiting,
+                        )
+                    {
+                        any_field_empty = true;
+                        break;
                     }
                 }
-                resolved::domain::ProofFact::Membership(_) => false,
-            })
+                DataMember::Variant(variant) => {
+                    has_variants = true;
+                    if all_variants_empty
+                        && !variant_is_impossible(program, variant, bindings, visiting)
+                    {
+                        all_variants_empty = false;
+                    }
+                }
+            }
+        }
+        visiting.pop();
+        any_field_empty || (!has_fields && has_variants && all_variants_empty)
     }
 
     fn axis_kinds_equal(left: FiniteAxisKind, right: FiniteAxisKind) -> bool {

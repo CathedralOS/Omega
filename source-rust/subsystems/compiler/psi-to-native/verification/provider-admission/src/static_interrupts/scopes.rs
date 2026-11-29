@@ -213,8 +213,8 @@ pub(super) fn prepare(
         for entry in &ordered_entries[first..last] {
             require_table_destination(module, entry, table_type)?;
         }
-        require_helper_input(module, validator, table_type, true)?;
-        require_helper_input(module, work, context_type, false)?;
+        require_helper_input(module, validator, table_type, HelperResult::Boolean)?;
+        require_helper_input(module, work, context_type, HelperResult::UnitOrEmpty)?;
         require_retained_work(module, work)?;
         let mut configuration = ConfigurationLease::new(registration.service);
         configuration.require(module, &calls.from_root(work)?)?;
@@ -239,7 +239,7 @@ pub(super) fn prepare(
                 }
                 continue;
             }
-            require_helper_input(module, body, context_type, false)?;
+            require_helper_input(module, body, context_type, HelperResult::UnitOrEmpty)?;
             if terminal_semantics::control_graph::normal_completion_possible(module, body)
                 .map_err(|error| format!("fatal handler has invalid control flow: {error:?}"))?
             {
@@ -389,11 +389,17 @@ fn assumed_installation_sites(
     assumed_installations
 }
 
+#[derive(Clone, Copy)]
+enum HelperResult {
+    Boolean,
+    UnitOrEmpty,
+}
+
 fn require_helper_input(
     module: &terminal_psi::TerminalModule,
     helper: semantic_vocabulary::MachineId,
     referent: semantic_vocabulary::StructuralTypeId,
-    returns_boolean: bool,
+    expected_result: HelperResult,
 ) -> Result<(), String> {
     let body = module
         .machine(helper)
@@ -407,11 +413,26 @@ fn require_helper_input(
     {
         return Err("installation helper changed its retained table/context input".into());
     }
-    let valid_result = if returns_boolean {
-        matches!(body.result, terminal_psi::TerminalMachineResult::Scalar(result)
-            if result.scalar_type == semantic_vocabulary::ScalarType::Boolean)
-    } else {
-        body.result == terminal_psi::TerminalMachineResult::Unit
+    let valid_result = match expected_result {
+        HelperResult::Boolean => {
+            matches!(body.result, terminal_psi::TerminalMachineResult::Scalar(result)
+                if result.scalar_type == semantic_vocabulary::ScalarType::Boolean)
+        }
+        HelperResult::UnitOrEmpty => match &body.result {
+            terminal_psi::TerminalMachineResult::Unit => true,
+            terminal_psi::TerminalMachineResult::Structural(result) => {
+                let contracts = terminal_semantics::inhabitation::TerminalContracts::new(
+                    &module.types.structural_types,
+                );
+                let inhabitation = terminal_semantics::inhabitation::Inhabitation::prepare(
+                    &contracts,
+                )
+                .map_err(|error| format!("installation helper type contracts: {error:?}"))?;
+                inhabitation.status(result.structural_type)
+                    == terminal_semantics::inhabitation::Status::ProvedEmpty
+            }
+            terminal_psi::TerminalMachineResult::Scalar(_) => false,
+        },
     };
     if !valid_result {
         return Err("installation helper changed its checked result".into());
@@ -778,6 +799,111 @@ mod assumption_owner_tests {
                 Some((checked.id, OperationId::new(1).unwrap())),
             )]),
             "an unrelated same-numbered call neither supplies an installation nor makes a checked site ambiguous",
+        );
+    }
+
+    #[test]
+    fn work_helper_accepts_proved_empty_result_and_rejects_inhabited_empty_record() {
+        use super::{HelperResult, require_helper_input};
+        use semantic_vocabulary::{PlaceId, Proposition, StructuralPlaceKind, StructuralTypeId};
+        use terminal_psi::{
+            BoundaryParameterKind, StructuralAccess, StructuralMultiplicity,
+            StructuralParameterDeclaration, StructuralPlaceDeclaration, StructuralRecordStorage,
+            StructuralResultDeclaration, StructuralTypeDeclaration, StructuralTypeShape,
+            TerminalMachineResult,
+        };
+        let context_type = StructuralTypeId::new(1).unwrap();
+        let never_type = StructuralTypeId::new(2).unwrap();
+        let ordinary_type = StructuralTypeId::new(3).unwrap();
+        let mut module = TerminalModule::declarations();
+        for (id, requires) in [
+            (context_type, Vec::new()),
+            (never_type, vec![Proposition::Falsehood]),
+            (ordinary_type, Vec::new()),
+        ] {
+            module
+                .types
+                .structural_types
+                .push(StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    id,
+                    identity: TerminalIdentityIndex::ABSENT,
+                    quotient_carrier: None,
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: true,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::Record {
+                        fields: Vec::new(),
+                        storage: StructuralRecordStorage::Packed,
+                    },
+                    scalar_restriction: None,
+                    requires,
+                });
+        }
+        let work_machine = |id: u64, result: TerminalMachineResult| {
+            let mut body = machine(id, BoundaryMachineId::new(1).unwrap());
+            let place = PlaceId::new(1).unwrap();
+            body.structural_places.push(StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            });
+            body.structural_parameters
+                .push(StructuralParameterDeclaration {
+                    place,
+                    position: 0,
+                    structural_type: context_type,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    access: StructuralAccess::SharedBorrow,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                });
+            body.parameter_order.push(BoundaryParameterKind::Structural);
+            body.result = result;
+            body
+        };
+        let never_work = work_machine(
+            10,
+            TerminalMachineResult::Structural(StructuralResultDeclaration {
+                place: PlaceId::new(2).unwrap(),
+                structural_type: never_type,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                reference_sources: Vec::new(),
+            }),
+        );
+        let ordinary_work = work_machine(
+            11,
+            TerminalMachineResult::Structural(StructuralResultDeclaration {
+                place: PlaceId::new(2).unwrap(),
+                structural_type: ordinary_type,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                reference_sources: Vec::new(),
+            }),
+        );
+        let never_id = never_work.id;
+        let ordinary_id = ordinary_work.id;
+        module.machines.push(never_work);
+        module.machines.push(ordinary_work);
+        assert!(
+            require_helper_input(&module, never_id, context_type, HelperResult::UnitOrEmpty)
+                .is_ok(),
+            "work returning Never (requires false) must be admitted"
+        );
+        assert!(
+            require_helper_input(
+                &module,
+                ordinary_id,
+                context_type,
+                HelperResult::UnitOrEmpty
+            )
+            .is_err(),
+            "work returning an inhabited empty record must be rejected"
         );
     }
 }

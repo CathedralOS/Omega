@@ -150,9 +150,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **INVOKES-ENTRY-CEILING.** Implement the [entry ceiling](wiki/drafts/designs/invokes_entry_ceiling.md); then strip plumbing rows.
 
-- **PUBLISHED-NO-RETURN.** Implement [published no-return](wiki/spec/language/state_contracts.md#published-no-return) and [core `Never`](wiki/spec/language/data_and_literals.md#the-uninhabited-type-never): no-normal-successor from an uninhabited result type or an impossible published postcondition, an uninhabited expression accepted at any expected type, and coverage that skips cases with uninhabited payloads.
-  - Declare the `UefiOsHandoffTermination` operations `-> Never`, and `StaticInterruptWork::run` `-> Never` in place of `ensures false`.
-
 - **ROLE-SEPARATED-BUILTIN-TYPE-NAMES.** Apply [builtin type roles](wiki/spec/language/modules.md#builtin-type-names) to same-named operation records. A domain annotation selects the builtin carrier and a named machine call can select the supplied record. Diagnose multiple owners eligible in the same role.
 
 - **ARRAY-ELEMENT-VIEWS.** Implement [views of a fixed array](wiki/spec/language/expressions.md#views-of-a-fixed-array) and migrate the programs that assumed a conversion.
