@@ -1813,3 +1813,122 @@ fn a_returned_selected_result_keeps_its_input_lent_and_runs() {
         "{verdict:?}"
     );
 }
+
+#[test]
+fn a_borrowed_indexed_transition_subject_checks_bounds_and_runs() {
+    use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram};
+
+    let program = |qualifier: &str, index_expr: &str, entry: &str| {
+        format!(
+            "data Item {qualifier} {{ value: u64; }}
+data Slot {{
+    case Empty;
+    case Held(item: Item);
+}}
+data Inventory {{
+    slots: [Slot; 4];
+}}
+machine read_item(item: @Item) -> u64 {{ item.value }}
+machine inspect(inventory: @Inventory, index: u64) -> u64
+requires index < 4
+{{
+    transition @inventory.slots[{index_expr}] {{
+        Slot::Held {{ item }} -> read_item(item),
+        Slot::Empty -> 0
+    }}
+}}
+{entry}"
+        )
+    };
+
+    let valid = program(
+        "",
+        "index",
+        "machine build_entry() -> u64 {
+    let mutable inventory: Inventory;
+    inventory.slots[2] = Slot::Held { item: Item { value: 42 } };
+    inspect(@inventory, 2)
+}",
+    );
+    let RouteVerdict::Accepted(accepted) = super::build_purpose::judge_build(&valid).unwrap()
+    else {
+        panic!(
+            "borrowed indexed transition subject must pass: {:?}",
+            super::build_purpose::judge_build(&valid)
+        );
+    };
+    let publication = accepted.publish_invocation().unwrap();
+    let terminal = TerminalProgram::borrow(publication.artifact.view()).unwrap();
+    let mut instance = terminal.instantiate(Default::default()).unwrap();
+    let status = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(10_000))
+        .unwrap();
+    assert!(
+        matches!(
+            status,
+            TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+                terminal_interpreter::TerminalScalarValue::Integer {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(42),
+                    ..
+                }
+            ))
+        ),
+        "{status:?}"
+    );
+
+    // Linear payload inside a borrowed array element (`FirmwareTableSlot` shape).
+    let linear_valid = program(
+        "[linear]",
+        "index",
+        "machine build_entry(inventory: @Inventory) -> u64 {
+    inspect(inventory, 2)
+}",
+    );
+    assert!(
+        matches!(
+            super::build_purpose::judge_build(&linear_valid).unwrap(),
+            RouteVerdict::Accepted(_)
+        ),
+        "linear borrowed indexed transition subject must pass: {:?}",
+        super::build_purpose::judge_build(&linear_valid)
+    );
+
+    // Negative twin: out-of-bounds index in `@inventory.slots[index + 1]` must reject at bounds.
+    let oob = program(
+        "[linear]",
+        "index + 1",
+        "machine build_entry(inventory: @Inventory) -> u64 {
+    inspect(inventory, 3)
+}",
+    );
+    let verdict = super::build_purpose::judge_build(&oob).unwrap();
+    assert!(
+        matches!(&verdict, RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty()),
+        "out-of-bounds borrowed transition subject must reject: {verdict:?}"
+    );
+
+    // Negative twin: mutable borrowed transition subject must keep overlap checks live.
+    let overlap = "data Item { value: u64; }
+data Slot {
+    case Empty;
+    case Held(item: Item);
+}
+data Holder { slot: Slot; }
+machine bump_both(item: @mutable Item, holder: @Holder) -> u64 {
+    item.value = 9;
+    0
+}
+machine build_entry() -> u64 {
+    let mutable holder: Holder;
+    holder.slot = Slot::Held { item: Item { value: 1 } };
+    transition @mutable holder.slot {
+        Slot::Held { item } -> bump_both(item, @holder),
+        Slot::Empty -> 0
+    }
+}";
+    let verdict = super::build_purpose::judge_build(overlap).unwrap();
+    assert!(
+        matches!(&verdict, RouteVerdict::Rejected { conflicts, .. } if !conflicts.is_empty()),
+        "overlapping loan from mutable borrowed transition subject must reject: {verdict:?}"
+    );
+}
