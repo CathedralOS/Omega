@@ -1938,3 +1938,25 @@ fn a_machine_cannot_promise_its_sum_is_in_some_of_its_cases() {
         );
     }
 }
+
+#[test]
+fn a_cited_theorem_may_calculate_the_input_of_an_empty_lemma() {
+    let source = include_str!("fixtures/proofs/positive/named_implication/wrapping_sum.omg")
+        .replace(
+            "machine add_comm",
+            "machine lemma(n: i8) {}\n\nmachine add_comm",
+        )
+        .replace("\n{}\n", "\n{ lemma(x +% y); }\n");
+    let positive = Program::of(&source).judged(|_| {});
+    assert!(matches!(positive, Verdict::Accepted), "{positive:?}");
+
+    let running_lemma = source.replace(
+        "machine lemma(n: i8) {}",
+        "machine finish(n: i8) {}\n machine lemma(n: i8) { transition n == 0i8 { true -> lemma(n), _ -> finish(n) } }",
+    );
+    let negative = Program::of(&running_lemma).judged(|_| {});
+    assert!(
+        format!("{negative:?}").contains("its guarantee holds only after it returns"),
+        "{negative:?}"
+    );
+}
