@@ -19,3 +19,16 @@ machine main() crashes Trap {
 }";
     program::assert_silent_return(source);
 }
+
+#[test]
+fn a_partial_word_in_the_ninth_parameter_returns_with_its_high_bit() {
+    let source = r"
+machine ninth(a: u24, b: u24, c: u24, d: u24, e: u24,
+              f: u24, g: u24, h: u24, last: u24) -> u24 crashes none { last }
+machine main() crashes Trap {
+    match ninth(1u24, 2u24, 3u24, 4u24, 5u24, 6u24, 7u24, 8u24, 8388613u24) == 8388613u24 {
+        true -> {}, false -> { crash Trap; },
+    }
+}";
+    program::assert_silent_return(source);
+}

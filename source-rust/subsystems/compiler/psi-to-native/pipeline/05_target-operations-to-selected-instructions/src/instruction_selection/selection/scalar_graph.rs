@@ -2683,39 +2683,38 @@ pub(crate) mod control {
                     )?;
                 }
                 let (kind, key, operands, values) = if let Some((value, scalar_type)) = scalar {
-                        let (_, input, site, value_type) =
-                            builder.resolve(value).ok_or_else(invalid)?;
-                        if value_type != scalar_type {
-                            return Err(invalid());
-                        }
-                        let result = source.call_plan.result.as_ref().ok_or_else(invalid)?;
-                        let [
-                            ValueLocation::Register {
-                                register,
-                                value_byte_offset: 0,
-                                byte_size,
-                            },
-                        ] = result.locations.as_slice()
-                        else {
-                            return Err(invalid());
-                        };
-                        if crate::instruction_selection::selection::scalar_call_abi::scalar_shape(
-                            value_type,
-                        ) != Some(result.shape)
-                            || *byte_size != result.shape.byte_size
-                        {
-                            return Err(invalid());
-                        }
-                        let keys_for_result = if matches!(
-                            scalar_type,
-                            semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
-                        ) {
-                            keys.return_float.as_slice()
-                        } else {
-                            std::slice::from_ref(&keys.return_i64)
-                        };
-                        let key = keys_for_result.iter().copied().find(|key| row(builder.catalog, *key).is_ok_and(|row| matches!(row.operands.as_slice(), [operand] if operand.fixed_view.is_some() && operand.fixed_view == environment.fixed_register_view(*register)))).ok_or_else(invalid)?;
-                        let output = if let Some((kind, transfer_key)) =
+                    let (_, input, site, value_type) =
+                        builder.resolve(value).ok_or_else(invalid)?;
+                    if value_type != scalar_type {
+                        return Err(invalid());
+                    }
+                    let result = source.call_plan.result.as_ref().ok_or_else(invalid)?;
+                    let [
+                        ValueLocation::Register {
+                            register,
+                            value_byte_offset: 0,
+                            byte_size,
+                        },
+                    ] = result.locations.as_slice()
+                    else {
+                        return Err(invalid());
+                    };
+                    if calling_conventions::ValueShape::for_internal_scalar(value_type)
+                        != Some(result.shape)
+                        || *byte_size != result.shape.byte_size
+                    {
+                        return Err(invalid());
+                    }
+                    let keys_for_result = if matches!(
+                        scalar_type,
+                        semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+                    ) {
+                        keys.return_float.as_slice()
+                    } else {
+                        std::slice::from_ref(&keys.return_i64)
+                    };
+                    let key = keys_for_result.iter().copied().find(|key| row(builder.catalog, *key).is_ok_and(|row| matches!(row.operands.as_slice(), [operand] if operand.fixed_view.is_some() && operand.fixed_view == environment.fixed_register_view(*register)))).ok_or_else(invalid)?;
+                    let output = if let Some((kind, transfer_key)) =
                             crate::instruction_selection::selection::scalar_call_abi::outgoing_float_transfer(
                                 value_type.as_checking(),
                                 keys,
@@ -6332,7 +6331,7 @@ pub(crate) mod scalar_stack {
             )?;
             let parameter_type = parameter.scalar_type;
             let value = if matches!(parameter_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
-                if integer.sign() == IntegerSign::Signed && integer.bits() < 64)
+                if integer.bits() < 64 && (integer.sign() == IntegerSign::Signed || integer.bits() < byte_size * 8))
             {
                 let normalized = builder.register(
                     parameter.value,

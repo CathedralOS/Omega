@@ -2601,7 +2601,7 @@ pub(crate) mod observations {
             }
             _ => return Err(LoweringError::unsupported_control_flow(function.machine)),
         };
-        let shape = ValueShape::for_scalar(scalar_type)
+        let shape = ValueShape::for_internal_scalar(scalar_type)
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         let home = TargetUnitScalarHomeRequirement {
             defining_operation: psi_operation,

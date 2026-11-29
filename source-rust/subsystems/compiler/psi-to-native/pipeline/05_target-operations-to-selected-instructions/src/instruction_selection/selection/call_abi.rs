@@ -15,9 +15,7 @@ use selected_instructions::{SelectedConstraintKeys, SelectedInstructionKind};
 use semantic_vocabulary::{IntegerSign, ScalarType, ValueId};
 use terminal_psi::StructuralAccess;
 pub(crate) mod borrowed_argument {
-    use super::{
-        LegalizedScalarArgument, LegalizedScalarCall, StructuralAccess, ValueShape, scalar_shape,
-    };
+    use super::{LegalizedScalarArgument, LegalizedScalarCall, StructuralAccess, ValueShape};
     use crate::instruction_selection::selection::established_view_input::{
         accepts_at, accepts_view_loan, completed_descriptor, element_view_type, view_access,
     };
@@ -84,7 +82,7 @@ pub(crate) mod borrowed_argument {
                 .iter()
                 .zip(&source.call_plan.parameters)
                 .any(|(parameter, placement)| {
-                    scalar_shape(parameter.scalar_type) != Some(placement.shape)
+                    ValueShape::for_internal_scalar(parameter.scalar_type) != Some(placement.shape)
                         || parameter.placement != *placement
                 })
         {
@@ -2389,7 +2387,7 @@ fn scalar_argument_shape(
 ) -> Option<ValueShape> {
     let declared = scalar_value_type(source, argument.value)?;
     (declared.as_checking() == argument.scalar_type).then_some(())?;
-    scalar_shape(declared)
+    ValueShape::for_internal_scalar(declared)
 }
 
 fn scalar_value_type(
