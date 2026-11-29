@@ -1788,6 +1788,55 @@ mod tests {
     }
 
     #[test]
+    fn explicit_array_views_infer_slice_element_type_without_coercing_array_borrows() {
+        let source = r#"
+            machine length<T>(items: @[T]) -> u64 { items.length }
+            machine from_view(bytes: @[u8; 4]) -> u64 { length(@bytes[..]) }
+            machine from_array(bytes: @[u8; 4]) -> u64 { length(@bytes) }
+        "#;
+        let program = checked(&[("main.omg", source)]).expect("both machines type");
+        let mut inferred_view = false;
+        let mut uninferred_array = false;
+        for (handle, node) in program.expression_table.expression_entries() {
+            let ExpressionNode::Call(call) = node else {
+                continue;
+            };
+            if call.target.as_str() != "length" {
+                continue;
+            }
+            let args = program
+                .expression_table
+                .static_machine_application_arguments(call.authored_machine_application);
+            let call_args = program.expression_table.expression_handles(call.arguments);
+            let is_range = program
+                .expression_table
+                .borrow_expression(call_args[0])
+                .and_then(|borrow| program.expression_table.indexed_node(borrow.target))
+                .is_some_and(|indexed| {
+                    program.expression_table.range_node(indexed.index).is_some()
+                });
+            if is_range {
+                let [element] = args else {
+                    panic!("@bytes[..] must infer T = u8 at {handle:?}");
+                };
+                assert!(matches!(
+                    program.type_reference_table.type_reference(element.type_reference),
+                    TypeReferenceNode::Named { symbol, .. }
+                        if program.symbols.builtin_type_atom(*symbol) == Some(BuiltinTypeAtom::U8)
+                ));
+                inferred_view = true;
+            } else {
+                assert!(
+                    args.is_empty(),
+                    "@bytes must not infer a slice element type: {args:?}"
+                );
+                uninferred_array = true;
+            }
+        }
+        assert!(inferred_view && uninferred_array);
+    }
+
+    #[test]
     fn quoted_fields_infer_the_same_owned_extent_from_their_encoded_bytes() {
         let source = r#"
             data Pair<const N: u64> { left: [u8; N]; right: [u8; N]; }

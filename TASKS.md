@@ -149,11 +149,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **ROLE-SEPARATED-BUILTIN-TYPE-NAMES.** Apply [builtin type roles](wiki/spec/language/modules.md#builtin-type-names) to same-named operation records. A domain annotation selects the builtin carrier and a named machine call can select the supplied record. Diagnose multiple owners eligible in the same role.
 
-- **ARRAY-ELEMENT-VIEWS.** Implement [views of a fixed array](wiki/spec/language/expressions.md#views-of-a-fixed-array) and migrate the programs that assumed a conversion.
-  - Diagnose an implicit fixed-array borrow used where a slice is required, and point to `@array[..]` or `@mutable array[..]`.
-  - Full-range formation on a fixed array establishes `view.length == N` for the lowered-form checker.
-  - Migrate remaining `Console::read_line` callers that pass a borrowed fixed array and exercise the explicit view through both engines.
-
 - **APPLIED-BOUNDARY-SERVICE-REACH.** Implement [boundary services with parameters](wiki/spec/language/effects.md#boundary-services-with-parameters): name a boundary trait with parameters in `reaches` and `invokes` rows by its application, and carry that application end to end.
   - Carry applications such as `Sensor<17u64>` and `Sensor<Id>` through resolution, specialization, comparison, publication and separate consumption. Diagnose a missing application at its use.
   - Close boundary parents by substituting the child's arguments into its declared boundary parents, then closing transitively; ordinary trait parents add nothing. `invokes` shares the application resolution but not reach semantics or parent closure.

@@ -1084,8 +1084,7 @@ fn an_array_loan_keeps_its_element_type_and_requested_access() {
         machine use(extent: u64) {}
     "#
         ),
-        "call argument for a borrowed formal that is not a borrow while reading the body of \
-         `build_entry`"
+        "rejected"
     );
     assert_eq!(
         verdict(
