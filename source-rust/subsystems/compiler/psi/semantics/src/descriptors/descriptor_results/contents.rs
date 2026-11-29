@@ -542,6 +542,61 @@ impl DescriptorContentsQuery {
         Some(query)
     }
 
+    /// Inline byte fields and separately declared byte values can both carry
+    /// a view. A scalar field has no backing descriptor to trace.
+    pub(crate) fn access_byte_carrier(
+        &self,
+        types: &[StructuralTypeDeclaration],
+        root_type: StructuralTypeId,
+    ) -> Option<Option<terminal_psi::ByteSequenceCarrier>> {
+        let mut bytes = None;
+        self.selected_type_using(types, root_type, |carrier, address, _| {
+            let path = descriptor_path(types, carrier, address)?;
+            let selected = descriptor_location_type(types, carrier, address);
+            bytes = match selected {
+                Some(tip) => match terminal_psi::find_structural_type(types, tip)?.shape {
+                    StructuralTypeShape::ByteSequence(bytes) => Some(bytes),
+                    _ => None,
+                },
+                None => {
+                    let bytes = crate::runtime_structural_field(types.iter(), carrier, &path)
+                        .and_then(|field| field.field_type.byte_sequence_carrier());
+                    if bytes.is_none() {
+                        crate::primitive_read_projection_type(types.iter(), carrier, &path)?;
+                    }
+                    bytes
+                }
+            };
+            Some(selected)
+        })?;
+        Some(bytes)
+    }
+
+    /// A slice may select different offsets on each invocation. Its original
+    /// inline array bounds every element while retaining the field's policies.
+    pub(crate) fn access_bound(
+        &self,
+        types: &[StructuralTypeDeclaration],
+        root_type: StructuralTypeId,
+        projection: &Projection,
+        position_exists: impl FnMut(DescriptorPosition) -> bool,
+    ) -> Option<Self> {
+        if let Some(exact) = self.projected(types, root_type, projection) {
+            return Some(exact);
+        }
+        let input = projection.captured_window_input_path(position_exists)?;
+        let array = self.projected(types, root_type, &Projection::new(input))?;
+        let ty = array.selected_type(types, root_type)??;
+        matches!(
+            terminal_psi::find_structural_type(types, ty)?.shape,
+            StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }
+                )
+        )
+        .then_some(array)
+    }
+
     pub(crate) fn conservative_projection(
         &self,
         types: &[StructuralTypeDeclaration],
@@ -563,6 +618,34 @@ pub fn descriptor_contents_query(
     final_field: Option<semantic_vocabulary::StructuralFieldId>,
 ) -> Option<DescriptorContentsQuery> {
     descriptor_contents_query_with(types, root, root_type, path, final_field, |_| None)
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) enum ByteSequenceAccess {
+    Descriptor,
+    Bytes,
+}
+
+impl ByteSequenceAccess {
+    pub(crate) fn for_operation(operation: &terminal_psi::OperationKind) -> Option<Self> {
+        use terminal_psi::OperationKind as Op;
+        match operation {
+            Op::ByteSequenceLength { .. }
+            | Op::StructuralByteSequenceFieldLength { .. }
+            | Op::ByteSequenceSubslice { .. }
+            | Op::StructuralByteViewFieldStore { .. } => Some(Self::Descriptor),
+            Op::ByteSequenceRead { .. }
+            | Op::ByteSequenceWrite { .. }
+            | Op::StructuralByteSequenceFieldRead { .. }
+            | Op::StructuralByteSequenceFieldByteStore { .. }
+            | Op::ByteSequenceStore { .. }
+            | Op::StructuralByteSequenceFieldStore { .. }
+            | Op::EstablishByteSequenceConcatenation { .. }
+            | Op::ByteSequenceEqual { .. }
+            | Op::ByteSequencePredicate { .. } => Some(Self::Bytes),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) fn descriptor_storage_use_source(
@@ -653,32 +736,17 @@ pub(crate) fn descriptor_storage_use_source(
         }
         StructuralStorageUse::Type(_) => unreachable!("a type is not an operation operand"),
     };
-    // A byte descriptor's address does not identify the bytes an
-    // instruction observes. Until its index/window and backing are
-    // represented here, neither a header nor a payload query can be
-    // used as an exact byte access. Ordinary liveness is unchanged.
+    // Byte instructions identify the displayed view here. Their permission
+    // check traces its loan separately, so a header cannot stand in for its
+    // backing. Other transfers still need their own exact access footprint.
     let query = query.filter(|query| {
         let Some(root_type) = root_type else {
             return false;
         };
         query
-            .selected_type_using(types, root_type, |carrier, path, _| {
-                let source_path = descriptor_path(types, carrier, path)?;
-                let selected = descriptor_location_type(types, carrier, path);
-                if selected.is_none()
-                    && crate::primitive_read_projection_type(types.iter(), carrier, &source_path)
-                        .is_none()
-                {
-                    return None;
-                }
-                Some(selected)
-            })
-            .is_some_and(|selected| {
-                selected.is_none_or(|selected| {
-                    terminal_psi::find_structural_type(types, selected).is_some_and(|declaration| {
-                        !matches!(declaration.shape, StructuralTypeShape::ByteSequence(_))
-                    })
-                })
+            .access_byte_carrier(types, root_type)
+            .is_some_and(|bytes| {
+                bytes.is_none() || ByteSequenceAccess::for_operation(operation).is_some()
             })
     });
     DescriptorFlowSource::from_query(root, query)

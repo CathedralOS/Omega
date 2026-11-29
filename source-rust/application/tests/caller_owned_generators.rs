@@ -37,13 +37,6 @@ fn interleaved_producers_keep_their_publications_locals_and_cleanup() {
 
     let replay = scratch.path().join("replay");
     assert_psi_exit(scratch.path(), &artifact, &replay, expected);
-    for stream in ["stdout", "stderr"] {
-        assert_eq!(
-            std::fs::read(source_run.join(stream)).unwrap(),
-            std::fs::read(replay.join(stream)).unwrap(),
-            "{stream}"
-        );
-    }
 }
 
 fn assert_psi_exit(directory: &Path, program: &Path, outputs: &Path, expected: i32) {
@@ -63,6 +56,13 @@ fn assert_psi_exit(directory: &Path, program: &Path, outputs: &Path, expected: i
         std::fs::read_to_string(outputs.join("termination.tsv")).unwrap(),
         format!("psi\texit\t{expected}\n")
     );
+    for stream in ["stdout", "stderr"] {
+        let bytes = std::fs::read(outputs.join(stream)).unwrap();
+        assert!(
+            bytes.is_empty(),
+            "unexpected {stream} from {program:?} was {bytes:?}"
+        );
+    }
 }
 
 #[test]

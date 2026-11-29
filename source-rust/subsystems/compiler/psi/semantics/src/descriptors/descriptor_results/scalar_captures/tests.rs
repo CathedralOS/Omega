@@ -1211,6 +1211,21 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
         "a current-root shortcut must not retarget the captured pointer"
     );
     assert_ne!(retained, direct);
+    let mut analysis = crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+        &redirected.types.structural_types,
+        &graph,
+    );
+    let selected = analysis
+        .symbolic_contents_origins(id, (block, 4), &pointee)
+        .expect("the selected view still has its captured lender");
+    let backing = |place| {
+        crate::descriptor_results::DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+            source: PlaceId::new(place).unwrap(),
+            projection: Projection::new(&[]),
+        })
+    };
+    assert!(selected.contains(&backing(2)));
+    assert!(!selected.contains(&backing(5)));
 }
 
 // A call reads the actual sequence in its caller's cut. Equal
@@ -2246,9 +2261,9 @@ fn moving_sequence_values_does_not_write_their_backing() {
                         crate::descriptor_results::descriptor_storage_use_source(
                             &module.types.structural_types, graph[0].place_types.get(&source).copied(), &length, uses[0].0, |_| None,
                         ),
-                        crate::descriptor_lifetimes::DescriptorFlowSource::Unavailable(root) if root == source
+                        crate::descriptor_lifetimes::DescriptorFlowSource::Contents(query) if query.exact_location() == Some(DescriptorLocation::whole(source))
                     ),
-                    "a byte descriptor address is not an exact byte-payload footprint"
+                    "the length read identifies its displayed view for a separate backing check"
                 );
             }
             assert_eq!(
@@ -2306,6 +2321,23 @@ fn moving_sequence_values_does_not_write_their_backing() {
                 storage: terminal_psi::StructuralRecordStorage::Packed,
             },
         ));
+        if let StructuralTypeShape::ByteSequence(bytes) = module.types.structural_types[1].shape {
+            let mut inline = module.types.structural_types.clone();
+            let StructuralTypeShape::Record { fields, .. } = &mut inline[2].shape else {
+                unreachable!("the record was just declared");
+            };
+            fields[0].field_type = terminal_psi::StructuralFieldType::ByteSequence(bytes);
+            let query = DescriptorContentsQuery::from_location(&DescriptorLocation {
+                root: source,
+                path: vec![crate::descriptor_lifetimes::DescriptorPathSegment::Field(
+                    moved,
+                )],
+            });
+            assert_eq!(
+                query.access_byte_carrier(&inline, record),
+                Some(Some(bytes))
+            );
+        }
         let mut field_body = body.clone();
         field_body.structural_parameters[0].structural_type = record;
         field_body.blocks[0].operations[0].kind = OperationKind::MoveStructuralField {

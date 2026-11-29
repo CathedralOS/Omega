@@ -4,6 +4,7 @@ use crate::descriptor_lifetimes::{
     ActivationAccess, DescriptorContentsQuery, DescriptorContentsStep, DescriptorFlowSource,
     DescriptorPosition,
 };
+use crate::descriptor_results::contents::ByteSequenceAccess;
 use crate::descriptor_results::{
     DescriptorActualInputs, DescriptorAnalysis, DescriptorCallOrigin, DescriptorDefinition,
     DescriptorMachine, DescriptorPayloadTarget, DescriptorSlotKind, DescriptorSourceOrigin,
@@ -294,13 +295,18 @@ impl<'a> Permissions<'a> {
                 ));
             }
         };
-        let root = *self
-            .descriptor(machine)?
+        let record = self.descriptor(machine)?;
+        let root = *record
             .place_types
             .get(&query.root)
             .ok_or_else(|| failure(machine, "memory access backing has no declared carrier"))?;
         query
-            .projected(&self.module.types.structural_types, root, projection)
+            .access_bound(
+                &self.module.types.structural_types,
+                root,
+                projection,
+                |at| record.flow.contains_key(&at),
+            )
             .ok_or_else(|| failure(machine, "memory access backing path is unresolved"))
     }
 
@@ -347,9 +353,24 @@ impl<'a> Permissions<'a> {
 
     fn callers(&mut self, subject: &Subject) -> Judged<Vec<Subject>> {
         let current = self.descriptor(subject.machine)?;
-        let query = self.query(subject.machine, &subject.source)?;
+        // A returning step releases the storage packed into its incoming owner.
+        // The owner identifies which caller to follow. Argument substitution
+        // below keeps the backing selection until it reaches that preparation.
+        let root = match &subject.source {
+            DescriptorSourceOrigin::OwnerBacking(held) => {
+                held.owner_query()
+                    .ok_or_else(|| {
+                        failure(
+                            subject.machine,
+                            "the step has no identifiable incoming owner",
+                        )
+                    })?
+                    .root
+            }
+            source => self.query(subject.machine, source)?.root,
+        };
         if !matches!(
-            current.place_definition(query.root),
+            current.place_definition(root),
             Some(DescriptorDefinition::Parameter { .. })
         ) {
             return Ok(Vec::new());
@@ -366,7 +387,10 @@ impl<'a> Permissions<'a> {
                     let public_input = public
                         .as_ref()
                         .map_err(Clone::clone)?
-                        .map(|contract| self.public_input(contract, subject.machine, &query))
+                        .map(|contract| {
+                            let query = self.query(subject.machine, &subject.source)?;
+                            self.public_input(contract, subject.machine, &query)
+                        })
                         .transpose()?;
                     (
                         if public_input.is_some() {
@@ -711,15 +735,30 @@ impl<'a> Permissions<'a> {
         // backing. Further owners add independent restrictions; neither
         // alternative intersection nor a bare formal can erase them.
         self.rules(&original, &original, operation, requirements)?;
-        let mut pending = vec![original.clone()];
-        let mut visited = std::collections::BTreeSet::new();
-        while let Some(subject) = pending.pop() {
-            if !visited.insert(subject.clone()) {
+        let mut pending = vec![(original.clone(), false)];
+        let mut visited = std::collections::BTreeMap::new();
+        while let Some((subject, completed)) = pending.pop() {
+            if completed {
+                visited.insert(subject, true);
                 continue;
             }
-            let query = self.query(subject.machine, &subject.source)?;
+            match visited.get(&subject) {
+                Some(true) => continue,
+                Some(false) => {
+                    return Err(failure(
+                        subject.machine,
+                        "the returned storage has a recursive owner without an established lender",
+                    ));
+                }
+                None => {}
+            }
+            let retained = matches!(subject.source, DescriptorSourceOrigin::OwnerBacking(_));
+            visited.insert(subject.clone(), !retained);
             let mut requirements = Vec::new();
-            self.requirements(subject.machine, subject.position, &query, &mut requirements)?;
+            if !retained {
+                let query = self.query(subject.machine, &subject.source)?;
+                self.requirements(subject.machine, subject.position, &query, &mut requirements)?;
+            }
             if let Some(input) = &subject.public_input {
                 let formal = self
                     .module
@@ -740,7 +779,19 @@ impl<'a> Permissions<'a> {
                 )?;
             }
             self.rules(&original, &subject, operation, requirements)?;
-            pending.extend(self.callers(&subject)?);
+            let callers = self.callers(&subject)?;
+            if retained {
+                // Every possible owner must reach the preparation that supplied
+                // the bytes. Its own address cannot settle the backing policy.
+                if callers.is_empty() {
+                    return Err(failure(
+                        subject.machine,
+                        "the compiler cannot trace this worker's released storage to its preparation",
+                    ));
+                }
+                pending.push((subject, true));
+            }
+            pending.extend(callers.into_iter().map(|caller| (caller, false)));
         }
         Ok(())
     }
@@ -768,6 +819,52 @@ impl<'a> Permissions<'a> {
         };
         let mut requirements = Vec::new();
         self.requirements(machine, position, &query, &mut requirements)?;
+        let check_source = |checker: &mut Self, source| {
+            checker.subject(
+                Subject {
+                    machine,
+                    position,
+                    source,
+                    active_principal: true,
+                    public_input: None,
+                },
+                operation,
+                requirements.clone(),
+            )
+        };
+        let instruction = self
+            .block(machine, position.0)?
+            .operations
+            .get(position.1 as usize);
+        let bytes = if instruction.and_then(|op| ByteSequenceAccess::for_operation(&op.kind))
+            == Some(ByteSequenceAccess::Bytes)
+        {
+            let root = self
+                .descriptor(machine)?
+                .place_types
+                .get(&query.root)
+                .copied()
+                .ok_or_else(|| failure(machine, "byte access has no declared carrier"))?;
+            let bytes = query
+                .access_byte_carrier(&self.module.types.structural_types, root)
+                .flatten()
+                .ok_or_else(|| failure(machine, "byte access has no checked sequence carrier"))?;
+            Some(bytes)
+        } else {
+            None
+        };
+        // The displayed view can carry a policy of its own. Accessing a byte
+        // also checks the policy on the storage lent to this view.
+        if bytes.is_some_and(|bytes| bytes.is_borrowed()) {
+            let origins = self
+                .analysis
+                .symbolic_contents_origins(machine, position, &query)
+                .filter(|origins| !origins.is_empty())
+                .ok_or_else(|| failure(machine, "byte access has no checked backing"))?;
+            for source in origins {
+                check_source(self, source)?;
+            }
+        }
         let targets = self
             .analysis
             .payload_targets(machine, position, &query)
@@ -805,17 +902,7 @@ impl<'a> Permissions<'a> {
                     ));
                 }
             };
-            self.subject(
-                Subject {
-                    machine,
-                    position,
-                    source,
-                    active_principal: true,
-                    public_input: None,
-                },
-                operation,
-                requirements.clone(),
-            )?;
+            check_source(self, source)?;
         }
         Ok(())
     }
