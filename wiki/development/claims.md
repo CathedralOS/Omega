@@ -27,8 +27,8 @@ mbx xtask claims status
 mbx xtask claims claim --board TASKS.md --item OUTCOME-ID --owner "Name / outcome" --path affected/subsystem --note "Acceptance; failure; next action; dependencies"
 ```
 
-`status` prints JSON with `state`, `claims`, `notes_pending`, the branch
-`version` and the `legacy_version` (see [migration](#migration-from-the-coordination-ref)). It omits a claim once it has ended: two hours after its `claimed_utc`
+`status` prints JSON with `state`, `claims`, `notes_pending` and the branch
+`version`. It omits a claim once it has ended: two hours after its `claimed_utc`
 or latest `renewed_utc`, or earlier if its recorded `expires_utc` says so. A
 recorded expiry can shorten a claim but never lengthen it. `state` is
 `available` when no claims remain in that view, and `claimed` otherwise. This
@@ -76,28 +76,6 @@ release the lease. Expiry does not mean
 the work finished or its owner stopped; check what is actually in flight
 before taking it over, and never release another session's claim just for
 overlap.
-
-## Migration from the coordination ref
-
-The first write while `work/claims` does not exist seeds it: the new commit's
-parent is the current `refs/coordination/omega-claims/main` commit, and its
-record starts from that record, so the history and the live claims carry over.
-The record also lists the tickets it took over (`seeded_tickets`).
-
-Agents still running an older tool keep writing the old reference. Until the
-transition ends, `status` reads both. It shows a claim from the old reference
-only when its ticket is neither on the branch nor in `seeded_tickets`, and
-marks it with `"registry": "refs/coordination/omega-claims/main"`. A write from
-this tool cannot renew, note or release such a claim; it lapses within two
-hours, or its owner releases it with the old tool. A claim on both, taken over
-at seeding and later released on the branch, stays gone. Writes never touch the
-old reference.
-
-The dual read stays until 2026-11-22 (one week after the switch) and until the
-old reference has had no new commit for one two-hour lease. TASKS.md
-`CLAIMS-LEGACY-READ-REMOVAL` then deletes `LEGACY_CLAIMS_REF`, `LegacyRead`,
-`seeded_tickets` and this section, and makes the first write on an absent
-branch start an empty registry.
 
 ## Stored history and concurrent writes
 
@@ -149,7 +127,4 @@ access control.
 `mbx test -p xtask claims::` runs frozen-clock unit tests without accessing the
 remote registry. They check the two-hour lease and its renewal, the cap on
 recorded expiries, calendar and offset boundaries, exact expiry filtering,
-keeping claims with unreadable expiry, and pruning on write. Local temporary Git remotes
-also exercise absent, unreadable and malformed registries, concurrent
-reference updates, seeding the branch from the coordination ref, fast-forward
-writes, and the merged status read, without contacting the shared registry.
+keeping claims with unreadable expiry, and pruning on write. Local temporary Git remotes also exercise absent, unreadable and malformed registries, concurrent reference updates, and fast-forward writes without contacting the shared registry.
