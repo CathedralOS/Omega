@@ -3195,15 +3195,60 @@ pub(crate) mod installed_interrupts {
         Ok(())
     }
 }
-/// Empty-domain elimination gains no authority from a producer's marker.
-/// Reconstruct the declaration proof, actual value availability, and every
-/// enclosing selected case from the same shared mechanisms checking uses.
-mod empty_elimination_foundations {
+/// A declared case field exists only on routes that establish its case.
+/// Reopen that proof before releasing a descriptor or observing an empty value.
+mod case_path_foundations {
     use super::*;
     use terminal_semantics::DescriptorRows;
-    use terminal_semantics::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment};
-    use terminal_semantics::descriptor_results::{DescriptorCasePredicate, DescriptorSlotKind};
+    use terminal_semantics::descriptor_lifetimes::{DescriptorPosition, descriptor_location};
+    use terminal_semantics::descriptor_results::{
+        DescriptorAnalysis, DescriptorCasePredicate, DescriptorSlotKind,
+    };
     use terminal_semantics::inhabitation::{Inhabitation, Status, TerminalContracts};
+
+    fn case_release(operation: &Operation) -> Option<(PlaceId, &[StructuralPathSegment])> {
+        let OperationKind::ReleaseReference { source, path } = &operation.kind else {
+            return None;
+        };
+        path.iter()
+            .any(|step| matches!(step, StructuralPathSegment::Case(_)))
+            .then_some((*source, path))
+    }
+
+    fn cases_established(
+        analysis: &mut DescriptorAnalysis<'_>,
+        module: &TerminalModule,
+        machine: &TerminalMachine,
+        position: DescriptorPosition,
+        source: PlaceId,
+        path: &[StructuralPathSegment],
+    ) -> bool {
+        let Some(root) = structural_place_type(machine, source) else {
+            return false;
+        };
+        path.iter().enumerate().all(|(ordinal, segment)| {
+            let StructuralPathSegment::Case(case) = segment else {
+                return true;
+            };
+            descriptor_location(
+                &module.types.structural_types,
+                source,
+                root,
+                &path[..ordinal],
+                None,
+            )
+            .is_some_and(|subject| {
+                analysis.case_is_established(
+                    machine.id,
+                    position,
+                    &DescriptorCasePredicate {
+                        subject: subject.into(),
+                        case: *case,
+                    },
+                )
+            })
+        })
+    }
 
     pub(super) fn validate(
         analyses: &terminal_semantics::ModuleAnalyses<'_>,
@@ -3215,10 +3260,13 @@ mod empty_elimination_foundations {
             .machines
             .iter()
             .filter(|machine| {
-                machine
-                    .blocks
-                    .iter()
-                    .any(|block| matches!(block.terminator, Terminator::EliminateEmpty { .. }))
+                machine.blocks.iter().any(|block| {
+                    matches!(block.terminator, Terminator::EliminateEmpty { .. })
+                        || block
+                            .operations
+                            .iter()
+                            .any(|operation| case_release(operation).is_some())
+                })
             })
             .collect::<Vec<_>>();
         if machines.is_empty() {
@@ -3236,18 +3284,31 @@ mod empty_elimination_foundations {
         // The same module-aware walk stage 06 judges with: a call made while
         // borrowed storage is vacant is judged by its callee in this module.
         for machine in machines {
-            let availability = analyses
-                .affine(machine.id)
-                .and_then(|walk| walk.verify())
-            .map_err(|_| {
-                CodecError::MalformedStructuralFoundation(
-                    "empty elimination has no complete value-availability judgment",
-                )
-            })?;
-            if !availability.unavailable.is_empty() {
-                return malformed("empty elimination observes unavailable storage");
-            }
             for block in &machine.blocks {
+                for (ordinal, operation) in block.operations.iter().enumerate() {
+                    let Some((source, path)) = case_release(operation) else {
+                        continue;
+                    };
+                    let position = (
+                        block.id,
+                        u32::try_from(ordinal).map_err(|_| {
+                            CodecError::MalformedStructuralFoundation(
+                                "reference release operation ordinal exceeds u32",
+                            )
+                        })?,
+                    );
+                    if !cases_established(&mut analysis, module, machine, position, source, path) {
+                        return Err(super::operation_foundation_error(
+                            module,
+                            machine,
+                            block.id,
+                            operation,
+                            CodecError::MalformedStructuralFoundation(
+                                "reference release has no current selected case at its source path",
+                            ),
+                        ));
+                    }
+                }
                 let Terminator::EliminateEmpty { source, path, .. } = &block.terminator else {
                     continue;
                 };
@@ -3278,29 +3339,32 @@ mod empty_elimination_foundations {
                         )
                     })?,
                 );
-                let mut observed = DescriptorLocation::whole(*source);
-                for (ordinal, segment) in path.iter().enumerate() {
-                    observed.path.push(match segment {
-                        StructuralPathSegment::Case(case) => {
-                            if !analysis.case_is_established(machine.id, position, &DescriptorCasePredicate {
-                                subject: observed.clone().into(),
-                                case: *case,
-                            }) {
-                                return malformed("empty elimination has no current selected case at its source path");
-                            }
-                            DescriptorPathSegment::Case(*case)
-                        }
-                        StructuralPathSegment::Field(_) => {
-                            let field = terminal_semantics::runtime_structural_field(
-                                module.types.structural_types.iter(), root, &path[..=ordinal],
-                            ).ok_or(CodecError::MalformedStructuralFoundation("empty elimination has an unknown structural field"))?;
-                            DescriptorPathSegment::Field(field.id)
-                        }
-                        StructuralPathSegment::FixedIndex(index) => DescriptorPathSegment::FixedIndex(*index),
-                        StructuralPathSegment::Referent => DescriptorPathSegment::Referent,
-                        _ => return malformed("empty elimination observation path is outside the served vocabulary"),
-                    });
+                if !cases_established(&mut analysis, module, machine, position, *source, path) {
+                    return malformed(
+                        "empty elimination has no current selected case at its source path",
+                    );
                 }
+            }
+            let availability = analyses
+                .affine(machine.id)
+                .and_then(|walk| walk.verify())
+                .map_err(|_| {
+                    CodecError::MalformedStructuralFoundation(
+                        "case-path operation has no complete value-availability judgment",
+                    )
+                })?;
+            if !availability.unavailable.is_empty() {
+                return malformed(
+                    if machine
+                        .blocks
+                        .iter()
+                        .any(|block| matches!(block.terminator, Terminator::EliminateEmpty { .. }))
+                    {
+                        "empty elimination observes unavailable storage"
+                    } else {
+                        "reference release observes unavailable storage"
+                    },
+                );
             }
         }
         Ok(())
@@ -3467,8 +3531,7 @@ mod empty_elimination_foundations {
             );
         }
 
-        #[test]
-        fn empty_payload_needs_its_actual_selected_case_on_every_arrival() {
+        fn case_dispatch() -> TerminalModule {
             use semantic_vocabulary::{BlockId, StructuralCaseId, StructuralFieldId};
             use terminal_psi::{
                 StructuralCaseDeclaration, StructuralCaseSuccessorEdge, StructuralFieldDeclaration,
@@ -3537,6 +3600,75 @@ mod empty_elimination_foundations {
                     .collect(),
             };
             machine.blocks.extend([normal, excluded]);
+            module
+        }
+
+        #[test]
+        fn descriptor_release_requires_its_own_selected_case_and_owned_root() {
+            let mut module = case_dispatch();
+            let source = PlaceId::new(1).unwrap();
+            let descriptor = &mut module.types.structural_types[0];
+            descriptor.requires.clear();
+            descriptor.shape = StructuralTypeShape::Reference {
+                referent: StructuralTypeId::new(2).unwrap(),
+                access: StructuralAccess::SharedBorrow,
+            };
+            let release = Operation::unsuspended(
+                semantic_vocabulary::OperationId::new(1).unwrap(),
+                OperationResult::Unit,
+                OperationKind::ReleaseReference {
+                    source,
+                    path: vec![
+                        StructuralPathSegment::Case(
+                            semantic_vocabulary::StructuralCaseId::new(2).unwrap(),
+                        ),
+                        StructuralPathSegment::Field(TerminalIdentityIndex(3)),
+                    ],
+                },
+            );
+            let block = &mut module.machines[0].blocks[2];
+            block.terminator = Terminator::ReturnUnit {
+                edge: EdgeId::new(4).unwrap(),
+                cleanup_actions: Vec::new(),
+            };
+            block.operations.push(release.clone());
+            storage_foundations::validate_release_reference(&module, &module.machines[0], &release)
+                .unwrap();
+            admitted(&module).unwrap();
+
+            let mut duplicate = release.clone();
+            duplicate.id = semantic_vocabulary::OperationId::new(2).unwrap();
+            module.machines[0].blocks[2].operations.push(duplicate);
+            assert_eq!(
+                admitted(&module),
+                malformed("reference release observes unavailable storage")
+            );
+
+            let machine = &mut module.machines[0];
+            machine.blocks[2].operations.clear();
+            machine.blocks[1].operations.push(release.clone());
+            assert!(matches!(
+                admitted(&module),
+                Err(CodecError::MalformedOperationFoundation {
+                    reason: "reference release has no current selected case at its source path",
+                    ..
+                })
+            ));
+
+            module.machines[0].structural_parameters[0].access = StructuralAccess::SharedBorrow;
+            assert!(
+                storage_foundations::validate_release_reference(
+                    &module,
+                    &module.machines[0],
+                    &release
+                )
+                .is_err()
+            );
+        }
+
+        #[test]
+        fn empty_payload_needs_its_actual_selected_case_on_every_arrival() {
+            let mut module = case_dispatch();
             admitted(&module).unwrap();
             let Terminator::StructuralCase { cases, .. } =
                 &mut module.machines[0].blocks[0].terminator
@@ -8666,10 +8798,14 @@ pub(crate) mod storage_foundations {
             return malformed("reference release source is absent");
         };
         if operation.result != OperationResult::Unit
+            || terminal_semantics::structural_argument_source(machine, *source, 0)
+                .is_none_or(|owner| owner.access != StructuralAccess::Owned)
             || path.iter().any(|segment| {
                 !matches!(
                     segment,
-                    StructuralPathSegment::Field(_) | StructuralPathSegment::FixedIndex(_)
+                    StructuralPathSegment::Case(_)
+                        | StructuralPathSegment::Field(_)
+                        | StructuralPathSegment::FixedIndex(_)
                 )
             })
         {
@@ -12400,7 +12536,7 @@ pub(crate) fn validate_structural_foundation(
     }
     terminal_semantics::content_transformations::verify_module(analyses)
         .map_err(CodecError::MalformedStructuralFoundation)?;
-    empty_elimination_foundations::validate(analyses, &contracts, &inhabitation)?;
+    case_path_foundations::validate(analyses, &contracts, &inhabitation)?;
     terminal_semantics::activation_storage::validate_module(module)
         .map_err(CodecError::MalformedStructuralFoundation)?;
     terminal_semantics::calls::evidence_calls::validate_runtime_evidence_inputs_with_analyses(
