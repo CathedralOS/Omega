@@ -3,14 +3,15 @@ use crate::token_input::cursor::Input;
 use crate::types::references::parse_type_reference_handle;
 use source_text::SourceSpan;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
+use syntax_trees::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
 use syntax_trees::types::TypeReferenceHandle;
 use tokens::{PunctuationKind, TokenKind};
 
 pub(crate) fn try_uninvoked_application<'tokens, 'source>(
     syntax: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-) -> Option<(ExpressionNode, Input<'tokens, 'source>)> {
+    followed_by: Option<PunctuationKind>,
+) -> Option<(StaticMachineArgument, Input<'tokens, 'source>)> {
     let (_, after_name) = input.take_path_head().ok()?;
     if !after_name.at_path_member() && !after_name.at_expression_arguments() {
         return None;
@@ -19,23 +20,13 @@ pub(crate) fn try_uninvoked_application<'tokens, 'source>(
     let accepted = (|| {
         let (selection, rest) =
             parse_name_selection(syntax, input, SelectionPosition::Expression).ok()??;
-        let application = selection.application?;
-        if rest.at_punctuation(PunctuationKind::LeftParen) {
+        if selection.application.is_none()
+            || rest.at_punctuation(PunctuationKind::LeftParen)
+            || followed_by.is_some_and(|token| !rest.at_punctuation(token))
+        {
             return None;
         }
-        let mut members = arena::HandleSpan::empty();
-        for member in selection.path {
-            syntax
-                .expressions
-                .append_identifier_path_member_to_span(&mut members, member);
-        }
-        Some((
-            ExpressionNode::Name {
-                members,
-                application: Some(application),
-            },
-            rest,
-        ))
+        Some((selection, rest))
     })();
     if accepted.is_none() {
         syntax.rewind_appended(checkpoint);

@@ -506,7 +506,8 @@ impl<'source> Known<'source> {
                 Proposition::Equal(subject @ ScalarTerm::Value { .. }, definition) => {
                     match definition {
                         ScalarTerm::Boolean(_) => fact.axiom.is_some(),
-                        ScalarTerm::Integer { .. } | ScalarTerm::IeeeFloatLiteral(_) => true,
+                        semantic_vocabulary::scalar_integer_literal!()
+                        | ScalarTerm::IeeeFloatLiteral(_) => true,
                         // An exact scalar copy retains its carrier and value,
                         // including float bits. This is stored-value equality,
                         // not an IEEE comparison or a numeric conversion. The
@@ -645,7 +646,9 @@ impl<'source> Known<'source> {
             if fact.axiom.is_some()
                 || matches!(
                     definition,
-                    ScalarTerm::Value { .. } | ScalarTerm::Integer { .. } | ScalarTerm::Boolean(_)
+                    ScalarTerm::Value { .. }
+                        | semantic_vocabulary::scalar_integer_literal!()
+                        | ScalarTerm::Boolean(_)
                 )
                 || defined.get(*id) != Some(&None)
             {

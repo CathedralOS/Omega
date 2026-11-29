@@ -1,0 +1,23 @@
+data Envelope<T> {
+    body: data Body [copy] {
+        case Value(value: T);
+        case Empty;
+    };
+
+    data Pair<T> [copy] { first: Body; second: T; }
+    data Marker [copy] { flag: bool; }
+}
+
+machine marked(x: @Envelope<u32>::Marker) -> bool { x.flag }
+machine main() crashes Trap {
+    let body: Envelope<u32>::Body = Envelope::<u32>::Body::Value { value: 7u32 };
+    let pair: Envelope<u32>::Pair<bool> = Envelope::<u32>::Pair::<bool> { first: body, second: true };
+    let marker: Envelope<u32>::Marker = Envelope::<u32>::Marker { flag: true };
+    let value: u32 = match pair.first {
+        Envelope::Body::Value { value } -> value,
+        Envelope::Body::Empty -> 0u32,
+    };
+    transition marked(@marker) && pair.second && value == 7u32 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

@@ -2955,15 +2955,8 @@ pub(crate) mod proposition {
         literal: &numeric_literals::IntegerLiteral,
         primitive: resolved::types::PrimitiveType,
     ) -> bool {
-        use resolved::types::PrimitiveType;
-        /* The address holds the unsigned 64-bit range. */
-        let carrier = match primitive {
-            PrimitiveType::Integer(carrier) => carrier,
-            PrimitiveType::Addr => numerics::integer_carrier::FixedInteger::U64,
-            PrimitiveType::Bool
-            | PrimitiveType::F32
-            | PrimitiveType::F64
-            | PrimitiveType::Selector => return false,
+        let Some(carrier) = primitive.landed_landing() else {
+            return false;
         };
         literal
             .value_bignum()

@@ -1128,7 +1128,11 @@ mod static_namespaces {
         source authority and selected callable; it contributes no runtime argument.
     */
 
-    use crate::resolution::names::lookup;
+    use crate::resolution::names::{
+        lookup,
+        qualified_calls::{StaticCallPrefix, static_call_prefix},
+    };
+    use crate::source_resolved::data::TypeParameter;
     use crate::source_resolved::expression::{ExpressionHandle, ExpressionNode, ExpressionTable};
     use crate::source_resolved::name::DiagnosticName;
     use symbols::{SymbolHandle, SymbolKind};
@@ -1151,9 +1155,6 @@ mod static_namespaces {
         reference: source_text::SourceSpan,
         lexical_head: SymbolHandle,
     ) -> Option<SymbolHandle> {
-        if lexical_head.is_valid() && symbols.get(lexical_head).kind != SymbolKind::Module {
-            return None;
-        }
         // A leaf import selects the whole callable without exposing its
         // module as a bare name. Use that same source-owned selection for
         // every call form, without choosing among an ambiguous family.
@@ -1224,6 +1225,7 @@ mod static_namespaces {
     // declaration-wide pass cannot safely erase it.
     pub(in crate::resolution::names) fn normalize_expression_module_call(
         symbols: &crate::source_symbols::SymbolTable,
+        binders: &[TypeParameter],
         expressions: &mut ExpressionTable,
         expression: ExpressionHandle,
     ) -> Option<SymbolHandle> {
@@ -1243,6 +1245,19 @@ mod static_namespaces {
         }
         let path = *path;
         let receiver = expressions.name_path_members(path.members);
+        match static_call_prefix(symbols, binders, receiver, path.head_symbol) {
+            StaticCallPrefix::Namespace => {}
+            StaticCallPrefix::KeepReceiver => return None,
+            StaticCallPrefix::Owner(owner) => {
+                expressions.set_name_path_member_symbol_at_offset(path.member_symbols, 0, owner);
+                if let ExpressionNode::Name(path) = expressions.expression_mut(receiver_handle) {
+                    path.head_symbol = owner;
+                    path.symbol = owner;
+                }
+                expressions.set_unresolved_name(receiver_handle, Default::default());
+                return None;
+            }
+        }
         if receiver.is_empty() {
             return None;
         }
@@ -1287,6 +1302,7 @@ mod static_namespaces {
 
     pub(in crate::resolution::names) fn normalize_statement_module_call(
         symbols: &crate::source_symbols::SymbolTable,
+        binders: &[TypeParameter],
         members: &arena::Arena<DiagnosticName>,
         call: &mut crate::source_resolved::statement::Call,
     ) -> Option<SymbolHandle> {
@@ -1295,6 +1311,15 @@ mod static_namespaces {
             return None;
         }
         let receiver = members.span_or_empty(call.receiver);
+        match static_call_prefix(symbols, binders, receiver, call.receiver_root_symbol) {
+            StaticCallPrefix::Namespace => {}
+            StaticCallPrefix::KeepReceiver => return None,
+            StaticCallPrefix::Owner(owner) => {
+                call.receiver_root_symbol = owner;
+                call.receiver_symbol = owner;
+                return None;
+            }
+        }
         let receiver_name = receiver.joined_path();
         let mut reference = lookup::diagnostic_path_source_span(receiver);
         if reference.source_id == call.target.source_span().source_id {
@@ -1323,6 +1348,7 @@ mod static_namespaces {
     */
     pub(super) fn normalize_terminal_namespace(
         symbols: &crate::source_symbols::SymbolTable,
+        binders: &[TypeParameter],
         members: &mut arena::Arena<DiagnosticName>,
         named: &mut crate::source_resolved::statement::NamedTransitionTarget,
     ) -> bool {
@@ -1334,6 +1360,15 @@ mod static_namespaces {
         else {
             return false;
         };
+        match static_call_prefix(symbols, binders, receiver, named.head_symbol) {
+            StaticCallPrefix::Namespace => {}
+            StaticCallPrefix::KeepReceiver => return false,
+            StaticCallPrefix::Owner(owner) => {
+                named.receiver_symbol = owner;
+                named.head_symbol = owner;
+                return false;
+            }
+        }
         let receiver_name = receiver.joined_path();
         let reference = lookup::diagnostic_path_source_span(path);
         let name = format!("{receiver_name}::{}", target.as_str());
@@ -1397,9 +1432,14 @@ mod transitions {
             child_type_references,
             named.callee,
         );
-        if let Some(expression) =
-            stored_call_expression(symbols, statement_path_members, expression_table, named)
+        if crate::source_resolved::callable_values::callee_uses_value_binding(
+            symbols,
+            expression_table,
+            named.callee,
+        ) && let Some(member) = statement_path_members.span_or_empty(named.path).last()
         {
+            let expression =
+                terminal_call_expression(expression_table, named, member, Default::default());
             *target = crate::source_resolved::statement::TransitionTarget::Value(expression);
             assign_statement_expression_symbols(
                 symbols,
@@ -1465,17 +1505,57 @@ mod transitions {
             named.receiver_symbol = receiver;
             if super::static_namespaces::normalize_terminal_namespace(
                 symbols,
+                machine.type_parameters,
                 statement_path_members,
                 named,
             ) {
                 return;
             }
             if let Some(leaf) = target_name.as_ref() {
+                if named.receiver_symbol.is_valid()
+                    && symbols.get(named.receiver_symbol).kind == symbols::SymbolKind::Conformance
+                    && let [prefix, _] = statement_path_members.span_or_empty(named.path)
+                {
+                    // A named implementation selects a public requirement and its map.
+                    // Keep the ordinary call expression so preparation captures that map
+                    // and invocation checks the same contract as in any value.
+                    use crate::source_resolved::expression::{ExpressionNode, TableNamePath};
+                    let mut members = Default::default();
+                    expression_table.push_name_path_member(&mut members, prefix.clone());
+                    let member_symbols = expression_table.reserve_name_path_member_symbols(1);
+                    expression_table.set_name_path_member_symbol_at_offset(
+                        member_symbols,
+                        0,
+                        named.receiver_symbol,
+                    );
+                    let selected =
+                        expression_table.insert(ExpressionNode::Name(TableNamePath::new(
+                            members,
+                            member_symbols,
+                            named.head_symbol,
+                            named.receiver_symbol,
+                        )));
+                    expression_table.set_source_span(selected, prefix.source_span());
+                    let expression =
+                        terminal_call_expression(expression_table, named, leaf, selected);
+                    *target =
+                        crate::source_resolved::statement::TransitionTarget::Value(expression);
+                    assign_statement_expression_symbols(
+                        symbols,
+                        machine,
+                        parameters,
+                        state_symbol,
+                        expression_table,
+                        child_type_references,
+                        expression,
+                    );
+                    return;
+                }
                 let selected = super::calls::resolve_call_target_symbol(
                     machine,
                     parameters,
                     true,
-                    receiver,
+                    named.receiver_symbol,
                     leaf,
                     child_type_references,
                     symbols,
@@ -1497,26 +1577,21 @@ mod transitions {
         }
     }
 
-    /// A call through a value has the same argument, evidence and effect checks
-    /// in a transition arm as in an ordinary expression.
-    fn stored_call_expression(
-        symbols: &SymbolTable,
-        path_members: &Arena<crate::source_resolved::name::DiagnosticName>,
+    /// Stored callable and named implementation invocations forward their
+    /// results from a transition arm through the ordinary call representation.
+    fn terminal_call_expression(
         expressions: &mut crate::source_resolved::expression::ExpressionTable,
         named: &mut crate::source_resolved::statement::NamedTransitionTarget,
-    ) -> Option<crate::source_resolved::expression::ExpressionHandle> {
-        use crate::source_resolved::callable_values::callee_uses_value_binding;
+        name: &crate::source_resolved::name::DiagnosticName,
+        receiver: crate::source_resolved::expression::ExpressionHandle,
+    ) -> crate::source_resolved::expression::ExpressionHandle {
         use crate::source_resolved::expression::{ExpressionNode, TableCallExpression};
 
-        if !callee_uses_value_binding(symbols, expressions, named.callee) {
-            return None;
-        }
-        let name = path_members.span_or_empty(named.path).last()?;
         let expression = expressions.insert(ExpressionNode::Call(TableCallExpression {
             callee: named.callee,
             target_is_static: true,
             authored_call_binding: None,
-            receiver: Default::default(),
+            receiver,
             target_symbol: SymbolHandle::invalid(),
             target: name.clone(),
             requirement_application: Default::default(),
@@ -1528,11 +1603,17 @@ mod transitions {
         expressions.set_source_span(expression, named.source_span);
         if let Some(exposure) = expressions.authored_expression_exposure(named.callee) {
             expressions.set_authored_expression_exposure(expression, exposure);
+            if receiver.is_valid() {
+                expressions.set_authored_expression_exposure(receiver, exposure);
+            }
         }
         if let Some(partition) = expressions.compiler_selection_partition(named.callee) {
             expressions.set_compiler_selection_partition(expression, partition);
+            if receiver.is_valid() {
+                expressions.set_compiler_selection_partition(receiver, partition);
+            }
         }
-        Some(expression)
+        expression
     }
 
     /*

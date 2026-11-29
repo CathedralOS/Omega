@@ -95,20 +95,13 @@ fn field_homes(
                 None,
             )?;
             let cut = (block.id, u32::try_from(ordinal).ok()?);
-            let Some(captures) = references.local_reference_homes(machine.id, cut, &input) else {
-                continue;
-            };
-            for captured in &captures {
-                if crate::reference_source_projection_compatible(
-                    types.iter(),
-                    machine.structural_place_type(captured.0)?,
-                    &captured.1,
-                    concrete_reference.id,
-                ) {
-                    pending.remove(captured);
-                }
-            }
-            if pending.is_empty() {
+            if references.match_reference_initializer(
+                machine.id,
+                cut,
+                &input,
+                concrete_reference.id,
+                &mut pending,
+            )? {
                 return Some(homes);
             }
         }

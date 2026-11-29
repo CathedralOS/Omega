@@ -49,8 +49,9 @@ use syntax_trees::expression::{
     TableIndexedExpression, TableMatchArm, TableMatchExpression, TableMatchField,
     TableRangeExpression, TableSavedSubject, TableStructLiteral, TableStructLiteralField,
 };
-use syntax_trees::identifier::Identifier;
+use syntax_trees::identifier::{Identifier, JoinedSyntaxPath};
 use syntax_trees::statement::TableOutcomeProofSelector;
+use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 use tokens::{KeywordKind, NumericLiteralKind, PunctuationKind, TokenKind};
 
 pub(crate) fn parse_expression_handle<'tokens, 'source>(
@@ -308,6 +309,7 @@ struct ArrayLiteralFrame<'tokens, 'source> {
 struct StructLiteralFrame<'tokens, 'source> {
     start: Input<'tokens, 'source>,
     constructor_name: Identifier,
+    application_type: TypeReferenceHandle,
     context: ExpressionContext,
     fields: Vec<TableStructLiteralField>,
     name: Option<Identifier>,
@@ -1205,8 +1207,34 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
 
         if input.at_path_head() {
             let start = input;
-            if let Some((path, rest)) = try_uninvoked_application(syntax_trees, start) {
-                let expression = syntax_trees.expressions.insert(path);
+            if let Some((path, rest)) = try_uninvoked_application(syntax_trees, start, None) {
+                if context.allows_struct_literal()
+                    && rest.at_punctuation(PunctuationKind::LeftBrace)
+                {
+                    let constructor = path
+                        .selected_name(syntax_trees)
+                        .expect("a parsed constructor has a path");
+                    let application = syntax_trees
+                        .type_references
+                        .insert(TypeReferenceNode::ConstructorCarrier(path));
+                    return self.begin_struct_literal(
+                        syntax_trees,
+                        context,
+                        rest,
+                        constructor,
+                        application,
+                    );
+                }
+                let mut members = HandleSpan::empty();
+                for member in path.path {
+                    syntax_trees
+                        .expressions
+                        .append_identifier_path_member_to_span(&mut members, member);
+                }
+                let expression = syntax_trees.expressions.insert(ExpressionNode::Name {
+                    members,
+                    application: path.application,
+                });
                 syntax_trees
                     .expressions
                     .set_source_span(expression, start.source_span_until(rest));
@@ -1265,28 +1293,16 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
 
             if context.allows_struct_literal() && input.at_punctuation(PunctuationKind::LeftBrace) {
                 let members = syntax_trees.expressions.identifier_path_members(path);
-                let first = members.first().expect("constructor path has a head");
-                let last = members.last().expect("constructor path has a tail");
-                let mut source_span = first.source_span();
-                source_span.span.end = last.source_span().span.end;
-                let mut name = first.as_str(syntax_trees).to_owned();
-                for member in &members[1..] {
-                    name.push_str("::");
-                    name.push_str(member.as_str(syntax_trees));
-                }
-                let constructor_name = Identifier::new(name, source_span);
-                let literal_start = input;
-                let input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
-                return self.struct_literal_fields(
+                let constructor = Identifier::new(
+                    members.joined_path_in(syntax_trees),
+                    start.source_span_until(input),
+                );
+                return self.begin_struct_literal(
                     syntax_trees,
-                    Box::new(StructLiteralFrame {
-                        start: literal_start,
-                        constructor_name,
-                        context,
-                        fields: Vec::new(),
-                        name: None,
-                    }),
+                    context,
                     input,
+                    constructor,
+                    TypeReferenceHandle::invalid(),
                 );
             }
 
@@ -1301,6 +1317,29 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         }
 
         Err(input.error_here("expected expression"))
+    }
+
+    fn begin_struct_literal(
+        &mut self,
+        syntax: &mut SyntaxTrees,
+        context: ExpressionContext,
+        start: Input<'tokens, 'source>,
+        constructor_name: Identifier,
+        application_type: TypeReferenceHandle,
+    ) -> StepResult<'tokens, 'source> {
+        let input = start.take_punctuation(PunctuationKind::LeftBrace, "{")?;
+        self.struct_literal_fields(
+            syntax,
+            Box::new(StructLiteralFrame {
+                start,
+                constructor_name,
+                application_type,
+                context,
+                fields: Vec::new(),
+                name: None,
+            }),
+            input,
+        )
     }
 
     /// The next `name: value` field of a struct literal, or its closing `}`.
@@ -1339,6 +1378,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         let StructLiteralFrame {
             start,
             constructor_name,
+            application_type,
             fields,
             ..
         } = *frame;
@@ -1349,7 +1389,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             .expressions
             .insert(ExpressionNode::StructLiteral(TableStructLiteral {
                 zero_omitted_fields,
-                application_type: Default::default(),
+                application_type,
                 constructor_name,
                 fields,
             }));
@@ -1529,13 +1569,27 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         else {
             unreachable!("destructure fields return to a pattern head");
         };
+        let application_type = if let Some(path) = syntax_trees.expressions.applied_name(head) {
+            let (members, carrier) =
+                crate::patterns::bindings::retain_applied_head(syntax_trees, path);
+            syntax_trees.expressions.replace_expression(
+                head,
+                ExpressionNode::Name {
+                    members,
+                    application: None,
+                },
+            );
+            carrier
+        } else {
+            Default::default()
+        };
         let fields_span = syntax_trees.expressions.insert_match_fields(fields.fields);
         let proof_selectors = syntax_trees
             .statements
             .insert_outcome_proof_selectors(fields.proof_selectors);
         let pattern = TableDestructurePattern {
             subject_binding: Default::default(),
-            application_type: Default::default(),
+            application_type,
             head,
             fields: fields_span,
             has_rest: fields.has_rest,

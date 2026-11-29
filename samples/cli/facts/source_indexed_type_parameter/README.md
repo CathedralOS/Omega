@@ -1,9 +1,5 @@
 # Source indexed Type-parameter evidence
 
-Owning task: `PROOF-KERNEL-CORE`, source indexed applications beyond the
-all-Value telescope. This row contributes Type-parameter formation and transport;
-the full parent and `PROOF-CONTRACT-MIGRATION` remain open.
-
 A Vector constructor with a copyable type parameter preserves Total <= 10 * Length; Length <= 8 proves exact 80u64 - Total.
 
 The [root](main.omg) carries an actual `marker: T` payload with `T = bool`.

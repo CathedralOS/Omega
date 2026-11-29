@@ -9,9 +9,6 @@ Normative owners: [proof contracts](../../spec/proofs/contracts.md#data-identity
 [core equality acquisition](../../spec/language/conformances.md#core-equality-acquisition),
 [foundation](../../spec/proofs/foundation.md), and
 [float relations](../../spec/terminal-psi/mathematical_values.md#float-equality-and-source-identity).
-**PROOF-KERNEL-CORE** in [TASKS.md](../../../TASKS.md) owns implementation and
-source migration. This is an accepted design, not an open proposal or a claim
-that the new declaration and compiler support are already delivered.
 
 ## Implementation sequence
 

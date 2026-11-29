@@ -148,6 +148,7 @@ mod references {
 
         let normalized = super::super::targets::normalize_expression_module_call(
             symbols,
+            machine.type_parameters,
             expression_table,
             expression,
         );
@@ -1289,20 +1290,22 @@ mod traversal {
             let MatchPattern::Value(head) = arm.pattern else {
                 return;
             };
+            let (head, application) =
+                crate::resolution::names::lookup::normalize_payload_free_head(
+                    self.symbols,
+                    self.expression_table,
+                    head,
+                )
+                .unwrap_or((head, Default::default()));
             let Some(path) = self.expression_table.name_path_node(head) else {
                 return;
             };
             let selected = path.symbol;
             if path.static_application.is_valid()
-                || !selected.is_valid()
-                || self.symbols.get(selected).kind != symbols::SymbolKind::Variant
-                || self
-                    .symbols
-                    .child_handles(selected)
-                    .is_none_or(|mut children| {
-                        children
-                            .any(|child| self.symbols.get(child).kind == symbols::SymbolKind::Field)
-                    })
+                || !crate::resolution::names::lookup::is_payload_free_variant(
+                    self.symbols,
+                    selected,
+                )
             {
                 return;
             }
@@ -1322,7 +1325,7 @@ mod traversal {
             }
             arm.pattern = MatchPattern::Destructure(TableDestructurePattern {
                 subject_binding: Default::default(),
-                application_type: Default::default(),
+                application_type: application,
                 head,
                 fields: HandleSpan::empty(),
                 has_rest: false,

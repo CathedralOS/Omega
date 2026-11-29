@@ -402,7 +402,13 @@ compiler's Rayon pool to its share. A smaller caller-supplied
 Each sample has its own directory and evidence folder. `--out <file.json>`
 records the revision, target, mode and each sample's result and failure reason.
 
-For source triage, run `mbx xtask sample-gate --check-only --out build/check.json`.
+For a fast first pass, run `mbx xtask sample-gate --source-only --out build/source.json`.
+This checks each selected program with `omega --check` and judges intended
+rejections against their diagnostic expectations. A `checked` result covers
+source checking. Package review, native compilation and execution have their
+own results in the full gate.
+
+To include package review in triage, run `mbx xtask sample-gate --check-only --out build/check.json`.
 Locked projects report `reviewed` after package candidate checking for the
 selected target. Staged projects report `checked` after the source check.
 Intended-invalid projects must still produce their expected diagnostics. Use the

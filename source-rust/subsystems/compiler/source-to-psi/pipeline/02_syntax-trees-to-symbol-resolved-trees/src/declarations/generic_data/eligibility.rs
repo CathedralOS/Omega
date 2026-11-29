@@ -161,7 +161,8 @@ pub(in crate::resolution::declarations::generic_data) fn generic_inline_data_edg
             TypeReferenceNode::FixedArray { element_type, .. } => {
                 collect(syntax, *element_type, edges)
             }
-            TypeReferenceNode::StaticSelection(selection) => {
+            TypeReferenceNode::ConstructorCarrier(selection)
+            | TypeReferenceNode::StaticSelection(selection) => {
                 super::uses::visit_static_argument_type_inputs(
                     syntax,
                     std::slice::from_ref(selection),

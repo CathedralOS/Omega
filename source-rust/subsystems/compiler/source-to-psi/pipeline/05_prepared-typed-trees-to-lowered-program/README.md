@@ -35,8 +35,12 @@ conformance. A `satisfies` clause may name its conformance
 different conformances of the same trait, and a law proved in one licenses
 nothing in another. A machine that returns a value and states an equality is read
 as a definition and as a law. Data with a field of mathematical data is
-mathematical too: a record of such fields is read as the product of their
-types, with field access and record literals as projections and tuples.
+mathematical too. Its fields form a dependent pair when a later field uses a
+type stored earlier in the record. For example, a sequence can store a type
+`S : Type<0>`, a sampler whose first parameter has type `S`, and a value of
+type `S`. Stage 05 retains those domains in field order and computes the
+universe of the record and its quotient from them. Field access and record
+literals elaborate to projections and tuples.
 Conformances are read in the order of the data they are about, so a record's
 laws come after the laws of its fields' type. A case of a law may call a nested machine that
 dispatches on another of its formals: its cases are read as a split inside
@@ -81,14 +85,13 @@ one formula is read where a clause of such a machine applies it: the formula,
 with each parameter standing for the argument written for it. Its declaration
 adds nothing to the signature. A quotient of mathematical data
 (`data Sign = Representative % same_sign requires same_sign satisfies
-Equivalence<Representative, same_sign> as SameSign;`) is mathematical data
-too (`read/quotients.rs`). The signature declares its relation as a
-definition over two values of the carrier and the quotient as the kernel's
-quotient of the carrier by that relation; `value as Sign` in a clause is the
-class of `value`. Each of the three rows of the conformance the quotient
-selects must have proved exactly the law an equivalence owes for this
-relation, so the signature records that sealed statement on the row's law
-for stage 06 to compare. A conformance whose every row is proved by a
+MereEquivalence<Representative, same_sign> as SameSign;`) is mathematical data
+too. The signature defines the relation on two representatives and forms the
+kernel quotient by that relation. In a clause, `value as Sign` denotes the
+class of `value`. Reading the quotient also reads its four selected laws,
+even when a product uses an imported quotient only in a type annotation.
+Stage 06 checks reflexivity, symmetry, transitivity and agreement of proofs
+against that exact relation. A conformance whose every row is proved by a
 machine over mathematical data states laws only, and the ordinary reader
 skips it. A quotient of data that has storage is run by the ordinary
 reader. A contract's class of such data, `value as Quotient`, is the
@@ -142,7 +145,10 @@ signature declares each such type as a native inductive declaration
 child with an induction hypothesis, and any other field is a payload of its own
 kernel type. A fixed-width payload or formal is the integer it holds, read in
 the integer vocabulary; a definition only passes such a value along, so a
-result of that type is still refused. Generic data is declared once, from its
+result of that type is still refused. When a machine over recursive data takes
+type parameters, the compiler checks its body with a fresh opaque type for each
+source binder. An application in a contract uses the selected machine and its
+exact types, including types supplied by another generic proof. Generic data is declared once, from its
 template, as one block whose former takes a uniform `Type 0` parameter per type
 parameter (`GenericPlainData`). An application such as `Seq<u64>` is that block
 at the argument types: definitions laid out as plain data, so laws over the
@@ -373,6 +379,10 @@ operand it is the proposition it states, and `L == R` is read as `(L && R)
 refused by name. Stage 06 decides each test, or states it over the Boolean
 that names the sum's case at entry or after a call, which lowering names
 for every sum of an input or a call result (`ValueOrigin::StorageCase`).
+A comparison of two payload-free sums tests whether both operands hold the
+same declared case by comparing their Boolean membership in each case.
+When a clause compares fields, lowering records the case
+names at each field's exact path, including fields the body never reads.
 A comparison `a == b` or `a != b` over data whose selected comparison is a
 user row (`CoinByValue satisfies Equatable<Coin> { machine equals ... }`)
 reaches the clause reader as stage 03's call `CoinByValue::equals(@a, @b)`,
@@ -504,6 +514,20 @@ it. `ret;` identifies the returned scalar and its register view for the
 selected calling plan. The current body reader serves a straight-line chain
 with one initialized result register. Conditional branches, register entry
 bindings, and hardware flag restoration still require additional lowering.
+
+An inline x86 `out port, byte` contributes the core `PortIo` service to the
+enclosing machine and its callers. Literal operands preserve the exact port
+and byte in Psi for physical authority review. Other operands carry their
+evaluated `u16` port and `u8` byte. Execution resumes after the assembly region
+on normal fallthrough.
+
+Package review currently refuses these instructions. The package policy needs
+a record of the target's physical mechanism, tied to its callable and
+instruction site, alongside the checked service reach. For immediate writes
+the target can classify the exact port. Computed ports require the receiving
+provider's scope. The existing terminal permission rows describe grants to
+service requirements. Direct instruction effects need their own review
+evidence. See [package review](../../../../../../wiki/spec/packages/review.md#distinct-evidence-roles).
 
 The base subset is machines with one state and a complete body whose
 formals, locals and result are builtin integers (`i8` to `u64`) or `bool`.
@@ -740,6 +764,11 @@ member for those arguments, and its selection records the literals
 (`Selected::value_arguments`). The reader states the requirement's contract
 from its declaration and those literals; dispatch carries the exact
 requirement and selected realization, not a second prepared signature.
+
+A closed trait requirement owns the operators in its substituted clauses.
+Selection capture visits those clauses when the current check reads that
+signature. Traversing a trait can also encounter requirements instantiated for
+other checks.
 
 **A type parameter** of the generic check form's entry is rigid: a formal
 or result of type `T` has `ValueType::Rigid`, which is neither a scalar nor a
@@ -1275,8 +1304,9 @@ call forms for it.
   A store through an exclusive reference owes the same data obligations as a
   store into owned storage. The checker's invariant windows require the
   predicate to hold again when the loan is handed back on a normal path. This
-  does not establish missing input storage or allow write-only reference
-  formals.
+  check uses the incoming data predicate and the fields the callee writes.
+  A write-only formal can replace a field without loading its previous value.
+  Reading a scalar or a stored descriptor through that formal is refused.
 - **When the call returns**, the loan has ended: each is formed for one call
   and returns with it, so no loan is live on any edge. An exclusive loan
   logs `Overwritten` on the lent place at the call's normal continuation:
@@ -1292,7 +1322,7 @@ refuses, by name, what the slice does not serve:
 
 | Construct | Refusal detail |
 | --- | --- |
-| `@write T`, a reference with a named lifetime, an `[erased]` reference, `mutable` on a shared reference, a reference of a requirement, a referent of a type parameter | `parameter write-only reference parameter`, `parameter reference parameter with a named lifetime`, `parameter erased reference parameter`, `parameter mutable binding of a shared reference`, `parameter reference parameter of a requirement`, `parameter reference to a value of a type parameter` |
+| A reference with a named lifetime, an `[erased]` reference, `mutable` on a shared reference, a reference of a requirement, a referent of a type parameter | `parameter reference parameter with a named lifetime`, `parameter erased reference parameter`, `parameter mutable binding of a shared reference`, `parameter reference parameter of a requirement`, `parameter reference to a value of a type parameter` |
 | a reference local, a reference result or field, a reference anywhere but a formal | `type reference` |
 | a borrow anywhere but the argument for a borrowed formal | `expression borrow` |
 | an owned argument that requires an explicit loan, a borrow with another access than its formal's, of a value that is not a place, of a case payload | `call argument for a borrowed formal that is not a borrow`, `call borrow whose access differs from its formal's`, `call borrow of a value that is not a place`, `call borrow of a case payload` |
@@ -2155,3 +2185,7 @@ worked around by adding to `terminal-check-tables`.
     final expression as an expression, and the reader makes it the
     unguarded arm that completes the machine, so `machine f(n: u32) -> u32
     { f(n) }` is a jump back like `transition { _ -> f(n) }`.
+
+Atomic fetch lowering reads the selected atomic member and its operand from
+the typed event. A fetch requires exactly one member that agrees with its
+read-modify-write ordering.

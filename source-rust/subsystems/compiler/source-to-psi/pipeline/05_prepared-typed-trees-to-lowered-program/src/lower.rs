@@ -221,8 +221,8 @@ pub(crate) fn machine_with_read_only_qualifications(
         boundaries,
         &body.slots,
         qualifications,
+        structural_types,
     )?;
-    lowering.structural_types = structural_types;
     // A requirement is its formals, its result and its contract. It has no
     // block: the entry block opened above for those identities is dropped.
     if requirement {
@@ -342,6 +342,7 @@ fn callable_header(
         boundaries,
         &signature.parameters,
         qualifications,
+        &[],
     )?;
     let routes = match &signature.crashes {
         crate::body::CrashCeiling::DeclaredNone => Vec::new(),
@@ -382,6 +383,7 @@ fn begin<'a>(
     boundaries: &'a crate::declare::boundaries::BoundaryNamespace,
     slots: &'a [ValueType],
     qualifications: &'a crate::qualifications::Qualifications,
+    structural_types: &'a [terminal_psi::StructuralTypeDeclaration],
 ) -> Checked<(Lowering<'a>, BlockId, Formals, TerminalMachineResult)> {
     let mut lowering = Lowering::new(
         id,
@@ -394,6 +396,7 @@ fn begin<'a>(
         slots,
         qualifications,
     );
+    lowering.structural_types = structural_types;
     let entry = lowering.block(SourceOrigin::Unpositioned(Unpositioned::MachineEntry));
     let (formals, result) = lowering.formals()?;
     lowering.enter(entry);
@@ -603,7 +606,6 @@ impl<'a> Lowering<'a> {
             heads: Vec::new(),
             invariants: Vec::new(),
             borrowed_roots: Vec::new(),
-            exclusive_roots: Vec::new(),
             assembly_target_requirement: RegisterTargetApplicability::Any,
             owns_body: true,
             fallthrough: None,
@@ -672,17 +674,14 @@ impl Lowering<'_> {
                     position: lane,
                     structural_type: referent,
                     multiplicity: StructuralMultiplicity::Unrestricted,
-                    access: places::borrowed_access(borrowed.access)
-                        .ok_or_else(|| self.internal("a write-only borrowed formal"))?,
+                    access: places::borrowed_access(borrowed.access),
                     qualifications,
                     projected_qualifications,
                     additional_input_qualifications: Vec::new(),
                 });
                 formals.order.push(BoundaryParameterKind::Structural);
-                self.borrowed_roots.push(place);
-                if borrowed.access == language_core::ReferenceAccess::Mutable {
-                    self.exclusive_roots.push(place);
-                }
+                self.borrowed_roots
+                    .push((place, places::borrowed_access(borrowed.access)));
                 *self.slot_mut(position)? = Some(if scalar {
                     Bound::Home(place)
                 } else {
@@ -956,10 +955,7 @@ struct Lowering<'a> {
     /// lent, in increasing place order. Formals allocate roots in that order.
     /// A loan of a place beneath one reborrows the incoming loan
     /// (`Lender::Incoming`) rather than lending owned storage.
-    borrowed_roots: Vec<PlaceId>,
-    /// Those of `borrowed_roots` lent with `@mutable`: the only borrowed storage
-    /// an owned value may be moved out of (`places::record`).
-    exclusive_roots: Vec<PlaceId>,
+    borrowed_roots: Vec<(PlaceId, StructuralAccess)>,
     /// Only the machine that declares a body publishes its source advisories.
     /// Other members of a terminal call cycle also contain its executable blocks.
     owns_body: bool,
@@ -1045,10 +1041,18 @@ impl<'a> Lowering<'a> {
             !matches!(
                 kind,
                 StructuralPlaceKind::Result | StructuralPlaceKind::ProviderAttachment { .. }
-            ) && self.borrowed_roots.binary_search(&root).is_err()
+            ) && self.root_loan_access(root).is_none()
                 && self.records.inhabitation.status(*ty)
                     == terminal_semantics::inhabitation::Status::ProvedEmpty
         })
+    }
+
+    fn root_loan_access(&self, root: PlaceId) -> Option<StructuralAccess> {
+        let index = self
+            .borrowed_roots
+            .binary_search_by_key(&root, |&(place, _)| place)
+            .ok()?;
+        Some(self.borrowed_roots[index].1)
     }
 
     fn qualify(
@@ -1170,7 +1174,8 @@ impl<'a> Lowering<'a> {
                 | Statement::Evaluate {
                     expression: value, ..
                 } => Some(value.source),
-                Statement::AssemblyAdjacent { source, .. }
+                Statement::PortWrite { source, .. }
+                | Statement::AssemblyAdjacent { source, .. }
                 | Statement::Declare { source, .. }
                 | Statement::Store { source, .. }
                 | Statement::Dispatch { source, .. }

@@ -122,9 +122,7 @@ impl CanonicalScalarGoal {
 
     pub const fn shape(&self) -> ScalarLeafGoalShape {
         match self {
-            Self::ExactCastRepresentable { .. } => {
-                ScalarLeafGoalShape::ExactCastRepresentable
-            }
+            Self::ExactCastRepresentable { .. } => ScalarLeafGoalShape::ExactCastRepresentable,
             Self::ExactShiftCount { .. } => ScalarLeafGoalShape::ExactShiftCount,
             Self::ExactShiftLeftRepresentable { .. } => {
                 ScalarLeafGoalShape::ExactShiftLeftRepresentable
@@ -314,20 +312,19 @@ fn exact_subtract_representability_proposition(
         return Ok(Proposition::Truth);
     }
 
-    let difference = IntegerMathTerm::Subtract(
-        Box::new(mathematical_left),
-        Box::new(mathematical_right),
-    );
+    let difference =
+        IntegerMathTerm::Subtract(Box::new(mathematical_left), Box::new(mathematical_right));
     let mut bounds = Vec::with_capacity(2);
-    bounds.push(Proposition::IntegerMathLessOrEqual(
-        IntegerMathTerm::carrier_minimum(integer_type),
-        difference.clone(),
-    ));
-    if integer_type.sign() == IntegerSign::Signed || left_type != integer_type {
+    if let Some(endpoint) = IntegerMathTerm::carrier_minimum(integer_type) {
         bounds.push(Proposition::IntegerMathLessOrEqual(
-            difference,
-            IntegerMathTerm::carrier_maximum(integer_type),
+            endpoint,
+            difference.clone(),
         ));
+    }
+    if (integer_type.sign() == IntegerSign::Signed || left_type != integer_type)
+        && let Some(endpoint) = IntegerMathTerm::carrier_maximum(integer_type)
+    {
+        bounds.push(Proposition::IntegerMathLessOrEqual(difference, endpoint));
     }
     Ok(canonical_conjunction(bounds))
 }
@@ -369,19 +366,16 @@ fn exact_add_representability_proposition(
         return Ok(Proposition::Truth);
     }
 
-    let sum =
-        IntegerMathTerm::Add(Box::new(mathematical_left), Box::new(mathematical_right));
+    let sum = IntegerMathTerm::Add(Box::new(mathematical_left), Box::new(mathematical_right));
     let mut bounds = Vec::with_capacity(2);
-    if integer_type.sign() == IntegerSign::Signed {
-        bounds.push(Proposition::IntegerMathLessOrEqual(
-            IntegerMathTerm::carrier_minimum(integer_type),
-            sum.clone(),
-        ));
+    if (integer_type.sign() == IntegerSign::Signed)
+        && let Some(endpoint) = IntegerMathTerm::carrier_minimum(integer_type)
+    {
+        bounds.push(Proposition::IntegerMathLessOrEqual(endpoint, sum.clone()));
     }
-    bounds.push(Proposition::IntegerMathLessOrEqual(
-        sum,
-        IntegerMathTerm::carrier_maximum(integer_type),
-    ));
+    if let Some(endpoint) = IntegerMathTerm::carrier_maximum(integer_type) {
+        bounds.push(Proposition::IntegerMathLessOrEqual(sum, endpoint));
+    }
     Ok(canonical_conjunction(bounds))
 }
 
@@ -549,7 +543,10 @@ fn exact_cast_representability_proposition(
     operand: &ScalarTerm,
 ) -> Result<Proposition, OperationSemanticError> {
     let known_source_type = concrete_integer(source_type)?;
-    if target_type.bits().is_none() {
+    if matches!(
+        target_type.width(),
+        Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+    ) {
         return exact_cast_to_parameter_width(source_type, target_type, operand);
     }
     let known_target_type = concrete_integer(target_type)?;
@@ -639,16 +636,14 @@ fn exact_cast_to_parameter_width(
     let mut bounds = Vec::with_capacity(2);
     // An unsigned value is at least zero, which is at least every
     // carrier's least value.
-    if source_type.sign() == IntegerSign::Signed {
-        bounds.push(Proposition::IntegerMathLessOrEqual(
-            IntegerMathTerm::carrier_minimum(target_type),
-            value.clone(),
-        ));
+    if (source_type.sign() == IntegerSign::Signed)
+        && let Some(endpoint) = IntegerMathTerm::carrier_minimum(target_type)
+    {
+        bounds.push(Proposition::IntegerMathLessOrEqual(endpoint, value.clone()));
     }
-    bounds.push(Proposition::IntegerMathLessOrEqual(
-        value,
-        IntegerMathTerm::carrier_maximum(target_type),
-    ));
+    if let Some(endpoint) = IntegerMathTerm::carrier_maximum(target_type) {
+        bounds.push(Proposition::IntegerMathLessOrEqual(value, endpoint));
+    }
     Ok(canonical_conjunction(bounds))
 }
 

@@ -14,7 +14,7 @@ use source_compiler::representations::source_state::expression::{
 use source_compiler::representations::source_state::mathematical::MathematicalBody;
 use source_compiler::representations::source_state::type_identity::builtin_type_identity;
 use source_compiler::representations::source_state::types::{
-    TypeReferenceHandle, builtin_type_atom,
+    TypeReferenceHandle, TypeReferenceNode, builtin_type_atom,
 };
 use symbols::SymbolHandle;
 
@@ -259,6 +259,26 @@ impl PolicySource<'_> {
                     return Ok(None);
                 };
                 (builtin_type_atom(landing.landed_type), landing.domain)
+            }
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
+                let reference = self
+                    .operand_type(unary.operand, scope, depth + 1)?
+                    .filter(|value| typed.type_reference_table.contains_type_reference(*value))
+                    .ok_or_else(|| unavailable("the source type of a contract reference read"))?;
+                let TypeReferenceNode::Reference { referee, .. } =
+                    typed.type_reference_table.type_reference(reference)
+                else {
+                    return Err(unavailable(
+                        "the referent type of a contract reference read",
+                    ));
+                };
+                return typed
+                    .type_reference_table
+                    .contains_type_reference(*referee)
+                    .then_some(Some(*referee))
+                    .ok_or_else(|| {
+                        unavailable("the declared referent of a contract reference read")
+                    });
             }
             ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::BitwiseNot => {
                 // Complement preserves the operand's integer carrier and arithmetic policy.
@@ -513,9 +533,7 @@ impl PolicySource<'_> {
                 let operator = match unary.operator {
                     UnaryOperator::LogicalNot => Operator::LogicalNot,
                     UnaryOperator::BitwiseNot => Operator::BitwiseNot,
-                    UnaryOperator::Dereference => {
-                        return Err(unavailable("a dereference in a contract expression"));
-                    }
+                    UnaryOperator::Dereference => Operator::Dereference,
                 };
                 Expression::Unary {
                     operator,

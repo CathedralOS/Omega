@@ -13,7 +13,9 @@ The remaining source is grouped by the work it owns:
 - [`declarations/`](src/declarations/) lowers declaration families, their contracts,
   signatures, constructors and constant initializers.
 - [`expressions/`](src/expressions/) lowers expression meanings and selects calls,
-  operators, products and operand owners.
+  operators, products and operand owners. When structural equality compares
+  a field through an authored operation, a synthesized equality law can call
+  the matching theorem from that operation's selected implementation.
 - [`patterns/`](src/patterns/) resolves data patterns, case equality and exhaustiveness.
 - [`statements/`](src/statements/) lowers statements and their retained assignments.
 - [`types/`](src/types/) lowers type references and handles qualification, borrow
@@ -57,6 +59,11 @@ record fields to place.
 selected fields and the refusals.
 
 ## One typing route
+
+Typing resolves a written binary operator at its source token. Atomic fetch
+operations retain their selected cell member and its operand together on the
+typed event, so lowering can emit the exact fetch without reconstructing a
+binary expression over the observed result.
 
 Every appended declaration kind uses the ordinary
 `type_resolved_cohort` and `close_typed_cohort`: data, domains, machines,

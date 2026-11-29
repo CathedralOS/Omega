@@ -1,12 +1,12 @@
 // A value argument auto-borrows at the call site when the
-// callee takes `@T`: `Payload::clone(payload)` passes the
+// callee takes `@T`: `payload_clone(payload)` passes the
 // arm-bound value where `source: @Payload` is declared —
 // the call loans the binding, the original stays readable
-// for a later `Payload::read(payload)` on the same value.
+// for a later `payload_read(payload)` on the same value.
 //
-//   * `Payload::clone(payload)` / `Payload::read(payload)`
+//   * `payload_clone(payload)` / `payload_read(payload)`
 //     — auto-borrow into `@Payload` params.
-//   * `Selection::Found { payload: Payload::clone
+//   * `Selection::Found { payload: payload_clone
 //     (payload) }` — structural result owns fresh
 //     contents, source payload unaffected.
 //
@@ -15,49 +15,49 @@
 
 data Payload { value: u64 in Wrapping; }
 
-machine Payload::clone(source: @Payload) -> Payload {
+machine payload_clone(source: @Payload) -> Payload {
     Payload { value: source.value + 1 }
 }
 
-machine Payload::read(source: @Payload) -> u64 { source.value as u64 }
+machine payload_read(source: @Payload) -> u64 { source.value as u64 }
 
 data Selection {
     case Found(payload: Payload);
     case Empty;
 }
 
-machine Selection::clone(source: @Selection) -> Selection {
+machine selection_clone(source: @Selection) -> Selection {
     transition source {
         Selection::Found { payload } -> (Selection::Found {
-            payload: Payload::clone(payload)
+            payload: payload_clone(payload)
         }),
         Selection::Empty -> (Selection::Empty)
     }
 }
 
-machine Selection::read(source: @Selection) -> u64 {
+machine selection_read(source: @Selection) -> u64 {
     transition source {
-        Selection::Found { payload } -> (Payload::read(payload)),
+        Selection::Found { payload } -> (payload_read(payload)),
         Selection::Empty -> (0)
     }
 }
 
 data Main { hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
     let original: Selection = Selection::Found { payload: Payload { value: 41 } };
-    let copied: Selection = Selection::clone(@original);
-    transition Selection::read(@copied) == 42 && Selection::read(@original) == 41 {
+    let copied: Selection = selection_clone(@original);
+    transition selection_read(@copied) == 42 && selection_read(@original) == 41 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }

@@ -92,18 +92,36 @@ impl<'t> Program<'t> {
             })
     }
 
-    /// Whether `machine` is generic over types only, with no bound: each of
-    /// its closed applications is a machine typed preparation generated, so
-    /// the mathematical signature reads those and never the template.
+    /// Each declared type parameter can stand for a fresh kernel type.
+    pub(crate) fn open_type_template(&self, machine: &Machine) -> bool {
+        self.type_template(machine)
+            && self
+                .typed
+                .machine_type_parameters(machine)
+                .iter()
+                .all(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
+    }
+
+    /// A type parameter is fixed when typed preparation generates the closed
+    /// machine, along with any statically selected callbacks over that type.
+    /// Mixed type and callback applications require that selection.
     pub(crate) fn type_template(&self, machine: &Machine) -> bool {
         let parameters = self.typed.machine_type_parameters(machine);
         self.mathematical
             && self.is_generic_template(machine)
             && machine.conformance_bounds.is_empty()
-            && !parameters.is_empty()
             && parameters
                 .iter()
-                .all(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
+                .any(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
+            && parameters.iter().all(|parameter| {
+                matches!(
+                    parameter.kind,
+                    TypeParameterKind::Type
+                        | TypeParameterKind::Machine {
+                            contract: MachineParameterContract::Structural(_)
+                        }
+                )
+            })
     }
 
     /// Whether `machine` realizes a row of a conformance generic over types

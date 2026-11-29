@@ -306,7 +306,7 @@ impl<'t> Program<'t> {
                             }
                             ScalarTerm::Value { .. }
                             | ScalarTerm::Boolean(_)
-                            | ScalarTerm::Integer { .. }
+                            | semantic_vocabulary::scalar_integer_literal!()
                             | ScalarTerm::IeeeFloatLiteral(_) => {}
                             _ => {
                                 return unserved(
@@ -468,6 +468,47 @@ impl<'t> Program<'t> {
         };
         let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
         let expected_scalar = expected.and_then(ValueType::scalar);
+        if self.mathematical
+            && let Some(ValueType::Record(universe, ..)) = expected
+            && self.mathematical_fields.iter().any(|(domain, record)| {
+                *record == universe
+                    && matches!(domain, super::mathematics::FieldDomain::Universe(_))
+            })
+        {
+            let ty = match node {
+                ExpressionNode::TypeExpression(reference) => Some(self.value_type(id, *reference)?),
+                ExpressionNode::Name(path) if let Some(symbol) = path.resolved_symbol() => {
+                    if let Some((_, ty)) = self
+                        .scope
+                        .iter()
+                        .find(|(parameter, _)| *parameter == symbol)
+                    {
+                        Some(*ty)
+                    } else if self
+                        .typed
+                        .unique_data_definition_by_symbol(symbol)
+                        .is_some()
+                    {
+                        Some(self.record(id, symbol)?)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some(ty) = ty {
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Applied {
+                        head: crate::body::AppliedHead::Type(ty),
+                        machines: Vec::new(),
+                        arguments: Vec::new(),
+                    },
+                    result: expected,
+                    source,
+                });
+            }
+        }
         let type_truth = if matches!(node, ExpressionNode::Binary(_) | ExpressionNode::Member(_)) {
             let owner = self.machine_symbol(id)?;
             self.read_static_truth(id, owner, handle, super::types::Reading::Value)?
@@ -488,7 +529,12 @@ impl<'t> Program<'t> {
             ExpressionNode::Integer(literal)
                 if expected_scalar
                     .and_then(|scalar| scalar.as_integer())
-                    .is_some_and(|integer| integer.bits().is_none()) =>
+                    .is_some_and(|integer| {
+                        matches!(
+                            integer.width(),
+                            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+                        )
+                    }) =>
             {
                 let Some(ScalarType::Integer(integer)) = expected_scalar else {
                     unreachable!("matched a parameter-width integer");
@@ -826,7 +872,7 @@ impl<'t> Program<'t> {
                     )
                     && ((self.is_plain_readable_bytes(id, left.result)?
                         && self.is_plain_readable_bytes(id, right.result)?)
-                        || self.intrinsic_enum_equality(id, &left, &right, source)?)
+                        || self.intrinsic_enum_equality(id, left.result, right.result, source)?)
                 {
                     let boolean = Some(ValueType::plain(ScalarType::Boolean));
                     let equal = Expression {
@@ -1080,20 +1126,20 @@ impl<'t> Program<'t> {
     /// The implicit route reads only two identical, unqualified enum types.
     /// Payloads require the selected Equatable call; domains.md, "Operands"
     /// requires a declared operator or explicit cast for qualified values.
-    fn intrinsic_enum_equality(
+    pub(super) fn intrinsic_enum_equality(
         &self,
         id: MachineId,
-        left: &Expression,
-        right: &Expression,
+        left: Option<ValueType>,
+        right: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<bool> {
-        let Some(left_record) = self.opened(id, left.result, Access::Read)? else {
+        let Some(left_record) = self.opened(id, left, Access::Read)? else {
             return Ok(false);
         };
-        let Some(right_record) = self.opened(id, right.result, Access::Read)? else {
+        let Some(right_record) = self.opened(id, right, Access::Read)? else {
             return Ok(false);
         };
-        if [left.result, right.result]
+        if [left, right]
             .into_iter()
             .flatten()
             .any(|value| !value.qualification().is_none())
@@ -1104,7 +1150,7 @@ impl<'t> Program<'t> {
                 "builtin equality requires unqualified operands",
             ));
         }
-        if left.result != right.result {
+        if left != right {
             return Err(reject(id, source, "equality operand types differ"));
         }
         self.require_intrinsic_tag_equality(id, left_record)?;
@@ -1365,33 +1411,10 @@ impl<'t> Program<'t> {
                     // A payload-free case value tests exactly that case.
                     // The shared pattern reader verifies its nominal owner
                     // and refuses a case whose payload would be omitted.
-                    let application_type = match self.typed.expression_table.expression(*head) {
-                        ExpressionNode::StructLiteral(literal)
-                            if literal.application_type.is_valid() =>
-                        {
-                            let plain = matches!(self.typed.type_reference_table.type_reference(literal.application_type),
-                                crate::source_state::types::TypeReferenceNode::Named { symbol, .. } if *symbol == literal.type_symbol)
-                                && self
-                                    .typed
-                                    .unique_data_definition_by_symbol(literal.type_symbol)
-                                    .is_some_and(|data| {
-                                        data.type_parameters.is_empty()
-                                            && data.lifetime_parameters.is_empty()
-                                            && data.generic_instance.is_none()
-                                    });
-                            if plain {
-                                Default::default()
-                            } else {
-                                literal.application_type
-                            }
-                        }
-                        _ => Default::default(),
-                    };
                     Some(Selector::Case(CaseSelector::tag(self.case_pattern(
                         id,
                         record,
                         &crate::source_state::expression::TableDestructurePattern {
-                            application_type,
                             head: *head,
                             ..Default::default()
                         },
@@ -1891,12 +1914,14 @@ fn arithmetic_operand_hint(
         PrimitiveType::Integer(carrier) => {
             super::types::atom_type(BuiltinTypeAtom::Integer(carrier), id).map(Some)
         }
-        PrimitiveType::Bool | PrimitiveType::F32 | PrimitiveType::F64 | PrimitiveType::Selector => {
-            Err(refuse_at(
-                id,
-                Unserved::Typing("address arithmetic operand carrier"),
-            ))
-        }
+        PrimitiveType::Bool
+        | PrimitiveType::F32
+        | PrimitiveType::F64
+        | PrimitiveType::Selector
+        | PrimitiveType::UnboundedInteger(_) => Err(refuse_at(
+            id,
+            Unserved::Typing("address arithmetic operand carrier"),
+        )),
     }
 }
 
@@ -1929,7 +1954,11 @@ fn address_arithmetic_result(
         PrimitiveType::Integer(carrier) => {
             super::types::atom_type(BuiltinTypeAtom::Integer(carrier), id)?
         }
-        PrimitiveType::Bool | PrimitiveType::F32 | PrimitiveType::F64 | PrimitiveType::Selector => {
+        PrimitiveType::Bool
+        | PrimitiveType::F32
+        | PrimitiveType::F64
+        | PrimitiveType::Selector
+        | PrimitiveType::UnboundedInteger(_) => {
             return Err(unserved());
         }
     };
@@ -2199,6 +2228,19 @@ pub(super) fn binary_selection(
         {
             boolean
         }
+        Operands::Equality
+            if left_type == ScalarType::Boolean || right_type == ScalarType::Boolean =>
+        {
+            return Err(reject(
+                id,
+                right_source,
+                format!(
+                    "built-in equality cannot compare {} with {}",
+                    super::rejections::scalar_named(left_type),
+                    super::rejections::scalar_named(right_type),
+                ),
+            ));
+        }
         Operands::Arithmetic
             if left_type.as_ieee_float().is_some()
                 && right_type.as_ieee_float().is_some()
@@ -2280,7 +2322,8 @@ pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
                 },
             ) => a == b && a_policy == b_policy && both(a_left, b_left) && both(a_right, b_right),
             (ExpressionKind::Not(a), ExpressionKind::Not(b))
-            | (ExpressionKind::BitwiseNot(a), ExpressionKind::BitwiseNot(b)) => both(a, b),
+            | (ExpressionKind::BitwiseNot(a), ExpressionKind::BitwiseNot(b))
+            | (ExpressionKind::Requalify(a), ExpressionKind::Requalify(b)) => both(a, b),
             // The same operand converted to the same carrier.
             (ExpressionKind::Cast(a), ExpressionKind::Cast(b)) => both(a, b),
             (
@@ -2461,7 +2504,7 @@ pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
                 | ExpressionKind::Not(_)
                 | ExpressionKind::BitwiseNot(_)
                 | ExpressionKind::Cast(_)
-            | ExpressionKind::Requalify(_)
+                | ExpressionKind::Requalify(_)
                 | ExpressionKind::Establish { .. }
                 | ExpressionKind::ShortCircuit { .. }
                 | ExpressionKind::Call { .. }

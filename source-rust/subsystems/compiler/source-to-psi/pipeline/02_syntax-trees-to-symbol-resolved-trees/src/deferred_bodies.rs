@@ -410,10 +410,10 @@ impl DeferredResolvedFrontier {
         &self,
         machine_roots: &[SymbolHandle],
         expression_roots: &[ExpressionHandle],
-        overloads: Option<&AuthoredDeclarationSelections>,
+        selections: Option<&AuthoredDeclarationSelections>,
     ) -> Result<ResolvedMachineBodyDemand, Vec<Diagnostic>> {
         let demand =
-            collect_machine_body_demand(&self.trees, machine_roots, expression_roots, overloads)
+            collect_machine_body_demand(&self.trees, machine_roots, expression_roots, selections)
                 .map_err(|message| vec![Diagnostic::error(message)])?;
         if !demand.deferred_machines.is_empty() {
             let positions = PendingPositions::new(&self.trees, &self.pending);
@@ -432,9 +432,9 @@ impl DeferredResolvedFrontier {
         roots: &[SymbolHandle],
         provider_conformances: &[(std::path::PathBuf, source_text::Span)],
         subject_sources: &[source_text::SourceId],
-        overloads: Option<&AuthoredDeclarationSelections>,
+        selections: Option<&AuthoredDeclarationSelections>,
     ) -> Result<Vec<SymbolHandle>, Vec<Diagnostic>> {
-        let demand = collect_machine_body_demand(&self.trees, roots, &[], overloads)
+        let demand = collect_machine_body_demand(&self.trees, roots, &[], selections)
             .map_err(|message| vec![Diagnostic::error(message)])?;
         let positions = PendingPositions::new(&self.trees, &self.pending);
         let symbols = &self.trees.symbols;
@@ -663,33 +663,6 @@ impl DeferredResolvedFrontier {
                     });
             if in_subject || operand_demanded {
                 push_pending(operator.symbol);
-            }
-        }
-
-        // A machine that binds an operator token (`machine <= less_or_equal`)
-        // is selected by its operands at a use of the token, which names no
-        // machine for the call graph to follow. Like an `operator`
-        // declaration above, its body is demanded with any of its operand
-        // types.
-        for machine in self.trees.machines.iter() {
-            if machine.spelling.is_none() || !is_pending(machine.symbol) {
-                continue;
-            }
-            let operand_demanded = self
-                .trees
-                .machine_state_handles(machine.storage.states)
-                .first()
-                .is_some_and(|entry| {
-                    self.trees
-                        .state_parameters(self.trees.machine_state(*entry).parameters)
-                        .iter()
-                        .any(|param| {
-                            type_head_symbol(&param.type_reference)
-                                .is_some_and(|sym| demanded_types.contains(&sym))
-                        })
-                });
-            if operand_demanded {
-                push_pending(machine.symbol);
             }
         }
 

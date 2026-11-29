@@ -170,7 +170,10 @@ fn denote_bounded_certificate_with_machine_parameters(
     let term = elab.node(proof)?;
     if proof.conclusion != *goal {
         return Err(BoundedDenotationError::Certificate(
-            ProofError::CertificateConclusionMismatch,
+            ProofError::CertificateConclusionMismatch(crate::StatementMismatch::between(
+                goal,
+                &proof.conclusion,
+            )),
         ));
     }
     Ok(elab.finish(term))
@@ -587,6 +590,28 @@ enum IntegerRelation {
     Equality { left: TermHandle, right: TermHandle },
     LessThan { left: TermHandle, right: TermHandle },
     LessOrEqual { left: TermHandle, right: TermHandle },
+}
+
+fn round_trip_endpoints(
+    ty: IntegerType,
+) -> Result<[Option<IntegerValue>; 2], BoundedDenotationError> {
+    if ty.is_address()
+        || matches!(
+            ty.width(),
+            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
+        )
+    {
+        return Err(BoundedDenotationError::Unsupported(
+            "unresolved computational integer bounds",
+        ));
+    }
+    Ok([ty.minimum_value(), ty.maximum_value()])
+}
+
+fn magnitude_bits(value: &BigInt) -> impl Iterator<Item = bool> + '_ {
+    (0..value.bit_length())
+        .rev()
+        .map(|bit| value.magnitude_words()[bit / 64] & (1u64 << (bit % 64)) != 0)
 }
 
 fn fixed_magnitude(value: &BigInt) -> Option<(bool, u128)> {
@@ -1346,13 +1371,11 @@ impl Denotation {
                 )?;
                 let mut result = self.id(int, numeric, x);
                 // Only representable mathematical integers round-trip through T.
-                for lower in [false, true] {
-                    let endpoint = if lower {
-                        ty.minimum_value()
-                    } else {
-                        ty.maximum_value()
-                    }
-                    .ok_or(BoundedDenotationError::Unsupported("integer endpoint"))?;
+                let endpoints = round_trip_endpoints(ty)?;
+                for (lower, endpoint) in [(false, endpoints[1]), (true, endpoints[0])] {
+                    let Some(endpoint) = endpoint else {
+                        continue;
+                    };
                     let (negative, magnitude) = integer_parts(endpoint);
                     let endpoint = self.binary_term(negative, magnitude)?;
                     let bound = if lower {
@@ -1896,32 +1919,40 @@ impl Denotation {
         subject: &ScalarTerm,
         value: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let (Some(lo), Some(hi)) = (ty.minimum_value(), ty.maximum_value()) else {
-            return Ok(None);
-        };
-        let bounds = match subject {
-            ScalarTerm::Value { .. } => [
-                self.carrier_bound(subject, true, &ty)?.1,
-                self.carrier_bound(subject, false, &ty)?.1,
-            ],
-            literal @ ScalarTerm::Integer { .. }
-                if let Some((_, exact)) = literal.integer_value() =>
-            {
-                let (Some(lower), Some(upper)) = (
-                    self.integer_le_numeral(lo, exact)?,
-                    self.integer_le_numeral(exact, hi)?,
-                ) else {
-                    return Ok(None);
-                };
-                [lower, upper]
-            }
-            _ => return Ok(None),
-        };
-        self.law(
-            CoreLaw::IntegerValueRoundTrip(ty),
-            &[value, bounds[0], bounds[1]],
-        )
-        .map(Some)
+        let mut arguments = vec![value];
+        for (index, endpoint) in round_trip_endpoints(ty)?.into_iter().enumerate() {
+            let Some(endpoint) = endpoint else {
+                continue;
+            };
+            let lower = index == 0;
+            let evidence = match subject {
+                ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. } => {
+                    self.carrier_bound(subject, lower, &ty)?.1
+                }
+                ScalarTerm::WideInteger { value, .. }
+                    if lower && !value.is_negative() && endpoint == ty.zero() =>
+                {
+                    self.positive_wide_lower_bound(value)?
+                }
+                literal @ ScalarTerm::Integer { .. }
+                    if let Some((_, exact)) = literal.integer_value() =>
+                {
+                    let proof = if lower {
+                        self.integer_le_numeral(endpoint, exact)?
+                    } else {
+                        self.integer_le_numeral(exact, endpoint)?
+                    };
+                    let Some(proof) = proof else {
+                        return Ok(None);
+                    };
+                    proof
+                }
+                _ => return Ok(None),
+            };
+            arguments.push(evidence);
+        }
+        self.law(CoreLaw::IntegerValueRoundTrip(ty), &arguments)
+            .map(Some)
     }
 
     /// Source predicates can spell a true comparison as an equality of exact
@@ -1965,7 +1996,16 @@ impl Denotation {
             comparison_first,
             truth_on_left,
         };
+        // Numeric equality orders its operands canonically. The comparison
+        // keeps the order written by the caller.
+        let numeric_identity = self.denote(numeric)?;
+        let comparison_order = self.id(int, x, y);
         if !comparison_first {
+            let Some(evidence) =
+                self.oriented_evidence(numeric_identity, comparison_order, evidence)?
+            else {
+                return Ok(None);
+            };
             let typed = self.map_integer_identity(encode, int, carrier, x, y, evidence)?;
             return self.integer_comparison_evidence(bridge, typed).map(Some);
         }
@@ -1988,7 +2028,8 @@ impl Denotation {
         );
         let x_to_dx = self.symmetry(int, dx, x, round_x);
         let x_to_dy = self.transitivity(int, x, dx, dy, x_to_dx, exact);
-        Ok(Some(self.transitivity(int, x, dy, y, x_to_dy, round_y)))
+        let numeric_proof = self.transitivity(int, x, dy, y, x_to_dy, round_y);
+        self.oriented_evidence(comparison_order, numeric_identity, numeric_proof)
     }
 
     /// Instantiate the receiving verifier's equality law at the two original
@@ -2100,10 +2141,15 @@ impl Denotation {
         if let Some(&p) = self.tables.math_terms.get(&key) {
             return Ok(self.constant(p));
         }
+        // A computational literal can be cited in an unsigned range proof,
+        // which needs its binary constructors. Larger results of closed
+        // mathematical evaluation already carry their exact value in the
+        // key; an equality between them can close by reflexivity in constant
+        // signature space.
         if let MathTermKey::Closed(v) = &key
-            && let Some((neg, mag)) = fixed_magnitude(v)
+            && closed_predicates::PredicateBudget::admits_literal_bits(v.bit_length())
         {
-            let p = self.binary_integer(neg, mag)?;
+            let p = self.binary_digits(v.is_negative(), magnitude_bits(v))?;
             self.record_closed_math_value(p, v.clone());
             self.tables.math_terms.insert(key, p);
             return Ok(self.constant(p));
@@ -2133,6 +2179,9 @@ impl Denotation {
                 self.math_term(&IntegerMathTerm::literal(v))?
             } else {
                 match cur {
+                    ScalarTerm::WideInteger { value, .. } => {
+                        self.math_literal(value.as_ref().clone())?
+                    }
                     ScalarTerm::Value {
                         id,
                         scalar_type: ScalarType::Integer(src),
@@ -2198,7 +2247,7 @@ impl Denotation {
         }
     }
 
-    fn fixed_scalar_relation(
+    fn integer_scalar_relation(
         &mut self,
         prop: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
@@ -2206,8 +2255,12 @@ impl Denotation {
             semantic_vocabulary::ordered_comparison_operands!(l, r) => (l, r),
             _ => return Ok(None),
         };
-        let is_fixed = |t: &ScalarTerm| matches!(t.scalar_type(), ScalarType::Integer(i) if i.carrier() == IntegerCarrier::Fixed && !i.is_address());
-        if !is_fixed(l) || !is_fixed(r) {
+        let numeric = |term: &ScalarTerm| {
+            term.scalar_type()
+                .as_integer()
+                .is_some_and(|integer| !integer.is_address())
+        };
+        if !numeric(l) || !numeric(r) {
             return Ok(None);
         }
         let (lt, rt) = (self.fixed_scalar_term(l)?, self.fixed_scalar_term(r)?);
@@ -2230,7 +2283,7 @@ impl Denotation {
             Proposition::Equal(..) | Proposition::LessThan(..) | Proposition::LessOrEqual(..) => {
                 if let Some(lifted) = lift_fixed_integer_relation(prop) {
                     self.denote(&lifted)?
-                } else if let Some(d) = self.fixed_scalar_relation(prop)? {
+                } else if let Some(d) = self.integer_scalar_relation(prop)? {
                     d
                 } else if let Proposition::Equal(l, r) = prop {
                     let (ty, lt, rt) = (
@@ -2356,7 +2409,7 @@ impl Denotation {
             ity.maximum_value()
         }
         .ok_or(BoundedDenotationError::Unsupported(
-            "a carrier bound of an integer whose width is a parameter",
+            "the requested integer endpoint is not a known literal",
         ))?;
         let ep = ScalarTerm::integer(*ity, v).expect("carrier endpoint is representable");
         let p = self.interned_keyed(
@@ -2422,16 +2475,31 @@ impl Denotation {
         Ok(p)
     }
     fn binary_integer(&mut self, neg: bool, mag: u128) -> Result<u32, BoundedDenotationError> {
+        self.binary_digits(
+            neg,
+            (0..(u128::BITS - mag.leading_zeros()))
+                .rev()
+                .map(|bit| mag & (1u128 << bit) != 0),
+        )
+    }
+    fn binary_digits(
+        &mut self,
+        negative: bool,
+        bits: impl Iterator<Item = bool>,
+    ) -> Result<u32, BoundedDenotationError> {
         let mut p = self.numeral_zero()?;
-        for bit in (0..(u128::BITS - mag.leading_zeros())).rev() {
-            let c = if mag & (1_u128 << bit) == 0 {
-                NumeralCtor::Double
-            } else {
-                NumeralCtor::Odd
-            };
-            p = self.numeral_prefix(c, p)?;
+        let zero = p;
+        for bit in bits {
+            p = self.numeral_prefix(
+                if bit {
+                    NumeralCtor::Odd
+                } else {
+                    NumeralCtor::Double
+                },
+                p,
+            )?;
         }
-        if neg && mag != 0 {
+        if negative && p != zero {
             p = self.numeral_prefix(NumeralCtor::Negate, p)?;
         }
         Ok(p)
@@ -2593,6 +2661,48 @@ impl Denotation {
         }
         let m1 = self.binary_term(true, 1)?;
         self.rewrite_zero_prefix(NumeralCtor::Negate, CoreLaw::NegateZero, false, m1, ev)
+    }
+
+    /// Each binary prefix already denotes its exact integer. Starting with
+    /// the leading one, use 0 < 1 < 2*p and 2*p < 2*p+1 to establish
+    /// positivity of the longer prefix without converting it to a host word.
+    fn positive_wide_lower_bound(
+        &mut self,
+        value: &BigInt,
+    ) -> Result<TermHandle, BoundedDenotationError> {
+        let zero = self.binary_term(false, 0)?;
+        let one = self.binary_integer(false, 1)?;
+        let one_term = self.constant(one);
+        let zero_lt_one = self.positive_order(0, 1)?;
+        let mut prefix = one;
+        let mut positive = zero_lt_one;
+        for bit in magnitude_bits(value).skip(1) {
+            let previous = self.constant(prefix);
+            let even = self.numeral_prefix(NumeralCtor::Double, prefix)?;
+            let doubled = self.constant(even);
+            let one_lt_even = self.law(CoreLaw::OddBeforeNextEven, &[zero, previous, positive])?;
+            positive = self.ord_trans(
+                true,
+                true,
+                zero,
+                one_term,
+                doubled,
+                zero_lt_one,
+                one_lt_even,
+            )?;
+            if bit {
+                let odd = self.numeral_prefix(NumeralCtor::Odd, prefix)?;
+                let next = self.constant(odd);
+                let even_lt_odd = self.law(CoreLaw::EvenBeforeOdd, &[previous])?;
+                positive =
+                    self.ord_trans(true, true, zero, doubled, next, positive, even_lt_odd)?;
+                prefix = odd;
+            } else {
+                prefix = even;
+            }
+        }
+        let upper = self.constant(prefix);
+        self.le_of_lt(zero, upper, positive)
     }
 
     fn positive_order(&mut self, lo: u128, hi: u128) -> Result<TermHandle, BoundedDenotationError> {
@@ -7559,7 +7669,8 @@ impl<'a> Elaboration<'a> {
                 };
                 if !propositions_match(ax, &proof.conclusion) {
                     return Err(cert_err!(ProofError::SemanticAxiomConclusionMismatch(
-                        *index
+                        *index,
+                        crate::StatementMismatch::between(&proof.conclusion, ax)
                     )));
                 }
                 Self::same_denotation(&mut self.denotation, ax, &proof.conclusion)?;
@@ -8225,7 +8336,10 @@ impl<'a> Elaboration<'a> {
             return Err(cert_err!(ProofError::UnknownAssumption(idx)));
         };
         if !propositions_match(a, concl) {
-            return Err(cert_err!(ProofError::AssumptionConclusionMismatch(idx)));
+            return Err(cert_err!(ProofError::AssumptionConclusionMismatch(
+                idx,
+                crate::StatementMismatch::between(concl, a)
+            )));
         }
         Self::same_denotation(&mut self.denotation, a, concl)?;
         self.rules.insert(AcceptedProofRule::Assumption);

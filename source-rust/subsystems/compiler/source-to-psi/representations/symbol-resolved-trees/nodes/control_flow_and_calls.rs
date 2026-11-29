@@ -315,6 +315,7 @@ pub mod control_flow {
                         guard: crate::source_resolved::statement::TransitionGuard::When(guard),
                         proof_selectors: Box::default(),
                         exit: Default::default(),
+                        subject_count: 0,
                         ends_dispatch: true,
                         source_span: Default::default(),
                     },
@@ -726,6 +727,9 @@ pub mod control_flow {
             pub guard: TransitionGuard,
             pub proof_selectors: Box<[OutcomeProofSelector]>,
             pub exit: TransitionExit,
+            /// Number of subjects in the authored dispatch, including wildcard components.
+            pub subject_count: u32,
+            /// The last arm owes coverage on every remaining arrival.
             pub ends_dispatch: bool,
             pub source_span: SourceSpan,
         }
@@ -1261,12 +1265,17 @@ pub mod control_flow {
                             .collect::<Vec<_>>();
                         let patterns = self.insert_transition_patterns(patterns);
                         self.insert(StatementNode::Transition(TableTransition {
+                            has_row_guard: matches!(
+                                transition.source_guard,
+                                Some(TransitionGuard::When(_))
+                            ),
                             patterns,
                             target,
                             continuation,
                             guard,
                             proof_selectors,
                             exit: transition.exit,
+                            subject_count: transition.subject_count,
                             ends_dispatch: transition.ends_dispatch,
                             source_span: transition.source_span,
                         }))
@@ -1487,12 +1496,17 @@ pub mod control_flow {
 
         #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
         pub struct TableTransition {
+            /// The combined guard tests the matched components before an authored row guard.
+            pub has_row_guard: bool,
             pub patterns: HandleSpan<TransitionPattern>,
             pub target: TransitionTargetHandle,
             pub continuation: TransitionTargetHandle,
             pub guard: TransitionGuardNode,
             pub proof_selectors: HandleSpan<TableOutcomeProofSelector>,
             pub exit: TransitionExit,
+            /// Number of subjects in the authored dispatch, including wildcard components.
+            pub subject_count: u32,
+            /// The last arm owes coverage on every remaining arrival.
             pub ends_dispatch: bool,
             pub source_span: SourceSpan,
         }
@@ -1500,12 +1514,14 @@ pub mod control_flow {
         impl Default for TableTransition {
             fn default() -> Self {
                 Self {
+                    has_row_guard: false,
                     patterns: HandleSpan::empty(),
                     target: TransitionTargetHandle::invalid(),
                     continuation: TransitionTargetHandle::invalid(),
                     guard: TransitionGuardNode::Always,
                     proof_selectors: HandleSpan::empty(),
                     exit: Default::default(),
+                    subject_count: 0,
                     ends_dispatch: true,
                     source_span: SourceSpan::default(),
                 }
@@ -1684,6 +1700,7 @@ pub mod control_flow {
                     guard: TransitionGuard::When(guard),
                     proof_selectors: Box::default(),
                     exit: Default::default(),
+                    subject_count: 0,
                     ends_dispatch: true,
                     source_span: Default::default(),
                 });

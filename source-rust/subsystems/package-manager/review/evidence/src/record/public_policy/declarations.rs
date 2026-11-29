@@ -115,6 +115,8 @@ pub struct PackagePolicyTypeAlias {
 pub struct PackagePolicyDataShape {
     pub identity: PackageReviewNominalIdentity,
     pub kind: PackageReviewDataKind,
+    /// Concrete cleanup selected for an intact value at its death edge.
+    pub cleanup: Option<PackageReviewNominalIdentity>,
     pub supply: language_core::DataSupplyMode,
     pub lifetime_parameter_count: usize,
     pub type_parameters: Vec<PackagePolicyTypeParameter>,

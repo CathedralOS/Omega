@@ -181,16 +181,57 @@ pub(crate) fn qualified_payload_free_case_type<'name>(
         return Ok(None);
     };
     let case_symbol = child_symbol_by_kinds(symbols, owner, &[SymbolKind::Variant], case);
-    if !case_symbol.is_valid()
-        || symbols
-            .child_handles(case_symbol)
-            .is_none_or(|mut children| {
-                children.any(|child| symbols.get(child).kind == SymbolKind::Field)
-            })
-    {
-        return Ok(None);
+    Ok(is_payload_free_variant(symbols, case_symbol).then_some((owner, case_symbol, case)))
+}
+
+pub(super) fn is_payload_free_variant(symbols: &SymbolTable, selected: SymbolHandle) -> bool {
+    selected.is_valid()
+        && symbols.get(selected).kind == SymbolKind::Variant
+        && symbols.child_handles(selected).is_some_and(|mut children| {
+            !children.any(|child| symbols.get(child).kind == SymbolKind::Field)
+        })
+}
+
+/// Once a payload-free constructor stands in a pattern, its head denotes the
+/// case declaration. Keep the written application on the pattern separately.
+pub(super) fn normalize_payload_free_head(
+    symbols: &SymbolTable,
+    expressions: &mut crate::source_resolved::expression::ExpressionTable,
+    head: crate::source_resolved::expression::ExpressionHandle,
+) -> Option<(
+    crate::source_resolved::expression::ExpressionHandle,
+    arena::Handle<crate::source_resolved::types::TypeReference>,
+)> {
+    use crate::source_resolved::expression::{ExpressionNode, TableNamePath};
+    if !head.is_valid() {
+        return None;
     }
-    Ok(Some((owner, case_symbol, case)))
+    let ExpressionNode::StructLiteral(literal) = expressions.expression(head) else {
+        return None;
+    };
+    let case = literal.case_symbol?;
+    if !literal.fields.is_empty()
+        || literal.zero_omitted_fields
+        || !is_payload_free_variant(symbols, case)
+    {
+        return None;
+    }
+    let application = literal.application_type;
+    let owner = literal.type_symbol;
+    let owner_name = literal.type_name.clone();
+    let member_name = literal.case_name.clone()?;
+    let mut members = arena::HandleSpan::empty();
+    expressions.push_name_path_member(&mut members, owner_name);
+    expressions.push_name_path_member(&mut members, member_name);
+    let selected = expressions.reserve_name_path_member_symbols(2);
+    expressions.set_name_path_member_symbol_at_offset(selected, 0, owner);
+    expressions.set_name_path_member_symbol_at_offset(selected, 1, case);
+    // Other graph edges may still use the literal as a value. Give this
+    // pattern its own selector with the same source and selection provenance.
+    let selector = expressions.copy_from_self(head);
+    *expressions.expression_mut(selector) =
+        ExpressionNode::Name(TableNamePath::new(members, selected, owner, case));
+    Some((selector, application))
 }
 
 pub(super) fn top_level_symbol_by_kinds(
@@ -333,6 +374,7 @@ pub(crate) enum DomainMembership {
     /// Typing uses the subject's applied carrier to select among these domains.
     Multiple {
         first: SymbolHandle,
+        second: SymbolHandle,
     },
 }
 
@@ -350,15 +392,14 @@ pub(crate) fn membership_domain_lookup(
         |_| true,
     ) {
         SymbolLookup::Unique(symbol) => vec![symbol],
-        SymbolLookup::Ambiguous { first, .. } => return DomainMembership::Multiple { first },
+        SymbolLookup::Ambiguous { first, second } => {
+            return DomainMembership::Multiple { first, second };
+        }
         SymbolLookup::NotFound => Vec::new(),
     };
-    if !name.starts_with('|')
-        && let Some(children) = symbols.child_handles(symbols.root())
-    {
-        for symbol in children {
-            if symbols.get(symbol).kind != SymbolKind::Domain
-                || candidates.contains(&symbol)
+    if !name.starts_with('|') {
+        for symbol in symbols.root_domain_children() {
+            if candidates.contains(&symbol)
                 || !symbols.source_reference_can_see_symbol(reference, symbol)
                 || !domain_name_reaches(symbols, symbol, symbols.name(symbol), name, reference)
             {
@@ -370,7 +411,10 @@ pub(crate) fn membership_domain_lookup(
     match candidates.as_slice() {
         [] => DomainMembership::NotFound,
         [symbol] => DomainMembership::Unique(*symbol),
-        [first, ..] => DomainMembership::Multiple { first: *first },
+        [first, second, ..] => DomainMembership::Multiple {
+            first: *first,
+            second: *second,
+        },
     }
 }
 

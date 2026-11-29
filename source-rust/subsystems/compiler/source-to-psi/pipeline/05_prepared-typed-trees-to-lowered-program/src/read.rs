@@ -321,6 +321,8 @@ pub(crate) struct Program<'t> {
     pub(crate) template_bodies: Vec<(MachineId, templates::TemplateBody)>,
     /// Each quotient of mathematical data read so far (`quotients`).
     pub(crate) quotients: Vec<quotients::QuotientRecord>,
+    /// Proof-only field domains allocated while reading mathematical records.
+    mathematical_fields: Vec<(mathematics::FieldDomain, StructuralTypeId)>,
     /// Each executable quotient of custody-free copyable data read so far (`quotients`).
     pub(crate) executable_quotients: Vec<quotients::ExecutableQuotient>,
     /// Each Identity of two classes of an executable quotient a contract
@@ -394,6 +396,9 @@ pub(crate) struct Program<'t> {
     reading_schema: bool,
     /// Runtime carriers keep their original binder even in applied callees.
     rigid_storage: Vec<Option<type_parameters::ParameterStorage>>,
+    /// Mathematical roots share one signature. Each open declaration binds
+    /// fresh types even when another declaration uses the same parameter name.
+    mathematical_type_binders: Vec<SymbolHandle>,
     /// Binds sibling operations while reading a law supplied by this record.
     clause_supplier: Option<SymbolHandle>,
     /// The implementation whose rows a requirement's clauses name while its
@@ -669,6 +674,7 @@ impl<'t> Program<'t> {
             reading_template: None,
             template_bodies: Vec::new(),
             quotients: Vec::new(),
+            mathematical_fields: Vec::new(),
             executable_quotients: Vec::new(),
             quotient_soundness: Vec::new(),
             applied_operations: Vec::new(),
@@ -691,6 +697,7 @@ impl<'t> Program<'t> {
             source_scope: Default::default(),
             reading_schema: false,
             rigid_storage: Vec::new(),
+            mathematical_type_binders: Vec::new(),
             clause_supplier: None,
             witness_conformance: None,
             nominal_calls: Vec::new(),
@@ -2747,7 +2754,7 @@ mod tests {
             head,
             ..Default::default()
         };
-        let detail = |pattern: TableDestructurePattern| {
+        let mut detail = |pattern: TableDestructurePattern| {
             let refusal = program
                 .case_pattern(
                     id,

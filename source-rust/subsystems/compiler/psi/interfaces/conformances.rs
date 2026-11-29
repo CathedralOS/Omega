@@ -212,14 +212,14 @@ fn callable_result_bytes(result: ClosedConformanceCallableResult) -> Vec<u8> {
                     (IntegerCarrier::Fixed, IntegerSign::Signed) => 1,
                     (IntegerCarrier::Fixed, IntegerSign::Unsigned) => 2,
                     (IntegerCarrier::Address, IntegerSign::Unsigned) => 3,
+                    (IntegerCarrier::Unbounded, IntegerSign::Signed) => 4,
+                    (IntegerCarrier::Unbounded, IntegerSign::Unsigned) => 5,
                     (IntegerCarrier::Address, IntegerSign::Signed) => {
                         unreachable!("address carriers are unsigned")
                     }
                 },
             ];
-            integer
-                .width()
-                .write_identity(|width| bytes.extend_from_slice(width));
+            integer.write_width_identity(|width| bytes.extend_from_slice(width));
             bytes
         }
         ClosedConformanceCallableResult::Scalar(ScalarType::IeeeFloat(format)) => vec![

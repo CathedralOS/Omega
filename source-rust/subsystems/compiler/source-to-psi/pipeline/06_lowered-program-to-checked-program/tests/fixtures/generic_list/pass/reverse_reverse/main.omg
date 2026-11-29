@@ -1,0 +1,44 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data List<T> {
+    case Nil;
+    case Cons(head: T, tail: List<T>);
+}
+
+// Move the head to the accumulator at each recursive step, as in Lean's
+// List.reverseAux.
+machine reverse_aux<T>(xs: List<T>, ys: List<T>) -> List<T>
+terminates by xs
+{
+    transition xs {
+        List::Nil -> (ys),
+        List::Cons { head, tail } -> (reverse_aux::<T>(tail, List::Cons { head: head, tail: ys }))
+    }
+}
+
+machine reverse<T>(xs: List<T>) -> List<T> {
+    transition { _ -> (reverse_aux::<T>(xs, List::Nil)) }
+}
+
+// Quantifying over the accumulator lets the Cons case use the induction
+// hypothesis on the tail with the new head already in the accumulator.
+machine aux_twice<T>(xs: List<T>, ys: List<T>)
+terminates by xs
+ensures |proof|::Identity::<List<T>>(
+    reverse_aux::<T>(reverse_aux::<T>(xs, ys), List::Nil), reverse_aux::<T>(ys, xs))
+{
+    transition xs {
+        List::Nil -> done(),
+        List::Cons { head, tail } -> step(head, tail, ys)
+    }
+    machine done() {}
+    machine step(head: T, tail: List<T>, ys: List<T>) {
+        aux_twice::<T>(tail, List::Cons { head: head, tail: ys });
+    }
+}
+
+public machine reverse_reverse<T>(xs: List<T>)
+ensures |proof|::Identity::<List<T>>(reverse::<T>(reverse::<T>(xs)), xs)
+{
+    aux_twice::<T>(xs, List::Nil);
+}

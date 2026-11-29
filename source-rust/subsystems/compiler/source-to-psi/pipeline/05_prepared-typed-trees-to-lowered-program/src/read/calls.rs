@@ -1807,10 +1807,19 @@ impl<'t> Program<'t> {
         let machine = self.machine_symbol(callee)?;
         // The requirement's clauses name rows of the selected body's
         // implementation, such as the `equals` a law is about.
-        let conformance = self
-            .typed
-            .owned_conformance_realization(machine)
-            .map(|(conformance, _)| conformance.symbol);
+        let implementation = self.typed.owned_conformance_realization(machine);
+        let conformance = implementation.map(|(conformance, _)| conformance.symbol);
+        let evidence_comparison = implementation.is_some_and(|(conformance, row)| {
+            use language_core::sealed_intrinsics::SealedIntrinsic::{
+                EqualityEvidence, EqualityProtocol,
+            };
+            self.typed
+                .symbols
+                .sealed_intrinsic(conformance.trait_symbol)
+                == Some(EqualityEvidence)
+                && self.typed.symbols.sealed_intrinsic(row.declaring_trait)
+                    == Some(EqualityProtocol)
+        });
         let outer = std::mem::replace(&mut self.witness_conformance, conformance);
         let required = self.requirement_signature(
             id,
@@ -1822,7 +1831,12 @@ impl<'t> Program<'t> {
             },
         );
         self.witness_conformance = outer;
-        let (required, _) = required?;
+        let (mut required, _) = required?;
+        if evidence_comparison {
+            required.termination = crate::body::Termination::Promised;
+            required.reaches = crate::Ceiling::Authored(Vec::new());
+            required.crashes = crate::body::CrashCeiling::DeclaredNone;
+        }
         let supplied = self
             .signatures
             .get(callee)
@@ -1856,7 +1870,14 @@ impl<'t> Program<'t> {
         else {
             return unserved("selected call lost its complete implementation operand identity");
         };
-        let envelope = self.signature_envelope(id, required_source)?;
+        let mut envelope = self.signature_envelope(id, required_source)?;
+        if evidence_comparison {
+            // The equality evidence bound promises its inherited comparison is
+            // total. Carry that guarantee into the selected public call header.
+            envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            };
+        }
         let required_contract = self.declaration_signatures.push(required);
         if self.declaration_envelopes.push(envelope) != required_contract {
             return unserved("selected contract lost its complete envelope coordinate");
@@ -3013,8 +3034,24 @@ impl<'t> Program<'t> {
         } else {
             None
         };
+        let typed = self.typed;
+        let owner = self.machine_symbol(id)?;
+        let evidence = receiver
+            .filter(|receiver| {
+                typed.symbols.get(*receiver).kind == symbols::SymbolKind::ConformanceParameter
+            })
+            .map(|supplier| {
+                typed
+                    .evidence_bound_requirement(owner, supplier, target)
+                    .map_err(|why| super::unavailable(id, why))?
+                    .map(|required| (supplier, required))
+                    .ok_or_else(|| unserved("call is outside its evidence bound"))
+            })
+            .transpose()?;
         let requirement = if let Some((_, _, signature)) = &record {
             signature
+        } else if let Some((_, required)) = &evidence {
+            required.signature
         } else {
             match self.typed.evidence_requirement_declaration(target) {
                 Ok(Some(requirement)) => requirement,
@@ -3077,6 +3114,25 @@ impl<'t> Program<'t> {
         )?;
         let callee = if let Some((receiver, position, _)) = record.as_ref() {
             self.record_requirement(*receiver, *position, requirement, &value_arguments)?
+        } else if let Some((supplier, required)) = evidence {
+            // The law's type parameters and its sibling comparison belong to
+            // this application of this evidence binder.
+            let mut supplied = Vec::new();
+            for parameter in typed.trait_type_parameters(required.application.declaration) {
+                if parameter.kind == crate::source_state::data::TypeParameterKind::Type {
+                    let reference = required
+                        .application
+                        .parameter_argument(typed, parameter.symbol);
+                    supplied.push((parameter.symbol, self.value_type(id, reference)?));
+                }
+            }
+            let enclosing = self.scope.len();
+            self.scope.extend(supplied);
+            let previous = self.clause_supplier.replace(supplier);
+            let callee = self.binder_requirement(target, requirement, &value_arguments);
+            self.clause_supplier = previous;
+            self.scope.truncate(enclosing);
+            callee?
         } else if self
             .typed
             .retained_static_machine_contract(target)
@@ -3086,14 +3142,8 @@ impl<'t> Program<'t> {
         } else {
             self.requirement(requirement, &value_arguments)?
         };
-        let owner = self.machine_symbol(id)?;
-        let parameters = self.typed.declaration_type_parameters(owner);
-        let mut parameter = record.as_ref().map_or(target, |(receiver, _, _)| *receiver);
-        while parameter.is_valid()
-            && !parameters
-                .iter()
-                .any(|declared| declared.symbol == parameter)
-        {
+        let mut parameter = receiver.unwrap_or(target);
+        while parameter.is_valid() && self.static_parameter_position(owner, parameter).is_none() {
             parameter = self.typed.symbols.get(parameter).parent;
         }
         let position = parameter
@@ -4475,10 +4525,7 @@ impl<'t> Program<'t> {
                 {
                     return unserved("argument for a borrowed formal that is not a borrow");
                 }
-                if access == ReferenceAccess::Mutable
-                    && lender.borrowed.is_none()
-                    && !lender.assignable
-                {
+                if access.is_exclusive() && lender.borrowed.is_none() && !lender.assignable {
                     return unserved("exclusive loan of an immutable binding");
                 }
             } else if !(explicit && matches!(root.kind, ExpressionKind::OwnedTemporary { .. })) {

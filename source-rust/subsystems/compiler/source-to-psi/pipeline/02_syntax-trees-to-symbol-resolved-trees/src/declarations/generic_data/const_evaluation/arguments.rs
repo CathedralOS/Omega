@@ -339,7 +339,7 @@ pub(in crate::resolution::declarations::generic_data) fn const_arguments_fit_dec
             let Some(integer_type) = const_integer_type(syntax, *parameter_type, selection) else {
                 return false;
             };
-            integer_type.value_carrier().admits(&value)
+            integer_type.admits(&value)
         })
 }
 
@@ -601,6 +601,9 @@ pub(in crate::resolution::declarations::generic_data) fn const_integer_type(
     match selection?.builtin_type(syntax, name)? {
         symbols::BuiltinTypeAtom::Integer(carrier) => Some(LandedIntegerType::Fixed(carrier)),
         symbols::BuiltinTypeAtom::Address => Some(LandedIntegerType::Addr),
+        symbols::BuiltinTypeAtom::UnboundedInteger(sign) => {
+            Some(LandedIntegerType::Unbounded(sign))
+        }
         _ => None,
     }
 }
@@ -613,7 +616,7 @@ pub(crate) fn validate_declared_integer(
     if value.bit_length() > super::values::MAXIMUM_CONST_INTEGER_BITS {
         return Err("integer constant exceeds its canonical-value resource budget".to_owned());
     }
-    if !integer_type.value_carrier().admits(value) {
+    if !integer_type.admits(value) {
         return Err(format!(
             "integer value `{value}` is outside the declared `{}` range",
             integer_type.name()
@@ -655,7 +658,10 @@ pub(in crate::resolution::declarations::generic_data) fn evaluate_declared_width
             "shifts and bitwise operators require a declared integer const type".to_string(),
         );
     };
-    if !integer_type.value_carrier().admits(left) {
+    let width = integer_type
+        .bit_width()
+        .ok_or("word operations require a fixed width")?;
+    if !integer_type.admits(left) {
         return Err(format!(
             "left operand `{left}` is outside the declared `{}` range",
             integer_type.name()
@@ -666,7 +672,7 @@ pub(in crate::resolution::declarations::generic_data) fn evaluate_declared_width
         BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight => {
             let amount = right
                 .to_u64()
-                .filter(|amount| *amount < integer_type.bit_width())
+                .filter(|amount| *amount < width)
                 .ok_or_else(|| {
                     format!(
                         "shift count must be non-negative and below the declared `{}` width",
@@ -692,7 +698,7 @@ pub(in crate::resolution::declarations::generic_data) fn evaluate_declared_width
                 })
                 .ok_or("left shift exceeds the const-evaluation resource budget")?;
             let shifted = left.shl_bits(amount);
-            if !integer_type.value_carrier().admits(&shifted) {
+            if !integer_type.admits(&shifted) {
                 return Err(format!(
                     "left shift exceeds the declared `{}` range",
                     integer_type.name()
@@ -701,7 +707,7 @@ pub(in crate::resolution::declarations::generic_data) fn evaluate_declared_width
             Ok(shifted)
         }
         BinaryOperator::BitwiseAnd | BinaryOperator::BitwiseOr | BinaryOperator::BitwiseXor => {
-            if !integer_type.value_carrier().admits(right) {
+            if !integer_type.admits(right) {
                 return Err(format!(
                     "right operand `{right}` is outside the declared `{}` range",
                     integer_type.name()

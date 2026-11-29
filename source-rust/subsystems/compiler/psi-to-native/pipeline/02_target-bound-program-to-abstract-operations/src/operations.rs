@@ -594,37 +594,38 @@ mod machine {
                             machine,
                             destination,
                         )
-                        .or_else(|| {
-                            super::structural_scalar_fields::owned_storage_destination(
-                                machine,
-                                destination,
-                            )
-                        })
                         .ok_or_else(invalid)?;
                         let Some(scalar_type) = value_types.get(&value).copied() else {
                             return Err(invalid());
                         };
-                        let valid_destination = destination.parameter().is_none_or(|parameter| {
-                            matches!(
-                                parameter.access,
-                                terminal_psi::StructuralAccess::Owned
-                                    | terminal_psi::StructuralAccess::MutableBorrow
-                                    | terminal_psi::StructuralAccess::WriteOnlyBorrow
-                            )
-                        }) && (destination.multiplicity()
-                            == terminal_psi::StructuralMultiplicity::Unrestricted
-                            || (!path.is_empty()
-                                && destination.multiplicity()
-                                    == terminal_psi::StructuralMultiplicity::Affine))
-                            && machine
-                                .entry_claims
-                                .iter()
-                                .all(|claim| claim.input != destination.place())
-                            && machine
+                        let access = destination
+                            .parameter()
+                            .map_or(terminal_psi::StructuralAccess::Owned, |parameter| {
+                                parameter.access
+                            });
+                        if !terminal_semantics::reference_source_projection_accessible(
+                            structural_types.iter(),
+                            destination.structural_type(),
+                            destination.multiplicity(),
+                            access,
+                            &path,
+                            terminal_psi::StructuralAccess::WriteOnlyBorrow,
+                        ) {
+                            return Err(invalid());
+                        }
+                        let has_claims = machine
+                            .entry_claims
+                            .iter()
+                            .any(|claim| claim.input == destination.place())
+                            || machine
                                 .content_entry_claims
                                 .iter()
-                                .all(|claim| claim.input.root != destination.place());
-                        if !valid_destination {
+                                .any(|claim| claim.input.root == destination.place());
+                        if !terminal_semantics::primitive_store_preserves_custody(
+                            destination.multiplicity(),
+                            has_claims,
+                            &path,
+                        ) {
                             return Err(invalid());
                         }
                         if super::primitive_projection::leaf_type(
@@ -1316,6 +1317,7 @@ mod machine {
                             machine,
                             structural_types,
                             module,
+                            packages,
                             value_types,
                         )
                     }

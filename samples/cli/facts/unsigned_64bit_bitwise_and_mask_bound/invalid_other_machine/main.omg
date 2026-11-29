@@ -12,9 +12,8 @@ requires value >= 40u64 && value <= 63u64
     }
 }
 
-data Relay {}
 
-machine Relay::forward(m: u64) -> u64
+machine forward(m: u64) -> u64
 requires m >= 40u64 && m <= 64u64
 ensures result >= 40u64 && result <= 64u64
 {
@@ -28,7 +27,7 @@ machine exercise(raw: u64) -> u64 crashes Trap {
         _ -> bad()
     }
     machine step(m: u64) -> u64 {
-        let relayed: u64 = Relay::forward(m);
+        let relayed: u64 = forward(m);
         verify_masked(relayed)
     }
     machine bad() -> u64 { crash Trap; }

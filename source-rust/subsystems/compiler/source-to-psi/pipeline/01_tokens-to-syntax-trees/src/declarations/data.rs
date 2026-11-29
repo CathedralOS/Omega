@@ -51,12 +51,14 @@ pub(crate) fn parse_data_family<'tokens, 'source>(
 }
 
 mod nested;
+mod owner;
 use nested::{NestedData, ScopeStart};
+use owner::DataOwner;
 
 fn parse_data_definition<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-    owner: Option<&str>,
+    owner: Option<&DataOwner>,
     family: &mut NestedData,
 ) -> ParseResult<'tokens, 'source, Item> {
     let (leaf, mut input) = input.take_identifier()?;
@@ -67,10 +69,10 @@ fn parse_data_definition<'tokens, 'source>(
     }
     let name = match owner {
         Some(owner) => Identifier::new(
-            format!("{owner}::{}", leaf.as_str(syntax_trees)),
+            format!("{}::{}", owner.qualified, leaf.as_str(syntax_trees)),
             leaf.source_span(),
         ),
-        None => leaf,
+        None => leaf.clone(),
     };
     let scope_start = ScopeStart::at(syntax_trees);
     let (generic_parameters, next) =
@@ -83,6 +85,17 @@ fn parse_data_definition<'tokens, 'source>(
     let ((), next) = parse_machine_parameter_contracts(syntax_trees, type_parameters, input)?;
     validate_machine_parameter_contracts(syntax_trees, type_parameters, next)?;
     input = next;
+    let scope = DataOwner {
+        leaf,
+        qualified: name.as_str(syntax_trees).to_owned(),
+        parent: owner,
+        lifetimes: &lifetime_parameters,
+        parameters: type_parameters,
+        bounds: &generic_parameters.conformance_bounds,
+    };
+    let hidden = scope.hidden_parameters(syntax_trees);
+    let (lifetime_parameters, type_parameters, conformance_bounds) =
+        scope.header(syntax_trees, &hidden);
     let (cleanup_selection, next) =
         crate::declarations::domains::parse_cleanup_selection(syntax_trees, input)?;
     input = next;
@@ -136,13 +149,14 @@ fn parse_data_definition<'tokens, 'source>(
                     "a transparent type alias inherits its expansion's cleanup; it may assert only `copy` or `linear`",
                 ));
             }
+            family.finish_scope(syntax_trees, &scope_start, hidden);
             return Ok((
                 Item::TypeAlias(TypeAliasDefinition {
                     name,
                     is_public: false,
                     lifetime_parameters,
                     type_parameters,
-                    conformance_bounds: generic_parameters.conformance_bounds,
+                    conformance_bounds,
                     authored_expansion: carrier,
                     expansion: carrier,
                     asserted_multiplicity: (properties.multiplicity
@@ -193,6 +207,7 @@ fn parse_data_definition<'tokens, 'source>(
             None
         };
         input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+        family.finish_scope(syntax_trees, &scope_start, hidden);
         return Ok((
             Item::Data(DataDefinition {
                 name,
@@ -200,7 +215,7 @@ fn parse_data_definition<'tokens, 'source>(
                 supply_mode: language_core::DataSupplyMode::CheckedShape,
                 lifetime_parameters,
                 type_parameters,
-                conformance_bounds: generic_parameters.conformance_bounds,
+                conformance_bounds,
                 generic_instance: None,
                 properties,
                 cleanup_selection,
@@ -237,29 +252,12 @@ fn parse_data_definition<'tokens, 'source>(
         ));
     }
 
-    let qualified_name = name.as_str(syntax_trees).to_owned();
     let mut nested_names = Vec::new();
-    let body = input;
-    let (members, input) = parse_data_members(
-        syntax_trees,
-        input,
-        &qualified_name,
-        &mut nested_names,
-        family,
-    )?;
-    // A nested declaration takes its owner's static parameters into its
-    // identity, `Envelope<u32>::Body` (data_and_literals.md, "Generic
-    // context"). Hoisting it under the bare owner name would give
-    // `Envelope<u32>::Body` and `Envelope<bool>::Body` one identity.
-    if !nested_names.is_empty() && (!type_parameters.is_empty() || !lifetime_parameters.is_empty())
-    {
-        return Err(body.error_here(
-            "not supported yet: a data declaration nested in an owner with static parameters; \
-             declare it at module scope and pass the parameters it uses",
-        ));
-    }
+    let (members, input) =
+        parse_data_members(syntax_trees, input, &scope, &mut nested_names, family)?;
     let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
-    family.qualify_names(syntax_trees, scope_start, &qualified_name, &nested_names);
+    family.finish_scope(syntax_trees, &scope_start, hidden);
+    family.qualify_names(syntax_trees, scope_start, &scope, &nested_names);
 
     Ok((
         Item::Data(DataDefinition {
@@ -268,7 +266,7 @@ fn parse_data_definition<'tokens, 'source>(
             supply_mode: language_core::DataSupplyMode::CheckedShape,
             lifetime_parameters,
             type_parameters,
-            conformance_bounds: generic_parameters.conformance_bounds,
+            conformance_bounds,
             generic_instance: None,
             properties,
             cleanup_selection,
@@ -342,7 +340,7 @@ fn take_retired_identity<'tokens, 'source>(
 fn parse_data_members<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut input: Input<'tokens, 'source>,
-    owner: &str,
+    owner: &DataOwner,
     nested_names: &mut Vec<Identifier>,
     family: &mut NestedData,
 ) -> ParseResult<'tokens, 'source, HandleSpan<DataMember>> {
@@ -394,7 +392,7 @@ fn parse_data_members<'tokens, 'source>(
 fn parse_nested_data<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-    owner: &str,
+    owner: &DataOwner,
     nested_names: &mut Vec<Identifier>,
     family: &mut NestedData,
 ) -> ParseResult<'tokens, 'source, Identifier> {
@@ -418,27 +416,21 @@ fn parse_nested_data<'tokens, 'source>(
 fn parse_inline_nested_data<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-    owner: &str,
+    owner: &DataOwner,
     nested_names: &mut Vec<Identifier>,
     family: &mut NestedData,
 ) -> ParseResult<'tokens, 'source, TypeReferenceHandle> {
     let declaration = input.take_keyword(tokens::KeywordKind::Data, "data")?;
-    let (name, rest) = parse_nested_data(syntax_trees, declaration, owner, nested_names, family)?;
-    let introduces_parameters = match family.declarations.last() {
-        Some(Item::Data(data)) => {
-            data.quotient.is_some()
-                || !data.type_parameters.is_empty()
-                || !data.lifetime_parameters.is_empty()
-        }
-        _ => true,
-    };
+    let (leaf, after_name) = declaration.take_identifier()?;
+    let (_, rest) = parse_nested_data(syntax_trees, declaration, owner, nested_names, family)?;
+    let introduces_parameters = after_name.at_punctuation(PunctuationKind::Less)
+        || !matches!(family.declarations.last(), Some(Item::Data(data)) if data.quotient.is_none());
     if introduces_parameters {
         return Err(declaration.error_here(
             "a type declared with its field takes no parameters and has a `{ ... }` body; declare it separately and apply it at the field",
         ));
     }
-    let reference = syntax_trees.type_references.insert_named(name);
-    family.qualified_types.push(reference);
+    let reference = syntax_trees.type_references.insert_named(leaf);
     Ok((reference, rest))
 }
 
@@ -540,7 +532,7 @@ fn take_optional_identity<'tokens, 'source>(
 fn parse_data_member<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-    owner: &str,
+    owner: &DataOwner,
     nested_names: &mut Vec<Identifier>,
     family: &mut NestedData,
 ) -> ParseResult<'tokens, 'source, DataMember> {
@@ -643,7 +635,7 @@ fn parse_case_member<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     identity: Option<u64>,
-    owner: &str,
+    owner: &DataOwner,
     nested_names: &mut Vec<Identifier>,
     family: &mut NestedData,
 ) -> ParseResult<'tokens, 'source, DataMember> {
@@ -686,7 +678,7 @@ fn parse_case_member<'tokens, 'source>(
 fn parse_case_payload_fields<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-    owner: &str,
+    owner: &DataOwner,
     nested_names: &mut Vec<Identifier>,
     family: &mut NestedData,
 ) -> ParseResult<'tokens, 'source, (HandleSpan<DataField>, Vec<u64>)> {

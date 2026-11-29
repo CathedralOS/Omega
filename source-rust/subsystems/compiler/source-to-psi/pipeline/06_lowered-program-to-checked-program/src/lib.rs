@@ -2673,8 +2673,7 @@ fn storage_conjuncts(
 /// that another caller never reads and so has no value for.
 ///
 /// Only `Unbound::Unproved` parts are dropped. A clause form this route does
-/// not serve, or a refused name, still refuses. Premises keep `substitute`:
-/// dropping a part there would assume more than the clause says.
+/// not serve, or a refused name, still refuses.
 pub(crate) fn substitute_goal(
     clause: &Proposition,
     bindings: &mut dyn Bindings<Error = Unbound>,
@@ -2688,7 +2687,7 @@ pub(crate) fn substitute_goal(
                 Proposition::Conjunction(_) | Proposition::Disjunction(_)
             ) =>
         {
-            goal_from_observed_parts(clause, bindings)
+            from_observed_parts(clause, bindings, Observation::Goal)
         }
         // An erased actual can make a previously scalar equality mention
         // a declaration application. Use the same typed form as authored
@@ -2705,14 +2704,46 @@ pub(crate) fn substitute_goal(
     }
 }
 
-fn goal_from_observed_parts(
+/// A read may name one leaf of a value whose type constrains several.
+/// Observing fewer conjuncts weakens a premise. Each still follows from
+/// the original clause; every alternative of a disjunction remains necessary.
+pub(crate) fn substitute_observed_premise(
     clause: &Proposition,
     bindings: &mut dyn Bindings<Error = Unbound>,
+) -> Result<Proposition, Unbound> {
+    match substitute(clause, bindings) {
+        Err(Unbound::Unproved(_))
+            if matches!(
+                clause,
+                Proposition::Conjunction(_) | Proposition::Disjunction(_)
+            ) =>
+        {
+            from_observed_parts(clause, bindings, Observation::Premise)
+        }
+        result => result,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Observation {
+    Goal,
+    Premise,
+}
+
+fn from_observed_parts(
+    clause: &Proposition,
+    bindings: &mut dyn Bindings<Error = Unbound>,
+    observation: Observation,
 ) -> Result<Proposition, Unbound> {
     let (parts, conjunction) = match clause {
         Proposition::Conjunction(parts) => (parts, true),
         Proposition::Disjunction(parts) => (parts, false),
-        _ => return substitute_sufficient_clause(clause, bindings),
+        _ => {
+            return match observation {
+                Observation::Goal => substitute_sufficient_clause(clause, bindings),
+                Observation::Premise => substitute(clause, bindings),
+            };
+        }
     };
     let (deciding, unit) = if conjunction {
         (Proposition::Falsehood, Proposition::Truth)
@@ -2722,11 +2753,10 @@ fn goal_from_observed_parts(
     let mut kept = Vec::with_capacity(parts.len());
     let mut unstated = None;
     for part in parts {
-        match goal_from_observed_parts(part, bindings) {
+        match from_observed_parts(part, bindings, observation) {
             Ok(part) if part == deciding => return Ok(deciding),
             Ok(part) if part == unit => {}
             Ok(part) => kept.push(part),
-            // A conjunct is owed whatever the others say.
             Err(Unbound::Unproved(detail)) => {
                 unstated = unstated.or(Some(Unbound::Unproved(detail)))
             }
@@ -2734,7 +2764,7 @@ fn goal_from_observed_parts(
         }
     }
     if let Some(unbound) = unstated
-        && (conjunction || kept.is_empty())
+        && (matches!(observation, Observation::Goal) == conjunction || kept.is_empty())
     {
         return Err(unbound);
     }
@@ -2824,6 +2854,12 @@ impl Bindings for ErasedTerms<'_> {
     type Error = Unbound;
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Unbound> {
         self.runtime.whole_input(root)
+    }
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Unbound> {
+        self.runtime.identity_input(subject)
     }
     fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
         self.runtime.validate_float_meaning_source(source)
@@ -4263,7 +4299,7 @@ fn verify_certificate(
             id,
             obligation,
             UnprovedCause::KernelRefused,
-            format!("kernel {error:?}"),
+            format!("kernel {error}"),
         )
     })
 }

@@ -12,9 +12,24 @@ use terminal_psi::static_reach::StaticReachParameter;
 use super::Program;
 use crate::Unserved;
 
-struct Origin {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StaticParameter<'a> {
+    Declared(&'a TypeParameter),
+    Evidence(&'a crate::source_state::machine::GenericConformanceBound),
+}
+
+impl StaticParameter<'_> {
+    fn symbol(self) -> SymbolHandle {
+        match self {
+            Self::Declared(parameter) => parameter.symbol,
+            Self::Evidence(bound) => bound.binder,
+        }
+    }
+}
+
+struct Origin<'a> {
     owner: MachineId,
-    declaration: TypeParameter,
+    declaration: StaticParameter<'a>,
     requirements: Vec<MachineId>,
 }
 
@@ -26,16 +41,42 @@ fn unavailable(owner: MachineId, reason: &'static str) -> crate::Refusal {
     refuse_at(owner, Unserved::Declaration(reason))
 }
 
-impl Program<'_> {
-    fn static_parameter(&self, owner: MachineId, position: u32) -> Checked<TypeParameter> {
+impl<'t> Program<'t> {
+    fn static_parameter_roster(
+        &self,
+        owner: SymbolHandle,
+    ) -> impl Iterator<Item = StaticParameter<'t>> {
+        let ordinary = self.typed.declaration_type_parameters(owner);
+        ordinary.iter().map(StaticParameter::Declared).chain(
+            self.typed
+                .callable_conformance_bounds(owner)
+                .unwrap_or_default()
+                .iter()
+                .filter(move |bound| {
+                    !ordinary
+                        .iter()
+                        .any(|parameter| parameter.symbol == bound.binder)
+                })
+                .map(StaticParameter::Evidence),
+        )
+    }
+
+    pub(super) fn static_parameter_position(
+        &self,
+        owner: SymbolHandle,
+        parameter: SymbolHandle,
+    ) -> Option<usize> {
+        self.static_parameter_roster(owner)
+            .position(|declared| declared.symbol() == parameter)
+    }
+
+    fn static_parameter(&self, owner: MachineId, position: u32) -> Checked<StaticParameter<'t>> {
         let symbol = self
             .symbols
             .get(owner)
             .ok_or_else(|| unavailable(owner, "static callback context lost its source machine"))?;
-        self.typed
-            .declaration_type_parameters(*symbol)
-            .get(position as usize)
-            .cloned()
+        self.static_parameter_roster(*symbol)
+            .nth(position as usize)
             .ok_or_else(|| {
                 unavailable(owner, "static callback context lost its original parameter")
             })
@@ -43,14 +84,19 @@ impl Program<'_> {
 
     fn same_static_parameter(
         &self,
-        origin: &Origin,
+        origin: &Origin<'_>,
         owner: MachineId,
-        declaration: &TypeParameter,
+        declaration: StaticParameter<'_>,
     ) -> Checked<bool> {
-        let first = &origin.declaration;
+        let first = origin.declaration;
         if first == declaration {
             return Ok(true);
         }
+        let (StaticParameter::Declared(first), StaticParameter::Declared(declaration)) =
+            (first, declaration)
+        else {
+            return Ok(false);
+        };
         if first.symbol != declaration.symbol
             || first.name != declaration.name
             || first.bounds != declaration.bounds
@@ -82,22 +128,22 @@ impl Program<'_> {
             declared.push((declaration, row.requirement, row.owner));
         }
         declared.sort_unstable_by_key(|(declaration, requirement, _)| {
-            (symbol_key(declaration.symbol), *requirement)
+            (symbol_key(declaration.symbol()), *requirement)
         });
         let mut origins: Vec<Origin> = Vec::new();
         for (declaration, requirement, owner) in declared {
             if origins
                 .last()
-                .is_none_or(|origin| origin.declaration.symbol != declaration.symbol)
+                .is_none_or(|origin| origin.declaration.symbol() != declaration.symbol())
             {
                 origins.push(Origin {
                     owner,
-                    declaration: declaration.clone(),
+                    declaration,
                     requirements: Vec::new(),
                 });
             }
             let origin = origins.last_mut().expect("the new origin exists");
-            if !self.same_static_parameter(origin, owner, &declaration)? {
+            if !self.same_static_parameter(origin, owner, declaration)? {
                 return Err(unavailable(
                     owner,
                     "static callback context changed its original declaration",
@@ -114,15 +160,10 @@ impl Program<'_> {
         let mut positions = Vec::new();
         let mut parameters = Vec::new();
         for (owner, symbol) in self.symbols.iter() {
-            for (position, declaration) in self
-                .typed
-                .declaration_type_parameters(*symbol)
-                .iter()
-                .enumerate()
-            {
+            for (position, declaration) in self.static_parameter_roster(*symbol).enumerate() {
                 let Ok(origin) = origins
-                    .binary_search_by_key(&symbol_key(declaration.symbol), |origin| {
-                        symbol_key(origin.declaration.symbol)
+                    .binary_search_by_key(&symbol_key(declaration.symbol()), |origin| {
+                        symbol_key(origin.declaration.symbol())
                     })
                 else {
                     continue;
@@ -137,7 +178,7 @@ impl Program<'_> {
                 let position = u32::try_from(position).map_err(|_| {
                     unavailable(owner, "static callback context has too many parameters")
                 })?;
-                positions.push(((owner, symbol_key(declaration.symbol)), position));
+                positions.push(((owner, symbol_key(declaration.symbol())), position));
                 parameters.extend(origin.requirements.iter().map(|&requirement| {
                     StaticReachParameter {
                         owner,
@@ -185,7 +226,7 @@ impl Program<'_> {
                 ));
             }
             positions
-                .binary_search_by_key(&(owner, symbol_key(declaration.symbol)), |(key, _)| *key)
+                .binary_search_by_key(&(owner, symbol_key(declaration.symbol())), |(key, _)| *key)
                 .map(|index| positions[index].1)
                 .map_err(|_| {
                     unavailable(

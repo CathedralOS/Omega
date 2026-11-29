@@ -117,7 +117,8 @@ declared scalar restrictions confer which whole-scalar domains
 (`AdmittedTerminalProgram::intrinsic_memberships`, used by reference paths and
 boundary qualifications), each primitive store's declared restriction and
 UTF-8 obligation (`primitive_store_plan`), and which declared types hold claims
-(`claim_roster`). Path walks read declarations through `ProgramDeclarations`'
+(`claim_roster`). A scalar write through a reference field retains the
+containing value and checks the actual backing. Path walks read declarations through `ProgramDeclarations`'
 binary search rather than a scan. All are keyed by the program's
 exact declaration view, so a layout or scalar-geometry replacement prepares its
 own. Prepared plans keep the checks of predicates on actual values and the

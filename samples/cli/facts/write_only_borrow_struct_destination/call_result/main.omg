@@ -10,7 +10,7 @@ data DestinationSlot {
 }
 
 machine initialize_destination(destination: @write DestinationSlot) {
-    destination.written = 35u64;
+    destination.written = 35u64 as +WrittenBound;
 }
 
 machine read_destination(slot: @DestinationSlot) -> u64 in WrittenBound {
@@ -20,10 +20,10 @@ machine read_destination(slot: @DestinationSlot) -> u64 in WrittenBound {
 machine probe() -> u64
 ensures
     result <= 95u64 {
-    let mutable slot: DestinationSlot = DestinationSlot { written: 0u64 };
+    let mutable slot: DestinationSlot = DestinationSlot { written: 0u64 as +WrittenBound };
     initialize_destination(@write slot);
     let extracted: u64 in WrittenBound = read_destination(@slot);
-    95u64 - extracted
+    95u64 - (extracted as -WrittenBound)
 }
 
 machine main() crashes Trap {

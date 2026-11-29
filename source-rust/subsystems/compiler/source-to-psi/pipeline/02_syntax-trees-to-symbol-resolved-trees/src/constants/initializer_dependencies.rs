@@ -8,7 +8,8 @@
 */
 
 use crate::declaration_selection::{
-    AuthoredDeclarationSelectionTarget, ResolvedAuthoredCallBinding,
+    AuthoredDeclarationSelectionKind, AuthoredDeclarationSelectionTarget,
+    ResolvedAuthoredCallBinding,
 };
 use crate::resolution::selections::call_identity::{
     call_declaration_source, selected_declaration_source,
@@ -221,8 +222,124 @@ mod types {
             result
         }
 
+        fn mathematical_declaration(&mut self, symbol: SymbolHandle) -> Result<(), String> {
+            let program = self.program;
+            use crate::source_resolved::mathematical::{MathematicalBody, MathematicalType};
+            let definition = program
+                .mathematical_definitions
+                .iter()
+                .find(|d| d.symbol == symbol)
+                .ok_or_else(|| {
+                    format!(
+                        "mathematical dependency `{}` has no declaration",
+                        program.symbols.display_path(symbol, "::")
+                    )
+                })?;
+            self.type_parameters(definition.binders)?;
+            let mut types = vec![definition.result];
+            types.extend(
+                program
+                    .mathematical_parameters(definition.parameters)
+                    .iter()
+                    .map(|p| p.ty),
+            );
+            match definition.body {
+                MathematicalBody::DependentArrow { binders, body } => {
+                    types.extend(
+                        program
+                            .mathematical_parameters(binders)
+                            .iter()
+                            .map(|p| p.ty),
+                    );
+                    self.queue_expression(body);
+                }
+                MathematicalBody::Definition(body) => self.queue_expression(body),
+                MathematicalBody::Assumption => {}
+            }
+            while let Some(handle) = types.pop() {
+                match program.mathematical_type(handle) {
+                    MathematicalType::Ordinary(reference) => self.queue_type(reference),
+                    MathematicalType::Arrow {
+                        domain, codomain, ..
+                    } => types.extend([*domain, *codomain]),
+                    MathematicalType::Application { callee, arguments } => {
+                        types.push(*callee);
+                        self.queue_expressions(
+                            program
+                                .tables
+                                .bodies
+                                .expressions
+                                .expression_handles(*arguments)
+                                .iter()
+                                .copied(),
+                        );
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        fn proposition_declaration(&mut self, symbol: SymbolHandle) -> Result<(), String> {
+            let program = self.program;
+            use crate::source_resolved::proposition::{PropositionBinderKind, PropositionBody};
+            let declaration = program
+                .propositions
+                .iter()
+                .find(|d| d.symbol == symbol)
+                .ok_or_else(|| {
+                    format!(
+                        "proposition dependency `{}` has no declaration",
+                        program.symbols.display_path(symbol, "::")
+                    )
+                })?;
+            for binder in program
+                .tables
+                .declarations
+                .proposition_binders
+                .span_or_empty(declaration.binders)
+            {
+                if let PropositionBinderKind::Const { type_reference } = &binder.kind {
+                    self.queue_type(type_reference);
+                }
+            }
+            self.state_parameters(declaration.parameters)?;
+            match &declaration.body {
+                PropositionBody::Transparent { proposition } => self.queue_expression(*proposition),
+                PropositionBody::Witness { evidence } => self.queue_type(evidence),
+                PropositionBody::Primitive => {}
+            }
+            Ok(())
+        }
+
         fn type_declaration_in_scope(&mut self, symbol: SymbolHandle) -> Result<(), String> {
-            if self.program.symbols.get(symbol).kind == SymbolKind::Conformance {
+            let kind = self.program.symbols.get(symbol).kind;
+            if matches!(
+                kind,
+                SymbolKind::MathematicalDefinition | SymbolKind::Proposition
+            ) {
+                // A stored condition or quotient may be the only reference
+                // to a helper. The kernel's own constructors have no source
+                // body. Resolve that distinction by declaration identity.
+                if !self.follow_dependencies
+                    || self.purpose != super::DependencyPurpose::DeclarationReadiness
+                    || self
+                        .program
+                        .symbols
+                        .fixed_core_declaration_for_symbol(symbol)
+                        .is_some()
+                    || self.program.symbols.builtin_type_member(symbol).is_some()
+                    || self.visited_type_declarations.contains(&symbol)
+                {
+                    return Ok(());
+                }
+                self.visited_type_declarations.push(symbol);
+                return if kind == SymbolKind::MathematicalDefinition {
+                    self.mathematical_declaration(symbol)
+                } else {
+                    self.proposition_declaration(symbol)
+                };
+            }
+            if kind == SymbolKind::Conformance {
                 return self.conformance_declaration(symbol);
             }
             if self.program.symbols.get(symbol).kind == SymbolKind::TypeAlias {
@@ -277,6 +394,15 @@ mod types {
             }
             if let Some(quotient) = &definition.quotient {
                 self.queue_type(&quotient.carrier);
+                if self.purpose == super::DependencyPurpose::DeclarationReadiness {
+                    self.type_declaration(quotient.relation_symbol)?;
+                    self.type_arguments(quotient.relation_arguments)?;
+                    if let Some(selection) = &quotient.equivalence {
+                        self.type_declaration(selection.conformance_symbol)?;
+                        self.type_arguments(selection.trait_arguments)?;
+                        self.type_arguments(selection.conformance_arguments)?;
+                    }
+                }
             }
             let members = self.program.data_members(definition.members);
             if members.len() != definition.members.len() {
@@ -520,10 +646,10 @@ pub(crate) fn collect_machine_body_demand(
     program: &SymbolResolvedTrees,
     machine_roots: &[SymbolHandle],
     expression_roots: &[ExpressionHandle],
-    overloads: Option<&crate::source_resolved::AuthoredDeclarationSelections>,
+    selections: Option<&crate::source_resolved::AuthoredDeclarationSelections>,
 ) -> Result<ResolvedMachineBodyDemand, String> {
     let mut collector = Collector {
-        overloads,
+        selections,
         machines: machine_roots.iter().rev().copied().collect(),
         expressions: expression_roots
             .iter()
@@ -566,7 +692,7 @@ pub(crate) fn collect_machine_body_demand(
             continue;
         }
         let mut availability = Collector {
-            overloads,
+            selections,
             machines: vec![machine],
             deferred_machines: Some(Vec::new()),
             purpose: DependencyPurpose::DeclarationReadiness,
@@ -868,7 +994,7 @@ struct Collector<'program, 'selection> {
         Final normalization compares the complete reconstructed source roster.
     */
     selected_calls: Option<&'selection [(SourceSpan, SourceSpan)]>,
-    overloads: Option<&'selection crate::source_resolved::AuthoredDeclarationSelections>,
+    selections: Option<&'selection crate::source_resolved::AuthoredDeclarationSelections>,
 }
 
 impl<'program, 'selection> Collector<'program, 'selection> {
@@ -897,7 +1023,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             follow_dependencies: true,
             purpose: DependencyPurpose::Authored,
             selected_calls: None,
-            overloads: None,
+            selections: None,
         }
     }
 
@@ -1010,6 +1136,11 @@ impl<'program, 'selection> Collector<'program, 'selection> {
         }
         let machine = match symbol.kind {
             SymbolKind::Machine => target,
+            SymbolKind::MathematicalDefinition | SymbolKind::Proposition
+                if self.deferred_machines.is_some() =>
+            {
+                return self.type_declaration(target);
+            }
             SymbolKind::State
                 if self.program.symbols.get(symbol.parent).kind == SymbolKind::Machine =>
             {
@@ -1108,12 +1239,11 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             return self.realized_call_dependency(binding, target_span);
         }
         if !target_symbol.is_valid() {
-            if let Some(selections) = self.overloads {
+            if let Some(selections) = self.selections {
                 // The same occurrence survives typing. Its selected declaration can be a
                 // machine or its entry state; call() follows the owning authored body.
                 for selection in occurrences.filter_map(|id| selections.get(id)) {
-                    if selection.kind()
-                        == crate::declaration_selection::AuthoredDeclarationSelectionKind::Call
+                    if selection.kind() == AuthoredDeclarationSelectionKind::Call
                         && let Some(chosen) = selection.target().as_resolved()
                     {
                         self.call(chosen.selected_symbol(), target_span)?;
@@ -1275,6 +1405,17 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                 .authored_declaration_selections()
                 .get(occurrence)
                 .ok_or("constant initializer lost its declaration selection")?;
+            // Typing binds the resolved token's occurrence to its ordinary machine.
+            if selection.kind() == AuthoredDeclarationSelectionKind::Operator {
+                let target = self
+                    .selections
+                    .and_then(|rows| rows.get(occurrence))
+                    .map(|row| row.target());
+                if let Some(AuthoredDeclarationSelectionTarget::Resolved(selected)) = target {
+                    self.call(selected.selected_symbol(), selection.source_span())?;
+                }
+                continue;
+            }
             let AuthoredDeclarationSelectionTarget::Resolved(selected) = selection.target() else {
                 continue;
             };
@@ -1412,6 +1553,9 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                     self.constant(selected, reference)?;
                 } else if let ExpressionNode::Name(path) = table.expression(expression) {
                     match program.symbols.get(path.symbol).kind {
+                        SymbolKind::MathematicalDefinition | SymbolKind::Proposition => {
+                            self.type_declaration(path.symbol)?
+                        }
                         SymbolKind::Variant => {
                             self.type_declaration(program.symbols.get(path.symbol).parent)?
                         }

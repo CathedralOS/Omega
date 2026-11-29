@@ -1081,6 +1081,10 @@ fn statement_homes<'b>(
             expression_homes(destination, slots, homes);
             expression_homes(value, slots, homes);
         }
+        Statement::PortWrite { port, byte, .. } => {
+            expression_homes(port, slots, homes);
+            expression_homes(byte, slots, homes);
+        }
         // A scalar local declared without an initializer is its own home.
         Statement::AssemblyAdjacent { .. } | Statement::AssemblyRegister { .. } => {}
         Statement::Declare { slot, home, .. } => {
@@ -1247,13 +1251,12 @@ fn expression_homes<'b>(
     }
 }
 
-/// The Terminal access of a structural argument or parameter that lends
-/// with `access`; `None` for write-only access, which no slice lends yet.
-pub(crate) fn borrowed_access(access: language_core::ReferenceAccess) -> Option<StructuralAccess> {
+/// Keep the source loan's authority on the structural place it lends.
+pub(crate) fn borrowed_access(access: language_core::ReferenceAccess) -> StructuralAccess {
     match access {
-        language_core::ReferenceAccess::Shared => Some(StructuralAccess::SharedBorrow),
-        language_core::ReferenceAccess::Mutable => Some(StructuralAccess::MutableBorrow),
-        language_core::ReferenceAccess::WriteOnly => None,
+        language_core::ReferenceAccess::Shared => StructuralAccess::SharedBorrow,
+        language_core::ReferenceAccess::Mutable => StructuralAccess::MutableBorrow,
+        language_core::ReferenceAccess::WriteOnly => StructuralAccess::WriteOnlyBorrow,
     }
 }
 
@@ -2797,8 +2800,7 @@ impl<'a> Lowering<'a> {
                 } else {
                     None
                 };
-                let lent_access = borrowed_access(*access)
-                    .ok_or_else(|| self.internal("write-only array view"))?;
+                let lent_access = borrowed_access(*access);
                 let lent = self.captured_loan(base, lent_access, captured, None)?;
                 let operation = self.operation_identity(expression.source);
                 let before = self.here()?;
@@ -3256,7 +3258,7 @@ impl<'a> Lowering<'a> {
                 else {
                     return Err(self.internal("a persistent loan has no reference descriptor type"));
                 };
-                if Some(declared) != borrowed_access(*access) {
+                if declared != borrowed_access(*access) {
                     return Err(self.internal("a reference formation changed its source access"));
                 }
                 let reinterpret = place.result.map(ValueType::erased)
@@ -3277,7 +3279,7 @@ impl<'a> Lowering<'a> {
                 let shared_descriptor = reinterpret
                     && declared == StructuralAccess::SharedBorrow
                     && captured.1.is_empty()
-                    && self.exclusive_roots.binary_search(&captured.0).is_ok()
+                    && self.root_loan_access(captured.0) == Some(StructuralAccess::MutableBorrow)
                     && if let ValueType::Record(actual, _, _) = captured.3 {
                         match (
                             &self.record_type(actual)?.shape,
@@ -3401,7 +3403,7 @@ impl<'a> Lowering<'a> {
                                 ));
                             }
                         };
-                        let lender = if self.borrowed_roots.contains(&at.root) {
+                        let lender = if self.root_loan_access(at.root).is_some() {
                             Lender::Incoming
                         } else {
                             Lender::Owner
@@ -3508,10 +3510,12 @@ impl<'a> Lowering<'a> {
         value_type: ValueType,
         source: SourceOrigin,
     ) -> Evaluation<PlaceId> {
+        self.readable_contents(at.root, &at.path, source)?;
         let moving = !self.record_type(at.record)?.is_copyable();
-        let borrowed = self.borrowed_roots.contains(&at.root);
+        let root_access = self.root_loan_access(at.root);
+        let borrowed = root_access.is_some();
         let mut window = borrowed;
-        let mut exclusive_path = !borrowed || self.exclusive_roots.contains(&at.root);
+        let mut exclusive_path = !borrowed || root_access == Some(StructuralAccess::MutableBorrow);
         for step in &at.path {
             if let Step::Referent { owner } = step {
                 window = true;
@@ -3545,7 +3549,7 @@ impl<'a> Lowering<'a> {
                 | StorageShape::ByteSequence(
                     terminal_psi::ByteSequenceCarrier::BorrowedView { access: None }
                     | terminal_psi::ByteSequenceCarrier::BoundedView { access: None, .. },
-                ) => self.exclusive_roots.contains(&at.root),
+                ) => root_access == Some(StructuralAccess::MutableBorrow),
                 _ => false,
             };
         }
@@ -3708,8 +3712,7 @@ impl<'a> Lowering<'a> {
         let value_type = place
             .result
             .ok_or_else(|| self.internal("a loan of a Unit value"))?;
-        let lent_access =
-            borrowed_access(access).ok_or_else(|| self.internal("a write-only loan"))?;
+        let lent_access = borrowed_access(access);
         if matches!(place.kind, ExpressionKind::OwnedTemporary { .. }) {
             // A returned reference or a folded call can keep borrowing
             // this backing. It belongs to ordinary owned-root cleanup.
@@ -3799,7 +3802,7 @@ impl<'a> Lowering<'a> {
         if lent_access != StructuralAccess::SharedBorrow {
             self.touch_selected(exact)?;
         }
-        let lender = if self.borrowed_roots.contains(&root) {
+        let lender = if self.root_loan_access(root).is_some() {
             Lender::Incoming
         } else {
             Lender::Owner
@@ -4874,6 +4877,7 @@ impl<'a> Lowering<'a> {
         steps: &[Step],
         expression: &Expression,
     ) -> Checked<Value> {
+        self.readable_contents(root, steps, expression.source)?;
         if let Some((view, index, position)) = self.element_view_projection(root, steps)? {
             let scalar = expression
                 .result
@@ -4889,6 +4893,52 @@ impl<'a> Lowering<'a> {
         }
         self.name_passed_clauses(root, steps)?;
         self.read_primitive_leaf(root, leaf, steps, expression)
+    }
+
+    /// Read permission comes from each reference or view crossed on the way to
+    /// the contents. Check it before substituting a value known from a store.
+    fn readable_contents(
+        &self,
+        root: PlaceId,
+        steps: &[Step],
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        let refuse = || {
+            crate::reject(
+                self.id,
+                source,
+                "cannot read stored contents through write-only access",
+            )
+        };
+        if self.root_loan_access(root) == Some(StructuralAccess::WriteOnlyBorrow) {
+            return Err(refuse());
+        }
+        for step in steps {
+            let owner = match step {
+                Step::Referent { owner } | Step::Index { owner, .. } => *owner,
+                _ => continue,
+            };
+            if matches!(
+                self.record_type(owner)?.shape,
+                StorageShape::Reference {
+                    access: StructuralAccess::WriteOnlyBorrow,
+                    ..
+                } | StorageShape::ElementView {
+                    access: Some(StructuralAccess::WriteOnlyBorrow),
+                    ..
+                } | StorageShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView {
+                        access: Some(StructuralAccess::WriteOnlyBorrow)
+                    } | terminal_psi::ByteSequenceCarrier::BoundedView {
+                        access: Some(StructuralAccess::WriteOnlyBorrow),
+                        ..
+                    }
+                )
+            ) {
+                return Err(refuse());
+            }
+        }
+        Ok(())
     }
 
     fn read_primitive_leaf(
@@ -4956,6 +5006,7 @@ impl<'a> Lowering<'a> {
         let mut steps = at.path;
         steps.push(step);
         if let Some(projection) = self.records.field_openings.get(expression.source).cloned() {
+            self.readable_contents(at.root, &steps, expression.source)?;
             if self.element_view_projection(at.root, &steps)?.is_some() {
                 return Err(self.internal(
                     "a projected package in a dynamic element view has no checked value path",
@@ -5560,6 +5611,7 @@ impl<'a> Lowering<'a> {
     /// a previous read: intervening stores and calls can change storage."
     pub(super) fn read_home(&mut self, home: PlaceId, expression: &Expression) -> Checked<Value> {
         // A borrowed scalar formal's place holds the caller's value at entry.
+        self.readable_contents(home, &[], expression.source)?;
         let place = self.exact_root(home)?;
         self.read_primitive_leaf(home, place, &[], expression)
     }
@@ -5799,10 +5851,7 @@ impl<'a> Lowering<'a> {
             });
         self.jump_with_structural(block, Vec::new(), vec![argument], source)?;
         self.enter(block);
-        self.borrowed_roots.push(captured);
-        if access == StructuralAccess::MutableBorrow {
-            self.exclusive_roots.push(captured);
-        }
+        self.borrowed_roots.push((captured, access));
         Ok((captured, exact))
     }
 
@@ -5832,7 +5881,9 @@ impl<'a> Lowering<'a> {
             }) => true,
             StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
                 access: None,
-            }) => self.exclusive_roots.binary_search(&root).is_ok(),
+            }) => self
+                .root_loan_access(root)
+                .is_some_and(|access| StructuralAccess::WriteOnlyBorrow.admits(access)),
             _ => false,
         };
         if !writable {

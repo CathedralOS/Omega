@@ -11,6 +11,14 @@ pub struct PredicateBudget {
 
 const NODE_LIMIT: usize = 4096;
 
+impl PredicateBudget {
+    /// Each bit of a wide computational literal consumes one unit of the
+    /// predicate budget, in addition to the literal term itself.
+    pub fn admits_literal_bits(bits: usize) -> bool {
+        bits < NODE_LIMIT
+    }
+}
+
 impl Default for PredicateBudget {
     fn default() -> Self {
         Self {
@@ -81,9 +89,11 @@ impl PredicateBudget {
                         semantic_vocabulary::ClauseOperand::Scalar(term) => {
                             self.scalar(term, depth + 1)?
                         }
-                        semantic_vocabulary::ClauseOperand::Application { arguments, .. } => {
-                            self.count(arguments.len())?
-                        }
+                        semantic_vocabulary::ClauseOperand::Application { arguments, .. }
+                        | semantic_vocabulary::ClauseOperand::MathematicalApplication {
+                            arguments,
+                            ..
+                        } => self.count(arguments.len())?,
                         semantic_vocabulary::ClauseOperand::Input(subject) => {
                             self.count(subject.path().len())?
                         }
@@ -164,6 +174,8 @@ impl PredicateBudget {
     pub fn scalar(&mut self, value: &ScalarTerm, depth: usize) -> Result<(), PredicateSizeLimit> {
         self.step(depth)?;
         match value {
+            // The kernel forms one binary numeral constructor per magnitude bit.
+            ScalarTerm::WideInteger { value, .. } => self.count(value.bit_length())?,
             ScalarTerm::DeclarationApplication { arguments, .. } => {
                 for argument in arguments {
                     self.scalar(argument, depth + 1)?;

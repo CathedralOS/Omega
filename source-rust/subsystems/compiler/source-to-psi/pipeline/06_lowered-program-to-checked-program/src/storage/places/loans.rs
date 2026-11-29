@@ -127,6 +127,25 @@ enum Ancestry {
 }
 
 impl Formed {
+    /// A joined descriptor can select loans formed on different arms against
+    /// exactly the same backing. If neither loan survives at the other's
+    /// formation, they cannot govern the same execution of the joined use.
+    fn can_govern_same_use(&self, parent: &Self) -> bool {
+        if let (LoanRegion::Storage(a), LoanRegion::Storage(b)) = (&self.lineage, &parent.lineage)
+            && !overlap(a, b)
+        {
+            return false;
+        }
+        if self.formed_in != parent.formed_in
+            && let (Some(a), Some(b)) = (&self.lifetime, &parent.lifetime)
+            && !holds(a, &parent.at)
+            && !holds(b, &self.at)
+        {
+            return false;
+        }
+        true
+    }
+
     fn immediate_parents(&self) -> impl Iterator<Item = &ObligationId> {
         let single = match &self.lender {
             Lender::Loan(parent) => Some(parent),
@@ -1066,9 +1085,6 @@ impl<'a> Storage<'a> {
             let Some(access) = reference_access(argument.access) else {
                 continue;
             };
-            if access == ReferenceAccess::WriteOnly {
-                return Err(self.unsupported(concerns, "a write-only loan"));
-            }
             // Terminal validation passes a borrowed argument only to a
             // formal declared with the same access.
             if parameter.access != argument.access {
@@ -2017,10 +2033,7 @@ impl<'a> Storage<'a> {
             if choice.includes_incoming() && candidate.lender != Lender::Incoming {
                 return Ok(false);
             }
-            if let (LoanRegion::Storage(candidate), LoanRegion::Storage(lender)) =
-                (&candidate.lineage, &loan.lineage)
-                && !overlap(candidate, lender)
-            {
+            if !candidate.can_govern_same_use(loan) {
                 continue;
             }
             if exclusive_descendant && !candidate.access.is_exclusive() {
@@ -2438,11 +2451,7 @@ impl<'a> Storage<'a> {
             let mut relevant = false;
             for &identity in child.immediate_parents() {
                 let choice = self.loan_parent(identity, formed, by_obligation, concerns)?;
-                if !any
-                    && let (LoanRegion::Storage(choice), LoanRegion::Storage(target)) =
-                        (&choice.lineage, &target.lineage)
-                    && !overlap(choice, target)
-                {
+                if !any && !choice.can_govern_same_use(target) {
                     continue;
                 }
                 relevant = true;

@@ -425,17 +425,12 @@ pub(super) fn prepare_instruction(
                         target: result,
                         value,
                     }));
-            let arithmetic = producer.map(|producer| {
-                let ExpressionNode::Cast(cast) = syntax_trees.expressions.expression(value) else {
-                    unreachable!("arithmetic construction returns a policy erasure")
-                };
-                Arithmetic {
-                    left,
-                    right: source,
-                    result,
-                    primitive: cast.value,
-                    producer,
-                }
+            let arithmetic = producer.map(|producer| Arithmetic {
+                left,
+                right: source,
+                result,
+                primitive: value,
+                producer,
             });
             Ok(PreparedInstruction {
                 statement,
@@ -487,6 +482,7 @@ pub(super) fn prepare_instruction(
                         guard: TransitionGuardNode::Always,
                         proof_selectors: HandleSpan::empty(),
                         exit: TransitionExit::Ordinary,
+                        subject_count: 0,
                         ends_dispatch: true,
                         source_span: Default::default(),
                     })),

@@ -100,6 +100,19 @@ pub(crate) fn unproved(
             match (names, callee_names, text) {
                 // Show both the substituted obligation and its authored
                 // requirement so the caller can establish the missing fact.
+                (Some(names), Some(callee_names), Some((text, _)))
+                    if matches!(
+                        site,
+                        SourceOrigin::Unpositioned(
+                            terminal_check_tables::program::Unpositioned::ConformanceWitness
+                        )
+                    ) =>
+                {
+                    format!(
+                        "cannot prove that requirement `{}` implies `{text}` required by implementation `{}`",
+                        names.machine, callee_names.machine
+                    )
+                }
                 (Some(names), Some(callee_names), Some((text, fact))) => format!(
                     "cannot prove requires contract for call {} from {}: {text} (needs fact \
                      `{fact}` here; establish it before the call via a prior contract \
@@ -639,9 +652,10 @@ fn primitive(scalar_type: ScalarType) -> String {
             };
             match integer.carrier() {
                 IntegerCarrier::Address => format!("{sign}size"),
-                IntegerCarrier::Fixed => match integer.width() {
-                    semantic_vocabulary::IntegerWidth::Bits(bits) => format!("{sign}{bits}"),
-                    semantic_vocabulary::IntegerWidth::Parameter(_) => {
+                IntegerCarrier::Fixed | IntegerCarrier::Unbounded => match integer.width() {
+                    None => sign.to_string(),
+                    Some(semantic_vocabulary::IntegerWidth::Bits(bits)) => format!("{sign}{bits}"),
+                    Some(semantic_vocabulary::IntegerWidth::Parameter(_)) => {
                         format!("{sign}<width parameter>")
                     }
                 },

@@ -145,6 +145,15 @@ fn write_scalar_row(writer: &mut Writer, term: &ScalarTerm) -> Result<(), CodecE
             encode_canonical_structural_field(writer, *root, path, "IEEE float field path")?;
             encode_ieee_float_format(writer, *format);
         }
+        ScalarTerm::WideInteger { scalar_type, value } => {
+            writer.u8(45);
+            encode_integer_type(writer, *scalar_type)?;
+            writer.boolean(value.is_negative());
+            writer.len("integer magnitude", value.magnitude_words().len())?;
+            for &word in value.magnitude_words() {
+                writer.u64(word);
+            }
+        }
         ScalarTerm::IeeeFloatLiteral(value) => {
             writer.u8(37);
             match value {
@@ -534,6 +543,30 @@ fn read_scalar_row(
                 .map_err(CodecError::MalformedProposition)?;
             term
         }
+        45 => {
+            let scalar_type = decode_integer_type(reader)?;
+            let negative = reader.boolean()?;
+            if scalar_type.width().is_some()
+                || (negative && scalar_type.sign() == semantic_vocabulary::IntegerSign::Unsigned)
+            {
+                return Err(CodecError::MalformedProposition(
+                    PropositionError::InvalidWideIntegerLiteral,
+                ));
+            }
+            let count = crate::wire::bounded_count(reader, 8)?;
+            let words = (0..count)
+                .map(|_| reader.u64())
+                .collect::<Result<Vec<_>, _>>()?;
+            let value = bignum::BigInt::from_canonical_words(negative, words)
+                .map_err(CodecError::MalformedStructuralFoundation)?;
+            let term = ScalarTerm::WideInteger {
+                scalar_type,
+                value: Box::new(value),
+            };
+            term.validate_after_operands()
+                .map_err(CodecError::MalformedProposition)?;
+            term
+        }
         tag => return Err(CodecError::InvalidTag("ScalarTerm", tag)),
     })
 }
@@ -591,6 +624,36 @@ mod scalar_read_projection_tests {
                 "an entry read cannot become a current read"
             );
         }
+    }
+
+    #[test]
+    fn unbounded_integer_literals_roundtrip_with_their_sign_and_all_limbs() {
+        use semantic_vocabulary::{IntegerSign, IntegerType};
+        let mut encodings = Vec::new();
+        for (sign, negative, words) in [
+            (IntegerSign::Unsigned, false, vec![1, 0, 1]),
+            (IntegerSign::Signed, false, vec![1, 0, 1]),
+            (IntegerSign::Signed, true, vec![1, 0, 1]),
+            (IntegerSign::Signed, true, vec![1, 0, 2]),
+        ] {
+            let term = ScalarTerm::WideInteger {
+                scalar_type: IntegerType::unbounded(sign),
+                value: Box::new(bignum::BigInt::from_canonical_words(negative, words).unwrap()),
+            };
+            let mut writer = Writer::default();
+            encode_scalar_term(&mut writer, &term).unwrap();
+            let bytes = writer.finish();
+            assert!(!encodings.contains(&bytes));
+            let mut reader = Reader::new(&bytes);
+            assert_eq!(decode_scalar_term(&mut reader).unwrap(), term);
+            assert_eq!(reader.remaining(), 0);
+            encodings.push(bytes);
+        }
+        // A zero high limb is another byte spelling of the same number.
+        let mut forged = encodings.pop().unwrap();
+        let end = forged.len();
+        forged[end - 8..].fill(0);
+        assert!(decode_scalar_term(&mut Reader::new(&forged)).is_err());
     }
 
     #[test]

@@ -617,10 +617,14 @@ pub mod structural_reference_input {
         scalar: ScalarType,
         declarations: &NativeGeometry<'_>,
     ) -> Option<PrimitiveAccessGeometry> {
-        if destination.multiplicity() == terminal_psi::StructuralMultiplicity::Linear
-            || (path.is_empty()
-                && destination.multiplicity() != terminal_psi::StructuralMultiplicity::Unrestricted)
-        {
+        let owns_claims = matches!(destination,
+            operation_operands::structural_stores::StructuralScalarStoreDestination::OwnedResult { result, .. }
+                if !result.qualification_establishments.is_empty() || !result.claims.is_empty());
+        if !terminal_semantics::primitive_store_preserves_custody(
+            destination.multiplicity(),
+            owns_claims,
+            path,
+        ) {
             return None;
         }
         match destination {
@@ -634,13 +638,7 @@ pub mod structural_reference_input {
                     return None;
                 }
             }
-            operation_operands::structural_stores::StructuralScalarStoreDestination::OwnedResult {
-                result, ..
-            } => {
-                if !result.qualification_establishments.is_empty() || !result.claims.is_empty() {
-                    return None;
-                }
-            }
+            operation_operands::structural_stores::StructuralScalarStoreDestination::OwnedResult { .. } => {}
             operation_operands::structural_stores::StructuralScalarStoreDestination::OwnedBlockParameter {
                 parameter,
                 ..

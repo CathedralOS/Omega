@@ -671,6 +671,13 @@ impl<'a> Storage<'a> {
             | OperationKind::ByteSequencePredicate { .. } => self.observed_byte_views(operation)?,
             // A fence orders observations without replacing any stored value.
             OperationKind::AtomicFence { .. } => {}
+            // A completed port output changes the external device. It takes
+            // scalar operands and writes no Omega storage place.
+            OperationKind::PortWrite { .. }
+            | OperationKind::RegisterAccess {
+                service: Some(_),
+                event: terminal_psi::RegisterAccessEvent::PortWrite { .. },
+            } if matches!(operation.result, terminal_psi::OperationResult::Unit) => {}
             // The operations that only observe storage.
             OperationKind::PrimitiveScalarRead { .. }
             | OperationKind::StorageAddress { .. }

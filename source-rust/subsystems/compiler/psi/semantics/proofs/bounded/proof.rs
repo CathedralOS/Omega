@@ -210,7 +210,9 @@ pub fn accept_certificate_over_data(
     let mut acceptance = AcceptanceBuilder::default();
     check_node(context, &[], &[], &BTreeSet::new(), proof, &mut acceptance)?;
     if &proof.conclusion != goal {
-        return Err(ProofError::CertificateConclusionMismatch);
+        return Err(ProofError::CertificateConclusionMismatch(
+            crate::StatementMismatch::between(goal, &proof.conclusion),
+        ));
     }
     let denoted = verify_bounded_certificate_over_data(
         context,
@@ -259,7 +261,9 @@ pub fn accept_certificate_with_machine_parameters(
         &mut acceptance,
     )?;
     if &proof.conclusion != goal {
-        return Err(ProofError::CertificateConclusionMismatch);
+        return Err(ProofError::CertificateConclusionMismatch(
+            crate::StatementMismatch::between(goal, &proof.conclusion),
+        ));
     }
     let mathematical_core = re_decide_in_mathematical_core(
         context,
@@ -2137,7 +2141,10 @@ mod propositional_rules {
             .get(*index)
             .ok_or(ProofError::UnknownSemanticAxiom(*index))?;
         if !propositions_match_under_integer_math_normalization(axiom, &proof.conclusion) {
-            return Err(ProofError::SemanticAxiomConclusionMismatch(*index));
+            return Err(ProofError::SemanticAxiomConclusionMismatch(
+                *index,
+                crate::StatementMismatch::between(&proof.conclusion, axiom),
+            ));
         }
         acceptance.record_semantic_axiom(*index, axiom);
         Ok(())
@@ -2154,7 +2161,10 @@ mod propositional_rules {
             .get(*index)
             .ok_or(ProofError::UnknownAssumption(*index))?;
         if !propositions_match_under_integer_math_normalization(assumption, &proof.conclusion) {
-            return Err(ProofError::AssumptionConclusionMismatch(*index));
+            return Err(ProofError::AssumptionConclusionMismatch(
+                *index,
+                crate::StatementMismatch::between(&proof.conclusion, assumption),
+            ));
         }
         acceptance.record_assumption(*index, assumption);
         Ok(())
@@ -2495,18 +2505,21 @@ pub(crate) mod power_of_two_order {
                 };
                 bound(&order(
                     value.clone(),
-                    IntegerMathTerm::carrier_maximum(carrier),
+                    IntegerMathTerm::carrier_maximum(carrier).unwrap(),
                 ))
                 .unwrap();
                 bound(&order(
-                    IntegerMathTerm::carrier_minimum(carrier),
+                    IntegerMathTerm::carrier_minimum(carrier).unwrap(),
                     value.clone(),
                 ))
                 .unwrap();
                 for wrong in [
                     order(value.clone(), power(binder())),
                     order(value.clone(), number(1)),
-                    order(IntegerMathTerm::carrier_maximum(carrier), value.clone()),
+                    order(
+                        IntegerMathTerm::carrier_maximum(carrier).unwrap(),
+                        value.clone(),
+                    ),
                 ] {
                     assert!(bound(&wrong).is_err(), "{wrong:?}");
                 }
@@ -3438,9 +3451,9 @@ pub enum ProofError {
     MalformedProposition(semantic_vocabulary::PropositionError),
     PrimitiveJudgment(KernelError),
     UnknownSemanticAxiom(usize),
-    SemanticAxiomConclusionMismatch(usize),
+    SemanticAxiomConclusionMismatch(usize, Box<crate::StatementMismatch>),
     UnknownAssumption(usize),
-    AssumptionConclusionMismatch(usize),
+    AssumptionConclusionMismatch(usize, Box<crate::StatementMismatch>),
     UnknownConjunct(usize),
     UnknownDisjunct(usize),
     ConjunctionArityMismatch,
@@ -3470,13 +3483,34 @@ pub enum ProofError {
     IntegerCorrelatedForbiddenRootRequirementBoundary,
     IntegerCorrelatedForbiddenRootWitness(IntegerCorrelatedForbiddenRootWitnessError),
     IntegerCorrelatedForbiddenRootConversion(IntegerCorrelatedForbiddenRootConversionError),
-    CertificateConclusionMismatch,
+    CertificateConclusionMismatch(Box<crate::StatementMismatch>),
     RuleConclusionMismatch(&'static str),
     RulePremiseMismatch(&'static str),
     MathematicalCore(Box<BoundedDenotationError>),
 }
 
-crate::debug_display!(ProofError);
+impl std::fmt::Display for ProofError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CertificateConclusionMismatch(detail) => write!(
+                f,
+                "requested {}; certificate proves {}",
+                detail.required, detail.supplied
+            ),
+            Self::AssumptionConclusionMismatch(index, detail) => write!(
+                f,
+                "assumption {index}: proof requires {}; supplied {}",
+                detail.required, detail.supplied
+            ),
+            Self::SemanticAxiomConclusionMismatch(index, detail) => write!(
+                f,
+                "semantic axiom {index}: proof requires {}; supplied {}",
+                detail.required, detail.supplied
+            ),
+            _ => write!(f, "{self:?}"),
+        }
+    }
+}
 
 impl std::error::Error for ProofError {}
 
@@ -3623,10 +3657,10 @@ mod disjunction_elimination {
             unreachable!()
         };
         branches.swap(0, 1);
-        assert_eq!(
+        assert!(matches!(
             check(&assumptions, &swapped),
-            Err(ProofError::AssumptionConclusionMismatch(3))
-        );
+            Err(ProofError::AssumptionConclusionMismatch(3, _))
+        ));
 
         let mut leaked = proof.clone();
         let ProofRule::DisjunctionElimination { branches, .. } = &mut leaked.rule else {
@@ -3885,12 +3919,12 @@ mod tests {
         body.conclusion = Proposition::Atom(PropositionId::new(1).unwrap());
         assert!(matches!(
             accept_certificate(&context, &goal, &[], &[], &proof),
-            Err(ProofError::AssumptionConclusionMismatch(0))
+            Err(ProofError::AssumptionConclusionMismatch(0, _))
         ));
         assert!(matches!(
             crate::denote_bounded_certificate(&context, &goal, &[], &[], &proof),
             Err(crate::BoundedDenotationError::Certificate(
-                ProofError::AssumptionConclusionMismatch(0)
+                ProofError::AssumptionConclusionMismatch(0, _)
             ))
         ));
     }
@@ -4782,7 +4816,7 @@ mod tests {
         )
         .expect("exact cited premise");
         assert_eq!(accepted.assumptions, vec![recorded_premise(0, &cited)]);
-        assert_eq!(
+        assert!(matches!(
             accept_certificate(
                 &PropositionContext::default(),
                 &cited,
@@ -4790,8 +4824,8 @@ mod tests {
                 &[],
                 &proof,
             ),
-            Err(ProofError::AssumptionConclusionMismatch(0))
-        );
+            Err(ProofError::AssumptionConclusionMismatch(0, _))
+        ));
     }
 
     #[test]
@@ -5114,7 +5148,7 @@ mod tests {
                 assert_eq!(receipt.declarations, 0);
                 assert_eq!(receipt.assumption_closure, 0);
             } else {
-                assert!(matches!(result, Err(ProofError::AssumptionConclusionMismatch(0))), "a changed leaf cannot cite the old complete premise");
+                assert!(matches!(result, Err(ProofError::AssumptionConclusionMismatch(0, _))), "a changed leaf cannot cite the old complete premise");
             }
             assert_eq!(bounded_verification_entries(), (before.0 + 1, before.1 + usize::from(valid)), "public admission and denotation execute on the default-stack caller");
             eprintln!("complete current-thread admission returned valid={valid}");
@@ -5189,7 +5223,7 @@ mod tests {
                 assert_eq!(receipt.declarations, 0);
                 assert_eq!(receipt.assumption_closure, 0);
             } else {
-                assert!(matches!(result, Err(ProofError::AssumptionConclusionMismatch(0))));
+                assert!(matches!(result, Err(ProofError::AssumptionConclusionMismatch(0, _))));
             }
             assert_eq!(bounded_verification_entries(), (before.0 + 1, before.1 + usize::from(valid)));
             eprintln!("complete scalar admission returned depth={depth} valid={valid}");
@@ -5270,7 +5304,7 @@ mod tests {
                     eprintln!("complete open-integer admission depth={depth} {receipt:?}");
                 } else {
                     assert!(
-                        matches!(result, Err(ProofError::AssumptionConclusionMismatch(0))),
+                        matches!(result, Err(ProofError::AssumptionConclusionMismatch(0, _))),
                         "a changed deepest leaf cannot cite the original complete premise"
                     );
                 }

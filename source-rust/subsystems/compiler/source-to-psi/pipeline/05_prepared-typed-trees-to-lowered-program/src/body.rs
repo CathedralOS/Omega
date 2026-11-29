@@ -1024,6 +1024,15 @@ pub struct Body {
 pub enum Statement {
     /// Reserve this region's private register slot. Its first write supplies its value.
     AssemblyRegister { slot: usize },
+    /// The catalog supplies the port service. Its source identity contributes to
+    /// the caller's reach and the same applied service owns the published write.
+    PortWrite {
+        port: Expression,
+        byte: Expression,
+        source_service: semantic_vocabulary::ServiceReachId,
+        service: semantic_vocabulary::ServiceId,
+        source: SourceOrigin,
+    },
     /// Transfer to the next assembly block. Its predicates refer to the
     /// incoming slots in order; lowering binds them to the actual edge.
     AssemblyAdjacent {
@@ -1269,7 +1278,10 @@ pub(crate) fn scalar_clause_value(
                     scalar_type,
                 }
             }
-            ClauseOperand::Input(_) | ClauseOperand::Formal(_) | ClauseOperand::FloatMeaning(_) => {
+            ClauseOperand::Input(_)
+            | ClauseOperand::Formal(_)
+            | ClauseOperand::MathematicalApplication { .. }
+            | ClauseOperand::FloatMeaning(_) => {
                 return None;
             }
         };
@@ -1622,6 +1634,10 @@ impl ProofSupply {
 /// What a mathematical application applies (`ExpressionKind::Applied`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppliedHead {
+    /// A type supplied as a term of a universe, with no machine or value arguments.
+    Type(ValueType),
+    /// The projection from a mathematical quotient's carrier to its class.
+    Project(StructuralTypeId),
     /// A machine parameter of the machine whose body this is.
     Parameter(symbols::SymbolHandle),
     /// A generic mathematical machine.

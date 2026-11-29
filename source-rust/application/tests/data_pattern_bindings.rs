@@ -15,6 +15,8 @@
 //! the pattern alone and is refused. `expected.txt` beside the twin holds
 //! the refusal and the line and column it must point at.
 
+#[path = "support/program.rs"]
+mod program;
 #[path = "support/project.rs"]
 mod project;
 mod support;
@@ -110,4 +112,66 @@ fn each_twin_is_refused_at_its_pattern() {
             );
         }
     }
+}
+
+const MULTI_SUBJECT: &str = include_str!("fixtures/patterns/run/multi_subject_transition/main.omg");
+
+#[test]
+fn transition_rows_test_captured_subjects_and_pass_only_selected_payloads() {
+    program::assert_silent_return(MULTI_SUBJECT);
+}
+
+#[test]
+fn a_case_in_one_column_cannot_cover_the_other_column() {
+    let arm = "(Choice::Item { value }, Choice::Empty) -> answer(value),";
+    assert_eq!(MULTI_SUBJECT.matches(arm).count(), 1);
+    let uncovered = MULTI_SUBJECT.replace(arm, "");
+    let (output, report) = program::invoke(&uncovered, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("transition pattern matrix in `choose::entry` is not exhaustive"),
+        "{report}"
+    );
+}
+
+#[test]
+fn selecting_one_subject_cannot_establish_another_subjects_payload() {
+    let arm = "(Choice::Item { value }, Choice::Empty) -> answer(value)";
+    assert_eq!(MULTI_SUBJECT.matches(arm).count(), 1);
+    let unproved = MULTI_SUBJECT.replace(
+        arm,
+        "(Choice::Item { value }, Choice::Empty) -> answer(right.value)",
+    );
+    let (output, report) = program::invoke(&unproved, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove selected case for payload access"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_final_value_pattern_still_uses_its_own_subject_type() {
+    let program = |second, argument| {
+        format!(
+            r#"machine choose(flag: bool, other: {second}) {{
+    transition (flag, other) {{
+        (true, _) -> {{}},
+        (false, _) -> {{}},
+        (_, true) -> {{}},
+    }}
+}}
+machine main() {{ choose(true, {argument}); }}
+"#
+        )
+    };
+    let (valid, report) = program::invoke(&program("bool", "false"), &["--check"]);
+    assert!(valid.status.success(), "{report}");
+    let (invalid, report) = program::invoke(&program("u64", "0u64"), &["--check"]);
+    assert!(!invalid.status.success(), "{report}");
+    assert!(
+        report.contains("built-in equality cannot compare u64 with bool")
+            && report.contains("main.omg:5:13"),
+        "{report}"
+    );
 }

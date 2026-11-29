@@ -1611,9 +1611,7 @@ pub(crate) mod const_arguments {
                     };
                     let primitive = match carrier {
                         Carrier::Integer(landed) => {
-                            crate::source_state::types::PrimitiveType::Integer(
-                                landed.value_carrier(),
-                            )
+                            crate::source_state::types::PrimitiveType::from_landed_integer(landed)
                         }
                         Carrier::Boolean => crate::source_state::types::PrimitiveType::Bool,
                     };
@@ -1799,7 +1797,7 @@ pub(crate) mod const_arguments {
                         ..Default::default()
                     };
                     match program.prepare_callable_scalar_argument(
-                        crate::source_state::types::PrimitiveType::Integer(landed.value_carrier()),
+                        crate::source_state::types::PrimitiveType::from_landed_integer(*landed),
                         &argument,
                     ) {
                         Ok(ExpressionNode::Integer(value)) => Ok(Some(

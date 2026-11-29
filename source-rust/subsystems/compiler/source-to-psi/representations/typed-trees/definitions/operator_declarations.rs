@@ -3784,7 +3784,7 @@ pub mod operator {
                             if literal
                                 .landing()
                                 .is_some_and(|landing| landing.landed_type != carrier)
-                                || !carrier.value_carrier().admits(&value)
+                                || !carrier.admits(&value)
                             {
                                 return None;
                             }

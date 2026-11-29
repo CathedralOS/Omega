@@ -14,6 +14,12 @@ struct RequiredCallback<'a> {
     signature: Signature,
 }
 
+struct AppliedCallback {
+    machine: MachineId,
+    callbacks: Vec<terminal_psi::static_reach::StaticReachArgument>,
+    captured: Vec<semantic_vocabulary::ScalarType>,
+}
+
 struct CallbackConformance {
     selected: MachineId,
     arguments: Vec<terminal_psi::static_reach::StaticReachArgument>,
@@ -373,7 +379,7 @@ impl Program<'_> {
             .typed
             .static_operand_region_supplier(argument, lexical_owner)
             .map_err(unavailable)?;
-        let (implementation, selected, nested) = if self
+        let (implementation, selection) = if self
             .typed
             .symbols
             .symbols()
@@ -406,16 +412,20 @@ impl Program<'_> {
             };
             (
                 crate::callables::static_contracts::SourceImplementation::Parameter(parameter),
-                projection,
-                Vec::new(),
+                AppliedCallback {
+                    machine: projection,
+                    callbacks: Vec::new(),
+                    captured: Vec::new(),
+                },
             )
         } else {
             self.static_argument_selection(caller, argument)?;
-            let (body, nested) = self.selected_callback_body(caller, argument, supplier)?;
+            let selection = self.selected_callback_body(caller, argument, supplier)?;
             (
-                crate::callables::static_contracts::SourceImplementation::Machine(body),
-                body,
-                nested,
+                crate::callables::static_contracts::SourceImplementation::Machine(
+                    selection.machine,
+                ),
+                selection,
             )
         };
         let application = self
@@ -452,14 +462,15 @@ impl Program<'_> {
                 requirement: required.symbol,
                 application,
                 implementation,
+                captured_scalars: selection.captured,
                 signature,
                 envelope,
                 provider: None,
             },
         );
         Ok(CallbackConformance {
-            selected,
-            arguments: nested,
+            selected: selection.machine,
+            arguments: selection.callbacks,
             ordinal: conformance,
         })
     }
@@ -469,10 +480,7 @@ impl Program<'_> {
         caller: MachineId,
         argument: &StaticMachineArgument,
         supplier: SymbolHandle,
-    ) -> Checked<(
-        MachineId,
-        Vec<terminal_psi::static_reach::StaticReachArgument>,
-    )> {
+    ) -> Checked<AppliedCallback> {
         let target = self.entered_machine(argument.symbol).ok_or_else(|| {
             refuse_at(
                 caller,
@@ -498,7 +506,7 @@ impl Program<'_> {
         } else {
             self.inherited_application_arguments(caller, target)?
         };
-        let (body, nested) = if let Some(actual) = actual {
+        let selection = if let Some(actual) = actual {
             let body = self.application(
                 caller,
                 target,
@@ -510,21 +518,34 @@ impl Program<'_> {
                 actual.lexical_owner,
                 &actual.callables,
             )?;
-            // A selected callable with scalar consts needs a fully applied
-            // required header; it cannot discard those values as metadata.
-            if !actual.values.is_empty() {
-                return Err(refuse_at(
-                    caller,
-                    Unserved::Call("supplied callable retains scalar const inputs"),
-                ));
+            let captured = actual
+                .values
+                .iter()
+                .map(|value| match value {
+                    super::super::applications::ValueArgument::Scalar(term) => {
+                        Ok(term.scalar_type())
+                    }
+                    super::super::applications::ValueArgument::Structural { .. } => Err(refuse_at(
+                        caller,
+                        Unserved::Call("supplied callable has a structural static input"),
+                    )),
+                })
+                .collect::<Checked<_>>()?;
+            AppliedCallback {
+                machine: body,
+                callbacks: nested,
+                captured,
             }
-            (body, nested)
         } else {
-            (self.machine(target)?, Vec::new())
+            AppliedCallback {
+                machine: self.machine(target)?,
+                callbacks: Vec::new(),
+                captured: Vec::new(),
+            }
         };
         self.fixed_contracts
-            .push(super::super::FixedContract::Interface(body));
-        Ok((body, nested))
+            .push(super::super::FixedContract::Interface(selection.machine));
+        Ok(selection)
     }
 
     /// The source binder and its full applied requirement travel together.
@@ -539,10 +560,7 @@ impl Program<'_> {
         let unavailable = |what| refuse_at(owner, Unserved::Call(what));
         let source = self.machine_symbol(owner)?;
         let position = self
-            .typed
-            .declaration_type_parameters(source)
-            .iter()
-            .position(|declared| declared.symbol == parameter)
+            .static_parameter_position(source, parameter)
             .and_then(|position| u32::try_from(position).ok())
             .ok_or_else(|| unavailable("static callback lost its exact parameter position"))?;
         let row = terminal_psi::static_reach::StaticReachParameter {

@@ -84,6 +84,16 @@ pub trait ClauseBindings {
     fn whole_input(&mut self, _root: PlaceId) -> Result<PlaceId, Self::Error> {
         Err(Self::Error::from("no whole-value input correspondence"))
     }
+    /// The caller's input and exact field path that supplied an identity operand.
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+        Ok(semantic_vocabulary::StructuralCaseSubject::new(
+            self.whole_input(subject.root())?,
+            subject.path().to_vec(),
+        ))
+    }
     /// The term a value of the clause's owner stands for.
     fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Self::Error>;
     /// Goal-only alternatives for an owner-local logical name. A join may
@@ -521,10 +531,7 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
                     // The input that supplied the whole value supplied each
                     // of its fields, at the same path.
                     semantic_vocabulary::ClauseOperand::Input(subject) => {
-                        *subject = semantic_vocabulary::StructuralCaseSubject::new(
-                            bindings.whole_input(subject.root())?,
-                            subject.path().to_vec(),
-                        );
+                        *subject = bindings.identity_input(subject)?;
                     }
                     semantic_vocabulary::ClauseOperand::Scalar(term) => {
                         *term = bound_term(term, bindings, computation_names)?
@@ -532,7 +539,8 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
                     semantic_vocabulary::ClauseOperand::Formal(_) => {
                         return Err(Error::from("a schema formal has no applied value"));
                     }
-                    semantic_vocabulary::ClauseOperand::Application { .. } => {}
+                    semantic_vocabulary::ClauseOperand::Application { .. }
+                    | semantic_vocabulary::ClauseOperand::MathematicalApplication { .. } => {}
                     semantic_vocabulary::ClauseOperand::FloatMeaning(_) => {
                         return Err(Error::from(
                             "a float meaning outside a FloatMeaning Identity",
@@ -782,7 +790,7 @@ fn bound_term<Error: From<&'static str>>(
                     term
                 }
                 ScalarTerm::Application { .. }
-                | ScalarTerm::Integer { .. }
+                | semantic_vocabulary::scalar_integer_literal!()
                 | ScalarTerm::Boolean(_)
                 | ScalarTerm::IeeeFloatLiteral(_) => term,
                 mut term => {
@@ -889,6 +897,52 @@ fn bound_mathematical<Error: From<&'static str>>(
         .ok_or(Error::from("mathematical clause did not produce one term"))
 }
 
+/// When two Boolean predicates agree, either both are true or both are
+/// false. After the reader has bound each case test to its observation,
+/// that proposition is the equality of the two observed Booleans.
+fn equal_observations(alternatives: &[Proposition]) -> Option<Proposition> {
+    let [
+        Proposition::Conjunction(first),
+        Proposition::Conjunction(second),
+    ] = alternatives
+    else {
+        return None;
+    };
+    fn positive_term(proposition: &Proposition) -> Option<&ScalarTerm> {
+        let Proposition::Equal(left, right) = proposition else {
+            return None;
+        };
+        match (left, right) {
+            (value, ScalarTerm::Boolean(true)) | (ScalarTerm::Boolean(true), value)
+                if value.scalar_type() == ScalarType::Boolean =>
+            {
+                Some(value)
+            }
+            _ => None,
+        }
+    }
+    for (positive, negative) in [(first, second), (second, first)] {
+        let ([left, right], [negative_left, negative_right]) =
+            (positive.as_slice(), negative.as_slice())
+        else {
+            continue;
+        };
+        let negates = |negative: &Proposition, positive: &Proposition| {
+            matches!(negative, Proposition::Implication { premise, conclusion }
+                if premise.as_ref() == positive && conclusion.as_ref() == &Proposition::Falsehood)
+        };
+        if (negates(negative_left, left) && negates(negative_right, right))
+            || (negates(negative_left, right) && negates(negative_right, left))
+        {
+            return Some(Proposition::Equal(
+                positive_term(left)?.clone(),
+                positive_term(right)?.clone(),
+            ));
+        }
+    }
+    None
+}
+
 /// A conjunction (`conjunction`) or disjunction under substitution. The
 /// deciding constant is `Falsehood` for a conjunction and `Truth` for a
 /// disjunction: one part equal to it decides the whole, and then a part
@@ -931,6 +985,7 @@ fn connective<Error: From<&'static str>>(
         0 => unit,
         1 => kept.remove(0),
         _ if conjunction => Proposition::Conjunction(kept),
+        _ if let Some(equal) = equal_observations(&kept) => equal,
         _ => Proposition::Disjunction(kept),
     })
 }

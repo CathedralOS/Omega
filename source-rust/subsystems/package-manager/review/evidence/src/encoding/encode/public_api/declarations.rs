@@ -281,7 +281,7 @@ pub(in crate::encoding::encode) fn data_shape(
     shape: &PackagePolicyDataShape,
 ) -> Result<(), PackageReviewEncodingError> {
     encoder.field_by("identity", &shape.identity, encode_nominal)?;
-    encoder.field("kind", |encoder| {
+    let kind = |encoder: &mut Encoder| {
         match &shape.kind {
             PackageReviewDataKind::Ordinary => encoder.tag("ordinary", 0),
             PackageReviewDataKind::Quotient { carrier, relation } => {
@@ -291,6 +291,14 @@ pub(in crate::encoding::encode) fn data_shape(
             }
         };
         Ok(())
+    };
+    encoder.field("kind", |encoder| match &shape.cleanup {
+        Some(cleanup) => {
+            encoder.tag("with_cleanup", 2);
+            encoder.field_by("cleanup", cleanup, encode_nominal)?;
+            encoder.field("data_kind", kind)
+        }
+        None => kind(encoder),
     })?;
     encoder.field("supply", |encoder| {
         match shape.supply {

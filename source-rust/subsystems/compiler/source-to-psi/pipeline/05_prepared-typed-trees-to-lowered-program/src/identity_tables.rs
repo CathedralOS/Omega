@@ -144,8 +144,10 @@ fn add_identity(table: &mut IdentityTable, identity: &ClauseIdentity) {
             ClauseOperand::Scalar(term) => {
                 carrier(table, ClauseCarrier::Scalar(term.scalar_type()))
             }
-            ClauseOperand::Input(_) | ClauseOperand::Formal(_) | ClauseOperand::FloatMeaning(_) => {
-            }
+            ClauseOperand::Input(_)
+            | ClauseOperand::Formal(_)
+            | ClauseOperand::MathematicalApplication { .. }
+            | ClauseOperand::FloatMeaning(_) => {}
         }
     }
 }
@@ -227,9 +229,9 @@ fn mentions_value(term: &ScalarTerm) -> bool {
         ScalarTerm::DeclarationApplication { arguments, .. } => {
             arguments.iter().any(mentions_value)
         }
-        ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. } | ScalarTerm::IeeeFloatLiteral(_) => {
-            false
-        }
+        ScalarTerm::Boolean(_)
+        | semantic_vocabulary::scalar_integer_literal!()
+        | ScalarTerm::IeeeFloatLiteral(_) => false,
         _ => true,
     }
 }

@@ -262,7 +262,8 @@ pub(crate) fn declare(
             })
             .collect::<Result<Vec<_>, _>>()
     };
-    if !elaboration.static_reach_parameters.is_empty()
+    if program.is_generic_check_form()
+        || !elaboration.static_reach_parameters.is_empty()
         || !elaboration.static_reach_applications.is_empty()
     {
         let mut requirements = elaboration.requirements.clone();
