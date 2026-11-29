@@ -1993,6 +1993,9 @@ pub mod expression {
                         if let Some(binding) = &mut call.authored_call_binding {
                             binding.selected = remapped(binding.selected, symbols);
                         }
+                        if let Some(request) = &mut call.installed_interrupt_operation {
+                            request.registrar_trait = remapped(request.registrar_trait, symbols);
+                        }
                         call.visit_static_arguments_mut(|argument| {
                             self.remap_static_argument_symbols(argument, symbols.execution())
                         });

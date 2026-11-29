@@ -1676,10 +1676,7 @@ fn copied_parts(
         let statement = program.statement_table.statement(handle);
         let copied = match statement {
             StatementNode::Assembly(_) | StatementNode::AssemblyFact(_) => false,
-            StatementNode::Call(call) => {
-                call.installed_interrupt_operation.is_none()
-                    && call.reflected_field_origin.is_none()
-            }
+            StatementNode::Call(call) => call.reflected_field_origin.is_none(),
             StatementNode::LocalData(local) => local.reflected_query_origin.is_none(),
             StatementNode::Assignment(_)
             | StatementNode::Expression(_)
@@ -1715,13 +1712,13 @@ fn copied_parts(
         program.subtree_for_each(root, SubtreeEdges::default(), |_handle, node| {
             copied &= match node {
                 ExpressionNode::Call(call) => {
-                    // The shared expression copier retains a layout query's
-                    // operand and view; callable application substitutes their
-                    // types with every other copied expression.
+                    // The shared expression copier retains layout queries and
+                    // installed interrupt requests; specialization substitutes
+                    // their static operands and clears prepared registrations
+                    // so the copied machine prepares its own closed registrar.
                     call.native_code_layout.is_none()
                         && call.quotient_operation.is_none()
                         && call.private_layout_operation.is_none()
-                        && call.installed_interrupt_operation.is_none()
                 }
                 ExpressionNode::Cast(cast) => cast_indices_can_be_copied(program, cast),
                 _ => true,
@@ -2690,6 +2687,71 @@ fn substitute_record_receivers(
 /// and whoever reads the selection takes the value of each parameter from
 /// this machine's application (`MachineSpecialization::binding_application`,
 /// read by `crate::source_state::product_operand::capture_static_environment`).
+fn replace_static_arguments(
+    program: &mut TypedTrees,
+    arguments: &mut [StaticMachineArgument],
+    operands: &[Operand],
+    substitutions: &[(SymbolHandle, TypeReferenceHandle)],
+) -> Served<()> {
+    for argument in arguments {
+        argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
+        if let Some(operand) = operands
+            .iter()
+            .find(|operand| operand.parameter == argument.symbol)
+        {
+            *argument = operand.argument.clone();
+            if matches!(operand.value, StaticMachineBindingValue::Type(_))
+                && let Some((_, applied)) = substitutions
+                    .iter()
+                    .find(|(binder, _)| *binder == operand.parameter)
+            {
+                argument.type_reference = *applied;
+            }
+            continue;
+        }
+        if argument.type_reference.is_valid()
+            && let TypeReferenceNode::ConstExpression(expression) = *program
+                .type_reference_table
+                .type_reference(argument.type_reference)
+            && let Some(literal) = substituted_const_int(program, expression, operands)?
+        {
+            argument.type_reference = TypeReferenceHandle::invalid();
+            argument.const_literal = Some(literal);
+            argument.symbol = SymbolHandle::invalid();
+            argument.path = Box::default();
+            argument.type_reference = program
+                .static_operand_type_reference(argument)
+                .map_err(Stop::Defect)?;
+            continue;
+        }
+        if let Some(application) = &mut argument.application {
+            replace_static_arguments(program, &mut application.arguments, operands, substitutions)?;
+            if application.member.is_valid() {
+                let mut member = program
+                    .expression_table
+                    .static_member(application.member)
+                    .ok_or(Stop::Defect(
+                        "qualified static member has no owning expression record",
+                    ))?
+                    .clone();
+                replace_static_arguments(
+                    program,
+                    std::slice::from_mut(&mut member),
+                    operands,
+                    substitutions,
+                )?;
+                *program
+                    .expression_table
+                    .static_member_mut(application.member)
+                    .ok_or(Stop::Defect(
+                        "qualified static member lost its owning expression record",
+                    ))? = member;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn substitute_arguments(
     program: &mut TypedTrees,
     body: &CopiedCallableBody,
@@ -2697,38 +2759,6 @@ fn substitute_arguments(
     operands: &[Operand],
     substitutions: &[(SymbolHandle, TypeReferenceHandle)],
 ) -> Served<()> {
-    let replace = |program: &mut TypedTrees, arguments: &mut [StaticMachineArgument]| {
-        for argument in arguments {
-            argument.authored_machine_application = StaticMachineApplicationHandle::invalid();
-            if let Some(operand) = operands
-                .iter()
-                .find(|operand| operand.parameter == argument.symbol)
-            {
-                *argument = operand.argument.clone();
-                if matches!(operand.value, StaticMachineBindingValue::Type(_))
-                    && let Some((_, applied)) = substitutions
-                        .iter()
-                        .find(|(binder, _)| *binder == operand.parameter)
-                {
-                    argument.type_reference = *applied;
-                }
-            } else if argument.type_reference.is_valid()
-                && let TypeReferenceNode::ConstExpression(expression) = *program
-                    .type_reference_table
-                    .type_reference(argument.type_reference)
-                && let Some(literal) = substituted_const_int(program, expression, operands)?
-            {
-                argument.type_reference = TypeReferenceHandle::invalid();
-                argument.const_literal = Some(literal);
-                argument.symbol = SymbolHandle::invalid();
-                argument.path = Box::default();
-                argument.type_reference = program
-                    .static_operand_type_reference(argument)
-                    .map_err(Stop::Defect)?;
-            }
-        }
-        Served::Ok(())
-    };
     let mut callables = operands
         .iter()
         .filter_map(|operand| match &operand.value {
@@ -2755,7 +2785,32 @@ fn substitute_arguments(
         let target = program
             .closed_requirement_application(target)
             .map_or(target, |closed| closed.template);
-        replace(program, &mut arguments)?;
+        replace_static_arguments(program, &mut arguments, operands, substitutions)?;
+        let mut interrupt = match site {
+            Site::Expression(handle) => match program.expression_table.expression(handle) {
+                ExpressionNode::Call(call) => call.installed_interrupt_operation.clone(),
+                _ => None,
+            },
+            Site::Statement(handle) => match program.statement_table.statement(handle) {
+                StatementNode::Call(call) => call.installed_interrupt_operation.clone(),
+                _ => None,
+            },
+        };
+        if let Some(request) = &mut interrupt {
+            request.prepared = None;
+            replace_static_arguments(
+                program,
+                std::slice::from_mut(&mut request.registrar),
+                operands,
+                substitutions,
+            )?;
+            replace_static_arguments(
+                program,
+                std::slice::from_mut(&mut request.timer_slot),
+                operands,
+                substitutions,
+            )?;
+        }
         let call = site
             .static_fields_mut(program)
             .ok_or(Stop::Defect("a copied call lost its source occurrence"))?;
@@ -2766,6 +2821,23 @@ fn substitute_arguments(
             *call.target = selected;
         }
         applications.push(call.application);
+        if let Some(request) = interrupt {
+            match site {
+                Site::Expression(handle) => {
+                    if let ExpressionNode::Call(call) =
+                        program.expression_table.expression_mut(handle)
+                    {
+                        call.installed_interrupt_operation = Some(request);
+                    }
+                }
+                Site::Statement(handle) => {
+                    if let StatementNode::Call(call) = program.statement_table.statement_mut(handle)
+                    {
+                        call.installed_interrupt_operation = Some(request);
+                    }
+                }
+            }
+        }
         Ok(())
     };
     let calls = program
@@ -2822,7 +2894,7 @@ fn substitute_arguments(
                     .then_some((u32::try_from(position).ok()?, operand.parameter))
             })
             .collect::<Vec<_>>();
-        replace(program, &mut arguments)?;
+        replace_static_arguments(program, &mut arguments, operands, substitutions)?;
         let table = &mut program.expression_table;
         table
             .static_machine_application_arguments_mut(application)

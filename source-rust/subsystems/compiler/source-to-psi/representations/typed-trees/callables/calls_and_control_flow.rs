@@ -1573,6 +1573,8 @@ pub mod control_flow {
                                 let mut request = current.installed_interrupt_operation.take();
                                 if let Some(request) = &mut request {
                                     request.prepared = None;
+                                    request.registrar_trait =
+                                        remapped(request.registrar_trait, symbols);
                                     self.expression_table.remap_static_argument_symbols(
                                         &mut request.registrar,
                                         symbols.execution(),

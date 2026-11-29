@@ -510,8 +510,12 @@ impl TypedTrees {
                         }
                         if let Some(request) = &mut call.installed_interrupt_operation {
                             request.prepared = None;
+                            request.registrar_trait = application.symbol(request.registrar_trait);
                         }
                         application.static_arguments(self, &mut call.machine_arguments)?;
+                        for argument in call.request_static_arguments_mut() {
+                            application.static_arguments(self, std::slice::from_mut(argument))?;
+                        }
                         application.apply_call_application(
                             self,
                             crate::source_state::references::StaticArgumentCall::Statement(&call),

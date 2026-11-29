@@ -737,6 +737,7 @@ impl CallableApplication {
                     }
                     if let Some(request) = &mut call.installed_interrupt_operation {
                         request.prepared = None;
+                        request.registrar_trait = self.symbol(request.registrar_trait);
                     }
                     call.requirement_application =
                         self.type_reference(program, call.requirement_application)?;
