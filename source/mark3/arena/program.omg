@@ -37,6 +37,9 @@ public const DECL_DATA: u8 = 1;
 public const DECL_MACHINE: u8 = 2;
 public const DECL_CONST: u8 = 3;
 public const DECL_ALIAS: u8 = 4;            // `data Name<...> = TypeExpr;`
+public const DECL_TRAIT: u8 = 5;            // `trait Name<...> { ... }`
+public const DECL_BOUNDARY: u8 = 6;         // `boundary trait Name<...> { ... }`
+public const DECL_SATISFIES: u8 = 7;        // `ImplName[<...>] satisfies Trait<...> { ... }`
 
 public const FLAG_PUBLIC: u8 = 1;
 public const FLAG_COPY: u8 = 2;
@@ -44,6 +47,13 @@ public const FLAG_HAS_BODY: u8 = 4;
 public const FLAG_IS_SUM: u8 = 8;
 public const FLAG_LINEAR: u8 = 16;
 public const FLAG_GENERIC_TEMPLATE: u8 = 32; // Has >= 1 non-lifetime generic param; not emitted directly.
+public const FLAG_BOUNDARY_OP: u8 = 64;      // Requirement owned by DECL_BOUNDARY.
+public const FLAG_HAS_DEFAULT: u8 = 128;     // Trait requirement has a default `{ ... }` body.
+
+public const SAT_ROW_NONE: u8 = 0;
+public const SAT_ROW_INLINE: u8 = 1;         // Inline `machine op(...) { ... }`
+public const SAT_ROW_SELECT: u8 = 2;         // Selection row `Trait::op = Existing::m;`
+public const SAT_ROW_DEFAULT: u8 = 3;        // Inherited trait default body
 
 public const COPY_AFFINE: u8 = 0; // Default owned multiplicity (move at most once).
 public const COPY_COPY: u8 = 1;   // Explicitly [copy] or primitive/@T/@[u8].
@@ -68,7 +78,8 @@ public const GPARAM_NONE: u8 = 0;
 public const GPARAM_LIFETIME: u8 = 1;   // `'a` (erased from MonoKey)
 public const GPARAM_TYPE: u8 = 2;       // `T` or `T [copy]` / `T [linear]`
 public const GPARAM_CONST: u8 = 3;      // `const N: u64`
-public const GPARAM_TRAIT_IMPL: u8 = 4; // `const Order: Trait<T>` (M7 stub)
+public const GPARAM_TRAIT_IMPL: u8 = 4; // `const Order: Trait<T>`
+public const GPARAM_BOUNDARY: u8 = 5;   // Boundary-slot static impl view (`WallClock` -> `const C: ClockOps<NoState>`)
 
 public const BOUND_NONE: u8 = 0;
 public const BOUND_COPY: u8 = 1;
@@ -84,6 +95,14 @@ public const CHK_INVALID_WIDTH: u8 = 29;
 public const CHK_WIDTH_OVER_LIMIT: u8 = 30;
 public const CHK_GENERIC_INFER_FAIL: u8 = 31;
 public const CHK_TYPE_EQ_FAILED: u8 = 32;
+public const CHK_TRAIT_MISSING_OP: u8 = 33;
+public const CHK_TRAIT_DUPLICATE_OP: u8 = 34;
+public const CHK_TRAIT_SIG_MISMATCH: u8 = 35;
+public const CHK_TRAIT_CONTRACT_MISMATCH: u8 = 36;
+public const CHK_TRAIT_IMPL_MISMATCH: u8 = 37;
+public const CHK_BOUNDARY_OPEN_CONTRACT: u8 = 38;
+public const CHK_BOUNDARY_UNBOUND: u8 = 39;
+public const CHK_BOUNDARY_DIRECT_CALL: u8 = 40;
 
 // --- Interned Type[] table kinds & flags (Blueprint 2: D9) ---
 
@@ -125,11 +144,14 @@ public data LifetimeParam [copy] {
 }
 
 public data GenericParam [copy] {
-    kind: u8;         // GPARAM_*
-    prop_bound: u8;   // BOUND_* (for GPARAM_TYPE)
-    const_ty_id: u16; // Carrier TypeId for GPARAM_CONST (e.g. TY_U64)
-    name_start: u64;  // Identifier span in src
+    kind: u8;              // GPARAM_*
+    prop_bound: u8;        // BOUND_* (for GPARAM_TYPE)
+    const_ty_id: u16;      // Carrier TypeId for GPARAM_CONST (e.g. TY_U64)
+    name_start: u64;       // Identifier span in src
     name_len: u64;
+    trait_decl_id: u64;    // Target DECL_TRAIT / DECL_BOUNDARY for GPARAM_TRAIT_IMPL
+    trait_args_start: u64; // Raw `<...>` trait arg span (or full type span before resolution)
+    trait_args_len: u64;
 }
 
 public data ReqClause [copy] {
@@ -220,9 +242,40 @@ public data Decl [copy] {
     alias_type_len: u64;
     mono_origin_decl: u64;  // Template DeclId for monomorphized clones (0 for non-mono).
     mono_id: u64;           // 1-based MonoId in MonoTable (0 for non-mono).
+    // Disjoint M7 reuse (zero Decl layout bloat):
+    // - DECL_TRAIT/BOUNDARY: first_member/member_count = trait_ops slice; first_req/req_count = trait_parents slice.
+    // - DECL_SATISFIES: first_member/member_count = sat_rows slice; const_val = target trait DeclId; alias_type_start/len = trait args.
+    // - DECL_MACHINE: const_val = exact-edge req DeclId or default-op sat_did; alias_type_start/len = exact-edge span.
     byte_size: u64;         // Packed/aligned record/sum size in bytes (for DECL_DATA).
     align: u64;             // Required record/sum alignment in bytes (for DECL_DATA, >= 1).
     const_val: u64;         // Constant integer value (for DECL_CONST).
+}
+
+public data TraitOp [copy] {
+    owner_trait: u64; // DECL_TRAIT or DECL_BOUNDARY DeclId
+    sig_decl: u64;    // Requirement DECL_MACHINE DeclId
+    is_boundary: u8;  // 1 if owner is DECL_BOUNDARY
+    has_default: u8;  // 1 if default body present
+    has_reaches: u8;  // 1 if explicit `reaches` clause parsed
+    has_crashes: u8;  // 1 if explicit `crashes` clause parsed
+}
+
+public data TraitParent [copy] {
+    child_trait: u64;     // Child DECL_TRAIT / DECL_BOUNDARY
+    parent_trait: u64;    // Parent DECL_TRAIT / DECL_BOUNDARY
+    type_args_start: u64; // Raw `<...>` span (or full `Parent<...>` span before resolution)
+    type_args_len: u64;
+}
+
+public data SatisfiesRow [copy] {
+    sat_decl: u64;       // Owning DECL_SATISFIES DeclId
+    trait_op_decl: u64;  // Requirement DECL_MACHINE DeclId
+    impl_decl: u64;      // Concrete implementing DECL_MACHINE DeclId
+    row_kind: u8;        // SAT_ROW_*
+    op_name_start: u64;  // Requirement op name span in src
+    op_name_len: u64;
+    sel_name_start: u64; // Selection target machine name span (SAT_ROW_SELECT only)
+    sel_name_len: u64;
 }
 
 // --- Scaled arena capacities (slot 0 = ZII sentinel) ---
@@ -237,6 +290,9 @@ public const MAX_REQS: u64 = 256;
 public const MAX_CONTRACTS: u64 = 128;
 public const MAX_GPARAMS: u64 = 256;
 public const MAX_TYPES: u64 = 256;
+public const MAX_TRAIT_OPS: u64 = 256;
+public const MAX_TRAIT_PARENTS: u64 = 128;
+public const MAX_SAT_ROWS: u64 = 256;
 public const DECL_BUCKET_CAP: u64 = 1024;
 
 public data ProgramArena {
@@ -266,11 +322,51 @@ public data ProgramArena {
     gparam_count: u64;         // Always <= 255.
     types: [TypeEntry; 256];   // :ProgramSentinelZero — 1..=18 builtin, 19..=type_count interned.
     type_count: u64;           // Always <= 255.
+    trait_ops: [TraitOp; 256]; // :ProgramSentinelZero — live entries 1..=trait_op_count.
+    trait_op_count: u64;       // Always <= 255.
+    trait_parents: [TraitParent; 128]; // :ProgramSentinelZero — live entries 1..=trait_parent_count.
+    trait_parent_count: u64;   // Always <= 127.
+    sat_rows: [SatisfiesRow; 256]; // :ProgramSentinelZero — live entries 1..=sat_row_count.
+    sat_row_count: u64;        // Always <= 255.
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
     err_kind: u8; // Optional CHK_* verdict code for Pass 1 semantic failures (e.g. CHK_COPY_CONTAINS_NONCOPY).
     ok: bool;     // True only when Pass 1 completed cleanly.
+}
+
+// --- Flat 1D SoA ProviderTable (M7 boundary provider bindings) ---
+
+public const MAX_PROVIDERS: u64 = 64;
+public const PROV_NONE: u8 = 0;
+public const PROV_CHECKED: u8 = 1; // Bound to a concrete DECL_SATISFIES
+public const PROV_NATIVE: u8 = 2;  // Bound to a target native leaf / OS syscall stub
+
+public data ProviderTable {
+    slot_decl: [u64; 64];     // DECL_BOUNDARY DeclId (1..=count; 0 = sentinel)
+    slot_arg_hash: [u64; 64]; // FNV-1a hash of closed generic args (0 if non-generic)
+    target_id: [u8; 64];      // ABI_WIN64 (1) / ABI_SYSV64 (2) / 0 (target-independent override)
+    prov_kind: [u8; 64];      // PROV_CHECKED / PROV_NATIVE
+    prov_decl: [u64; 64];     // Concrete DECL_SATISFIES DeclId (or native leaf ID)
+    entry_decl: u64;          // Selected ProgramEntry DECL_MACHINE DeclId
+    active_target: u8;        // Current target ABI_WIN64 / ABI_SYSV64
+    count: u64;               // Always <= 63
+    err_code: u8;
+    ok: bool;
+}
+
+public data ProviderLookupRes [copy] {
+    found: bool;
+    ambiguous: bool;
+    prov_kind: u8;
+    prov_decl: u64;
+}
+
+public data TraitAncestorList [copy] {
+    did: [u64; 8];
+    a_s: [u64; 8];
+    a_l: [u64; 8];
+    count: u64;
 }
 
 // --- FNV-1a 64-bit span hashing & open-addressed lookup helpers (D13) ---
@@ -512,6 +608,9 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.contract_count = 0;
     prog.lifetime_count = 0;
     prog.gparam_count = 0;
+    prog.trait_op_count = 0;
+    prog.trait_parent_count = 0;
+    prog.sat_row_count = 0;
     prog.dirty_bucket_count = 0;
     match prog.type_count >= 18 {
         true -> { prog.type_count = 18; },
@@ -703,4 +802,204 @@ public machine fail_program_kind(prog: @mutable ProgramArena, kind: u8, pos: u64
     prog.err_kind = kind;
     prog.err_pos = pos;
     false
+}
+
+public machine push_trait_op(prog: @mutable ProgramArena, op: TraitOp, err_pos: u64) -> bool {
+    transition prog.trait_op_count < 255 {
+        true -> write_op(prog, op),
+        _ -> fail_program(prog, err_pos)
+    }
+    machine write_op(prog: @mutable ProgramArena, op: TraitOp) -> bool
+    requires prog.trait_op_count < 255 {
+        let next: u64 = prog.trait_op_count + 1;
+        prog.trait_ops[next] = op;
+        prog.trait_op_count = next;
+        true
+    }
+}
+
+public machine push_trait_parent(prog: @mutable ProgramArena, tp: TraitParent, err_pos: u64) -> bool {
+    transition prog.trait_parent_count < 127 {
+        true -> write_tp(prog, tp),
+        _ -> fail_program(prog, err_pos)
+    }
+    machine write_tp(prog: @mutable ProgramArena, tp: TraitParent) -> bool
+    requires prog.trait_parent_count < 127 {
+        let next: u64 = prog.trait_parent_count + 1;
+        prog.trait_parents[next] = tp;
+        prog.trait_parent_count = next;
+        true
+    }
+}
+
+public machine push_sat_row(prog: @mutable ProgramArena, row: SatisfiesRow, err_pos: u64) -> bool {
+    transition prog.sat_row_count < 255 {
+        true -> write_sr(prog, row),
+        _ -> fail_program(prog, err_pos)
+    }
+    machine write_sr(prog: @mutable ProgramArena, row: SatisfiesRow) -> bool
+    requires prog.sat_row_count < 255 {
+        let next: u64 = prog.sat_row_count + 1;
+        prog.sat_rows[next] = row;
+        prog.sat_row_count = next;
+        true
+    }
+}
+
+// --- ProviderTable helpers (O(1) reset, flat 2-state lookup) ---
+
+public machine reset_providers(prov: @mutable ProviderTable, active_target: u8) {
+    prov.count = 0;
+    prov.entry_decl = 0;
+    prov.active_target = active_target;
+    prov.err_code = 0;
+    prov.ok = true;
+}
+
+public machine bind_provider(
+    prov: @mutable ProviderTable,
+    slot_decl: u64,
+    slot_arg_hash: u64,
+    target_id: u8,
+    prov_kind: u8,
+    prov_decl: u64
+) -> bool {
+    transition prov.count < 63 && slot_decl > 0 && prov_decl > 0 {
+        true -> write_p(prov, slot_decl, slot_arg_hash, target_id, prov_kind, prov_decl),
+        _ -> fail_p(prov)
+    }
+    machine write_p(prov: @mutable ProviderTable, slot_decl: u64, slot_arg_hash: u64, target_id: u8, prov_kind: u8, prov_decl: u64) -> bool
+    requires prov.count < 63 {
+        let next: u64 = prov.count + 1;
+        prov.slot_decl[next] = slot_decl;
+        prov.slot_arg_hash[next] = slot_arg_hash;
+        prov.target_id[next] = target_id;
+        prov.prov_kind[next] = prov_kind;
+        prov.prov_decl[next] = prov_decl;
+        prov.count = next;
+        true
+    }
+    machine fail_p(prov: @mutable ProviderTable) -> bool {
+        prov.ok = false;
+        prov.err_code = CHK_BOUNDARY_UNBOUND;
+        false
+    }
+}
+
+public machine bind_entry(prov: @mutable ProviderTable, entry_decl: u64) -> bool {
+    transition entry_decl > 0 {
+        true -> set_e(prov, entry_decl),
+        _ -> false
+    }
+    machine set_e(prov: @mutable ProviderTable, entry_decl: u64) -> bool {
+        prov.entry_decl = entry_decl;
+        true
+    }
+}
+
+// Probe ProviderTable for (slot_decl, slot_arg_hash, prov.active_target).
+// Target-specific match takes precedence over target_id == 0 fallback; duplicate matches at same specificity reject.
+public machine lookup_provider(prov: @ProviderTable, slot_decl: u64, slot_arg_hash: u64) -> ProviderLookupRes {
+    walk(prov, slot_decl, slot_arg_hash, 1, 0, 0, 0, 0)
+
+    machine walk(prov: @ProviderTable, sdecl: u64, shash: u64, i: u64, spec_hit: u64, spec_cnt: u64, any_hit: u64, any_cnt: u64) -> ProviderLookupRes {
+        transition i <= prov.count && i < 64 {
+            true -> step(prov, sdecl, shash, i, spec_hit, spec_cnt, any_hit, any_cnt),
+            _ -> finish(prov, spec_hit, spec_cnt, any_hit, any_cnt)
+        }
+    }
+
+    machine step(prov: @ProviderTable, sdecl: u64, shash: u64, i: u64, spec_hit: u64, spec_cnt: u64, any_hit: u64, any_cnt: u64) -> ProviderLookupRes
+    requires i < 64 {
+        let m_slot: bool = prov.slot_decl[i] == sdecl && prov.slot_arg_hash[i] == shash;
+        let tid: u8 = prov.target_id[i];
+        transition {
+            m_slot && prov.active_target != 0 && tid == prov.active_target && spec_cnt < 64 -> walk(prov, sdecl, shash, i + 1, i, spec_cnt + 1, any_hit, any_cnt),
+            m_slot && tid == 0 && any_cnt < 64 -> walk(prov, sdecl, shash, i + 1, spec_hit, spec_cnt, i, any_cnt + 1),
+            _ -> walk(prov, sdecl, shash, i + 1, spec_hit, spec_cnt, any_hit, any_cnt)
+        }
+    }
+
+    machine finish(prov: @ProviderTable, spec_hit: u64, spec_cnt: u64, any_hit: u64, any_cnt: u64) -> ProviderLookupRes {
+        transition {
+            spec_cnt > 1 -> ProviderLookupRes { found: false, ambiguous: true, prov_kind: 0, prov_decl: 0 },
+            spec_cnt == 1 && spec_hit > 0 && spec_hit < 64 -> read_hit(prov, spec_hit),
+            any_cnt > 1 -> ProviderLookupRes { found: false, ambiguous: true, prov_kind: 0, prov_decl: 0 },
+            any_cnt == 1 && any_hit > 0 && any_hit < 64 -> read_hit(prov, any_hit),
+            _ -> ProviderLookupRes { found: false, ambiguous: false, prov_kind: 0, prov_decl: 0 }
+        }
+    }
+
+    machine read_hit(prov: @ProviderTable, hit: u64) -> ProviderLookupRes
+    requires hit < 64 {
+        ProviderLookupRes { found: true, ambiguous: false, prov_kind: prov.prov_kind[hit], prov_decl: prov.prov_decl[hit] }
+    }
+}
+
+// Collect a trait and its transitive parents into a flat 8-slot TraitAncestorList (only 1 @mutable borrow, strict 2-state loops).
+public machine collect_trait_ancestors(prog: @ProgramArena, start_trait: u64, start_as: u64, start_al: u64, out: @mutable TraitAncestorList) {
+    out.did = [0, 0, 0, 0, 0, 0, 0, 0];
+    out.a_s = [0, 0, 0, 0, 0, 0, 0, 0];
+    out.a_l = [0, 0, 0, 0, 0, 0, 0, 0];
+    out.did[0] = start_trait;
+    out.a_s[0] = start_as;
+    out.a_l[0] = start_al;
+    out.count = match start_trait > 0 { true -> 1, _ -> 0 };
+    walk(prog, out, 0);
+
+    machine walk(prog: @ProgramArena, out: @mutable TraitAncestorList, head: u64) {
+        transition head < out.count && head < 8 {
+            true -> step(prog, out, head),
+            _ -> {}
+        }
+    }
+
+    machine step(prog: @ProgramArena, out: @mutable TraitAncestorList, head: u64)
+    requires head < 8 {
+        let tdid: u64 = out.did[head];
+        let tas: u64 = out.a_s[head];
+        let tal: u64 = out.a_l[head];
+        append_direct_parents(prog, tdid, tas, tal, out);
+        transition { _ -> walk(prog, out, head + 1) }
+    }
+}
+
+machine push_anc(out: @mutable TraitAncestorList, did: u64, tp_as: u64, tp_al: u64, tas: u64, tal: u64)
+requires out.count < 8 {
+    let tail: u64 = out.count;
+    out.did[tail] = did;
+    out.count = tail + 1;
+    transition tp_al > 0 && tal == 0 {
+        true -> set_tp(out, tail, tp_as, tp_al),
+        _ -> set_tp(out, tail, tas, tal)
+    }
+    machine set_tp(out: @mutable TraitAncestorList, tail: u64, a_s: u64, a_l: u64)
+    requires tail < 8 {
+        out.a_s[tail] = a_s;
+        out.a_l[tail] = a_l;
+    }
+}
+
+machine append_direct_parents(prog: @ProgramArena, tdid: u64, tas: u64, tal: u64, out: @mutable TraitAncestorList) {
+    transition tdid > 0 && tdid < 512 {
+        true -> start_p(prog, tdid, tas, tal, out),
+        _ -> {}
+    }
+    machine start_p(prog: @ProgramArena, tdid: u64, tas: u64, tal: u64, out: @mutable TraitAncestorList)
+    requires tdid < 512 {
+        let td: Decl = prog.decls[tdid];
+        walk_p(prog, td.first_req, td.req_count, tas, tal, 0, out);
+    }
+    machine walk_p(prog: @ProgramArena, fp: u64, pc: u64, tas: u64, tal: u64, k: u64, out: @mutable TraitAncestorList) {
+        transition k < pc && fp <= 128 && k < 128 && fp + k < 128 && out.count < 8 {
+            true -> step_p(prog, fp, pc, tas, tal, k, fp + k, out),
+            _ -> {}
+        }
+    }
+    machine step_p(prog: @ProgramArena, fp: u64, pc: u64, tas: u64, tal: u64, k: u64, slot: u64, out: @mutable TraitAncestorList)
+    requires k < 128, slot < 128, out.count < 8 {
+        let tp: TraitParent = prog.trait_parents[slot];
+        push_anc(out, tp.parent_trait, tp.type_args_start, tp.type_args_len, tas, tal);
+        transition { _ -> walk_p(prog, fp, pc, tas, tal, k + 1, out) }
+    }
 }

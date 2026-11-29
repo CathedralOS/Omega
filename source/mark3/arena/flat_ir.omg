@@ -280,6 +280,7 @@ public data FlatIR {
     val_count: u64;       // Always <= 511.
     insts: [Inst; 512];   // :IrSentinelZero — live entries 1..=inst_count.
     inst_flags: [u8; 512]; // Parallel INST_* flags (INST_ERASED = 1 skipped in Pass 4).
+    inst_contract: [u64; 512]; // Parallel boundary contract DeclId for OP_CALL (0 = use callee DeclId).
     inst_count: u64;      // Always <= 511.
     erased_mode: u8;      // When INST_ERASED, push_inst stamps inst_flags[next] = INST_ERASED.
     has_borrow: u8;       // 1 if any borrow/reborrow/slice op was pushed (O(1) NLL gate in Pass 3).
@@ -520,6 +521,7 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
         let next: u64 = ir.inst_count + 1;
         ir.insts[next] = ins;
         ir.inst_flags[next] = ir.erased_mode;
+        ir.inst_contract[next] = 0;
         ir.inst_count = next;
         let op: u8 = ins.op;
         match op == OP_BORROW || op == OP_BORROW_FIELD || op == OP_REBORROW || op == OP_MAKE_SLICE || op == OP_MAKE_SUBSLICE {

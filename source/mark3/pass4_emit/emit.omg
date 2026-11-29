@@ -127,11 +127,24 @@ machine push_u8(out: @mutable OutputBuffer, b: u8) -> bool {
 }
 
 machine push_u32_le(out: @mutable OutputBuffer, v: u32) -> bool {
-    let b0: u8 = (v & 255) as u8;
-    let b1: u8 = ((v >> 8) & 255) as u8;
-    let b2: u8 = ((v >> 16) & 255) as u8;
-    let b3: u8 = ((v >> 24) & 255) as u8;
-    push_u8(out, b0) && push_u8(out, b1) && push_u8(out, b2) && push_u8(out, b3)
+    transition out.len <= 65532 {
+        true -> write_4(out, v),
+        _ -> fail_4(out)
+    }
+    machine write_4(out: @mutable OutputBuffer, v: u32) -> bool
+    requires out.len <= 65532 {
+        let pos: u64 = out.len;
+        out.bytes[pos]     = (v & 255) as u8;
+        out.bytes[pos + 1] = ((v >> 8) & 255) as u8;
+        out.bytes[pos + 2] = ((v >> 16) & 255) as u8;
+        out.bytes[pos + 3] = ((v >> 24) & 255) as u8;
+        out.len = pos + 4;
+        true
+    }
+    machine fail_4(out: @mutable OutputBuffer) -> bool {
+        out.ok = false;
+        false
+    }
 }
 
 machine push_u64_le(out: @mutable OutputBuffer, v: u64) -> bool {
@@ -151,16 +164,27 @@ requires positive_offset <= 65536 {
 
 // Emit `<rex> <op> <modrm> <disp32>` at `[rbp - byte_off]`.
 machine emit_rbp_rex_byte(out: @mutable OutputBuffer, rex: u8, op_byte: u8, modrm: u8, byte_off: u64) -> bool {
-    transition byte_off > 0 && byte_off <= 32768 {
+    transition byte_off > 0 && byte_off <= 32768 && out.len <= 65529 {
         true -> write_op(out, rex, op_byte, modrm, byte_off as u32),
-        _ -> false
+        _ -> fail_op(out)
     }
     machine write_op(out: @mutable OutputBuffer, rex: u8, op_byte: u8, modrm: u8, byte_off: u32) -> bool
-    requires byte_off <= 32768 {
-        push_u8(out, rex)
-            && push_u8(out, op_byte)
-            && push_u8(out, modrm)
-            && push_u32_le(out, neg_disp32(byte_off))
+    requires byte_off <= 32768, out.len <= 65529 {
+        let d: u32 = neg_disp32(byte_off);
+        let pos: u64 = out.len;
+        out.bytes[pos]     = rex;
+        out.bytes[pos + 1] = op_byte;
+        out.bytes[pos + 2] = modrm;
+        out.bytes[pos + 3] = (d & 255) as u8;
+        out.bytes[pos + 4] = ((d >> 8) & 255) as u8;
+        out.bytes[pos + 5] = ((d >> 16) & 255) as u8;
+        out.bytes[pos + 6] = ((d >> 24) & 255) as u8;
+        out.len = pos + 7;
+        true
+    }
+    machine fail_op(out: @mutable OutputBuffer) -> bool {
+        out.ok = false;
+        false
     }
 }
 

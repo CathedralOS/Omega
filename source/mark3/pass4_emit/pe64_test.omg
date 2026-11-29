@@ -645,6 +645,7 @@ public machine run_all(
         && run_m4_abi_and_scaling(ts, prog, mono, ir, cs, out, img)
         && run_m5_ownership_and_lifetimes(ts, prog, mono, ir, cs, out, img)
         && run_m6_generics_and_mono(ts, prog, mono, ir, cs, out, img)
+        && run_m7_traits_and_boundaries(ts, prog, mono, ir, cs, out, img)
 }
 
 machine test_pe64_m5_affine_copy_linear(
@@ -767,6 +768,41 @@ machine run_m6_generics_and_mono(
 ) -> bool {
     test_pe64_m6_generics_const_width_and_aliases(ts, prog, mono, ir, cs, out, img)
         && test_pe64_m6_bounds_type_eq_and_nested(ts, prog, mono, ir, cs, out, img)
+}
+
+machine test_pe64_m7_traits_satisfies_and_boundaries(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    let pos: [u8; 299] = "data C [copy]{p:u64;} trait R<T>{machine f(a:@T)->u64;} P satisfies R<C>{machine f(a:@C)->u64{a.p}} machine pick<T,const O:R<T>>(a:@T)->u64{O::f(a)} boundary trait WC:R<C>{} HC satisfies WC{machine f(a:@C)->u64{a.p}} machine main()->u8{let c:C=C{p:20};((pick::<C,P>(@c)^pick::<C,WC>(@c))&255) as u8}";
+    let sc: bool = |index|::scan_file(@pos[..], ts, prog);
+    let mutable prov: |arena|::ProviderTable;
+    |arena|::reset_providers(@mutable prov, |emit|::ABI_WIN64);
+    let ok_p: bool = sc && |arena|::bind_provider(@mutable prov, 7, 0, |emit|::ABI_WIN64, |arena|::PROV_CHECKED, 8)
+        && |pe64|::compile_indexed_to_pe64_prov(@pos[..], @prov, ts, prog, mono, ir, cs, out, img)
+        && img.ok && img.len == 66560;
+
+    let neg: [u8; 57] = "boundary trait O{machine p(v:u64);} machine main()->u8{0}";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64_mono(@neg[..], ts, prog, mono, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
+machine run_m7_traits_and_boundaries(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    test_pe64_m7_traits_satisfies_and_boundaries(ts, prog, mono, ir, cs, out, img)
 }
 
 machine run_m4_abi_and_scaling(

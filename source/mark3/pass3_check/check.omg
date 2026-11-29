@@ -76,6 +76,14 @@ public const CHK_INVALID_WIDTH: u8 = 29;
 public const CHK_WIDTH_OVER_LIMIT: u8 = 30;
 public const CHK_GENERIC_INFER_FAIL: u8 = 31;
 public const CHK_TYPE_EQ_FAILED: u8 = 32;
+public const CHK_TRAIT_MISSING_OP: u8 = 33;
+public const CHK_TRAIT_DUPLICATE_OP: u8 = 34;
+public const CHK_TRAIT_SIG_MISMATCH: u8 = 35;
+public const CHK_TRAIT_CONTRACT_MISMATCH: u8 = 36;
+public const CHK_TRAIT_IMPL_MISMATCH: u8 = 37;
+public const CHK_BOUNDARY_OPEN_CONTRACT: u8 = 38;
+public const CHK_BOUNDARY_UNBOUND: u8 = 39;
+public const CHK_BOUNDARY_DIRECT_CALL: u8 = 40;
 
 public const PSTATE_UNINIT: u8 = 0;
 public const PSTATE_INIT: u8 = 1;
@@ -172,9 +180,9 @@ public machine reset_check_state(cs: @mutable CheckState) {
     cs.dirty_places = 0;
     cs.dirty_vals = 0;
     cs.dirty_loans = 0;
-    clear_places(cs, 0, dp);
-    clear_vals(cs, 0, dv);
-    clear_loans(cs, 0, dl);
+    clear_places(cs, 1, dp);
+    clear_vals(cs, 1, dv);
+    clear_loans(cs, 1, dl);
 
     machine clear_places(cs: @mutable CheckState, i: u64, lim: u64) {
         transition i <= lim && lim > 0 && i < 128 {
@@ -2341,17 +2349,21 @@ machine check_call_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
     machine verify_callee(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee_id: u64, cs: @mutable CheckState) -> bool
     requires callee_id < 512 {
         let d: |arena|::Decl = prog.decls[callee_id];
+        let raw_cid: u64 = match idx < 512 { true -> ir.inst_contract[idx], _ -> 0 };
+        let eff_cid: u64 = match raw_cid > 0 && raw_cid <= prog.decl_count && raw_cid < 512 { true -> raw_cid, _ -> callee_id };
+        let cd: |arena|::Decl = prog.decls[eff_cid];
         let first_a: u64 = ins.arg1;
         let argc: u64 = ins.imm;
+        let fr: u64 = cd.first_req;
+        let rc: u64 = cd.req_count;
         let args_ok: bool = d.kind == |arena|::DECL_MACHINE
             && argc == d.param_count
             && first_a < 128 && argc < 128 && first_a + argc <= 128
             && ir.call_arg_count < 128
             && (argc == 0 || (first_a > 0 && first_a + argc <= ir.call_arg_count + 1))
-            && d.first_req <= 256 && d.req_count <= 256 && d.first_req + d.req_count <= 256
             && check_call_args_loop(ir, first_a, argc, cs);
-        transition args_ok {
-            true -> run_reqs(prog, ir, first_a, argc, d.first_req, d.first_req + d.req_count, ins, idx, cs),
+        transition args_ok && fr <= 256 && rc <= 256 && fr + rc <= 256 {
+            true -> run_reqs(prog, ir, first_a, argc, fr, fr + rc, ins, idx, cs),
             _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
     }

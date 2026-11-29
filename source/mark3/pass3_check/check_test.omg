@@ -606,6 +606,96 @@ machine test_check_m5_write_and_lifetimes(ts: @mutable |lex|::TokenStream, prog:
 
 // --- M6: Generics, Monomorphization, Width-Indexed Ints, Aliases, Bounds & Type-Equality ---
 
+machine compile_and_check_mono_prov(
+    src: @[u8],
+    run_chk: bool,
+    already_scanned: bool,
+    prov: @|arena|::ProviderTable,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    |mono|::reset_mono(mono);
+    let ok_scan: bool = match already_scanned {
+        true -> prog.ok,
+        _ -> |index|::scan_file(src, ts, prog)
+    };
+    let orig_dc: u64 = prog.decl_count;
+    transition ok_scan {
+        true -> walk_decls(src, run_chk, prov, ts, prog, mono, 1, orig_dc, ir, cs),
+        _ -> false
+    }
+
+    machine walk_decls(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, orig_cnt: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+        transition did <= orig_cnt && did < 512 {
+            true -> step_decl(src, run_chk, prov, ts, prog, mono, did, orig_cnt, ir, cs),
+            _ -> drain_mono(src, run_chk, prov, ts, prog, mono, 1, ir, cs)
+        }
+    }
+
+    machine step_decl(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, orig_cnt: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool
+    requires did < 512 {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
+        let par_tpl: bool = d.parent_decl > 0 && d.parent_decl < 512 && is_parent_tpl(prog, d.parent_decl);
+        transition d.kind == |arena|::DECL_MACHINE && !is_tpl && !par_tpl {
+            true -> check_one(src, run_chk, prov, ts, prog, mono, did, orig_cnt, ir, cs),
+            _ -> walk_decls(src, run_chk, prov, ts, prog, mono, did + 1, orig_cnt, ir, cs)
+        }
+        machine is_parent_tpl(prog: @|arena|::ProgramArena, p: u64) -> bool requires p < 512 {
+            let pd: |arena|::Decl = prog.decls[p];
+            (pd.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0
+                || pd.kind == |arena|::DECL_TRAIT
+                || pd.kind == |arena|::DECL_BOUNDARY
+        }
+    }
+
+    machine check_one(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, orig_cnt: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+        let empty_s: |mono|::TypeSubst = |mono|::empty_subst();
+        let ok: bool = |lower|::lower_machine_mono_prov(src, prog, mono, prov, did, @empty_s, 0, ts, ir)
+            && (!run_chk || |chk|::check_machine(prog, ir, cs));
+        transition ok {
+            true -> walk_decls(src, run_chk, prov, ts, prog, mono, did + 1, orig_cnt, ir, cs),
+            _ -> false
+        }
+    }
+
+    machine drain_mono(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+        transition mid <= mono.mono_count && mid < 128 {
+            true -> step_m(src, run_chk, prov, ts, prog, mono, mid, ir, cs),
+            _ -> mono.ok
+        }
+    }
+
+    machine step_m(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool
+    requires mid < 128 {
+        let st: u8 = mono.state[mid];
+        let cdid: u64 = mono.concrete_decl[mid];
+        let d: u64 = mono.depth[mid] as u64;
+        transition st == |mono|::MONO_PENDING && cdid > 0 && cdid < 512 {
+            true -> run_m(src, run_chk, prov, ts, prog, mono, mid, cdid, d, ir, cs),
+            _ -> drain_mono(src, run_chk, prov, ts, prog, mono, mid + 1, ir, cs)
+        }
+    }
+
+    machine run_m(src: @[u8], run_chk: bool, prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, cdid: u64, depth: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool
+    requires mid < 128, cdid < 512 {
+        mono.state[mid] = |mono|::MONO_DONE;
+        let sub: |mono|::TypeSubst = |mono|::load_subst(mono, mid);
+        let is_m: bool = prog.decls[cdid].kind == |arena|::DECL_MACHINE;
+        let ok: bool = match is_m {
+            true -> |lower|::lower_machine_mono_prov(src, prog, mono, prov, cdid, @sub, depth, ts, ir) && (!run_chk || |chk|::check_machine(prog, ir, cs)),
+            _ -> true
+        };
+        transition ok {
+            true -> drain_mono(src, run_chk, prov, ts, prog, mono, mid + 1, ir, cs),
+            _ -> false
+        }
+    }
+}
+
 machine compile_and_check_mono_ex(
     src: @[u8],
     run_chk: bool,
@@ -615,77 +705,9 @@ machine compile_and_check_mono_ex(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
 ) -> bool {
-    |mono|::reset_mono(mono);
-    let ok_scan: bool = |index|::scan_file(src, ts, prog);
-    let orig_dc: u64 = prog.decl_count;
-    transition ok_scan {
-        true -> walk_decls(src, run_chk, ts, prog, mono, 1, orig_dc, ir, cs),
-        _ -> false
-    }
-
-    machine walk_decls(src: @[u8], run_chk: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, orig_cnt: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
-        transition did <= orig_cnt && did < 512 {
-            true -> step_decl(src, run_chk, ts, prog, mono, did, orig_cnt, ir, cs),
-            _ -> drain_mono(src, run_chk, ts, prog, mono, 1, ir, cs)
-        }
-    }
-
-    machine step_decl(src: @[u8], run_chk: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, orig_cnt: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool
-    requires did < 512 {
-        let d: |arena|::Decl = prog.decls[did];
-        let is_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
-        let par_tpl: bool = d.parent_decl > 0 && d.parent_decl < 512 && is_parent_tpl(prog, d.parent_decl);
-        transition d.kind == |arena|::DECL_MACHINE && !is_tpl && !par_tpl {
-            true -> check_one(src, run_chk, ts, prog, mono, did, orig_cnt, ir, cs),
-            _ -> walk_decls(src, run_chk, ts, prog, mono, did + 1, orig_cnt, ir, cs)
-        }
-        machine is_parent_tpl(prog: @|arena|::ProgramArena, p: u64) -> bool requires p < 512 {
-            (prog.decls[p].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0
-        }
-    }
-
-    machine check_one(src: @[u8], run_chk: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, orig_cnt: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
-        let empty_s: |mono|::TypeSubst = |mono|::empty_subst();
-        let ok: bool = |lower|::lower_machine_mono(src, prog, mono, did, @empty_s, 0, ts, ir)
-            && (!run_chk || |chk|::check_machine(prog, ir, cs));
-        transition ok {
-            true -> walk_decls(src, run_chk, ts, prog, mono, did + 1, orig_cnt, ir, cs),
-            _ -> false
-        }
-    }
-
-    machine drain_mono(src: @[u8], run_chk: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
-        transition mid <= mono.mono_count && mid < 128 {
-            true -> step_m(src, run_chk, ts, prog, mono, mid, ir, cs),
-            _ -> mono.ok
-        }
-    }
-
-    machine step_m(src: @[u8], run_chk: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool
-    requires mid < 128 {
-        let st: u8 = mono.state[mid];
-        let cdid: u64 = mono.concrete_decl[mid];
-        let d: u64 = mono.depth[mid] as u64;
-        transition st == |mono|::MONO_PENDING && cdid > 0 && cdid < 512 {
-            true -> run_m(src, run_chk, ts, prog, mono, mid, cdid, d, ir, cs),
-            _ -> drain_mono(src, run_chk, ts, prog, mono, mid + 1, ir, cs)
-        }
-    }
-
-    machine run_m(src: @[u8], run_chk: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, cdid: u64, depth: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool
-    requires mid < 128, cdid < 512 {
-        mono.state[mid] = |mono|::MONO_DONE;
-        let sub: |mono|::TypeSubst = |mono|::load_subst(mono, mid);
-        let is_m: bool = prog.decls[cdid].kind == |arena|::DECL_MACHINE;
-        let ok: bool = match is_m {
-            true -> |lower|::lower_machine_mono(src, prog, mono, cdid, @sub, depth, ts, ir) && (!run_chk || |chk|::check_machine(prog, ir, cs)),
-            _ -> true
-        };
-        transition ok {
-            true -> drain_mono(src, run_chk, ts, prog, mono, mid + 1, ir, cs),
-            _ -> false
-        }
-    }
+    let mutable prov: |arena|::ProviderTable;
+    |arena|::reset_providers(@mutable prov, 1);
+    compile_and_check_mono_prov(src, run_chk, false, @prov, ts, prog, mono, ir, cs)
 }
 
 machine compile_and_check_mono(
@@ -825,6 +847,111 @@ machine test_check_m6_type_eq_nested_shr_and_depth_cap(
     ok_p && ok8n && ok9n && ok10n
 }
 
+machine compile_and_check_indexed_prov(
+    src: @[u8],
+    prov: @|arena|::ProviderTable,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    compile_and_check_mono_prov(src, true, true, prov, ts, prog, mono, ir, cs)
+}
+
+machine test_check_m7_traits_satisfies_and_dispatch(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    // T1 + T2 + T3 + T4 Positive: `R<T>` + `P`/`Q` + `K::e = fe;` + default `e2` + `pick<T, const O: R<T>>` (3 distinct monos) + contravariant `Wi::ap`.
+    let g32_p: [u8; 534] = "data C [copy]{p:u64;c:u64;} trait R<T>{machine f(a:@T)->u64;} P satisfies R<C>{machine f(a:@C)->u64{a.p}} Q satisfies R<C>{machine f(a:@C)->u64{a.c}} trait K<T>{machine e(x:T)->T; machine e2(x:T)->T{let y:T=K::e(x);K::e(y)}} machine fe(x:u64)->u64{x^1} W satisfies K<u64>{K::e=fe;} machine pick<T,const O:R<T>>(a:@T)->u64{O::f(a)} trait Cl{machine ap(x:u64)->u64 requires x<=50;} Wi satisfies Cl{machine ap(x:u64)->u64 requires x<=100{x+1}} machine main()->u64{let c:C=C{p:20,c:5};pick::<C,P>(@c)^pick::<C,Q>(@c)^W::e2(42)^Wi::ap(10)}";
+    let ok_p: bool = compile_and_check_mono(@g32_p[..], ts, prog, mono, ir, cs) && cs.ok && mono.mono_count == 3;
+
+    // T1 Negative: missing required op -> CHK_TRAIT_MISSING_OP!
+    let t1_n: [u8; 97] = "data C [copy]{p:u64;} trait R<T>{machine f(a:@T)->u64;} P satisfies R<C>{} machine main()->u64{0}";
+    let ok1n: bool = !compile_and_check_mono(@t1_n[..], ts, prog, mono, ir, cs) && prog.err_kind == |chk|::CHK_TRAIT_MISSING_OP;
+
+    // T2 Negative: duplicate op (inline + selection row) -> CHK_TRAIT_DUPLICATE_OP!
+    let t2_n: [u8; 133] = "trait K<T>{machine e(x:T)->T;} machine fe(x:u64)->u64{x} D satisfies K<u64>{machine e(x:u64)->u64{x} K::e=fe;} machine main()->u64{0}";
+    let ok2n: bool = !compile_and_check_mono(@t2_n[..], ts, prog, mono, ir, cs) && prog.err_kind == |chk|::CHK_TRAIT_DUPLICATE_OP;
+
+    // T3 Negative: passing `P` (`R<C>`) for `R<u64>` -> CHK_TRAIT_IMPL_MISMATCH!
+    let t3_n: [u8; 199] = "machine main()->u64{let n:u64=7;pick::<u64,P>(@n)} data C [copy]{p:u64;} trait R<T>{machine f(a:@T)->u64;} P satisfies R<C>{machine f(a:@C)->u64{a.p}} machine pick<T,const O:R<T>>(a:@T)->u64{O::f(a)}";
+    let ok3n: bool = !compile_and_check_mono(@t3_n[..], ts, prog, mono, ir, cs) && mono.err_code == |chk|::CHK_TRAIT_IMPL_MISMATCH;
+
+    // T4 Negative 1: wrong param type (`u8` vs `u64`) -> CHK_TRAIT_SIG_MISMATCH!
+    let t4_n1: [u8; 97] = "trait Cl{machine ap(x:u64)->u64;} B satisfies Cl{machine ap(x:u8)->u64{0}} machine main()->u64{0}";
+    let ok4n1: bool = !compile_and_check_mono(@t4_n1[..], ts, prog, mono, ir, cs) && prog.err_kind == |chk|::CHK_TRAIT_SIG_MISMATCH;
+
+    // T4 Negative 2: stronger precondition (`x <= 10` vs `x <= 50`) -> CHK_TRAIT_CONTRACT_MISMATCH!
+    let t4_n2: [u8; 128] = "trait Cl{machine ap(x:u64)->u64 requires x<=50;} T satisfies Cl{machine ap(x:u64)->u64 requires x<=10{x}} machine main()->u64{0}";
+    let ok4n2: bool = !compile_and_check_mono(@t4_n2[..], ts, prog, mono, ir, cs) && prog.err_kind == |chk|::CHK_TRAIT_CONTRACT_MISMATCH;
+
+    ok_p && ok1n && ok2n && ok3n && ok4n1 && ok4n2
+}
+
+machine test_check_m7_inheritance_boundaries_and_encapsulation(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool {
+    // T5 + T6 + T7 + T8 + T9 Positive: `boundary trait CS: BS` with explicit `reaches`/`crashes`, target-keyed ProviderTable swap (`MS` on target 1, `TS` on target 2), and `CS` passed as static impl to `cs::<CS>(7)`.
+    let g33_p: [u8; 373] = "trait BS{machine put(v:u64)->u64 requires v<=50;} boundary trait CS:BS{machine ping()->u64 reaches CS crashes none;} MS satisfies CS{machine put(v:u64)->u64 requires v<=100{v+1} machine ping()->u64{1}} TS satisfies CS{machine put(v:u64)->u64{v} machine ping()->u64{2}} machine cs<const S:BS>(v:u64)->u64 requires v<=50{S::put(v)} machine main()->u64{CS::ping()^cs::<CS>(7)}";
+    let scan_ok: bool = |index|::scan_file(@g33_p[..], ts, prog);
+    let mutable prov: |arena|::ProviderTable;
+    |arena|::reset_providers(@mutable prov, 1);
+    let b1: bool = scan_ok && |arena|::bind_provider(@mutable prov, 3, 0, 1, |arena|::PROV_CHECKED, 5)
+        && |arena|::bind_provider(@mutable prov, 3, 0, 2, |arena|::PROV_CHECKED, 8);
+    let ok_t1: bool = b1 && compile_and_check_indexed_prov(@g33_p[..], @prov, ts, prog, mono, ir, cs) && cs.ok;
+    prov.active_target = 2;
+    let empty_s: |mono|::TypeSubst = |mono|::empty_subst();
+    let ok_t2: bool = ok_t1
+        && |lower|::lower_machine_mono_prov(@g33_p[..], prog, mono, @prov, 12, @empty_s, 0, ts, ir)
+        && |chk|::check_machine(prog, ir, cs) && cs.ok;
+
+    // T5 Negative: ordinary `trait Bad: Con {}` inheriting `boundary trait Con` -> CHK_BOUNDARY_OPEN_CONTRACT!
+    let t5_n: [u8; 100] = "boundary trait Con{machine w(b:u8) reaches Con crashes none;} trait Bad:Con{} machine main()->u64{0}";
+    let ok5n: bool = !compile_and_check_mono(@t5_n[..], ts, prog, mono, ir, cs) && prog.err_kind == |chk|::CHK_BOUNDARY_OPEN_CONTRACT;
+
+    // T6 Negative 1: open boundary op omitting `reaches`/`crashes` -> CHK_BOUNDARY_OPEN_CONTRACT!
+    let t6_n: [u8; 61] = "boundary trait Open{machine p(v:u64);} machine main()->u64{0}";
+    let ok6n: bool = !compile_and_check_mono(@t6_n[..], ts, prog, mono, ir, cs) && prog.err_kind == |chk|::CHK_BOUNDARY_OPEN_CONTRACT;
+
+    // T6 Negative 2: published contract stability — caller passes 60 (violates `CS::p` `v <= 50`, even though `MS` allows `v <= 100`) -> CHK_CALL_PRECOND!
+    let t6_nc: [u8; 171] = "machine main()->u64{CS::p(60)} boundary trait CS{machine p(v:u64)->u64 requires v<=50 reaches CS crashes none;} MS satisfies CS{machine p(v:u64)->u64 requires v<=100{v+1}}";
+    let sc_nc: bool = |index|::scan_file(@t6_nc[..], ts, prog);
+    |arena|::reset_providers(@mutable prov, 1);
+    let b_nc: bool = sc_nc && |arena|::bind_provider(@mutable prov, 2, 0, 1, |arena|::PROV_CHECKED, 4);
+    let ok6nc: bool = b_nc && !compile_and_check_indexed_prov(@t6_nc[..], @prov, ts, prog, mono, ir, cs) && cs.err_kind == |chk|::CHK_CALL_PRECOND;
+
+    // T7 Negative: unbound boundary slot `U::p()` -> CHK_BOUNDARY_UNBOUND!
+    let t7_n: [u8; 86] = "boundary trait U{machine p()->u64 reaches U crashes none;} machine main()->u64{U::p()}";
+    let ok7n: bool = !compile_and_check_mono(@t7_n[..], ts, prog, mono, ir, cs) && mono.err_code == |chk|::CHK_BOUNDARY_UNBOUND;
+
+    // T8 Negative: passing `OB` (does not inherit `CO<u64>`) -> CHK_TRAIT_IMPL_MISMATCH!
+    let t8_n: [u8; 193] = "machine main()->u64{let n:u64=0;st::<u64,OB>(@n)} trait CO<T>{machine f(s:@T)->u64;} boundary trait OB{machine p()->u64 reaches OB crashes none;} machine st<T,const C:CO<T>>(s:@T)->u64{C::f(s)}";
+    let ok8n: bool = !compile_and_check_mono(@t8_n[..], ts, prog, mono, ir, cs) && mono.err_code == |chk|::CHK_TRAIT_IMPL_MISMATCH;
+
+    // T9 Negative: direct call to boundary conformer `HC::w(65)` -> CHK_BOUNDARY_DIRECT_CALL!
+    let t9_n: [u8; 136] = "machine main()->u8{HC::w(65)} boundary trait Con{machine w(b:u8)->u8 reaches Con crashes none;} HC satisfies Con{machine w(b:u8)->u8{b}}";
+    let ok9n: bool = !compile_and_check_mono(@t9_n[..], ts, prog, mono, ir, cs) && mono.err_code == |chk|::CHK_BOUNDARY_DIRECT_CALL;
+
+    ok_t2 && ok5n && ok6n && ok6nc && ok7n && ok8n && ok9n
+}
+
+machine run_m7_traits_and_boundaries(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    transition {
+        !test_check_m7_traits_satisfies_and_dispatch(ts, prog, mono, ir, cs) -> 32,
+        !test_check_m7_inheritance_boundaries_and_encapsulation(ts, prog, mono, ir, cs) -> 33,
+        _ -> 0
+    }
+}
+
 machine run_m6_generics(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
     transition {
         !test_check_m6_generic_data_and_machine_turbofish(ts, prog, mono, ir, cs) -> 27,
@@ -832,7 +959,7 @@ machine run_m6_generics(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|:
         !test_check_m6_width_indexed_ints(ts, prog, mono, ir, cs) -> 29,
         !test_check_m6_data_aliases_and_property_bounds(ts, prog, mono, ir, cs) -> 30,
         !test_check_m6_type_eq_nested_shr_and_depth_cap(ts, prog, mono, ir, cs) -> 31,
-        _ -> 0
+        _ -> run_m7_traits_and_boundaries(ts, prog, mono, ir, cs)
     }
 }
 
