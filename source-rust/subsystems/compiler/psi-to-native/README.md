@@ -72,7 +72,7 @@ rows so it can independently check the placed bytes. [Placement](pipeline/13_res
 | 01 target-bound program | 9,742 | `PublishedSelection`, `PreparedNativeExecution` | 02 and driver runtime, components, callables |
 | 02 abstract operations | 6,418 | `VerifiedPsiOptimizationInput` | 04 and driver |
 | 04 target operations | 33,812 | `NativeBodyPlan` | 05, driver closure, `TargetOperationCorrespondence` |
-| 05 instruction selection | 47,046 | `StagedOptimizedSelectedInstructions` | 06 only |
+| 05 instruction selection | 47,046 | `SelectedInstructionBody` | 06 only |
 | 06 selected rewrites | 26,880 | `SelectedBody` (same form plus completed analyses) | 07, `SelectedInstructionRewriteReplay` |
 | 07 register allocation | 16,292 | `AllocatedBody`; optional `RetainedAllocation` for replay | 08 reads the body; `FixedFrameCorrespondence` reads replay evidence |
 | 08 post-allocation machine | 2,119 | `StagedOptimizedPostAllocationMachinePlan` | 09, `FixedFrameCorrespondence` |

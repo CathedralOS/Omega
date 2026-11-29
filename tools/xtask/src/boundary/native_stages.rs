@@ -19,6 +19,9 @@ pub(super) const OBJECT_REPLAY: &str = native!("/verification/published-objects"
 pub(super) const PRODUCT_PUBLICATION: &str = "source-rust/subsystems/compiler/build/publication";
 const BODY_PLAN: &str = native!("/representations/target-operations/body-plan");
 const PLAN_ISSUER: &str = native!("/representations/target-operations/body-plan/issuer");
+const SELECTION_BODY: &str = native!("/representations/selected-instructions/selection");
+const SELECTION_BODY_ISSUER: &str =
+    native!("/representations/selected-instructions/selection/issuer");
 const SELECTED_BODY: &str = native!("/representations/selected-instructions/published");
 const SELECTED_FACTS: &str = native!("/representations/selected-instructions/published/facts");
 const SELECTED_BODY_ISSUER: &str =
@@ -111,6 +114,27 @@ pub(super) fn rules() -> Vec<Rule> {
         }],
     });
     rules.push(Rule {
+        owners: vec![stages[5]],
+        forbidden: vec![stages[4]],
+        forbidden_packages: vec![],
+        reason: "selected optimization consumes the issued selected-instruction representation, not instruction selection",
+        except_package: None,
+        except_owners: vec![],
+        allowed: vec![],
+    });
+    rules.push(Rule {
+        owners: vec![""],
+        forbidden: vec![],
+        forbidden_packages: vec![SELECTION_BODY_ISSUER],
+        reason: "only instruction selection may issue a selected instruction body",
+        except_package: Some(SELECTION_BODY),
+        except_owners: vec![],
+        allowed: vec![Allowance {
+            owner: stages[4],
+            dependency: SELECTION_BODY_ISSUER,
+        }],
+    });
+    rules.push(Rule {
         owners: vec![stages[7]],
         forbidden: vec![stages[6]],
         forbidden_packages: vec![],
@@ -161,7 +185,7 @@ pub(super) fn rules() -> Vec<Rule> {
     rules.push(Rule {
         owners: vec![ANALYSES],
         forbidden: vec![],
-        forbidden_packages: vec![SELECTED_BODY],
+        forbidden_packages: vec![SELECTED_BODY, SELECTION_BODY],
         reason: "shared selected analyses consume facts without body publication metadata",
         except_package: None,
         except_owners: vec![],
@@ -212,6 +236,31 @@ mod tests {
                 violations.is_empty(),
                 permitted,
                 "{owner} -> {dependency} ({kind:?}): {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn selected_optimization_reads_the_selected_product_without_its_producer_or_issuer() {
+        for (owner, dependency, permitted) in [
+            (NATIVE_STAGES[5], SELECTION_BODY, true),
+            (NATIVE_STAGES[5], NATIVE_STAGES[4], false),
+            (NATIVE_STAGES[5], SELECTION_BODY_ISSUER, false),
+            (DRIVER, SELECTION_BODY_ISSUER, false),
+            (ANALYSES, SELECTION_BODY_ISSUER, false),
+            (ANALYSES, SELECTION_BODY, false),
+            (NATIVE_STAGES[4], SELECTION_BODY_ISSUER, true),
+            (SELECTION_BODY, SELECTION_BODY_ISSUER, true),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg("reader", owner, &[("dependency", dependency, None)])],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {dependency}: {violations:?}"
             );
         }
     }

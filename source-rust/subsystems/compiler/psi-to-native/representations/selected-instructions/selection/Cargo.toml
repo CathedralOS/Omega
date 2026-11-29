@@ -1,0 +1,12 @@
+[package]
+name = "selected-instruction-body"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+selected-instruction-body-issuer = { path = "issuer" }
+optimization-core = { path = "../../optimization-records" }
+physical-program = { path = "../../post-allocation-machine/body-facts" }
+register-environment = { path = "../../../targets/register-environment" }
+selected-instructions = { path = ".." }
