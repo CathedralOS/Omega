@@ -199,11 +199,10 @@ fn a_shared_specialization_keeps_each_callers_type_argument_regions() {
 
 #[test]
 fn preparing_two_workers_keeps_the_selected_machine_in_each_return_type() {
-    let typed = typed_source(
-        r"
+    let source = r"
         use {omega}/language/core/activation.omg;
         use {omega}/language/core/task.omg;
-        machine read_left(value: u8) -> u8 reaches none crashes none { value }
+        machine read_left(value: u8) -> u8 reaches none crashes none { read_right(value) }
         machine read_right(value: u8) -> u8 reaches none crashes none { value }
         machine make_left<'storage>(backing: @'storage mutable [u8])
             -> |activation|::ActivationPreparation<'storage, u8,
@@ -217,8 +216,8 @@ fn preparing_two_workers_keeps_the_selected_machine_in_each_return_type() {
             reaches none crashes none {
             |activation|::prepare::<u8, u8, read_right, |task|::ActivationStorage::Fixed>(0u8, backing)
         }
-    ",
-    );
+    ";
+    let typed = typed_source(source);
     let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
     let typed = prepared.trees();
     let mut workers = Vec::new();
@@ -270,6 +269,25 @@ fn preparing_two_workers_keeps_the_selected_machine_in_each_return_type() {
     }
     workers.sort_unstable();
     assert_eq!(workers, ["read_left", "read_right"]);
+
+    let accepted = judge_activation(source, &["make_left", "make_right"]).unwrap();
+    let bytes = terminal_codec::encode_module(accepted.module()).unwrap();
+    let mut reopened = terminal_codec::decode_module(&bytes).unwrap();
+    assert_eq!(reopened.execution.task_activation_demands.len(), 2);
+    let nested = reopened
+        .execution
+        .task_activation_demands
+        .iter_mut()
+        .find(|demand| demand.frames.len() == 2)
+        .expect("the left worker calls the right worker");
+    nested.frames.swap(0, 1);
+    let refused = terminal_codec::encode_module(&reopened)
+        .and_then(|bytes| terminal_codec::decode_module(&bytes))
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("task activation frames"),
+        "{refused}"
+    );
 }
 
 #[test]
