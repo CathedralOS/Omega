@@ -120,7 +120,12 @@ fn a_fixed_array_measurement_authenticates_its_actual_carrier_and_access() {
     let module = &accepted.elaboration.module;
     let closed = terminal_codec::ClosedTerminalModule::new(module.clone()).unwrap();
     terminal_codec::ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes()).unwrap();
-    for different_place in [false, true] {
+    use terminal_psi::StructuralAccess::{SharedBorrow, WriteOnlyBorrow};
+    for (use_record, requested, available, expected) in [
+        (true, SharedBorrow, SharedBorrow, "another storage shape"),
+        (false, WriteOnlyBorrow, SharedBorrow, "readable storage"),
+        (false, SharedBorrow, WriteOnlyBorrow, "requested read"),
+    ] {
         let mut forged = module.clone();
         let machine = &mut forged.machines[0];
         let pair = machine.structural_parameters[1].place;
@@ -136,12 +141,16 @@ fn a_fixed_array_measurement_authenticates_its_actual_carrier_and_access() {
                 }
             })
             .expect("the fixed-array read retains its checked receiver");
-        if different_place {
+        source.access = requested;
+        if use_record {
             source.place = pair;
-        } else {
-            source.access = terminal_psi::StructuralAccess::WriteOnlyBorrow;
         }
-        assert!(terminal_codec::ClosedTerminalModule::new(forged).is_err());
+        machine.structural_parameters[0].access = available;
+        let bytes = terminal_codec::ClosedTerminalModule::new(forged).unwrap();
+        let error =
+            terminal_codec::ClosedTerminalModule::from_semantic_bytes(bytes.semantic_bytes())
+                .expect_err("the reader must authenticate the observed array");
+        assert!(error.to_string().contains(expected), "{error}");
     }
 }
 

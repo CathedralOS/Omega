@@ -12896,9 +12896,23 @@ fn validate_operation_foundation(
                 analyses, machine, operation,
             )?
         }
-        OperationKind::FixedArrayLength { .. } => {
+        OperationKind::FixedArrayLength { source } => {
             terminal_semantics::fixed_array_length(analyses.types(), machine, operation)
                 .map_err(CodecError::MalformedStructuralFoundation)?;
+            let owner = terminal_semantics::structural_argument_source(machine, source.place, 0)
+                .ok_or(CodecError::MalformedStructuralFoundation(
+                    "fixed-array length has no source declaration",
+                ))?;
+            if !terminal_semantics::reference_source_projection_accessible(
+                module.types.structural_types.iter(),
+                owner.structural_type,
+                owner.multiplicity,
+                owner.access,
+                &source.path,
+                source.access,
+            ) {
+                return malformed("fixed-array length source does not permit the requested read");
+            }
         }
         OperationKind::ElementViewLength { .. } => {
             storage_foundations::validate_element_view_length(module, machine, operation)?
