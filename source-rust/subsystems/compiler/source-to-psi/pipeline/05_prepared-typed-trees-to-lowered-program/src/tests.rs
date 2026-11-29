@@ -3774,7 +3774,14 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
 }
 
 fn case_of(case: usize, fields: Vec<(usize, Expression)>) -> Expression {
-    of_type(ExpressionKind::Case { case, fields, erased: Vec::new() }, shape())
+    of_type(
+        ExpressionKind::Case {
+            case,
+            fields,
+            erased: Vec::new(),
+        },
+        shape(),
+    )
 }
 
 fn payload(base: Expression, case: usize, field: usize, result: ValueType) -> Expression {

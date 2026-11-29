@@ -94,28 +94,78 @@ machine entry() -> u32 {
 }
 
 #[test]
+fn normal_return_establishes_membership_only_on_the_supplied_referent() {
+    let source = r#"
+data Ticket { number: u32; }
+domain Ticket::Stamped established by stamp;
+machine stamp(ticket: Ticket) -> Ticket ensures result in Stamped {
+    let tagged: Ticket in Stamped = ticket as +Stamped;
+    tagged as -Stamped
+}
+machine establish(target: @mutable Ticket) ensures target in Stamped {
+    $target = stamp(Ticket { number: 11u32 });
+}
+machine entry() -> u32 {
+    let mutable target: Ticket = Ticket { number: 11u32 };
+    let peer: Ticket = Ticket { number: 11u32 };
+    establish(@mutable target);
+    let observed: Ticket in Stamped = target as +Stamped;
+    observed.number
+}
+"#;
+    assert_unsigned_invocation(source, 11);
+    let wrong_root = source.replace("= target as +Stamped", "= peer as +Stamped");
+    let RouteVerdict::Rejected { violations, .. } = judge(invocation(&wrong_root)).unwrap() else {
+        panic!("the peer was never stamped");
+    };
+    assert!(violations.iter().any(|violation| {
+        violation
+            .statement
+            .contains("not one of the domain's establishment routes")
+    }));
+    let unissued = source.replace(
+        "= stamp(Ticket { number: 11u32 })",
+        "= Ticket { number: 11u32 }",
+    );
+    let error =
+        terminal_semantics::scalar_qualifications::validate(&invocation(&unissued).unwrap().module)
+            .unwrap_err();
+    assert!(
+        format!("{error:?}")
+            .contains("normal completion does not establish its promised runtime membership")
+    );
+}
+
+#[test]
 fn service_input_membership_follows_the_ordered_formal_even_with_equal_carriers() {
     let source = r#"
 data Ticket { number: u32; }
 domain Ticket::Stamped established by issue;
 machine issue(ticket: Ticket) -> Ticket in Stamped { ticket as +Stamped }
 boundary trait Verifier {
-    machine read(other: Ticket, width: u32, checked: Ticket) -> u32
+    machine read(other: @mutable Ticket, width: u32, checked: Ticket) -> u32
     requires checked in Stamped
+    ensures other in Stamped
     reaches none crashes none;
 }
 machine entry() -> u32 {
-    Verifier::read(Ticket { number: 7u32 }, 4u32, issue(Ticket { number: 7u32 }) as -Stamped)
+    let mutable other: Ticket = Ticket { number: 7u32 };
+    Verifier::read(@mutable other, 4u32, issue(Ticket { number: 7u32 }) as -Stamped)
 }
 "#;
     let elaboration = invocation(source).unwrap();
     let module = &elaboration.module;
     let boundary = &module.interfaces.boundary_machines[0];
     let method = &module.interfaces.service_schemas[0].surface.methods[0];
-    assert_eq!(method.domain_memberships.len(), 1);
+    assert_eq!(method.domain_memberships.len(), 2);
+
     assert_eq!(
         method.domain_memberships[0].subject,
         service_surface::ServiceMembershipSubject::Input(2)
+    );
+    assert_eq!(
+        method.domain_memberships[1].subject,
+        service_surface::ServiceMembershipSubject::NormalInput(0)
     );
     terminal_semantics::validate_boundary_memberships(module, boundary, method).unwrap();
     // A different component can assign its second ticket another local place ID.
@@ -132,6 +182,12 @@ machine entry() -> u32 {
         terminal_semantics::same_boundary_memberships(module, boundary, module, &provider).unwrap()
     );
 
+    let mut phase = boundary.clone();
+    std::mem::swap(
+        &mut phase.membership_requires,
+        &mut phase.membership_ensures,
+    );
+    assert!(terminal_semantics::validate_boundary_memberships(module, &phase, method).is_err());
     let mut swapped = boundary.clone();
     let other = swapped.structural_parameters[0].place;
     let [terminal_psi::RuntimeDomainMembership::Structural { root, .. }] =
@@ -532,9 +588,15 @@ fn assert_unsigned_invocation(source: &str, expected: u128) {
 fn the_lowered_record_type_retains_its_domains_and_casts() {
     let elaboration = invocation(STAMPED).unwrap();
     let module = &elaboration.module;
-    assert_eq!(module.types.structural_domains.len(), 1, "one record domain");
+    assert_eq!(
+        module.types.structural_domains.len(),
+        1,
+        "one record domain"
+    );
     assert!(
-        module.types.structural_domains[0].establishment_routes.is_some(),
+        module.types.structural_domains[0]
+            .establishment_routes
+            .is_some(),
         "the issuer restriction survives"
     );
     // The issuer's cast names its route; the erasure names none.
@@ -564,7 +626,10 @@ fn the_lowered_record_type_retains_its_domains_and_casts() {
     let decoded =
         terminal_codec::ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes()).unwrap();
     let decoded = decoded.module();
-    assert_eq!(decoded.types.structural_domains, lowered.types.structural_domains);
+    assert_eq!(
+        decoded.types.structural_domains,
+        lowered.types.structural_domains
+    );
     assert_eq!(
         decoded.types.structural_qualification_changes,
         lowered.types.structural_qualification_changes
@@ -578,7 +643,11 @@ fn the_lowered_record_type_retains_its_domains_and_casts() {
 #[test]
 fn a_qualified_parameter_does_not_replace_its_cast_edge() {
     let mut elaboration = invocation(STAMPED).unwrap();
-    elaboration.module.types.structural_qualification_changes.clear();
+    elaboration
+        .module
+        .types
+        .structural_qualification_changes
+        .clear();
     refused(
         elaboration,
         "a structural successor does not deliver its parameter's exact domains",
@@ -882,7 +951,9 @@ fn normal_result_membership_rejects_missing_facts_and_wrong_subjects() {
             }
         }
     }
-    cases.push(("input named as result", wrong));
+    // The parameter is itself a legal postcondition subject. The retained
+    // predicate still belongs to the result and cannot prove the parameter.
+    cases.push(("input paired with result predicate", wrong));
     let mut missing_predicate = invocation(NORMAL_MEMBERSHIP).unwrap();
     for machine in &mut missing_predicate.module.machines {
         if machine.contract.membership_ensures.iter().any(|row| {
@@ -923,10 +994,7 @@ fn normal_result_membership_rejects_missing_facts_and_wrong_subjects() {
         } else {
             let refusal = verdict.expect_err(name);
             let expected = match name {
-                "input named as result" => {
-                    "routed membership does not match its declared subject and carrier"
-                }
-                "missing independent predicate" => {
+                "input paired with result predicate" | "missing independent predicate" => {
                     "routed membership lost its independent domain predicate"
                 }
                 _ => unreachable!(),
@@ -967,7 +1035,8 @@ machine entry() -> u32 crashes none {
     missing.membership_ensures.clear();
     let mut changed = module.clone();
     let mut identities = changed.identities.clone().into_builder();
-    changed.types.structural_domains[0].identity = identities.intern("another-exact-domain-application");
+    changed.types.structural_domains[0].identity =
+        identities.intern("another-exact-domain-application");
     changed.identities = identities.build();
     let mut changed_commitment = changed.interfaces.boundary_machines[0].clone();
     changed_commitment
@@ -1180,7 +1249,8 @@ fn normal_result_membership_checks_stored_machine_contracts_against_the_target()
             },
         });
     module
-        .execution.callables
+        .execution
+        .callables
         .descriptors
         .push(TerminalMachineDescriptor {
             id: semantic_vocabulary::MachineDescriptorId::new(1).unwrap(),
@@ -1286,7 +1356,10 @@ ensures result in Positive { value as -Positive }
     ]
     .map(|(name, source)| {
         let mut elaboration = invocation(source).unwrap();
-        assert_eq!(elaboration.module.types.scalar_qualifications.domains.len(), 1);
+        assert_eq!(
+            elaboration.module.types.scalar_qualifications.domains.len(),
+            1
+        );
         let domain = elaboration.module.types.scalar_qualifications.domains[0].id;
         for machine in &mut elaboration.module.machines {
             let result = machine.result.scalar_ref().unwrap();
@@ -1333,12 +1406,14 @@ machine entry() -> u64 crashes none {
     .unwrap()
     .module;
     let own = module
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter()
         .find(|row| !row.membership_ensures.is_empty())
         .unwrap();
     let other = module
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter()
         .find(|row| row.membership_ensures.is_empty())
         .unwrap();

@@ -63,25 +63,26 @@ fn transferring(
             )
         })
         .collect();
-    let structural_places = contract
-        .structural_parameters
-        .iter()
-        .map(|parameter| StructuralPlaceDeclaration {
-            id: parameter.place,
-            kind: StructuralPlaceKind::Parameter {
-                position: parameter.position,
-            },
-        })
-        .chain(target.structural_parameters.iter().map(|parameter| {
-            StructuralPlaceDeclaration {
+    let structural_places =
+        contract
+            .structural_parameters
+            .iter()
+            .map(|parameter| StructuralPlaceDeclaration {
                 id: parameter.place,
-                kind: StructuralPlaceKind::BlockParameter {
-                    block: id(2),
+                kind: StructuralPlaceKind::Parameter {
                     position: parameter.position,
                 },
-            }
-        }))
-        .collect();
+            })
+            .chain(target.structural_parameters.iter().map(|parameter| {
+                StructuralPlaceDeclaration {
+                    id: parameter.place,
+                    kind: StructuralPlaceKind::BlockParameter {
+                        block: id(2),
+                        position: parameter.position,
+                    },
+                }
+            }))
+            .collect();
     TerminalMachine {
         assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
         id: id(1),
@@ -105,7 +106,10 @@ fn a_successor_can_reborrow_a_stored_view_into_a_canonical_header() {
     let base = reconvergence_types()[2].clone();
     let view = |raw, element, access| StructuralTypeDeclaration {
         id: id(raw),
-        shape: StructuralTypeShape::ElementView { element: id(element), access },
+        shape: StructuralTypeShape::ElementView {
+            element: id(element),
+            access,
+        },
         ..base.clone()
     };
     let accepts = |source: StructuralTypeDeclaration, target: StructuralTypeDeclaration| {
@@ -113,7 +117,10 @@ fn a_successor_can_reborrow_a_stored_view_into_a_canonical_header() {
         let mut machine = transferring(&[source.id], &[target.id], vec![argument.clone()]);
         machine.blocks[1].structural_parameters[0].access = MutableBorrow;
         let root = Some((source.id, source.multiplicity, MutableBorrow, None));
-        let other_element = StructuralTypeDeclaration { id: id(4), ..base.clone() };
+        let other_element = StructuralTypeDeclaration {
+            id: id(4),
+            ..base.clone()
+        };
         let types = [source, target, base.clone(), other_element];
         validate_successor(&machine, &types, &[root], id(2), &[argument]).is_ok()
     };
@@ -318,13 +325,8 @@ fn affine_parents_retain_exact_linear_siblings_and_active_case_claims() {
         claim: id(1),
         path: active.clone(),
     }];
-    crate::validate_result_claim_catalog(
-        types.iter(),
-        id(2),
-        &guarded,
-        [guarded.as_slice(), &[]],
-    )
-    .unwrap();
+    crate::validate_result_claim_catalog(types.iter(), id(2), &guarded, [guarded.as_slice(), &[]])
+        .unwrap();
     assert_eq!(
         crate::validate_result_claim_catalog(types.iter(), id(2), &[], [&[][..]]),
         Err(crate::ResultClaimCatalogError::TypedFrontierMismatch)
@@ -475,13 +477,7 @@ fn an_unread_linear_value_survives_an_internal_edge_to_a_crash() {
     for mode in [None, Some(claims::Mode::Verify)] {
         let error = analyze(&machine, &types, true, None, None, mode).unwrap_err();
         assert_eq!(error.site(), Some(Site::Edge(id(2))));
-        assert!(matches!(
-            error,
-            Error::Unconsumed {
-                at_join: false,
-                ..
-            }
-        ));
+        assert!(matches!(error, Error::Unconsumed { at_join: false, .. }));
     }
 }
 
@@ -621,8 +617,7 @@ fn only_an_empty_nondroppable_home_can_retire_without_disposing_a_value() {
         analysis.dispose(id(1), &region, 0).unwrap(),
         vec![TerminalAffineCleanupAction::RetireHome(id(1))]
     );
-    analysis.roots[0].as_mut().unwrap().multiplicity =
-        terminal_psi::StructuralMultiplicity::Linear;
+    analysis.roots[0].as_mut().unwrap().multiplicity = terminal_psi::StructuralMultiplicity::Linear;
     // The value has moved completely. Ending its empty home is not an
     // implicit discard of a linear value or a discharge of a claim.
     assert_eq!(
@@ -819,8 +814,7 @@ fn a_borrowed_successor_preserves_the_sources_exact_logical_claim() {
     machine.blocks[1].structural_parameters[0].access = StructuralAccess::SharedBorrow;
     machine.blocks[1].structural_parameters[0].multiplicity =
         terminal_psi::StructuralMultiplicity::Unrestricted;
-    let (mut flow, mut state) =
-        claims::Flow::new(&machine, &types, claims::Mode::Publish).unwrap();
+    let (mut flow, mut state) = claims::Flow::new(&machine, &types, claims::Mode::Publish).unwrap();
     let original = state.clone();
     flow.successor(&mut state, &machine, id(2), std::slice::from_ref(&argument))
         .unwrap();
@@ -831,8 +825,7 @@ fn a_borrowed_successor_preserves_the_sources_exact_logical_claim() {
     assert!(flow.plan.block_entry_claims.is_empty());
 
     machine.blocks[1].structural_parameters[0].access = StructuralAccess::Owned;
-    let (mut flow, mut state) =
-        claims::Flow::new(&machine, &types, claims::Mode::Publish).unwrap();
+    let (mut flow, mut state) = claims::Flow::new(&machine, &types, claims::Mode::Publish).unwrap();
     flow.successor(&mut state, &machine, id(2), &[argument])
         .unwrap();
     assert_eq!(state.live().count(), 1);
@@ -1274,9 +1267,7 @@ fn a_successor_keeps_the_transferred_field_out_of_its_sources_disposal() {
 
 #[test]
 fn a_backedge_captures_both_swapped_owners_before_rebinding_their_names() {
-    use terminal_psi::{
-        Block, BoundaryParameterKind, SuccessorEdge, Terminator, ValueDeclaration,
-    };
+    use terminal_psi::{Block, BoundaryParameterKind, SuccessorEdge, Terminator, ValueDeclaration};
     let types = reconvergence_types();
     let mut machine = transferring(
         &[id(3), id(3)],
@@ -1437,24 +1428,20 @@ fn ended_nominal_wrapper_disposes_only_remaining_components_in_reverse_order() {
     assert_eq!(
         analysis.dispose(id(1), &region, 2).unwrap(),
         vec![
-            TerminalAffineCleanupAction::DiscardResidual(
-                terminal_psi::StructuralAffineDiscard {
-                    place: id(1),
-                    path: vec![StructuralPathSegment::Field(
-                        types[0].shape.direct_fields().unwrap()[1].identity
-                    )],
-                    structural_type: id(2),
-                }
-            ),
-            TerminalAffineCleanupAction::DiscardResidual(
-                terminal_psi::StructuralAffineDiscard {
-                    place: id(1),
-                    path: vec![StructuralPathSegment::Field(
-                        types[0].shape.direct_fields().unwrap()[0].identity
-                    )],
-                    structural_type: id(2),
-                }
-            ),
+            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
+                place: id(1),
+                path: vec![StructuralPathSegment::Field(
+                    types[0].shape.direct_fields().unwrap()[1].identity
+                )],
+                structural_type: id(2),
+            }),
+            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
+                place: id(1),
+                path: vec![StructuralPathSegment::Field(
+                    types[0].shape.direct_fields().unwrap()[0].identity
+                )],
+                structural_type: id(2),
+            }),
             TerminalAffineCleanupAction::RetireHome(id(1)),
         ]
     );
@@ -1472,8 +1459,8 @@ fn ended_nominal_wrapper_disposes_only_remaining_components_in_reverse_order() {
 
 fn reconvergence_types() -> [StructuralTypeDeclaration; 3] {
     use terminal_psi::{
-        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
-        StructuralRecordStorage, StructuralTypeShape, TerminalIdentityIndex,
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralRecordStorage,
+        StructuralTypeShape, TerminalIdentityIndex,
     };
 
     let member = |raw, child| StructuralFieldDeclaration {
@@ -1577,7 +1564,14 @@ fn an_invalid_last_use_path_keeps_its_scheduled_operation() {
         active: vec![place],
         claims: Default::default(),
     };
-    let result = analysis.walk(&machine, block, state, &[], false, None);
+    let result = analysis.walk(
+        &machine,
+        block,
+        state,
+        &[],
+        false,
+        FrontierPass::CheckStraightLine,
+    );
     assert!(matches!(result, Err(Error::Unsupported {
         detail: "affine projection outside the static structural vocabulary",
         site: Some(Site::Operation(at)),
@@ -1617,13 +1611,11 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
     assert_eq!(
         analysis.dispose(place, region, 1).unwrap(),
         [
-            TerminalAffineCleanupAction::DiscardResidual(
-                terminal_psi::StructuralAffineDiscard {
-                    place,
-                    path: vec![StructuralPathSegment::Field(Identity(2))],
-                    structural_type: StructuralTypeId::new(2).unwrap(),
-                }
-            ),
+            TerminalAffineCleanupAction::DiscardResidual(terminal_psi::StructuralAffineDiscard {
+                place,
+                path: vec![StructuralPathSegment::Field(Identity(2))],
+                structural_type: StructuralTypeId::new(2).unwrap(),
+            }),
             TerminalAffineCleanupAction::RetireHome(place),
         ]
     );
@@ -1660,8 +1652,7 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
     declarations[0].no_code_affine_cleanup = false;
     declarations[0].descriptor_cleanup = false;
     let mut analysis = owned_analysis(&declarations);
-    analysis.roots[0].as_mut().unwrap().multiplicity =
-        terminal_psi::StructuralMultiplicity::Linear;
+    analysis.roots[0].as_mut().unwrap().multiplicity = terminal_psi::StructuralMultiplicity::Linear;
     analysis.dispositions.fill(None);
     prepare_disposition(
         &declarations,
@@ -1695,8 +1686,7 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
     declarations[1].no_code_affine_cleanup = false;
     declarations[1].descriptor_cleanup = false;
     let mut analysis = owned_analysis(&declarations);
-    analysis.roots[0].as_mut().unwrap().multiplicity =
-        terminal_psi::StructuralMultiplicity::Linear;
+    analysis.roots[0].as_mut().unwrap().multiplicity = terminal_psi::StructuralMultiplicity::Linear;
     analysis.dispositions.fill(None);
     prepare_disposition(
         &declarations,
@@ -1709,6 +1699,30 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
     assert!(
         analysis.dispose(id(1), &partitioned, 8).is_err(),
         "partitioning the parent cannot silently consume an intact linear child"
+    );
+}
+
+#[test]
+fn a_qualification_belongs_to_the_reference_backing_only_after_dereference() {
+    use terminal_psi::{StructuralPathSegment as Step, TerminalIdentityIndex};
+
+    let mut types = reconvergence_types();
+    types[1].shape = StructuralTypeShape::Reference {
+        referent: id(3),
+        access: StructuralAccess::MutableBorrow,
+    };
+    let field = Step::Field(TerminalIdentityIndex(1));
+    let inline = owned_qualification_region(&types, id(1), std::slice::from_ref(&field));
+    assert_eq!(inline, Some(Some(vec![Segment::Field(id(1))])));
+    assert_eq!(
+        owned_qualification_region(&types, id(1), &[field.clone(), Step::Referent]),
+        None,
+    );
+
+    // A malformed route cannot exempt an inline qualification from conservation.
+    assert_eq!(
+        owned_qualification_region(&types, id(1), &[Step::Referent, field]),
+        Some(None),
     );
 }
 
@@ -1926,9 +1940,7 @@ fn reconvergence_scopes_keep_reverse_declaration_order_across_regions() {
             (vec![Path::Field(Identity(9)), Path::Field(Identity(4))], 3),
         ]
     );
-    assert!(
-        crate::partial_affine_residuals_in_regions(&types, root, &moved, &scopes, 2).is_none()
-    );
+    assert!(crate::partial_affine_residuals_in_regions(&types, root, &moved, &scopes, 2).is_none());
     let sibling = [vec![Path::Field(Identity(2))]].into_iter().collect();
     assert_eq!(
         crate::partial_affine_residuals_in_regions(&types, root, &moved, &sibling, 1).unwrap(),
@@ -1963,9 +1975,7 @@ fn a_scoped_array_partition_does_not_enumerate_untouched_elements() {
         ),]
     );
     let whole = [Vec::new()].into_iter().collect();
-    assert!(
-        crate::partial_affine_residuals_in_regions(&types, root, &moved, &whole, 1).is_none()
-    );
+    assert!(crate::partial_affine_residuals_in_regions(&types, root, &moved, &whole, 1).is_none());
 }
 
 #[test]
@@ -2028,8 +2038,7 @@ fn a_common_field_scope_does_not_require_or_invent_payload_membership() {
     .into_iter()
     .collect();
     assert!(
-        crate::partial_affine_residuals_in_regions(&types, root, &missing, &payload, 1)
-            .is_none(),
+        crate::partial_affine_residuals_in_regions(&types, root, &missing, &payload, 1).is_none(),
         "a receiving scope does not establish its payload case"
     );
     let moved = [vec![
@@ -2093,9 +2102,7 @@ fn scoped_cleanup_does_not_inspect_an_unrequested_erased_field() {
         "scoping cannot create runtime custody for an erased field"
     );
     let whole = [Vec::new()].into_iter().collect();
-    assert!(
-        crate::partial_affine_residuals_in_regions(&types, root, &moved, &whole, 3).is_none()
-    );
+    assert!(crate::partial_affine_residuals_in_regions(&types, root, &moved, &whole, 3).is_none());
     assert!(
         crate::partial_affine_residuals(&types, root, &moved, 3).is_none(),
         "the existing whole-partition refusal remains unchanged"

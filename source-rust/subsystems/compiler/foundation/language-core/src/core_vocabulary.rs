@@ -211,6 +211,9 @@ impl ExtentDomain {
 pub enum ReflectionDeclaration {
     /// `schema<T>()`.
     Schema,
+    /// `fields(type)`, an ordered collection of FieldInfo values.
+    Fields,
+    FieldCollection,
     /// `callable(declaration)`, an uninvoked declaration selector.
     Callable,
     /// `field(declaration)`, an uninvoked field selector.
@@ -678,6 +681,18 @@ const ROWS: &[CoreVocabularyRow] = &[
         "reflect::schema",
         BundledFile::CoreReflect,
         CoreVocabulary::Reflection(ReflectionDeclaration::Schema),
+    ),
+    row(
+        "reflect/reflect.omg",
+        "reflect::fields",
+        BundledFile::CoreReflect,
+        CoreVocabulary::Reflection(ReflectionDeclaration::Fields),
+    ),
+    row(
+        "reflect/reflect.omg",
+        "reflect::FieldCollection",
+        BundledFile::CoreReflect,
+        CoreVocabulary::Reflection(ReflectionDeclaration::FieldCollection),
     ),
     row(
         "integer/integer.omg",

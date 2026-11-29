@@ -197,6 +197,37 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
             _ => {}
         }
     }
+    // A conformance or an inherited requirement owns its argument list
+    // directly. Those applications need the same values as a generic type.
+    let mut trait_arguments = |symbol, span| {
+        let arguments = program.type_reference_table.type_reference_handles(span);
+        if has_expression(arguments)
+            && let Some(declaration) = program.trait_definition_by_symbol(symbol)
+        {
+            collect(
+                symbol,
+                program.trait_type_parameters(declaration),
+                arguments,
+            );
+        }
+    };
+    for implementation in program.conformances() {
+        trait_arguments(implementation.trait_symbol, implementation.arguments);
+    }
+    for declaration in program.traits() {
+        for parent in declaration
+            .refines
+            .iter()
+            .chain(program.trait_requirements(declaration))
+        {
+            trait_arguments(parent.symbol, parent.arguments);
+        }
+    }
+    for machine in program.machines() {
+        for edge in program.machine_trait_conformances(machine) {
+            trait_arguments(edge.symbol, edge.arguments);
+        }
+    }
     // Array extents derived from a generic argument keep that parameter's
     // declared carrier. Only written array expressions supply their own.
     let coordinate =

@@ -674,7 +674,8 @@ pub(crate) struct Signatures<'a> {
     pub inferred_inputs: Option<&'a [MachineId]>,
     pub theorems: &'a [terminal_psi::TheoremParameter],
     pub machines: &'a IdTable<MachineId, Signature>,
-    pub declarations: &'a IdTable<semantic_vocabulary::ContractId, Signature>,
+    pub declarations:
+        &'a IdTable<semantic_vocabulary::ContractId, crate::read::DeclarationContract<'a>>,
     pub declaration_aliases:
         Option<&'a IdTable<semantic_vocabulary::ContractId, semantic_vocabulary::ContractId>>,
     pub boundaries: &'a crate::declare::boundaries::BoundaryNamespace,
@@ -713,7 +714,8 @@ impl<'a> Signatures<'a> {
                 required,
                 caller,
                 terminal_check_tables::Construct::Machine,
-            ),
+            )
+            .map(|contract| &contract.signature),
         }
     }
 
@@ -1278,7 +1280,10 @@ pub(crate) fn scalar_clause_value(
                     scalar_type,
                 }
             }
-            ClauseOperand::Input(_) | ClauseOperand::Formal(_) | ClauseOperand::FloatMeaning(_) => {
+            ClauseOperand::Input(_)
+            | ClauseOperand::Formal(_)
+            | ClauseOperand::MathematicalApplication { .. }
+            | ClauseOperand::FloatMeaning(_) => {
                 return None;
             }
         };
@@ -1510,12 +1515,9 @@ pub enum ExpressionKind {
     /// (a slot or a path beneath one, so observing it evaluates nothing),
     /// and arms and `default` are as in `Statement::Dispatch`. Over a scalar
     /// every arm is a `Selector::Value` tested in authored order against the
-    /// one value the subject evaluated to, there is no capture, and
-    /// `default` is always present: the wildcard, or the last arm of a
-    /// Boolean match whose arms name both values (patterns.md: "Boolean
-    /// coverage includes true/false").
-    /// A subjectless match retains each guard. Without a wildcard the last
-    /// guard owes coverage on all remaining arrivals.
+    /// captured subject. A subjectless match retains each guard. In either
+    /// form only a written wildcard supplies a default. Without one the final
+    /// test owes coverage on every remaining arrival.
     Match {
         capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
         subject: Box<Expression>,

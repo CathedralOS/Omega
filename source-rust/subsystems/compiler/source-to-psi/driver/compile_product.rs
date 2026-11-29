@@ -4,6 +4,7 @@
 
 use crate::driver::judge_lowered_source;
 use crate::driver::resolve_and_type;
+use artifacts::compile_timings::source as stages;
 use checked_program_to_psi::provider_choice_inputs;
 use checked_program_to_psi::provider_supply;
 use diagnostics::Diagnostic;
@@ -238,20 +239,26 @@ pub(crate) fn prepare_lower_and_check(
     let resolve_and_type::CompletedSource {
         mut typed,
         accounting: initial_source_charges,
-    } = continuation.complete(timings)?;
+    } = timings.record_scope(stages::COMPLETE_SOURCE, |timings| {
+        continuation.complete(timings)
+    })?;
     let test = match entry {
         ProductEntry::RegisteredTest { root, .. } => Some(root),
         _ => None,
     };
-    let (activation, mut admitted) = inputs.policy.admit(&mut typed, inputs.subject, test)?;
+    let (activation, mut admitted) = timings.record_scope(stages::ADMIT_POLICY, |_| {
+        inputs.policy.admit(&mut typed, inputs.subject, test)
+    })?;
     // An interpreter choice has already had its source checked. Only the
     // interpreted successor prepares its body and acquires its dependencies.
     admitted.providers.retain(|choice| {
         choice.target != Some(semantic_vocabulary::source_selections::ProductTarget::Interpreter)
     });
-    let native_supplies = inputs
-        .native_bindings
-        .resolve(&mut typed, admitted.native_bindings)?;
+    let native_supplies = timings.record_scope(stages::RESOLVE_NATIVE, |_| {
+        inputs
+            .native_bindings
+            .resolve(&mut typed, admitted.native_bindings)
+    })?;
     *accounting = initial_source_charges;
     accounting
         .validate_charges()
@@ -281,7 +288,14 @@ pub(crate) fn prepare_lower_and_check(
     } else {
         Vec::new()
     };
-    let mut unprepared = has_defaults.then(|| typed.clone());
+    let mut unprepared = timings.record_scope(
+        artifacts::compile_timings::StageMeta::new(
+            "Product/retain provider fallback",
+            "TypedTrees",
+            "TypedTrees",
+        ),
+        |_| has_defaults.then(|| typed.clone()),
+    );
     let mut pass = ProductSourcePass {
         inputs,
         activation,
@@ -491,15 +505,17 @@ pub(crate) fn prepare_lower_and_check(
         for supply in &pass.native_supplies {
             usage_roots.extend([supply.selection.subject, supply.selection.requirement]);
         }
-        declaration_usage
-            .observe(
-                &judged.program,
-                &[pass.inputs.subject],
-                source_provenance::DependencyScope::Product,
-                &usage_roots,
-                &roster.supplies,
-            )
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        pass.timings.record_scope(stages::OBSERVE_USAGE, |_| {
+            declaration_usage
+                .observe(
+                    &judged.program,
+                    &[pass.inputs.subject],
+                    source_provenance::DependencyScope::Product,
+                    &usage_roots,
+                    &roster.supplies,
+                )
+                .map_err(|reason| vec![Diagnostic::error(reason)])
+        })?;
     }
     Ok(CompletedProductSource {
         reach_policy: pass.inputs.reach_policy,

@@ -198,10 +198,7 @@ impl PureTerminalEvaluationReceipt {
     }
     pub fn require_program(&self, program: PublishedInvocationProgram<'_>) -> Result<(), String> {
         let code = program.view();
-        let entry = code
-            .module()
-            .entry
-            .ok_or("source invocation receipt lost its entry")?;
+        let entry = semantic_vocabulary::TargetMachineCallable::Machine(self.site.entry());
         self.admission
             .require_invocation(code, self.admission.target(), entry)?;
         if let Some(execution) = &self.execution {

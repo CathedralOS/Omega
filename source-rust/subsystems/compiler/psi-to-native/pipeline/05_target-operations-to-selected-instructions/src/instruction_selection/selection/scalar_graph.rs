@@ -2505,7 +2505,10 @@ pub(crate) mod cleanup_call {
             || semantic.access != terminal_psi::StructuralAccess::Owned
             || call.result_placement.is_some()
             || call.structural_result.is_some()
-            || !call.claim_transfers.is_empty()
+            || call
+                .claim_transfers
+                .iter()
+                .any(|transfer| transfer.argument_index != 0)
             || !call.crash_continuations.is_empty()
             || crate::instruction_selection::selection::scalar_call_abi::input_site::cleanup_call(
                 source, site,
@@ -2513,10 +2516,18 @@ pub(crate) mod cleanup_call {
         {
             return Err(SelectedInstructionError::custody());
         }
+        // Each cleanup owns its own transfer, even when several calls run on
+        // the same edge. The return instruction's events cover the return.
+        let claims: Vec<_> = call.claim_transfers.iter().map(|row| row.claim).collect();
+        let ownership = if claims.is_empty() {
+            Vec::new()
+        } else {
+            vec![operation_evidence::provenance::OwnershipEvent::ClaimTransfer(claims)]
+        };
         let invocation = super::call_arguments::TerminalInvocation {
             site,
             call,
-            ownership: &[],
+            ownership: &ownership,
             work: &[],
         };
         let key = super::call_arguments::validated_call_key(
@@ -2535,18 +2546,19 @@ pub(crate) mod cleanup_call {
             builder,
             SelectedInstructionError::custody,
         )?;
+        let provenance = super::call_arguments::invocation_provenance(&invocation);
         super::call_arguments::emit_call(
             builder,
             owner,
             call,
             effect,
-            Vec::new(),
+            ownership,
             SelectedInstructionKind::CallUnit {
                 target: selected_instructions::SelectedCallTarget::from_native(call.target),
             },
             key,
             &operands,
-            super::call_arguments::invocation_provenance(&invocation),
+            provenance,
         )?;
         Ok(())
     }

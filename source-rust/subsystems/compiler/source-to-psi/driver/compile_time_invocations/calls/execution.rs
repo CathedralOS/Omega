@@ -12,7 +12,7 @@ impl PreparedBuildMachineEntry {
         target: InvocationTarget<'_>,
         accounting: &mut SourceCompletionAccounting,
     ) -> Result<BuildTimeValue, String> {
-        let produced = Arc::new(self.produce_invocation()?);
+        let produced = self.produce_invocation()?;
         self.invoke_produced_recorded(produced, target, accounting)
     }
 
@@ -52,7 +52,7 @@ impl PreparedBuildMachineEntry {
         let call = self.source_invocation_inputs();
         let published = self.accepted.check_invocation(&call.site, &produced)?;
         RecordedSourceInvocation::record(call, published, admitted, &meter, run)?
-        .finish(accounting, |(value, events)| complete(value, events))
+            .finish(accounting, |(value, events)| complete(value, events))
     }
 
     pub fn invoke_recorded_in_targets(
@@ -61,7 +61,7 @@ impl PreparedBuildMachineEntry {
         targets: &[(&str, Option<&layout_plans::LayoutTargetFacts>)],
         accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
     ) -> Result<Vec<crate::compile_time_invocations::BuildTimeValue>, String> {
-        let produced = Arc::new(self.produce_invocation()?);
+        let produced = self.produce_invocation()?;
         let module = produced.view().module();
         if !Self::uses_target_layout(module) {
             let target = InvocationTarget {
@@ -151,9 +151,9 @@ impl PreparedBuildMachineEntry {
             target.name,
         )
         .map_err(|errors| diagnostics::join_messages(&errors))?;
-        let layouts = Self::invocation_supplies(produced, &providers, target)?;
+        let layouts = self.layout_supplies(produced, &providers, target)?;
         let requirements = program
-            .execution_requirements(layouts.as_ref())
+            .execution_requirements(Some(&layouts))
             .map_err(|error| format!("source invocation demands: {error:?}"))?;
         if !requirements.imports.is_empty()
             || !requirements.missing_providers.is_empty()
@@ -165,10 +165,7 @@ impl PreparedBuildMachineEntry {
             return Err("source invocation requires selected target, scalar or external authority that is not supplied".into());
         }
         let view = produced.view();
-        let selected = view
-            .module()
-            .entry
-            .ok_or("source invocation lost its emitted root")?;
+        let selected = terminal_psi::TargetMachineCallable::Machine(self.entry);
         let scope = &view.module().scalars.scalar_applications.proof_scope;
         let root = scope
             .callable_declaration(selected)
@@ -205,28 +202,27 @@ impl PreparedBuildMachineEntry {
     /// the invocation runs with the geometry its target closure selected;
     /// without layout facts the program keeps no layout supply and refuses
     /// at its first layout demand.
-    fn invocation_supplies(
+    fn layout_supplies(
+        &self,
         produced: &production::ProducedTerminalProgram,
         providers: &psi_provider_selections::AdmittedProviderSelections,
         target: InvocationTarget<'_>,
-    ) -> Result<Option<terminal_interpreter::TerminalRuntimeSupplies>, String> {
+    ) -> Result<terminal_interpreter::TerminalRuntimeSupplies, String> {
         let view = produced.view();
-        if let (Some(name), Some(facts)) = (target.name, target.layout_target)
-            && !view.module().layouts.target_layout_applications.is_empty()
-        {
-            let selected = psi_target_layouts::terminal_target_context(view, name);
-            let layouts = psi_target_layouts::admit_target_layouts(view, &selected, facts)
-                .map_err(|error| format!("source invocation target layouts: {error:?}"))?;
-            return Self::runtime_supplies(view, providers, Some(&selected), Some(&layouts))
-                .map(Some);
+        let (Some(name), Some(facts)) = (target.name, target.layout_target) else {
+            return self.runtime_supplies(view, providers, None, None);
+        };
+        if view.module().layouts.target_layout_applications.is_empty() {
+            return self.runtime_supplies(view, providers, None, None);
         }
-        if providers.providers().next().is_some() {
-            return Self::runtime_supplies(view, providers, None, None).map(Some);
-        }
-        Ok(None)
+        let selected = psi_target_layouts::terminal_target_context(view, name);
+        let layouts = psi_target_layouts::admit_target_layouts(view, &selected, facts)
+            .map_err(|error| format!("source invocation target layouts: {error:?}"))?;
+        self.runtime_supplies(view, providers, Some(&selected), Some(&layouts))
     }
 
     fn runtime_supplies(
+        &self,
         view: terminal_codec::TerminalExecutionView<'_>,
         providers: &psi_provider_selections::AdmittedProviderSelections,
         selected: Option<&psi_target_layouts::TerminalTargetContext>,
@@ -238,7 +234,7 @@ impl PreparedBuildMachineEntry {
                 native_code_layouts: None,
                 x86_flags: None,
                 memory_ordering: None,
-                entry: None,
+                entry: Some(terminal_psi::TargetMachineCallable::Machine(self.entry)),
                 installation: Some(providers),
                 host_imports: &[],
                 external_completions: &[],
@@ -257,11 +253,7 @@ impl PreparedBuildMachineEntry {
         meter: &mut build_model::work::EvaluationWorkMeter,
         observed_calls: &[terminal_interpreter::TerminalCallObservation],
     ) -> Result<build_time_evaluation::invocations::InvocationOutcome, String> {
-        let selected = produced
-            .view()
-            .module()
-            .entry
-            .ok_or("source invocation lost its emitted root")?;
+        let selected = terminal_psi::TargetMachineCallable::Machine(self.entry);
         admitted.require_invocation(produced.view(), admitted.target(), selected)?;
         let view = produced.view();
         let providers = admitted.providers();
@@ -295,10 +287,9 @@ impl PreparedBuildMachineEntry {
         };
         let installation = if let Some(scalars) = &scalars {
             let scope = scalars.primary();
-            Self::runtime_supplies(view, scope.providers(), scope.targets(), scope.layouts())?
+            self.runtime_supplies(view, scope.providers(), scope.targets(), scope.layouts())?
         } else {
-            Self::invocation_supplies(produced, providers, target)?
-                .unwrap_or_else(|| terminal_interpreter::TerminalRuntimeSupplies::from(providers))
+            self.layout_supplies(produced, providers, target)?
         };
         Ok(
             build_time_evaluation::invocations::ArtifactInvocation::bind(

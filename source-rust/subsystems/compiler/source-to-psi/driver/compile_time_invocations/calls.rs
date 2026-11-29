@@ -1,9 +1,9 @@
 //! Prepare the actual source call, with its complete arguments and selected body,
 //! through ordinary typed preparation and the checked program publisher.
 use crate::driver::judge_lowered_source;
-use declaration_scope::PackageDeclarationScope;
 use crate::source_state::TypedTrees;
 use checked_program_to_psi as production;
+use declaration_scope::PackageDeclarationScope;
 use diagnostics::Diagnostic;
 use source_completion_accounting::SourceInvocationInputs;
 use std::sync::Arc;
@@ -33,6 +33,7 @@ pub struct PreparedBuildMachineProgram {
 }
 #[derive(Clone)]
 pub struct PreparedBuildMachineEntry {
+    entry: semantic_vocabulary::MachineId,
     source: Arc<TypedTrees>,
     symbol: SymbolHandle,
     requester: SymbolHandle,
@@ -42,11 +43,12 @@ pub struct PreparedBuildMachineEntry {
     purpose: source_provenance::DependencyScope,
     source_consent: Option<Arc<dyn crate::compile_time_invocations::InvocationSourceConsent>>,
     accepted: Arc<production::AcceptedTerminalSource>,
+    shared_product: Option<Arc<production::ProducedTerminalProgram>>,
     arguments: Arc<[crate::compile_time_invocations::BuildTimeValue]>,
     input_values: Arc<[crate::compile_time_invocations::BuildTimeValue]>,
 }
 impl PreparedBuildMachineEntry {
-    /// The physical callee in the accepted invocation’s source.
+    /// The physical callee in the accepted invocation's source.
     pub const fn symbol(&self) -> SymbolHandle {
         self.symbol
     }
@@ -65,6 +67,7 @@ impl PreparedBuildMachineEntry {
     pub(crate) fn source_invocation_inputs(&self) -> SourceInvocationInputs<'_> {
         SourceInvocationInputs {
             site: production::SourceInvocationSite {
+                entry: self.entry,
                 source: self.accepted.source(),
                 request_source: &self.source,
                 machine: self.symbol,
@@ -96,7 +99,12 @@ impl PreparedBuildMachineEntry {
         })
     }
 
-    pub(crate) fn produce_invocation(&self) -> Result<production::ProducedTerminalProgram, String> {
+    pub(crate) fn produce_invocation(
+        &self,
+    ) -> Result<Arc<production::ProducedTerminalProgram>, String> {
+        if let Some(product) = &self.shared_product {
+            return Ok(product.clone());
+        }
         self.accepted
             .produce(
                 production::TerminalProductionCustody {
@@ -104,6 +112,7 @@ impl PreparedBuildMachineEntry {
                 },
                 &mut artifacts::compile_timings::CompileTimings::default(),
             )
+            .map(Arc::new)
             .map_err(|errors| diagnostics::join_messages(&errors))
     }
 }
@@ -182,7 +191,10 @@ impl PreparedBuildMachineProgram {
     /// later prepares from an equal plan skips its own copy and stage 04
     /// (`calls::round_callers`).
     pub(crate) fn share_round_calls(&mut self, plans: Vec<PlannedCall>) {
-        let callers = RoundCallers::freeze(&self.source, plans, |probe, plan| {
+        if plans.len() <= 1 {
+            return;
+        }
+        let mut callers = RoundCallers::freeze(&self.source, plans, |probe, plan| {
             let declaration = plan.declaration(&self.source)?;
             self.add_caller(
                 probe,
@@ -195,6 +207,31 @@ impl PreparedBuildMachineProgram {
                     .as_ref()
                     .map(|(selection, owner)| (selection, *owner)),
             )
+        });
+        callers.judge_policies(|program, entries, publication| {
+            let accepted = judge_lowered_source::FrozenSource {
+                program,
+                accounting: Default::default(),
+            }
+            .judge(
+                self.caller_compilation(entries, &[]),
+                publication,
+                Default::default(),
+            )
+            .ok()?
+            .accepted;
+            let produced = accepted
+                .produce(
+                    production::TerminalProductionCustody {
+                        invocation_sources: self.source_consent.as_deref(),
+                    },
+                    &mut artifacts::compile_timings::CompileTimings::default(),
+                )
+                .ok()?;
+            Some(round_callers::PolicyProgram {
+                accepted: Arc::new(accepted),
+                produced: Arc::new(produced),
+            })
         });
         self.round_callers = (!callers.is_empty()).then(|| Arc::new(callers));
     }
@@ -234,8 +271,7 @@ impl PreparedBuildMachineProgram {
         &self.exact_toolchain_sources
     }
 
-    /// The checked compilation of one generated caller: its dependency
-    /// closure, with the caller as the only entry.
+    /// Each requested caller is a checked entry in the combined dependency closure.
     fn caller_compilation<'compilation>(
         &self,
         caller: &'compilation [SymbolHandle],
@@ -384,42 +420,62 @@ impl PreparedBuildMachineProgram {
             )
             .map_err(|failure| failure.diagnostics)?
             .accepted;
-        self.accepted_entry(requester, declaration, arguments, typed, accepted)
+        self.accepted_entry(
+            requester,
+            declaration,
+            Arc::from(arguments),
+            typed,
+            Arc::new(accepted),
+            None,
+        )
     }
 
-    /// Judges the caller the round froze for `plan`, with that caller as the
-    /// only entry. `None` when the round froze no caller for it or the
+    /// Selects the checked caller the round prepared for `plan`. `None` when the round froze no caller for it or the
     /// shared judgment failed: the caller then judges the call alone, so a
     /// refusal is always the one the call gets alone.
     pub(crate) fn judge_shared(&self, plan: &PlannedCall) -> Option<PreparedBuildMachineEntry> {
-        let (frozen, typed) = self.round_callers.as_deref()?.take(plan)?;
+        let (frozen, typed) = self
+            .round_callers
+            .as_deref()?
+            .take(plan, self.publication)?;
         self.judge_frozen_caller(plan, frozen, typed)
     }
 
     fn judge_frozen_caller(
         &self,
         plan: &PlannedCall,
-        frozen: prepared_typed_trees_to_lowered_program::PreparedTypedTrees,
+        program: round_callers::CallerProgram,
         typed: typed_call::TypedCall,
     ) -> Option<PreparedBuildMachineEntry> {
         let declaration = plan.declaration(&self.source).ok()?;
-        let accepted = judge_lowered_source::FrozenSource {
-            program: frozen,
-            accounting: Default::default(),
-        }
-        .judge(
-            self.caller_compilation(&[typed.caller], &[]),
-            self.publication,
-            Default::default(),
-        )
-        .ok()?
-        .accepted;
+        let (accepted, shared_product) = match program {
+            round_callers::CallerProgram::Checked(layout) => {
+                (layout.accepted, Some(layout.produced))
+            }
+            round_callers::CallerProgram::Frozen(program) => (
+                Arc::new(
+                    judge_lowered_source::FrozenSource {
+                        program,
+                        accounting: Default::default(),
+                    }
+                    .judge(
+                        self.caller_compilation(&[typed.caller], &[]),
+                        self.publication,
+                        Default::default(),
+                    )
+                    .ok()?
+                    .accepted,
+                ),
+                None,
+            ),
+        };
         self.accepted_entry(
             plan.requester,
             declaration,
-            &plan.arguments,
+            Arc::clone(&plan.arguments),
             typed,
             accepted,
+            shared_product,
         )
         .ok()
     }
@@ -443,7 +499,7 @@ impl PreparedBuildMachineProgram {
         let shared = self
             .round_callers
             .as_ref()
-            .and_then(|callers| callers.take(plan));
+            .and_then(|callers| callers.take(plan, self.publication));
         move || {
             if let Some((frozen, typed)) = shared
                 && let Some(entry) = self.judge_frozen_caller(plan, frozen, typed)
@@ -470,9 +526,10 @@ impl PreparedBuildMachineProgram {
         &self,
         requester: SymbolHandle,
         declaration: crate::source_state::callable_signature_shapes::CallableDeclaration<'_>,
-        arguments: &[crate::compile_time_invocations::BuildTimeValue],
+        arguments: Arc<[crate::compile_time_invocations::BuildTimeValue]>,
         typed: typed_call::TypedCall,
-        accepted: production::AcceptedTerminalSource,
+        accepted: Arc<production::AcceptedTerminalSource>,
+        shared_product: Option<Arc<production::ProducedTerminalProgram>>,
     ) -> Result<PreparedBuildMachineEntry, Vec<Diagnostic>> {
         let typed_call::TypedCall {
             caller,
@@ -480,7 +537,7 @@ impl PreparedBuildMachineProgram {
             input_values,
         } = typed;
         let entry = accepted
-            .entry()
+            .machine_of(caller)
             .ok_or_else(|| invocation_error("source invocation has no accepted entry"))?;
         if accepted.closure().elaboration().machines.get(entry) != Some(&caller) {
             return Err(invocation_error(
@@ -616,6 +673,7 @@ impl PreparedBuildMachineProgram {
             }
         };
         Ok(PreparedBuildMachineEntry {
+            entry,
             source: Arc::clone(&self.source),
             symbol: physical,
             requester,
@@ -624,8 +682,9 @@ impl PreparedBuildMachineProgram {
             authority: self.authority.clone(),
             purpose: self.purpose,
             source_consent: self.source_consent.clone(),
-            accepted: Arc::new(accepted),
-            arguments: Arc::from(arguments),
+            accepted,
+            shared_product,
+            arguments,
             input_values: Arc::from(input_values),
         })
     }
@@ -770,7 +829,7 @@ impl PreparedBuildMachineProgram {
         selection_owner: SymbolHandle,
         selection: &crate::source_state::expression::StaticMachineArgument,
         requirement: SymbolHandle,
-        arguments: &[crate::compile_time_invocations::BuildTimeValue],
+        arguments: impl Into<Arc<[crate::compile_time_invocations::BuildTimeValue]>>,
     ) -> Result<PlannedCall, String> {
         use crate::source_state::type_identity::{
             DeclaredStaticOperandIdentityRequest, IndexIdentityArgument,
@@ -871,7 +930,7 @@ impl PreparedBuildMachineProgram {
             requester,
             callee: PlannedCallee::Requirement(requirement),
             call: typed_call::declaration_call(signature.symbol, signature.name.clone()),
-            arguments: Arc::from(arguments),
+            arguments: arguments.into(),
             selected: Some((selection.clone(), selection_owner)),
             target: None,
         })

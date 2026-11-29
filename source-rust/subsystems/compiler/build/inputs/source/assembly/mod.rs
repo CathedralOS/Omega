@@ -218,7 +218,7 @@ impl ImmutableSourceParseCheckpoint {
         package_inputs: Option<&PackageCompilationInputs>,
         providers: &crate::InterpretedProviderSelections,
         timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(usize, AssembledSyntax), Vec<Diagnostic>> {
         self.assemble_sources(package_inputs, None, providers, timings, catalogue)
     }
@@ -229,7 +229,7 @@ impl ImmutableSourceParseCheckpoint {
         product: Option<checkpoint::ProductSourceSelection<'_>>,
         providers: &crate::InterpretedProviderSelections,
         timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(usize, AssembledSyntax), Vec<Diagnostic>> {
         self.validate_child(package_inputs)?;
         let deferred_product = self.product_roots.is_some().then(|| self.fork());
@@ -251,13 +251,18 @@ impl ImmutableSourceParseCheckpoint {
                 &mut source_storage,
                 &mut imports,
                 GeneratedFiles::for_package(package_inputs, own_files, source_scope)?,
-                SourceRouting::Compilation { package_inputs: Some(package_inputs), phase: PackageImportPhase::FrozenView },
+                SourceRouting::Compilation {
+                    package_inputs: Some(package_inputs),
+                    phase: PackageImportPhase::FrozenView,
+                },
                 timings,
                 catalogue,
             )?,
-            None if !own_files.is_empty() => return Err(vec![Diagnostic::error(
-                "generated-source final compilation requires package-aware source custody",
-            )]),
+            None if !own_files.is_empty() => {
+                return Err(vec![Diagnostic::error(
+                    "generated-source final compilation requires package-aware source custody",
+                )]);
+            }
             None => Vec::new(),
         };
         if let Some(product) = product {
@@ -354,14 +359,18 @@ impl ImmutableSourceParseCheckpoint {
         }
         load_phase!(PackageImportPhase::FrozenView)?;
         if deferred_product.is_none() && source_storage.seal_product_owner()? {
-            let loaded = source_storage.reselect_current_sources(catalogue)?;
+            let loaded = source_storage.reselect_current_sources(&mut catalogue.admission)?;
             if let Some(inputs) = package_inputs {
                 source_storage
                     .sources
                     .retain_product_dependency_scope(inputs.dependencies());
             }
-            let parsed =
-                parse_admitted(&mut source_storage, loaded.into_iter().collect(), timings)?;
+            let parsed = parse_admitted(
+                &mut source_storage,
+                loaded.into_iter().collect(),
+                timings,
+                catalogue,
+            )?;
             let discovered = match package_inputs {
                 Some(inputs) => {
                     discover_package_imports(
@@ -421,8 +430,9 @@ impl ImmutableSourceParseCheckpoint {
             timings,
             catalogue,
         )?;
-        source_scoped_top_level_bindings
-            .extend(crate::source::source_imports::retain_import_bindings(&source_storage, None)?);
+        source_scoped_top_level_bindings.extend(
+            crate::source::source_imports::retain_import_bindings(&source_storage, None)?,
+        );
         let pending_build_imports =
             crate::source::source_imports::pending_build_imports(&source_storage);
         let root_sources = source_storage.root_sources();

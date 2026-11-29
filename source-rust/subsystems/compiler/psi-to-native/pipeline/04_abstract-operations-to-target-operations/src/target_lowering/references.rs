@@ -308,14 +308,8 @@ pub(crate) fn reference_call_argument(
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let (root_type, source) = if let Some(home) = live.structural_homes.get(&argument.place) {
-        if home.has_claims()
-            || home.multiplicity() == StructuralMultiplicity::Linear
-            || home
-                .operation_result()
-                .is_some_and(|(_, result)| !result.qualification_establishments.is_empty())
-        {
-            return Err(LoweringError::unsupported_control_flow(function.machine));
-        }
+        // The argument borrows the referent. Loading its pointer from this home
+        // does not move the owner or transfer any of its qualifications.
         let source = home.argument_source();
         (home.structural_type(), source)
     } else {

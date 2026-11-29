@@ -10,6 +10,11 @@ rows and source-record correspondence to that code owner.
 Its structural reading refuses unserved selection, query, native-formation and
 filesystem constructs before publication loses their meaning.
 
+For a call to a const-generic trait member, the entered body can be a
+specialization of the selected implementation. Publication checks the exact body
+named by the call and follows its recorded specialization back to the
+implementation and entry selected by the conformance.
+
 This factory does not supply missing source preparation or Build evaluation.
 Nonempty stage 04 preparation and other unserved authority requests still
 refuse with `no product route yet`. Publishing a separately served typed

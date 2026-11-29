@@ -181,15 +181,14 @@ fn formation(
         .typed
         .symbols
         .rejoin_product_occurrence(request.source_span);
-    let origin =
-        crate::compile_product::declaration_lookup::capture_build_selection_origin(
-            &context.typed.symbols,
-            author,
-            author,
-            span,
-            None,
-        )
-        .map_err(|reason| refusal(request, reason))?;
+    let origin = crate::compile_product::declaration_lookup::capture_build_selection_origin(
+        &context.typed.symbols,
+        author,
+        author,
+        span,
+        None,
+    )
+    .map_err(|reason| refusal(request, reason))?;
     form(
         context,
         slot.identity,

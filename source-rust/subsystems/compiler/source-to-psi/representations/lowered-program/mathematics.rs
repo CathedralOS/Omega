@@ -291,6 +291,9 @@ pub enum SignatureEntryKind {
     /// (kernel_metatheory.md, "Boolean values denote `Two`"). A signature
     /// declares it once, the first time a machine needs it.
     Boolean,
+    /// A theorem's arbitrary element type. Its declaration has a type and
+    /// no definition, constructors, equations or inhabitants.
+    TypeParameter { declaration: SymbolHandle },
     /// A proof-only view of an admitted total unary callable: its closed
     /// function type. Records keep this entry when a field holds it.
     FunctionType,

@@ -19,21 +19,24 @@ pub struct ProductSelectionOccurrence {
 pub fn collect_product_selection_occurrences(
     program: &TypedTrees,
 ) -> Vec<ProductSelectionOccurrence> {
+    selections_in_machines(program, program.machines().iter())
+}
+
+pub fn selections_in_machines<'a>(
+    program: &TypedTrees,
+    machines: impl IntoIterator<Item = &'a Machine>,
+) -> Vec<ProductSelectionOccurrence> {
     let mut occurrences = Vec::new();
-    visit_build_selection_occurrences(
-        program,
-        program.machines().iter(),
-        |machine, state, expression, request| {
-            if let BuildSelectionRequest::Declaration(request) = request {
-                occurrences.push(ProductSelectionOccurrence {
-                    machine,
-                    state,
-                    expression,
-                    request: Arc::clone(request),
-                });
-            }
-        },
-    );
+    visit_build_selection_occurrences(program, machines, |machine, state, expression, request| {
+        if let BuildSelectionRequest::Declaration(request) = request {
+            occurrences.push(ProductSelectionOccurrence {
+                machine,
+                state,
+                expression,
+                request: Arc::clone(request),
+            });
+        }
+    });
     occurrences
 }
 
@@ -47,14 +50,17 @@ pub fn visit_build_selection_occurrences<'a>(
     let mut census = Census {
         machine: SymbolHandle::invalid(),
         state: SymbolHandle::invalid(),
-        seen: Vec::new(),
+        heads: Vec::new(),
+        visited: Vec::new(),
         visit,
     };
     for machine in machines {
         census.machine = machine.symbol;
         for state in program.machine_states(machine) {
             census.state = state.symbol;
-            census.seen.clear();
+            for (handle, _) in census.visited.drain(..) {
+                census.heads[handle.arena_index() as usize] = 0;
+            }
             for statement in program.statement_table.statements(state.statement_nodes) {
                 for (_, root) in program.tables.expression_roots(statement) {
                     crate::source_state::references::visit_expression(program, &mut census, root);
@@ -67,7 +73,9 @@ pub fn visit_build_selection_occurrences<'a>(
 struct Census<Visit> {
     machine: SymbolHandle,
     state: SymbolHandle,
-    seen: Vec<Vec<ExpressionHandle>>,
+    // Slots can occur on several expression pages. The chain keeps full handles.
+    heads: Vec<usize>,
+    visited: Vec<(ExpressionHandle, usize)>,
     visit: Visit,
 }
 impl<Visit> Extend<SymbolHandle> for Census<Visit> {
@@ -79,13 +87,20 @@ where
 {
     fn expression(&mut self, expression: ExpressionHandle) -> bool {
         let index = expression.arena_index() as usize;
-        if self.seen.len() <= index {
-            self.seen.resize_with(index + 1, Vec::new);
+        if self.heads.len() <= index {
+            self.heads.resize(index + 1, 0);
         }
-        if self.seen[index].contains(&expression) {
-            return false;
+        let head = self.heads[index];
+        let mut link = head;
+        while link != 0 {
+            let (seen, previous) = self.visited[link - 1];
+            if seen == expression {
+                return false;
+            }
+            link = previous;
         }
-        self.seen[index].push(expression);
+        self.visited.push((expression, head));
+        self.heads[index] = self.visited.len();
         true
     }
     fn call_arguments(&mut self, program: &TypedTrees, call: StaticArgumentCall<'_>) -> bool {

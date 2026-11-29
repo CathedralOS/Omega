@@ -6,13 +6,18 @@ use super::super::selected::SelectedCall;
 use super::activation::Frame;
 use crate::callable_values::{
     CallableBoundaryImplementation, ReachableCallableInvocation, ReachableCallableInvocations,
-    reachable_callable_invocations, terminal_callable_values,
+    ReachedCallableTarget, reachable_callable_invocations, terminal_callable_values,
 };
 use semantic_vocabulary::{
     BoundaryMachineId, CallableInvocationSite, InvocationSite, MachineId, OperationId,
 };
 use std::cell::OnceCell;
 use terminal_psi::{CallableInvocationInputs, TerminalModule};
+
+pub(super) enum Dispatch {
+    Machine(MachineId),
+    Fork(usize),
+}
 
 pub(super) struct Invocations {
     entry: MachineId,
@@ -33,18 +38,42 @@ impl Invocations {
         &self,
         module: &TerminalModule,
         boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
-        frame: &Frame<'_>,
+        frame: &mut Frame<'_>,
         operation: OperationId,
         call: &CallableInvocationInputs<'_>,
-    ) -> Option<MachineId> {
-        if let Some(ScalarFact::Literal(value)) = frame.bindings.values.get(&call.callee) {
-            return value.selected_machine(&module.execution.callables, call.contract);
+    ) -> Option<Dispatch> {
+        let catalog = &module.execution.callables;
+        if let Some(ScalarFact::Literal(value)) = frame.bindings.values.get(&call.callee)
+            && let Some(target) = value.selected_machine(catalog, call.contract)
+        {
+            return Some(Dispatch::Machine(target));
         }
         let reached = self.site(module, boundary, frame.machine.id, operation)?;
-        let [target] = reached.selected_machines.as_slice() else {
+        if !reached.targets_are_resolved() {
+            return None;
+        }
+        if let [target] = reached.selected_machines.as_slice() {
+            return Some(Dispatch::Machine(*target));
+        }
+        let ReachedCallableTarget::Callable(values) = &reached.target else {
             return None;
         };
-        reached.targets_are_resolved().then_some(*target)
+        let Some(arm) = frame.selected_arm.take() else {
+            return Some(Dispatch::Fork(values.descriptors.len()));
+        };
+        // The callback value remains the same when the selected body receives
+        // or forwards it again on this path.
+        let descriptor = *values.descriptors.get(arm)?;
+        let body = catalog.descriptor(descriptor)?;
+        let value = crate::entry_values::TerminalScalarValue::Callable {
+            contract: body.contract,
+            descriptor,
+        };
+        frame
+            .bindings
+            .values
+            .insert(call.callee, ScalarFact::Literal(value));
+        Some(Dispatch::Machine(body.machine))
     }
 
     pub(super) fn site(

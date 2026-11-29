@@ -20,15 +20,18 @@ pub(in crate::encoding) fn encode_membership(
         // Bare projections are the established normal-result format. An
         // input begins with its source ordinal before the same projections.
         let input = match membership.subject {
-            service_surface::ServiceMembershipSubject::Input(index) => Some(index),
+            service_surface::ServiceMembershipSubject::Input(index) => Some(("input", 4, index)),
+            service_surface::ServiceMembershipSubject::NormalInput(index) => {
+                Some(("normal_input", 5, index))
+            }
             service_surface::ServiceMembershipSubject::NormalResult => None,
         };
         let prefix = usize::from(input.is_some());
         encoder.sequence_by_index(membership.path.len() + prefix, |encoder, ordinal| {
             if ordinal == 0
-                && let Some(index) = input
+                && let Some((name, tag, index)) = input
             {
-                encoder.tag("input", 4);
+                encoder.tag(name, tag);
                 return encoder.u32_field("index", index);
             }
             match &membership.path[ordinal - prefix] {

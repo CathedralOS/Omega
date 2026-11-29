@@ -529,6 +529,7 @@ fn assign_contract_call_symbols(
             // machine select their declarations here too.
             let target_symbol = super::targets::normalize_expression_module_call(
                 symbols,
+                machine.type_parameters,
                 expression_table,
                 expression,
             )

@@ -217,7 +217,7 @@ impl<'a> Storage<'a> {
                 // A borrowed formal has the same backing as its incoming
                 // loan. Use that backing for reads and overlapping writes.
                 let backed = self.backing(references, &leaf, block, 0, concerns)?;
-                self.observations[index(block.get())]
+                self.forming().observations[index(block.get())]
                     .at_entry
                     .entry(backed.place)
                     .or_insert(value);
@@ -283,12 +283,14 @@ impl<'a> Storage<'a> {
         concerns: Construct,
     ) -> Checked<Option<BlockId>> {
         match tables.values.get(value).map(|row| row.origin) {
-            Some(ValueOrigin::Operation(operation))
-                if self
-                    .read_leaf(self.operation(operation, concerns)?)?
-                    .is_some() =>
-            {
-                let (owner, _) = self.graph.locate(ProgramPoint::AfterOperation(operation))?;
+            Some(ValueOrigin::Operation(id)) => {
+                let operation = self.operation(id, concerns)?;
+                if self.read_leaf(operation)?.is_none()
+                    && self.indexed_view_read(operation)?.is_none()
+                {
+                    return Ok(None);
+                }
+                let (owner, _) = self.graph.locate(ProgramPoint::AfterOperation(id))?;
                 Ok(Some(owner))
             }
             Some(ValueOrigin::StorageContent { place, after: None }) => {
@@ -311,7 +313,7 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         operation: &Operation,
     ) -> Checked<Vec<Proposition>> {
-        let Some(values) = self.returned_contents.get(index(operation.id.get())) else {
+        let Some(values) = self.boundaries.calls.get(index(operation.id.get())) else {
             return Ok(Vec::new());
         };
         let concerns = Construct::Operation(operation.id);
@@ -433,7 +435,7 @@ impl<'a> Storage<'a> {
         }
         let concerns = Construct::Machine;
         let mut owners = Vec::new();
-        for (slot, held) in self.initial_contents.iter().enumerate() {
+        for (slot, held) in self.boundaries.entry.iter().enumerate() {
             if held.is_none() {
                 continue;
             }
@@ -545,7 +547,7 @@ impl EntryOwner<'_, '_> {
         let held = storage
             .interned(self.tables, leaf, concerns)
             .map_err(crate::Unbound::Refused)?
-            .and_then(|place| storage.initial_contents.get(index(place.get())).copied())
+            .and_then(|place| storage.boundaries.entry.get(index(place.get())).copied())
             .flatten()
             .ok_or(crate::Unbound::Unproved(
                 "no operation names the field, so its entry content has no value identity",

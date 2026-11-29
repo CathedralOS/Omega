@@ -133,26 +133,10 @@ pub(super) fn supplied_trees(
                 let messages = formations
                     .iter()
                     .map(|entry| entry.reject_diagnostic().message)
-                    .chain(
-                        violations
-                            .iter()
-                            .map(crate::RuleViolation::message),
-                    )
-                    .chain(
-                        unproved
-                            .iter()
-                            .map(crate::UnprovedObligation::message),
-                    )
-                    .chain(
-                        unestablished
-                            .iter()
-                            .map(crate::UnestablishedUse::message),
-                    )
-                    .chain(
-                        conflicts
-                            .iter()
-                            .map(crate::ConflictingUse::message),
-                    )
+                    .chain(violations.iter().map(crate::RuleViolation::message))
+                    .chain(unproved.iter().map(crate::UnprovedObligation::message))
+                    .chain(unestablished.iter().map(crate::UnestablishedUse::message))
+                    .chain(conflicts.iter().map(crate::ConflictingUse::message))
                     .chain(exceeded.iter().map(crate::ExceededReach::message))
                     .collect::<Vec<_>>();
                 assert!(
@@ -243,7 +227,15 @@ fn multiple_provider_declarations_publish_in_portable_order() {
         "main",
         Some(("TargetConstants", "WindowsConstants")),
     );
-    assert_eq!(accepted.elaboration.module.interfaces.provider_candidates.len(), 6);
+    assert_eq!(
+        accepted
+            .elaboration
+            .module
+            .interfaces
+            .provider_candidates
+            .len(),
+        6
+    );
     let publication = accepted.publish().expect("all provider rows publish");
     let artifact = publication.artifact;
     let restored = terminal_codec::CanonicalTerminalArtifact::from_bytes(&artifact.to_bytes())

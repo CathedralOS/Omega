@@ -294,14 +294,10 @@ impl<'a> PolicySource<'a> {
             }
             // Lifetime binders are retained by this declaration's exact
             // owner and count; field type identities name the ordinals in
-            // that scope. Other generic and cleanup contracts
-            // still need a complete projection before they can be reviewed.
-            if !definition.conformance_bounds.is_empty()
-                || definition.quotient.is_some()
-                || definition.cleanup_selection.is_some()
-            {
+            // that scope.
+            if !definition.conformance_bounds.is_empty() || definition.quotient.is_some() {
                 return Err(unavailable(
-                    "this data declaration's complete generic or cleanup signature",
+                    "this data declaration's complete generic or quotient signature",
                 ));
             }
             let mut members = Vec::new();
@@ -354,6 +350,34 @@ impl<'a> PolicySource<'a> {
             rows.push(PackagePolicyDataShape {
                 identity: self.nominal(definition.symbol)?,
                 kind: PackageReviewDataKind::Ordinary,
+                cleanup: definition
+                    .cleanup_selection
+                    .map(|selection| {
+                        let typed = self.typed();
+                        let table = &typed.expression_table;
+                        if !table.static_machine_application_is_valid(selection.application) {
+                            return Err(unavailable("the selected data cleanup application"));
+                        }
+                        let app = table.static_machine_application(selection.application);
+                        if app.lexical_owner != definition.symbol
+                            || app.registration_operation != app.binding_declaration
+                            || !app.arguments.is_empty()
+                            || !app.lifetime_bindings.is_empty()
+                            || !app.bindings.is_empty()
+                            || !app.input_selections.is_empty()
+                            || !app.selected_machine_arguments.is_empty()
+                            || app.conformance_selection.is_some()
+                            || typed
+                                .machine_by_symbol(app.registration_operation)
+                                .is_none_or(|m| !m.type_parameters.is_empty())
+                        {
+                            return Err(unavailable(
+                                "a data cleanup with explicit application arguments",
+                            ));
+                        }
+                        self.nominal(app.registration_operation)
+                    })
+                    .transpose()?,
                 supply: definition.supply_mode,
                 lifetime_parameter_count: definition.lifetime_parameters.len(),
                 type_parameters: self.type_parameters(definition.symbol)?,

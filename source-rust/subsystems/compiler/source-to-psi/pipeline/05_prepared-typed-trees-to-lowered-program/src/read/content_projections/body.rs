@@ -48,7 +48,6 @@ impl Program<'_> {
             || machine.body_status != crate::source_state::machine::MachineBodyStatus::Complete
             || !machine.type_parameters.is_empty()
             || !machine.conformance_bounds.is_empty()
-            || !machine.lifetime_parameters.is_empty()
             || !machine.declared_type_equations.is_empty()
             || machine.assembly_target_requirement
                 != language_core::inline_assembly::AsmTargetApplicability::Any

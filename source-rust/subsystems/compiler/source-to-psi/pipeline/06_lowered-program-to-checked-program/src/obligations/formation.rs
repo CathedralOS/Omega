@@ -28,6 +28,9 @@ use terminal_semantics::substitution::clauses::{ClauseBindings, substitute_claus
 /// uses the two private publishers that form a proposed contract before
 /// changing it; no admission token is persisted.
 pub struct ReplayScope<'a> {
+    pub(crate) changed_contracts: arena::IdSet<MachineId>,
+    callers: arena::IdTable<MachineId, Vec<MachineId>>,
+    structures: Option<crate::MachineStructures>,
     elaboration: &'a mut terminal_check_tables::program::Elaboration,
     pub(crate) inferred_calls: crate::entry_inputs::InferredCalls,
     pub(crate) inferred_results: Vec<(MachineId, u32, terminal_psi::ContractClause)>,
@@ -80,8 +83,14 @@ pub fn prepare_replay<'source>(
             &bodies,
         )
         .map_err(|error| {
-            let fallback = || elaboration.module.machines.first().map(|machine| machine.id)
-                .unwrap_or_else(|| MachineId::new(1).expect("one is a machine identity"));
+            let fallback = || {
+                elaboration
+                    .module
+                    .machines
+                    .first()
+                    .map(|machine| machine.id)
+                    .unwrap_or_else(|| MachineId::new(1).expect("one is a machine identity"))
+            };
             use terminal_semantics::scalar_qualifications::ScalarQualificationError;
             let (machine, detail) = match error {
                 ScalarQualificationError::DeniedEstablishment(denied) => {
@@ -102,15 +111,23 @@ pub fn prepare_replay<'source>(
                 }
                 ScalarQualificationError::NormalResultMembership { machine, detail } => (
                     machine.unwrap_or_else(fallback),
-                    format!("domain guarantee for the returned value: {detail}"),
+                    format!("domain guarantee on normal completion: {detail}"),
                 ),
                 ScalarQualificationError::MalformedMachine { machine, detail } => (
                     machine,
                     format!("invalid declared scalar qualifications: {detail}"),
                 ),
-                other => (fallback(), format!("invalid declared scalar qualifications: {other:?}")),
+                other => (
+                    fallback(),
+                    format!("invalid declared scalar qualifications: {other:?}"),
+                ),
             };
-            crate::refusal(RefusalReason::ForeignIdentity, machine, Construct::Machine, &detail)
+            crate::refusal(
+                RefusalReason::ForeignIdentity,
+                machine,
+                Construct::Machine,
+                &detail,
+            )
         })?;
     // Declared linear leaves owe their claims even when the producer omitted
     // every claim row. Check that premise before following the supplied rows.
@@ -172,7 +189,70 @@ pub fn prepare_replay<'source>(
         &elaboration.predicate_sources,
         activity,
     )?;
+    // A caller may retain old contents only outside the callee's actual
+    // writes. Check every published frame before summaries or knowledge can
+    // use it. Low-level proof reconstruction still states a conditional
+    // judgment; this whole-module route owns admission of those premises.
+    terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module).map_err(
+        |error| {
+            Refusal::at(
+                RefusalReason::ForeignIdentity,
+                error
+                    .machine
+                    .map_or(terminal_check_tables::RefusalSite::Program, Into::into),
+                error.detail,
+            )
+        },
+    )?;
+    // Every later stage can add logical requirements or guarantees. The
+    // instructions, storage paths, descriptor signatures and write frames
+    // used to locate a read or write are already fixed here.
+    let tables = &elaboration.tables.machines;
+    let form = |id, tables: &terminal_check_tables::MachineTables| {
+        let machine = crate::terminal_machine(&elaboration.module.machines, id, id)?;
+        crate::MachineStructure::new(machine, tables).map(|structure| crate::FormedMachine {
+            structure: std::sync::Arc::new(structure),
+            inputs: Default::default(),
+        })
+    };
+    let structures = if worker_budget::current_workers() > 1 && tables.len() > 1 {
+        use rayon::prelude::*;
+        let rows: Vec<_> = (0..tables.len())
+            .into_par_iter()
+            .map(|slot| {
+                let id = tables.identity_at(slot).expect("machine table position");
+                (id, form(id, tables.get(id).expect("machine table row")))
+            })
+            .collect();
+        arena::IdTable::from_rows(rows).expect("ordered machine table")
+    } else {
+        tables.map(form)
+    };
+    let mut callers = tables.map(|_, _| Vec::new());
+    for (id, machine) in tables.iter() {
+        for invocation in machine.invocations.values() {
+            if let terminal_check_tables::edges::Callee::Declared(
+                semantic_vocabulary::TargetMachineCallable::Machine(callee),
+            ) = invocation.callee
+            {
+                let row = callers.get_mut(callee).ok_or_else(|| {
+                    crate::refusal(
+                        RefusalReason::ForeignIdentity,
+                        id,
+                        Construct::Machine,
+                        "a call names a machine past the module",
+                    )
+                })?;
+                if row.last() != Some(&id) {
+                    row.push(id);
+                }
+            }
+        }
+    }
     Ok(ReplayScope {
+        callers,
+        changed_contracts: arena::IdSet::new(),
+        structures: Some(structures),
         elaboration,
         inferred_calls: Default::default(),
         inferred_results: Vec::new(),
@@ -184,6 +264,7 @@ pub fn prepare_replay<'source>(
 /// while a view is borrowed.
 #[derive(Clone, Copy)]
 pub(crate) struct FormedModule<'a> {
+    pub(crate) structures: Option<&'a crate::MachineStructures>,
     module: &'a TerminalModule,
     nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
     pub(crate) schemas: &'a [terminal_check_tables::contracts::StaticSchemaQuestion],
@@ -204,6 +285,7 @@ impl<'a> FormedModule<'a> {
         >,
     ) -> Self {
         Self {
+            structures: None,
             module,
             nominal_calls,
             schemas,
@@ -233,11 +315,30 @@ impl<'a> FormedModule<'a> {
 }
 
 impl ReplayScope<'_> {
+    pub(crate) fn callers_of(&self, machine: MachineId) -> &[MachineId] {
+        self.callers.get(machine).map_or(&[], Vec::as_slice)
+    }
+
+    /// A contract can change the scalar facts of a borrowed slice, even across
+    /// several calls. A copied loop head can also acquire a new invariant after
+    /// its call became a jump. Recheck both against the new module.
+    fn discard_contract_facts(&mut self) {
+        if let Some(structures) = &mut self.structures {
+            for (_, row) in structures.iter_mut() {
+                if let Ok(machine) = row {
+                    machine.inputs.take();
+                    machine.structure.join_plan.discard_checked();
+                }
+            }
+        }
+    }
+
     pub(crate) fn source(&self) -> &terminal_check_tables::program::Elaboration {
         self.elaboration
     }
     pub(crate) fn formed(&self) -> FormedModule<'_> {
         FormedModule {
+            structures: self.structures.as_ref(),
             module: &self.elaboration.module,
             nominal_calls: &self.elaboration.nominal_calls,
             schemas: &self.elaboration.static_schemas,
@@ -260,7 +361,7 @@ impl ReplayScope<'_> {
         inhabitation: &terminal_semantics::inhabitation::Inhabitation,
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
-        crate::result_summaries::infer(self, unreached, inhabitation, activity)
+        crate::result_summaries::infer(self, unreached, inhabitation, activity, false)
     }
 
     pub(crate) fn infer_crash_routes(
@@ -279,6 +380,7 @@ impl ReplayScope<'_> {
         incoming: &crate::crashes::IncomingCalls,
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
+        self.discard_contract_facts();
         crate::crashes::publish(self.elaboration, machine, routes, incoming, activity)
     }
 
@@ -290,9 +392,11 @@ impl ReplayScope<'_> {
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
         // This publisher forms the proposed contract before changing it.
+        self.discard_contract_facts();
         crate::entry_inputs::require(
             self.elaboration,
             &mut self.inferred_calls,
+            &mut self.changed_contracts,
             callee,
             predicate,
             sites,
@@ -308,6 +412,7 @@ impl ReplayScope<'_> {
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
         // This publisher also forms the complete replacement before use.
+        self.discard_contract_facts();
         crate::result_summaries::publish(self.elaboration, machine, summary, exits, activity)?;
         if self
             .elaboration
@@ -345,14 +450,26 @@ impl ReplayScope<'_> {
     ) -> (
         crate::entry_inputs::InferredCalls,
         Vec<(MachineId, u32, terminal_psi::ContractClause)>,
+        Option<crate::MachineStructures>,
     ) {
-        (self.inferred_calls, self.inferred_results)
+        (self.inferred_calls, self.inferred_results, self.structures)
     }
 
     pub(crate) fn finalize_callable_refinements(
         &mut self,
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
+        if !self
+            .elaboration
+            .module
+            .execution
+            .callables
+            .descriptors
+            .is_empty()
+            || !self.elaboration.module.proofs.theorem_citations.is_empty()
+        {
+            self.discard_contract_facts();
+        }
         crate::finalize_callable_refinements(&mut self.elaboration.module, activity)?;
         crate::theorems::finalize_citations(&mut self.elaboration.module, activity)
     }
@@ -368,8 +485,12 @@ impl ReplayScope<'_> {
         &arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
         &[MachineId],
     ) {
+        // Test consumers may replace value or edge rows when constructing
+        // malformed inputs. Those tables must form their own proof context.
+        self.structures = None;
         (
             FormedModule {
+                structures: None,
                 module: &self.elaboration.module,
                 nominal_calls: &self.elaboration.nominal_calls,
                 schemas: &self.elaboration.static_schemas,

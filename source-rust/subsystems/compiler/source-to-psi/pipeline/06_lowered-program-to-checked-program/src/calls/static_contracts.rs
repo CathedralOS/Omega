@@ -1,6 +1,8 @@
 //! Static declarations are formed without runtime facsimiles. Each selected
 //! public implementation proves the required header in its positional scope.
 
+mod captured;
+
 use arena::IdTable;
 use semantic_vocabulary::CallableCrashPolicy;
 use semantic_vocabulary::{
@@ -508,10 +510,19 @@ fn check_deferred_callback_crashes(
                 .module
                 .machine(actual.selected)
                 .ok_or_else(|| fault(site, "nested callback lost its selected crash contract"))?;
-            if matches!(elaboration.static_conformances.get(actual.conformance as usize).map(|question| question.implementation),
-                Some(StaticImplementation::Parameter(_))) && selected.contract.declared_crash_routes.is_none() {
-                return Err(Refusal::at(RefusalReason::Conflict, site,
-                    "a forwarded open crash dependency cannot establish a finite crash requirement"));
+            if matches!(
+                elaboration
+                    .static_conformances
+                    .get(actual.conformance as usize)
+                    .map(|question| question.implementation),
+                Some(StaticImplementation::Parameter(_))
+            ) && selected.contract.declared_crash_routes.is_none()
+            {
+                return Err(Refusal::at(
+                    RefusalReason::Conflict,
+                    site,
+                    "a forwarded open crash dependency cannot establish a finite crash requirement",
+                ));
             }
             if selected
                 .contract
@@ -754,16 +765,35 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
                 )
             }
             StaticImplementation::Parameter(parameter) => {
-                if question.provider.is_some() || elaboration.static_reach_parameters.binary_search(&parameter).is_err() {
-                    return Err(fault(site, "forwarded callback has no originating parameter"));
+                if question.provider.is_some()
+                    || elaboration
+                        .static_reach_parameters
+                        .binary_search(&parameter)
+                        .is_err()
+                {
+                    return Err(fault(
+                        site,
+                        "forwarded callback has no originating parameter",
+                    ));
                 }
-                let source = forwarded.as_ref().and_then(|rows| rows.get(parameter.requirement)).and_then(|row| *row)
+                let source = forwarded
+                    .as_ref()
+                    .and_then(|rows| rows.get(parameter.requirement))
+                    .and_then(|row| *row)
                     .ok_or_else(|| fault(site, "forwarded callback lost its source requirement"))?;
-                let instance = source.instance.as_ref()
-                    .ok_or_else(|| fault(site, "forwarded callback lost its applied source header"))?;
+                let instance = source.instance.as_ref().ok_or_else(|| {
+                    fault(site, "forwarded callback lost its applied source header")
+                })?;
                 match &source.envelope.service_reach {
-                    StaticServiceCeiling::Open => check_service_limit(site, &question.envelope.service_reach, &[], true)?,
-                    StaticServiceCeiling::Closed(services) => check_service_limit(site, &question.envelope.service_reach, services, false)?,
+                    StaticServiceCeiling::Open => {
+                        check_service_limit(site, &question.envelope.service_reach, &[], true)?
+                    }
+                    StaticServiceCeiling::Closed(services) => check_service_limit(
+                        site,
+                        &question.envelope.service_reach,
+                        services,
+                        false,
+                    )?,
                 }
                 (view(&instance.header), operational(&source.envelope))
             }
@@ -799,10 +829,11 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
         };
         callable_operational_refines(operational(&question.envelope), operations)
             .map_err(|detail| Refusal::at(RefusalReason::Conflict, site, detail))?;
-        let required = view(&question.required);
+        let header = captured::checking_header(elaboration, question, supplied)?;
+        let required = view(&header);
         let context =
             contract_refinement_context(required).map_err(|detail| fault(site, detail))?;
-        let declarations = declarations(&question.required);
+        let declarations = declarations(&header);
         let goals = contract_refinement_goals(module, required, supplied)
             .map_err(|detail| fault(site, detail))?;
         for (position, goal) in goals.iter().enumerate() {

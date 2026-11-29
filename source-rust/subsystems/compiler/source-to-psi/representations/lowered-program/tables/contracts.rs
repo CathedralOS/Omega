@@ -339,12 +339,12 @@ fn indexed_addresses<'a>(
     rows.sort_unstable_by_key(|(machine, _)| *machine);
     // Repeated ownership, even by an empty or identical instance, cannot
     // establish that an invocation's address ends at this call.
-    let unique = rows.chunk_by(|left, right| left.0 == right.0).filter_map(|group| {
-        match group {
+    let unique = rows
+        .chunk_by(|left, right| left.0 == right.0)
+        .filter_map(|group| match group {
             [row] if !row.1.is_empty() => Some(*row),
             _ => None,
-        }
-    });
+        });
     IdTable::from_rows_with_gaps(unique, machine_count).unwrap_or_default()
 }
 
@@ -423,6 +423,8 @@ pub struct StaticConformanceQuestion {
     pub requirement: SymbolHandle,
     pub application: String,
     pub implementation: StaticImplementation,
+    /// Checking formals supplied by the selected machine application after its ordinary inputs.
+    pub captured_scalars: Vec<semantic_vocabulary::ScalarType>,
     pub required: CallableHeader,
     pub envelope: StaticCallableEnvelope,
     pub provider: Option<StaticProviderCandidate>,

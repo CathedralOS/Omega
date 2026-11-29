@@ -71,7 +71,7 @@ mod ieee_float_order;
 mod linear;
 #[path = "prove/mathematical_bounds.rs"]
 mod mathematical_bounds;
-#[path = "prove/premise_order.rs"]
+#[path = "prove/premise_order/mod.rs"]
 mod premise_order;
 #[path = "prove/ranges.rs"]
 mod ranges;
@@ -677,7 +677,7 @@ impl ExactFactWork {
 /// ordinal so both passes retain their first proof when endpoints tie. Other
 /// searches, including contradiction, still read the complete fact context.
 struct BoundFacts {
-    has_mathematical_relation: bool,
+    has_mixed_or_shifted_order: bool,
     by_value: ValueRows<Vec<usize>>,
     fallback: Vec<usize>,
 }
@@ -691,7 +691,7 @@ struct BoundFactCursor {
 impl BoundFacts {
     fn new(facts: &[Fact], declarations: &ValueRows<Option<usize>>) -> Self {
         let mut result = Self {
-            has_mathematical_relation: false,
+            has_mixed_or_shifted_order: false,
             by_value: declarations.like(Vec::new()),
             fallback: Vec::new(),
         };
@@ -709,12 +709,22 @@ impl BoundFacts {
             ) {
                 continue;
             }
-            result.has_mathematical_relation |= matches!(
-                fact.proposition(),
+            result.has_mixed_or_shifted_order |= match fact.proposition() {
                 Proposition::IntegerMathEqual(..)
-                    | Proposition::IntegerMathLessThan(..)
-                    | Proposition::IntegerMathLessOrEqual(..)
-            );
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..) => true,
+                Proposition::Equal(l, r)
+                | Proposition::LessThan(l, r)
+                | Proposition::LessOrEqual(l, r) => {
+                    [l, r].into_iter().all(|t| {
+                        t.scalar_type().as_integer().is_some()
+                            && !matches!(t, ScalarTerm::Integer { .. })
+                    }) && [l, r]
+                        .into_iter()
+                        .any(|t| !matches!(t, ScalarTerm::Value { .. }))
+                }
+                _ => false,
+            };
             let complete = fact.proposition().visit_value_ids(|value| {
                 if let Some(indices) = result.by_value.get_mut(value)
                     && indices.last() != Some(&index)
@@ -804,6 +814,10 @@ pub struct ProofSearchActivity {
 }
 
 impl ProofSearchActivity {
+    pub(crate) fn has_full_search_allowance(&self) -> bool {
+        self.exhausted_steps == 0
+    }
+
     /// Each result search in an immutable inference batch starts with the
     /// same spent allowance as the serial search it may replace.
     pub(crate) fn continuation(&self) -> Self {
@@ -1023,6 +1037,37 @@ fn proposition_subjects(proposition: &Proposition) -> Vec<ScalarTerm> {
     let mut subjects = Vec::new();
     proposition.visit_scalar_terms(|term| collect_term_subjects(term, &mut subjects));
     subjects
+}
+
+/// The modular ring decision applies to equalities with wrapping arithmetic.
+fn wrapping_equality_terms(goal: &Proposition) -> Option<(&ScalarTerm, &ScalarTerm)> {
+    let (left, right) = goal.as_equal()?;
+    let wrapping = |term: &ScalarTerm| {
+        matches!(
+            term,
+            ScalarTerm::WrappingIntegerAdd { .. }
+                | ScalarTerm::WrappingIntegerSubtract { .. }
+                | ScalarTerm::WrappingIntegerMultiply { .. }
+        )
+    };
+    (wrapping(left) || wrapping(right)).then_some((left, right))
+}
+
+/// The equation still needed to connect the goal's endpoints through this fact,
+/// and whether that fact comes first in the transitivity proof.
+fn missing_equality<'a>(
+    left: &'a ScalarTerm,
+    right: &'a ScalarTerm,
+    fact: &'a Proposition,
+) -> Option<(&'a ScalarTerm, &'a ScalarTerm, bool)> {
+    let (first, second) = fact.as_equal()?;
+    if second == right && first != left {
+        Some((left, first, false))
+    } else if first == left && second != right {
+        Some((second, right, true))
+    } else {
+        None
+    }
 }
 
 fn term_shares_value(term: &ScalarTerm, targets: &[ValueId]) -> bool {
@@ -1495,7 +1540,7 @@ impl<'a> Prover<'a> {
     fn by_transport(&mut self, goal: &Proposition) -> Option<ProofNode> {
         self.transport_through(goal, false)
             .or_else(|| self.transport_through(goal, true))
-            .or_else(|| self.landed_transport(goal))
+            .or_else(|| self.landed_transport(goal, false))
     }
 
     /// `goal` by `ValueEqualityTransport` through the goal's definitions,
@@ -1510,11 +1555,11 @@ impl<'a> Prover<'a> {
     /// antisymmetry of the value's two bound certificates, and the kernel
     /// checks it with the transport. A definition already in the goal's
     /// closure is used as it stands; nothing is landed without both bounds.
-    fn landed_transport(&mut self, goal: &Proposition) -> Option<ProofNode> {
+    fn landed_transport(&mut self, goal: &Proposition, closed_only: bool) -> Option<ProofNode> {
         if !matches!(
             goal,
             Proposition::LessOrEqual(..) | Proposition::LessThan(..) | Proposition::Equal(..)
-        ) || self.equations.is_empty()
+        ) || (!closed_only && self.equations.is_empty())
         {
             return None;
         }
@@ -1556,7 +1601,7 @@ impl<'a> Prover<'a> {
             collect_term_values(term, &mut pending);
             equalities.push(fact.proof(&self.facts));
         }
-        if !landed {
+        if (!landed && !closed_only) || equalities.is_empty() {
             return None;
         }
         let target = check_value_equality_denotation(
@@ -1575,7 +1620,11 @@ impl<'a> Prover<'a> {
         } else {
             self.reflexive(target.clone())
                 .or_else(|| self.closed(target.clone()))
-                .or_else(|| self.prove_direct_subgoal(&target).ok())?
+                .or_else(|| {
+                    (!closed_only)
+                        .then(|| self.prove_direct_subgoal(&target).ok())
+                        .flatten()
+                })?
         };
         Some(node(
             goal.clone(),
@@ -1658,6 +1707,7 @@ impl<'a> Prover<'a> {
             // decided. The kernel evaluates it.
             self.reflexive(target.clone())
                 .or_else(|| self.closed(target.clone()))
+                .or_else(|| self.equivalent_integer_equality(&target))
                 .or_else(|| self.sum_order(&target))
                 .or_else(|| self.multiple_remainder(&target))
                 // An exact copied value may expose an open relation. Reuse
@@ -2613,12 +2663,133 @@ impl<'a> Prover<'a> {
             Ok(proof) => Ok(proof),
             Err(detail) => self
                 .by_normalized_integer_fact(goal)
+                .or_else(|| self.equivalent_integer_equality(goal))
                 .or_else(|| self.by_implication(goal))
                 .or_else(|| self.by_transport(goal))
                 .ok_or(detail),
         };
         self.refuting = refuting;
         result
+    }
+
+    /// An equality with one known endpoint may need the arithmetic at the other
+    /// endpoint evaluated under checked scalar definitions or literal bounds.
+    fn equivalent_integer_equality(&mut self, goal: &Proposition) -> Option<ProofNode> {
+        let (left, right) = wrapping_equality_terms(goal)?;
+        for index in 0..self.facts.len() {
+            let Some((first, second, known_first)) =
+                missing_equality(left, right, self.facts[index].proposition())
+            else {
+                continue;
+            };
+            let bridge = Proposition::Equal(first.clone(), second.clone());
+            let Some(bridge) = self
+                .closed(bridge.clone())
+                .or_else(|| self.landed_transport(&bridge, true))
+            else {
+                continue;
+            };
+            let known = self.facts[index].proof(&self.facts);
+            let (left, right) = if known_first {
+                (known, bridge)
+            } else {
+                (bridge, known)
+            };
+            return Some(node(
+                goal.clone(),
+                ProofRule::EqualityTransitivity {
+                    left_equals_middle: Box::new(left),
+                    middle_equals_right: Box::new(right),
+                },
+            ));
+        }
+        None
+    }
+
+    /// A checked constant difference can refute an equality even when a loop
+    /// formal has no single value. Evaluating free integers at zero proposes
+    /// an offset. The kernel must prove that offset for all permitted values
+    /// and check the equality that connects it to the original goal.
+    pub(crate) fn proves_modular_offset(&mut self, goal: &Proposition) -> bool {
+        let Some((left, right)) = wrapping_equality_terms(goal) else {
+            return false;
+        };
+        let Some(carrier) = left.scalar_type().as_integer() else {
+            return false;
+        };
+        if carrier.is_address()
+            || carrier.bits().is_none()
+            || right.scalar_type() != left.scalar_type()
+            || !self.assumptions.local.is_empty()
+        {
+            return false;
+        }
+        let zero = ScalarTerm::Integer {
+            scalar_type: carrier,
+            value: carrier.zero(),
+        };
+        for index in 0..self.facts.len() {
+            let Some((first, second, _)) =
+                missing_equality(left, right, self.facts[index].proposition())
+            else {
+                continue;
+            };
+            let difference = ScalarTerm::WrappingIntegerSubtract {
+                scalar_type: carrier,
+                left: Box::new(first.clone()),
+                right: Box::new(second.clone()),
+            };
+            let trial = Proposition::Equal(difference.clone(), zero.clone());
+            let normalized = self.transported_goal(&trial).unwrap_or(trial);
+            let Some((first, second)) = normalized.as_equal() else {
+                continue;
+            };
+            let residual = if first == &zero {
+                second
+            } else if second == &zero {
+                first
+            } else {
+                continue;
+            };
+            let Some((_, offset)) =
+                terminal_semantics::inhabitation::known_scalar_value_with(residual, |id| {
+                    let ty = self.values.scalar_type(id)?;
+                    Some((ty, ty.as_integer()?.zero()))
+                })
+            else {
+                continue;
+            };
+            if offset == carrier.zero() {
+                continue;
+            }
+            let relation = Proposition::Equal(
+                difference,
+                ScalarTerm::Integer {
+                    scalar_type: carrier,
+                    value: offset,
+                },
+            );
+            let Some(proof) = self
+                .closed(relation.clone())
+                .or_else(|| self.landed_transport(&relation, true))
+            else {
+                continue;
+            };
+            let fact = self.facts[index].proof(&self.facts);
+            if [&proof, &fact].into_iter().all(|node| {
+                proof_admission::accept_certificate(
+                    self.context,
+                    &node.conclusion,
+                    self.assumptions.original,
+                    self.axioms,
+                    node,
+                )
+                .is_ok()
+            }) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Mixed comparisons are mathematical orders. A fixed-carrier obligation
@@ -3261,17 +3432,23 @@ impl<'a> Prover<'a> {
         None
     }
 
-    fn cast_definition(&self, value: ValueId) -> Option<(usize, &ScalarTerm)> {
+    fn value_definition(&self, value: ValueId) -> Option<(usize, &ScalarTerm)> {
         let equation = self.equations[(*self.definitions.get(value)?)?];
         let fact = &self.facts[equation];
-        let Proposition::Equal(
-            ScalarTerm::Value { id, .. },
-            ScalarTerm::IntegerExactCast { operand, .. } | ScalarTerm::IntegerWiden { operand, .. },
-        ) = fact.proposition()
+        let Proposition::Equal(ScalarTerm::Value { id, .. }, definition) = fact.proposition()
         else {
             return None;
         };
-        (*id == value).then_some((fact.axiom?, operand.as_ref()))
+        (*id == value).then_some((fact.axiom?, definition))
+    }
+
+    fn cast_definition(&self, value: ValueId) -> Option<(usize, &ScalarTerm)> {
+        let (axiom, definition) = self.value_definition(value)?;
+        match definition {
+            ScalarTerm::IntegerExactCast { operand, .. }
+            | ScalarTerm::IntegerWiden { operand, .. } => Some((axiom, operand)),
+            _ => None,
+        }
     }
 
     /// Compare mathematical values using ordered upper and lower bounds.
@@ -3355,6 +3532,12 @@ impl<'a> Prover<'a> {
         } else {
             Proposition::LessOrEqual(left.clone(), right.clone())
         };
+        if let Some(proof) = self
+            .relative_wrapping_order(right, left, &carrier_order)
+            .or_else(|| self.relative_wrapping_order(left, right, &carrier_order))
+        {
+            return Ok(proof);
+        }
         if let Some(proof) = self
             .positive_difference(&carrier_order)
             .or_else(|| self.sum_order(&carrier_order))

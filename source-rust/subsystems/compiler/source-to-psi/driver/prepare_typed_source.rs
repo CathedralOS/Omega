@@ -54,17 +54,34 @@ impl<'request> SourcePreparationRequest<'request> {
         providers: InvocationProviders<'_>,
     ) -> Result<JudgedSource, SourcePreparationFailure> {
         let compilation = self.compilation;
-        self.settle(providers)?
+        self.settle(providers, &mut Default::default())?
             .judge(compilation, publication, providers)
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare(self) -> Result<FrozenSource, SourcePreparationFailure> {
-        self.settle(Default::default())?.freeze()
+        self.prepare_with_timings(&mut Default::default())
+    }
+
+    pub(crate) fn prepare_with_timings(
+        self,
+        timings: &mut crate::CompileTimings,
+    ) -> Result<FrozenSource, SourcePreparationFailure> {
+        let settled = self.settle(Default::default(), timings)?;
+        timings.record_result(
+            artifacts::compile_timings::StageMeta::new(
+                "preparation / freeze",
+                "SettledSource",
+                "PreparedTypedTrees",
+            ),
+            || settled.freeze(),
+        )
     }
 
     fn settle(
         self,
         providers: InvocationProviders<'_>,
+        timings: &mut crate::CompileTimings,
     ) -> Result<SettledSource, SourcePreparationFailure> {
         let mut accounting = self.accounting;
         let result = (|| -> Result<_, Vec<Diagnostic>> {
@@ -73,7 +90,7 @@ impl<'request> SourcePreparationRequest<'request> {
             // Layouts, access plans, const arguments and constants can each
             // need another, so they are evaluated in the order their reads
             // require rather than kind by kind.
-            let evaluated = crate::compile_time_invocations::evaluate_demanded_values(
+            let evaluated = crate::compile_time_invocations::evaluate_demanded_values_with_timings(
                 &mut program,
                 &crate::compile_time_invocations::ValueDemand {
                     compilation: self.compilation,
@@ -83,6 +100,7 @@ impl<'request> SourcePreparationRequest<'request> {
                     source_consent: self.admission.invocation_sources,
                 },
                 &mut accounting,
+                timings,
             )?;
             crate::compile_time_invocations::validate_constant_evaluations(
                 &program,

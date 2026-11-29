@@ -56,8 +56,6 @@ impl ProductDeclarations {
             .transpose()?;
         Ok((occurrence, selecting))
     }
-
-
 }
 
 /// Retain the exact lexical machine occurrence that issued a Build selection.

@@ -76,6 +76,72 @@ use terminal_semantics::descriptor_lifetimes::{
 
 use super::{Backing, Storage, index, lineage};
 
+/// Each formation consumes one row at its exact point, place and access.
+struct LoanOccurrences {
+    rows: Vec<(
+        (
+            ProgramPoint,
+            terminal_check_tables::ExactPlaceId,
+            ReferenceAccess,
+        ),
+        ObligationId,
+        Lender,
+    )>,
+    next: Vec<usize>,
+}
+
+impl LoanOccurrences {
+    fn new(tables: &MachineTables) -> Self {
+        let mut rows = tables
+            .obligations
+            .iter()
+            .filter_map(|(id, row)| {
+                let ObligationKind::Loan {
+                    captured,
+                    access,
+                    lender,
+                } = row.kind
+                else {
+                    return None;
+                };
+                Some(((row.created_at, captured, access), id, lender))
+            })
+            .collect::<Vec<_>>();
+        rows.sort_unstable_by_key(|row| (row.0, row.1));
+        let next = (0..rows.len()).collect();
+        Self { rows, next }
+    }
+
+    fn take(
+        &mut self,
+        point: ProgramPoint,
+        place: terminal_check_tables::ExactPlaceId,
+        access: ReferenceAccess,
+    ) -> Option<(ObligationId, Lender)> {
+        let key = (point, place, access);
+        let first = self.rows.partition_point(|row| row.0 < key);
+        let next = self.next.get_mut(first)?;
+        let &(found, id, lender) = self.rows.get(*next)?;
+        if found != key {
+            return None;
+        }
+        *next += 1;
+        Some((id, lender))
+    }
+
+    fn first_unclaimed(&self) -> Option<ObligationId> {
+        let mut first = 0;
+        self.rows
+            .chunk_by(|a, b| a.0 == b.0)
+            .filter_map(|group| {
+                let unclaimed = group.get(self.next[first] - first).map(|row| row.1);
+                first += group.len();
+                unclaimed
+            })
+            .min()
+    }
+}
+
 pub use terminal_check_tables::LoanConflict;
 
 /// A loan that may not be formed: its row, optional call invocation and
@@ -127,6 +193,25 @@ enum Ancestry {
 }
 
 impl Formed {
+    /// A joined descriptor can select loans formed on different arms against
+    /// exactly the same backing. If neither loan survives at the other's
+    /// formation, they cannot govern the same execution of the joined use.
+    fn can_govern_same_use(&self, parent: &Self) -> bool {
+        if let (LoanRegion::Storage(a), LoanRegion::Storage(b)) = (&self.lineage, &parent.lineage)
+            && !overlap(a, b)
+        {
+            return false;
+        }
+        if self.formed_in != parent.formed_in
+            && let (Some(a), Some(b)) = (&self.lifetime, &parent.lifetime)
+            && !holds(a, &parent.at)
+            && !holds(b, &self.at)
+        {
+            return false;
+        }
+        true
+    }
+
     fn immediate_parents(&self) -> impl Iterator<Item = &ObligationId> {
         let single = match &self.lender {
             Lender::Loan(parent) => Some(parent),
@@ -351,15 +436,9 @@ pub(crate) fn reference_graph_with_generic_calls<'r>(
     }
     let scoped =
         terminal_check_tables::contracts::scoped_requirement_addresses(&module.machines, schemas);
-    if let Some(analyses) = analyses.filter(|analyses| std::ptr::eq(analyses.module(), module))
-        && nominal_calls.is_empty()
-        && scoped.values().all(|positions| positions.is_empty())
-    {
+    if let Some(analyses) = analyses.filter(|analyses| std::ptr::eq(analyses.module(), module)) {
         return analyses
-            .descriptor_closure(
-                terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                [machine],
-            )
+            .borrowed_storage_closure([machine], nominal_calls, &scoped)
             .map_err(|error| graph_refusal(module, error));
     }
     terminal_semantics::descriptor_results::terminal_borrowed_storage_graph_with_generic_calls(
@@ -1013,9 +1092,9 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         (concerns, before): (Construct, ProgramPoint),
         arguments: &[terminal_psi::StructuralArgument],
-        call: Option<InvocationSite>,
+        call: Option<(InvocationId, crate::call_contracts::Inputs<'_>)>,
         retained: Vec<terminal_semantics::RetainedCallLoan>,
-        claimed: &mut [bool],
+        claimed: &mut LoanOccurrences,
         formed: &mut Vec<Formed>,
     ) -> Checked<()> {
         if arguments
@@ -1027,18 +1106,21 @@ impl<'a> Storage<'a> {
             }
             return Ok(());
         }
-        let Some(site) = call else {
+        let Some((invocation, inputs)) = call else {
             return Err(self.unsupported(concerns, "a loan to something not a call"));
         };
-        let mut invocations = tables
+        let row = tables
             .invocations
-            .iter()
-            .filter(|(_, row)| row.site == site);
-        let (Some((invocation, row)), None) = (invocations.next(), invocations.next()) else {
-            return Err(self.foreign(concerns, "a call does not have exactly one invocation row"));
-        };
-        let actual =
-            crate::call_contracts::invocation(module, self.lowered, tables, invocation, row)?;
+            .get(invocation)
+            .expect("indexed invocation row");
+        let actual = crate::call_contracts::invocation_with_inputs(
+            module,
+            self.lowered,
+            tables,
+            invocation,
+            row,
+            inputs,
+        )?;
         if actual.inputs.structural_arguments != arguments {
             return Err(self.foreign(concerns, "loan arguments differ from their canonical call"));
         }
@@ -1085,43 +1167,18 @@ impl<'a> Storage<'a> {
             let resource = self.borrowed_resource(parameter);
             let (expected_lender, parent, from, permitted) =
                 self.source_lender(&lent, &argument.path, access, resource, concerns)?;
-            let (obligation, row) = tables
-                .obligations
-                .iter()
-                .find(|(id, row)| {
-                    matches!(row.kind, ObligationKind::Loan { captured, access: borrowed, .. }
-                    if captured == place && borrowed == access)
-                        && row.created_at == before
-                        && !claimed[index(id.get())]
-                })
-                .ok_or_else(|| {
-                    self.foreign(
-                        concerns,
-                        "a loan the call forms has no exact occurrence row",
-                    )
-                })?;
-            let ObligationKind::Loan { lender, .. } = row.kind else {
-                unreachable!()
-            };
+            let (obligation, lender) = claimed.take(before, place, access).ok_or_else(|| {
+                self.foreign(
+                    concerns,
+                    "a loan the call forms has no exact occurrence row",
+                )
+            })?;
             if expected_lender.is_some_and(|expected| expected != lender) {
                 return Err(self.foreign(
                     concerns,
                     "loan lender does not match its actual source resource",
                 ));
             }
-            let row = terminal_check_tables::row(
-                &tables.obligations,
-                obligation,
-                self.machine,
-                Construct::Obligation(obligation),
-            )?;
-            if row.created_at != before {
-                return Err(self.foreign(
-                    Construct::Obligation(obligation),
-                    "a loan is not created at the point before its call",
-                ));
-            }
-            claimed[index(obligation.get())] = true;
             // The argument's own loan is retained only when the result keeps
             // its whole place; a narrower retained region gets its own row.
             let lifetime = retained
@@ -1196,31 +1253,20 @@ impl<'a> Storage<'a> {
                 })?;
                 let (expected_lender, parent, from, permitted) =
                     self.source_lender(&raw, &region.path, source_access, resource, concerns)?;
-                let (obligation, row) = tables
-                    .obligations
-                    .iter()
-                    .find(|(id, row)| {
-                        matches!(row.kind, ObligationKind::Loan { captured: place, access: borrowed, .. }
-                            if place == captured && borrowed == access)
-                            && row.created_at == before
-                            && !claimed[index(id.get())]
-                    })
-                    .ok_or_else(|| {
+                let (obligation, lender) =
+                    claimed.take(before, captured, access).ok_or_else(|| {
                         self.foreign(
                             concerns,
                             "a retained call region has no exact occurrence row",
                         )
                     })?;
-                let ObligationKind::Loan { lender, .. } = row.kind else {
-                    unreachable!()
-                };
                 if expected_lender.is_some_and(|expected| expected != lender) {
                     return Err(self.foreign(
                         concerns,
                         "retained call region lender does not match its actual source resource",
                     ));
                 }
-                claimed[index(obligation.get())] = true;
+
                 formed.push(Formed {
                     upgrades_shared: narrower.upgraded_mutability,
                     obligation,
@@ -1290,7 +1336,7 @@ impl<'a> Storage<'a> {
         >,
         predecessors: Option<&terminal_semantics::descriptor_lifetimes::FlowPredecessors<'_>>,
         cutoff: Option<&terminal_semantics::descriptor_lifetimes::DeadTailCutoff>,
-        claimed: &mut [bool],
+        claimed: &mut LoanOccurrences,
         formed: &mut Vec<Formed>,
     ) -> Checked<()> {
         use terminal_psi::OperationKind;
@@ -1322,34 +1368,16 @@ impl<'a> Storage<'a> {
             from,
             permitted,
         } = self.loan_formation(references, tables, operation, result, at, concerns)?;
-        let (obligation, row) = tables
-            .obligations
-            .iter()
-            .find(|(id, row)| {
-                matches!(row.kind, ObligationKind::Loan { captured: actual, access: borrowed, .. }
-                if actual == captured && borrowed == access)
-                    && row.created_at == before
-                    && !claimed[index(id.get())]
-            })
-            .ok_or_else(|| {
-                self.foreign(
-                    concerns,
-                    "reference formation has no exact Loan occurrence row",
-                )
-            })?;
-        let ObligationKind::Loan { lender, .. } = row.kind else {
-            unreachable!()
-        };
+        let (obligation, lender) = claimed.take(before, captured, access).ok_or_else(|| {
+            self.foreign(
+                concerns,
+                "reference formation has no exact Loan occurrence row",
+            )
+        })?;
         if expected_lender.is_some_and(|expected| expected != lender) {
             return Err(self.foreign(
                 concerns,
                 "reference lender does not match its actual source resource",
-            ));
-        }
-        if row.created_at != before {
-            return Err(self.foreign(
-                concerns,
-                "reference loan is not created at its actual formation",
             ));
         }
         let flow = flow.ok_or_else(|| {
@@ -1372,7 +1400,7 @@ impl<'a> Storage<'a> {
                 "persistent loan crosses its own formation without a fresh occurrence",
             ));
         }
-        claimed[index(obligation.get())] = true;
+
         formed.push(Formed {
             upgrades_shared,
             obligation,
@@ -2014,10 +2042,7 @@ impl<'a> Storage<'a> {
             if choice.includes_incoming() && candidate.lender != Lender::Incoming {
                 return Ok(false);
             }
-            if let (LoanRegion::Storage(candidate), LoanRegion::Storage(lender)) =
-                (&candidate.lineage, &loan.lineage)
-                && !overlap(candidate, lender)
-            {
+            if !candidate.can_govern_same_use(loan) {
                 continue;
             }
             if exclusive_descendant && !candidate.access.is_exclusive() {
@@ -2321,7 +2346,9 @@ impl<'a> Storage<'a> {
             // initial lender is this input. Its descendants can only assume a
             // relationship to that local parent while the occurrence exists.
             if includes_incoming && parent.lender != Lender::Incoming {
-                return Err(self.unsupported(concerns, "a returning view has a distinct initial lender"));
+                return Err(
+                    self.unsupported(concerns, "a returning view has a distinct initial lender")
+                );
             }
             let compatible = match parent.access {
                 ReferenceAccess::Shared => {
@@ -2435,11 +2462,7 @@ impl<'a> Storage<'a> {
             let mut relevant = false;
             for &identity in child.immediate_parents() {
                 let choice = self.loan_parent(identity, formed, by_obligation, concerns)?;
-                if !any
-                    && let (LoanRegion::Storage(choice), LoanRegion::Storage(target)) =
-                        (&choice.lineage, &target.lineage)
-                    && !overlap(choice, target)
-                {
+                if !any && !choice.can_govern_same_use(target) {
                     continue;
                 }
                 relevant = true;
@@ -2657,7 +2680,8 @@ impl<'a> Storage<'a> {
         borrow_ends: Option<&[(EdgeId, PlaceId)]>,
     ) -> Checked<FormedLoans> {
         let module = analyses.module();
-        let mut claimed = vec![false; tables.obligations.len()];
+        let sites = crate::call_contracts::MachineCalls::new(self.lowered, tables)?;
+        let mut claimed = LoanOccurrences::new(tables);
         let mut formed = Vec::new();
         let returns_reference = self.lowered.result.structural().is_some_and(|result| {
             terminal_psi::structural_type_contains_reference_by(
@@ -2737,7 +2761,7 @@ impl<'a> Storage<'a> {
                 )?;
                 let arguments = operation.kind.structural_arguments();
                 let site = InvocationSite::Operation(operation.id);
-                let call = crate::call_contracts::inputs_at(self.lowered, site)?.map(|_| site);
+                let call = sites.get(site);
                 let retained = if let Some(predecessors) = flow_predecessors.as_ref() {
                     terminal_semantics::reference_call_lifetimes_indexed(
                         module,
@@ -2776,13 +2800,12 @@ impl<'a> Storage<'a> {
             // A terminator that is a call lends as an operation does; the
             // loans of one that never returns are disposed of on its edge.
             if let Some(site) = crate::call_contracts::terminator_site(&block.terminator) {
-                let inputs =
-                    crate::call_contracts::inputs_at(self.lowered, site)?.ok_or_else(|| {
-                        self.foreign(
-                            Construct::Block(block.id),
-                            "terminal call lost its canonical inputs",
-                        )
-                    })?;
+                let (id, inputs) = sites.get(site).ok_or_else(|| {
+                    self.foreign(
+                        Construct::Block(block.id),
+                        "terminal call lost its canonical inputs",
+                    )
+                })?;
                 let first = formed.len();
                 self.lent(
                     references,
@@ -2790,7 +2813,7 @@ impl<'a> Storage<'a> {
                     tables,
                     (Construct::Block(block.id), before),
                     inputs.structural_arguments,
-                    Some(site),
+                    Some((id, inputs)),
                     Vec::new(),
                     &mut claimed,
                     &mut formed,
@@ -2846,13 +2869,13 @@ impl<'a> Storage<'a> {
                     let resource = self.borrowed_resource(parameter);
                     let (expected_lender, parent, from, permitted) =
                         self.source_lender(&raw, &argument.path, access, resource, concerns)?;
-                    let (obligation, row) = tables.obligations.iter().find(|(id, row)| {
-                        !claimed[index(id.get())] && row.created_at == before
-                            && matches!(row.kind, ObligationKind::Loan { captured: place, access: actual, .. } if place == captured && actual == access)
-                    }).ok_or_else(|| self.foreign(concerns, "new successor borrow has no exact Loan occurrence row"))?;
-                    let ObligationKind::Loan { lender, .. } = row.kind else {
-                        unreachable!()
-                    };
+                    let (obligation, lender) =
+                        claimed.take(before, captured, access).ok_or_else(|| {
+                            self.foreign(
+                                concerns,
+                                "new successor borrow has no exact Loan occurrence row",
+                            )
+                        })?;
                     if expected_lender.is_some_and(|expected| expected != lender) {
                         return Err(self.foreign(
                             concerns,
@@ -2888,7 +2911,7 @@ impl<'a> Storage<'a> {
                             "successor loan crosses its own formation without a fresh occurrence",
                         ));
                     }
-                    claimed[index(obligation.get())] = true;
+
                     formed.push(Formed {
                         upgrades_shared: false,
                         obligation,
@@ -2916,14 +2939,11 @@ impl<'a> Storage<'a> {
                 }
             }
         }
-        for (obligation, row) in tables.obligations.iter() {
-            if matches!(row.kind, ObligationKind::Loan { .. }) && !claimed[index(obligation.get())]
-            {
-                return Err(self.foreign(
-                    Construct::Obligation(obligation),
-                    "a loan row that no call or reference formation owns",
-                ));
-            }
+        if let Some(obligation) = claimed.first_unclaimed() {
+            return Err(self.foreign(
+                Construct::Obligation(obligation),
+                "a loan row that no call or reference formation owns",
+            ));
         }
         let mut disposed = vec![false; tables.obligations.len()];
         for (edge, row) in tables.edges.iter() {
@@ -3033,7 +3053,10 @@ impl<'a> Storage<'a> {
             // A direct view lends payload storage. Its descriptor belongs
             // to this activation even when the payload belongs to a caller.
             return Ok(!name.path.is_empty()
-                || !terminal_semantics::borrowed_view_payload_parameter(parameter, self.types.iter()));
+                || !terminal_semantics::borrowed_view_payload_parameter(
+                    parameter,
+                    self.types.iter(),
+                ));
         }
         let selected = super::Lineage {
             root: name.root,
@@ -3944,7 +3967,11 @@ fn resolve_effect<'a>(
         super::StorageEffect::NativeWrite(place, backing) => {
             return Ok((place, LoanRegion::Storage(backing), Touch::NativeWrite));
         }
-        super::StorageEffect::CallWrite { place, backing, may_upgrade } => {
+        super::StorageEffect::CallWrite {
+            place,
+            backing,
+            may_upgrade,
+        } => {
             let region = match storage.provider_referent(references, &place, at, concerns)? {
                 Some((_, access)) => LoanRegion::Provider(access),
                 None => LoanRegion::Storage(backing),

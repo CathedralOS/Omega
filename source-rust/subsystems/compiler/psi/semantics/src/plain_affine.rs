@@ -445,6 +445,29 @@ enum Decomposition {
     QualifiedRoot,
 }
 
+/// A qualification below a reference belongs to its backing. A consuming
+/// pattern partitions only the wrapper's owned components. The ordinary
+/// loan and handback checks still apply to its reference fields.
+fn owned_qualification_region(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    root: semantic_vocabulary::StructuralTypeId,
+    path: &[terminal_psi::StructuralPathSegment],
+) -> Option<Option<Vec<Segment>>> {
+    if let Some(at) = path
+        .iter()
+        .position(|step| *step == terminal_psi::StructuralPathSegment::Referent)
+        && let Some((_, descriptor)) =
+            crate::canonical_static_projection(types.iter(), root, &path[..at])
+        && matches!(
+            descriptor.shape,
+            terminal_psi::StructuralTypeShape::Reference { .. }
+        )
+    {
+        return None;
+    }
+    Some(crate::canonical_inline_region(types.iter(), root, path))
+}
+
 impl Decomposition {
     /// Keep the whole restriction when a projection cannot be resolved to an
     /// inline storage region (for example, membership of every array element).
@@ -553,6 +576,19 @@ impl State {
     }
 }
 
+#[derive(Clone, Copy)]
+enum FrontierPass<'a> {
+    FindJoins,
+    CheckJoins(&'a [Option<State>]),
+    CheckStraightLine,
+}
+
+impl FrontierPass<'_> {
+    fn settled(self) -> bool {
+        !matches!(self, Self::FindJoins)
+    }
+}
+
 /// One normal edge out of a walked block.
 struct Arrival {
     edge: EdgeId,
@@ -658,18 +694,6 @@ fn index(raw: u64) -> Result<usize, Error> {
         .ok()
         .and_then(|raw| raw.checked_sub(1))
         .ok_or(Error::malformed("zero or oversized dense identity"))
-}
-
-fn storage_root(used: terminal_psi::StructuralStorageUse<'_>) -> Option<PlaceId> {
-    use terminal_psi::StructuralStorageUse;
-    match used {
-        StructuralStorageUse::Place(root)
-        | StructuralStorageUse::Canonical { root, .. }
-        | StructuralStorageUse::ObservedField { root, .. } => Some(root),
-        StructuralStorageUse::Projection(projection) => Some(projection.root),
-        StructuralStorageUse::Element { descriptor, .. } => Some(descriptor.root),
-        StructuralStorageUse::Type(_) => None,
-    }
 }
 
 // Cleanup is output of this analysis, never an observation that keeps its
@@ -956,7 +980,7 @@ fn live_entries(
                 .kind
                 .storage_uses()
                 .into_iter()
-                .filter_map(|(storage, _)| storage_root(storage))
+                .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
             {
                 observe(before, used)?;
             }
@@ -1151,7 +1175,7 @@ pub fn borrowed_address_liveness(
                 .kind
                 .storage_uses()
                 .into_iter()
-                .filter_map(|(storage, _)| storage_root(storage))
+                .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
             {
                 retain(place, position);
             }
@@ -1980,12 +2004,11 @@ fn walk(
             protect(parameter.place, None)?;
         } else {
             for row in &parameter.projected_qualifications {
-                let path = crate::canonical_inline_region(
-                    types.iter(),
-                    parameter.structural_type,
-                    &row.path,
-                );
-                protect(parameter.place, path)?;
+                if let Some(path) =
+                    owned_qualification_region(types, parameter.structural_type, &row.path)
+                {
+                    protect(parameter.place, path)?;
+                }
             }
         }
         let required = machine
@@ -2042,12 +2065,11 @@ fn walk(
                 protect(result.place, None)?;
             } else {
                 for row in &result.projected_qualifications {
-                    let path = crate::canonical_inline_region(
-                        types.iter(),
-                        result.structural_type,
-                        &row.path,
-                    );
-                    protect(result.place, path)?;
+                    if let Some(path) =
+                        owned_qualification_region(types, result.structural_type, &row.path)
+                    {
+                        protect(result.place, path)?;
+                    }
                 }
             }
             if !(result.is_affine_plain() || result.is_unrestricted_plain())
@@ -2506,14 +2528,46 @@ fn walk(
     // with its back edges. Nothing the walk reports is kept until then.
     let mut entering: Vec<Option<State>> = vec![None; machine.blocks.len()];
     entering[first] = Some(initial);
-    let mut pending = vec![machine.entry];
+    // A straight-line body has one arrival per block. The previous edge
+    // supplies its final frontier directly, including its cleanup actions.
+    let straight_line = machine
+        .blocks
+        .first()
+        .is_some_and(|b| b.id == machine.entry)
+        && machine.block_structural_parameters().next().is_none()
+        && machine.blocks.iter().enumerate().all(|(i, block)| {
+            block.id.get() == i as u64 + 1
+                && match (
+                    block.terminator.successor_edges().as_slice(),
+                    machine.blocks.get(i + 1),
+                ) {
+                    ([], None) => true,
+                    ([(_, target)], Some(next)) => {
+                        matches!(block.terminator, terminal_psi::Terminator::Jump { .. })
+                            && *target == next.id
+                    }
+                    _ => false,
+                }
+        });
+    let mut pending = if straight_line {
+        Vec::new()
+    } else {
+        vec![machine.entry]
+    };
     while let Some(block_id) = pending.pop() {
         let slot = index(block_id.get())?;
         let state = entering[slot]
             .clone()
             .ok_or(Error::malformed("block has no incoming frontier"))?;
         analysis.unavailable_roots = vec![None; analysis.roots.len()];
-        for arrival in analysis.walk(machine, block_id, state, &live, bound_output, None)? {
+        for arrival in analysis.walk(
+            machine,
+            block_id,
+            state,
+            &live,
+            bound_output,
+            FrontierPass::FindJoins,
+        )? {
             let Some(target) = arrival.target else {
                 continue;
             };
@@ -2534,7 +2588,13 @@ fn walk(
     let mut cleanup = Vec::new();
     let mut borrowed_header_ends = Vec::new();
     for block in &machine.blocks {
-        let Some(state) = entering[index(block.id.get())?].clone() else {
+        let entry = &mut entering[index(block.id.get())?];
+        let state = if straight_line {
+            entry.take()
+        } else {
+            entry.clone()
+        };
+        let Some(state) = state else {
             if let Some(flow) = &mut analysis.claim_flow {
                 flow.unreachable_block(block);
             }
@@ -2546,9 +2606,17 @@ fn walk(
             state,
             &live,
             bound_output,
-            Some(&entering),
+            if straight_line {
+                FrontierPass::CheckStraightLine
+            } else {
+                FrontierPass::CheckJoins(&entering)
+            },
         )? {
-            if let Some(target) = arrival.target
+            if straight_line {
+                if let Some(target) = arrival.target {
+                    entering[index(target.get())?] = Some(arrival.outgoing);
+                }
+            } else if let Some(target) = arrival.target
                 && entering[index(target.get())?].as_ref() != Some(&arrival.outgoing)
             {
                 return Err(Error::malformed(
@@ -2965,9 +3033,11 @@ impl<'a> Analysis<'a> {
                 ));
             }
         };
-        let inventory = crate::ReferenceInventory::for_restoration(self.types, body, source, path, selected).ok_or(
-            Error::unsupported("reference closure has no complete contents inventory"),
-        )?;
+        let inventory =
+            crate::ReferenceInventory::for_restoration(self.types, body, source, path, selected)
+                .ok_or(Error::unsupported(
+                    "reference closure has no complete contents inventory",
+                ))?;
         for unknown in inventory.unknown_contents {
             let mut carrier = path.to_vec();
             carrier.extend(unknown.path);
@@ -3032,7 +3102,7 @@ impl<'a> Analysis<'a> {
         mut state: State,
         live: &[IdSet<PlaceId>],
         bound_output: bool,
-        entering: Option<&[Option<State>]>,
+        pass: FrontierPass<'_>,
     ) -> Result<Vec<Arrival>, Error> {
         use terminal_psi::Terminator;
         self.successor = None;
@@ -3067,7 +3137,7 @@ impl<'a> Analysis<'a> {
             // Judged on the frontier the call starts from, reported after
             // the call's own argument uses, which name the storage directly.
             let fenced = self.fenced(&state, fences::operation(&operation.kind), site)?;
-            self.operation(&mut state, operation, entering.is_some())
+            self.operation(&mut state, operation, pass.settled())
                 .map_err(|error| error.at(site))?;
             self.unavailable.extend(fenced);
         }
@@ -3087,7 +3157,7 @@ impl<'a> Analysis<'a> {
         let fenced = self.fenced(&state, fences::terminator(&block.terminator), site)?;
         self.unavailable.extend(fenced);
         if let Some(flow) = &mut self.claim_flow {
-            flow.terminal(&mut state.claims, &block.terminator, entering.is_some())
+            flow.terminal(&mut state.claims, &block.terminator, pass.settled())
                 .map_err(|error| error.at(site))?;
         }
         // End dead descriptors before a successor borrows their lenders.
@@ -3223,8 +3293,8 @@ impl<'a> Analysis<'a> {
             let needed = target
                 .map(|target| index(target.get()).map(|index| &live[index]))
                 .transpose()?;
-            let owned_there = match (entering, target) {
-                (Some(entering), Some(target)) => Some(
+            let owned_there = match (pass, target) {
+                (FrontierPass::CheckJoins(entering), Some(target)) => Some(
                     entering
                         .get(index(target.get())?)
                         .and_then(Option::as_ref)
@@ -3279,7 +3349,7 @@ impl<'a> Analysis<'a> {
                         )
                         .at(Site::Edge(edge)));
                     }
-                    if unused && target.is_some() && bound_output && entering.is_some() {
+                    if unused && target.is_some() && bound_output && pass.settled() {
                         borrowed_header_ends.push(*place);
                     }
                     outgoing.regions[raw] = None;
@@ -3441,7 +3511,7 @@ impl<'a> Analysis<'a> {
                 }
             }
             if let Some(flow) = &mut self.claim_flow {
-                flow.cleanup(&mut outgoing.claims, edge, supplied, entering.is_some())
+                flow.cleanup(&mut outgoing.claims, edge, supplied, pass.settled())
                     .map_err(|error| error.at(Site::Edge(edge)))?;
                 if target.is_none() {
                     outgoing
@@ -3627,11 +3697,18 @@ impl<'a> Analysis<'a> {
             }
             let path = self.canonical(subject.place, &subject.path)?;
             if root.decomposition.requires_conservation_at(&path) {
-                let machine = self.body.ok_or(Error::malformed("decomposition has no machine"))?;
-                crate::content_transformations::partition::require_decomposition_laws(module, machine, subject)
-                    .map_err(Error::unsupported)?;
-                if self.claim_flow.is_some() && !state.claims.original_content_at(machine, subject) {
-                    return Err(Error::unsupported("qualified decomposition lost its original content claim"));
+                let machine = self
+                    .body
+                    .ok_or(Error::malformed("decomposition has no machine"))?;
+                crate::content_transformations::partition::require_decomposition_laws(
+                    module, machine, subject,
+                )
+                .map_err(Error::unsupported)?;
+                if self.claim_flow.is_some() && !state.claims.original_content_at(machine, subject)
+                {
+                    return Err(Error::unsupported(
+                        "qualified decomposition lost its original content claim",
+                    ));
                 }
             }
             // Independent claims and qualifications are not a wrapper's disposition.
@@ -4030,8 +4107,9 @@ impl<'a> Analysis<'a> {
                         }
                     }
                 }
-                if settled && let (Some(disposition), Some(required)) =
-                    (declared_disposition, required_disposition)
+                if settled
+                    && let (Some(disposition), Some(required)) =
+                        (declared_disposition, required_disposition)
                 {
                     if self.verify_stores && disposition != required {
                         return Err(Error::malformed(match required {
