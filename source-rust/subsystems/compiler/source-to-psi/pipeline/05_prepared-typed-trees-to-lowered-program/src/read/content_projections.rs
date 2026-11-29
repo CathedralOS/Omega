@@ -206,11 +206,59 @@ impl Program<'_> {
                     "content projection subject must be a shared borrow of its owner",
                 ));
             };
+            let owner_identity = exact(*owner, symbol)?;
+            // A domain declared directly on a record names the declaration.
+            // A projector over that record supplies its own lifetime binders.
+            // Its subject and Content application must still name the same
+            // complete type, including those lifetimes.
+            let carrier = match (
+                typed
+                    .type_reference_table
+                    .type_reference(domain.target_type),
+                typed.type_reference_table.type_reference(*owner),
+            ) {
+                (
+                    TypeReferenceNode::Named {
+                        symbol: declared, ..
+                    },
+                    TypeReferenceNode::Generic {
+                        base_symbol,
+                        arguments,
+                        lifetime_arguments,
+                        ..
+                    },
+                ) if declared == base_symbol
+                    && arguments.is_empty()
+                    && !lifetime_arguments.is_empty() =>
+                {
+                    typed
+                        .unique_data_definition_by_symbol(*declared)
+                        .is_some_and(|data| {
+                            data.type_parameters.is_empty()
+                                && data.lifetime_parameters.len() == lifetime_arguments.len()
+                                && machine.lifetime_parameters.len() == lifetime_arguments.len()
+                                && lifetime_arguments
+                                    .iter()
+                                    .enumerate()
+                                    .all(|(index, argument)| {
+                                        machine
+                                            .lifetime_parameters
+                                            .iter()
+                                            .any(|binder| binder.as_str() == argument.as_str())
+                                            && !lifetime_arguments[..index].contains(argument)
+                                    })
+                        })
+                }
+                _ => {
+                    machine.lifetime_parameters.is_empty()
+                        && owner_identity == exact(domain.target_type, domain.symbol)?
+                }
+            };
             if subject.is_const
                 || subject.is_mutable
                 || subject.relevance.is_erased()
-                || exact(*referee, symbol)? != exact(*owner, symbol)?
-                || exact(*owner, symbol)? != exact(domain.target_type, domain.symbol)?
+                || exact(*referee, symbol)? != owner_identity
+                || !carrier
                 || exact(*algebra, symbol)? != exact(state.return_type, symbol)?
             {
                 return Err(invalid(
