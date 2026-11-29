@@ -127,18 +127,16 @@ The standalone interpreter uses the admitted runtime for the selected target
 and providers. A missing adapter refuses execution.
 
 **Implementation status.** The [standalone contract](../../wiki/spec/build/embedding.md#standalone-interpretation)
-specifies bare `omega run app.psi` and confines both source and saved Products
-to the caller’s working directory by default. Without `--trusted-artifact`,
-the Rust CLI interprets saved Psi contained. It gets the host's reviewed
-package bindings, standard streams and the working directory read/write at
-`/`; explicit run directory mappings replace that mount. It gets no native
-provider, network, program launch or native compilation.
-`--trusted-artifact <manifest-id>` runs saved Psi on the trusted route. A
-source or trusted run of a Linux program on its matching Linux host, with no
-native provider, gets the same working-directory default. Source and trusted
-runs outside that path, including Windows on Windows and runs with native
-providers, still select the host filesystem when no mapping was requested.
-Track this implementation gap in [PSI-UNTRUSTED-INTERPRETATION](../../TASKS.md#psi-untrusted-interpretation).
+specifies bare `omega run app.psi` and confines source, contained saved Psi and
+`--trusted-artifact` runs to the caller’s working directory read/write at `/` by
+default; explicit `--run-directories-readonly` and `--run-directories-readwrite`
+flags replace that mount. Standalone `omega run` never falls back to the raw
+host filesystem or launches an unconfinable native provider: any required
+binding that cannot honor the granted directories is refused before guest
+effects. Without `--trusted-artifact`, saved Psi also runs under containment
+ceilings (work, live-wait and output limits). Matching Linux and Windows hosts
+supply confined mapped-directory filesystem adapters; targets without one (such
+as macOS or cross-target filesystem runs) are refused before guest effects.
 
 ```bash
 mbx run -p omega -- packages update --project samples/cli/basics/cli_mvp --target macos_arm64

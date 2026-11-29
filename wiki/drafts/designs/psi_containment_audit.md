@@ -92,7 +92,8 @@ The runtime host's bindings, reviewed one by one:
 | Clock | Snapshot, or live time under a granted wait ceiling | Snapshot time is private and modeled. `TerminalClockEnvironment::HostWithin` refuses any wait past what remains of its ceiling before it sleeps; unbounded `Host` time does not serve. `a_live_wait_ceiling_refuses_waits_past_what_remains` |
 | Allocation emulation | Yes, charged to the invocation account | Each `calloc` reserves one cell and its bytes on the contained guest's account, and returns null when the account cannot cover it. `free` returns the bytes; the cell stays because addresses never recycle. `a_charged_ledger_bounds_live_allocation_by_its_account` |
 | Linux filesystem over mapped directories | Yes | Every path resolves beneath a retained directory handle, component by component, without following symbolic links. A name relative to an issued directory descriptor must be one normal component. The binding resolves it through the guest mounts and checks that the retained parent still matches the issued directory. It refuses a child mount root or a replaced parent. `fchmodat` changes only the pinned regular file or directory. A leaf that is a symbolic link is refused, only regular files and directories open, operations outside an allowlist return `EOPNOTSUPP`, renames and links cannot cross mappings, and a read-only mapping refuses every write. Failures return to the guest as Linux errno. `a_readonly_fd_does_not_authorize_metadata_writes_or_symlink_escape`, `a_directory_descriptor_names_only_its_own_children`, `a_mapped_chmod_changes_only_the_granted_object`, `a_contained_run_gets_its_working_directory_or_the_explicit_mappings` |
-| Linux filesystem over the host namespace or a host directory | No | Kernel calls on the host's namespace. |
+| Windows filesystem over mapped directories | Yes | Every path normalizes into a guest root (rejecting `..`, drive letters, UNC prefixes and alternate data streams) and resolves beneath a retained directory handle without following symbolic links or NTFS junctions. Opens use handle-relative `NtCreateFile` with `FILE_OPEN_REPARSE_POINT`, require `FILE_TYPE_DISK`, and reject reparse leaves unless opened only for metadata inspection. Guest handles index an invocation-private table, renames and hard links use handle-relative NT operations that refuse cross-mapping targets, `GetFinalPathNameByHandleW` returns only the guest path, and read-only mappings refuse every write on both path and handle operations. `CreatePipe` and relative `NtOpenFile` are refused before guest effects in mapped mode. Failures return to the guest as Win32 errors. `mixed_readonly_and_readwrite_mappings_enforce_confinement_and_live_reads`, `ntfs_junction_inside_mapped_directory_cannot_escape_the_grant`, `default_working_directory_grant_confines_source_contained_and_trusted_saved_runs` |
+| Linux or Windows filesystem over the host namespace or a host directory | No | Calls the host kernel directly on the host namespace. |
 | Native provider | No | Runs foreign native code. |
 
 ## Contained runtime admission
@@ -110,15 +111,15 @@ producer trust.
 | No optimizer | Stage 04 `admit_abstract_body` refuses a contained artifact with `ProducerTrustRequired`. | `abstract_input.rs` |
 | No image, components or foreign adapters | `produce` refuses exports and suppliers for a contained program, gives it no native foreign adapter, and requires the authorized form before image planning. `compiler::CompileRequest::Native` refuses `Program::ContainedPsi`. | `contained_saved_psi_is_admitted_for_the_interpreter_and_refused_native_code` |
 | Compile-time evaluation stays contained | Calling policies and scalar conditions evaluated during runtime admission use `TerminalProgram::borrow_admitted`, so a contained artifact's own code runs as a contained program under an invocation account. | `a_contained_guest_needs_an_account_and_contained_adapters` |
-| CLI grants | `omega run app.psi` runs with the host's reviewed package bindings, standard streams, no native provider or services, a live-wait ceiling and output ceilings. The working directory is mounted read/write at `/`, and explicit run directory mappings replace that mount. A host without the mapped namespace gets standard streams alone. Sockets and program launch have no contained adapter, so a program that binds them is refused before it runs. | `saved_psi_without_producer_trust_runs_contained`, `a_contained_run_gets_its_working_directory_or_the_explicit_mappings`, `a_contained_run_gets_no_network`, `a_contained_run_launches_no_program` |
+| CLI grants | `omega run` gives every standalone run (source, contained saved Psi and `--trusted-artifact`) the host's reviewed package bindings, standard streams, no native provider or host services, and mapped directory grants: the caller's working directory read/write at `/` by default, or explicit `--run-directories-readonly` / `--run-directories-readwrite` mappings in its place. Contained runs also apply a live-wait ceiling and output ceilings. Any required binding that cannot honor those directory grants (including native providers, sockets, program launch and targets without a mapped filesystem adapter) is refused before guest effects. | `saved_psi_without_producer_trust_runs_contained`, `a_contained_run_gets_its_working_directory_or_the_explicit_mappings`, `a_contained_run_gets_no_network`, `a_contained_run_launches_no_program`, `default_working_directory_grant_confines_source_contained_and_trusted_saved_runs`, `unconfinable_provider_and_cross_target_filesystem_refuse_before_guest_effects` |
 
 ## Remaining
 
-The Rust CLI enforces the default working-directory grant for source and
-trusted saved programs on a matching Linux host without a native provider.
-On Windows and other targets outside that path, or with a native provider,
-omitting explicit mappings still selects the host filesystem. Track the repair
-under [standalone filesystem grants](../../../TASKS.md#psi-untrusted-interpretation).
-The [standalone contract](../../spec/build/embedding.md#standalone-interpretation)
-requires refusal before guest effects if a required provider cannot honor the
-granted directories.
+The standalone CLI no longer falls back to the raw host filesystem or launches
+unconfinable native providers on any target. Matching Linux hosts
+(`linux_x86_64`, `linux_arm64`) and matching Windows hosts (`windows_x86_64`,
+`windows_arm64`) enforce mapped directory grants in-host. Hosts without a
+mapped filesystem adapter (currently `macos_arm64`, as well as cross-target
+filesystem runs) refuse filesystem-binding programs before guest effects per the
+[standalone contract](../../spec/build/embedding.md#standalone-interpretation)
+until a mapped POSIX adapter is added for macOS.

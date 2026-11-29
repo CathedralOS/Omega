@@ -18,7 +18,6 @@ build-declarations = { path = "../subsystems/compiler/build/inputs/declarations"
 installation-conditions = { path = "../subsystems/compiler/psi-to-native/verification/installation-admission/conditions" }
 product-publication = { path = "../subsystems/compiler/build/publication" }
 psi-entry-memory = { path = "../subsystems/compiler/psi/execution-inputs/entry-memory" }
-native-provider-sponsor = { path = "../subsystems/interpreter/host/native-sponsor" }
 worker-budget = { path = "../subsystems/compiler/foundation/worker-budget" }
 terminal-runtime = { path = "../subsystems/interpreter/host" }
 mimalloc = { version = "0.1", default-features = false }

@@ -63,6 +63,22 @@ impl BoundDirectory {
         Ok((directory.into_std_file(), leaf))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn bound_parent<'a>(
+        &self,
+        relative: &'a [u8],
+    ) -> io::Result<(std::fs::File, &'a str)> {
+        use std::os::windows::io::OwnedHandle;
+        if relative.is_empty() {
+            return Ok((
+                std::fs::File::from(OwnedHandle::from(self.0.try_clone()?)),
+                "",
+            ));
+        }
+        let (directory, leaf) = self.parent(relative)?;
+        Ok((std::fs::File::from(OwnedHandle::from(directory)), leaf))
+    }
+
     pub fn open_read(&self, path: &[u8]) -> io::Result<std::fs::File> {
         let (directory, name) = self.parent(path)?;
         if !directory.symlink_metadata(name)?.is_file() {
