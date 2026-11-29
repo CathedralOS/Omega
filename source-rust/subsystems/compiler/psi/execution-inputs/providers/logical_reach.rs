@@ -292,17 +292,18 @@ impl ProviderReach<'_> {
 /// Physical backings and independently produced components require their own admission.
 pub fn admit_interpreted_providers(
     artifact: terminal_codec::TerminalExecutionView<'_>,
+    target: Option<&str>,
 ) -> Result<crate::AdmittedProviderSelections, Vec<Diagnostic>> {
-    use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
+    use semantic_vocabulary::source_selections::CompositionMode;
     use terminal_semantics::logical_providers::LogicalRealization;
     let module = artifact.module();
-    let target = ProductTarget::Interpreter.canonical_name();
     let mut selections = Vec::new();
-    if module
-        .interfaces
-        .provider_selections
-        .iter()
-        .any(|row| row.target == target)
+    if let Some(target) = target
+        && module
+            .interfaces
+            .provider_selections
+            .iter()
+            .any(|row| row.target == target)
     {
         let Some(semantic_vocabulary::TargetMachineCallable::Machine(entry)) = module.entry else {
             return Err(vec![Diagnostic::error(

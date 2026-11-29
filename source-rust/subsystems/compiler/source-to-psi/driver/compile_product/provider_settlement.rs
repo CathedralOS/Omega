@@ -199,6 +199,7 @@ impl<'a> ModuleDemand<'a> {
             roots.dedup();
         }
         let request = TargetSupplyRequest {
+            purpose: checked_program_to_psi::provider_supply::SupplyPurpose::Product,
             source,
             module,
             declared: &self.declared,

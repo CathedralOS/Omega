@@ -9,4 +9,5 @@ mod computed_constant_order;
 mod constant_array_index;
 mod nested_static_callbacks;
 mod nominal_const_extent;
+mod selected_providers;
 mod unannotated_constants;

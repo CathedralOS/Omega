@@ -128,6 +128,7 @@ fn evaluate(
         typed,
         &crate::compile_time_invocations::ValueDemand {
             compilation: request,
+            constant_providers: Default::default(),
             layout_scopes: &[],
             authority: None,
             source_consent: None,

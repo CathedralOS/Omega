@@ -79,6 +79,9 @@ pub struct ProductSourceInputs<'a> {
     pub declaration_scope: Option<Arc<declaration_scope::PackageDeclarationScope>>,
     pub build_host: semantic_vocabulary::source_selections::ProductTarget,
     pub targets: &'a [crate::compile_product::source_targets::SourceTarget],
+    /// Deployments requested for output from this checked Product.
+    pub realization_targets: &'a [&'a str],
+    /// Deployments whose calling contracts must be checked, including other bound entries.
     pub calling_targets: &'a [&'a str],
     pub subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     /// Entry selections from the authored Build or the core default.
@@ -280,6 +283,11 @@ pub(crate) fn prepare_lower_and_check(
             )?,
         ),
     };
+    let source_defaults = if has_defaults {
+        product_provider_defaults(&typed, &default_provider_selections)?
+    } else {
+        Vec::new()
+    };
     let mut unprepared = timings.record_scope(
         artifacts::compile_timings::StageMeta::new(
             "Product/retain provider fallback",
@@ -298,6 +306,7 @@ pub(crate) fn prepare_lower_and_check(
         native_supplies,
         roots,
         default_provider_selections,
+        source_defaults,
         entry,
         initial_accounting: accounting.clone(),
         accounting,
@@ -534,7 +543,6 @@ fn predicted_default_layouts(
     pass: &mut ProductSourcePass<'_, '_>,
     typed: &crate::source_state::TypedTrees,
 ) -> Result<Vec<provider_settlement::ChosenDefaultLayout>, Vec<Diagnostic>> {
-    let defaults = product_provider_defaults(typed, &pass.default_provider_selections)?;
     let roots = program_roots(pass.roots.direct());
     let targets = pass
         .inputs
@@ -551,7 +559,7 @@ fn predicted_default_layouts(
                 &targets,
                 &pass.explicit_providers,
                 &pass.native_supplies,
-                &defaults,
+                &pass.source_defaults,
             ))
         },
     )
@@ -586,6 +594,7 @@ struct ProductSourcePass<'a, 'f> {
     native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
     roots: ProductRoots,
     default_provider_selections: Vec<provider_choice_inputs::ProviderSelection>,
+    source_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,
     entry: ProductEntry<'f>,
     initial_accounting: crate::compile_time_invocations::SourceCompletionAccounting,
     accounting: &'f mut crate::compile_time_invocations::SourceCompletionAccounting,

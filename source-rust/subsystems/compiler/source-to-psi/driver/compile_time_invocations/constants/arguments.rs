@@ -315,7 +315,8 @@ fn entry(probe: &mut TypedTrees, job: &Job) -> Result<SymbolHandle, String> {
 
 /// Every const argument written as an expression in a declaration the
 /// request demands, with the inputs stage 04 prepares for each.
-pub(in super::super) struct Arguments {
+pub(in super::super) struct Arguments<'input> {
+    providers: crate::compile_time_invocations::ConstantProviderInputs<'input>,
     jobs: Vec<Job>,
     values: Vec<ValueInputs>,
     /// The program the current round judges its arguments in, when it has
@@ -333,14 +334,16 @@ struct ArgumentRound {
     entries: Vec<(usize, SymbolHandle)>,
 }
 
-impl Arguments {
+impl<'input> Arguments<'input> {
     pub(in super::super) fn demanded(
         program: &TypedTrees,
         demanded: &DeclarationSelection,
+        providers: crate::compile_time_invocations::ConstantProviderInputs<'input>,
     ) -> Self {
         let found = pending(program);
         if found.is_empty() {
             return Self {
+                providers,
                 jobs: Vec::new(),
                 values: Vec::new(),
                 round: None,
@@ -395,6 +398,7 @@ impl Arguments {
             })
             .collect();
         Self {
+            providers,
             jobs,
             values,
             round: None,
@@ -425,7 +429,7 @@ impl Arguments {
         // Without a shared caller, or when the shared judgment fails, the
         // argument is judged in a copy holding only its own entry, so its
         // refusal is the one it gets alone.
-        let invocation = match shared {
+        let mut invocation = match shared {
             Some(invocation) => invocation,
             None => {
                 let mut probe = TypedTrees::clone(round.source());
@@ -434,11 +438,18 @@ impl Arguments {
                 prepared.entry(job.owner, entry, &[])?
             }
         };
+        let dispatch = super::providers::bind(
+            &job.description(program),
+            round.calls(),
+            &mut invocation,
+            self.providers,
+        )
+        .map_err(|errors| diagnostics::join_messages(&errors))?;
         let module = invocation.accepted().module();
         use crate::compile_time_invocations::PreparedBuildMachineEntry;
         if job.application.is_none()
             && (PreparedBuildMachineEntry::uses_target_layout(module)
-                || PreparedBuildMachineEntry::needs_selected_provider(module))
+                || matches!(dispatch, super::providers::Dispatch::AwaitingTarget))
         {
             let symbol = self::entry(program, job)?;
             let contexts =
@@ -469,7 +480,7 @@ impl Arguments {
         }
         let result = invocation.invoke_recorded(
             InvocationTarget {
-                name: None,
+                name: dispatch.target(),
                 layout_target: None,
                 carrier_layout: None,
                 address_model: None,
@@ -484,7 +495,7 @@ impl Arguments {
     }
 }
 
-impl DemandedValues for Arguments {
+impl DemandedValues for Arguments<'_> {
     fn len(&self) -> usize {
         self.jobs.len()
     }
