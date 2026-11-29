@@ -4120,6 +4120,14 @@ fn search_certificate(
                 UnprovedCause::NoDerivation,
                 "an input allowed by the stated premises violates this obligation".to_owned(),
             );
+        } else if prover.proves_modular_offset(goal) {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                "the two sides differ by a proved nonzero offset at the declared integer width"
+                    .to_owned(),
+            );
         } else {
             UnprovedCause::NoRuleForGoalForm
         };

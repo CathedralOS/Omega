@@ -6,6 +6,7 @@
 //! extents use their own constant input. The body and its guarantees must
 //! describe that same value, whichever fields lead to the array.
 
+mod indexed_contracts;
 mod nominal_elements;
 
 use super::build_purpose::judge_build;
@@ -1040,22 +1041,4 @@ fn a_program_that_never_applies_a_template_requirement_leaves_its_clauses_to_its
             .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
         "{verdicts:?}"
     );
-}
-
-#[test]
-fn an_indexed_element_contract_needs_the_count_of_its_own_view() {
-    for (bound, admitted) in [("slot < first.length", true), ("slot < second.length", false)] {
-        let source = format!(
-            "machine entry(first: @[u32], second: @[u32], slot: u64) -> u32
-            requires {bound}
-            requires first[slot] == 7u32
-            {{ 7u32 }}"
-        );
-        let verdict = judge(Ok(concrete_array_form(&source))).unwrap();
-        assert_eq!(
-            matches!(verdict, RouteVerdict::Accepted(_)),
-            admitted,
-            "{verdict:?}"
-        );
-    }
 }

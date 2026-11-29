@@ -2307,7 +2307,16 @@ impl Program<'_> {
                     return Err(unavailable("index of something that is not an array"));
                 };
                 let array = self.through_shared_referent(id, &mut path, array)?;
-                let (element, qualification, extent) = self.array_element(id, array)?;
+                let (value_type, extent) = if self.is_readable_byte_view(id, array.record())? {
+                    let element = self.byte_view_element_type(id, array.record())?;
+                    (
+                        self.value_type(id, element)?,
+                        terminal_semantics::CollectionExtent::StoredLength,
+                    )
+                } else {
+                    let (element, qualification, extent) = self.array_element(id, array)?;
+                    (self.storage_value_type(id, element, qualification)?, extent)
+                };
                 let count = ScalarType::Integer(
                     semantic_vocabulary::IntegerType::new(
                         semantic_vocabulary::IntegerSign::Unsigned,
@@ -2366,7 +2375,6 @@ impl Program<'_> {
                 // Keep the checked index in the same typed path as fields
                 // and cases. Storage substitution must follow this exact leaf.
                 path.push(selector);
-                let value_type = self.storage_value_type(id, element, qualification)?;
                 return Ok(Some((root, path, value_type)));
             }
             // `$held.slot` follows a shared reference stored in a field or

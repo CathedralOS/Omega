@@ -7,6 +7,7 @@ mod constant_domain_qualifications;
 mod content_projection_domains;
 mod copied_invocation_contracts;
 mod domain_access_field_observations;
+mod indexed_slice_reads;
 mod lifetime_callback_contracts;
 mod proof_goal_form_coverage;
 mod proof_only_contract_identity;

@@ -1113,6 +1113,11 @@ local `Terminates` summary".
 
 ### Records
 
+The `fields` query consumes the prepared type operand and constructs the same
+immutable schema graph as `schema`. Both operations check the lexical
+author's authority for the selected type. The core library reads the graph's
+field descriptions in declaration order. [Reflection lowering](src/read/reflection.rs)
+
 A formal, a local, a result, a field and an argument may also be a
 plain record whose fields are builtin integers, `bool` or other such records.
 A `[copy]` declaration permits copying; ordinary data remains affine. On such values the subset
