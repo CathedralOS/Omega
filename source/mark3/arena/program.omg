@@ -40,9 +40,14 @@ public const DECL_CONST: u8 = 3;
 public const FLAG_PUBLIC: u8 = 1;
 public const FLAG_COPY: u8 = 2;
 public const FLAG_HAS_BODY: u8 = 4;
+public const FLAG_IS_SUM: u8 = 8;
 
 public const MEMBER_NONE: u8 = 0;
 public const MEMBER_FIELD: u8 = 1;
+
+public const CONTRACT_NONE: u8 = 0;
+public const CONTRACT_REQUIRES: u8 = 1;
+public const CONTRACT_ENSURES: u8 = 2;
 
 public const REQ_NONE: u8 = 0;
 public const REQ_LE: u8 = 1; // param <= imm
@@ -64,6 +69,7 @@ public const TYF_WRAP: u8 = 2;
 public const TYF_MUT: u8 = 4;
 public const TYF_BOOL: u8 = 8;
 public const TYF_UNIT: u8 = 16;
+public const TYF_NEVER: u8 = 32;
 
 public data TypeEntry [copy] {
     kind: u8;       // TYK_* constant; 0 = None (ZII).
@@ -116,6 +122,23 @@ public data Member [copy] {
     byte_offset: u64; // Byte offset of this field inside its parent data record.
 }
 
+public data Variant [copy] {
+    tag: u8;           // 0-based variant tag (0..63).
+    uninhabited: u8;   // 1 if any payload field has TYF_NEVER.
+    name_start: u64;   // Byte offset of case name in src.
+    name_len: u64;
+    first_field: u64;  // Contiguous slice start in ProgramArena.members[].
+    field_count: u64;
+    payload_size: u64;
+    payload_align: u64;
+}
+
+public data ContractSpan [copy] {
+    kind: u8;   // CONTRACT_REQUIRES or CONTRACT_ENSURES.
+    start: u64; // Byte offset of expression span in src.
+    len: u64;
+}
+
 public data Decl [copy] {
     kind: u8;           // DECL_* constant; 0 = None (ZII).
     flags: u8;          // Bitmask of FLAG_* bits.
@@ -127,14 +150,16 @@ public data Decl [copy] {
     body_len: u64;      // Byte length of "{ ... }" span (0 if no body).
     first_param: u64;   // Contiguous slice start in ProgramArena.params[].
     param_count: u64;
-    first_member: u64;  // Contiguous slice start in ProgramArena.members[].
+    first_member: u64;  // Contiguous slice start in ProgramArena.members[] (or variants[] if FLAG_IS_SUM).
     member_count: u64;
     ret_type_start: u64; // Raw return type span after `->` (0 if Unit / omitted).
     ret_type_len: u64;
     first_req: u64;     // Contiguous slice start in ProgramArena.reqs[].
     req_count: u64;
-    byte_size: u64;     // Packed/aligned record size in bytes (for DECL_DATA).
-    align: u64;         // Required record alignment in bytes (for DECL_DATA, >= 1).
+    first_contract: u64; // Contiguous slice start in ProgramArena.contracts[].
+    contract_count: u64;
+    byte_size: u64;     // Packed/aligned record/sum size in bytes (for DECL_DATA).
+    align: u64;         // Required record/sum alignment in bytes (for DECL_DATA, >= 1).
     const_val: u64;     // Constant integer value (for DECL_CONST).
 }
 
@@ -150,9 +175,13 @@ public data ProgramArena {
     param_count: u64;         // Always <= 255.
     members: [Member; 128];   // :ProgramSentinelZero — live entries 1..=member_count.
     member_count: u64;        // Always <= 127.
+    variants: [Variant; 128]; // :ProgramSentinelZero — live entries 1..=variant_count.
+    variant_count: u64;       // Always <= 127.
     reqs: [ReqClause; 64];    // :ProgramSentinelZero — live entries 1..=req_count.
     req_count: u64;           // Always <= 63.
-    types: [TypeEntry; 128];  // :ProgramSentinelZero — 1..=16 builtin, 17..=type_count interned.
+    contracts: [ContractSpan; 128]; // :ProgramSentinelZero — live entries 1..=contract_count.
+    contract_count: u64;      // Always <= 127.
+    types: [TypeEntry; 128];  // :ProgramSentinelZero — 1..=17 builtin, 18..=type_count interned.
     type_count: u64;          // Always <= 127.
 
     // Status & diagnostics:
@@ -185,7 +214,8 @@ public machine seed_builtin_types(prog: @mutable ProgramArena) {
     prog.types[14] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 16, byte_size: 2,  align: 2 }; // TY_I16
     prog.types[15] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 32, byte_size: 4,  align: 4 }; // TY_I32
     prog.types[16] = TypeEntry { kind: TYK_PRIM,   flags: TYF_SIGNED, elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 64, byte_size: 8,  align: 8 }; // TY_I64
-    prog.type_count = 16;
+    prog.types[17] = TypeEntry { kind: TYK_PRIM,   flags: TYF_NEVER,  elem_ty: 0, decl_id: 0, array_len: 0, bit_width: 0,  byte_size: 0,  align: 1 }; // TY_NEVER
+    prog.type_count = 17;
 }
 
 machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
@@ -199,7 +229,7 @@ machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
 
 // Intern a structural TypeEntry into prog.types[1..=127] (2-state scan).
 public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16 {
-    transition prog.type_count < 16 {
+    transition prog.type_count < 17 {
         true -> seed_then_find(prog, entry),
         _ -> walk(prog, entry, 1)
     }
@@ -241,7 +271,9 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.decl_count = 0;
     prog.param_count = 0;
     prog.member_count = 0;
+    prog.variant_count = 0;
     prog.req_count = 0;
+    prog.contract_count = 0;
     seed_builtin_types(prog);
     prog.err_pos = 0;
     prog.ok = false;
@@ -337,6 +369,34 @@ public machine push_req(prog: @mutable ProgramArena, r: ReqClause, err_pos: u64)
         let next: u64 = prog.req_count + 1;
         prog.reqs[next] = r;
         prog.req_count = next;
+        true
+    }
+}
+
+public machine push_variant(prog: @mutable ProgramArena, v: Variant, err_pos: u64) -> bool {
+    transition prog.variant_count < 127 {
+        true -> write_var(prog, v),
+        _ -> fail_program(prog, err_pos)
+    }
+    machine write_var(prog: @mutable ProgramArena, v: Variant) -> bool
+    requires prog.variant_count < 127 {
+        let next: u64 = prog.variant_count + 1;
+        prog.variants[next] = v;
+        prog.variant_count = next;
+        true
+    }
+}
+
+public machine push_contract(prog: @mutable ProgramArena, c: ContractSpan, err_pos: u64) -> bool {
+    transition prog.contract_count < 127 {
+        true -> write_c(prog, c),
+        _ -> fail_program(prog, err_pos)
+    }
+    machine write_c(prog: @mutable ProgramArena, c: ContractSpan) -> bool
+    requires prog.contract_count < 127 {
+        let next: u64 = prog.contract_count + 1;
+        prog.contracts[next] = c;
+        prog.contract_count = next;
         true
     }
 }

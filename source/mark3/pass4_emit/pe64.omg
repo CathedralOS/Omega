@@ -50,20 +50,31 @@ use pass4_emit/emit.omg as emit;
 public data Pe64Image {
     bytes: [u8; 25600]; // Fixed 50-sector PE32+ image: 512B hdr + 24576B .text + 512B .idata (+ 64 KiB .bss).
     len: u64;           // Always 25600 when ok == true, 0 when ok == false.
+    dirty_code_end: u64; // High-water mark of written `.text` bytes (0 = pristine ZII image).
     ok: bool;
 }
 
 public machine reset_pe64(img: @mutable Pe64Image) {
+    let end_c: u64 = img.dirty_code_end;
     img.len = 0;
     img.ok = false;
-    zero(img, 0);
-    machine zero(img: @mutable Pe64Image, i: u64) {
-        transition i <= 25592 {
-            true -> step(img, i),
+    img.dirty_code_end = 0;
+    transition end_c > 0 {
+        true -> zero_dirty(img, end_c),
+        _ -> {}
+    }
+    machine zero_dirty(img: @mutable Pe64Image, end_c: u64) {
+        let cap: u64 = match end_c <= 25088 { true -> end_c, _ -> 25088 };
+        zero_range(img, 0, cap);
+        zero_range(img, 25088, 25600);
+    }
+    machine zero_range(img: @mutable Pe64Image, i: u64, end_i: u64) {
+        transition i < end_i && i <= 25592 {
+            true -> step8(img, i, end_i),
             _ -> {}
         }
     }
-    machine step(img: @mutable Pe64Image, i: u64)
+    machine step8(img: @mutable Pe64Image, i: u64, end_i: u64)
     requires i <= 25592 {
         img.bytes[i] = 0;
         img.bytes[i + 1] = 0;
@@ -73,7 +84,7 @@ public machine reset_pe64(img: @mutable Pe64Image) {
         img.bytes[i + 5] = 0;
         img.bytes[i + 6] = 0;
         img.bytes[i + 7] = 0;
-        transition { _ -> zero(img, i + 8) }
+        transition { _ -> zero_range(img, i + 8, end_i) }
     }
 }
 
@@ -300,6 +311,8 @@ public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mu
     machine build_img(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable Pe64Image) -> bool {
         write_headers(img);
         write_idata(img);
+        let d_end: u64 = match out.len <= 24240 { true -> 848 + out.len, _ -> 25088 };
+        img.dirty_code_end = d_end;
         transition write_text(img, out, main_off) {
             true -> mark_ok(img),
             _ -> false

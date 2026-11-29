@@ -401,6 +401,112 @@ machine test_pe64_mut_slices_and_subslices(
     ok_p && ok_n1 && ok_n2
 }
 
+machine test_pe64_sums_and_exhaustiveness(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive: sum `Opt`, layout 16B/align 8, `size_of`/`align_of`, exhaustive `match` + payload binding -> PE32+.
+    let pos: [u8; 214] = "data Opt [copy] { case None; case Some(v: u64); } machine main() -> u64 { let o: Opt = Opt::Some(42); let sz: u64 = size_of::<Opt>(); let al: u64 = align_of::<Opt>(); match o { Opt::None -> 0, Opt::Some(x) -> x } }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && prog.decls[1].byte_size == 16 && prog.decls[1].align == 8
+        && img.ok && img.len == 25600;
+
+    // Negative: non-exhaustive sum match missing `Opt::None` -> MUST REJECT!
+    let neg: [u8; 138] = "data Opt [copy] { case None; case Some(v: u64); } machine bad(o: @Opt) -> u64 { match o { Opt::Some(x) -> x } } machine main() -> u8 { 0 }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
+machine test_pe64_range_and_record_patterns(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive 1: integer range patterns (`0..10`, `10..=20`, `_` and contiguous `0..128`, `128..=255`).
+    let pos1: [u8; 138] = "machine main() -> u8 { let x: u8 = 15; let c: u8 = match x { 0..10 -> 1, 10..=20 -> 2, _ -> 3 }; match x { 0..128 -> c, 128..=255 -> 0 } }";
+    let ok_p1: bool = |pe64|::compile_program_to_pe64(@pos1[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 25600;
+
+    // Positive 2: record destructuring in `let Pt { x, y } = p;` and `match p { Pt { x: a, y: b } -> a + b }`.
+    let pos2: [u8; 143] = "data Pt { x: u8; y: u8; } machine main() -> u8 { let p: Pt = Pt { x: 10, y: 20 }; let Pt { x, y } = p; match p { Pt { x: a, y: b } -> a + b } }";
+    let ok_p2: bool = |pe64|::compile_program_to_pe64(@pos2[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 25600;
+
+    // Negative: non-exhaustive integer range match -> MUST REJECT!
+    let neg: [u8; 97] = "machine bad(x: u8) -> u8 { match x { 0..10 -> 1, 10..=20 -> 2 } } machine main() -> u8 { bad(5) }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p1 && ok_p2 && ok_n
+}
+
+machine test_pe64_never_type(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive: `Never` arm unification + dead continuation -> PE32+.
+    let pos: [u8; 115] = "machine diverge() -> Never { diverge() } machine main() -> u8 { let x: u8 = 7; match x { 0 -> diverge(), _ -> x } }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 25600;
+
+    // Negative: returning a value from `-> Never` -> MUST REJECT!
+    let neg: [u8; 56] = "machine bad() -> Never { 42 } machine main() -> u8 { 0 }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
+machine test_pe64_general_contracts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive: `requires a + b <= 100 ensures result >= a` verified end-to-end with 0 bytes emitted for erased ops -> PE32+.
+    let pos: [u8; 144] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b } machine main() -> u8 { let r: u8 = add_b(30, 40); r - 30 }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 25600;
+
+    // Negative: unsatisfied `requires a + b <= 100` -> MUST REJECT!
+    let neg: [u8; 124] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b } machine main() -> u8 { add_b(60, 50) }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
+machine test_pe64_loop_invariants(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive: nested 2-state `walk -> step -> walk` loop invariants preserved across tail-call back-edge -> PE32+.
+    let pos: [u8; 287] = "machine main() -> u8 { walk(0, 0) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 50 { transition i < 5 { true -> step(i, acc), _ -> acc + i } } machine step(i: u8, acc: u8) -> u8 requires i < 5, acc <= 50 { transition acc <= 40 { true -> walk(i + 1, acc + 10), _ -> acc } } }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 25600;
+
+    // Negative: back-edge violates `acc <= 50` -> MUST REJECT!
+    let neg: [u8; 162] = "machine main() -> u8 { walk(0, 0) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 50 { transition i < 5 { true -> walk(i + 1, acc + 10), _ -> acc } } }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -428,4 +534,9 @@ public machine run_all(
         && test_pe64_signed_ints_and_negation(ts, prog, ir, cs, out, img)
         && test_pe64_bitwise_layout_and_nested_data(ts, prog, ir, cs, out, img)
         && test_pe64_mut_slices_and_subslices(ts, prog, ir, cs, out, img)
+        && test_pe64_sums_and_exhaustiveness(ts, prog, ir, cs, out, img)
+        && test_pe64_range_and_record_patterns(ts, prog, ir, cs, out, img)
+        && test_pe64_never_type(ts, prog, ir, cs, out, img)
+        && test_pe64_general_contracts(ts, prog, ir, cs, out, img)
+        && test_pe64_loop_invariants(ts, prog, ir, cs, out, img)
 }

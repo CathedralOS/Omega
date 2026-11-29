@@ -53,7 +53,10 @@ public const TY_I8: u16 = 13;        // Signed 8-bit integer.
 public const TY_I16: u16 = 14;       // Signed 16-bit integer.
 public const TY_I32: u16 = 15;       // Signed 32-bit integer.
 public const TY_I64: u16 = 16;       // Signed 64-bit integer.
+public const TY_NEVER: u16 = 17;     // Bottom type `Never` (uninhabited, 0 bytes).
 public const TY_DATA_BASE: u16 = 100; // User `data` decl_id (1..63) has TypeId = 100 + decl_id.
+
+public const INST_ERASED: u8 = 1; // Proof-only instruction (checked in Pass 3, skipped in Pass 4).
 
 public machine is_signed_type(ty: u16) -> bool {
     ty == TY_I8 || ty == TY_I16 || ty == TY_I32 || ty == TY_I64
@@ -135,6 +138,13 @@ public const OP_BIT_NOT: u8 = 40;       // dst = ValId, arg0 = ValId (bitwise `~
 public const OP_BIT_XOR: u8 = 41;       // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId (bitwise `^`)
 public const OP_SLICE_WRITE: u8 = 42;   // dst = slice PlaceId, arg0 = idx ValId, arg1 = val ValId (`s[i] = v`)
 public const OP_MAKE_SUBSLICE: u8 = 43; // dst = ValId (ptr to 16B hdr), arg0 = arr PlaceId, arg1 = hdr PlaceId, imm = (lo_v << 8) | hi_v
+public const OP_MAKE_CASE: u8 = 44;     // dst = sum PlaceId, arg0 = first_call_arg, arg1 = field_count, imm = tag
+public const OP_GET_TAG: u8 = 45;       // dst = ValId (u8), arg0 = sum/borrow PlaceId, imm = is_deref
+public const OP_CASE_PAYLOAD: u8 = 46;  // dst = ValId, arg0 = sum/borrow PlaceId, arg1 = tag, imm = byte_off
+public const OP_UNREACHABLE: u8 = 47;   // Terminator: must be statically unreachable (else CHK_NON_EXHAUSTIVE)
+public const OP_ASSUME: u8 = 48;        // Erased: assume bool ValId arg0 == 1
+public const OP_ASSERT_REQ: u8 = 49;    // Erased: prove bool ValId arg0 == 1 (else CHK_CALL_PRECOND)
+public const OP_ASSERT_ENS: u8 = 50;    // Erased: prove bool ValId arg0 == 1 (else CHK_POSTCOND)
 
 public const IO_READ_IN: u64 = 1;     // __io_read_in() -> u64 (0..=16384)
 public const IO_WRITE_OUT: u64 = 2;   // __io_write_out(len: u64) -> u64 (requires len <= 16384)
@@ -188,13 +198,16 @@ public data FlatIR {
     vals: [Val; 128];    // :IrSentinelZero — live entries 1..=val_count.
     val_count: u64;      // Always <= 127.
     insts: [Inst; 128];  // :IrSentinelZero — live entries 1..=inst_count.
+    inst_flags: [u8; 128]; // Parallel INST_* flags (INST_ERASED = 1 skipped in Pass 4).
     inst_count: u64;     // Always <= 127.
+    erased_mode: u8;     // When INST_ERASED, push_inst stamps inst_flags[next] = INST_ERASED.
     blocks: [Block; 16]; // :IrSentinelZero — live entries 1..=block_count.
     block_count: u64;    // Always <= 15.
     cur_blk: u64;        // Active BlockId being appended to (0 if closed).
     cur_blk_start: u64;  // First InstId of cur_blk (ir.inst_count + 1 when opened).
-    call_args: [u64; 64]; // :IrSentinelZero — ValIds passed to OP_CALLs (1..=call_arg_count).
-    call_arg_count: u64;  // Always <= 63.
+    call_args: [u64; 64];     // :IrSentinelZero — ValIds passed to OP_CALL / OP_MAKE_CASE (1..=call_arg_count).
+    call_arg_offs: [u64; 64]; // Parallel byte offsets for OP_MAKE_CASE payload fields.
+    call_arg_count: u64;      // Always <= 63.
 
     // Machine signature metadata:
     decl_id: u64;  // Owning DeclId in ProgramArena (for entry `requires` seeding).
@@ -211,6 +224,7 @@ public machine reset_flat_ir(ir: @mutable FlatIR) {
     ir.check_slots = 0;
     ir.val_count = 0;
     ir.inst_count = 0;
+    ir.erased_mode = 0;
     ir.block_count = 0;
     ir.cur_blk = 0;
     ir.cur_blk_start = 0;
@@ -308,6 +322,7 @@ public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
     requires ir.inst_count < 127 {
         let next: u64 = ir.inst_count + 1;
         ir.insts[next] = ins;
+        ir.inst_flags[next] = ir.erased_mode;
         ir.inst_count = next;
         next
     }
@@ -344,6 +359,26 @@ public machine push_call_arg(ir: @mutable FlatIR, vid: u64, err_pos: u64) -> u64
     requires ir.call_arg_count < 63 {
         let next: u64 = ir.call_arg_count + 1;
         ir.call_args[next] = vid;
+        ir.call_arg_offs[next] = 0;
+        ir.call_arg_count = next;
+        next
+    }
+    machine fail_ca(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+public machine push_call_arg_with_off(ir: @mutable FlatIR, vid: u64, byte_off: u64, err_pos: u64) -> u64 {
+    transition ir.call_arg_count < 63 {
+        true -> write_ca(ir, vid, byte_off),
+        _ -> fail_ca(ir, err_pos)
+    }
+    machine write_ca(ir: @mutable FlatIR, vid: u64, byte_off: u64) -> u64
+    requires ir.call_arg_count < 63 {
+        let next: u64 = ir.call_arg_count + 1;
+        ir.call_args[next] = vid;
+        ir.call_arg_offs[next] = byte_off;
         ir.call_arg_count = next;
         next
     }

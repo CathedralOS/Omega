@@ -656,6 +656,85 @@ machine emit_deref_field_write(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, v
     }
 }
 
+// OP_MAKE_CASE: mov byte ptr [rbp - base], tag (C6 85 disp32 imm8) + store payload fields at [rbp - (base - f_off)].
+machine emit_make_case(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, pid: u64, first_a: u64, fc: u64, tag: u64) -> bool {
+    transition vb <= 4096 && pid > 0 && pid <= ir.place_count && pid < 64 && tag < 64
+        && (fc == 0 || (first_a > 0 && first_a < 64 && fc < 64 && first_a + fc <= 64))
+    {
+        true -> do_mc(ir, out, vb, pid, first_a, fc, tag as u8),
+        _ -> false
+    }
+    machine do_mc(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, pid: u64, first_a: u64, fc: u64, tag: u8) -> bool
+    requires vb <= 4096, pid < 64 {
+        let base: u64 = place_off(ir, pid);
+        transition base > 0 && base <= 16384 {
+            true -> write_tag(ir, out, vb, base, first_a, fc, tag),
+            _ -> false
+        }
+    }
+    machine write_tag(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, base: u64, first_a: u64, fc: u64, tag: u8) -> bool
+    requires vb <= 4096, base <= 16384 {
+        let ok_t: bool = push_u8(out, 198) && push_u8(out, 133) && push_u32_le(out, neg_disp32(base as u32)) && push_u8(out, tag);
+        transition ok_t {
+            true -> walk(ir, out, vb, base, first_a, 0, fc),
+            _ -> false
+        }
+    }
+    machine walk(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, base: u64, first_a: u64, k: u64, fc: u64) -> bool
+    requires vb <= 4096, base <= 16384 {
+        transition k < fc && first_a < 64 && k < 64 && first_a + k < 64 {
+            true -> step(ir, out, vb, base, first_a, k, first_a + k, fc),
+            _ -> (k >= fc)
+        }
+    }
+    machine step(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, base: u64, first_a: u64, k: u64, slot: u64, fc: u64) -> bool
+    requires vb <= 4096, base <= 16384, k < 64, slot < 64 {
+        let vid: u64 = ir.call_args[slot];
+        let f_off: u64 = ir.call_arg_offs[slot];
+        transition vid > 0 && vid < 128 && f_off < base {
+            true -> store_one(ir, out, vb, base, first_a, k, fc, vid, base - f_off),
+            _ -> false
+        }
+    }
+    machine store_one(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, base: u64, first_a: u64, k: u64, fc: u64, vid: u64, eff_off: u64) -> bool
+    requires vb <= 4096, base <= 16384, k < 64, vid < 128 {
+        let ty: u16 = ir.vals[vid].type_id;
+        transition emit_rbp_byte(out, 139, val_off(vb, vid)) && emit_rbp_store_typed(out, eff_off, ty) {
+            true -> walk(ir, out, vb, base, first_a, k + 1, fc),
+            _ -> false
+        }
+    }
+}
+
+// OP_GET_TAG: load 1-byte u8 tag at offset 0 (direct or deref borrow).
+machine emit_get_tag(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, pid: u64, is_deref: u64) -> bool {
+    transition is_deref != 0 {
+        true -> emit_deref_field_read(ir, out, vb, dst_v, pid, 0, |fir|::TY_U8),
+        _ -> emit_field_read(ir, out, vb, dst_v, pid, 0, |fir|::TY_U8)
+    }
+}
+
+// OP_CASE_PAYLOAD: load payload field at byte offset `f_off` (direct or deref borrow).
+machine emit_case_payload(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, pid: u64, f_off: u64, ty: u16) -> bool {
+    transition pid > 0 && pid < 64 {
+        true -> do_cp(ir, out, vb, dst_v, pid, f_off, ty),
+        _ -> false
+    }
+    machine do_cp(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_v: u64, pid: u64, f_off: u64, ty: u16) -> bool
+    requires pid < 64 {
+        let pty: u16 = ir.places[pid].type_id;
+        transition pty == |fir|::TY_BORROW || pty == |fir|::TY_BORROW_MUT {
+            true -> emit_deref_field_read(ir, out, vb, dst_v, pid, f_off, ty),
+            _ -> emit_field_read(ir, out, vb, dst_v, pid, f_off, ty)
+        }
+    }
+}
+
+// OP_UNREACHABLE: 0F 0B (ud2).
+machine emit_unreachable(out: @mutable OutputBuffer) -> bool {
+    push_u8(out, 15) && push_u8(out, 11)
+}
+
 // Bare ALU binop (0x03 ADD, 0x2B SUB, 0x23 AND, 0x0B OR, 0x33 XOR) — zero overflow/underflow branch!
 machine emit_binop(out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, alu_op: u8) -> bool {
     transition vb <= 4096 && dst_v > 0 && dst_v <= 128 && a0 > 0 && a0 <= 128 && a1 > 0 && a1 <= 128 {
@@ -1116,10 +1195,12 @@ public machine emit_x64_append(ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out: 
 
     machine step(ir: @|fir|::FlatIR, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, out: @mutable OutputBuffer) -> bool
     requires blk_id < 16, idx < 128 {
+        let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let ins: |fir|::Inst = ir.insts[idx];
-        let is_tail: bool = ins.op == |fir|::OP_CALL && idx + 1 < end_idx && idx + 1 < 128
+        let is_tail: bool = !erased && ins.op == |fir|::OP_CALL && idx + 1 < end_idx && idx + 1 < 128
             && ir.insts[idx + 1].op == |fir|::OP_RETURN && (ir.insts[idx + 1].arg0 == ins.dst || ir.ret_type == |fir|::TY_UNIT);
         transition {
+            erased -> walk_insts(ir, blk_id, idx + 1, end_idx, start_fix, out),
             idx < 127 && is_tail -> do_tail(ir, blk_id, idx, end_idx, start_fix, ins, out),
             _ -> do_normal(ir, blk_id, idx, end_idx, start_fix, ins, out)
         }
@@ -1201,7 +1282,14 @@ public machine emit_x64_append(ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out: 
             ins.op == |fir|::OP_SLICE_READ         -> emit_slice_read(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.type_id),
             ins.op == |fir|::OP_SLICE_WRITE        -> emit_slice_write(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.type_id),
             ins.op == |fir|::OP_IO_CALL            -> emit_io_call(out, vb, ins),
-            ins.op == |fir|::OP_RETURN            -> emit_return(out, vb, ins.arg0),
+            ins.op == |fir|::OP_MAKE_CASE          -> emit_make_case(ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm),
+            ins.op == |fir|::OP_GET_TAG            -> emit_get_tag(ir, out, vb, ins.dst, ins.arg0, ins.imm),
+            ins.op == |fir|::OP_CASE_PAYLOAD       -> emit_case_payload(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id),
+            ins.op == |fir|::OP_UNREACHABLE        -> emit_unreachable(out),
+            ins.op == |fir|::OP_ASSUME             -> true,
+            ins.op == |fir|::OP_ASSERT_REQ         -> true,
+            ins.op == |fir|::OP_ASSERT_ENS         -> true,
+            ins.op == |fir|::OP_RETURN             -> emit_return(out, vb, ins.arg0),
             _                               -> false
         }
     }

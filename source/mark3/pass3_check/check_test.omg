@@ -362,6 +362,111 @@ machine test_check_mut_slices_and_subslices(ts: @mutable |lex|::TokenStream, pro
     ok_p1 && ok_p2 && ok_n1 && ok_n2
 }
 
+machine test_check_sums_and_exhaustiveness(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Positive: sum `data Opt [copy] { case None; case Some(v: u64); }`, layout 16B/align 8, `size_of`/`align_of`, exhaustive match + payload bind.
+    let pos: [u8; 214] = "data Opt [copy] { case None; case Some(v: u64); } machine main() -> u64 { let o: Opt = Opt::Some(42); let sz: u64 = size_of::<Opt>(); let al: u64 = align_of::<Opt>(); match o { Opt::None -> 0, Opt::Some(x) -> x } }";
+    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+        && prog.decls[1].byte_size == 16 && prog.decls[1].align == 8
+        && |lower|::lower_machine(@pos[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && cs.ok;
+
+    // Negative: non-exhaustive sum match missing `Opt::None` -> CHK_NON_EXHAUSTIVE!
+    let neg: [u8; 111] = "data Opt [copy] { case None; case Some(v: u64); } machine bad(o: @Opt) -> u64 { match o { Opt::Some(x) -> x } }";
+    let ok_n: bool = |index|::scan_file(@neg[..], ts, prog)
+        && |lower|::lower_machine(@neg[..], prog, 2, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_NON_EXHAUSTIVE;
+
+    ok_p && ok_n
+}
+
+machine test_check_range_and_record_patterns(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Positive 1: integer range patterns `0..10`, `10..=20`, `_`.
+    let pos1: [u8; 78] = "machine classify(x: u8) -> u8 { match x { 0..10 -> 1, 10..=20 -> 2, _ -> 3 } }";
+    let ok_p1: bool = compile_and_check(@pos1[..], ts, prog, ir, cs) && cs.ok;
+
+    // Positive 2: contiguous exhaustive range partition without `_` (`0..128`, `128..=255`).
+    let pos2: [u8; 69] = "machine half(x: u8) -> u8 { match x { 0..128 -> 0, 128..=255 -> 1 } }";
+    let ok_p2: bool = compile_and_check(@pos2[..], ts, prog, ir, cs) && cs.ok;
+
+    // Positive 3: record destructuring in `let Pt { x, y } = p;` and `match p { Pt { x: a, y: b } -> a + b }`.
+    let pos3: [u8; 145] = "data Pt { x: u8; y: u8; } machine sum_pt() -> u8 { let p: Pt = Pt { x: 10, y: 20 }; let Pt { x, y } = p; match p { Pt { x: a, y: b } -> a + b } }";
+    let ok_p3: bool = |index|::scan_file(@pos3[..], ts, prog)
+        && |lower|::lower_machine(@pos3[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && cs.ok;
+
+    // Negative: non-exhaustive integer range match (`0..10`, `10..=20` misses `21..=255`) -> CHK_NON_EXHAUSTIVE!
+    let neg: [u8; 65] = "machine bad(x: u8) -> u8 { match x { 0..10 -> 1, 10..=20 -> 2 } }";
+    let ok_n: bool = !compile_and_check(@neg[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_NON_EXHAUSTIVE;
+
+    ok_p1 && ok_p2 && ok_p3 && ok_n
+}
+
+machine test_check_never_type(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Positive: `Never` arm unifies with `u8` and marks continuation dead.
+    let pos: [u8; 105] = "machine diverge() -> Never { diverge() } machine main(x: u8) -> u8 { match x { 0 -> diverge(), _ -> x } }";
+    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+        && |lower|::lower_machine(@pos[..], prog, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |lower|::lower_machine(@pos[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && cs.ok;
+
+    // Negative: returning a value from `-> Never` -> CHK_NEVER_RETURN!
+    let neg: [u8; 29] = "machine bad() -> Never { 42 }";
+    let ok_n: bool = !compile_and_check(@neg[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_NEVER_RETURN;
+
+    ok_p && ok_n
+}
+
+machine test_check_general_contracts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Positive: multi-var `requires a + b <= 100` + `ensures result >= a` (callee proof + caller discharge + caller uses ensures).
+    let pos: [u8; 144] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b } machine main() -> u8 { let r: u8 = add_b(30, 40); r - 30 }";
+    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+        && |lower|::lower_machine(@pos[..], prog, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |lower|::lower_machine(@pos[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && cs.ok;
+
+    // Negative 1: caller violates `requires a + b <= 100` (60 + 50 = 110 > 100) -> CHK_CALL_PRECOND!
+    let neg1: [u8; 124] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b } machine main() -> u8 { add_b(60, 50) }";
+    let ok_n1: bool = |index|::scan_file(@neg1[..], ts, prog)
+        && |lower|::lower_machine(@neg1[..], prog, 2, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_CALL_PRECOND;
+
+    // Negative 2: callee violates `ensures result >= 200` -> CHK_POSTCOND!
+    let neg2: [u8; 85] = "machine bad(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= 200 { a + b }";
+    let ok_n2: bool = !compile_and_check(@neg2[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_POSTCOND;
+
+    ok_p && ok_n1 && ok_n2
+}
+
+machine test_check_loop_invariants(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Positive: nested 2-state `walk -> step -> walk` loop invariants checked on entry AND preserved on tail-call back-edge.
+    let pos: [u8; 287] = "machine main() -> u8 { walk(0, 0) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 50 { transition i < 5 { true -> step(i, acc), _ -> acc + i } } machine step(i: u8, acc: u8) -> u8 requires i < 5, acc <= 50 { transition acc <= 40 { true -> walk(i + 1, acc + 10), _ -> acc } } }";
+    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+        && |lower|::lower_machine(@pos[..], prog, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |lower|::lower_machine(@pos[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |lower|::lower_machine(@pos[..], prog, 3, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && cs.ok;
+
+    // Negative: back-edge `walk(i + 1, acc + 10)` violates `acc <= 50` (50 + 10 = 60 > 50) -> CHK_CALL_PRECOND!
+    let neg: [u8; 162] = "machine main() -> u8 { walk(0, 0) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 50 { transition i < 5 { true -> walk(i + 1, acc + 10), _ -> acc } } }";
+    let ok_n: bool = |index|::scan_file(@neg[..], ts, prog)
+        && |lower|::lower_machine(@neg[..], prog, 2, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_CALL_PRECOND;
+
+    ok_p && ok_n
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
     |chk|::lifecycle_example()
         && test_check_pos_const_add(ts, prog, ir, cs)
@@ -379,4 +484,9 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::
         && test_check_signed_ints_and_negation(ts, prog, ir, cs)
         && test_check_bitwise_layout_and_nested_data(ts, prog, ir, cs)
         && test_check_mut_slices_and_subslices(ts, prog, ir, cs)
+        && test_check_sums_and_exhaustiveness(ts, prog, ir, cs)
+        && test_check_range_and_record_patterns(ts, prog, ir, cs)
+        && test_check_never_type(ts, prog, ir, cs)
+        && test_check_general_contracts(ts, prog, ir, cs)
+        && test_check_loop_invariants(ts, prog, ir, cs)
 }
