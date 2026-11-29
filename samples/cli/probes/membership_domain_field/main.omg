@@ -1,18 +1,10 @@
-// Byte-predicate membership in a data default domain:
-// `domain [u8]::NonEmpty(bytes) requires non_empty(bytes)`
-// — the literal's bytes establish the otherwise
-// zero-invalid gate at `Message { text: "omega" }`
-// construction.
-//
-//   * `data Message where text in NonEmpty` on the header.
-//   * `text: @[u8]` slice-typed field.
-//
-// Compile-checked only: no standard-library dependency, no
-// ProcessExit provider.
+// Expected exit: 0
+// Constructing Message requires its text field to contain at least one byte.
+use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 
 domain [u8]::NonEmpty
 requires
-    non_empty(self);
+    |bytes|::non_empty(@self[..]);
 
 data Message<'view>
 requires

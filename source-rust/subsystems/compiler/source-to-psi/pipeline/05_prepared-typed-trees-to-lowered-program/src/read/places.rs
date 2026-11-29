@@ -900,10 +900,7 @@ impl Program<'_> {
             clause_frame.map(|frame| std::mem::replace(&mut self.source_scope, frame));
         let read = facts
             .iter()
-            .map(|fact| {
-                let fact = self.fact(id, fact)?;
-                self.clause(id, &scope, fact)
-            })
+            .map(|fact| self.data_requirement(id, &scope, fact))
             .collect::<Checked<Vec<_>>>();
         if let Some(outer) = outer_frame {
             self.source_scope = outer;

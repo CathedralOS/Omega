@@ -1604,10 +1604,7 @@ impl Program<'_> {
         )?;
         let requires = facts
             .iter()
-            .map(|fact| {
-                let fact = self.fact(id, fact)?;
-                self.clause(id, &scope, fact)
-            })
+            .map(|fact| self.data_requirement(id, &scope, fact))
             .collect::<Checked<Vec<_>>>();
         self.data_indices = saved;
         let requires = requires?;
