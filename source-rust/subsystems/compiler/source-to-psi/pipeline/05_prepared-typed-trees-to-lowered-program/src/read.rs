@@ -219,6 +219,17 @@ pub(crate) struct DeclarationSelection {
     pub owner: SymbolHandle,
 }
 
+/// The concrete row a symbolic contract application selected and the equality
+/// relating that operation to a call of its implementation.
+pub(crate) struct AppliedOperation {
+    pub owner: MachineId,
+    pub supplier: SymbolHandle,
+    pub requirement: SymbolHandle,
+    pub realization: SymbolHandle,
+    pub declaration: semantic_vocabulary::ClauseDeclaration,
+    pub statement: semantic_vocabulary::Proposition,
+}
+
 pub(crate) struct Program<'t> {
     pub(crate) field_openings: field_openings::FieldOpenings,
     type_purpose: storage_metadata::TypePurpose,
@@ -332,7 +343,7 @@ pub(crate) struct Program<'t> {
     /// (`clause_terms::closed_conformance_requirement`), with what a call
     /// of it returns over its own formals, by the machine whose contract
     /// names it. Lowering hands each to the machines it was read for.
-    pub(crate) applied_operations: Vec<(MachineId, SymbolHandle, semantic_vocabulary::Proposition)>,
+    pub(crate) applied_operations: Vec<AppliedOperation>,
     /// Each member of an implementation whose own written contract ensures
     /// something, with those clauses over its formals and result, read
     /// before its caller-facing contract became its requirement's

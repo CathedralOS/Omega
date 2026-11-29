@@ -429,6 +429,12 @@ terminates`, since `Equatable::equals` promises none of them. A lent operand
 is a by-value formal or a shared borrowed one; a `@mutable` formal is
 refused, because the machine may write its referent before the clause is
 used. `result == (a == b)` states the operation equal to another truth value.
+A closed clause application publishes the supplier, public requirement and
+realization selected during typing. A symbolic use requests the same conformance
+record as an ordinary selected call. The module therefore carries the
+implementation's checked signature even if the operation appears only in an
+`Identity`.
+
 A clause that names a selected row's operation also records, for the
 machine, what any call of that row returns: the operation applied to the
 call's own arguments (`record_applied_operation`,

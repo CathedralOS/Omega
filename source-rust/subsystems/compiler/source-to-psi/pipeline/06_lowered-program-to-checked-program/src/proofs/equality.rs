@@ -3079,11 +3079,10 @@ impl<'a> Declarations<'a> {
         // declaration of its own.
         if let Some(suppliers) = &self.suppliers {
             match &key {
-                Named::Operation(declaration)
-                    if declaration
-                        .supplier
-                        .is_some_and(|supplier| suppliers.contains(&supplier)) =>
-                {
+                Named::Operation(semantic_vocabulary::ClauseDeclaration::Source {
+                    supplier: Some(supplier),
+                    ..
+                }) if suppliers.contains(supplier) => {
                     return Err("a trait operation that is not in the form's Identity table");
                 }
                 Named::Law(..) => {
