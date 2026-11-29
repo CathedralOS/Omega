@@ -111,10 +111,11 @@ pub(crate) fn infer(
                         TerminalMachineResult::Scalar(declared)
                             if !matches!(declared.scalar_type, ScalarType::Callable(_))
                     ) || !lowered.parameters.is_empty();
-                    eligible && lowered
-                        .blocks
-                        .iter()
-                        .any(|block| InvocationReturnValue::at(&block.terminator).is_some())
+                    eligible
+                        && lowered
+                            .blocks
+                            .iter()
+                            .any(|block| InvocationReturnValue::at(&block.terminator).is_some())
                 })
     });
     if only_changed {
