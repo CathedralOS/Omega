@@ -543,10 +543,11 @@ machine test_pe64_win64_6arg_and_sysv64_8arg(
     img: @mutable |pe64|::Pe64Image,
     elf: @mutable |elf64|::Elf64Image
 ) -> bool {
-    // Positive 1: Win64 6-arg call (>4 stack args: rcx, rdx, r8, r9 + [rbp+48], [rbp+56]) -> PE32+.
-    let w6: [u8; 204] = "machine sum6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 requires a <= 10, b <= 10, c <= 10, d <= 10, e <= 10, f <= 10 { a + b + c + d + e + f } machine main() -> u64 { sum6(1, 2, 3, 4, 5, 6) }";
+    // Positive 1: Win64 6-arg call (>4 stack args: rcx, rdx, r8, r9 + [rbp+48], [rbp+56]) + unhoisted sum payload + nested call args -> PE32+.
+    let w6: [u8; 493] = "data Opt [copy] { case None; case Some(v: u64); } machine sum6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 requires a <= 20, b <= 20, c <= 20, d <= 20, e <= 20, f <= 20 { a + b + c + d + e + f } machine add2(x: u64, y: u64) -> u64 { (x & 63) + (y & 63) } machine main() -> u8 { let o: Opt = Opt::Some(sum6(1, 2, 3, 4, 5, 6)); let m: u64 = match o { Opt::None -> 0, Opt::Some(v) -> v }; let n: u64 = add2(sum6(1, 2, 3, 4, 5, 6), sum6(1, 1, 1, 1, 1, 1)); ((m & 63) + (n & 63)) as u8 }";
     let ok_w6: bool = |pe64|::compile_program_to_pe64_mono(@w6[..], ts, prog, mono, ir, cs, out, img)
-        && img.ok && img.len == 66560;
+        && img.ok && img.len == 66560
+        && verify_nested_call_args_ir(ir);
 
     // Positive 2: SysV64 8-arg call (>6 stack args: rdi..r9 + [rbp+16], [rbp+24]) -> ELF64.
     let s8: [u8; 252] = "machine sum8(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> u64 requires a <= 10, b <= 10, c <= 10, d <= 10, e <= 10, f <= 10, g <= 10, h <= 10 { a + b + c + d + e + f + g + h } machine main() -> u64 { sum8(1, 2, 3, 4, 5, 6, 7, 8) }";
@@ -835,6 +836,48 @@ machine run_m8_effects_and_process_exit(
     img: @mutable |pe64|::Pe64Image
 ) -> bool {
     test_pe64_m8_effects_crash_and_process_exit(ts, prog, mono, ir, cs, out, img)
+}
+
+machine is_call_arg_op_result(ir: @|fir|::FlatIR, ca_slot: u64) -> bool {
+    transition ca_slot > 0 && ca_slot < 128 {
+        true -> read_slot(ir, ca_slot),
+        _ -> false
+    }
+    machine read_slot(ir: @|fir|::FlatIR, ca_slot: u64) -> bool
+    requires ca_slot < 128 {
+        let vid: u64 = ir.call_args[ca_slot];
+        transition vid > 0 && vid < 512 {
+            true -> check_v(ir, vid),
+            _ -> false
+        }
+    }
+    machine check_v(ir: @|fir|::FlatIR, vid: u64) -> bool
+    requires vid < 512 {
+        ir.vals[vid].kind == |fir|::VAL_OP_RESULT
+    }
+}
+
+machine verify_nested_call_args_ir(ir: @|fir|::FlatIR) -> bool {
+    walk(ir, 1, false, false)
+    machine walk(ir: @|fir|::FlatIR, i: u64, mc_ok: bool, add2_ok: bool) -> bool {
+        transition i <= ir.inst_count && i < 512 {
+            true -> step(ir, i, mc_ok, add2_ok),
+            _ -> (mc_ok && add2_ok)
+        }
+    }
+    machine step(ir: @|fir|::FlatIR, i: u64, mc_ok: bool, add2_ok: bool) -> bool
+    requires i < 512 {
+        let inst: |fir|::Inst = ir.insts[i];
+        let next_mc: bool = match inst.op == |fir|::OP_MAKE_CASE {
+            true -> inst.arg1 == 1 && is_call_arg_op_result(ir, inst.arg0),
+            _ -> mc_ok
+        };
+        let next_add2: bool = match inst.op == |fir|::OP_CALL && inst.imm == 2 {
+            true -> inst.arg1 < 127 && is_call_arg_op_result(ir, inst.arg1) && is_call_arg_op_result(ir, inst.arg1 + 1),
+            _ -> add2_ok
+        };
+        transition { _ -> walk(ir, i + 1, next_mc, next_add2) }
+    }
 }
 
 machine run_m4_abi_and_scaling(
