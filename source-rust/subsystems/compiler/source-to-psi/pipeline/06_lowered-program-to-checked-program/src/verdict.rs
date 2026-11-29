@@ -1429,13 +1429,24 @@ fn conclude(
                 }
                 _ => None,
             };
+            let detail = match result
+                .counterexamples
+                .iter()
+                .find(|(id, _)| *id == obligation)
+            {
+                Some((_, counterexample)) => format!(
+                    "does not follow from the premises in scope (counterexample: {})",
+                    describe::counterexample(&elaboration, machine, tables, counterexample)
+                ),
+                None => refused.detail.clone(),
+            };
             unproved.push(UnprovedObligation {
                 machine,
                 source: ObligationSource::Lowered(obligation),
                 kind: row.kind,
                 site: claim_site.unwrap_or(site),
                 cause,
-                detail: refused.detail.clone(),
+                detail,
                 statement: describe::unproved(
                     &elaboration,
                     machine,
@@ -1838,7 +1849,7 @@ pub fn judge_compilation_with_policy(
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
     judge_compilation_with_activity_and_policy(
         input,
-        &mut crate::ProofSearchActivity::default(),
+        &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
         policy,
     )
 }
@@ -1857,6 +1868,7 @@ fn judge_compilation_with_activity_and_policy(
     policy: crate::ProofWorkPolicy,
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
     use terminal_check_tables::compilation::TerminalCompilation;
+    activity.set_mode(policy.automatic_discharge);
     let prepared = match input {
         TerminalCompilation::FormationFailures(formations) => {
             return vec![Ok(reject_formations(formations))];
@@ -2066,9 +2078,10 @@ fn examine_forms_and_witnesses(
             let examined = examine_witnesses(witnesses, laws, activity);
             (forms, examined)
         } else {
+            let mode = activity.mode();
             let mut forms_further = Vec::new();
-            let mut forms_activity = crate::ProofSearchActivity::default();
-            let mut witness_activity = crate::ProofSearchActivity::default();
+            let mut forms_activity = crate::ProofSearchActivity::with_mode(mode);
+            let mut witness_activity = crate::ProofSearchActivity::with_mode(mode);
             let (forms, examined) = rayon::join(
                 || {
                     examine_generic_forms(
@@ -2200,11 +2213,12 @@ fn examine_witnesses(
                 .sum::<usize>()
         }))
     });
+    let mode = activity.mode();
     let mut results: Vec<_> = scheduled
         .into_par_iter()
         .with_max_len(1)
         .map(|(index, witness)| {
-            let mut local_activity = crate::ProofSearchActivity::default();
+            let mut local_activity = crate::ProofSearchActivity::with_mode(mode);
             let mut further = Vec::new();
             let examined = examine(witness, &[], laws, None, &mut local_activity, &mut further);
             (index, ((examined, further), local_activity))

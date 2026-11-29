@@ -5223,7 +5223,7 @@ fn a_requirement_over_a_field_of_a_record_formal_is_decided_by_the_actuals_leaf(
     assert!(
         refusal
             .detail
-            .contains("the bounds do not decide the comparison"),
+            .contains("does not follow from the premises in scope"),
         "{}",
         refusal.detail
     );

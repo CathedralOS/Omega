@@ -2522,7 +2522,11 @@ fn prove_law(
     let licenses = Licenses {
         operations: &operations,
         distributions: &distributions,
-        index_expansion_terms: policy.index_expansion_terms,
+        index_expansion_terms: if policy.floor_only() {
+            0
+        } else {
+            policy.index_expansion_terms
+        },
     };
     let definitions = Definitions::of_signature(&entries[..law.statement as usize]);
     let prefix = declarations[..law.statement as usize].to_vec();

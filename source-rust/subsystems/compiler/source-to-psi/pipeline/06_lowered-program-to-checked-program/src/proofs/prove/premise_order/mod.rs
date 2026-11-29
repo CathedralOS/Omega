@@ -2,7 +2,10 @@
 //! bounds the difference between its two subjects. Search these bounds first,
 //! then construct a certificate for the selected facts.
 mod certificate;
+mod counterexample;
 mod offset;
+
+pub(crate) use counterexample::{CounterexampleSubject, OrderCounterexample};
 
 use super::{BoundFactCursor, IntegerMathTerm, ProofNode, Proposition, Prover, ex_falso};
 use bignum::BigInt;

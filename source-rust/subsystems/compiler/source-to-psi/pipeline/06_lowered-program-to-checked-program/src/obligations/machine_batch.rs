@@ -21,6 +21,7 @@ pub(crate) fn check<T: Send>(
         return Ok(result);
     }
 
+    let mode = activity.mode();
     let first_failure = AtomicU64::new(u64::MAX);
     // Queue references, not prepared contexts or copies of body payloads.
     // Individual jobs remain stealable even when a few bodies dominate cost.
@@ -29,7 +30,7 @@ pub(crate) fn check<T: Send>(
         .into_par_iter()
         .with_max_len(1)
         .map(|(id, tables)| {
-            let mut activity = crate::ProofSearchActivity::default();
+            let mut activity = crate::ProofSearchActivity::with_mode(mode);
             if id.get() > first_failure.load(Ordering::Relaxed) {
                 return (id, Ok(None), activity);
             }

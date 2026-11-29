@@ -110,3 +110,125 @@ fn only_a_positive_cycle_proves_an_order_between_unrelated_subjects() {
     assert!(admits(&contradictory, &goal, cycle));
     assert!(!admits(&consistent, &goal, cycle));
 }
+
+#[test]
+fn sixty_four_step_chain_replays_under_floor_only() {
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let count = 65u64;
+    let values = IdTable::from_rows((1..=count).map(|position| {
+        (
+            ValueId::new(position).unwrap(),
+            ValueRow {
+                scalar_type: ScalarType::Integer(u64_ty),
+                origin: ValueOrigin::MachineParameter {
+                    position: (position - 1) as u32,
+                },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let var = |position: u64| {
+        semantic_vocabulary::ScalarTerm::value(
+            ValueId::new(position).unwrap(),
+            ScalarType::Integer(u64_ty),
+        )
+    };
+    let facts: Vec<Proposition> = (1..count)
+        .map(|i| Proposition::LessOrEqual(var(i), var(i + 1)))
+        .collect();
+    let goal = Proposition::LessOrEqual(var(1), var(count));
+    let mut activity = ProofSearchActivity::with_mode(crate::AutomaticDischargeMode::FloorOnly);
+    let mut prover = Prover::new(&context, &facts, &[], &values, &mut activity);
+    let proof = prover
+        .prove(&goal)
+        .expect("64-step chain is inside the required automatic floor");
+    proof_admission::accept_certificate(&context, &goal, &facts, &[], &proof).unwrap();
+}
+
+#[test]
+fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
+    use bignum::BigInt;
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let values = IdTable::from_rows((1..=4).map(|position| {
+        (
+            ValueId::new(position).unwrap(),
+            ValueRow {
+                scalar_type: ScalarType::Integer(u64_ty),
+                origin: ValueOrigin::MachineParameter {
+                    position: (position - 1) as u32,
+                },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let v = |id: u64| {
+        semantic_vocabulary::ScalarTerm::value(
+            ValueId::new(id).unwrap(),
+            ScalarType::Integer(u64_ty),
+        )
+    };
+    let mv = |id: u64| Term::MathValue {
+        value: ValueId::new(id).unwrap(),
+        source_type: u64_ty,
+    };
+    let find = |cx: &super::OrderCounterexample, id: u64| -> BigInt {
+        cx.assignments
+            .iter()
+            .find(|(subject, _)| {
+                *subject == super::CounterexampleSubject::Value(ValueId::new(id).unwrap())
+            })
+            .expect("value assigned")
+            .1
+            .clone()
+    };
+
+    // Missing middle link: a < b, c < d, goal a < d.
+    let facts = [
+        Proposition::LessThan(v(1), v(2)),
+        Proposition::LessThan(v(3), v(4)),
+    ];
+    let goal = Proposition::LessThan(v(1), v(4));
+    let mut activity = ProofSearchActivity::default();
+    let prover = Prover::new(&context, &facts, &[], &values, &mut activity);
+    let cx = prover
+        .order_counterexample(&goal)
+        .expect("missing middle link has a counterexample");
+    assert!(find(&cx, 1) < find(&cx, 2));
+    assert!(find(&cx, 3) < find(&cx, 4));
+    assert!(!(find(&cx, 1) < find(&cx, 4)));
+
+    // Strict bound where only non-strict is proved: a <= b, goal a < b.
+    let facts = [Proposition::LessOrEqual(v(1), v(2))];
+    let goal = Proposition::LessThan(v(1), v(2));
+    let mut activity = ProofSearchActivity::default();
+    let prover = Prover::new(&context, &facts, &[], &values, &mut activity);
+    let cx = prover
+        .order_counterexample(&goal)
+        .expect("strict gap has a counterexample");
+    assert_eq!(find(&cx, 1), find(&cx, 2));
+
+    // `halves`: 2 * i <= n && n <= 2 * j implies i <= j, so no counterexample exists.
+    let two = Term::literal(IntegerValue::Unsigned(2));
+    let facts = [
+        Proposition::IntegerMathLessOrEqual(
+            Term::Multiply(Box::new(two.clone()), Box::new(mv(1))),
+            mv(3),
+        ),
+        Proposition::IntegerMathLessOrEqual(mv(3), Term::Multiply(Box::new(two), Box::new(mv(2)))),
+    ];
+    let goal = Proposition::LessOrEqual(v(1), v(2));
+    let mut activity = ProofSearchActivity::default();
+    let prover = Prover::new(&context, &facts, &[], &values, &mut activity);
+    assert!(
+        prover.order_counterexample(&goal).is_none(),
+        "halves must not receive a false counterexample"
+    );
+}
