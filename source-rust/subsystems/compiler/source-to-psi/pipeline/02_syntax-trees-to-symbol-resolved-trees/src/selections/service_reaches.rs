@@ -27,7 +27,8 @@ use std::fmt;
 use symbols::{SymbolHandle, SymbolKind};
 
 #[derive(Debug, Clone)]
-pub(crate) enum PendingAuthoredServiceReach {    Authored {
+pub(crate) enum PendingAuthoredServiceReach {
+    Authored {
         keyword_source_spans: Vec<source_text::SourceSpan>,
         authored: Vec<TraitRequirement>,
     },
@@ -121,9 +122,7 @@ pub(crate) fn normalize_service_reaches(
             (
                 definition.symbol,
                 definition.name.as_str().to_owned(),
-                program
-                    .trait_requirements(definition.requires)
-                    .to_vec(),
+                program.trait_requirements(definition.requires).to_vec(),
             )
         })
         .collect::<Vec<_>>();
@@ -342,7 +341,8 @@ fn validate_signature_service_reaches(
             return Err(Diagnostic::error(format!(
                 "{} state `{}` declares unknown boundary service `{}`",
                 SignatureOwnerDisplay(&pending.owner),
-                signature.name, service.name,
+                signature.name,
+                service.name,
             )));
         }
     }
@@ -751,10 +751,7 @@ mod tests {
                 .authored_service_reach_rows_for(machine.symbol)
                 .collect::<Vec<_>>();
             assert_eq!(authored.len(), 1);
-            assert_eq!(
-                authored[0].targets[0].service,
-                expected
-            );
+            assert_eq!(authored[0].targets[0].service, expected);
         }
     }
 }

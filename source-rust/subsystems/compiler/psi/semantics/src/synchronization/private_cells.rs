@@ -70,22 +70,10 @@ pub fn private_wait_failure(
         root_bindings.places.insert(parameter.place, home);
     }
     if let Some((operation, wait)) = spin_observation(module, selected_entry) {
-        let arguments: Vec<_> = selected_entry
-            .structural_parameters
-            .iter()
-            .map(|formal| terminal_psi::StructuralArgument::whole(formal.place, formal.access))
-            .collect();
-        let cause = wait::apply(
+        let cause = entry_wait(
             &wait,
             &root_bindings,
             &mut memory,
-            &arguments,
-            |index| {
-                root_bindings
-                    .values
-                    .get(&selected_entry.parameters.get(index)?.id)
-                    .copied()
-            },
             &selected_entry.requires,
             scope,
         )
@@ -147,6 +135,35 @@ pub fn private_wait_failure(
     unproved
 }
 
+fn entry_wait(
+    wait: &super::SpinWait,
+    bindings: &Bindings<'_>,
+    memory: &mut Storage,
+    requirements: &[semantic_vocabulary::Proposition],
+    scope: ProgressScope,
+) -> Result<(), ProgressFailure> {
+    let machine = bindings.machine;
+    let arguments: Vec<_> = machine
+        .structural_parameters
+        .iter()
+        .map(|formal| terminal_psi::StructuralArgument::whole(formal.place, formal.access))
+        .collect();
+    wait::apply(
+        wait,
+        bindings,
+        memory,
+        &arguments,
+        |index| {
+            bindings
+                .values
+                .get(&machine.parameters.get(index)?.id)
+                .copied()
+        },
+        requirements,
+        scope,
+    )
+}
+
 enum Advance {
     Continue,
     Terminated,
@@ -165,10 +182,29 @@ fn advance<'m>(
     scope: ProgressScope,
 ) -> Option<Advance> {
     let certain = path.certain();
+    let blocked = |machine, operation, cause| {
+        let cause = if !certain && cause == ProgressFailure::Deadlock {
+            ProgressFailure::Unproved
+        } else {
+            cause
+        };
+        Advance::Blocked(PrivateWaitFailure {
+            machine,
+            operation,
+            cause,
+        })
+    };
     let memory = &mut path.memory;
     let stack = &mut path.stack;
     while let Some(frame) = stack.last_mut() {
         let frame = Rc::make_mut(frame);
+        if frame.block.id == frame.machine.entry
+            && frame.position == 0
+            && let Some((operation, wait)) = summaries.leading_retry(module, frame.machine)
+            && let Err(cause) = entry_wait(wait, &frame.bindings, memory, requirements, scope)
+        {
+            return Some(blocked(frame.machine.id, *operation, cause));
+        }
         if let Some(op) = frame.block.operations.get(frame.position) {
             let (selected, arguments, structural_arguments) =
                 if let Some(call) = op.declared_invocation() {
@@ -300,15 +336,8 @@ fn advance<'m>(
                 }
                 Some(SelectedCall::UnresolvedImport) => Err(ProgressFailure::UnprovedImport),
             };
-            if let Err(mut cause) = progress {
-                if !certain && cause == ProgressFailure::Deadlock {
-                    cause = ProgressFailure::Unproved;
-                }
-                return Some(Advance::Blocked(PrivateWaitFailure {
-                    machine: frame.machine.id,
-                    operation: op.id,
-                    cause,
-                }));
+            if let Err(cause) = progress {
+                return Some(blocked(frame.machine.id, op.id, cause));
             }
             frame.position += 1;
             continue;

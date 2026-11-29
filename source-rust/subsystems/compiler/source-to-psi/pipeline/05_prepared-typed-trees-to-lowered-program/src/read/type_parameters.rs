@@ -103,7 +103,10 @@ impl Program<'_> {
             .iter()
             .find(|parameter| parameter.symbol == symbol)
             .ok_or_else(|| unavailable("type parameter has no binder in its declaring scope"))?;
-        if parameter.kind != TypeParameterKind::Type {
+        let mathematical_type = self.mathematical
+            && matches!(parameter.kind, TypeParameterKind::Value { type_reference }
+            if self.typed.mathematical_sort_argument(type_reference).is_some());
+        if parameter.kind != TypeParameterKind::Type && !mathematical_type {
             return Err(unavailable("type parameter has an unrepresented kind"));
         }
         let identity = self.typed.package_qualified_type_identity_text(reference);

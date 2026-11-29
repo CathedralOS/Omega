@@ -48,12 +48,78 @@ impl Converter<'_, '_> {
     ) -> Checked<u32> {
         let typed = self.program.typed;
         let symbol = declaration.symbol;
+        let (levels, mut scope) = self.named_binders(
+            id,
+            typed
+                .data_type_parameters
+                .span_or_empty(declaration.binders),
+        )?;
+        for formal in typed.mathematical_parameters(declaration.parameters) {
+            let ty = self.named_type(id, &scope, &levels, formal.ty)?;
+            scope.push(NamedBinder {
+                symbol: formal.symbol,
+                ty,
+                field_of: None,
+            });
+        }
+        let mut ty = self.named_type(id, &scope, &levels, declaration.result)?;
+        let mut term = match declaration.body {
+            MathematicalBody::Definition(body) => {
+                self.named_term(id, &scope, &levels, body, Some(ty))?
+            }
+            MathematicalBody::DependentArrow { binders, body } => {
+                let outer = scope.len();
+                for binder in typed.mathematical_parameters(binders) {
+                    let domain = self.named_type(id, &scope, &levels, binder.ty)?;
+                    scope.push(NamedBinder {
+                        symbol: binder.symbol,
+                        ty: domain,
+                        field_of: None,
+                    });
+                }
+                let mut conclusion = self.named_term(id, &scope, &levels, body, None)?;
+                for binder in scope.drain(outer..).rev() {
+                    conclusion = self.signature.arena.insert(Term::Pi {
+                        domain: binder.ty,
+                        codomain: conclusion,
+                    });
+                }
+                conclusion
+            }
+            MathematicalBody::Assumption => {
+                return Err(unserved(id, "mathematical value without a term body"));
+            }
+        };
+        for binding in scope.into_iter().rev() {
+            let domain = binding.ty;
+            ty = self.signature.arena.insert(Term::Pi {
+                domain,
+                codomain: ty,
+            });
+            term = self
+                .signature
+                .arena
+                .insert(Term::Lambda { domain, body: term });
+        }
+        Ok(self.push(
+            Declaration::definition(levels.len() as u32, ty, term),
+            SignatureEntryKind::Function {
+                machine: symbol,
+                cases: None,
+            },
+            self.name(symbol),
+        ))
+    }
+
+    pub(super) fn named_binders<'a>(
+        &mut self,
+        id: MachineId,
+        binders: impl IntoIterator<Item = &'a crate::source_state::data::TypeParameter>,
+    ) -> Checked<(Vec<SymbolHandle>, Vec<NamedBinder>)> {
+        let typed = self.program.typed;
         let mut levels = Vec::new();
         let mut scope = Vec::new();
-        for binder in typed
-            .data_type_parameters
-            .span_or_empty(declaration.binders)
-        {
+        for binder in binders {
             if binder.bounds != Default::default() {
                 return Err(unserved(
                     id,
@@ -88,38 +154,7 @@ impl Converter<'_, '_> {
                 field_of: None,
             });
         }
-        for formal in typed.mathematical_parameters(declaration.parameters) {
-            let ty = self.named_type(id, &scope, &levels, formal.ty)?;
-            scope.push(NamedBinder {
-                symbol: formal.symbol,
-                ty,
-                field_of: None,
-            });
-        }
-        let MathematicalBody::Definition(body) = declaration.body else {
-            return Err(unserved(id, "mathematical value without a term body"));
-        };
-        let mut ty = self.named_type(id, &scope, &levels, declaration.result)?;
-        let mut term = self.named_term(id, &scope, &levels, body, Some(ty))?;
-        for binding in scope.into_iter().rev() {
-            let domain = binding.ty;
-            ty = self.signature.arena.insert(Term::Pi {
-                domain,
-                codomain: ty,
-            });
-            term = self
-                .signature
-                .arena
-                .insert(Term::Lambda { domain, body: term });
-        }
-        Ok(self.push(
-            Declaration::definition(levels.len() as u32, ty, term),
-            SignatureEntryKind::Function {
-                machine: symbol,
-                cases: None,
-            },
-            self.name(symbol),
-        ))
+        Ok((levels, scope))
     }
 
     pub(super) fn named_type(
@@ -241,7 +276,7 @@ impl Converter<'_, '_> {
                 return self.named_constructor(id, scope, levels, literal, expected);
             }
             ExpressionNode::Match(matched) => {
-                return self.named_match(id, scope, levels, *matched, expected);
+                return self.named_match(id, scope, levels, expression, *matched, expected);
             }
             ExpressionNode::Member(member) => {
                 if let ExpressionNode::SavedSubject(saved) =
@@ -291,6 +326,26 @@ impl Converter<'_, '_> {
                 ));
             }
         };
+        if typed.symbols.fixed_core_declaration_for_symbol(symbol)
+            == Some(FixedCoreDeclaration::Identity)
+        {
+            let call =
+                call.ok_or_else(|| unserved(id, "identity needs a type and both endpoints"))?;
+            let [argument] = call.machine_arguments.as_ref() else {
+                return Err(unserved(id, "identity needs its carrier type"));
+            };
+            let [left, right] = typed.expression_table.expression_handles(call.arguments) else {
+                return Err(unserved(id, "identity needs both endpoints"));
+            };
+            let carrier = self.named_reference(id, scope, levels, argument.type_reference)?;
+            let left = self.named_term(id, scope, levels, *left, Some(carrier))?;
+            let right = self.named_term(id, scope, levels, *right, Some(carrier))?;
+            return Ok(self.signature.arena.insert(Term::Id {
+                ty: carrier,
+                left,
+                right,
+            }));
+        }
         let mut term = if scope.iter().any(|binder| binder.symbol == symbol) {
             if call.is_some_and(|call| !call.machine_arguments.is_empty()) {
                 return Err(unserved(

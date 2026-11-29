@@ -16,7 +16,8 @@ use crate::record::{
     PackagePolicyMachineParameterContract, PackagePolicyMachineParameterSignature,
     PackagePolicyOperatorShape, PackagePolicyPublicApi, PackagePolicyTraitRequirement,
     PackagePolicyTraitShape, PackagePolicyTypeParameter, PackagePolicyTypeParameterKind,
-    PackageReviewBorrowOrigin, PackageReviewDataKind, PackageReviewDomainClassification,
+    PackageReviewBorrowOrigin, PackageReviewDataKind, PackageReviewDomainAtom,
+    PackageReviewDomainClassification, PackageReviewDomainRequirements,
     PackageReviewDomainSemanticRole, PackageReviewParameterQualification,
     PackageReviewPropositionParameterSignature, PackageReviewPropositionParameterValue,
     PackageReviewReturnedBorrowOrigin,
@@ -29,7 +30,7 @@ pub(in crate::encoding::recovery) fn public_api(
     Ok(PackagePolicyPublicApi {
         traits: reader.sequence(1, |reader| trait_shape(reader, schema_version))?,
         conformances: reader.sequence(1, conformance_shape)?,
-        domains: reader.sequence(1, domain_shape)?,
+        domains: reader.sequence(1, |reader| domain_shape(reader, schema_version))?,
         propositions: reader.sequence(1, declarations::proposition_shape)?,
         consts: reader.sequence(1, declarations::const_shape)?,
         operators: reader.sequence(1, operator_shape)?,
@@ -257,6 +258,7 @@ pub(in crate::encoding::recovery) fn data_shape(
 
 pub(in crate::encoding::recovery) fn domain_shape(
     reader: &mut Reader<'_>,
+    version: u16,
 ) -> Result<PackagePolicyDomainShape, Error> {
     Ok(PackagePolicyDomainShape {
         identity: nominal(reader)?,
@@ -268,7 +270,32 @@ pub(in crate::encoding::recovery) fn domain_shape(
             1 => language_core::DomainPredicatePresence::Present,
         }),
         predicate_facts: reader.sequence(2, contract_fact)?,
-        alias_expansion: reader.option(|reader| reader.sequence(2, alias_atom))?,
+        requirements: if version < crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS {
+            PackageReviewDomainRequirements::Legacy(
+                reader.option(|reader| reader.sequence(2, alias_atom))?,
+            )
+        } else {
+            let tag = reader.byte()?;
+            match tag {
+                0 => PackageReviewDomainRequirements::Inherited(Vec::new()),
+                2 | 3 => {
+                    let atoms = reader.sequence(50, |reader| {
+                        Ok(PackageReviewDomainAtom {
+                            declaration: super::identity::nominal(reader)?,
+                            arguments: reader.sequence(8, type_identity)?,
+                            issuance: reader
+                                .option(|reader| reader.sequence(42, establishment_route))?,
+                        })
+                    })?;
+                    if tag == 2 {
+                        PackageReviewDomainRequirements::Inherited(atoms)
+                    } else {
+                        PackageReviewDomainRequirements::Alias(atoms)
+                    }
+                }
+                _ => return Err(Error::InvalidTag),
+            }
+        },
         classification: super::tag!(reader => {
             0 => None,
             1 => Some(PackageReviewDomainClassification::ProgressProfile),

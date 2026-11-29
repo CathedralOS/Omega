@@ -398,7 +398,9 @@ fn lower_item_with_exposure(
                 },
             );
         }
-        Item::Use(import) => lowerer.namespace_declarations.record_import(syntax_trees, import),
+        Item::Use(import) => lowerer
+            .namespace_declarations
+            .record_import(syntax_trees, import),
         Item::Capability(_) | Item::Package(_) => {}
     }
 

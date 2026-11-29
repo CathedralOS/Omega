@@ -1876,7 +1876,7 @@ pub(crate) fn prove_licensed(
         }
     }
     match arena.get(head) {
-        Term::Pi { .. } => {
+        Term::Pi { domain, codomain } => {
             // A hypothesis about every index of a particular sequence is
             // already evidence for that entire statement. Keep the checked
             // term, including its bound indices and the actual sequence.
@@ -1887,7 +1887,24 @@ pub(crate) fn prove_licensed(
                     return Ok(citation);
                 }
             }
-            return Err(SearchError::NoProof);
+            let remaining = search_steps
+                .checked_sub(1)
+                .ok_or(SearchError::Budget(BudgetLimit::SearchSteps))?;
+            let lifted = citations
+                .iter()
+                .map(|&term| shift(arena, term, 0, 1))
+                .collect::<Vec<_>>();
+            let body = prove_licensed(
+                arena,
+                &context.extend(domain),
+                definitions,
+                codomain,
+                &lifted,
+                licenses,
+                remaining,
+                conversion,
+            )?;
+            return Ok(arena.insert(Term::Lambda { domain, body }));
         }
         Term::Box { ty } => {
             let value = prove_licensed(
@@ -1935,16 +1952,26 @@ pub(crate) fn prove_licensed(
             found => return found,
         }
     }
-    prove_as(
+    let result = prove_as(
         arena,
         context,
         definitions,
-        goal,
+        head,
         citations,
         licenses,
         search_steps,
         conversion,
-    )
+    );
+    // A named mathematical function is transparent to the kernel even
+    // when the rewrite search retains its application. Reflexivity is
+    // enough whenever the kernel computes both endpoints to the same term.
+    if matches!(result, Err(SearchError::NoProof))
+        && let Term::Id { ty, left, right } = arena.get(head)
+        && proof_admission::convertible(arena, context, left, right, ty, conversion)?
+    {
+        return Ok(arena.insert(Term::Refl { ty, value: left }));
+    }
+    result
 }
 
 /*
@@ -3052,11 +3079,10 @@ impl<'a> Declarations<'a> {
         // declaration of its own.
         if let Some(suppliers) = &self.suppliers {
             match &key {
-                Named::Operation(declaration)
-                    if declaration
-                        .supplier
-                        .is_some_and(|supplier| suppliers.contains(&supplier)) =>
-                {
+                Named::Operation(semantic_vocabulary::ClauseDeclaration::Source {
+                    supplier: Some(supplier),
+                    ..
+                }) if suppliers.contains(supplier) => {
                     return Err("a trait operation that is not in the form's Identity table");
                 }
                 Named::Law(..) => {
@@ -4044,26 +4070,38 @@ pub(crate) fn discharge(
         );
         citations.push(row);
     }
-    // A float value defined as a literal or as another value holds exactly
-    // those bits, which is its raw identity (wiki/spec/terminal-psi/mathematical_values.md,
-    // "Float equality and source identity"). A float computed by arithmetic
-    // stays opaque: its NaN payload is not fixed by its operands.
+    // An operation that copies a scalar or loads a literal preserves its
+    // exact identity, including the bits of a floating-point value.
+    // Arithmetic and comparisons have their own proof rules.
     for (&row, axiom) in known.axiom_rows.iter().zip(&known.axioms) {
         let Proposition::Equal(left, right) = axiom else {
             continue;
         };
-        let exact = |term: &ScalarTerm| {
+        let value_or_literal = |term: &ScalarTerm| {
             matches!(
                 term,
-                ScalarTerm::Value { .. } | ScalarTerm::IeeeFloatLiteral(_)
+                ScalarTerm::Value { .. }
+                    | ScalarTerm::Boolean(_)
+                    | semantic_vocabulary::scalar_integer_literal!()
+                    | ScalarTerm::IeeeFloatLiteral(_)
             )
         };
-        if !matches!(
-            left.scalar_type(),
-            semantic_vocabulary::ScalarType::IeeeFloat(_)
-        ) || left.scalar_type() != right.scalar_type()
-            || !exact(left)
-            || !exact(right)
+        if left.scalar_type() != right.scalar_type()
+            || !value_or_literal(left)
+            || !value_or_literal(right)
+        {
+            continue;
+        }
+        // Only bring a non-floating operand into this judgment if the
+        // obligation or one of its hypotheses already names its value.
+        if !matches!(left.scalar_type(), ScalarType::IeeeFloat(_))
+            && [left, right].into_iter().any(|term| {
+                matches!(term, ScalarTerm::Value { .. })
+                    && !declarations
+                        .entries
+                        .iter()
+                        .any(|(name, _)| matches!(name, Named::Scalar(held) if held == term))
+            })
         {
             continue;
         }

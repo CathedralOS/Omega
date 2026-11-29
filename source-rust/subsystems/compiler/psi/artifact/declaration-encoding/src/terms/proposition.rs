@@ -161,14 +161,22 @@ fn write_identity(
                 declaration,
                 arguments,
             } => {
-                writer.u8(3);
-                writer.u8(u8::from(declaration.supplier.is_some()));
-                if let Some((slot, generation)) = declaration.supplier {
-                    writer.u32(slot);
-                    writer.u32(generation);
+                match declaration {
+                    semantic_vocabulary::ClauseDeclaration::Source { supplier, member } => {
+                        writer.u8(3);
+                        writer.boolean(supplier.is_some());
+                        if let Some((slot, generation)) = supplier {
+                            writer.u32(*slot);
+                            writer.u32(*generation);
+                        }
+                        writer.u32(member.0);
+                        writer.u32(member.1);
+                    }
+                    semantic_vocabulary::ClauseDeclaration::Selected(selection) => {
+                        writer.u8(5);
+                        writer.bytes(selection);
+                    }
                 }
-                writer.u32(declaration.member.0);
-                writer.u32(declaration.member.1);
                 writer.len("clause arguments", arguments.len())?;
                 for &argument in arguments {
                     writer.u32(argument);
@@ -215,6 +223,15 @@ fn read_identity(
             }
             1 => ClauseOperand::Scalar(decode_scalar_term(reader)?),
             4 => ClauseOperand::FloatMeaning(MeaningValue::read(reader)?),
+            5 => {
+                let declaration = semantic_vocabulary::ClauseDeclaration::Selected(reader.array()?);
+                let count = bounded_count(reader, 4)?;
+                let arguments = (0..count).map(|_| reader.u32()).collect::<Result<_, _>>()?;
+                ClauseOperand::Application {
+                    declaration,
+                    arguments,
+                }
+            }
             tag => return Err(CodecError::InvalidTag("Identity operand", tag)),
         };
         values.push(ClauseValue { carrier, operand });
@@ -686,7 +703,7 @@ mod identity_tests {
         let applied = ClauseValue {
             carrier: record,
             operand: ClauseOperand::Application {
-                declaration: semantic_vocabulary::ClauseDeclaration {
+                declaration: semantic_vocabulary::ClauseDeclaration::Source {
                     supplier: None,
                     member: (1, 1),
                 },

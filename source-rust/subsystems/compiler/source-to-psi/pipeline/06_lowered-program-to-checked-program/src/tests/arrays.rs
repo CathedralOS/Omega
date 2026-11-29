@@ -279,12 +279,14 @@ fn an_indexed_match_reuses_its_captured_selector_in_the_arm() {
             Vec::new(),
             vec![returns(of_type(
                 ExpressionKind::Match {
-                    capture: Some(capture),
-                    subject: Box::new(index(
-                        place(0, array(6)),
-                        strict(Strict::Add, unsigned(0), unsigned(0)),
-                        array(5),
-                    )),
+                    subjects: vec![crate::lowering::MatchOperand {
+                        capture,
+                        value: index(
+                            place(0, array(6)),
+                            strict(Strict::Add, unsigned(0), unsigned(0)),
+                            array(5),
+                        ),
+                    }],
                     arms: vec![(
                         Selector::Case(CaseSelector::tag(0)),
                         of_type(

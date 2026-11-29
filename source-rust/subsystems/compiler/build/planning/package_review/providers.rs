@@ -1433,7 +1433,7 @@ impl PolicySource<'_> {
             boundary.completion == semantic_vocabulary::BoundaryCompletion::NormalReturn;
         let contracts = self.signature_contracts(
             source.state_signature_contracts(signature).iter(),
-            super::declarations::ContractScope {
+            super::contracts::ContractScope {
                 owner: signature.symbol,
                 subject: None,
                 statics: source.state_signature_type_parameters(signature),
@@ -1657,7 +1657,7 @@ impl PolicySource<'_> {
             super::callables::published_source_crash_routes(&boundary.crash_routes, || {
                 self.signature_crash_routes(
                     source.state_signature_contracts(signature).iter(),
-                    super::declarations::ContractScope {
+                    super::contracts::ContractScope {
                         owner: signature.symbol,
                         subject: None,
                         statics: source.state_signature_type_parameters(signature),

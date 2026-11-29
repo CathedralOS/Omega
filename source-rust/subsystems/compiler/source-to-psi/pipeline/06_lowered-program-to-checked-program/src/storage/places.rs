@@ -649,6 +649,8 @@ enum Reached {
     Zero(ScalarType),
     /// An extent defined by this exact reaching descriptor producer.
     Extent(OperationId),
+    /// The observed byte predicate has this value on every incoming path.
+    BytePredicate(bool),
     /// Asked of a sum: the one case every path establishes it as.
     Case(StructuralCaseId),
     /// Every path rules out the case asked about.
@@ -857,6 +859,7 @@ struct ReachingEquation {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Observations {
     None,
+    BytePredicate(semantic_vocabulary::ByteSequencePredicate),
     WholeInput,
     Boundary,
     All,
@@ -3689,6 +3692,19 @@ impl<'a> Storage<'a> {
                     .zero_scalar(row.destination.root, beneath, concerns)?
                     .map_or(Reached::Unknown, Reached::Zero),
                 (Stored::Established, Asked::Contents(_))
+                    if let Observations::BytePredicate(predicate) = budget.observations
+                        && beneath.is_empty()
+                        && let OperationKind::EstablishByteSequenceLiteral {
+                            destination,
+                            bytes,
+                            ..
+                        } = &self.operation(row.operation, concerns)?.kind
+                        && *destination == row.destination.root
+                        && row.destination.segments.is_empty() =>
+                {
+                    Reached::BytePredicate(predicate.holds_for(bytes))
+                }
+                (Stored::Established, Asked::Contents(_))
                     if beneath == [Segment::Extent]
                         && matches!(
                             self.operation(row.operation, concerns)?.kind,
@@ -5005,7 +5021,7 @@ impl<'a> Storage<'a> {
             }));
         }
         if matches!(operation.kind, OperationKind::ByteSequencePredicate { .. }) {
-            return self.stable_byte_predicate_equation(operation);
+            return self.stable_byte_predicate_equation(references, tables, operation);
         }
         if let OperationKind::StructuralCaseMembership { source, path, case } = &operation.kind {
             return self.membership_equation(references, tables, operation, *source, path, *case);
@@ -5206,7 +5222,7 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         operation: &Operation,
     ) -> Checked<Vec<Proposition>> {
-        let mut premises = self.byte_read_predicate_premises(operation)?;
+        let mut premises = self.byte_read_predicate_premises(references, tables, operation)?;
         premises.extend(self.scalar_domain_read_premises(operation)?);
         let Some(leaf) = self.read_leaf(operation)? else {
             return Ok(premises);
@@ -5398,6 +5414,7 @@ impl<'a> Storage<'a> {
             | Reached::Zero(_)
             | Reached::ErasedTerm(_)
             | Reached::Extent(_)
+            | Reached::BytePredicate(_)
             | Reached::Unestablished
             | Reached::Cycle
             | Reached::Open
@@ -6618,15 +6635,37 @@ impl<'a> Storage<'a> {
     fn byte_source_at(
         &self,
         references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
         predicate: semantic_vocabulary::ByteSequencePredicate,
         actual: &Lineage,
         concerns: Construct,
         position: (BlockId, usize),
     ) -> Result<ScalarTerm, crate::Unbound> {
+        if !actual.segments.is_empty() {
+            // Follow the selected descriptor through field stores and copies.
+            // A different value on any arrival prevents a common answer.
+            let mut trace = self.budget();
+            trace.observations = Observations::BytePredicate(predicate);
+            let reached = self
+                .reaching(
+                    references,
+                    tables,
+                    Asked::Contents(actual),
+                    position,
+                    &mut trace,
+                    concerns,
+                )
+                .map_err(crate::Unbound::Refused)?;
+            return match reached {
+                Reached::BytePredicate(holds) => Ok(ScalarTerm::Boolean(holds)),
+                _ => Err(crate::Unbound::Unproved(
+                    "the stored byte view has no established predicate on every path",
+                )),
+            };
+        }
         let mut required = terminal_psi::ByteSequencePredicateSet::EMPTY;
         required.insert(predicate);
-        if actual.segments.is_empty()
-            && let Some(at) = self.descriptor_position(position)
+        if let Some(at) = self.descriptor_position(position)
             && terminal_semantics::incoming_byte_sequence_argument_predicates(
                 self.module,
                 self.lowered,
@@ -6638,13 +6677,13 @@ impl<'a> Storage<'a> {
         {
             return Ok(ScalarTerm::Boolean(true));
         }
-        self.byte_source(predicate, actual, concerns)
+        self.byte_source(predicate, actual.root, concerns)
     }
 
     fn byte_source(
         &self,
         predicate: semantic_vocabulary::ByteSequencePredicate,
-        actual: &Lineage,
+        place: PlaceId,
         concerns: Construct,
     ) -> Result<ScalarTerm, crate::Unbound> {
         let mut memo = IdTable::from_rows(
@@ -6656,26 +6695,19 @@ impl<'a> Storage<'a> {
         .map_err(|_| {
             crate::Unbound::Unsupported("byte source places are not dense in declaration order")
         })?;
-        self.byte_source_with(predicate, actual, concerns, &mut memo)
+        self.byte_source_with(predicate, place, concerns, &mut memo)
     }
 
     fn byte_source_with(
         &self,
         predicate: semantic_vocabulary::ByteSequencePredicate,
-        actual: &Lineage,
+        place: PlaceId,
         concerns: Construct,
         memo: &mut IdTable<PlaceId, BytePredicateState>,
     ) -> Result<ScalarTerm, crate::Unbound> {
-        if !actual.segments.is_empty() {
-            return Err(crate::Unbound::Unsupported(
-                "a byte predicate of a view inside other storage",
-            ));
-        }
-        let state = memo
-            .get_mut(actual.root)
-            .ok_or(crate::Unbound::Unsupported(
-                "a byte source names no declared place",
-            ))?;
+        let state = memo.get_mut(place).ok_or(crate::Unbound::Unsupported(
+            "a byte source names no declared place",
+        ))?;
         match state {
             BytePredicateState::Resolved(result) => return Ok(result.clone()),
             BytePredicateState::Visiting => {
@@ -6686,7 +6718,6 @@ impl<'a> Storage<'a> {
             BytePredicateState::Unseen => *state = BytePredicateState::Visiting,
         }
         let refused = crate::Unbound::Refused;
-        let place = actual.root;
         let establishes_predicate = || {
             terminal_semantics::byte_sequence_source_predicates(self.module, self.lowered, place)
                 .is_some_and(|facts| facts.predicates().any(|fact| fact.implies(predicate)))
@@ -6752,15 +6783,7 @@ impl<'a> Storage<'a> {
                     _ => None,
                 };
                 if let Some(source) = source {
-                    self.byte_source_with(
-                        predicate,
-                        &Lineage {
-                            root: source,
-                            segments: Vec::new(),
-                        },
-                        concerns,
-                        memo,
-                    )?
+                    self.byte_source_with(predicate, source, concerns, memo)?
                 } else if matches!(
                     operation.kind,
                     terminal_psi::call_structural_pair_pattern!(..)
@@ -6807,6 +6830,7 @@ impl<'a> Storage<'a> {
     pub(crate) fn subslice_predicate_premises(
         &self,
         references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
         operation: &Operation,
     ) -> Checked<Vec<Proposition>> {
         use semantic_vocabulary::ByteSequencePredicate;
@@ -6841,6 +6865,7 @@ impl<'a> Storage<'a> {
             }
             let term = match self.byte_source_at(
                 references,
+                tables,
                 predicate,
                 &source,
                 concerns,
@@ -9218,6 +9243,7 @@ impl crate::Bindings for AtCall<'_, '_> {
         let actual = self.actual(root, path)?;
         self.storage.byte_source_at(
             self.references,
+            self.tables,
             predicate,
             &actual,
             self.concerns,
@@ -9902,6 +9928,7 @@ impl crate::Bindings for Held<'_, '_> {
         let actual = self.beneath(root, path)?;
         self.storage.byte_source_at(
             self.references,
+            self.tables,
             predicate,
             &actual,
             self.concerns,

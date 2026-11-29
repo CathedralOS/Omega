@@ -59,3 +59,31 @@ machine main() { chain(1i8, 4u16, 2i32); }";
         "{report}"
     );
 }
+
+#[test]
+fn contradictory_integer_requirements_discharge_an_unrelated_call() {
+    let source = "machine require_order(left: u8, right: i32) requires left < right {}
+machine done() {}
+machine chain(low: i16, middle: i16, left: u8, right: i32)
+requires low <= 100i16
+requires low + 2i16 <= middle && middle <= low + 1i16
+{ require_order(left, right); }
+machine dispatch(low: i16, middle: i16, left: u8, right: i32)
+requires low <= 100i16
+{
+    transition low + 2i16 <= middle && middle <= low + 1i16 {
+        true -> chain(low, middle, left, right),
+        _ -> done()
+    }
+}
+machine main() { dispatch(1i16, 3i16, 5u8, 0i32); }";
+    program::assert_silent_return(source);
+
+    let reachable = source.replace("low + 1i16", "low + 2i16");
+    let (output, report) = program::invoke(&reachable, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove requires contract for call require_order from chain"),
+        "{report}"
+    );
+}

@@ -1278,23 +1278,38 @@ pub(crate) mod capture_product_operands {
                     .with_source_span(span));
                 }
                 Source::Match(value) => {
-                    let subject = self.expression(value.subject)?;
-                    let capture = self.capture_subject(value.capture)?;
+                    let table = resolved_expressions(source);
+                    if table.match_captures(*value).is_empty() {
+                        return Err(Diagnostic::error(
+                            "a match without a subject cannot be a designated static operand",
+                        )
+                        .with_source_span(span));
+                    }
+                    let captures = table
+                        .match_captures(*value)
+                        .iter()
+                        .map(|&capture| self.capture_subject(capture))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let subjects = self.graph.match_captures.insert_many(captures);
                     let arms = resolved_expressions(source)
                         .match_arms(value.arms)
                         .iter()
                         .map(|arm| {
-                            let pattern = self.pattern(arm.pattern)?;
+                            let patterns = table
+                                .match_patterns(arm.patterns)
+                                .iter()
+                                .map(|&pattern| self.pattern(pattern))
+                                .collect::<Result<Vec<_>, _>>()?;
                             Ok(ProductMatchArm {
-                                pattern,
+                                patterns: self.graph.match_patterns.insert_many(patterns),
+                                guard: self.expression(arm.guard)?,
                                 value: self.expression(arm.value)?,
                                 source_span: arm.source_span,
                             })
                         })
                         .collect::<Result<Vec<_>, Diagnostic>>()?;
                     ProductExpressionKind::Match {
-                        subject,
-                        capture,
+                        subjects,
                         arms: self.graph.match_arms.insert_many(arms),
                     }
                 }
@@ -1319,11 +1334,10 @@ pub(crate) mod capture_product_operands {
                 source_expression::MatchPattern::Value(value) => {
                     ProductMatchPattern::Value(self.expression(value)?)
                 }
-                source_expression::MatchPattern::Guard(condition) => {
-                    return Err(Diagnostic::error(
-                        "a match without a subject cannot be a designated static operand",
-                    )
-                    .with_source_span(source.tables.bodies.expressions.source_span(condition)));
+                source_expression::MatchPattern::Destructure(value)
+                    if value.subject_binding.is_valid() =>
+                {
+                    ProductMatchPattern::Wildcard
                 }
                 source_expression::MatchPattern::Destructure(value) => {
                     let head = self.expression(value.head)?;
@@ -1438,6 +1452,7 @@ pub(crate) mod construction_destinations {
             machine_frontier,
             &completed,
             &CohortOperandOwners::full,
+            true,
         )
     }
 
@@ -1445,6 +1460,7 @@ pub(crate) mod construction_destinations {
         source: &crate::source_resolved::SymbolResolvedTrees,
         program: &mut TypedTrees,
         cohort: &crate::lowerer::TypingCohort<'_>,
+        final_pass: bool,
     ) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
         let mut completed = cohort
             .completed_machines
@@ -1459,6 +1475,7 @@ pub(crate) mod construction_destinations {
             cohort.typed_machines,
             &completed,
             &|program| CohortOperandOwners::collect(program, cohort),
+            final_pass,
         )
     }
 
@@ -1472,6 +1489,7 @@ pub(crate) mod construction_destinations {
         machine_frontier: usize,
         completed: &[(u32, u32)],
         collect_owners: &dyn Fn(&TypedTrees) -> CohortOperandOwners,
+        final_pass: bool,
     ) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
         let mut destinations = Vec::<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>::new();
         let mut calls = Vec::new();
@@ -1591,10 +1609,16 @@ pub(crate) mod construction_destinations {
                                     )),
                                     None => {
                                         pending_destinations.push(assignment.value);
-                                        unlanded.push((
-                                            machine.symbol,
-                                            program.expression_table.source_span(assignment.value),
-                                        ));
+                                        // A cast can determine the type of a generated local
+                                        // between passes. Only the final lookup can refuse it.
+                                        if final_pass {
+                                            unlanded.push((
+                                                machine.symbol,
+                                                program
+                                                    .expression_table
+                                                    .source_span(assignment.value),
+                                            ));
+                                        }
                                     }
                                 }
                             }
@@ -1807,7 +1831,9 @@ pub(crate) mod construction_destinations {
                 .into_iter()
                 .map(|constructor| (constructor, DeferredRequest::ConstructorFieldSelection)),
         );
-        defer_to_holders(program, collect_owners, deferred)?;
+        if final_pass {
+            defer_to_holders(program, collect_owners, deferred)?;
+        }
         Ok(receiving.cast_destinations)
     }
 

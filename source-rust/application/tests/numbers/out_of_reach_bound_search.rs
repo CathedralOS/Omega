@@ -15,31 +15,30 @@ fn an_out_of_reach_range_goal_reports_its_exhausted_budget() {
     let (output, report) = program::invoke(SOURCE, &["--check"]);
     // A resource limit, not a verdict: the request is `Incomplete`.
     assert_eq!(output.status.code(), Some(2), "{report}");
+    assert!(report.contains("may overflow `i64`"), "{report}");
+    assert_eq!(report.matches(BUDGET_EXHAUSTED).count(), 1, "{report}");
+    assert_eq!(report.matches(GOAL_STEPS).count(), 1, "{report}");
+}
+
+#[test]
+fn the_unsigned_subtraction_needs_a_subtrahend_no_greater_than_shift() {
+    let bounded = SOURCE.replace(
+        "decoder.max_bits = decoder.max_bits - (shift as i64);",
+        "decoder.max_bits = available;",
+    );
+    let (output, report) = program::invoke(&bounded, &["--check"]);
+    assert!(output.status.success(), "{report}");
+
+    // The fixture's shift is at most fifteen. Choosing sixteen in the taken
+    // arm makes the subtraction underflow before the wrapping shift.
+    let underflow = bounded.replace(
+        "true -> count, false -> shift",
+        "true -> 16u32, false -> shift",
+    );
+    let (output, report) = program::invoke(&underflow, &["--check"]);
+    assert!(!output.status.success(), "{report}");
     assert!(
         report.contains("local `padded` may overflow `u32`"),
         "{report}"
     );
-    assert!(report.contains("may overflow `i64`"), "{report}");
-    assert_eq!(report.matches(BUDGET_EXHAUSTED).count(), 2, "{report}");
-    assert_eq!(report.matches(GOAL_STEPS).count(), 2, "{report}");
-}
-
-/// The same body checks once its two out-of-reach operations are replaced by
-/// ones whose range follows directly: the budget refuses only those goals.
-#[test]
-fn the_body_checks_without_its_out_of_reach_operations() {
-    let source = SOURCE
-        .replace(
-            "(((shift - match count <= shift { true -> count, false -> shift }) % 16u32) as +Wrapping)",
-            "((shift % 16u32) as +Wrapping)",
-        )
-        .replace(
-            "decoder.max_bits = decoder.max_bits - (shift as i64);",
-            "decoder.max_bits = available;",
-        );
-    assert_ne!(source, SOURCE);
-    let (output, report) = program::invoke(&source, &["--check"]);
-    assert!(output.status.success(), "{report}");
-    assert!(!report.contains(BUDGET_EXHAUSTED), "{report}");
-    assert!(!report.contains(GOAL_STEPS), "{report}");
 }

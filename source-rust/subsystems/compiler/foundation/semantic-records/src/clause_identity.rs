@@ -16,10 +16,27 @@ pub enum ClauseCarrier {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
-pub struct ClauseDeclaration {
-    /// Slot and generation in the elaboration's checked declaration arena.
-    pub supplier: Option<(u32, u32)>,
-    pub member: (u32, u32),
+pub enum ClauseDeclaration {
+    /// A member and, for an abstract requirement, its supplier in the source arena.
+    Source {
+        supplier: Option<(u32, u32)>,
+        member: (u32, u32),
+    },
+    /// A closed conformance's public member and its selected implementation.
+    /// Psi resolves this commitment against the declarations carried by the module.
+    Selected([u8; 32]),
+}
+
+impl ClauseDeclaration {
+    pub fn selected(supplier: &str, requirement: &str, realization: &str) -> Self {
+        let mut identity = wire::digest_encoder::DomainDigestEncoder::new(
+            b"omega.psi.selected-clause-operation.v1\0",
+        );
+        identity.string(supplier);
+        identity.string(requirement);
+        identity.string(realization);
+        Self::Selected(identity.finish())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -60,14 +77,20 @@ impl ClauseIdentity {
     /// Whether a Psi module may publish this Identity: a whole input, or a
     /// field of one, at its data type, a scalar term at its scalar type, and a
     /// float meaning.
-    /// A type parameter, a schema formal and an applied declaration name
-    /// something only the source checker's signature defines, so they stay
-    /// inside the compiler.
+    /// A selected application carries its concrete conformance member and
+    /// implementation. The module checker also verifies its callable signature.
     pub fn is_portable(&self) -> bool {
         self.values.iter().all(|value| {
             matches!(
                 (value.carrier, &value.operand),
                 (ClauseCarrier::Structural(_), ClauseOperand::Input(_))
+                    | (
+                        ClauseCarrier::Scalar(_) | ClauseCarrier::Structural(_),
+                        ClauseOperand::Application {
+                            declaration: ClauseDeclaration::Selected(_),
+                            ..
+                        }
+                    )
                     | (ClauseCarrier::Scalar(_), ClauseOperand::Scalar(_))
                     | (
                         ClauseCarrier::FloatMeaning(_),

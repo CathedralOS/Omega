@@ -38,14 +38,33 @@ impl std::fmt::Display for WriteFrameError {
 pub fn inferred_write_frames(
     module: &terminal_psi::TerminalModule,
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
-    derive_write_frames(module, &|_| Ok(()))
+    derive_write_frames(module, &|_| true, &|_| Ok(()))
+}
+
+/// Infer write frames only for machines whose signature can receive borrowed
+/// storage or native addresses. Callers never consult a published write frame
+/// for a machine with no structural parameters and no tracked native addresses.
+pub fn inferred_published_write_frames(
+    module: &terminal_psi::TerminalModule,
+) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    let tracks_native_addresses = crate::storage::native_borrows::tracks_native_addresses(module);
+    derive_write_frames(
+        module,
+        &|machine| {
+            !machine.structural_parameters.is_empty()
+                || (tracks_native_addresses && !machine.parameters.is_empty())
+        },
+        &|_| Ok(()),
+    )
 }
 
 fn derive_write_frames(
     module: &terminal_psi::TerminalModule,
+    include: &dyn Fn(&terminal_psi::TerminalMachine) -> bool,
     unreadable: &dyn Fn(DescriptorGraphError) -> Result<(), WriteFrameError>,
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
     let mut frames = IdTable::default();
+    let mut any_included = false;
     for machine in &module.machines {
         if frames.push(None) != machine.id {
             return Err(WriteFrameError::at(
@@ -53,6 +72,10 @@ fn derive_write_frames(
                 "write-frame machines are not at their declared positions",
             ));
         }
+        any_included |= include(machine);
+    }
+    if !any_included {
+        return Ok(frames);
     }
     let mut graph = Vec::new();
     for row in write_frame_rows(module) {
@@ -71,6 +94,9 @@ fn derive_write_frames(
         DescriptorAnalysis::with_borrowed_storage_slots(&module.types.structural_types, &graph);
     for body in &graph {
         let machine = frame_owner(module, body.id)?;
+        if !include(machine) {
+            continue;
+        }
         let frame = machine_write_frame(machine, &mut analysis)
             .map_err(|detail| WriteFrameError::at(machine.id, detail))?;
         *frames
@@ -104,7 +130,16 @@ fn write_frame_rows(
             &zeroed,
         )
     };
-    let mut rows: Vec<_> = roster.iter().map(|body| adapt(body, None)).collect();
+    let mut rows: Vec<_> = if worker_budget::current_workers() > 1 && roster.len() >= 2 {
+        use rayon::prelude::*;
+        roster
+            .par_iter()
+            .with_min_len(8)
+            .map(|body| adapt(body, None))
+            .collect()
+    } else {
+        roster.iter().map(|body| adapt(body, None)).collect()
+    };
     // The closure also refuses a known callee absent from the module. The
     // caller can publish an effects body or multiple possible realizations.
     let mut missing = None;
@@ -160,10 +195,19 @@ fn write_frame_rows(
             Err(error) => failures.push(Err(error)),
         }
     }
-    let replacements: Vec<_> = callers
-        .into_iter()
-        .map(|(index, body)| (index, adapt(body, Some(&initial))))
-        .collect();
+    let replacements: Vec<_> = if worker_budget::current_workers() > 1 && callers.len() >= 2 {
+        use rayon::prelude::*;
+        callers
+            .into_par_iter()
+            .with_min_len(4)
+            .map(|(index, body)| (index, adapt(body, Some(&initial))))
+            .collect()
+    } else {
+        callers
+            .into_iter()
+            .map(|(index, body)| (index, adapt(body, Some(&initial))))
+            .collect()
+    };
     let mut rows: Vec<_> = initial.into_iter().map(Ok).chain(failures).collect();
     for (index, replacement) in replacements {
         rows[index] = replacement;
@@ -261,22 +305,26 @@ pub fn validate_write_frames(module: &terminal_psi::TerminalModule) -> Result<()
     {
         return Ok(());
     }
-    let inferred = derive_write_frames(module, &|error| {
-        let machine = error.machine();
-        if frame_owner(module, machine)?
-            .contract
-            .published_writes
-            .is_some()
-        {
-            return Err(WriteFrameError::at(
-                machine,
-                error.detail().unwrap_or(
-                    "cannot read the storage used by a body with a published write frame",
-                ),
-            ));
-        }
-        Ok(())
-    })?;
+    let inferred = derive_write_frames(
+        module,
+        &|machine| machine.contract.published_writes.is_some(),
+        &|error| {
+            let machine = error.machine();
+            if frame_owner(module, machine)?
+                .contract
+                .published_writes
+                .is_some()
+            {
+                return Err(WriteFrameError::at(
+                    machine,
+                    error.detail().unwrap_or(
+                        "cannot read the storage used by a body with a published write frame",
+                    ),
+                ));
+            }
+            Ok(())
+        },
+    )?;
     for machine in &module.machines {
         let Some(published) = &machine.contract.published_writes else {
             continue;

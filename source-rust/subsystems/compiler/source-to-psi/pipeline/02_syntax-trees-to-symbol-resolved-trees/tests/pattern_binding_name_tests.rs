@@ -185,3 +185,47 @@ fn fresh_subject_patterns_bind_the_value_without_testing_equality() {
     );
     accepts("machine pick(ready: bool) -> u32 { transition { ready -> 1u32, _ -> 0u32 } }");
 }
+
+#[test]
+fn a_proposition_resolves_each_tuple_patterns_field_against_its_own_record() {
+    use crate::source_resolved::expression::{ExpressionNode, MatchPattern};
+
+    let program = resolve_result(
+        "data Left { value: u8; } data Right { value: u8; }
+         proposition same(left: Left, right: Right) =
+             match (left, right) { (Left { value as a }, Right { value as b }) -> a == b };",
+    )
+    .expect("proposition with two destructured records");
+    let expressions = &program.tables.bodies.expressions;
+    let definition = program
+        .roots
+        .propositions
+        .iter()
+        .find(|definition| program.symbols.name(definition.symbol) == "same")
+        .unwrap();
+    let crate::source_resolved::proposition::PropositionBody::Transparent { proposition } =
+        definition.body
+    else {
+        panic!("expected the authored proposition");
+    };
+    let ExpressionNode::Match(dispatch) = expressions.expression(proposition) else {
+        panic!("expected the proposition to match its two inputs");
+    };
+    let [arm] = expressions.match_arms(dispatch.arms) else {
+        panic!("expected one match arm");
+    };
+    let fields = expressions
+        .match_patterns(arm.patterns)
+        .iter()
+        .map(|pattern| {
+            let MatchPattern::Destructure(pattern) = pattern else {
+                panic!("expected a record pattern");
+            };
+            let [field] = expressions.match_fields(pattern.fields) else {
+                panic!("expected one field");
+            };
+            program.symbols.display_path(field.field_symbol, "::")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(fields, ["Left::value", "Right::value"]);
+}

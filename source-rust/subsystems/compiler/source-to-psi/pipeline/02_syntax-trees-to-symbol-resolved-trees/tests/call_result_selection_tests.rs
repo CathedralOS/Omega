@@ -43,12 +43,16 @@ fn call_identities(program: &SymbolResolvedTrees) -> Vec<String> {
 
 fn compare(source_text: &str) -> (SymbolResolvedTrees, SymbolResolvedTrees) {
     let full = resolve(super::source_request(source_text)).unwrap();
-    let mut frontier = crate::resolution::resolve_deferred(super::source_request(source_text)).unwrap();
+    let mut frontier =
+        crate::resolution::resolve_deferred(super::source_request(source_text)).unwrap();
     let selected = frontier.shared_trees();
     loop {
         let next = frontier.pending_machines().next();
         let Some(machine) = next else { break };
-        frontier = frontier.complete_machine_bodies(&[machine]).unwrap().into_resolved_frontier();
+        frontier = frontier
+            .complete_machine_bodies(&[machine])
+            .unwrap()
+            .into_resolved_frontier();
     }
     let mut expected = call_identities(&full);
     let mut completed = call_identities(frontier.trees());

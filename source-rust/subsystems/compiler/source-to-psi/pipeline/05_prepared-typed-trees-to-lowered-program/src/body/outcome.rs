@@ -637,13 +637,15 @@ impl<'b> Walk<'b> {
             // One arm runs: the match completes when its subject does and
             // some arm does, and every arm's causes are reachable.
             ExpressionKind::Match {
-                subject,
+                subjects,
                 arms,
                 default,
                 ..
             } => {
-                if !self.expression(machine, subject)? {
-                    return Ok(false);
+                for subject in subjects {
+                    if !self.expression(machine, &subject.value)? {
+                        return Ok(false);
+                    }
                 }
                 let mut completes = false;
                 let mut ended_cases =

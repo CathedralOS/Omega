@@ -339,7 +339,8 @@ mod static_operands {
                         .expressions
                         .match_arms(dispatch.arms)
                         .iter()
-                        .filter_map(|arm| match arm.pattern {
+                        .flat_map(|arm| syntax.expressions.match_patterns(arm.patterns))
+                        .filter_map(|&component| match component {
                             syntax_trees::expression::MatchPattern::Destructure(pattern)
                                 if pattern.application_type.is_valid() =>
                             {
@@ -792,25 +793,28 @@ mod static_operands {
         for &expression in expressions {
             if let ExpressionNode::Match(dispatch) = syntax.expressions.expression(expression) {
                 for arm in syntax.expressions.match_arms(dispatch.arms) {
-                    let syntax_trees::expression::MatchPattern::Destructure(pattern) = arm.pattern
-                    else {
-                        continue;
-                    };
-                    let selectors = syntax
-                        .statements
-                        .outcome_proof_selectors(pattern.proof_selectors);
-                    if selectors.is_empty() {
-                        continue;
-                    }
-                    let mut scoped = HashSet::new();
-                    collect_expression_handles(syntax, arm.value, &mut scoped);
-                    collect_expression_handles(syntax, pattern.guard, &mut scoped);
-                    for expression in scoped {
-                        proof_scopes.entry(expression).or_default().extend(
-                            selectors
-                                .iter()
-                                .map(|selector| selector.binding.as_str(syntax).to_owned()),
-                        );
+                    for component in syntax.expressions.match_patterns(arm.patterns) {
+                        let syntax_trees::expression::MatchPattern::Destructure(pattern) =
+                            component
+                        else {
+                            continue;
+                        };
+                        let selectors = syntax
+                            .statements
+                            .outcome_proof_selectors(pattern.proof_selectors);
+                        if selectors.is_empty() {
+                            continue;
+                        }
+                        let mut scoped = HashSet::new();
+                        collect_expression_handles(syntax, arm.value, &mut scoped);
+                        collect_expression_handles(syntax, arm.guard, &mut scoped);
+                        for expression in scoped {
+                            proof_scopes.entry(expression).or_default().extend(
+                                selectors
+                                    .iter()
+                                    .map(|selector| selector.binding.as_str(syntax).to_owned()),
+                            );
+                        }
                     }
                 }
             }
@@ -905,12 +909,18 @@ impl Expansion<'_, '_> {
                 let public = parameters
                     .iter()
                     .filter(|&&role| role != GenericParameterRole::PackageWitness);
-                let is_opening = |argument: &TypeReferenceHandle| matches!(
-                    syntax.type_references.type_reference(*argument), TypeReferenceNode::SomeOpening(_)
-                );
+                let is_opening = |argument: &TypeReferenceHandle| {
+                    matches!(
+                        syntax.type_references.type_reference(*argument),
+                        TypeReferenceNode::SomeOpening(_)
+                    )
+                };
                 if arguments.iter().any(is_opening) {
                     super::declaration_selection::package_opening_positions(
-                        syntax, &head, &parameters, &arguments
+                        syntax,
+                        &head,
+                        &parameters,
+                        &arguments,
                     )?;
                     arguments.retain(|argument| !is_opening(argument));
                 } else if parameters.contains(&GenericParameterRole::PackageWitness) {
