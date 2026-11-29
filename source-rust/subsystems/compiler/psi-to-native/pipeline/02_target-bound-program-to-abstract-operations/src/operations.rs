@@ -684,7 +684,7 @@ mod machine {
                 lowered_unit_affine_locals: &mut Vec<LoweredAffineLocal>,
             ) -> Result<AbstractOperation, LoweringError> {
                 match &operation.kind {
-                    OperationKind::FixedArrayLength { .. } => {
+                    OperationKind::FixedArrayLength { source } => {
                         let invalid = |reason| LoweringError::InvalidFixedArrayLength {
                             operation: operation.id,
                             reason,
@@ -700,6 +700,7 @@ mod machine {
                         })?;
                         let result = operation.result.expect_scalar();
                         Ok(AbstractOperation::IntegerConstant {
+                            observed: Some(source.clone()),
                             psi_operation: operation.id,
                             result: result.id,
                             scalar_type: result.scalar_type,

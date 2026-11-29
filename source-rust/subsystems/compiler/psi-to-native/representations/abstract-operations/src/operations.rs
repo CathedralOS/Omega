@@ -533,6 +533,8 @@ define_abstract_operations! {
     },
     IntegerConstant {
         psi_operation: OperationId,
+        /// Evaluated storage supplying a constant result, including checked index uses.
+        observed: Option<StructuralArgument>,
         result: ValueId,
         scalar_type: ScalarType,
         value: IntegerValue,
@@ -814,7 +816,8 @@ macro_rules! structural_paths_of {
             }
             AbstractOperation::ReadTaskRegister { .. }
             | AbstractOperation::ReadSegmentSelector { .. } => vec![],
-            AbstractOperation::GlobalDescriptorTable { source, .. }
+            AbstractOperation::IntegerConstant { observed: Some(source), .. }
+            | AbstractOperation::GlobalDescriptorTable { source, .. }
             | AbstractOperation::PackedIntegerUnary { source, .. } => vec![source.path.$as()],
             AbstractOperation::PackedIntegerBinary { left, right, .. } => {
                 vec![left.path.$as(), right.path.$as()]

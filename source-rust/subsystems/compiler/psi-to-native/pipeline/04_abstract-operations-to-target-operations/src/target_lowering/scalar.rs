@@ -2733,6 +2733,7 @@ mod integer_operation {
                 result,
                 scalar_type,
                 value,
+                ..
             } => {
                 let Some(integer_type) = scalar_type.as_integer() else {
                     return Err(LoweringError::IntegerConstantHasNonIntegerType(*result));
