@@ -356,6 +356,7 @@ impl super::ImmutableSourceParseCheckpoint {
                 build_source,
                 generated_source_custody,
                 build_scope_sources,
+                handoff_sources: None,
                 pending_build_imports,
             },
         ))

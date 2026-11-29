@@ -34,9 +34,9 @@ pub use package::{
 };
 pub use source::source_consumption::{
     BuildSourceCustody, CheckedSourceCustody, ConsumedSourceUnit, ConsumedSourceUnitKind,
-    PackageSourceConsumptionCommitment, derive_package_compilation_subject,
-    derive_source_consumption_commitment, toolchain_source_identities,
-    toolchain_source_identity_digest,
+    PackageCompilationSubject, PackageSourceConsumptionCommitment,
+    derive_package_compilation_subject, derive_source_consumption_commitment,
+    toolchain_source_identities, toolchain_source_identity_digest,
 };
 pub(crate) use source::source_snapshot::capture_scoped_source_input;
 pub use source::source_snapshot::{
