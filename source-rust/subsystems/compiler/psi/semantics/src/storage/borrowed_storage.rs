@@ -357,6 +357,24 @@ enum AddressStep {
     },
 }
 
+fn fixed_byte_array_length(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    root_type: semantic_vocabulary::StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Option<u64> {
+    if !crate::projection_stays_in_inline_storage(types.iter(), root_type, path) {
+        return None;
+    }
+    let array = crate::runtime_structural_path_tip(types.iter(), root_type, path)?;
+    if !matches!(
+        array.shape,
+        terminal_psi::StructuralTypeShape::FixedArray { .. }
+    ) {
+        return None;
+    }
+    crate::fixed_byte_extent(types.iter(), array.id)
+}
+
 impl Projection {
     pub fn new(path: &[StructuralPathSegment]) -> Self {
         let length = path
@@ -582,6 +600,57 @@ impl Projection {
     pub fn captured_address_path(&self) -> Result<Vec<StructuralPathSegment>, &'static str> {
         self.validate_captured_storage_address(|_| true)?
             .ok_or("captured storage window is not a finite structural path")
+    }
+
+    /// A checked fixed array supplies its declared length. Each subsequent
+    /// captured slice supplies its own length within the preceding window.
+    pub(crate) fn fixed_byte_view_extent(
+        &self,
+        types: &[terminal_psi::StructuralTypeDeclaration],
+        root_type: semantic_vocabulary::StructuralTypeId,
+    ) -> Option<u64> {
+        if self.indirect || self.native_enclosing_storage {
+            return None;
+        }
+        let mut prefix = Vec::new();
+        let mut extent = None;
+        for step in self.address.as_ref()? {
+            let captured;
+            let segments = match step {
+                AddressStep::Path(path, _) => path.as_slice(),
+                AddressStep::ErasedWindow {
+                    interval: Some((start, end)),
+                } => {
+                    captured = StructuralPathSegment::FixedRange {
+                        start: *start,
+                        end: *end,
+                    };
+                    std::slice::from_ref(&captured)
+                }
+                _ => return None,
+            };
+            for segment in segments {
+                match segment {
+                    StructuralPathSegment::FixedRange { start, end } => {
+                        let size = extent
+                            .or_else(|| fixed_byte_array_length(types, root_type, &prefix))?;
+                        if *end > size {
+                            return None;
+                        }
+                        extent = Some(end.checked_sub(*start)?);
+                    }
+                    StructuralPathSegment::Case(_)
+                    | StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::FixedIndex(_)
+                        if extent.is_none() =>
+                    {
+                        prefix.push(segment.clone())
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        extent.or_else(|| fixed_byte_array_length(types, root_type, &prefix))
     }
 
     /// A callee returned one element of this finite input region. Keep the

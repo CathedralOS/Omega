@@ -21,7 +21,7 @@ pub(super) struct RepresentationCount {
     pub(super) source_extent: terminal_semantics::CollectionExtent,
 }
 
-fn count_type() -> ScalarType {
+pub(super) fn count_type() -> ScalarType {
     ScalarType::Integer(
         semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
             .expect("u64 is valid"),

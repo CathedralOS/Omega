@@ -371,6 +371,23 @@ fn a_machine_index_selects_an_opaque_owner_without_giving_a_field_record_runtime
 }
 
 #[test]
+fn a_returned_worker_slice_keeps_the_length_its_caller_supplied() {
+    let source = include_str!("../tests/fixtures/access/run/returned_worker_extent/main.omg");
+    judge_authored_product(source, "main")
+        .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
+
+    let shorter = source.replace("stack[1u64..65537u64]", "stack[2u64..65537u64]");
+    let Err(rows) = judge_authored_product(&shorter, "main") else {
+        panic!("the helper indexed beyond the supplied worker slice");
+    };
+    let reason = diagnostics::join_messages(&rows);
+    assert!(
+        reason.contains("cannot prove operation safety in machine `write_back`"),
+        "{reason}"
+    );
+}
+
+#[test]
 fn a_cast_of_an_integer_field_publishes_its_exact_core_conversion() {
     let source = r"
 use {omega}/language/core/float_operations.omg;
