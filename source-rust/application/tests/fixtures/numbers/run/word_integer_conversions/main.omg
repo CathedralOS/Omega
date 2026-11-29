@@ -1,0 +1,18 @@
+machine widen_unsigned(x: u13) -> i24 { x as i24 }
+machine widen_signed(x: i13) -> i24 { x as i24 }
+machine narrow(x: i24) -> i13 requires x >= -4096i24 requires x <= 4095i24 { x as i13 }
+machine unsigned(x: i13) -> u13 requires x >= 0i13 { x as u13 }
+machine signed(x: u13) -> i13 requires x <= 4095u13 { x as i13 }
+machine widen_bit(x: u1) -> u64 { x as u64 }
+machine main() crashes Trap {
+    match widen_unsigned(8191u13) == 8191i24
+        && widen_signed(-4096i13) == -4096i24
+        && narrow(-4096i24) == -4096i13
+        && narrow(4095i24) == 4095i13
+        && unsigned(4095i13) == 4095u13
+        && signed(4095u13) == 4095i13
+        && widen_bit(1u1) == 1u64 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}
