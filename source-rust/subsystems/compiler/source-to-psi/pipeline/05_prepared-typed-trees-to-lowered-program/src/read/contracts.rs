@@ -537,16 +537,15 @@ impl Program<'_> {
         read.map(|result| (result, arguments))
     }
 
-    pub(super) fn retain_call_arguments(
+    pub(super) fn retain_term_formation(
         &mut self,
         id: MachineId,
-        bound: impl IntoIterator<Item = (SymbolHandle, ScalarTerm)>,
+        terms: impl IntoIterator<Item = ScalarTerm>,
     ) -> Checked<()> {
         // Declared scalar inputs and validated literals are already formed.
         // Projections and computations still need their own formation check.
-        let mut pending = bound
+        let mut pending = terms
             .into_iter()
-            .map(|(_, term)| term)
             .filter(needs_call_argument_formation)
             .peekable();
         if pending.peek().is_none() {
@@ -700,6 +699,7 @@ impl Program<'_> {
                 return match self.clause_term(id, scope, expression, ClauseUse::Proposition)? {
                     ClauseTerm::Proposition(proposition) => Ok(proposition),
                     ClauseTerm::Scalar(..)
+                    | ClauseTerm::Constructed(..)
                     | ClauseTerm::Place(..)
                     | ClauseTerm::Integer(_)
                     | ClauseTerm::Operand(_)

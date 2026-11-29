@@ -43,8 +43,9 @@ pub(super) enum ClauseUse<'a> {
     /// A carrier value. An anonymous literal lands in the given carrier.
     Scalar(Option<ScalarType>),
     /// The carrier value of a call: what the selected declaration returns,
-    /// or what the called machine's body computes.
-    Value,
+    /// or what the called machine's body computes. A result or field
+    /// declaration supplies the expected type of its expression.
+    Value(Option<ValueType>),
     /// A mathematical integer, which no carrier bounds.
     Integer,
 }
@@ -55,6 +56,7 @@ pub(super) enum ClauseTerm {
     Proposition(Proposition),
     Scalar(ScalarTerm, ValueType),
     Place(semantic_vocabulary::StructuralCaseSubject, ValueType),
+    Constructed(ValueType, Vec<ClauseTerm>),
     Integer(IntegerMathTerm),
 }
 
@@ -286,6 +288,78 @@ impl Program<'_> {
         let unavailable = |what| refuse_at(id, Unserved::Contract(what));
         if !expression.is_valid() {
             return Err(unavailable("missing term"));
+        }
+
+        // A constructed term forms every declared field under the callee's
+        // argument bindings. The called machine checks the record invariant.
+        if let ClauseUse::Value(Some(expected)) = usage {
+            if let Some(scalar) = expected.scalar() {
+                let (value, ty) = self
+                    .clause_term(id, scope, expression, ClauseUse::Scalar(Some(scalar)))?
+                    .scalar(id)?;
+                if !self.agrees(Some(expected), Some(ty)) {
+                    return Err(unavailable(
+                        "called machine's body differs from its result type",
+                    ));
+                }
+                return Ok(ClauseTerm::Scalar(value, ty));
+            }
+            let ValueType::Record(record, Qualification::NONE, _) = expected else {
+                return Err(unavailable(
+                    "called machine in a clause returns an unsupported record type",
+                ));
+            };
+            let literal = match table.expression(expression) {
+                ExpressionNode::Call(_) | ExpressionNode::Member(_) => {
+                    let returned =
+                        self.clause_term(id, scope, expression, ClauseUse::Value(None))?;
+                    if !matches!(&returned, ClauseTerm::Constructed(actual, _) if self.agrees(Some(expected), Some(*actual)))
+                    {
+                        return Err(unavailable(
+                            "called machine's body differs from its record result",
+                        ));
+                    }
+                    return Ok(returned);
+                }
+                ExpressionNode::StructLiteral(literal) => literal,
+                _ => {
+                    return Err(unavailable(
+                        "called machine in a clause does not construct its returned record",
+                    ));
+                }
+            };
+            let (constructed, _) =
+                self.record_literal_type(id, expression, literal, Some(expected))?;
+            let exact_result = self.agrees(Some(expected), Some(constructed));
+            let data = self.data_type(id, record)?;
+            if !exact_result
+                || literal.case_symbol.is_some()
+                || !data.cases().is_empty()
+                || !data.erased.is_empty()
+            {
+                return Err(unavailable(
+                    "record in a clause differs from its returned field schema",
+                ));
+            }
+            let mut fields = (0..data.fields().len()).map(|_| None).collect::<Vec<_>>();
+            for field in table.struct_fields(literal.fields) {
+                let position = self.field_position(
+                    id,
+                    record,
+                    field.field_symbol,
+                    Unserved::Contract("record literal names a field outside its return type"),
+                )?;
+                let ty = self.data_type(id, record)?.fields()[position].value_type;
+                let term = self.clause_term(id, scope, field.value, ClauseUse::Value(Some(ty)))?;
+                if fields[position].replace(term).is_some() {
+                    return Err(unavailable("record literal repeats a returned field"));
+                }
+            }
+            let fields = fields
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| unavailable("record in a clause has an unformed field"))?;
+            return Ok(ClauseTerm::Constructed(expected, fields));
         }
 
         for test in table.executable_domain_tests(expression) {
@@ -953,7 +1027,12 @@ impl Program<'_> {
                     // Other formal projections need their own input or
                     // completion storage correspondence; a readable spelling
                     // does not supply it.
-                    ExpressionNode::Member(_) | ExpressionNode::Indexed(_) => {
+                    ExpressionNode::Member(_) => {
+                        break 'read self
+                            .clause_term(id, scope, read, ClauseUse::Value(None))?
+                            .scalar(id)?;
+                    }
+                    ExpressionNode::Indexed(_) => {
                         return Err(unavailable("clause that projects a formal or result"));
                     }
                     ExpressionNode::Integer(literal)
@@ -1461,7 +1540,7 @@ impl Program<'_> {
                         )
                     }
                     ExpressionNode::Call(_) => self
-                        .clause_term(id, scope, read, ClauseUse::Value)?
+                        .clause_term(id, scope, read, ClauseUse::Value(None))?
                         .scalar(id)?,
                     _ => return Err(unavailable("expression with no carrier value term")),
                 }
@@ -1595,10 +1674,10 @@ impl Program<'_> {
             )));
         }
         let mut inferred = Vec::new();
-        let reading_scalar = abstract_application && matches!(usage, ClauseUse::Value);
+        let reading_scalar = abstract_application && matches!(usage, ClauseUse::Value(_));
         let operands = match &mut usage {
             ClauseUse::Operand(expected, values) => Some((Some(*expected), &mut **values)),
-            ClauseUse::Value if reading_scalar => Some((None, &mut inferred)),
+            ClauseUse::Value(_) if reading_scalar => Some((None, &mut inferred)),
             _ => None,
         };
         if let Some((mut expected, values)) = operands {
@@ -2546,6 +2625,32 @@ impl Program<'_> {
             }
             return Ok(ClauseTerm::Operand(position));
         }
+        if let ExpressionNode::Member(member) = table.expression(expression)
+            && matches!(usage, ClauseUse::Value(_))
+        {
+            let receiver = self.clause_term(id, scope, member.receiver, ClauseUse::Value(None))?;
+            let ClauseTerm::Constructed(ValueType::Record(record, _, _), mut fields) = receiver
+            else {
+                return Err(unavailable("projected call did not return a record"));
+            };
+            let position = self.field_position(
+                id,
+                record,
+                member.selection.field_symbol(),
+                Unserved::Contract("projection names a field outside the called result"),
+            )?;
+            let selected = fields.swap_remove(position);
+            // Selecting one field still forms its siblings, including fields
+            // of a nested record whose values the caller will never read.
+            while let Some(other) = fields.pop() {
+                match other {
+                    ClauseTerm::Constructed(_, children) => fields.extend(children),
+                    ClauseTerm::Scalar(value, _) => self.retain_term_formation(id, [value])?,
+                    _ => return Err(unavailable("record contains an unformed clause field")),
+                }
+            }
+            return Ok(selected);
+        }
         let ExpressionNode::Call(call) = table.expression(expression) else {
             return Err(unavailable("clause application lost its selected call"));
         };
@@ -2586,41 +2691,44 @@ impl Program<'_> {
                     | ClauseUse::Integer => {
                         unreachable!("every use but a proposition and a call value is read above")
                     }
-                    ClauseUse::Proposition if unfolded.result == ScalarType::Boolean => program
-                        .clause(id, &callee, unfolded.body)
-                        .map(ClauseTerm::Proposition),
+                    ClauseUse::Proposition
+                        if unfolded.result.scalar() == Some(ScalarType::Boolean) =>
+                    {
+                        program
+                            .clause(id, &callee, unfolded.body)
+                            .map(ClauseTerm::Proposition)
+                    }
                     ClauseUse::Proposition => {
                         Err(unavailable("called predicate whose result is not Boolean"))
                     }
-                    ClauseUse::Value => {
-                        let (value, ty) = program
-                            .clause_term(
-                                id,
-                                &callee,
-                                unfolded.body,
-                                ClauseUse::Scalar(Some(unfolded.result)),
-                            )?
-                            .scalar(id)?;
-                        if ty.scalar() != Some(unfolded.result) {
-                            return Err(unavailable(
-                                "called machine's body differs from its result type",
-                            ));
+                    ClauseUse::Value(_) => {
+                        let value = program.clause_term(
+                            id,
+                            &callee,
+                            unfolded.body,
+                            ClauseUse::Value(Some(unfolded.result)),
+                        )?;
+                        // The fields describe the value. The ordinary checked body
+                        // proves the record invariant at its return, including when
+                        // this private helper is called only from a predicate.
+                        if matches!(value, ClauseTerm::Constructed(..)) {
+                            program.machine(unfolded.machine)?;
                         }
-                        Ok(ClauseTerm::Scalar(value, ValueType::plain(unfolded.result)))
+                        Ok(value)
                     }
                 }
             },
         )?;
         // A scalar term still contains each used argument. Reading a
         // predicate may discard a branch, so all its arguments must form.
-        self.retain_call_arguments(
+        self.retain_term_formation(
             id,
             unfolded
                 .bound
                 .into_iter()
                 .zip(used)
                 .filter_map(|(bound, used)| {
-                    (matches!(usage, ClauseUse::Proposition) || !used).then_some(bound)
+                    (matches!(usage, ClauseUse::Proposition) || !used).then_some(bound.1)
                 }),
         )?;
         Ok(term)

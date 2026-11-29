@@ -1424,6 +1424,12 @@ For example, retaining `Small` on a mutable borrow of `u32 in Small` publishes
 the qualifier on the primitive storage row. The reference keeps its own lifetime.
 A domain on a record referent is carried at the path through the reference.
 
+A predicate can read a field from a complete record literal returned by a
+checked call. Lowering selects the field by declaration and retains formation
+of its siblings in the same predicate. The called body still has to establish
+the record invariant. Nested record literals and forwarding calls use the same
+field selection.
+
 ## How identity is fixed
 
 - **Types** are scalar only through `SymbolTable::builtin_type_atom` on the

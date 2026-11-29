@@ -510,7 +510,7 @@ impl Program<'_> {
             let actual = callee_scope(&unfolded.bound, machine);
             program.meaning_term(id, &actual, unfolded.body, values, None)
         })?;
-        self.retain_call_arguments(id, unfolded.bound)?;
+        self.retain_term_formation(id, unfolded.bound.into_iter().map(|(_, term)| term))?;
         Ok(slot)
     }
 

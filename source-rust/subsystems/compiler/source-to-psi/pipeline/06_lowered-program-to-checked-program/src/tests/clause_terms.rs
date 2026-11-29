@@ -225,7 +225,10 @@ fn a_case_test_beside_an_alternative_is_a_proposition_over_the_entry_case() {
             .nth(1),
         "the twin differs in the argument's case"
     );
-    assert_eq!(one_call_requirement(ALTERNATIVE_BAD), UNPROVED_BOOLEAN);
+    assert_eq!(
+        one_call_requirement(ALTERNATIVE_BAD),
+        "the established Boolean value is the opposite of the required value"
+    );
     // Without `!flag` the disjunction alone does not give `take` its case.
     assert_eq!(
         one_call_requirement(&alternative(" requires !flag", "")),

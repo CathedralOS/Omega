@@ -4,6 +4,47 @@
 use super::*;
 
 #[test]
+fn projecting_a_called_record_retains_every_fields_formation() {
+    let source = |kept, count| {
+        format!(
+            "data Flag [copy] {{ kept: bool; count: i32; }}
+             machine project(value: bool) -> Flag {{
+                 Flag {{ kept: {kept}, count: {count} }}
+             }}
+             domain bool::Held requires project(self).kept;
+             machine entry() {{ let held: bool in Held = true as +Held; }}"
+        )
+    };
+    let accepted = judge(invocation(&source("value", "1i32"))).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+    let wrong_field = judge(invocation(&source("false", "1i32"))).unwrap();
+    assert!(
+        matches!(&wrong_field, RouteVerdict::Rejected { unproved, .. }
+        if unproved.iter().any(|row| row.statement.contains("domain `bool::Held`"))),
+        "{wrong_field:?}"
+    );
+    let invalid_sibling = judge(invocation(&source("value", "1i32 / 0i32"))).unwrap();
+    assert!(
+        matches!(&invalid_sibling, RouteVerdict::Rejected { violations, .. }
+        if violations.iter().any(|row| row.statement.contains("contract arithmetic is not proved total"))),
+        "{invalid_sibling:?}"
+    );
+    let invalid_record = source("value", "1i32").replace(
+        "data Flag [copy] {",
+        "data Flag [copy] requires self.count == 0 {",
+    );
+    let bad_return = judge(invocation(&invalid_record)).unwrap();
+    assert!(
+        matches!(&bad_return, RouteVerdict::Rejected { unproved, .. }
+        if unproved.iter().any(|row| row.statement.contains("data type in machine `project`"))),
+        "{bad_return:?}"
+    );
+}
+
+#[test]
 fn the_lowered_scalar_type_retains_its_declared_domain() {
     // This is the ordinary static unit-domain transport used by the kept
     // qualified_operator_home program, without depending on operator selection.
