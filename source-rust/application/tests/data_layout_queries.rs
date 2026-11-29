@@ -172,10 +172,13 @@ machine main() crashes Trap {
     declared_exit::assert_declared_exit(fixture.path(), "main.omg");
     for declaration in ["u32 = 13u32", "bool = true"] {
         let wrong = source.replace("u64 = 13u64", declaration);
-        let fixture = project::stage("wrong-integer-width-carrier", &[("main.omg", &wrong)]);
+        let fixture = project::stage("invalid-width", &[("main.omg", &wrong)]);
         let (output, report) = check(fixture.path(), "main.omg");
         assert!(!output.status.success(), "{report}");
-        assert!(report.contains("carrier"), "{report}");
+        assert!(
+            report.contains("an integer width requires a value of type u64"),
+            "{report}"
+        );
     }
 }
 
