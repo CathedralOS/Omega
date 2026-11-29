@@ -4277,9 +4277,7 @@ impl<'a> Replay<'a> {
         call: &DescriptorInvocation,
     ) -> Option<Arc<Summary>> {
         match &call.target {
-            DescriptorInvocationTarget::Machine(machine) => {
-                self.summaries.get(machine)?.clone()
-            }
+            DescriptorInvocationTarget::Machine(machine) => self.summaries.get(machine)?.clone(),
             target @ DescriptorInvocationTarget::PrepareWorker { worker, .. } => {
                 let body = self.summaries.get(worker)?.as_ref()?;
                 Some(Arc::new(prepared_worker_summary(target, body)?))

@@ -202,12 +202,8 @@ impl Storage {
             };
             let owned = match row.definition {
                 DescriptorDefinition::Parameter { access, .. }
-                | DescriptorDefinition::Arrival { access } => {
-                    access == StructuralAccess::Owned
-                }
-                DescriptorDefinition::Local => {
-                    local_roots.binary_search(&row.place).is_ok()
-                }
+                | DescriptorDefinition::Arrival { access } => access == StructuralAccess::Owned,
+                DescriptorDefinition::Local => local_roots.binary_search(&row.place).is_ok(),
                 DescriptorDefinition::Literal => true,
             };
             let ordinary = *ordinary_types
