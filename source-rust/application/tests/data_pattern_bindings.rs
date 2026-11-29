@@ -123,7 +123,7 @@ fn transition_rows_test_captured_subjects_and_pass_only_selected_payloads() {
 
 #[test]
 fn a_case_in_one_column_cannot_cover_the_other_column() {
-    let arm = "_ -> answer(1u64),";
+    let arm = "(Choice::Item { value }, Choice::Empty) -> answer(value),";
     assert_eq!(MULTI_SUBJECT.matches(arm).count(), 1);
     let uncovered = MULTI_SUBJECT.replace(arm, "");
     let (output, report) = program::invoke(&uncovered, &["--check"]);

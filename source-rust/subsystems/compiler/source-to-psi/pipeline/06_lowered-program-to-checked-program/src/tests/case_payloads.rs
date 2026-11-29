@@ -63,6 +63,49 @@ machine replace(held: @mutable Source) { }
 "#;
 
 #[test]
+fn remaining_arrivals_establish_both_case_payloads_in_the_final_row() {
+    let source = r#"
+data Choice [copy] { case Item(value: u64); case Empty; }
+machine build_entry(left: @Choice, right: @Choice) -> u64 {
+    transition (left, right) {
+        (Choice::Empty, _) -> answer(1u64),
+        (Choice::Item { value }, Choice::Empty) -> answer(value),
+        (Choice::Item { value as a }, Choice::Item { value as b }) -> answer(a ^ b),
+    }
+    machine answer(value: u64) -> u64 { value }
+}
+"#;
+    let result = judge_build(source).unwrap();
+    assert!(matches!(result, RouteVerdict::Accepted(_)), "{result:?}");
+}
+
+#[test]
+fn membership_of_a_constructed_case_proves_its_boolean_result() {
+    let machine = |test: &str| {
+        format!(
+            r#"{SCALARS}
+machine build_entry() -> bool
+ensures result {{
+    let source: Source = Source::Path {{ location: 1u32 }};
+    {test}
+}}
+"#
+        )
+    };
+    assert_eq!(verdict(&machine("source in Source::Path")), "accepted");
+    let result = judge_build(&machine("source in Source::Git")).unwrap();
+    let unproved = match result {
+        RouteVerdict::Rejected { unproved, .. } | RouteVerdict::Incomplete(unproved) => unproved,
+        other => panic!("{other:?}"),
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
+    );
+}
+
+#[test]
 fn an_indexed_case_payload_proves_a_recursive_arrival() {
     const SOURCE: &str = r#"
 domain i64::FileHandle requires self != -1;
