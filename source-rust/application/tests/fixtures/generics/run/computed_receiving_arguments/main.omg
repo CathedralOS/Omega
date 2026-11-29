@@ -1,0 +1,22 @@
+machine identity(index: u64) -> u64 { index }
+machine count() -> u64 { 7u64 }
+
+data Tagged<const N: u64> [copy] { value: u8; }
+data Stored<const K: u64> [copy] { item: Tagged<identity(K)>; }
+data Choice<const K: u64> [copy] { case Item(item: Tagged<identity(K)>); }
+data Recorded = Stored<count()>;
+data Selected = Choice<count()>;
+
+machine project(input: Recorded) -> u8 { input.item.value }
+machine select(input: Selected) -> u8 {
+    match input { Choice::Item { item } -> item.value }
+}
+machine main() crashes Trap {
+    let item: Tagged<7u64> = Tagged::<7u64> { value: 3u8 };
+    let record: Recorded = Stored::<count()> { item: item };
+    let other: Tagged<7u64> = Tagged::<7u64> { value: 5u8 };
+    let chosen: Selected = Choice::<count()>::Item { item: other };
+    transition project(record) == 3u8 && select(chosen) == 5u8 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

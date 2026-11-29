@@ -67,3 +67,27 @@ fn constructors_check_each_computed_member_index() {
         assert!(report.contains(expected), "{report}");
     }
 }
+
+const COMPUTED_RECEIVERS: &str =
+    include_str!("../fixtures/generics/run/computed_receiving_arguments/main.omg");
+
+#[test]
+fn computed_receivers_preserve_their_applied_field_and_case_types() {
+    program::assert_silent_return(COMPUTED_RECEIVERS);
+}
+
+#[test]
+fn computed_receivers_check_each_payload_against_its_formed_type() {
+    for (binding, receiver) in [("item", "record"), ("other", "chosen")] {
+        let declaration = format!("let {binding}: Tagged<7u64> = Tagged::<7u64>");
+        assert_eq!(COMPUTED_RECEIVERS.matches(&declaration).count(), 1);
+        let source = COMPUTED_RECEIVERS.replace(&declaration, &declaration.replace("7u64", "8u64"));
+        let (output, report) = program::invoke(&source, &["--check"]);
+        assert!(!output.status.success(), "{report}");
+        assert!(
+            report.contains("requires `Tagged` with `N = 7` but this value supplies 8")
+                && report.contains(&format!("main::entry::{receiver}")),
+            "{report}"
+        );
+    }
+}
