@@ -80,6 +80,10 @@ machine ledger_schema<Balance>() -> |reflect|::TypeSchema {
     |reflect|::schema::<Ledger<Balance>>()
 }
 
+machine ledger_balance<Balance>() -> |reflect|::FieldInfo {
+    |reflect|::field(Ledger::<Balance>::balance)
+}
+
 machine ledger_fields<Balance>() -> |reflect|::FieldCollection crashes Trap {
     |reflect|::fields(Ledger::<Balance>)
 }
@@ -94,13 +98,17 @@ machine main() crashes Trap {
     let applied: |reflect|::FieldCollection = |reflect|::fields(Ledger::<u32>);
     let selected: |reflect|::FieldInfo = |reflect|::field(Ledger::<u32>::balance);
     check_account(@applied, @selected);
+    let generic_integer_field: |reflect|::FieldInfo = ledger_balance::<u32>();
+    require_true(same_field(@generic_integer_field, @selected));
     let integers: |reflect|::TypeSchema = ledger_schema::<u32>();
     let integer_fields: |reflect|::FieldCollection = |reflect|::fields_from_schema(@integers);
     check_account(@integer_fields, @selected);
     let flags: |reflect|::TypeSchema = ledger_schema::<bool>();
     let flag_fields: |reflect|::FieldCollection = |reflect|::fields_from_schema(@flags);
     let flag_balance: |reflect|::FieldInfo = |reflect|::field(Ledger::<bool>::balance);
-    check_account(@flag_fields, @flag_balance);
+    let generic_flag_field: |reflect|::FieldInfo = ledger_balance::<bool>();
+    require_true(same_field(@generic_flag_field, @flag_balance));
+    check_account(@flag_fields, @generic_flag_field);
     let direct_flags: |reflect|::FieldCollection = ledger_fields::<bool>();
     check_account(@direct_flags, @flag_balance);
     require_true(!equal_bytes(flag_balance.owner_application, selected.owner_application));
