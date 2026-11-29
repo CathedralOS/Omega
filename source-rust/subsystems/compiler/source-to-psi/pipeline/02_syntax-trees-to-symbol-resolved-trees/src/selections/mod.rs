@@ -132,6 +132,11 @@ pub(crate) fn finalize_authored_selections(lowerer: &mut Lowerer) -> Result<(), 
         &lowerer.pending_authored_proof_memberships,
     )
     .map_err(|diagnostic| vec![diagnostic])?;
+    authored_selections::attach_projected_alias_calls(
+        &mut lowerer.symbol_resolved_trees,
+        &lowerer.projected_alias_calls,
+    )
+    .map_err(|diagnostic| vec![diagnostic])?;
     Ok(())
 }
 

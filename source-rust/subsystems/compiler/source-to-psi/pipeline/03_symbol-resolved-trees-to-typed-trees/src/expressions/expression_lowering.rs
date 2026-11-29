@@ -4405,9 +4405,6 @@ pub(crate) mod expression {
         {
             return Ok(None);
         }
-        let Some(exposure) = exposure else {
-            return Ok(None);
-        };
         let Some((first, last)) = argument.path.first().zip(argument.path.last()) else {
             return Ok(None);
         };
@@ -4426,6 +4423,21 @@ pub(crate) mod expression {
             source_text::Span::new(first.span.start, last.span.end),
         );
         let ledger = target.authored_declaration_selections();
+        let Some(exposure) = exposure else {
+            // A projection has no independent visibility. Only the exact row on
+            // both its resolved call and its operand can cross this boundary.
+            return Ok(argument.authored_selection.filter(|occurrence| {
+                occurrences.contains(occurrence)
+                    && argument.authored_selection_target == Some(argument.symbol)
+                    && ledger.get(*occurrence).is_some_and(|selection| {
+                        selection.source_span() == span
+                            && selection.kind() == Kind::StaticArgument
+                            && selection.target().as_resolved().is_some_and(|selected| {
+                                selected.selected_symbol() == argument.symbol
+                            })
+                    })
+            }));
+        };
         let mut attached = occurrences.iter().copied().filter(|occurrence| {
             ledger.get(*occurrence).is_some_and(|selection| {
                 selection.source_span() == span
@@ -4521,6 +4533,22 @@ pub(crate) mod expression {
                 )
                 .unwrap();
                 assert_eq!(selected.authored_selection, Some(occurrence));
+            }
+            let projected = resolved::expression::StaticMachineArgument {
+                authored_selection: Some(copies[0]),
+                authored_selection_target: Some(callback),
+                ..argument.clone()
+            };
+            for (attached, expected) in [(copies[0], Some(copies[0])), (copies[1], None)] {
+                let selected = lower_static_machine_argument_with_occurrences(
+                    None,
+                    &mut target,
+                    None,
+                    &projected,
+                    &[attached],
+                )
+                .unwrap();
+                assert_eq!(selected.authored_selection, expected);
             }
             assert!(
                 lower_static_machine_argument(
