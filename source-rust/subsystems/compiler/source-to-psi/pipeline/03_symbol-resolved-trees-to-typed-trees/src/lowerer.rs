@@ -2182,6 +2182,7 @@ pub(crate) fn close_typed_cohort(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         cohort,
+        false,
     )?;
     crate::expressions::qualification_casts::normalize_qualification_casts_in_cohort(
         lowerer.source_trees,
@@ -2204,6 +2205,7 @@ pub(crate) fn close_typed_cohort(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         cohort,
+        true,
     )?;
     if !(cohort.generic_application_origins > 0
         && cohort.generic_application_origins
