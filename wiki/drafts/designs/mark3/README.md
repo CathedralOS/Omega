@@ -132,3 +132,46 @@ first-touch page faults.
 5. [05_bootstrap_chain.md](05_bootstrap_chain.md) — Bootstrap Subset,
    collapsed seed-to-Gen-0 path, `omega0 → omega1 == omega2` self-hosting, and
    vertical-slice build order.
+
+## Implementation Status (Branch `mark3`, 2026-11-28)
+
+The 6-layer vertical slice lives under `source/mark3/` and passes **52/52 test
+groups** under `mbx run -p omega -- run source/mark3/build.omg` (`Psi exit 0`,
+zero warnings):
+
+- **Layer 1 (`lex/lexer.omg`):** Complete lexer (closed whitespace & string
+  escapes, nested block comments up to depth 64, `<<`/`>>`, `match`, `const`).
+- **Layer 2 (`arena/program.omg`, `pass1_index/index.omg`):** Multi-file
+  `SourceFile[]` indexing (`scan_file_append`), `use ... as alias`, `const`,
+  `data` layouts, `machine` headers with compound `@T`/`@mutable T` params,
+  `requires` clauses, and nested `machine` declarations (`parent_decl`).
+- **Layer 3 (`arena/flat_ir.omg`, `pass2_lower/lower.omg`):** Per-machine
+  `FlatIR` lowering with `|alias|::name` visibility checks, nested machine
+  scoping, `transition` CFG, value `match` (`OP_SELECT`), `data` records &
+  field projections, `@`/`@mutable` borrows & dereferenced field access, ZII
+  fixed arrays `[T; N]`, `u8`/`u16`/`u32`/`u64`/`bool`, `*`/`/`/`%`/`&`/`|`/
+  `<<`/`>>`/`!`/`&&`/`||`, and `as` casts.
+- **Layer 4 (`pass3_check/check.omg`):** Fail-closed lowered-form checker
+  (Engine A field-sensitive storage liveness, Engine B interval arithmetic &
+  branch-guard tightening, Engine C `Loan[]` borrow exclusivity + call-loan
+  release) with positive, negative, and mutated-IR twins for all 11 refusal codes.
+- **Layer 5 (`pass4_emit/emit.omg`):** Direct x86-64 codegen into a 4 KiB
+  `OutputBuffer` with `FIXUP_BLOCK`, cross-machine `FIXUP_CALL`, $O(1)$-stack
+  tail-call `JMP` optimization, branchless `cmovne`, SIB-indexed array access,
+  `LEA` borrows, and dereferenced `@mutable` struct field loads/stores.
+- **Layer 6 (`pass4_emit/pe64.omg`, `pass4_emit/elf64.omg`):** Zero-linker
+  multi-sector Windows x86-64 PE32+ (5,120 B) and static Linux x86-64 ELF64
+  emitters sharing the same `OutputBuffer`, verified byte-for-byte deterministic.
+
+### Observed Native Windows x86-64 Execution Evidence
+
+All 4 MARK III-emitted 5,120-byte PE32+ executables ran directly on Windows
+x86-64 with zero external assembler and zero external linker:
+
+| Binary | Features Exercised | Observed Native Exit Code |
+| --- | --- | --- |
+| `DEMO1.exe` | Multi-machine `add100(42)`, `requires a <= 100`, tail-call `JMP` | `142` |
+| `DEMO2.exe` | Nested `machine walk`, `match` (`cmovne`), 5-iter $O(1)$-stack tail loop | `15` |
+| `DEMO3.exe` | `data Point`, `set_x(@mutable pt, 77)` cross-call pointer mutation | `77` |
+| `DEMO4.exe` | `const`, ZII `[u8; 4]` SIB indexing, `match`, `requires`, `@mutable Acc` | `54` |
+

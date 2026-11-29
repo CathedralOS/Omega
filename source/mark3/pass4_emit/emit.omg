@@ -51,13 +51,13 @@ public data Fixup [copy] {
 }
 
 public data OutputBuffer {
-    bytes: [u8; 512];         // Flat emitted machine code bytes (0..len).
-    len: u64;                 // Always <= 512.
+    bytes: [u8; 4096];        // Flat emitted machine code bytes (0..len).
+    len: u64;                 // Always <= 4096.
     block_offsets: [u64; 16]; // Start byte offset in bytes[] per BlockId (current machine).
     decl_offsets: [u64; 64];  // Start byte offset in bytes[] per emitted DeclId (1..63).
     decl_emitted: [u8; 64];   // 1 if DeclId has been emitted into bytes[].
-    fixups: [Fixup; 32];      // Pending branch & call fixups.
-    fixup_count: u64;         // Always <= 32.
+    fixups: [Fixup; 128];     // Pending branch & call fixups.
+    fixup_count: u64;         // Always <= 128.
     ok: bool;                 // True only if emission + fixup patching succeeded.
 }
 
@@ -100,12 +100,12 @@ public machine lifecycle_example() -> bool {
 // --- Low-level byte writers (little-endian) ---
 
 machine push_u8(out: @mutable OutputBuffer, b: u8) -> bool {
-    transition out.len < 512 {
+    transition out.len < 4096 {
         true -> write_b(out, b),
         _ -> fail_out(out)
     }
     machine write_b(out: @mutable OutputBuffer, b: u8) -> bool
-    requires out.len < 512 {
+    requires out.len < 4096 {
         let pos: u64 = out.len;
         out.bytes[pos] = b;
         out.len = pos + 1;
@@ -493,12 +493,12 @@ machine emit_cmp(out: @mutable OutputBuffer, p_cnt: u64, dst_v: u64, a0: u64, a1
 }
 
 machine push_fixup(out: @mutable OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool {
-    transition out.fixup_count < 32 {
+    transition out.fixup_count < 128 {
         true -> write_f(out, kind, patch_pos, target_id),
         _ -> false
     }
     machine write_f(out: @mutable OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool
-    requires out.fixup_count < 32 {
+    requires out.fixup_count < 128 {
         let idx: u64 = out.fixup_count;
         out.fixups[idx] = Fixup { kind: kind, patch_pos: patch_pos, target_id: target_id };
         out.fixup_count = idx + 1;
@@ -596,7 +596,7 @@ machine emit_call(ir: @|fir|::FlatIR, p_cnt: u64, ins: |fir|::Inst, out: @mutabl
 }
 
 machine write_rel32_at(out: @mutable OutputBuffer, pos: u64, target_off: u64) -> bool
-requires pos <= 508, target_off <= 512 {
+requires pos <= 4092, target_off <= 4096 {
     let tgt: u32 in Wrapping = (target_off as u32) as +Wrapping;
     let next_pc: u32 in Wrapping = ((pos + 4) as u32) as +Wrapping;
     let rel: u32 = (tgt - next_pc) as u32;
@@ -611,24 +611,24 @@ requires pos <= 508, target_off <= 512 {
 machine patch_block_fixups(out: @mutable OutputBuffer, start_fixup: u64) -> bool {
     walk(out, start_fixup)
     machine walk(out: @mutable OutputBuffer, i: u64) -> bool {
-        transition i < out.fixup_count && i < 32 {
+        transition i < out.fixup_count && i < 128 {
             true -> patch_one(out, i),
             _ -> true
         }
     }
     machine patch_one(out: @mutable OutputBuffer, i: u64) -> bool
-    requires i < 32 {
+    requires i < 128 {
         let f: Fixup = out.fixups[i];
         transition {
             f.kind != FIXUP_BLOCK -> walk(out, i + 1),
-            f.target_id < 16 && f.patch_pos <= 508 && f.patch_pos + 4 <= out.len -> load_target(out, i, f.patch_pos, f.target_id),
+            f.target_id < 16 && f.patch_pos <= 4092 && f.patch_pos + 4 <= out.len -> load_target(out, i, f.patch_pos, f.target_id),
             _ -> false
         }
     }
     machine load_target(out: @mutable OutputBuffer, i: u64, pos: u64, tblk: u64) -> bool
-    requires i < 32, pos <= 508, tblk < 16 {
+    requires i < 128, pos <= 4092, tblk < 16 {
         let tgt_off: u64 = out.block_offsets[tblk];
-        transition tgt_off <= 512 && write_rel32_at(out, pos, tgt_off) {
+        transition tgt_off <= 4096 && write_rel32_at(out, pos, tgt_off) {
             true -> walk(out, i + 1),
             _ -> false
         }
@@ -650,24 +650,24 @@ public machine patch_call_fixups(out: @mutable OutputBuffer) -> bool {
         false
     }
     machine walk(out: @mutable OutputBuffer, i: u64) -> bool {
-        transition i < out.fixup_count && i < 32 {
+        transition i < out.fixup_count && i < 128 {
             true -> patch_one(out, i),
             _ -> true
         }
     }
     machine patch_one(out: @mutable OutputBuffer, i: u64) -> bool
-    requires i < 32 {
+    requires i < 128 {
         let f: Fixup = out.fixups[i];
         transition {
             f.kind != FIXUP_CALL -> walk(out, i + 1),
-            f.target_id > 0 && f.target_id < 64 && f.patch_pos <= 508 && f.patch_pos + 4 <= out.len -> load_decl(out, i, f.patch_pos, f.target_id),
+            f.target_id > 0 && f.target_id < 64 && f.patch_pos <= 4092 && f.patch_pos + 4 <= out.len -> load_decl(out, i, f.patch_pos, f.target_id),
             _ -> false
         }
     }
     machine load_decl(out: @mutable OutputBuffer, i: u64, pos: u64, did: u64) -> bool
-    requires i < 32, pos <= 508, did < 64 {
+    requires i < 128, pos <= 4092, did < 64 {
         let tgt_off: u64 = out.decl_offsets[did];
-        transition out.decl_emitted[did] == 1 && tgt_off <= 512 && write_rel32_at(out, pos, tgt_off) {
+        transition out.decl_emitted[did] == 1 && tgt_off <= 4096 && write_rel32_at(out, pos, tgt_off) {
             true -> walk(out, i + 1),
             _ -> false
         }

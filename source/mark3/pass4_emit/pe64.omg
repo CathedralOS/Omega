@@ -48,8 +48,8 @@ use pass3_check/check.omg as chk;
 use pass4_emit/emit.omg as emit;
 
 public data Pe64Image {
-    bytes: [u8; 1536]; // Fixed 3-sector PE32+ image (0x600 bytes).
-    len: u64;          // Always 1536 when ok == true, 0 when ok == false.
+    bytes: [u8; 5120]; // Fixed 10-sector PE32+ image: 512B hdr + 4096B .text + 512B .idata (0x1400 B).
+    len: u64;          // Always 5120 when ok == true, 0 when ok == false.
     ok: bool;
 }
 
@@ -58,31 +58,31 @@ public machine reset_pe64(img: @mutable Pe64Image) {
     img.ok = false;
     zero(img, 0);
     machine zero(img: @mutable Pe64Image, i: u64) {
-        transition i < 1536 {
+        transition i < 5120 {
             true -> step(img, i),
             _ -> {}
         }
     }
     machine step(img: @mutable Pe64Image, i: u64)
-    requires i < 1536 {
+    requires i < 5120 {
         img.bytes[i] = 0;
         transition { _ -> zero(img, i + 1) }
     }
 }
 
 machine put_u8(img: @mutable Pe64Image, pos: u64, v: u8)
-requires pos < 1536 {
+requires pos < 5120 {
     img.bytes[pos] = v;
 }
 
 machine put_u16(img: @mutable Pe64Image, pos: u64, v: u16)
-requires pos < 1535 {
+requires pos < 5119 {
     img.bytes[pos]     = (v & 255) as u8;
     img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
 }
 
 machine put_u32(img: @mutable Pe64Image, pos: u64, v: u32)
-requires pos < 1533 {
+requires pos < 5117 {
     img.bytes[pos]     = (v & 255) as u8;
     img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
     img.bytes[pos + 2] = ((v >> 16) & 255) as u8;
@@ -90,7 +90,7 @@ requires pos < 1533 {
 }
 
 machine put_u64(img: @mutable Pe64Image, pos: u64, v: u64)
-requires pos < 1529 {
+requires pos < 5113 {
     put_u32(img, pos, (v & 4294967295) as u32);
     put_u32(img, pos + 4, ((v >> 32) & 4294967295) as u32);
 }
@@ -98,13 +98,13 @@ requires pos < 1529 {
 machine copy_slice(img: @mutable Pe64Image, dst_pos: u64, src: @[u8]) {
     walk(img, dst_pos, src, 0);
     machine walk(img: @mutable Pe64Image, dst_pos: u64, src: @[u8], i: u64) {
-        transition i < src.length && dst_pos < 1536 && i < 1536 - dst_pos {
+        transition i < src.length && dst_pos < 5120 && i < 5120 - dst_pos {
             true -> step(img, dst_pos, src, i),
             _ -> {}
         }
     }
     machine step(img: @mutable Pe64Image, dst_pos: u64, src: @[u8], i: u64)
-    requires i < src.length, dst_pos < 1536, i < 1536 - dst_pos {
+    requires i < src.length, dst_pos < 5120, i < 5120 - dst_pos {
         img.bytes[dst_pos + i] = src[i];
         transition { _ -> walk(img, dst_pos, src, i + 1) }
     }
@@ -128,7 +128,7 @@ machine write_headers(img: @mutable Pe64Image) {
 
     // Optional Header (PE32+) at 0x98 (152..392)
     put_u16(img, 152, 523);          // 0x020B = PE32+ magic
-    put_u32(img, 156, 512);          // SizeOfCode
+    put_u32(img, 156, 4096);         // SizeOfCode = 4 KiB (8 sectors)
     put_u32(img, 160, 512);          // SizeOfInitializedData
     put_u32(img, 168, 4096);         // AddressOfEntryPoint = 0x1000
     put_u32(img, 172, 4096);         // BaseOfCode = 0x1000
@@ -154,52 +154,52 @@ machine write_headers(img: @mutable Pe64Image) {
     put_u32(img, 360, 8248);         // RVA 0x2038
     put_u32(img, 364, 16);           // Size = 16 bytes
 
-    // Section 1: ".text" at 0x188 (392..432)
+    // Section 1: ".text" at 0x188 (392..432) — 8 sectors (4 KiB)
     let s_text: [u8; 5] = ".text";
     copy_slice(img, 392, @s_text[..]);
-    put_u32(img, 400, 512);          // VirtualSize
+    put_u32(img, 400, 4096);         // VirtualSize = 0x1000
     put_u32(img, 404, 4096);         // VirtualAddress = 0x1000
-    put_u32(img, 408, 512);          // SizeOfRawData = 0x200
+    put_u32(img, 408, 4096);         // SizeOfRawData = 0x1000
     put_u32(img, 412, 512);          // PointerToRawData = 0x200
     put_u32(img, 428, 1610612768);   // 0x60000020 = CODE | EXECUTE | READ
 
-    // Section 2: ".idata" at 0x1B0 (432..472)
+    // Section 2: ".idata" at 0x1B0 (432..472) — file offset 0x1200 (4608), RVA 0x2000
     let s_idata: [u8; 6] = ".idata";
     copy_slice(img, 432, @s_idata[..]);
     put_u32(img, 440, 512);          // VirtualSize
     put_u32(img, 444, 8192);         // VirtualAddress = 0x2000
     put_u32(img, 448, 512);          // SizeOfRawData = 0x200
-    put_u32(img, 452, 1024);         // PointerToRawData = 0x400
+    put_u32(img, 452, 4608);         // PointerToRawData = 0x1200
     put_u32(img, 468, 3221225536);   // 0xC0000040 = INITIALIZED_DATA | READ | WRITE
 }
 
 machine write_idata(img: @mutable Pe64Image) {
-    // Sector 2 starts at file offset 0x400 (1024), RVA 0x2000 (8192).
+    // Sector 9 starts at file offset 0x1200 (4608), RVA 0x2000 (8192).
     // Import Directory Entry 0 (KERNEL32.dll):
-    put_u32(img, 1024, 8232);        // OriginalFirstThunk (ILT) = 0x2028
-    put_u32(img, 1036, 8264);        // Name RVA = 0x2048
-    put_u32(img, 1040, 8248);        // FirstThunk (IAT) = 0x2038
+    put_u32(img, 4608, 8232);        // OriginalFirstThunk (ILT) = 0x2028
+    put_u32(img, 4620, 8264);        // Name RVA = 0x2048
+    put_u32(img, 4624, 8248);        // FirstThunk (IAT) = 0x2038
 
-    // ILT at 0x428 (1064, RVA 0x2028) & IAT at 0x438 (1080, RVA 0x2038):
-    put_u64(img, 1064, 8280);        // Hint/Name RVA = 0x2058
-    put_u64(img, 1080, 8280);        // Hint/Name RVA = 0x2058
+    // ILT at 0x1228 (4648, RVA 0x2028) & IAT at 0x1238 (4664, RVA 0x2038):
+    put_u64(img, 4648, 8280);        // Hint/Name RVA = 0x2058
+    put_u64(img, 4664, 8280);        // Hint/Name RVA = 0x2058
 
-    // DLL Name at 0x448 (1096, RVA 0x2048):
+    // DLL Name at 0x1248 (4680, RVA 0x2048):
     let dll_name: [u8; 12] = "KERNEL32.dll";
-    copy_slice(img, 1096, @dll_name[..]);
+    copy_slice(img, 4680, @dll_name[..]);
 
-    // Hint/Name at 0x458 (1112, RVA 0x2058): u16(0) + "ExitProcess\0"
+    // Hint/Name at 0x1258 (4696, RVA 0x2058): u16(0) + "ExitProcess\0"
     let fn_name: [u8; 11] = "ExitProcess";
-    copy_slice(img, 1114, @fn_name[..]);
+    copy_slice(img, 4698, @fn_name[..]);
 }
 
 machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off: u64) -> bool {
-    transition out.ok && out.len <= 494 && main_off < out.len {
+    transition out.ok && out.len <= 4078 && main_off < out.len {
         true -> do_write(img, out, main_off),
         _ -> false
     }
     machine do_write(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off: u64) -> bool
-    requires out.len <= 494, main_off < out.len {
+    requires out.len <= 4078, main_off < out.len {
         // 18-byte `_start` stub at 0x200 (RVA 0x1000):
         //   0..4:  48 83 EC 28          sub rsp, 40
         //   4..9:  E8 <rel32>           call main (target = 18 + main_off, next_pc = 9 => rel = 9 + main_off)
@@ -217,14 +217,14 @@ machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off
         true
     }
     machine copy_code(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 494 {
-        transition i < out.len && i < 494 {
+    requires out.len <= 4078 {
+        transition i < out.len && i < 4078 {
             true -> step(img, out, i),
             _ -> {}
         }
     }
     machine step(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 494, i < 494 {
+    requires out.len <= 4078, i < 4078 {
         img.bytes[530 + i] = out.bytes[i];
         transition { _ -> copy_code(img, out, i + 1) }
     }
@@ -252,7 +252,7 @@ public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mu
         }
     }
     machine mark_ok(img: @mutable Pe64Image) -> bool {
-        img.len = 1536;
+        img.len = 5120;
         img.ok = true;
         true
     }
@@ -363,5 +363,5 @@ public machine lifecycle_example() -> bool {
     let mutable img: Pe64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     compile_program_to_pe64(@src[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out, @mutable img)
-        && img.ok && img.len == 1536 && img.bytes[0] == 77 && img.bytes[1] == 90
+        && img.ok && img.len == 5120 && img.bytes[0] == 77 && img.bytes[1] == 90
 }

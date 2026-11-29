@@ -23,20 +23,20 @@ machine hex_nibble(n: u8) -> u8 {
     }
 }
 
-machine dump_pe64_hex(img: @|pe64|::Pe64Image) reaches |process_authority|::StandardOutput {
-    |console|::Console::write_line("--- BEGIN PE64 HEX (add100(42) -> exit 142) ---");
+machine dump_pe64_hex(label: @[u8], img: @|pe64|::Pe64Image) reaches |process_authority|::StandardOutput {
+    |console|::Console::write_line(label);
     row(img, 0);
     |console|::Console::write_line("--- END PE64 HEX ---");
 
     machine row(img: @|pe64|::Pe64Image, off: u64) reaches |process_authority|::StandardOutput {
-        transition off <= 1504 {
+        transition off <= 5088 {
             true -> emit_row(img, off),
             _ -> {}
         }
     }
 
     machine emit_row(img: @|pe64|::Pe64Image, off: u64) reaches |process_authority|::StandardOutput
-    requires off <= 1504 {
+    requires off <= 5088 {
         let mutable line: [u8; 64];
         fill(img, off, 0, @mutable line);
         |console|::Console::write_line(@line[..]);
@@ -44,7 +44,7 @@ machine dump_pe64_hex(img: @|pe64|::Pe64Image) reaches |process_authority|::Stan
     }
 
     machine fill(img: @|pe64|::Pe64Image, off: u64, k: u64, line: @mutable [u8; 64])
-    requires off <= 1504 {
+    requires off <= 5088 {
         transition k < 32 {
             true -> step_f(img, off, k, line),
             _ -> {}
@@ -52,7 +52,7 @@ machine dump_pe64_hex(img: @|pe64|::Pe64Image) reaches |process_authority|::Stan
     }
 
     machine step_f(img: @|pe64|::Pe64Image, off: u64, k: u64, line: @mutable [u8; 64])
-    requires off <= 1504, k < 32 {
+    requires off <= 5088, k < 32 {
         let b: u8 = img.bytes[off + k];
         let hi: u8 = (b >> 4) & 15;
         let lo: u8 = b & 15;
@@ -118,11 +118,26 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
     }
 
     machine all_pass(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable |pe64|::Pe64Image) {
-        |console|::Console::write_line("PASS [Layer 6 — pass4_emit/pe64_test.omg + elf64]: 7/7 groups passed");
-        |console|::Console::write_line("ALL 6 MARK III LAYERS PASSED (51/51 groups).");
-        let demo: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
-        _ = |pe64|::compile_program_to_pe64(@demo[..], ts, prog, ir, cs, out, img);
-        dump_pe64_hex(img);
+        |console|::Console::write_line("PASS [Layer 6 — pass4_emit/pe64_test.omg + elf64]: 8/8 groups passed");
+        |console|::Console::write_line("ALL 6 MARK III LAYERS PASSED (52/52 groups).");
+
+        // Emit 3 native Windows PE32+ binaries to execute on host silicon:
+        let demo1: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
+        _ = |pe64|::compile_program_to_pe64(@demo1[..], ts, prog, ir, cs, out, img);
+        dump_pe64_hex("--- BEGIN PE64 DEMO1 (add100 -> 142) ---", img);
+
+        let demo2: [u8; 217] = "machine main() -> u8 { let base: u8 = match 3 < 5 { true -> 10, _ -> 20 }; walk(0, base) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 100 { transition i < 5 { true -> walk(i + 1, acc), _ -> acc + i } } }";
+        _ = |pe64|::compile_program_to_pe64(@demo2[..], ts, prog, ir, cs, out, img);
+        dump_pe64_hex("--- BEGIN PE64 DEMO2 (tco_loop+match -> 15) ---", img);
+
+        let demo3: [u8; 183] = "data Point { x: u8; y: u8; } machine set_x(p: @mutable Point, v: u8) { p.x = v; } machine main() -> u8 { let mutable pt: Point = Point { x: 10, y: 20 }; set_x(@mutable pt, 77); pt.x }";
+        _ = |pe64|::compile_program_to_pe64(@demo3[..], ts, prog, ir, cs, out, img);
+        dump_pe64_hex("--- BEGIN PE64 DEMO3 (mut_borrow -> 77) ---", img);
+
+        let demo4: [u8; 364] = "const BASE: u8 = 10; data Acc { total: u8; step: u8; } machine apply(a: @mutable Acc, v: u8) requires v <= 50 { a.total = v + BASE; a.step = v; } machine main() -> u8 { let mutable code: [u8; 4]; code[1] = 44; let mutable st: Acc = Acc { total: 0, step: 0 }; let x: u8 = code[1]; let v: u8 = match x <= 50 { true -> 44, _ -> 10 }; apply(@mutable st, v); st.total }";
+        _ = |pe64|::compile_program_to_pe64(@demo4[..], ts, prog, ir, cs, out, img);
+        dump_pe64_hex("--- BEGIN PE64 DEMO4 (const+array+match+mut_borrow -> 54) ---", img);
+
         |process_exit|::ProcessExit::exit_process(0);
     }
 
