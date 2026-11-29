@@ -40,6 +40,35 @@ enum CaptureComparison {
 }
 
 impl Backing {
+    pub(super) fn single_inline_pair<'l, 'r>(
+        &'l self,
+        other: &'r Self,
+    ) -> Option<(&'l Lineage, &'r Lineage)> {
+        let ([a], [b]) = (self.regions.as_slice(), other.regions.as_slice()) else {
+            return None;
+        };
+        if !a.place_is_exact
+            || !b.place_is_exact
+            || a.place.root != b.place.root
+            || a.origin != b.origin
+            || a.place.segments.contains(&Segment::Referent)
+            || b.place.segments.contains(&Segment::Referent)
+        {
+            return None;
+        }
+        Some((&a.place, &b.place))
+    }
+
+    pub(super) fn has_runtime_index(&self) -> bool {
+        self.regions.iter().any(|region| {
+            region
+                .place
+                .segments
+                .iter()
+                .any(|segment| matches!(segment, Segment::RuntimeIndex { .. }))
+        })
+    }
+
     /// The incoming places whose payload every captured region of this
     /// backing selects directly, when there is at least one region and each
     /// is such a selection.

@@ -1518,7 +1518,7 @@ fn partial_moves_preserve_siblings_and_exact_replacement_restores_the_parent() {
     assert!(value.available(&[field(4)]));
     let mut vacancies = Vec::new();
     value.vacancies(&mut Vec::new(), &mut vacancies);
-    assert_eq!(vacancies, [vec![field(1), field(2)]]);
+    assert_eq!(vacancies, [static_path(&[field(1), field(2)])]);
     value.set(&[field(1), field(2)], true);
     assert_eq!(value, Region::new(true));
 }
@@ -1537,7 +1537,10 @@ fn a_join_owns_only_what_every_arrival_still_owns() {
     assert_eq!(Region::new(true).intersection(&moved_a), moved_a);
     let mut vacancies = Vec::new();
     joined.vacancies(&mut Vec::new(), &mut vacancies);
-    assert_eq!(vacancies, [vec![field(1)], vec![field(2)]]);
+    assert_eq!(
+        vacancies,
+        [static_path(&[field(1)]), static_path(&[field(2)])]
+    );
 }
 
 #[test]
@@ -1552,7 +1555,7 @@ fn a_component_partition_keeps_fields_live_without_recreating_the_wrapper() {
     assert!(region.available(&[field(2)]));
     let mut vacancies = Vec::new();
     region.vacancies(&mut Vec::new(), &mut vacancies);
-    assert_eq!(vacancies, [vec![field(1)]]);
+    assert_eq!(vacancies, [static_path(&[field(1)])]);
     region.set(&[field(1)], true);
     assert!(!region.available(&[]));
     assert!(region.available(&[field(1)]));
@@ -1678,6 +1681,7 @@ fn owned_analysis(types: &[StructuralTypeDeclaration]) -> Analysis<'_> {
         unavailable: Vec::new(),
         unavailable_roots: vec![None],
         stores: Vec::new(),
+        index_relations: None,
         verify_stores: false,
         references: None,
         body: None,
@@ -2412,4 +2416,387 @@ fn one_walk_with_claims_answers_verify_and_verify_claims_alone() {
         ]
     );
     assert_eq!(stops, [false, false, false, true, true, false, false]);
+}
+
+#[test]
+fn structural_case_arm_forwarded_argument_stays_live_across_preceding_edge() {
+    use semantic_vocabulary::{StructuralCaseId, StructuralPlaceKind};
+    use terminal_psi::{
+        Block, BoundaryParameterKind, MachineContract, Operation, OperationKind, OperationResult,
+        StructuralCaseDeclaration, StructuralCaseSuccessorEdge, StructuralMultiplicity,
+        StructuralOperationResult, StructuralParameterDeclaration, StructuralPlaceDeclaration,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex as Identity,
+        TerminalModule, Terminator,
+    };
+
+    let base = reconvergence_types()[2].clone();
+    let sum_type = StructuralTypeDeclaration {
+        id: id(1),
+        identity: Identity(1),
+        shape: StructuralTypeShape::Sum {
+            cases: vec![
+                StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralCaseId::new(1).unwrap(),
+                    identity: Identity(10),
+                    fields: Vec::new(),
+                },
+                StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralCaseId::new(2).unwrap(),
+                    identity: Identity(11),
+                    fields: Vec::new(),
+                },
+            ],
+        },
+        ..base.clone()
+    };
+    let value_type = StructuralTypeDeclaration {
+        id: id(2),
+        identity: Identity(2),
+        ..base
+    };
+
+    let param = |place, position, structural_type, access| StructuralParameterDeclaration {
+        place,
+        position,
+        structural_type,
+        multiplicity: StructuralMultiplicity::Affine,
+        access,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    };
+
+    // Block 1 jumps to Block 2 without mentioning `value` (place 2).
+    // Block 2's only use of `value` is forwarding it on Case 1 of a StructuralCase
+    // terminator to Block 3; Case 2 goes to Block 4 (returns Unit).
+    // Before sharing `Terminator::execution_storage_uses`, `live_entries` dropped
+    // `StructuralCase` arm arguments and prematurely disposed `value` on edge 1.
+    let build_machine = |consume_before_jump: bool| {
+        let mut contract = MachineContract::empty(id(1));
+        contract.structural_parameters = vec![
+            param(id(1), 0, id(1), StructuralAccess::Owned),
+            param(id(2), 1, id(2), StructuralAccess::Owned),
+        ];
+        contract.parameter_order = vec![
+            BoundaryParameterKind::Structural,
+            BoundaryParameterKind::Structural,
+        ];
+        let mut places = vec![
+            StructuralPlaceDeclaration {
+                id: id(1),
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            },
+            StructuralPlaceDeclaration {
+                id: id(2),
+                kind: StructuralPlaceKind::Parameter { position: 1 },
+            },
+            StructuralPlaceDeclaration {
+                id: id(3),
+                kind: StructuralPlaceKind::BlockParameter {
+                    block: id(3),
+                    position: 0,
+                },
+            },
+        ];
+        let mut block1 = Block::plain(
+            id(1),
+            Vec::new(),
+            Terminator::Jump {
+                edge: id(1),
+                target: id(2),
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        if consume_before_jump {
+            places.push(StructuralPlaceDeclaration {
+                id: id(4),
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: id(1),
+                    structural_type: id(2),
+                },
+            });
+            block1.operations.push(Operation::unsuspended(
+                id(1),
+                OperationResult::Structural(StructuralOperationResult {
+                    place: id(4),
+                    structural_type: id(2),
+                    multiplicity: StructuralMultiplicity::Affine,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                    qualification_establishments: Vec::new(),
+                    claims: Vec::new(),
+                }),
+                OperationKind::MoveStructuralValue {
+                    source: StructuralArgument::whole(id(2), StructuralAccess::Owned),
+                },
+            ));
+        }
+        let block2 = Block::plain(
+            id(2),
+            Vec::new(),
+            Terminator::StructuralCase {
+                source: id(1),
+                path: Vec::new(),
+                cases: vec![
+                    StructuralCaseSuccessorEdge {
+                        edge: id(2),
+                        target: id(3),
+                        case: StructuralCaseId::new(1).unwrap(),
+                        payload_fields: Vec::new(),
+                        structural_arguments: vec![StructuralArgument::whole(
+                            id(2),
+                            StructuralAccess::Owned,
+                        )],
+                        cleanup_actions: Vec::new(),
+                    },
+                    StructuralCaseSuccessorEdge {
+                        edge: id(3),
+                        target: id(4),
+                        case: StructuralCaseId::new(2).unwrap(),
+                        payload_fields: Vec::new(),
+                        structural_arguments: Vec::new(),
+                        cleanup_actions: Vec::new(),
+                    },
+                ],
+            },
+        );
+        let mut block3 = Block::plain(
+            id(3),
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: id(4),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        block3.structural_parameters = vec![param(id(3), 0, id(2), StructuralAccess::Owned)];
+        let block4 = Block::plain(
+            id(4),
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: id(5),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        let mut module = TerminalModule::for_entry(id(1));
+        module.types.structural_types = vec![sum_type.clone(), value_type.clone()];
+        module.machines = vec![TerminalMachine {
+            assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            id: id(1),
+            attachment: None,
+            ranked_scc: None,
+            contract,
+            structural_places: places,
+            call_formations: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: id(1),
+            blocks: vec![block1, block2, block3, block4],
+        }];
+        module
+    };
+
+    // Positive twin: `value` (place 2) survives edge 1 untouched, transfers on
+    // Case 1 (edge 2) without disposal, and is disposed on Case 2 (edge 3).
+    let module = build_machine(false);
+    let planned = plan_in(&module, id(1)).expect("case arm argument must keep place 2 live");
+    assert!(
+        planned.unavailable.is_empty(),
+        "unexpected unavailable: {:?}",
+        planned.unavailable
+    );
+    let edge1_cleanup = planned
+        .cleanup
+        .iter()
+        .find(|(edge, _)| *edge == id(1))
+        .map(|(_, actions)| actions.as_slice())
+        .unwrap_or(&[]);
+    assert!(
+        edge1_cleanup.is_empty(),
+        "edge 1 must not dispose place 2 before StructuralCase forwards it: {edge1_cleanup:?}"
+    );
+    let edge2_cleanup = planned
+        .cleanup
+        .iter()
+        .find(|(edge, _)| *edge == id(2))
+        .map(|(_, actions)| actions.as_slice())
+        .unwrap_or(&[]);
+    assert!(
+        !edge2_cleanup.iter().any(|action| action.place() == id(2)),
+        "Case 1 transfers place 2 rather than disposing it: {edge2_cleanup:?}"
+    );
+    let edge3_cleanup = planned
+        .cleanup
+        .iter()
+        .find(|(edge, _)| *edge == id(3))
+        .map(|(_, actions)| actions.as_slice())
+        .unwrap_or(&[]);
+    assert!(
+        edge3_cleanup.iter().any(|action| action.place() == id(2)),
+        "Case 2 must dispose place 2 when it does not forward it: {edge3_cleanup:?}"
+    );
+
+    // Negative twin: moving `value` in Block 1 makes the Case 1 forward read
+    // unavailable storage.
+    let invalid = build_machine(true);
+    let planned = plan_in(&invalid, id(1)).expect("planning records the unavailable forward");
+    assert!(
+        planned.unavailable.iter().any(|item| {
+            item.place == id(2)
+                && item.site == Site::Edge(id(2))
+                && item.reason == UnavailableReason::Use
+        }),
+        "expected unavailable forward at Case 1 edge: {:?}",
+        planned.unavailable
+    );
+}
+
+#[test]
+fn structural_case_arm_keeps_forwarded_borrowed_address_live() {
+    use semantic_vocabulary::{StructuralCaseId, StructuralPlaceKind};
+    use terminal_psi::{
+        Block, BoundaryParameterKind, MachineContract, StructuralCaseDeclaration,
+        StructuralCaseSuccessorEdge, StructuralParameterDeclaration, StructuralPlaceDeclaration,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex as Identity,
+        Terminator,
+    };
+
+    let base = reconvergence_types()[2].clone();
+    let sum_type = StructuralTypeDeclaration {
+        id: id(1),
+        identity: Identity(1),
+        shape: StructuralTypeShape::Sum {
+            cases: vec![StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: StructuralCaseId::new(1).unwrap(),
+                identity: Identity(10),
+                fields: Vec::new(),
+            }],
+        },
+        ..base.clone()
+    };
+    let borrowed_type = StructuralTypeDeclaration {
+        id: id(2),
+        identity: Identity(2),
+        ..base
+    };
+    let param = |place, position, structural_type, access| StructuralParameterDeclaration {
+        place,
+        position,
+        structural_type,
+        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+        access,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+    };
+
+    let mut contract = MachineContract::empty(id(1));
+    contract.structural_parameters = vec![
+        param(id(1), 0, id(1), StructuralAccess::Owned),
+        param(id(2), 1, id(2), StructuralAccess::MutableBorrow),
+    ];
+    contract.parameter_order = vec![
+        BoundaryParameterKind::Structural,
+        BoundaryParameterKind::Structural,
+    ];
+    let block1 = Block::plain(
+        id(1),
+        Vec::new(),
+        Terminator::Jump {
+            edge: id(1),
+            target: id(2),
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: vec![StructuralArgument::whole(
+                id(2),
+                StructuralAccess::MutableBorrow,
+            )],
+            cleanup_actions: Vec::new(),
+        },
+    );
+    let mut block2 = Block::plain(
+        id(2),
+        Vec::new(),
+        Terminator::StructuralCase {
+            source: id(1),
+            path: Vec::new(),
+            cases: vec![StructuralCaseSuccessorEdge {
+                edge: id(2),
+                target: id(3),
+                case: StructuralCaseId::new(1).unwrap(),
+                payload_fields: Vec::new(),
+                structural_arguments: vec![StructuralArgument::whole(
+                    id(3),
+                    StructuralAccess::MutableBorrow,
+                )],
+                cleanup_actions: Vec::new(),
+            }],
+        },
+    );
+    block2.structural_parameters = vec![param(id(3), 0, id(2), StructuralAccess::MutableBorrow)];
+    let mut block3 = Block::plain(
+        id(3),
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge: id(3),
+            cleanup_actions: Vec::new(),
+        },
+    );
+    block3.structural_parameters = vec![param(id(4), 0, id(2), StructuralAccess::MutableBorrow)];
+    let machine = TerminalMachine {
+        assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+        id: id(1),
+        attachment: None,
+        ranked_scc: None,
+        contract,
+        structural_places: vec![
+            StructuralPlaceDeclaration {
+                id: id(1),
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            },
+            StructuralPlaceDeclaration {
+                id: id(2),
+                kind: StructuralPlaceKind::Parameter { position: 1 },
+            },
+            StructuralPlaceDeclaration {
+                id: id(3),
+                kind: StructuralPlaceKind::BlockParameter {
+                    block: id(2),
+                    position: 0,
+                },
+            },
+            StructuralPlaceDeclaration {
+                id: id(4),
+                kind: StructuralPlaceKind::BlockParameter {
+                    block: id(3),
+                    position: 0,
+                },
+            },
+        ],
+        call_formations: Vec::new(),
+        block_entry_claims: Vec::new(),
+        loan_completions: Vec::new(),
+        content_identity_reshuffles: Vec::new(),
+        content_partition_compositions: Vec::new(),
+        entry: id(1),
+        blocks: vec![block1, block2, block3],
+    };
+    let types = [sum_type, borrowed_type];
+    let liveness = borrowed_address_liveness(&machine, &types).unwrap();
+    assert!(liveness.is_address_header(id(3)));
+    assert_eq!(
+        liveness.is_live(id(3), (id(2), 0)),
+        Some(true),
+        "borrowed header forwarded by a StructuralCase arm must be live at that terminator"
+    );
 }
