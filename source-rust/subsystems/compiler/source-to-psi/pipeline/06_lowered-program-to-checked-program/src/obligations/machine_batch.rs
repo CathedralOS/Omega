@@ -24,8 +24,22 @@ pub(crate) fn check<T: Send>(
     let mode = activity.mode();
     let first_failure = AtomicU64::new(u64::MAX);
     // Queue references, not prepared contexts or copies of body payloads.
-    // Individual jobs remain stealable even when a few bodies dominate cost.
-    let jobs: Vec<_> = tables.iter_mut().collect();
+    // Sort largest machines first (LPT) so dominant bodies start immediately
+    // on workers instead of forming a late serial tail, then restore identity
+    // order before returning.
+    let mut jobs: Vec<_> = tables.iter_mut().collect();
+    jobs.sort_unstable_by(|(a_id, a_tables), (b_id, b_tables)| {
+        (
+            b_tables.obligations.len(),
+            b_tables.knowledge.len(),
+            a_id.get(),
+        )
+            .cmp(&(
+                a_tables.obligations.len(),
+                a_tables.knowledge.len(),
+                b_id.get(),
+            ))
+    });
     let mut checked: Vec<_> = jobs
         .into_par_iter()
         .with_max_len(1)
@@ -41,6 +55,7 @@ pub(crate) fn check<T: Send>(
             (id, verdict.map(Some), activity)
         })
         .collect();
+    checked.sort_unstable_by_key(|(id, _, _)| *id);
     // Count every completed job before selecting the first refusal, including
     // searches in later jobs that finished before cancellation reached them.
     for (_, _, searched) in &mut checked {

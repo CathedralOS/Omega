@@ -79,8 +79,7 @@ use terminal_psi::{ContractClause, InvocationReturnValue, TerminalMachine, Termi
 use terminal_semantics::CanonicalScalarGoal;
 
 use crate::{
-    Bindings, Unbound, decide, entry_inputs, joins, prove, refusal, returned_for_result,
-    terminal_machine,
+    Bindings, Unbound, entry_inputs, joins, prove, refusal, returned_for_result, terminal_machine,
 };
 
 /// Adds a proved result summary to the contract of each machine in
@@ -739,31 +738,36 @@ fn summarize<'module>(
             // a cast, a sum or a shift of bounded formals has no fact of its own
             // to project, only the bounds its definition gives it.
             if let ScalarType::Integer(integer) = result.scalar_type() {
-                let Ok(known) = knowledge.narrowed_for_values(
-                    &prepared.graph,
-                    &scratch,
-                    id,
-                    Construct::Obligation(row_identity(0)?),
-                    point,
-                    &[value],
-                ) else {
-                    return Ok(None);
-                };
-                let mut prover = prove::Prover::new(
-                    &prepared.context,
-                    &known.assumptions,
-                    &known.axioms,
-                    &scratch.values,
-                    activity,
-                );
-                // A caller's goal on this result then depends on an operation
-                // the integer rules do not reach, whatever is described of it.
-                if prover.value_beyond_rules(value, &beyond) {
-                    *result_beyond = true;
+                let need_bounds = lowest.is_some() || highest.is_some();
+                if need_bounds || !*result_beyond {
+                    let Ok(known) = knowledge.narrowed_for_values(
+                        &prepared.graph,
+                        &scratch,
+                        id,
+                        Construct::Obligation(row_identity(0)?),
+                        point,
+                        &[value],
+                    ) else {
+                        return Ok(None);
+                    };
+                    let mut prover = prove::Prover::new(
+                        &prepared.context,
+                        &known.assumptions,
+                        &known.axioms,
+                        &scratch.values,
+                        activity,
+                    );
+                    // A caller's goal on this result then depends on an operation
+                    // the integer rules do not reach, whatever is described of it.
+                    if !*result_beyond && prover.value_beyond_rules(value, &beyond) {
+                        *result_beyond = true;
+                    }
+                    if need_bounds {
+                        let (lower, upper) = prover.literal_bounds(value);
+                        lowest = widest(lowest, lower, integer, std::cmp::Ordering::Less);
+                        highest = widest(highest, upper, integer, std::cmp::Ordering::Greater);
+                    }
                 }
-                let (lower, upper) = prover.literal_bounds(value);
-                lowest = widest(lowest, lower, integer, std::cmp::Ordering::Less);
-                highest = widest(highest, upper, integer, std::cmp::Ordering::Greater);
             }
             if let Some(values) = &mut choices {
                 if let Some(value) = result_choice(&parts, result) {
@@ -831,16 +835,18 @@ fn summarize<'module>(
             (Some((id, _)), Some(value)) => returned_for_result(&summary, *id, value),
             _ => summary.clone(),
         };
-        if decide(
+        if crate::decide_indexed(
             &prepared.context,
             &prepared.graph,
             &scratch,
+            &mut knowledge,
             id,
             row_identity(index + 1)?,
             ProgramPoint::Edge(*edge),
             goal,
             &beyond,
             activity,
+            None,
         )
         .is_err()
         {
