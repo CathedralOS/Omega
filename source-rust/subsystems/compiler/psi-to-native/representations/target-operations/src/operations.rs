@@ -456,6 +456,7 @@ pub enum TargetUnitOperation {    InstallStaticInterrupt {
         callee: MachineId,
         call_plan: CallPlan,
         arguments: Vec<TargetStructuralArgument>,
+        claim_transfers: Vec<ClaimTransfer>,
         // Exact source-checked prerequisites authenticated at native receiving.
         requirement_obligations: Vec<semantic_vocabulary::ObligationId>,
     },
