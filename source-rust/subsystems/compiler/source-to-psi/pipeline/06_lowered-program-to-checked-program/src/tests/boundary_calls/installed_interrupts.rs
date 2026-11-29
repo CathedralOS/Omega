@@ -29,6 +29,7 @@ fn two_interrupt_installers_keep_their_actual_receiving_registrar_and_callback()
         core!("interrupt.omg"),
         core!("layout.omg"),
         core!("nat.omg"),
+        core!("never.omg"),
         core!("option.omg"),
         core!("reflect/reflect.omg"),
         core!("representation.omg"),

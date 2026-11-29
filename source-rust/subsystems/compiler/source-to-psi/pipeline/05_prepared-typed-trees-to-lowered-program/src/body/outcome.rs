@@ -805,7 +805,12 @@ impl<'b> Walk<'b> {
                                 .services
                                 .extend(row.iter().copied());
                         }
-                        return Ok(true);
+                        return Ok(!crate::body::inhabitation::excludes_result(
+                            self.inhabitation,
+                            signature.result,
+                        ) && !terminal_semantics::inhabitation::predicates_are_false(
+                            &signature.ensures,
+                        ));
                     }
                     CallTarget::Boundary { boundary } => {
                         let signature = self.signatures.invocation(
@@ -840,9 +845,14 @@ impl<'b> Walk<'b> {
                                 .services
                                 .extend(row.iter().copied());
                         }
-                        return Ok(required_contract.is_some()
+                        return Ok(!crate::body::inhabitation::excludes_result(
+                            self.inhabitation,
+                            signature.result,
+                        ) && !terminal_semantics::inhabitation::predicates_are_false(
+                            &signature.ensures,
+                        ) && (required_contract.is_some()
                             || self.signatures.completion(*boundary, machine)?
-                                == semantic_vocabulary::BoundaryCompletion::NormalReturn);
+                                == semantic_vocabulary::BoundaryCompletion::NormalReturn));
                     }
                     CallTarget::Machine(_) => {}
                 }

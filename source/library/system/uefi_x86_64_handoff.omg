@@ -1,3 +1,4 @@
+use {omega}/language/core/never.omg;
 use targets/uefi_x86_64/tables.omg;
 use targets/uefi_x86_64/handoff.omg as legs;
 
@@ -63,10 +64,10 @@ public boundary trait UefiBootServices {
 // (wiki/spec/language/machines.md#supply), so no package declares a machine
 // for them; the compiler's catalog has no entry for them yet.
 public boundary trait UefiOsHandoffTermination {
-    machine transfer()
+    machine transfer() -> |never|::Never
         reaches UefiOsHandoffTermination
         crashes none;
-    machine firmware_return(status: u64)
+    machine firmware_return(status: u64) -> |never|::Never
         reaches UefiOsHandoffTermination
         crashes none;
 }
@@ -95,13 +96,13 @@ public data UefiOsHandoffLegs<'table> {
 // The authored cycle's terminal stages, which call the compiler-owned
 // `UefiOsHandoffTermination` edges directly.
 public data UefiOsHandoffTerminal { }
-public machine uefi_os_handoff_terminal_firmware_return(uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal, status: u64)
+public machine uefi_os_handoff_terminal_firmware_return(uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal, status: u64) -> |never|::Never
     reaches UefiOsHandoffTermination
     invokes UefiOsHandoffTermination
 {
     UefiOsHandoffTermination::firmware_return(status);
 }
-public machine uefi_os_handoff_terminal_transfer(uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal)
+public machine uefi_os_handoff_terminal_transfer(uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal) -> |never|::Never
     reaches UefiOsHandoffTermination
     invokes UefiOsHandoffTermination
 {
@@ -305,7 +306,7 @@ public machine uefi_os_handoff_cycle_complete_boot_services(uefi_os_handoff_cycl
 // Physical disposition stays at the invocation boundary. The shared source
 // cycle can also be exercised by a controlled provider without pretending to
 // execute a firmware return or an OS entry.
-public machine uefi_os_handoff_cycle_run(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle)
+public machine uefi_os_handoff_cycle_run(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> |never|::Never
     reaches UefiBootServices + UefiOsHandoffTermination
     invokes UefiBootServices
     invokes UefiOsHandoffTermination
@@ -315,12 +316,10 @@ public machine uefi_os_handoff_cycle_run(uefi_os_handoff_cycle: @mutable UefiOsH
         UefiOsHandoffDisposition::Ready -> complete(uefi_os_handoff_cycle),
         UefiOsHandoffDisposition::Rejected { status } -> returned(uefi_os_handoff_cycle, status)
     }
-    machine complete(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) {
+    machine complete(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> |never|::Never {
         |legs|::uefi_os_handoff_cycle_transfer(uefi_os_handoff_cycle);
-        transition { _ -> complete(uefi_os_handoff_cycle) }
     }
-    machine returned(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle, status: u64) {
+    machine returned(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle, status: u64) -> |never|::Never {
         |legs|::uefi_os_handoff_cycle_firmware_return(uefi_os_handoff_cycle, status);
-        transition { _ -> returned(uefi_os_handoff_cycle, status) }
     }
 }

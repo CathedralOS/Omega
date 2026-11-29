@@ -848,7 +848,24 @@ impl Lowering<'_> {
         // Both returning and terminal calls consume this same evaluated plan.
         let target = continuing!(self.evaluated_target(callee));
         let mut arguments = continuing!(self.arguments(&signature, arguments));
-        if !self.completes_normally(callee, required_contract, &arguments)? {
+        // A boundary requirement (other than canonical external completion) or a
+        // runtime callable whose declared result is proved uninhabited keeps its
+        // exact call operation, then eliminates the impossible result place so
+        // no normal continuation or cleanup edge follows.
+        let empty_operation_result = crate::body::inhabitation::excludes_result(
+            &self.records.inhabitation,
+            signature.result,
+        ) && match target {
+            EvaluatedCallTarget::Selected { .. } => true,
+            EvaluatedCallTarget::Boundary { boundary } => {
+                self.boundaries.completion(boundary)
+                    == Some(semantic_vocabulary::BoundaryCompletion::NormalReturn)
+            }
+            EvaluatedCallTarget::Machine(_) => false,
+        };
+        if !empty_operation_result
+            && !self.completes_normally(callee, required_contract, &arguments)?
+        {
             if !proof_arguments.is_empty() {
                 return Err(refuse(
                     self.id,
@@ -1018,6 +1035,11 @@ impl Lowering<'_> {
                 },
             },
         };
+        let result = if empty_operation_result {
+            signature.result
+        } else {
+            result
+        };
         let value = match result {
             Some(ValueType::Scalar(scalar_type, _)) => {
                 self.emit(operation, Some(scalar_type), kind)?
@@ -1072,6 +1094,18 @@ impl Lowering<'_> {
             );
         }
         self.returned_loans(&arguments.loans, operation)?;
+        if empty_operation_result {
+            let Value::Record(root) = value else {
+                return Err(self.internal("an empty-result call produced no structural place"));
+            };
+            let edge = self.edge(terminal_check_tables::edges::Destination::NoNormal, source)?;
+            self.terminate(Terminator::EliminateEmpty {
+                edge,
+                source: root,
+                path: Vec::new(),
+            })?;
+            return Ok(Reached::Ended(source));
+        }
         if !arguments.homes.is_empty() {
             self.retire_homes(&arguments.homes, source)?;
         }

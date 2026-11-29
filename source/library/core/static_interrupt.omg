@@ -1,5 +1,6 @@
 use assembly.omg;
 use interrupt.omg;
+use never.omg;
 use representation.omg;
 
 // Install handlers while keeping their table, stacks and shared context alive.
@@ -37,9 +38,8 @@ requires machine Valid(accepted: bool, table: @Table) -> bool reaches none termi
 
 // Ordinary work runs inside the installation's retained backing loans.
 public boundary trait StaticInterruptWork<Context> {
-    machine run(context: @Context)
+    machine run(context: @Context) -> |never|::Never
     reaches |assembly|::MachineControl + |assembly|::PortIo
-    ensures false
     crashes Trap;
 }
 
