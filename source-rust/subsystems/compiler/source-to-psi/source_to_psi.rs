@@ -83,20 +83,7 @@ pub fn compile(
     source: StageSource<'_>,
     advisories: Option<&mut Vec<Diagnostic>>,
 ) -> Result<PublishedPsi, Vec<Diagnostic>> {
-    compile_with_declaration_usage(source, advisories, None)
-}
-
-pub fn compile_with_declaration_usage(
-    source: StageSource<'_>,
-    advisories: Option<&mut Vec<Diagnostic>>,
-    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-) -> Result<PublishedPsi, Vec<Diagnostic>> {
-    compile_with_timings(
-        source,
-        advisories,
-        declaration_usage,
-        &mut CompileTimings::default(),
-    )
+    compile_with_timings(source, advisories, None, &mut CompileTimings::default())
 }
 
 pub fn compile_with_timings(
@@ -122,16 +109,13 @@ pub fn compile_for_target(
     target: &str,
     advisories: Option<&mut Vec<Diagnostic>>,
 ) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
-    compile_for_target_with_timings(source, target, advisories, &mut CompileTimings::default())
-}
-
-pub fn compile_for_target_with_timings(
-    source: StageSource<'_>,
-    target: &str,
-    advisories: Option<&mut Vec<Diagnostic>>,
-    timings: &mut CompileTimings,
-) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
-    compile_for_target_with_advisories(source, target, advisories, None, timings)
+    compile_for_target_with_advisories(
+        source,
+        target,
+        advisories,
+        None,
+        &mut CompileTimings::default(),
+    )
 }
 
 pub fn compile_for_target_with_advisories(
@@ -184,11 +168,18 @@ pub fn publish_product_source(
     }
     // The full binding roster still undergoes source checking. Only an available
     // deployment can contribute its physical calling contract to the shared Psi.
+    let realization_targets: Vec<_> = source
+        .product
+        .realization_targets
+        .iter()
+        .copied()
+        .filter(|target| calling_targets.contains(target))
+        .collect();
     let mut publication = publish_product(
         StageSource {
             parsed: source.parsed,
             product: ProductSourceInputs {
-                realization_targets: &calling_targets,
+                realization_targets: &realization_targets,
                 calling_targets: &calling_targets,
                 ..source.product
             },
@@ -201,43 +192,6 @@ pub fn publish_product_source(
     )?;
     publication.unavailable = unavailable;
     Ok(publication)
-}
-
-/// Check the source once and publish it for each of `targets`, in order.
-///
-/// Lowering and checking do not depend on which deployment is asked for, so
-/// every deployment shares one artifact and receives its own provider supply.
-/// This is how checking for one target still checks the other targets' Build
-/// rows (build/configuration.md, "Multi-target compilation").
-pub fn compile_for_targets_with_timings(
-    source: StageSource<'_>,
-    targets: &[&str],
-    advisories: Option<&mut Vec<Diagnostic>>,
-    timings: &mut CompileTimings,
-) -> Result<Vec<PublishedTargetProgram>, Vec<Diagnostic>> {
-    compile_for_targets_with_advisories(source, targets, advisories, None, timings)
-}
-
-pub fn compile_for_targets_with_advisories(
-    source: StageSource<'_>,
-    targets: &[&str],
-    advisories: Option<&mut Vec<Diagnostic>>,
-    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-    timings: &mut CompileTimings,
-) -> Result<Vec<PublishedTargetProgram>, Vec<Diagnostic>> {
-    if targets.is_empty() {
-        return Err(vec![Diagnostic::error(
-            "source publication requires at least one deployment target",
-        )]);
-    }
-    for target in targets {
-        verify_deployment(&source, target)?;
-    }
-    let publication = publish_product_source(source, advisories, declaration_usage, timings)?;
-    targets
-        .iter()
-        .map(|target| publication.for_target(target))
-        .collect()
 }
 
 pub fn review_package(

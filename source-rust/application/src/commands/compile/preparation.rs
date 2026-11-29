@@ -15,27 +15,18 @@ use std::path::Path;
 use std::rc::Rc;
 use target::TargetProfile;
 
+pub(super) struct SharedProductCheck<'a> {
+    pub stage: ProductStage<'a>,
+    pub deployments: Vec<TargetProfile>,
+    pub checked: std::cell::OnceCell<Result<project_build::CheckedProduct, Vec<Diagnostic>>>,
+    pub shared_advisories_reported: std::cell::Cell<bool>,
+}
+
 pub(super) enum PreparedProduct<'a> {
     BuildOutputs(Rc<ProductStage<'a>>),
     Psi(Rc<ProductStage<'a>>),
-    Check(Rc<ProductStage<'a>>),
+    Check(Rc<SharedProductCheck<'a>>),
     Native(Box<PublishedDeployment<'a>>),
-}
-
-// Checking and registered-test planning for an artifact-only product currently
-// take an exact target. Only native and portable requests share a source publication.
-fn shares_publication(arguments: &CompileArguments, planned: &PlannedProduct) -> bool {
-    if arguments.emit_psi.is_some() {
-        return true;
-    }
-    if arguments.check_only {
-        return false;
-    }
-    match &planned.evaluated().configuration.project_declaration {
-        Some(build_declarations::BuildDeclaration::Package(_)) => false,
-        Some(build_declarations::BuildDeclaration::Application(app)) => !app.artifact_only,
-        _ => true,
-    }
 }
 
 impl<'a> PreparedProduct<'a> {
@@ -48,25 +39,33 @@ impl<'a> PreparedProduct<'a> {
     ) -> Result<(Vec<Self>, Option<OptimizationRollbackReceipt>), Vec<Diagnostic>> {
         let mut stage = planned.product_stage(deployments)?;
         let rollback = stage.apply_rollback(&arguments.optimization_rollback);
-        let shared = if stage.artifact_only() {
-            Some(Self::BuildOutputs as fn(_) -> _)
+        let products = if stage.artifact_only() {
+            let stage = Rc::new(stage);
+            deployments
+                .iter()
+                .map(|_| Self::BuildOutputs(Rc::clone(&stage)))
+                .collect()
         } else if arguments.emit_psi.is_some() {
-            Some(Self::Psi as fn(_) -> _)
+            let stage = Rc::new(stage);
+            deployments
+                .iter()
+                .map(|_| Self::Psi(Rc::clone(&stage)))
+                .collect()
         } else if arguments.check_only
             || matches!(
                 planned.evaluated().configuration.project_declaration,
                 Some(build_declarations::BuildDeclaration::Package(_))
             )
         {
-            Some(Self::Check as fn(_) -> _)
-        } else {
-            None
-        };
-        let products = if let Some(shared) = shared {
-            let stage = Rc::new(stage);
+            let shared = Rc::new(SharedProductCheck {
+                stage,
+                deployments: deployments.to_vec(),
+                checked: std::cell::OnceCell::new(),
+                shared_advisories_reported: std::cell::Cell::new(false),
+            });
             deployments
                 .iter()
-                .map(|_| shared(Rc::clone(&stage)))
+                .map(|_| Self::Check(Rc::clone(&shared)))
                 .collect()
         } else {
             let mut advisories = Vec::new();
@@ -95,7 +94,8 @@ impl<'a> PreparedProduct<'a> {
 
     fn stage(&self) -> &ProductStage<'a> {
         match self {
-            Self::BuildOutputs(stage) | Self::Psi(stage) | Self::Check(stage) => stage,
+            Self::BuildOutputs(stage) | Self::Psi(stage) => stage,
+            Self::Check(shared) => &shared.stage,
             Self::Native(deployment) => deployment.stage(),
         }
     }
@@ -140,10 +140,9 @@ pub(super) fn prepare_targets<'a>(
         match selected {
             Ok((directory, planned)) => {
                 let output = (index, profile, directory);
-                if shares_publication(arguments, planned)
-                    && let Some(group) = products
-                        .iter_mut()
-                        .find(|group| std::ptr::eq(group.planned, planned))
+                if let Some(group) = products
+                    .iter_mut()
+                    .find(|group| std::ptr::eq(group.planned, planned))
                 {
                     group.outputs.push(output);
                 } else {
