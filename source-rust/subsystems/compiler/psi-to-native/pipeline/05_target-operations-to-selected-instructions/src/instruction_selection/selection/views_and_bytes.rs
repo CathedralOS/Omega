@@ -2330,7 +2330,7 @@ pub(crate) mod element_views {
             &[address, output],
             operation_provenance(row, vec![index, length, definition.value]),
         )?;
-        crate::instruction_selection::selection::construction::scalar_graph::structural::primitive_locals::normalize_signed_load(builder, definition, output)
+        crate::instruction_selection::selection::construction::scalar_graph::structural::primitive_locals::normalize_storage_load(builder, definition, output)
     }
 
     fn element_view_length(

@@ -660,7 +660,7 @@ pub enum LegalizedScalarInstructionKind {    InstallStaticInterrupt {
     EstablishScalarArray {
         result: terminal_psi::StructuralOperationResult,
         elements: Vec<ValueId>,
-        shape: calling_conventions::ValueShape,
+        storage: calling_conventions::terminal_layout::ScalarArrayStorage,
     },
     EstablishRecord {
         result: terminal_psi::StructuralOperationResult,

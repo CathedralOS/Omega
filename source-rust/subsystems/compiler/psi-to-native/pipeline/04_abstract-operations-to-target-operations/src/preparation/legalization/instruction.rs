@@ -382,11 +382,12 @@ pub(crate) fn project(
         Operation::EstablishScalarArray {
             result_home,
             elements,
+            storage,
             ..
         } => Kind::EstablishScalarArray {
             result: result(result_home)?,
             elements: elements.clone(),
-            shape: result_home.layout.shape(),
+            storage: *storage,
         },
         Operation::EstablishCase {
             result_home,

@@ -1369,51 +1369,7 @@ pub(crate) mod scalar_arrays {
     use super::aggregate_results::established_home;
     use crate::target_lowering::LoweringError;
     use abstract_operations::AbstractOperation;
-    use calling_conventions::ValueShape;
-    use calling_conventions::terminal_layout::StructuralLayouts;
-    use semantic_vocabulary::{ScalarType, StructuralTypeId};
     use target_operations::TargetUnitOperation;
-    use terminal_psi::StructuralTypeShape;
-
-    pub(crate) fn shape(
-        structural_type: StructuralTypeId,
-        types: &StructuralLayouts<'_>,
-    ) -> Result<(ScalarType, u64, ValueShape), LoweringError> {
-        let invalid = || LoweringError::UnsupportedStructuralArray(structural_type);
-        let mut current = structural_type;
-        let mut count = Some(1_u64);
-        let mut empty = false;
-        let mut array = false;
-        for _ in 0..types.len() {
-            match types.get(current).ok_or_else(invalid)?.shape {
-                StructuralTypeShape::FixedArray {
-                    element,
-                    length: terminal_psi::ArrayExtent::Literal(length),
-                } => {
-                    array = true;
-                    empty |= length == 0;
-                    count = count.and_then(|count| count.checked_mul(length));
-                    current = element;
-                }
-                StructuralTypeShape::PrimitiveScalar(scalar_type) if array => {
-                    let leaf =
-                        super::primitive_storage::native_shape(scalar_type).ok_or_else(invalid)?;
-                    let count = if empty { 0 } else { count.ok_or_else(invalid)? };
-                    let size = count
-                        .checked_mul(u64::from(leaf.byte_size))
-                        .and_then(|size| u32::try_from(size).ok())
-                        .ok_or_else(invalid)?;
-                    return Ok((
-                        scalar_type,
-                        count,
-                        ValueShape::integer(size, if size == 0 { 1 } else { leaf.alignment }),
-                    ));
-                }
-                _ => return Err(invalid()),
-            }
-        }
-        Err(invalid())
-    }
 
     pub(crate) fn establish(
         operation: &AbstractOperation,
@@ -1428,20 +1384,25 @@ pub(crate) mod scalar_arrays {
         else {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         };
-        let (scalar_type, count, _) = shape(result.structural_type, types)?;
-        if u64::try_from(elements.len()).ok() != Some(count)
-            || elements.iter().any(|value| {
-                !super::scalar_sources::source(*value, function, live)
-                    .is_ok_and(|source| source.scalar_type() == scalar_type)
-            })
-        {
+        let storage = types.scalar_array_storage(result.structural_type).ok_or(
+            LoweringError::UnsupportedStructuralArray(result.structural_type),
+        )?;
+        let result_home = established_home(live, *psi_operation, result, types, function.machine)?;
+        if !storage.matches(
+            result.structural_type,
+            result_home.layout.shape(),
+            elements.len(),
+        ) || elements.iter().any(|value| {
+            !super::scalar_sources::source(*value, function, live)
+                .is_ok_and(|source| source.scalar_type() == storage.element().as_checking())
+        }) {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
-        let result_home = established_home(live, *psi_operation, result, types, function.machine)?;
         operations.push(TargetUnitOperation::EstablishScalarArray {
             psi_operation: *psi_operation,
             result_home,
             elements: elements.clone(),
+            storage,
         });
         provenance.operations.push(*psi_operation);
         Ok(())

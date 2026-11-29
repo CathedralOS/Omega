@@ -411,6 +411,43 @@ pub struct StructuralLayouts<'a> {
     inputs: StorageLayoutInputs<'a>,
 }
 
+/// A fixed array of native scalar values occupies one aligned slot per element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScalarArrayStorage {
+    structural_type: StructuralTypeId,
+    element: ClosedScalarType,
+    element_bytes: u8,
+    stride: u32,
+    count: u64,
+    shape: ValueShape,
+}
+
+impl ScalarArrayStorage {
+    pub fn matches(self, root: StructuralTypeId, shape: ValueShape, elements: usize) -> bool {
+        self.structural_type == root
+            && self.shape == shape
+            && u64::try_from(elements).ok() == Some(self.count)
+    }
+
+    pub fn element(self) -> ClosedScalarType {
+        self.element
+    }
+
+    pub fn shape(self) -> ValueShape {
+        self.shape
+    }
+
+    pub fn element_offset(self, ordinal: usize) -> Option<(u32, u8)> {
+        if u64::try_from(ordinal).ok()? >= self.count {
+            return None;
+        }
+        Some((
+            u32::try_from(ordinal).ok()?.checked_mul(self.stride)?,
+            self.element_bytes,
+        ))
+    }
+}
+
 impl<'a> StructuralLayouts<'a> {
     pub fn new(
         rows: impl IntoIterator<Item = &'a StructuralTypeDeclaration>,
@@ -454,6 +491,47 @@ impl<'a> StructuralLayouts<'a> {
         self.shapes.get(structural_type).copied().unwrap_or(Err(
             TerminalLayoutError::UnknownStructuralType(structural_type),
         ))
+    }
+
+    pub fn scalar_array_storage(&self, root: StructuralTypeId) -> Option<ScalarArrayStorage> {
+        let mut current = root;
+        let mut count = Some(1u64);
+        let mut empty = false;
+        for _ in 0..self.len() {
+            match self.get(current)?.shape {
+                StructuralTypeShape::FixedArray {
+                    element,
+                    length: terminal_psi::ArrayExtent::Literal(length),
+                } => {
+                    empty |= length == 0;
+                    count = count.and_then(|n| n.checked_mul(length));
+                    current = element;
+                }
+                StructuralTypeShape::PrimitiveScalar(scalar) if current != root => {
+                    let element = ClosedScalarType::try_from(scalar).ok()?;
+                    let leaf = self.shape(current).ok()?;
+                    let element_bytes = u8::try_from(leaf.byte_size)
+                        .ok()
+                        .filter(|n| (1..=8).contains(n))?;
+                    let stride = checked_align_up_u32(leaf.byte_size, u32::from(leaf.alignment))?;
+                    let count = if empty { 0 } else { count? };
+                    let shape = self.shape(root).ok()?;
+                    if count.checked_mul(u64::from(stride))? != u64::from(shape.byte_size) {
+                        return None;
+                    }
+                    return Some(ScalarArrayStorage {
+                        structural_type: root,
+                        element,
+                        element_bytes,
+                        stride,
+                        count,
+                        shape,
+                    });
+                }
+                _ => return None,
+            }
+        }
+        None
     }
 
     pub fn formal_storage_shape(
@@ -1092,6 +1170,13 @@ fn closed_integer(
         .map_err(|_| TerminalLayoutError::UnclosedScalarType(ScalarType::Integer(integer)))
 }
 
+/// The stored extent of a scalar that can be transferred through one general or floating register.
+pub fn register_storage_shape(scalar: impl Into<ScalarType>) -> Option<ValueShape> {
+    scalar_shape(scalar.into())
+        .ok()
+        .filter(|shape| shape.byte_size <= 8)
+}
+
 /// Foreign raw declarations cross one explicit geometry boundary. Native
 /// arithmetic below this point only receives concrete scalar descriptors.
 pub fn scalar_shape(scalar: ScalarType) -> Result<ValueShape, TerminalLayoutError> {
@@ -1232,6 +1317,34 @@ mod storage_layout_tests {
                 },
             ),
         ]
+    }
+
+    #[test]
+    fn scalar_array_offsets_use_aligned_slots_and_retain_the_stored_extent() {
+        let id = |n| StructuralTypeId::new(n).unwrap();
+        let scalar = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 17)
+                .unwrap(),
+        );
+        let array = |element, count| StructuralTypeShape::FixedArray {
+            element: id(element),
+            length: terminal_psi::ArrayExtent::Literal(count),
+        };
+        let rows = [
+            declaration(1, StructuralTypeShape::PrimitiveScalar(scalar)),
+            declaration(2, array(1, 3)),
+            declaration(3, array(2, 2)),
+            declaration(4, array(2, 0)),
+        ];
+        let layouts = StructuralLayouts::new(&rows).unwrap();
+        let nested = layouts.scalar_array_storage(id(3)).unwrap();
+        assert!(nested.matches(id(3), ValueShape::integer(24, 4), 6));
+        assert_eq!(nested.element_offset(5), Some((20, 3)));
+        assert_eq!(nested.element_offset(6), None);
+        let empty = layouts.scalar_array_storage(id(4)).unwrap();
+        assert_eq!(empty.shape().byte_size, 0);
+        assert_eq!(empty.element_offset(0), None);
+        assert!(layouts.scalar_array_storage(id(1)).is_none());
     }
 
     #[test]
