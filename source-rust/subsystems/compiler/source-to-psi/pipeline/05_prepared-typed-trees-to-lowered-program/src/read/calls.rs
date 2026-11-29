@@ -1243,9 +1243,10 @@ impl<'t> Program<'t> {
         {
             return unserved("layout query without exactly one type operand");
         }
-        let subject = match self.value_type(id, operand.type_reference)? {
+        let value = self.value_type(id, operand.type_reference)?;
+        let subject = match value {
             ValueType::Record(subject, _, _) => subject,
-            ValueType::Scalar(scalar, _) => self.plain_scalar_storage(id, scalar)?,
+            ValueType::Scalar(..) => self.storage_type(id, operand.type_reference, value)?,
             ValueType::Rigid(_) => {
                 return unserved("layout query with an unresolved storage carrier");
             }

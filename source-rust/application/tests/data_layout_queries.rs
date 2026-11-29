@@ -131,3 +131,68 @@ machine main() crashes Trap {
     );
     declared_exit::assert_declared_exit(fixture.path(), "main.omg");
 }
+
+#[test]
+fn layout_queries_measure_the_width_supplied_to_each_application() {
+    let source = r"machine extent<const Bits: u64>() -> u64
+requires Bits > 0u64
+{ size_of::<u<Bits>>() }
+machine alignment<const Bits: u64>() -> u64
+requires Bits > 0u64
+{ align_of::<i<Bits>>() }
+machine main() crashes Trap {
+    match extent::<13u64>() == size_of::<u13>()
+        && extent::<65u64>() == size_of::<u65>()
+        && extent::<13u64>() < extent::<65u64>()
+        && alignment::<65u64>() == align_of::<i65>() {
+        true -> {}, false -> { crash Trap; },
+    }
+}";
+    let fixture = project::stage(
+        "layout-queries-at-supplied-widths",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+}
+
+#[test]
+fn a_named_integer_width_has_the_same_carrier_as_a_literal_width() {
+    let source = r"const Bits: u64 = 13u64;
+machine select<T>() -> u64 { size_of::<T>() }
+machine main() crashes Trap {
+    match size_of::<u<Bits>>() == size_of::<u13>()
+        && select::<i<Bits>>() == select::<i13>() {
+        true -> {}, false -> { crash Trap; },
+    }
+}";
+    let fixture = project::stage(
+        "named-integer-width-in-type-selections",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+    for declaration in ["u32 = 13u32", "bool = true"] {
+        let wrong = source.replace("u64 = 13u64", declaration);
+        let fixture = project::stage("wrong-integer-width-carrier", &[("main.omg", &wrong)]);
+        let (output, report) = check(fixture.path(), "main.omg");
+        assert!(!output.status.success(), "{report}");
+        assert!(report.contains("carrier"), "{report}");
+    }
+}
+
+#[test]
+fn uncalled_layout_queries_still_require_positive_widths() {
+    for body in [
+        "{ size_of::<u<Bits>>() }",
+        "requires size_of::<i<Bits>>() > 0u64 { 1u64 }",
+    ] {
+        let source =
+            format!("machine extent<const Bits: u64>() -> u64 {body}\nmachine main() {{}}");
+        let fixture = project::stage("layout-query-width-formation", &[("main.omg", &source)]);
+        let (output, report) = check(fixture.path(), "main.omg");
+        assert!(!output.status.success(), "{report}");
+        assert!(
+            report.contains("positive") && report.contains("Bits"),
+            "{report}"
+        );
+    }
+}

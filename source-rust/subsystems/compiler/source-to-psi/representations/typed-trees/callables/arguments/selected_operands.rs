@@ -473,7 +473,16 @@ impl CallableApplication {
                 if !application.lifetime_arguments.is_empty() {
                     return Err("an indexed integer type takes no lifetime arguments");
                 }
-                if let Some(literal) = program.static_const_literal_from_type_reference(*width) {
+                let width = program.static_operand_from_type_reference(*width)?;
+                if width.const_literal.is_some()
+                    || (width.symbol.is_valid()
+                        && program.symbols.get(width.symbol).kind == symbols::SymbolKind::Const)
+                {
+                    let expression::ExpressionNode::Integer(literal) = program
+                        .prepare_callable_scalar_argument(types::PrimitiveType::U64, &width)?
+                    else {
+                        return Err("an integer width requires a u64");
+                    };
                     let carrier = literal
                         .value_u64()
                         .and_then(|width| numerics::integer_carrier::FixedInteger::new(sign, width))
