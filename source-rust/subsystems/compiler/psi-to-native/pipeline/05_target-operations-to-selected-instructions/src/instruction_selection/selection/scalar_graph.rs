@@ -56,6 +56,45 @@ impl ValueSequence<'_, '_> {
         provenance
     }
 
+    fn word_register(&mut self) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        self.state.register(
+            self.value,
+            self.site,
+            semantic_vocabulary::ClosedScalarType::Integer(
+                semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
+                    .map_err(|_| SelectedInstructionError::custody())?,
+            ),
+        )
+    }
+
+    pub(super) fn word_binary(
+        &mut self,
+        kind: SelectedInstructionKind,
+        left: VirtualRegisterId,
+        right: VirtualRegisterId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let output = self.word_register()?;
+        let provenance = self.provenance();
+        let key = self.state.word_binary_constraint(kind)?;
+        self.state
+            .emit_integer(kind, key, &[left, right, output], provenance)?;
+        Ok(output)
+    }
+
+    pub(super) fn constant(
+        &mut self,
+        bits: u64,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let output = self.word_register()?;
+        let provenance = self.provenance();
+        self.state.emit_materialize_i64(
+            IntegerValue::Unsigned(u128::from(bits)),
+            output,
+            provenance,
+        )?;
+        Ok(output)
+    }
+
     /// Compare two 64-bit registers and materialize the boolean `materialize`
     /// selects from the flags.
     pub(crate) fn compare(
@@ -3273,8 +3312,8 @@ pub(crate) mod float_result_policy {
 }
 pub(crate) mod ieee_comparison {
     use super::{
-        Builder, IntegerSign, IntegerValue, LegalizedScalarInstructionKind,
-        SelectedInstructionKind, VirtualRegisterId,
+        Builder, IntegerSign, LegalizedScalarInstructionKind, SelectedInstructionKind,
+        VirtualRegisterId,
     };
     use crate::instruction_selection::SelectedInstructionError;
     use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
@@ -3370,23 +3409,6 @@ pub(crate) mod ieee_comparison {
     }
 
     impl super::ValueSequence<'_, '_> {
-        fn constant(&mut self, bits: u64) -> Result<VirtualRegisterId, SelectedInstructionError> {
-            let output = self.state.register(
-                self.value,
-                self.site,
-                semantic_vocabulary::ClosedScalarType::Integer(
-                    semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
-                        .map_err(|_| SelectedInstructionError::custody())?,
-                ),
-            )?;
-            let provenance = self.provenance();
-            self.state.emit_materialize_i64(
-                IntegerValue::Unsigned(u128::from(bits)),
-                output,
-                provenance,
-            )?;
-            Ok(output)
-        }
         fn equal(
             &mut self,
             left: VirtualRegisterId,
@@ -4047,9 +4069,9 @@ pub(crate) mod integer_arithmetic {
                 };
                 if resolved_value_type != scalar_type
                     || value_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
-                    || !matches!(value_integer.bits(), 8 | 16 | 32 | 64)
+                    || !(1..=64).contains(&value_integer.bits())
                     || count_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
-                    || !matches!(count_integer.bits(), 8 | 16 | 32 | 64)
+                    || !(1..=64).contains(&count_integer.bits())
                 {
                     return Err(invalid());
                 }
@@ -4067,27 +4089,17 @@ pub(crate) mod integer_arithmetic {
                     _ => None,
                 };
                 if proof.is_none() && value_integer.bits() < 64 {
-                    let mask = builder.register(
-                        *count,
-                        count_site,
-                        semantic_vocabulary::ClosedScalarType::Integer(
-                            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
-                                .map_err(|_| invalid())?,
-                        ),
+                    count_register = super::ValueSequence {
+                        state: builder,
+                        value: *count,
+                        site: count_site,
+                        provenance: super::value_provenance(*count),
+                    }
+                    .wrapping_shift_count(
+                        count_register,
+                        count_integer.sign(),
+                        value_integer.bits(),
                     )?;
-                    builder.emit_materialize_i64(
-                        IntegerValue::Unsigned(u128::from(value_integer.bits() - 1)),
-                        mask,
-                        super::value_provenance(*count),
-                    )?;
-                    let masked = builder.register(*count, count_site, count_type)?;
-                    builder.emit_integer(
-                        SelectedInstructionKind::BitwiseAndI64,
-                        constraints.keys.subtract_i64,
-                        &[count_register, mask, masked],
-                        super::value_provenance(*count),
-                    )?;
-                    count_register = masked;
                 }
                 let left_shift = matches!(
                     operation.kind,
@@ -8328,6 +8340,32 @@ impl Builder<'_> {
         }
         self.instructions.push(instruction);
         Ok(())
+    }
+
+    /// The target's register constraints for a binary word operation.
+    pub(crate) fn word_binary_constraint(
+        &self,
+        kind: SelectedInstructionKind,
+    ) -> Result<RegisterConstraintKey, SelectedInstructionError> {
+        use SelectedInstructionKind as Kind;
+        let keys = &self.constraints.keys;
+        let key = match kind {
+            Kind::WrappingAddI64 => keys.add_i64,
+            Kind::WrappingMultiplyI64 => keys.multiply_i64,
+            Kind::WrappingSubtractI64
+            | Kind::BitwiseAndI64
+            | Kind::BitwiseOrI64
+            | Kind::BitwiseXorI64 => keys.subtract_i64,
+            Kind::WrappingShiftLeftI64
+            | Kind::WrappingShiftRightI64
+            | Kind::WrappingShiftRightU64 => keys.shift_i64,
+            _ => {
+                return Err(SelectedInstructionError::custody_because(
+                    "expected a binary word operation",
+                ));
+            }
+        };
+        Ok(key)
     }
 
     pub(crate) fn emit_integer(
