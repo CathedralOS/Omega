@@ -1598,6 +1598,13 @@ impl<'a> Storage<'a> {
                         &effects.cleaned,
                     )
                     .is_some()
+                        && !self.returned_borrow_leaves_private_carrier(
+                            loan,
+                            &block.terminator,
+                            (edge, ordinal),
+                            effects,
+                            cleanup_cohorts,
+                        )
                     {
                         return Ok(Some((concerns, LoanConflict::ChangeWhileBorrowed)));
                     }
@@ -1693,6 +1700,62 @@ impl<'a> Storage<'a> {
             exclusive_descendant,
         )?)
         .then_some(conflict))
+    }
+
+    // Returning a value transfers its retained borrow before private cleanup. A
+    // descriptor in an owned input can be disposed there while the result keeps
+    // the original referent. Writes to that referent still conflict.
+    fn returned_borrow_leaves_private_carrier(
+        &self,
+        loan: &Formed,
+        terminator: &terminal_psi::Terminator,
+        action: (EdgeId, u32),
+        effects: &PreparedCleanupEffects,
+        cohorts: &CleanupCohorts,
+    ) -> bool {
+        let terminal_psi::Terminator::ReturnStructural { source, .. } = terminator else {
+            return false;
+        };
+        let (Some(carrier), LoanRegion::Storage(lent), LoanRegion::Storage(cleaned)) =
+            (&loan.from, &loan.lineage, &effects.cleaned)
+        else {
+            return false;
+        };
+        let (Some(lent), Some(cleaned)) = (lent.single_place(), cleaned.single_place()) else {
+            return false;
+        };
+        if effects.accesses.is_some()
+            || loan.lender != Lender::Incoming
+            || !self.lowered.structural_parameters.iter().any(|parameter| {
+                parameter.place == carrier.root && parameter.access == StructuralAccess::Owned
+            })
+            || carrier.path.contains(&DescriptorPathSegment::Referent)
+            || cleaned.root != carrier.root
+            || !carrier.path.starts_with(&cleaned.segments)
+            || lent.root != carrier.root
+            || !lent
+                .segments
+                .strip_prefix(carrier.path.as_slice())
+                .is_some_and(|suffix| suffix.first() == Some(&DescriptorPathSegment::Referent))
+        {
+            return false;
+        }
+        cohorts
+            .by_action
+            .get(&action)
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|entry| entry.obligation == loan.obligation)
+            })
+            .is_some_and(|entry| {
+                !entry.cohort.surviving.is_empty()
+                    && entry
+                        .cohort
+                        .surviving
+                        .iter()
+                        .all(|name| name.root == *source)
+            })
     }
 
     fn cleanup_cohorts(
