@@ -552,7 +552,7 @@ impl Lowering<'_> {
                             return Ok(Reached::Ended(call));
                         }
                     };
-                    self.establish_final_test(condition, test)?;
+                    self.establish_final_test(condition, test.source)?;
                     self.path.push(self.decision(condition, true)?);
                 }
                 self.authored_arm(self.current()?, decided_in, *source, guard.source);
@@ -1197,6 +1197,7 @@ impl Lowering<'_> {
                     else {
                         return Err(self.internal("an equality test without a value"));
                     };
+                    self.qualify(condition, crate::body::Qualification::NONE)?;
                     (condition, pattern)
                 }
                 (Selector::Value(_), None) => {
@@ -1208,8 +1209,15 @@ impl Lowering<'_> {
             };
             if remaining.peek().is_none() && default.is_none() {
                 let here = self.current()?;
-                self.establish_final_test(condition, pattern)?;
-                self.authored_arm(self.current()?, here, value.source, pattern.source);
+                self.establish_final_test(condition, pattern.source)?;
+                // The final test proves coverage on arrivals left by the
+                // preceding decision. Record where those arrivals first
+                // become impossible so the authored arm retains its warning.
+                let (entry, decision) = match decided_in {
+                    Some(previous) => (here, previous),
+                    None => (self.current()?, here),
+                };
+                self.authored_arm(entry, decision, value.source, pattern.source);
                 let taken = self.decision(condition, true)?;
                 let bound = self.slots.clone();
                 self.path.push(taken);
@@ -1258,12 +1266,16 @@ impl Lowering<'_> {
         Ok(Reached::Value(()))
     }
 
-    /// On the last row each remaining arrival must satisfy every conjunct.
-    /// Prove one test on its incoming edge before evaluating the next.
-    fn establish_final_test(&mut self, condition: ValueId, guard: &Expression) -> Checked<()> {
-        let Some(ValueType::Scalar(ScalarType::Boolean, qualification)) = guard.result else {
-            return Err(self.internal("a final dispatch guard without a Boolean result"));
+    /// Prove the final Boolean test on its incoming edge. A value pattern's
+    /// test is the equality result, whose carrier can differ from the pattern's.
+    fn establish_final_test(&mut self, condition: ValueId, source: SourceOrigin) -> Checked<()> {
+        let Some(row) = self.tables.values.get(condition) else {
+            return Err(self.internal("final dispatch test has no value"));
         };
+        if row.rigid.is_some() || row.scalar_type != ScalarType::Boolean {
+            return Err(self.internal("a final dispatch guard without a Boolean result"));
+        }
+        let qualification = self.declared_qualification(condition)?;
         let formal = ValueId::new(1).expect("first scalar formal");
         self.establish_predicates(
             condition,
@@ -1271,7 +1283,7 @@ impl Lowering<'_> {
             qualification,
             &[self.decision(formal, true)?],
             Some(&terminal_check_tables::program::EstablishedCondition::DispatchCoverage),
-            guard.source,
+            source,
         )?;
         Ok(())
     }
@@ -1498,12 +1510,7 @@ impl Lowering<'_> {
             },
         );
         self.parameter(established, result, scalar_type)?;
-        let original = self
-            .value_qualifications
-            .get((operand.get() - 1) as usize)
-            .copied()
-            .flatten()
-            .ok_or_else(|| self.internal("cast operand has no declared qualification"))?;
+        let original = self.declared_qualification(operand)?;
         let only_removes_qualifications = original != qualification
             && qualification.domains.is_subset_of(&original.domains)
             && (qualification.policy.is_none() || qualification.policy == original.policy);
@@ -1548,6 +1555,14 @@ impl Lowering<'_> {
         }
         self.enter(established);
         Ok(result)
+    }
+
+    fn declared_qualification(&self, value: ValueId) -> Checked<crate::body::Qualification> {
+        self.value_qualifications
+            .get((value.get() - 1) as usize)
+            .copied()
+            .flatten()
+            .ok_or_else(|| self.internal("scalar operand has no declared qualification"))
     }
 
     /// Declares `value` as the next scalar parameter of `block`.

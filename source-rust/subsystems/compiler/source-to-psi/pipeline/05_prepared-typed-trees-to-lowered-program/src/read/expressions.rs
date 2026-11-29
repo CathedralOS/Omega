@@ -1606,13 +1606,9 @@ impl<'t> Program<'t> {
     /// one value against a literal of the subject's carrier, and the
     /// wildcard, which must be last, is the default.
     ///
-    /// Coverage ("Missing runtime coverage is a compile error"): a wildcard
-    /// closes it, and so do Boolean arms naming both `true` and `false`
-    /// ("Boolean coverage includes true/false"). In that case the last arm
-    /// becomes the default: when every earlier test failed, the subject is
-    /// the one value the earlier arms left, which is the last arm's. Any
-    /// other ladder without a wildcard is rejected ("Other value/comparison
-    /// ladders ... require a wildcard").
+    /// Without a wildcard the written final equality must hold on every
+    /// remaining arrival. The lowered-form checker can use the subject's
+    /// contract and facts from earlier tests to discharge that obligation.
     ///
     /// A pattern that is not a literal (a named constant, a range, a
     /// destructure) and a subject that is not a plain integer or Boolean are
@@ -1694,29 +1690,13 @@ impl<'t> Program<'t> {
                 None => default = Some(Box::new(value)),
             }
         }
-        if default.is_none() {
-            let named = |truth: bool| {
-                arms.iter().any(|(selector, _)| {
-                    matches!(selector, Selector::Value(Expression {
-                        kind: ExpressionKind::Boolean(value), ..
-                    }) if *value == truth)
-                })
-            };
-            if carrier != ScalarType::Boolean || !named(true) || !named(false) {
-                return Err(reject(
-                    id,
-                    source,
-                    String::from(
-                        "this match does not cover every value of its scalar subject: \
-                         add a `_` arm (only `true` and `false` together cover a `bool`)",
-                    ),
-                ));
-            }
-            default = arms.pop().map(|(_, value)| Box::new(value));
-        }
-        let result = result
-            .result()
-            .ok_or_else(|| unserved("match without an arm"))?;
+        let result = result.result().ok_or_else(|| {
+            reject(
+                id,
+                source,
+                "this match has no arms and does not cover every value of its scalar subject",
+            )
+        })?;
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::Match {
