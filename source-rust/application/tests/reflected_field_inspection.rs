@@ -62,6 +62,29 @@ fn runtime_visitors_reject_callbacks_that_exclude_an_actual_field_type() {
 }
 
 #[test]
+fn field_collections_match_direct_selectors_and_report_absence() {
+    let path = "source-rust/application/tests/fixtures/reflection/run/field_enumeration";
+    for command in ["run", "build"] {
+        let (success, report) = invoke(&[command], path);
+        assert!(success, "{report}");
+    }
+}
+
+#[test]
+fn enumerating_fields_requires_a_type_operand() {
+    let build = include_str!("fixtures/reflection/run/field_enumeration/build.omg");
+    let main = include_str!("fixtures/reflection/run/field_enumeration/main.omg")
+        .replace("::fields(u32)", "::fields(17u32)");
+    let project = project::stage(
+        "field-operand",
+        &[("build.omg", build), ("main.omg", &main)],
+    );
+    let (status, report) = run_project(&["--check"], project.path());
+    assert_ne!(status, Some(0), "{report}");
+    assert!(report.contains("requires its selected type"), "{report}");
+}
+
+#[test]
 fn inspecting_a_record_calls_the_callback_once_per_field_when_interpreted_and_built() {
     for command in ["run", "build"] {
         let (success, report) = invoke(

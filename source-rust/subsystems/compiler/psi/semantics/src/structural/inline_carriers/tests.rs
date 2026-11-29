@@ -120,6 +120,7 @@ fn byte_literals_and_defaults_do_not_establish_extra_theory_or_access_rules() {
         SchemaQueryAuthority::OwningScope {
             requester_identity: "test::Bytes".into(),
         },
+        Vec::new(),
     )
     .unwrap();
     let mut governed = pure.clone();

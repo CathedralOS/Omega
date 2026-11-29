@@ -2196,12 +2196,7 @@ pub(crate) mod expression {
                             {
                                 return Ok(substitution);
                             }
-                            let mut lowered = lower_table_name_path_node_into_table(
-                                self.source,
-                                self.target(),
-                                path,
-                            );
-                            if path.static_application.is_valid() {
+                            let static_application = if path.static_application.is_valid() {
                                 let selected = self
                                     .source
                                     .static_member(path.static_application)
@@ -2220,9 +2215,31 @@ pub(crate) mod expression {
                                         .authored_selection_occurrences(expression)
                                         .collect::<Vec<_>>(),
                                 )?;
-                                lowered.static_application =
-                                    self.target().insert_static_member(selected);
-                            }
+                                // An uninvoked data application already has its complete
+                                // type reference. Publish it as a type operand while it
+                                // still has the constructor's source and substitutions.
+                                if selected.type_reference.is_valid()
+                                    && !selected.symbol.is_valid()
+                                    && selected.application.is_none()
+                                    && selected.const_literal.is_none()
+                                    && selected.evidence_projection.is_none()
+                                {
+                                    return Ok(self.target().insert(
+                                        typed::expression::ExpressionNode::TypeExpression(
+                                            selected.type_reference,
+                                        ),
+                                    ));
+                                }
+                                self.target().insert_static_member(selected)
+                            } else {
+                                arena::Handle::invalid()
+                            };
+                            let mut lowered = lower_table_name_path_node_into_table(
+                                self.source,
+                                self.target(),
+                                path,
+                            );
+                            lowered.static_application = static_application;
                             Ok(self
                                 .target()
                                 .insert(typed::expression::ExpressionNode::Name(lowered)))
