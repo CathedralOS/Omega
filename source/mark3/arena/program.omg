@@ -1,0 +1,207 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-28)
+
+This file is the anchor for `ProgramArena`: the permanent, bump-only flat
+tables populated by Pass 1 (`pass1_index/index.omg`) and read-only during
+Pass 2 (lowering), Pass 3 (checking), and Pass 4 (emission).
+
+Every handle (`decl_id`, `import_id`, `param_id`, `member_id`) is a `u64`
+index where `0` means "none / empty" (ZII). Child lists (a machine's
+parameters, a data type's fields) are stored as contiguous `(first, count)`
+slices in flat arrays — no pointers, no linked lists, and no heap allocations.
+
+// :ProgramSentinelZero
+Slot 0 of every table (`imports[0]`, `decls[0]`, `params[0]`, `members[0]`) is
+permanently reserved as an all-zero ZII sentinel. Live records occupy `1..=count`.
+*/
+
+/*
+Scope Boundary
+
+This module owns ONLY the flat POD table definitions and simple append/reset
+operations for `ProgramArena`. It performs no parsing, name lookup, type
+checking, or layout math — those belong to `pass1_index/` and later passes.
+*/
+
+/*
+Provenance
+
+Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
+Exercised by Layer 2 tests in `source/mark3/main.omg`.
+*/
+
+// --- Declaration & member kinds (0 = ZII sentinel / None) ---
+
+public const DECL_NONE: u8 = 0;
+public const DECL_DATA: u8 = 1;
+public const DECL_MACHINE: u8 = 2;
+public const DECL_CONST: u8 = 3;
+
+public const FLAG_PUBLIC: u8 = 1;
+public const FLAG_COPY: u8 = 2;
+public const FLAG_HAS_BODY: u8 = 4;
+
+public const MEMBER_NONE: u8 = 0;
+public const MEMBER_FIELD: u8 = 1;
+
+public const REQ_NONE: u8 = 0;
+public const REQ_LE: u8 = 1; // param <= imm
+public const REQ_LT: u8 = 2; // param < imm
+public const REQ_GE: u8 = 3; // param >= imm
+
+public data ReqClause [copy] {
+    op: u8;           // REQ_* constant; 0 = None (ZII).
+    param_index: u64; // 1-based parameter index of the owning machine (1..=param_count).
+    imm: u64;         // Constant bound value.
+}
+
+// --- Flat POD records ---
+
+public data Import [copy] {
+    path_start: u64;  // Byte offset of imported path start in src.
+    path_len: u64;    // Byte length of path span (e.g. "math.omg").
+    alias_start: u64; // Byte offset of `as <alias>` name (0 if omitted).
+    alias_len: u64;   // Byte length of alias (0 if omitted).
+}
+
+public data Param [copy] {
+    name_start: u64; // Byte offset of parameter name in src.
+    name_len: u64;
+    type_start: u64; // Raw type span in src (resolved to TypeId in Step 1d).
+    type_len: u64;
+}
+
+public data Member [copy] {
+    kind: u8;        // MEMBER_* constant; 0 = None (ZII).
+    type_id: u16;    // Resolved scalar/record TypeId (populated by resolve_layouts).
+    name_start: u64; // Byte offset of field/case name in src.
+    name_len: u64;
+    type_start: u64; // Raw type span in src.
+    type_len: u64;
+    byte_offset: u64; // Byte offset of this field inside its parent data record.
+}
+
+public data Decl [copy] {
+    kind: u8;           // DECL_* constant; 0 = None (ZII).
+    flags: u8;          // Bitmask of FLAG_* bits.
+    name_start: u64;    // Byte offset of declaration identifier in src.
+    name_len: u64;
+    body_start: u64;    // Byte offset of '{' for machine body (0 if no body).
+    body_len: u64;      // Byte length of "{ ... }" span (0 if no body).
+    first_param: u64;   // Contiguous slice start in ProgramArena.params[].
+    param_count: u64;
+    first_member: u64;  // Contiguous slice start in ProgramArena.members[].
+    member_count: u64;
+    ret_type_start: u64; // Raw return type span after `->` (0 if Unit / omitted).
+    ret_type_len: u64;
+    first_req: u64;     // Contiguous slice start in ProgramArena.reqs[].
+    req_count: u64;
+    byte_size: u64;     // Total record size in bytes (for DECL_DATA, 8 * member_count).
+    const_val: u64;     // Constant integer value (for DECL_CONST).
+}
+
+// @Incomplete[2026-11-28]: Type[], WorkItem[], and MachineSummary[] tables
+// will be added here as Step 1d (type resolution) and Pass 2/3 come online.
+public data ProgramArena {
+    // Populated by Pass 1, read-only afterward:
+    imports: [Import; 32]; // :ProgramSentinelZero — live entries 1..=import_count.
+    import_count: u64;     // Always <= 31.
+    decls: [Decl; 64];     // :ProgramSentinelZero — live entries 1..=decl_count.
+    decl_count: u64;       // Always <= 63.
+    params: [Param; 128];  // :ProgramSentinelZero — live entries 1..=param_count.
+    param_count: u64;      // Always <= 127.
+    members: [Member; 128]; // :ProgramSentinelZero — live entries 1..=member_count.
+    member_count: u64;     // Always <= 127.
+    reqs: [ReqClause; 64]; // :ProgramSentinelZero — live entries 1..=req_count.
+    req_count: u64;        // Always <= 63.
+
+    // Status & diagnostics:
+    err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
+    ok: bool;     // True only when Pass 1 completed cleanly.
+}
+
+public machine reset_program(prog: @mutable ProgramArena) {
+    prog.import_count = 0;
+    prog.decl_count = 0;
+    prog.param_count = 0;
+    prog.member_count = 0;
+    prog.req_count = 0;
+    prog.err_pos = 0;
+    prog.ok = false;
+}
+
+public machine fail_program(prog: @mutable ProgramArena, pos: u64) -> bool {
+    prog.ok = false;
+    prog.err_pos = pos;
+    false
+}
+
+public machine push_import(prog: @mutable ProgramArena, imp: Import, err_pos: u64) -> bool {
+    transition prog.import_count < 31 {
+        true -> write_imp(prog, imp),
+        _ -> fail_program(prog, err_pos)
+    }
+    machine write_imp(prog: @mutable ProgramArena, imp: Import) -> bool
+    requires prog.import_count < 31 {
+        let next: u64 = prog.import_count + 1;
+        prog.imports[next] = imp;
+        prog.import_count = next;
+        true
+    }
+}
+
+public machine push_param(prog: @mutable ProgramArena, p: Param, err_pos: u64) -> bool {
+    transition prog.param_count < 127 {
+        true -> write_param(prog, p),
+        _ -> fail_program(prog, err_pos)
+    }
+    machine write_param(prog: @mutable ProgramArena, p: Param) -> bool
+    requires prog.param_count < 127 {
+        let next: u64 = prog.param_count + 1;
+        prog.params[next] = p;
+        prog.param_count = next;
+        true
+    }
+}
+
+public machine push_member(prog: @mutable ProgramArena, m: Member, err_pos: u64) -> bool {
+    transition prog.member_count < 127 {
+        true -> write_member(prog, m),
+        _ -> fail_program(prog, err_pos)
+    }
+    machine write_member(prog: @mutable ProgramArena, m: Member) -> bool
+    requires prog.member_count < 127 {
+        let next: u64 = prog.member_count + 1;
+        prog.members[next] = m;
+        prog.member_count = next;
+        true
+    }
+}
+
+public machine push_decl(prog: @mutable ProgramArena, d: Decl, err_pos: u64) -> bool {
+    transition prog.decl_count < 63 {
+        true -> write_decl(prog, d),
+        _ -> fail_program(prog, err_pos)
+    }
+    machine write_decl(prog: @mutable ProgramArena, d: Decl) -> bool
+    requires prog.decl_count < 63 {
+        let next: u64 = prog.decl_count + 1;
+        prog.decls[next] = d;
+        prog.decl_count = next;
+        true
+    }
+}
+
+public machine push_req(prog: @mutable ProgramArena, r: ReqClause, err_pos: u64) -> bool {
+    transition prog.req_count < 63 {
+        true -> write_req(prog, r),
+        _ -> fail_program(prog, err_pos)
+    }
+    machine write_req(prog: @mutable ProgramArena, r: ReqClause) -> bool
+    requires prog.req_count < 63 {
+        let next: u64 = prog.req_count + 1;
+        prog.reqs[next] = r;
+        prog.req_count = next;
+        true
+    }
+}

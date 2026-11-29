@@ -1,0 +1,113 @@
+// Support file: Layer 1 (Lexer) positive and negative twin tests.
+// Edge cases cross-checked against MARK II (00_source-files-to-tokens/tests/lexing.rs).
+
+use lex/lexer.omg as lex;
+
+machine test_lex_empty(ts: @mutable |lex|::TokenStream) -> bool {
+    let src: [u8; 0] = "";
+    let ok: bool = |lex|::lex_slice(@src[..], ts);
+    ok && ts.ok && ts.count == 0
+}
+
+machine test_lex_basic(ts: @mutable |lex|::TokenStream) -> bool {
+    let src: [u8; 39] = "public machine add(a: u32) -> u32 {a+1}";
+    let ok: bool = |lex|::lex_slice(@src[..], ts);
+    ok
+        && ts.count == 15
+        && ts.tokens[0].kind == |lex|::TOK_EOF
+        && ts.tokens[1].kind == |lex|::TOK_PUBLIC
+        && ts.tokens[2].kind == |lex|::TOK_MACHINE
+        && ts.tokens[3].kind == |lex|::TOK_IDENT
+        && ts.tokens[3].start == 15
+        && ts.tokens[3].len == 3
+        && ts.tokens[9].kind == |lex|::TOK_ARROW
+        && ts.tokens[14].kind == |lex|::TOK_INT
+        && ts.tokens[15].kind == |lex|::TOK_RBRACE
+}
+
+machine test_lex_keyword_prefixes_and_retired(ts: @mutable |lex|::TokenStream) -> bool {
+    // Prefix collisions and retired `invariant` must all lex as TOK_IDENT.
+    let src: [u8; 33] = "machine1 let_x data_a invariant _";
+    let ok: bool = |lex|::lex_slice(@src[..], ts);
+    ok
+        && ts.count == 5
+        && ts.tokens[1].kind == |lex|::TOK_IDENT
+        && ts.tokens[2].kind == |lex|::TOK_IDENT
+        && ts.tokens[3].kind == |lex|::TOK_IDENT
+        && ts.tokens[4].kind == |lex|::TOK_IDENT
+        && ts.tokens[5].kind == |lex|::TOK_IDENT
+}
+
+machine test_lex_comments_and_ops(ts: @mutable |lex|::TokenStream) -> bool {
+    // Nested block comments, line comment at EOF, and multi-char ops.
+    let src: [u8; 56] = "/* a /* b */ c */ |m|::f(0..=9) == true && ok; // at eof";
+    let ok: bool = |lex|::lex_slice(@src[..], ts);
+    ok
+        && ts.count == 15
+        && ts.tokens[1].kind == |lex|::TOK_PIPE
+        && ts.tokens[4].kind == |lex|::TOK_COLON2
+        && ts.tokens[8].kind == |lex|::TOK_DOT2EQ
+        && ts.tokens[11].kind == |lex|::TOK_EQ2
+        && ts.tokens[12].kind == |lex|::TOK_TRUE
+        && ts.tokens[13].kind == |lex|::TOK_AMP2
+        && ts.tokens[15].kind == |lex|::TOK_SEMI
+}
+
+machine test_lex_eof_single_ops(ts: @mutable |lex|::TokenStream) -> bool {
+    // Operators with multi-char lookahead sitting at the very last byte.
+    let s1: [u8; 1] = "-";
+    let s2: [u8; 1] = ".";
+    let s3: [u8; 1] = "/";
+    let s4: [u8; 2] = "..";
+    let ok1: bool = |lex|::lex_slice(@s1[..], ts) && ts.count == 1 && ts.tokens[1].kind == |lex|::TOK_MINUS;
+    let ok2: bool = |lex|::lex_slice(@s2[..], ts) && ts.count == 1 && ts.tokens[1].kind == |lex|::TOK_DOT;
+    let ok3: bool = |lex|::lex_slice(@s3[..], ts) && ts.count == 1 && ts.tokens[1].kind == |lex|::TOK_SLASH;
+    let ok4: bool = |lex|::lex_slice(@s4[..], ts) && ts.count == 1 && ts.tokens[1].kind == |lex|::TOK_DOT2;
+    ok1 && ok2 && ok3 && ok4
+}
+
+machine test_lex_string_escapes(ts: @mutable |lex|::TokenStream) -> bool {
+    // All valid Omega escapes: \", \\, \n, \r, \t, \0, \x4A
+    let src: [u8; 18] = "\"\\\"\\\\\\n\\r\\t\\0\\x4A\"";
+    let ok: bool = |lex|::lex_slice(@src[..], ts);
+    ok && ts.count == 1 && ts.tokens[1].kind == |lex|::TOK_STRING
+}
+
+machine test_lex_neg_bad_escapes(ts: @mutable |lex|::TokenStream) -> bool {
+    // Retired \u escape and truncated \x4 must fail closed.
+    let s1: [u8; 5] = "\"\\u0\"";
+    let s2: [u8; 5] = "\"\\x4\"";
+    let r1: bool = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 2;
+    let r2: bool = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 2;
+    r1 && r2
+}
+
+machine test_lex_neg_whitespace_and_illegal(ts: @mutable |lex|::TokenStream) -> bool {
+    // Closed whitespace set: vertical tab (0x0B) and '$' must reject.
+    let s1: [u8; 3] = [97, 11, 98]; // "a\x0Bb"
+    let s2: [u8; 11] = "let x = $1;";
+    let r1: bool = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 1;
+    let r2: bool = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 8;
+    r1 && r2
+}
+
+machine test_lex_neg_unterminated(ts: @mutable |lex|::TokenStream) -> bool {
+    let s1: [u8; 16] = "let s = \"hello!!";
+    let s2: [u8; 18] = "data X /* /* hi */";
+    let r1: bool = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 8;
+    let r2: bool = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 7;
+    r1 && r2
+}
+
+public machine run_all(ts: @mutable |lex|::TokenStream) -> bool {
+    |lex|::lifecycle_example()
+        && test_lex_empty(ts)
+        && test_lex_basic(ts)
+        && test_lex_keyword_prefixes_and_retired(ts)
+        && test_lex_comments_and_ops(ts)
+        && test_lex_eof_single_ops(ts)
+        && test_lex_string_escapes(ts)
+        && test_lex_neg_bad_escapes(ts)
+        && test_lex_neg_whitespace_and_illegal(ts)
+        && test_lex_neg_unterminated(ts)
+}

@@ -1,0 +1,265 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-28)
+
+This file is the anchor for `FlatIR` (Terminal Psi): the per-machine lowered
+representation produced by Pass 2 (`pass2_lower/lower.omg`), verified by Pass 3
+(`pass3_check/check.omg`), and emitted by Pass 4 (`pass4_emit/emit.omg`).
+
+`FlatIR` lives inside `ScratchArena` and is reset via `reset_flat_ir` after
+every machine finishes Pass 4.
+
+Core invariant — **Storage (`Place`) and Values (`Val`) are strictly separate**:
+  - A `Place` names a mutable or immutable storage location (parameter or local).
+  - A `Val` is an immutable SSA value produced by one `Inst`. Reading a `Place`
+    emits `OP_READ` producing a fresh `Val`. A later `OP_STORE` updates what
+    the `Place` holds, never what an earlier `Val` was.
+
+// :IrSentinelZero
+Slot 0 of `places[]`, `vals[]`, `insts[]`, and `blocks[]` is permanently
+reserved as an all-zero ZII sentinel. Live entries occupy `1..=count`.
+*/
+
+/*
+Scope Boundary
+
+This module owns ONLY the flat POD tables and append/reset helpers for one
+machine's `FlatIR`. It performs no parsing, type checking, proof checking, or
+code generation.
+*/
+
+/*
+Provenance
+
+Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
+Exercised by Layer 3 tests in `source/mark3/pass2_lower/lower_test.omg`.
+*/
+
+// --- Builtin scalar TypeIds (0 = ZII sentinel / None) ---
+
+public const TY_NONE: u16 = 0;
+public const TY_UNIT: u16 = 1;
+public const TY_BOOL: u16 = 2;
+public const TY_U8: u16 = 3;
+public const TY_U32: u16 = 4;
+public const TY_U64: u16 = 5;
+public const TY_ARRAY: u16 = 6;      // Fixed array `[T; N]` (elem_type on Place, len = field_count).
+public const TY_BORROW: u16 = 7;     // Shared borrow `@T`.
+public const TY_BORROW_MUT: u16 = 8; // Mutable borrow `@mutable T`.
+public const TY_DATA_BASE: u16 = 100; // User `data` decl_id (1..63) has TypeId = 100 + decl_id.
+
+// --- Place, Val, and Inst kind vocabularies (0 = ZII sentinel / None) ---
+
+public const PLACE_NONE: u8 = 0;
+public const PLACE_PARAM: u8 = 1;
+public const PLACE_LOCAL: u8 = 2;
+
+public const VAL_NONE: u8 = 0;
+public const VAL_CONST_INT: u8 = 1;
+public const VAL_READ_PLACE: u8 = 2;
+public const VAL_OP_RESULT: u8 = 3;
+
+public const OP_NOP: u8 = 0;
+public const OP_CONST_INT: u8 = 1; // dst = ValId, imm = integer value
+public const OP_READ: u8 = 2;      // dst = ValId, arg0 = PlaceId
+public const OP_STORE: u8 = 3;     // dst = PlaceId, arg0 = ValId
+public const OP_ADD_TRAP: u8 = 4;  // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
+public const OP_SUB_TRAP: u8 = 5;  // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
+public const OP_RETURN: u8 = 6;    // arg0 = ValId (0 if Unit)
+public const OP_CMP_LT: u8 = 7;    // dst = ValId (bool), arg0 < arg1
+public const OP_CMP_LE: u8 = 8;    // dst = ValId (bool), arg0 <= arg1
+public const OP_CMP_EQ: u8 = 9;    // dst = ValId (bool), arg0 == arg1
+public const OP_CMP_NEQ: u8 = 10;  // dst = ValId (bool), arg0 != arg1
+public const OP_BRANCH: u8 = 11;   // arg0 = cond ValId, arg1 = true BlockId, imm = false BlockId
+public const OP_JUMP: u8 = 12;     // arg0 = target BlockId
+public const OP_CALL: u8 = 13;       // dst = ValId (or 0), arg0 = callee DeclId, arg1 = first_call_arg, imm = arg_count
+public const OP_FIELD_READ: u8 = 14;  // dst = ValId, arg0 = PlaceId, imm = 0-based field_index
+public const OP_FIELD_WRITE: u8 = 15; // dst = PlaceId, arg0 = ValId, imm = 0-based field_index
+public const OP_INDEX_READ: u8 = 16;  // dst = ValId, arg0 = array PlaceId, arg1 = idx ValId
+public const OP_INDEX_WRITE: u8 = 17; // dst = array PlaceId, arg0 = idx ValId, arg1 = val ValId
+public const OP_BORROW: u8 = 18;      // dst = ValId, arg0 = target PlaceId, imm = 0 (shared) / 1 (mutable)
+public const OP_MUL_TRAP: u8 = 19;    // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
+public const OP_DIV_TRAP: u8 = 20;    // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId (proves rhs_lo > 0)
+public const OP_MOD_TRAP: u8 = 21;    // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId (proves rhs_lo > 0)
+public const OP_BIT_AND: u8 = 22;     // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
+public const OP_BIT_OR: u8 = 23;      // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
+public const OP_CAST: u8 = 24;        // dst = ValId, arg0 = src ValId, type_id = target TypeId
+
+// --- Flat POD records ---
+
+public data Place [copy] {
+    kind: u8;         // PLACE_* constant; 0 = None (ZII).
+    mutable_flag: u8; // 1 = mutable (`let mutable`), 0 = immutable.
+    type_id: u16;     // TY_* scalar/array/borrow type or TY_DATA_BASE + decl_id.
+    elem_type: u16;   // Element scalar TypeId for TY_ARRAY (0 otherwise).
+    name_start: u64;  // Byte offset of binding name in src.
+    name_len: u64;
+    slot_offset: u64; // 1-based starting 8-byte frame slot (1..63).
+    field_count: u64; // 1 for scalars; member_count for `data`; N for `[T; N]`.
+}
+
+public data Val [copy] {
+    kind: u8;      // VAL_* constant; 0 = None (ZII).
+    type_id: u16;  // Exact resolved type of this immutable value.
+    def_inst: u64; // InstId that produced this Val.
+    src_tok: u64;  // Source byte offset for Pass 3 diagnostics.
+}
+
+public data Inst [copy] {
+    op: u8;       // OP_* constant; 0 = OP_NOP (ZII).
+    type_id: u16; // Result or store carrier type.
+    dst: u64;     // ValId (for value ops) or PlaceId (for OP_STORE).
+    arg0: u64;    // Primary operand (PlaceId or ValId).
+    arg1: u64;    // Secondary operand (ValId for binary ops).
+    imm: u64;     // Immediate integer payload (for OP_CONST_INT).
+    src_tok: u64; // Source byte offset for exact Pass 3 error reporting.
+}
+
+public data Block [copy] {
+    first_inst: u64; // Contiguous slice start in FlatIR.insts[].
+    inst_count: u64;
+    term_inst: u64;  // Terminating InstId (OP_RETURN, etc.).
+}
+
+public data FlatIR {
+    // Lowered representation for ONE machine (reset between machines):
+    places: [Place; 64]; // :IrSentinelZero — live entries 1..=place_count.
+    place_count: u64;    // Always <= 63.
+    place_slots: u64;    // Total 8-byte slots occupied by places[1..=place_count] (<= 63).
+    vals: [Val; 128];    // :IrSentinelZero — live entries 1..=val_count.
+    val_count: u64;      // Always <= 127.
+    insts: [Inst; 128];  // :IrSentinelZero — live entries 1..=inst_count.
+    inst_count: u64;     // Always <= 127.
+    blocks: [Block; 16]; // :IrSentinelZero — live entries 1..=block_count.
+    block_count: u64;    // Always <= 15.
+    call_args: [u64; 64]; // :IrSentinelZero — ValIds passed to OP_CALLs (1..=call_arg_count).
+    call_arg_count: u64;  // Always <= 63.
+
+    // Machine signature metadata:
+    decl_id: u64;  // Owning DeclId in ProgramArena (for entry `requires` seeding).
+    ret_type: u16; // Expected return TypeId from ProgramArena.Decl.
+
+    // Status & diagnostics:
+    err_pos: u64; // Source byte offset of first lowering error when ok == false.
+    ok: bool;     // True only if the entire machine lowered cleanly.
+}
+
+public machine reset_flat_ir(ir: @mutable FlatIR) {
+    ir.place_count = 0;
+    ir.place_slots = 0;
+    ir.val_count = 0;
+    ir.inst_count = 0;
+    ir.block_count = 0;
+    ir.call_arg_count = 0;
+    ir.decl_id = 0;
+    ir.ret_type = TY_NONE;
+    ir.err_pos = 0;
+    ir.ok = false;
+}
+
+public machine fail_ir(ir: @mutable FlatIR, pos: u64) -> bool {
+    ir.ok = false;
+    ir.err_pos = pos;
+    false
+}
+
+public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 {
+    let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
+    transition ir.place_count < 63 && ir.place_slots < 63 && fc <= 63 && ir.place_slots <= 63 - fc {
+        true -> write_p(ir, p, fc),
+        _ -> fail_p(ir, err_pos)
+    }
+    machine write_p(ir: @mutable FlatIR, p: Place, fc: u64) -> u64
+    requires ir.place_count < 63, ir.place_slots < 63, fc <= 63, ir.place_slots <= 63 - fc {
+        let next: u64 = ir.place_count + 1;
+        let off: u64 = ir.place_slots + 1;
+        ir.places[next] = Place {
+            kind: p.kind,
+            mutable_flag: p.mutable_flag,
+            type_id: p.type_id,
+            elem_type: p.elem_type,
+            name_start: p.name_start,
+            name_len: p.name_len,
+            slot_offset: off,
+            field_count: fc
+        };
+        ir.place_count = next;
+        ir.place_slots = ir.place_slots + fc;
+        next
+    }
+    machine fail_p(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+public machine push_val(ir: @mutable FlatIR, v: Val, err_pos: u64) -> u64 {
+    transition ir.val_count < 127 {
+        true -> write_v(ir, v),
+        _ -> fail_v(ir, err_pos)
+    }
+    machine write_v(ir: @mutable FlatIR, v: Val) -> u64
+    requires ir.val_count < 127 {
+        let next: u64 = ir.val_count + 1;
+        ir.vals[next] = v;
+        ir.val_count = next;
+        next
+    }
+    machine fail_v(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+public machine push_inst(ir: @mutable FlatIR, ins: Inst, err_pos: u64) -> u64 {
+    transition ir.inst_count < 127 {
+        true -> write_i(ir, ins),
+        _ -> fail_i(ir, err_pos)
+    }
+    machine write_i(ir: @mutable FlatIR, ins: Inst) -> u64
+    requires ir.inst_count < 127 {
+        let next: u64 = ir.inst_count + 1;
+        ir.insts[next] = ins;
+        ir.inst_count = next;
+        next
+    }
+    machine fail_i(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+public machine push_block(ir: @mutable FlatIR, b: Block, err_pos: u64) -> u64 {
+    transition ir.block_count < 15 {
+        true -> write_b(ir, b),
+        _ -> fail_b(ir, err_pos)
+    }
+    machine write_b(ir: @mutable FlatIR, b: Block) -> u64
+    requires ir.block_count < 15 {
+        let next: u64 = ir.block_count + 1;
+        ir.blocks[next] = b;
+        ir.block_count = next;
+        next
+    }
+    machine fail_b(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+public machine push_call_arg(ir: @mutable FlatIR, vid: u64, err_pos: u64) -> u64 {
+    transition ir.call_arg_count < 63 {
+        true -> write_ca(ir, vid),
+        _ -> fail_ca(ir, err_pos)
+    }
+    machine write_ca(ir: @mutable FlatIR, vid: u64) -> u64
+    requires ir.call_arg_count < 63 {
+        let next: u64 = ir.call_arg_count + 1;
+        ir.call_args[next] = vid;
+        ir.call_arg_count = next;
+        next
+    }
+    machine fail_ca(ir: @mutable FlatIR, pos: u64) -> u64 {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}

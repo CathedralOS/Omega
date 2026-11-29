@@ -1,0 +1,692 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-28)
+
+This file is the anchor for MARK III Layer 5 (Pass 4): direct binary emission
+from a verified `FlatIR` (`pass3_check/check.omg`) into a flat `OutputBuffer`
+with zero external assembler and zero external linker.
+
+The initial native backend (`emit_x64`) uses the simplest possible auditable
+code generation strategy — **fixed frame slots off `rbp`** using uniform
+signed `disp32` addressing:
+  - `Place[p]` (1..=place_count) lives at `[rbp - 8 * p]`
+  - `Val[v]`   (1..=val_count)   lives at `[rbp - 8 * (place_count + v)]`
+
+Every `FlatIR` instruction lowers to 1–3 fixed x86-64 machine instructions
+operating through `rax`, with **zero runtime overflow or underflow branches**
+because Pass 3 (`CheckState.ok == true`) has already discharged every
+obligation. Per `/perfaware`, register allocation is intentionally deferred
+until real measurements show stack load/store bandwidth is the binding limit.
+*/
+
+/*
+Scope Boundary
+
+`emit_x64` emits raw x86-64 function machine bytes for verified single-block
+scalar `FlatIR` (`OP_CONST_INT`, `OP_READ`, `OP_STORE`, `OP_ADD_TRAP`,
+`OP_SUB_TRAP`, `OP_RETURN`). It refuses to emit anything if `!ir.ok || !cs.ok`.
+
+It does NOT yet emit Alpha VM tape opcodes, multi-block branch `Fixup[]`
+patching, cross-machine calls, or ELF64/PE32+/Mach-O container headers —
+those sit beside this file as support modules in `pass4_emit/`.
+*/
+
+/*
+Provenance
+
+Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
+Positive and negative twin tests live in `source/mark3/pass4_emit/emit_test.omg`.
+*/
+
+use arena/program.omg as arena;
+use arena/flat_ir.omg as fir;
+use pass3_check/check.omg as chk;
+
+public const FIXUP_BLOCK: u8 = 1; // Intra-machine jump to BlockId.
+public const FIXUP_CALL: u8 = 2;  // Inter-machine call to DeclId.
+
+public data Fixup [copy] {
+    kind: u8;       // FIXUP_BLOCK or FIXUP_CALL.
+    patch_pos: u64; // Byte offset in OutputBuffer.bytes[] of the 4-byte rel32 placeholder.
+    target_id: u64; // BlockId (FIXUP_BLOCK) or DeclId (FIXUP_CALL).
+}
+
+public data OutputBuffer {
+    bytes: [u8; 512];         // Flat emitted machine code bytes (0..len).
+    len: u64;                 // Always <= 512.
+    block_offsets: [u64; 16]; // Start byte offset in bytes[] per BlockId (current machine).
+    decl_offsets: [u64; 64];  // Start byte offset in bytes[] per emitted DeclId (1..63).
+    decl_emitted: [u8; 64];   // 1 if DeclId has been emitted into bytes[].
+    fixups: [Fixup; 32];      // Pending branch & call fixups.
+    fixup_count: u64;         // Always <= 32.
+    ok: bool;                 // True only if emission + fixup patching succeeded.
+}
+
+public machine reset_output(out: @mutable OutputBuffer) {
+    out.len = 0;
+    out.fixup_count = 0;
+    out.ok = false;
+    clear_decls(out, 0);
+
+    machine clear_decls(out: @mutable OutputBuffer, i: u64) {
+        transition i < 64 {
+            true -> do_c(out, i),
+            _ -> {}
+        }
+    }
+    machine do_c(out: @mutable OutputBuffer, i: u64)
+    requires i < 64 {
+        out.decl_offsets[i] = 0;
+        out.decl_emitted[i] = 0;
+        transition { _ -> clear_decls(out, i + 1) }
+    }
+}
+
+public machine lifecycle_example() -> bool {
+    let mutable prog: |arena|::ProgramArena;
+    let mutable ir: |fir|::FlatIR;
+    let mutable cs: |chk|::CheckState;
+    let mutable out: OutputBuffer;
+    ir.ret_type = |fir|::TY_U8;
+    _ = |fir|::push_val(@mutable ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(@mutable ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: 1, arg0: 0, arg1: 0, imm: 42, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(@mutable ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U8, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(@mutable ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    ir.ok = true;
+    let chk_ok: bool = |chk|::check_machine(@prog, @ir, @mutable cs);
+    let emit_ok: bool = chk_ok && emit_x64(@ir, @cs, @mutable out);
+    emit_ok && out.ok && out.len > 0 && out.bytes[0] == 85 // 0x55 = push rbp
+}
+
+// --- Low-level byte writers (little-endian) ---
+
+machine push_u8(out: @mutable OutputBuffer, b: u8) -> bool {
+    transition out.len < 512 {
+        true -> write_b(out, b),
+        _ -> fail_out(out)
+    }
+    machine write_b(out: @mutable OutputBuffer, b: u8) -> bool
+    requires out.len < 512 {
+        let pos: u64 = out.len;
+        out.bytes[pos] = b;
+        out.len = pos + 1;
+        true
+    }
+    machine fail_out(out: @mutable OutputBuffer) -> bool {
+        out.ok = false;
+        false
+    }
+}
+
+machine push_u32_le(out: @mutable OutputBuffer, v: u32) -> bool {
+    let b0: u8 = (v & 255) as u8;
+    let b1: u8 = ((v >> 8) & 255) as u8;
+    let b2: u8 = ((v >> 16) & 255) as u8;
+    let b3: u8 = ((v >> 24) & 255) as u8;
+    push_u8(out, b0) && push_u8(out, b1) && push_u8(out, b2) && push_u8(out, b3)
+}
+
+machine push_u64_le(out: @mutable OutputBuffer, v: u64) -> bool {
+    let lo: u32 = (v & 4294967295) as u32;
+    let hi: u32 = ((v >> 32) & 4294967295) as u32;
+    push_u32_le(out, lo) && push_u32_le(out, hi)
+}
+
+// Encode two's-complement negative disp32 for `[rbp - positive_offset]`.
+// Caller ensures `positive_offset <= 65536`.
+machine neg_disp32(positive_offset: u32) -> u32
+requires positive_offset <= 65536 {
+    let base: u32 in Wrapping = 0u32 as +Wrapping;
+    let off: u32 in Wrapping = positive_offset as +Wrapping;
+    (base - off) as u32
+}
+
+// Emit `48 <op> <modrm> <disp32>` (REX.W + opcode + ModRM(rbp+disp32, reg) + disp32).
+machine emit_rbp_reg_op(out: @mutable OutputBuffer, op_byte: u8, modrm: u8, slot_index: u64) -> bool {
+    transition slot_index > 0 && slot_index <= 256 {
+        true -> write_op(out, op_byte, modrm, (slot_index * 8) as u32),
+        _ -> false
+    }
+    machine write_op(out: @mutable OutputBuffer, op_byte: u8, modrm: u8, byte_off: u32) -> bool
+    requires byte_off <= 2048 {
+        push_u8(out, 72)                 // 0x48: REX.W
+            && push_u8(out, op_byte)     // 0x8B=mov load, 0x89=mov store, 0x03=add, 0x2B=sub
+            && push_u8(out, modrm)       // 0x85=rax, 0xBD=rdi, 0xB5=rsi, 0x95=rdx, 0x8D=rcx
+            && push_u32_le(out, neg_disp32(byte_off))
+    }
+}
+
+// Emit `48 <op> 85 <disp32>` targeting rax.
+machine emit_rbp_op(out: @mutable OutputBuffer, op_byte: u8, slot_index: u64) -> bool {
+    emit_rbp_reg_op(out, op_byte, 133, slot_index)
+}
+
+// SysV AMD64 integer arg register ModRM byte for `[rbp + disp32]` (arg_idx 0..3).
+machine arg_reg_modrm(arg_idx: u64) -> u8 {
+    transition {
+        arg_idx == 0 -> 189, // 0xBD = rdi
+        arg_idx == 1 -> 181, // 0xB5 = rsi
+        arg_idx == 2 -> 149, // 0x95 = rdx
+        arg_idx == 3 -> 141, // 0x8D = rcx
+        _ -> 0
+    }
+}
+
+// --- Per-instruction x86-64 emitters ---
+
+machine emit_prologue(out: @mutable OutputBuffer, frame_bytes: u32) -> bool {
+    // 55             push rbp
+    // 48 89 E5       mov rbp, rsp
+    // 48 81 EC imm32 sub rsp, frame_bytes
+    push_u8(out, 85)
+        && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 229)
+        && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 236)
+        && push_u32_le(out, frame_bytes)
+}
+
+machine emit_epilogue(out: @mutable OutputBuffer) -> bool {
+    // 48 89 EC  mov rsp, rbp
+    // 5D        pop rbp
+    // C3        ret
+    push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 236)
+        && push_u8(out, 93)
+        && push_u8(out, 195)
+}
+
+machine emit_const(out: @mutable OutputBuffer, p_cnt: u64, dst_v: u64, imm: u64) -> bool {
+    transition p_cnt <= 64 && dst_v > 0 && dst_v <= 128 {
+        true -> do_emit(out, p_cnt + dst_v, imm),
+        _ -> false
+    }
+    machine do_emit(out: @mutable OutputBuffer, slot: u64, imm: u64) -> bool {
+        // 48 B8 <imm64>  movabs rax, imm64
+        // 48 89 85 <off> mov [rbp - slot*8], rax
+        push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, imm)
+            && emit_rbp_op(out, 137, slot)
+    }
+}
+
+machine place_slot(ir: @|fir|::FlatIR, pid: u64) -> u64
+requires pid < 64 {
+    let off: u64 = ir.places[pid].slot_offset;
+    match off == 0 { true -> pid, _ -> off }
+}
+
+machine emit_read(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, src_p: u64) -> bool {
+    transition p_slots <= 64 && dst_v > 0 && dst_v <= 128 && src_p > 0 && src_p <= ir.place_count && src_p < 64 {
+        true -> (emit_rbp_op(out, 139, place_slot(ir, src_p)) && emit_rbp_op(out, 137, p_slots + dst_v)),
+        _ -> false
+    }
+}
+
+machine emit_store(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_p: u64, src_v: u64) -> bool {
+    transition p_slots <= 64 && src_v > 0 && src_v <= 128 && dst_p > 0 && dst_p <= ir.place_count && dst_p < 64 {
+        true -> (emit_rbp_op(out, 139, p_slots + src_v) && emit_rbp_op(out, 137, place_slot(ir, dst_p))),
+        _ -> false
+    }
+}
+
+machine emit_field_read(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, src_p: u64, f_idx: u64) -> bool {
+    transition p_slots <= 64 && dst_v > 0 && dst_v <= 128 && src_p > 0 && src_p <= ir.place_count && src_p < 64 && f_idx < 64 {
+        true -> do_fr(ir, out, p_slots, dst_v, src_p, f_idx),
+        _ -> false
+    }
+    machine do_fr(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, src_p: u64, f_idx: u64) -> bool
+    requires p_slots <= 64, dst_v <= 128, src_p < 64, f_idx < 64 {
+        let base: u64 = place_slot(ir, src_p);
+        transition base > 0 && base < 64 {
+            true -> (emit_rbp_op(out, 139, base + f_idx) && emit_rbp_op(out, 137, p_slots + dst_v)),
+            _ -> false
+        }
+    }
+}
+
+machine emit_field_write(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_p: u64, src_v: u64, f_idx: u64) -> bool {
+    transition p_slots <= 64 && src_v > 0 && src_v <= 128 && dst_p > 0 && dst_p <= ir.place_count && dst_p < 64 && f_idx < 64 {
+        true -> do_fw(ir, out, p_slots, dst_p, src_v, f_idx),
+        _ -> false
+    }
+    machine do_fw(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_p: u64, src_v: u64, f_idx: u64) -> bool
+    requires p_slots <= 64, src_v <= 128, dst_p < 64, f_idx < 64 {
+        let base: u64 = place_slot(ir, dst_p);
+        transition base > 0 && base < 64 {
+            true -> (emit_rbp_op(out, 139, p_slots + src_v) && emit_rbp_op(out, 137, base + f_idx)),
+            _ -> false
+        }
+    }
+}
+
+// Emit `48 <op> 84 CD <disp32>` = mov rax, [rbp + rcx*8 - base_slot*8] (op=0x8B load / 0x89 store).
+machine emit_sib_rcx_op(out: @mutable OutputBuffer, op_byte: u8, base_slot: u64) -> bool {
+    transition base_slot > 0 && base_slot <= 256 {
+        true -> write_sib(out, op_byte, (base_slot * 8) as u32),
+        _ -> false
+    }
+    machine write_sib(out: @mutable OutputBuffer, op_byte: u8, byte_off: u32) -> bool
+    requires byte_off <= 2048 {
+        push_u8(out, 72)                 // 0x48: REX.W
+            && push_u8(out, op_byte)     // 0x8B=load, 0x89=store
+            && push_u8(out, 132)         // 0x84: ModRM [SIB + disp32], rax
+            && push_u8(out, 205)         // 0xCD: SIB scale=8, index=rcx, base=rbp
+            && push_u32_le(out, neg_disp32(byte_off))
+    }
+}
+
+// Dynamic array read (bounds already proved by Pass 3):
+//   mov rcx, [idx]; neg rcx; mov rax, [rbp + rcx*8 - base*8]; mov [dst], rax
+machine emit_index_read(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, arr_p: u64, idx_v: u64) -> bool {
+    transition p_slots <= 64 && dst_v > 0 && dst_v <= 128 && idx_v > 0 && idx_v <= 128 && arr_p > 0 && arr_p <= ir.place_count && arr_p < 64 {
+        true -> do_ir(ir, out, p_slots, dst_v, arr_p, idx_v),
+        _ -> false
+    }
+    machine do_ir(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, arr_p: u64, idx_v: u64) -> bool
+    requires p_slots <= 64, dst_v <= 128, idx_v <= 128, arr_p < 64 {
+        let base: u64 = place_slot(ir, arr_p);
+        emit_rbp_reg_op(out, 139, 141, p_slots + idx_v)       // mov rcx, [idx]
+            && push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 217) // 48 F7 D9: neg rcx
+            && emit_sib_rcx_op(out, 139, base)                // mov rax, [rbp + rcx*8 - base*8]
+            && emit_rbp_op(out, 137, p_slots + dst_v)         // mov [dst], rax
+    }
+}
+
+// Dynamic array write (bounds + mutability + exclusivity already proved by Pass 3):
+//   mov rcx, [idx]; neg rcx; mov rax, [val]; mov [rbp + rcx*8 - base*8], rax
+machine emit_index_write(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, arr_p: u64, idx_v: u64, val_v: u64) -> bool {
+    transition p_slots <= 64 && idx_v > 0 && idx_v <= 128 && val_v > 0 && val_v <= 128 && arr_p > 0 && arr_p <= ir.place_count && arr_p < 64 {
+        true -> do_iw(ir, out, p_slots, arr_p, idx_v, val_v),
+        _ -> false
+    }
+    machine do_iw(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, arr_p: u64, idx_v: u64, val_v: u64) -> bool
+    requires p_slots <= 64, idx_v <= 128, val_v <= 128, arr_p < 64 {
+        let base: u64 = place_slot(ir, arr_p);
+        emit_rbp_reg_op(out, 139, 141, p_slots + idx_v)       // mov rcx, [idx]
+            && push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 217) // 48 F7 D9: neg rcx
+            && emit_rbp_op(out, 139, p_slots + val_v)         // mov rax, [val]
+            && emit_sib_rcx_op(out, 137, base)                // mov [rbp + rcx*8 - base*8], rax
+    }
+}
+
+// Borrow: lea rax, [rbp - target_slot*8]; mov [dst], rax
+machine emit_borrow(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, target_p: u64) -> bool {
+    transition p_slots <= 64 && dst_v > 0 && dst_v <= 128 && target_p > 0 && target_p <= ir.place_count && target_p < 64 {
+        true -> (emit_rbp_op(out, 141, place_slot(ir, target_p)) && emit_rbp_op(out, 137, p_slots + dst_v)),
+        _ -> false
+    }
+}
+
+// Multiply: mov rax, [a0]; imul rax, [a1] (48 0F AF 85 disp32); mov [dst], rax
+machine emit_mul(out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, a0: u64, a1: u64) -> bool {
+    transition p_slots <= 64 && dst_v > 0 && dst_v <= 128 && a0 > 0 && a0 <= 128 && a1 > 0 && a1 <= 128 {
+        true -> do_mul(out, p_slots + a0, p_slots + a1, p_slots + dst_v),
+        _ -> false
+    }
+    machine do_mul(out: @mutable OutputBuffer, s0: u64, s1: u64, sd: u64) -> bool
+    requires s1 <= 256 {
+        emit_rbp_op(out, 139, s0)
+            && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 175) && push_u8(out, 133)
+            && push_u32_le(out, neg_disp32((s1 * 8) as u32))
+            && emit_rbp_op(out, 137, sd)
+    }
+}
+
+// Unsigned Div/Mod (divisor > 0 already proved by Pass 3):
+//   mov rax, [a0]; xor rdx, rdx (48 31 D2); div qword [a1] (48 F7 B5 disp32); mov [dst], rax/rdx
+machine emit_divmod(out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, a0: u64, a1: u64, is_mod: bool) -> bool {
+    transition p_slots <= 64 && dst_v > 0 && dst_v <= 128 && a0 > 0 && a0 <= 128 && a1 > 0 && a1 <= 128 {
+        true -> do_dm(out, p_slots + a0, p_slots + a1, p_slots + dst_v, is_mod),
+        _ -> false
+    }
+    machine do_dm(out: @mutable OutputBuffer, s0: u64, s1: u64, sd: u64, is_mod: bool) -> bool
+    requires s1 <= 256 {
+        let store_modrm: u8 = match is_mod { true -> 149, _ -> 133 }; // 0x95=rdx (rem), 0x85=rax (quot)
+        emit_rbp_op(out, 139, s0)
+            && push_u8(out, 72) && push_u8(out, 49) && push_u8(out, 210) // xor rdx, rdx
+            && push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 181) // 48 F7 B5: div qword [rbp+disp32]
+            && push_u32_le(out, neg_disp32((s1 * 8) as u32))
+            && emit_rbp_reg_op(out, 137, store_modrm, sd)
+    }
+}
+
+// Cast (range already proved by Pass 3): mov rax, [a0]; mov [dst], rax
+machine emit_cast(out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, a0: u64) -> bool {
+    transition p_slots <= 64 && dst_v > 0 && dst_v <= 128 && a0 > 0 && a0 <= 128 {
+        true -> (emit_rbp_op(out, 139, p_slots + a0) && emit_rbp_op(out, 137, p_slots + dst_v)),
+        _ -> false
+    }
+}
+
+// Bare ADD (0x03) or SUB (0x2B) — zero overflow/underflow branch!
+machine emit_binop(out: @mutable OutputBuffer, p_cnt: u64, dst_v: u64, a0: u64, a1: u64, alu_op: u8) -> bool {
+    transition p_cnt <= 64 && dst_v > 0 && dst_v <= 128 && a0 > 0 && a0 <= 128 && a1 > 0 && a1 <= 128 {
+        true -> (emit_rbp_op(out, 139, p_cnt + a0)
+            && emit_rbp_op(out, alu_op, p_cnt + a1)
+            && emit_rbp_op(out, 137, p_cnt + dst_v)),
+        _ -> false
+    }
+}
+
+machine emit_return(out: @mutable OutputBuffer, p_cnt: u64, ret_v: u64) -> bool {
+    transition {
+        ret_v == 0 -> emit_epilogue(out),
+        p_cnt <= 64 && ret_v <= 128 -> (emit_rbp_op(out, 139, p_cnt + ret_v) && emit_epilogue(out)),
+        _ -> false
+    }
+}
+
+// Unsigned compare: mov rax,[a0]; cmp rax,[a1]; setcc al; movzx rax,al; mov [dst],rax
+machine emit_cmp(out: @mutable OutputBuffer, p_cnt: u64, dst_v: u64, a0: u64, a1: u64, setcc_op: u8) -> bool {
+    transition p_cnt <= 64 && dst_v > 0 && dst_v <= 128 && a0 > 0 && a0 <= 128 && a1 > 0 && a1 <= 128 {
+        true -> (emit_rbp_op(out, 139, p_cnt + a0)
+            && emit_rbp_op(out, 59, p_cnt + a1)            // 0x3B: cmp rax, [rbp+disp32]
+            && push_u8(out, 15) && push_u8(out, setcc_op) && push_u8(out, 192) // 0F <setcc> C0
+            && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192) // movzx rax, al
+            && emit_rbp_op(out, 137, p_cnt + dst_v)),
+        _ -> false
+    }
+}
+
+machine push_fixup(out: @mutable OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool {
+    transition out.fixup_count < 32 {
+        true -> write_f(out, kind, patch_pos, target_id),
+        _ -> false
+    }
+    machine write_f(out: @mutable OutputBuffer, kind: u8, patch_pos: u64, target_id: u64) -> bool
+    requires out.fixup_count < 32 {
+        let idx: u64 = out.fixup_count;
+        out.fixups[idx] = Fixup { kind: kind, patch_pos: patch_pos, target_id: target_id };
+        out.fixup_count = idx + 1;
+        true
+    }
+}
+
+// Branch: mov rax,[cond]; cmp rax,0; jne rel32(t_blk); jmp rel32(f_blk)
+machine emit_branch(out: @mutable OutputBuffer, p_cnt: u64, cond_v: u64, t_blk: u64, f_blk: u64) -> bool {
+    transition p_cnt <= 64 && cond_v > 0 && cond_v <= 128 && t_blk > 0 && t_blk < 16 && f_blk > 0 && f_blk < 16 {
+        true -> do_branch(out, p_cnt + cond_v, t_blk, f_blk),
+        _ -> false
+    }
+    machine do_branch(out: @mutable OutputBuffer, cond_slot: u64, t_blk: u64, f_blk: u64) -> bool {
+        let ok_cmp: bool = emit_rbp_op(out, 139, cond_slot)
+            && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 248) && push_u8(out, 0) // cmp rax, 0
+            && push_u8(out, 15) && push_u8(out, 133); // 0F 85: jne rel32
+        let p_true: u64 = out.len;
+        let ok_t: bool = ok_cmp && push_u32_le(out, 0) && push_fixup(out, FIXUP_BLOCK, p_true, t_blk) && push_u8(out, 233); // E9: jmp rel32
+        let p_false: u64 = out.len;
+        ok_t && push_u32_le(out, 0) && push_fixup(out, FIXUP_BLOCK, p_false, f_blk)
+    }
+}
+
+// Spill incoming parameter regs (rdi, rsi, rdx, rcx) into Place[1..=param_count].
+machine emit_param_spills(ir: @|fir|::FlatIR, out: @mutable OutputBuffer) -> bool {
+    walk(ir, 1, 0, out)
+    machine walk(ir: @|fir|::FlatIR, pid: u64, arg_idx: u64, out: @mutable OutputBuffer) -> bool {
+        transition pid <= ir.place_count && pid < 64 {
+            true -> step(ir, pid, arg_idx, out),
+            _ -> true
+        }
+    }
+    machine step(ir: @|fir|::FlatIR, pid: u64, arg_idx: u64, out: @mutable OutputBuffer) -> bool
+    requires pid < 64 {
+        transition ir.places[pid].kind == |fir|::PLACE_PARAM {
+            true -> spill_one(ir, pid, arg_idx, out),
+            _ -> walk(ir, pid + 1, arg_idx, out)
+        }
+    }
+    machine spill_one(ir: @|fir|::FlatIR, pid: u64, arg_idx: u64, out: @mutable OutputBuffer) -> bool
+    requires pid < 64 {
+        let modrm: u8 = arg_reg_modrm(arg_idx);
+        transition arg_idx < 4 && modrm != 0 && emit_rbp_reg_op(out, 137, modrm, pid) {
+            true -> walk(ir, pid + 1, arg_idx + 1, out),
+            _ -> false
+        }
+    }
+}
+
+// Direct call: load args into rdi/rsi/rdx/rcx; E8 rel32 (FIXUP_CALL); store rax to dst.
+machine emit_call(ir: @|fir|::FlatIR, p_cnt: u64, ins: |fir|::Inst, out: @mutable OutputBuffer) -> bool {
+    let first_a: u64 = ins.arg1;
+    let argc: u64 = ins.imm;
+    transition p_cnt <= 64 && ins.arg0 > 0 && ins.arg0 < 64 && argc <= 4 && first_a <= 64 && first_a + argc <= 64 {
+        true -> load_args(ir, p_cnt, ins, first_a, 0, argc, out),
+        _ -> false
+    }
+    machine load_args(ir: @|fir|::FlatIR, p_cnt: u64, ins: |fir|::Inst, first_a: u64, k: u64, argc: u64, out: @mutable OutputBuffer) -> bool
+    requires p_cnt <= 64, first_a <= 64, argc <= 4, first_a + argc <= 64 {
+        transition k < argc {
+            true -> check_slot(ir, p_cnt, ins, first_a, k, argc, out),
+            _ -> do_call(p_cnt, ins, out)
+        }
+    }
+    machine check_slot(ir: @|fir|::FlatIR, p_cnt: u64, ins: |fir|::Inst, first_a: u64, k: u64, argc: u64, out: @mutable OutputBuffer) -> bool
+    requires p_cnt <= 64, first_a <= 64, argc <= 4, first_a + argc <= 64, k < argc {
+        let slot: u64 = first_a + k;
+        transition slot < 64 {
+            true -> load_one(ir, p_cnt, ins, first_a, k, argc, slot, out),
+            _ -> false
+        }
+    }
+    machine load_one(ir: @|fir|::FlatIR, p_cnt: u64, ins: |fir|::Inst, first_a: u64, k: u64, argc: u64, slot: u64, out: @mutable OutputBuffer) -> bool
+    requires p_cnt <= 64, first_a <= 64, argc <= 4, first_a + argc <= 64, k < argc, slot < 64 {
+        let vid: u64 = ir.call_args[slot];
+        let modrm: u8 = arg_reg_modrm(k);
+        transition vid > 0 && vid <= 128 && modrm != 0 && emit_rbp_reg_op(out, 139, modrm, p_cnt + vid) {
+            true -> load_args(ir, p_cnt, ins, first_a, k + 1, argc, out),
+            _ -> false
+        }
+    }
+    machine do_call(p_cnt: u64, ins: |fir|::Inst, out: @mutable OutputBuffer) -> bool
+    requires p_cnt <= 64 {
+        let ok_op: bool = push_u8(out, 232); // 0xE8: call rel32
+        let p_call: u64 = out.len;
+        let ok_call: bool = ok_op && push_u32_le(out, 0) && push_fixup(out, FIXUP_CALL, p_call, ins.arg0);
+        transition {
+            !ok_call -> false,
+            ins.dst == 0 -> true,
+            ins.dst <= 128 -> emit_rbp_op(out, 137, p_cnt + ins.dst),
+            _ -> false
+        }
+    }
+}
+
+machine write_rel32_at(out: @mutable OutputBuffer, pos: u64, target_off: u64) -> bool
+requires pos <= 508, target_off <= 512 {
+    let tgt: u32 in Wrapping = (target_off as u32) as +Wrapping;
+    let next_pc: u32 in Wrapping = ((pos + 4) as u32) as +Wrapping;
+    let rel: u32 = (tgt - next_pc) as u32;
+    out.bytes[pos]     = (rel & 255) as u8;
+    out.bytes[pos + 1] = ((rel >> 8) & 255) as u8;
+    out.bytes[pos + 2] = ((rel >> 16) & 255) as u8;
+    out.bytes[pos + 3] = ((rel >> 24) & 255) as u8;
+    true
+}
+
+// Patch FIXUP_BLOCK entries appended since `start_fixup` for the current machine.
+machine patch_block_fixups(out: @mutable OutputBuffer, start_fixup: u64) -> bool {
+    walk(out, start_fixup)
+    machine walk(out: @mutable OutputBuffer, i: u64) -> bool {
+        transition i < out.fixup_count && i < 32 {
+            true -> patch_one(out, i),
+            _ -> true
+        }
+    }
+    machine patch_one(out: @mutable OutputBuffer, i: u64) -> bool
+    requires i < 32 {
+        let f: Fixup = out.fixups[i];
+        transition {
+            f.kind != FIXUP_BLOCK -> walk(out, i + 1),
+            f.target_id < 16 && f.patch_pos <= 508 && f.patch_pos + 4 <= out.len -> load_target(out, i, f.patch_pos, f.target_id),
+            _ -> false
+        }
+    }
+    machine load_target(out: @mutable OutputBuffer, i: u64, pos: u64, tblk: u64) -> bool
+    requires i < 32, pos <= 508, tblk < 16 {
+        let tgt_off: u64 = out.block_offsets[tblk];
+        transition tgt_off <= 512 && write_rel32_at(out, pos, tgt_off) {
+            true -> walk(out, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// Patch all FIXUP_CALL entries across all emitted machines in OutputBuffer.
+public machine patch_call_fixups(out: @mutable OutputBuffer) -> bool {
+    transition walk(out, 0) {
+        true -> mark_ok(out),
+        _ -> fail_out(out)
+    }
+    machine mark_ok(out: @mutable OutputBuffer) -> bool {
+        out.ok = true;
+        true
+    }
+    machine fail_out(out: @mutable OutputBuffer) -> bool {
+        out.ok = false;
+        false
+    }
+    machine walk(out: @mutable OutputBuffer, i: u64) -> bool {
+        transition i < out.fixup_count && i < 32 {
+            true -> patch_one(out, i),
+            _ -> true
+        }
+    }
+    machine patch_one(out: @mutable OutputBuffer, i: u64) -> bool
+    requires i < 32 {
+        let f: Fixup = out.fixups[i];
+        transition {
+            f.kind != FIXUP_CALL -> walk(out, i + 1),
+            f.target_id > 0 && f.target_id < 64 && f.patch_pos <= 508 && f.patch_pos + 4 <= out.len -> load_decl(out, i, f.patch_pos, f.target_id),
+            _ -> false
+        }
+    }
+    machine load_decl(out: @mutable OutputBuffer, i: u64, pos: u64, did: u64) -> bool
+    requires i < 32, pos <= 508, did < 64 {
+        let tgt_off: u64 = out.decl_offsets[did];
+        transition out.decl_emitted[did] == 1 && tgt_off <= 512 && write_rel32_at(out, pos, tgt_off) {
+            true -> walk(out, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// --- Entry points ---
+
+// Append one verified machine into OutputBuffer (call `patch_call_fixups` after all machines).
+public machine emit_x64_append(ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out: @mutable OutputBuffer) -> bool {
+    // Fail-closed gate: NEVER emit bytes unless Pass 3 returned CheckState.ok == true!
+    transition ir.ok && cs.ok && ir.place_count <= 64 && ir.val_count <= 128 && ir.block_count > 0 && ir.block_count < 16 {
+        true -> record_decl(ir, out),
+        _ -> false
+    }
+
+    machine record_decl(ir: @|fir|::FlatIR, out: @mutable OutputBuffer) -> bool
+    requires ir.place_count <= 64, ir.val_count <= 128 {
+        let did: u64 = ir.decl_id;
+        let start_fix: u64 = out.fixup_count;
+        transition did > 0 && did < 64 {
+            true -> set_decl_off(ir, did, start_fix, out),
+            _ -> begin_emit(ir, start_fix, out)
+        }
+    }
+
+    machine set_decl_off(ir: @|fir|::FlatIR, did: u64, start_fix: u64, out: @mutable OutputBuffer) -> bool
+    requires ir.place_count <= 64, ir.val_count <= 128, did < 64 {
+        out.decl_offsets[did] = out.len;
+        out.decl_emitted[did] = 1;
+        begin_emit(ir, start_fix, out)
+    }
+
+    machine begin_emit(ir: @|fir|::FlatIR, start_fix: u64, out: @mutable OutputBuffer) -> bool
+    requires ir.place_count <= 64, ir.val_count <= 128 {
+        let p_slots: u64 = match ir.place_slots == 0 { true -> ir.place_count, _ -> ir.place_slots };
+        transition p_slots <= 64 {
+            true -> alloc_frame(ir, p_slots, start_fix, out),
+            _ -> false
+        }
+    }
+
+    machine alloc_frame(ir: @|fir|::FlatIR, p_slots: u64, start_fix: u64, out: @mutable OutputBuffer) -> bool
+    requires p_slots <= 64, ir.val_count <= 128 {
+        let total_slots: u64 = p_slots + ir.val_count + 2;
+        let raw_bytes: u64 = total_slots * 8;
+        let aligned_bytes: u32 = (((raw_bytes + 15) / 16) * 16) as u32;
+        transition emit_prologue(out, aligned_bytes) && emit_param_spills(ir, out) {
+            true -> walk_blocks(ir, 1, start_fix, out),
+            _ -> false
+        }
+    }
+
+    machine walk_blocks(ir: @|fir|::FlatIR, blk_id: u64, start_fix: u64, out: @mutable OutputBuffer) -> bool {
+        transition blk_id <= ir.block_count && blk_id < 16 {
+            true -> emit_one_block(ir, blk_id, start_fix, out),
+            _ -> patch_block_fixups(out, start_fix)
+        }
+    }
+
+    machine emit_one_block(ir: @|fir|::FlatIR, blk_id: u64, start_fix: u64, out: @mutable OutputBuffer) -> bool
+    requires blk_id < 16 {
+        out.block_offsets[blk_id] = out.len;
+        let b: |fir|::Block = ir.blocks[blk_id];
+        transition b.first_inst <= 128 && b.inst_count <= 128 && b.first_inst + b.inst_count <= 128 {
+            true -> walk_insts(ir, blk_id, b.first_inst, b.first_inst + b.inst_count, start_fix, out),
+            _ -> false
+        }
+    }
+
+    machine walk_insts(ir: @|fir|::FlatIR, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, out: @mutable OutputBuffer) -> bool
+    requires blk_id < 16 {
+        transition idx < end_idx && idx < 128 {
+            true -> step(ir, blk_id, idx, end_idx, start_fix, out),
+            _ -> walk_blocks(ir, blk_id + 1, start_fix, out)
+        }
+    }
+
+    machine step(ir: @|fir|::FlatIR, blk_id: u64, idx: u64, end_idx: u64, start_fix: u64, out: @mutable OutputBuffer) -> bool
+    requires blk_id < 16, idx < 128 {
+        let ins: |fir|::Inst = ir.insts[idx];
+        let ok: bool = dispatch(ir, ins, out);
+        transition ok {
+            true -> walk_insts(ir, blk_id, idx + 1, end_idx, start_fix, out),
+            _ -> false
+        }
+    }
+
+    machine dispatch(ir: @|fir|::FlatIR, ins: |fir|::Inst, out: @mutable OutputBuffer) -> bool {
+        let p_slots: u64 = match ir.place_slots == 0 { true -> ir.place_count, _ -> ir.place_slots };
+        transition {
+            ins.op == |fir|::OP_CONST_INT   -> emit_const(out, p_slots, ins.dst, ins.imm),
+            ins.op == |fir|::OP_READ        -> emit_read(ir, out, p_slots, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_STORE       -> emit_store(ir, out, p_slots, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_ADD_TRAP    -> emit_binop(out, p_slots, ins.dst, ins.arg0, ins.arg1, 3),  // 0x03 = ADD
+            ins.op == |fir|::OP_SUB_TRAP    -> emit_binop(out, p_slots, ins.dst, ins.arg0, ins.arg1, 43), // 0x2B = SUB
+            ins.op == |fir|::OP_CMP_LT      -> emit_cmp(out, p_slots, ins.dst, ins.arg0, ins.arg1, 146),  // 0x92 = setb
+            ins.op == |fir|::OP_CMP_LE      -> emit_cmp(out, p_slots, ins.dst, ins.arg0, ins.arg1, 150),  // 0x96 = setbe
+            ins.op == |fir|::OP_CMP_EQ      -> emit_cmp(out, p_slots, ins.dst, ins.arg0, ins.arg1, 148),  // 0x94 = sete
+            ins.op == |fir|::OP_CMP_NEQ     -> emit_cmp(out, p_slots, ins.dst, ins.arg0, ins.arg1, 149),  // 0x95 = setne
+            ins.op == |fir|::OP_BRANCH      -> emit_branch(out, p_slots, ins.arg0, ins.arg1, ins.imm),
+            ins.op == |fir|::OP_CALL        -> emit_call(ir, p_slots, ins, out),
+            ins.op == |fir|::OP_FIELD_READ  -> emit_field_read(ir, out, p_slots, ins.dst, ins.arg0, ins.imm),
+            ins.op == |fir|::OP_FIELD_WRITE -> emit_field_write(ir, out, p_slots, ins.dst, ins.arg0, ins.imm),
+            ins.op == |fir|::OP_INDEX_READ  -> emit_index_read(ir, out, p_slots, ins.dst, ins.arg0, ins.arg1),
+            ins.op == |fir|::OP_INDEX_WRITE -> emit_index_write(ir, out, p_slots, ins.dst, ins.arg0, ins.arg1),
+            ins.op == |fir|::OP_BORROW      -> emit_borrow(ir, out, p_slots, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_MUL_TRAP    -> emit_mul(out, p_slots, ins.dst, ins.arg0, ins.arg1),
+            ins.op == |fir|::OP_DIV_TRAP    -> emit_divmod(out, p_slots, ins.dst, ins.arg0, ins.arg1, false),
+            ins.op == |fir|::OP_MOD_TRAP    -> emit_divmod(out, p_slots, ins.dst, ins.arg0, ins.arg1, true),
+            ins.op == |fir|::OP_BIT_AND     -> emit_binop(out, p_slots, ins.dst, ins.arg0, ins.arg1, 35), // 0x23 = AND
+            ins.op == |fir|::OP_BIT_OR      -> emit_binop(out, p_slots, ins.dst, ins.arg0, ins.arg1, 11), // 0x0B = OR
+            ins.op == |fir|::OP_CAST        -> emit_cast(out, p_slots, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_RETURN      -> emit_return(out, p_slots, ins.arg0),
+            _                               -> false
+        }
+    }
+}
+
+public machine emit_x64(ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out: @mutable OutputBuffer) -> bool {
+    reset_output(out);
+    transition emit_x64_append(ir, cs, out) && patch_call_fixups(out) {
+        true -> true,
+        _ -> fail_clean(out)
+    }
+    machine fail_clean(out: @mutable OutputBuffer) -> bool {
+        reset_output(out);
+        false
+    }
+}

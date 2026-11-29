@@ -1,0 +1,136 @@
+// Support file: Layer 5 (Pass 4 x86-64 Emitter) end-to-end positive & negative tests.
+
+use lex/lexer.omg as lex;
+use arena/program.omg as arena;
+use arena/flat_ir.omg as fir;
+use pass1_index/index.omg as index;
+use pass2_lower/lower.omg as lower;
+use pass3_check/check.omg as chk;
+use pass4_emit/emit.omg as emit;
+
+machine compile_full(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+    |emit|::reset_output(out);
+    let ok1: bool = |index|::scan_file(src, ts, prog);
+    let ok2: bool = ok1 && |lower|::lower_machine(src, prog, 1, ts, ir);
+    let ok3: bool = ok2 && |chk|::check_machine(prog, ir, cs);
+    ok3 && |emit|::emit_x64(ir, cs, out)
+}
+
+machine test_emit_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+    // Full 4-pass compile: "machine main() -> u8 { 40 + 2 }" -> x86-64 machine bytes.
+    let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    let ok: bool = compile_full(@src[..], ts, prog, ir, cs, out);
+    // Prologue (11 B) + 2*Const (34 B) + Add (21 B) + Ret (12 B) = 78 bytes.
+    ok
+        && out.ok
+        && out.len == 78
+        && out.bytes[0] == 85   // 0x55: push rbp
+        && out.bytes[1] == 72   // 0x48: REX.W
+        && out.bytes[2] == 137  // 0x89: mov rbp, rsp
+        && out.bytes[3] == 229  // 0xE5
+        && out.bytes[77] == 195 // 0xC3: ret
+}
+
+machine test_emit_mutable_flow(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+    let src: [u8; 63] = "machine f() -> u8 { let mutable x: u8 = 50; x = x - 10; x + 2 }";
+    let ok: bool = compile_full(@src[..], ts, prog, ir, cs, out);
+    ok && out.ok && out.len > 100 && out.len < 512 && out.bytes[0] == 85
+}
+
+machine test_emit_void(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+    let src: [u8; 17] = "machine noop() {}";
+    let ok: bool = compile_full(@src[..], ts, prog, ir, cs, out);
+    // Prologue (11 B) + Epilogue (5 B) = 16 bytes.
+    ok && out.ok && out.len == 16 && out.bytes[0] == 85 && out.bytes[15] == 195
+}
+
+machine test_emit_neg_refuses_unchecked(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+    // 1. Overflow program (200 + 100) rejected by Pass 3 -> Pass 4 emits 0 bytes!
+    let bad_src: [u8; 34] = "machine bad() -> u8 { 200 + 100 } ";
+    let r1: bool = !compile_full(@bad_src[..], ts, prog, ir, cs, out) && !out.ok && out.len == 0;
+
+    // 2. Direct gate test: valid lowered FlatIR, but cs.ok == false -> Pass 4 MUST refuse!
+    let good_src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    let ok_l: bool = |index|::scan_file(@good_src[..], ts, prog) && |lower|::lower_machine(@good_src[..], prog, 1, ts, ir);
+    |chk|::reset_check_state(cs); // cs.ok = false!
+    let r2: bool = ok_l && !|emit|::emit_x64(ir, cs, out) && !out.ok && out.len == 0;
+
+    r1 && r2
+}
+
+machine test_emit_transition_fixups(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+    // End-to-end 3-block transition + 2 patched Fixups (jne -> Block[2], jmp -> Block[3])!
+    // Prologue (11 B) + 1 param spill (7 B) = block 1 starts at offset 18.
+    let src: [u8; 83] = "machine safe(a: u8) -> u8 { transition a <= 100 { true -> a + 100, _ -> a - 101 } }";
+    let ok: bool = compile_full(@src[..], ts, prog, ir, cs, out);
+    ok
+        && out.ok
+        && out.fixup_count == 2
+        && out.block_offsets[1] == 18
+        && out.block_offsets[2] > out.block_offsets[1]
+        && out.block_offsets[3] > out.block_offsets[2]
+}
+
+machine test_emit_multi_machine_call(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+    // Two machines compiled into one OutputBuffer with a patched cross-machine FIXUP_CALL!
+    let src: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
+    |emit|::reset_output(out);
+    let ok0: bool = |index|::scan_file(@src[..], ts, prog);
+    let ok1: bool = ok0
+        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64_append(ir, cs, out);
+    let ok2: bool = ok1
+        && |lower|::lower_machine(@src[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64_append(ir, cs, out);
+    let ok3: bool = ok2 && |emit|::patch_call_fixups(out);
+    ok3
+        && out.ok
+        && out.decl_emitted[1] == 1
+        && out.decl_emitted[2] == 1
+        && out.decl_offsets[1] == 0
+        && out.decl_offsets[2] > 0
+        && out.fixup_count == 1
+        && out.fixups[0].kind == |emit|::FIXUP_CALL
+        && out.fixups[0].target_id == 1
+}
+
+machine test_emit_data_record(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+    let src: [u8; 120] = "data Point { x: u8; y: u8; } machine main() -> u8 { let mutable p: Point = Point { x: 10, y: 20 }; p.x = 50; p.x + p.y }";
+    let ok: bool = |index|::scan_file(@src[..], ts, prog)
+        && |lower|::lower_machine(@src[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64(ir, cs, out);
+    ok && out.ok && out.len > 100 && out.len < 512 && out.bytes[0] == 85
+}
+
+machine test_emit_array_and_borrow(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+    let a_src: [u8; 84] = "machine get(i: u64) -> u8 requires i < 4 { let mutable a: [u8; 4]; a[i] = 42; a[i] }";
+    let ok1: bool = compile_full(@a_src[..], ts, prog, ir, cs, out) && out.ok && out.len > 60 && out.bytes[0] == 85;
+    let b_src: [u8; 76] = "machine ok() -> u8 { let x: u8 = 42; let r1: @u8 = @x; let r2: @u8 = @x; x }";
+    let ok2: bool = compile_full(@b_src[..], ts, prog, ir, cs, out) && out.ok && out.len > 60 && out.bytes[0] == 85;
+    ok1 && ok2
+}
+
+machine test_emit_const_ops_and_casts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+    let src: [u8; 72] = "const K: u64 = 10; machine f() -> u8 { let x: u64 = K * 4 / 2; x as u8 }";
+    let ok: bool = |index|::scan_file(@src[..], ts, prog)
+        && |lower|::lower_machine(@src[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64(ir, cs, out);
+    ok && out.ok && out.len > 80 && out.bytes[0] == 85
+}
+
+public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+    |emit|::lifecycle_example()
+        && test_emit_add_consts(ts, prog, ir, cs, out)
+        && test_emit_mutable_flow(ts, prog, ir, cs, out)
+        && test_emit_void(ts, prog, ir, cs, out)
+        && test_emit_neg_refuses_unchecked(ts, prog, ir, cs, out)
+        && test_emit_transition_fixups(ts, prog, ir, cs, out)
+        && test_emit_multi_machine_call(ts, prog, ir, cs, out)
+        && test_emit_data_record(ts, prog, ir, cs, out)
+        && test_emit_array_and_borrow(ts, prog, ir, cs, out)
+        && test_emit_const_ops_and_casts(ts, prog, ir, cs, out)
+}

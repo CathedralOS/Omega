@@ -1,0 +1,197 @@
+// Support file: Layer 4 (Pass 3 Lowered-Form Checker) positive, negative, and
+// mutated-IR refusal tests.
+
+use lex/lexer.omg as lex;
+use arena/program.omg as arena;
+use arena/flat_ir.omg as fir;
+use pass1_index/index.omg as index;
+use pass2_lower/lower.omg as lower;
+use pass3_check/check.omg as chk;
+
+machine compile_and_check(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    let ok1: bool = |index|::scan_file(src, ts, prog);
+    let ok2: bool = ok1 && |lower|::lower_machine(src, prog, 1, ts, ir);
+    ok2 && |chk|::check_machine(prog, ir, cs)
+}
+
+machine test_check_pos_const_add(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    let ok: bool = compile_and_check(@src[..], ts, prog, ir, cs);
+    ok && cs.ok && cs.err_kind == |chk|::CHK_OK && cs.val_lo[3] == 42 && cs.val_hi[3] == 42
+}
+
+machine test_check_pos_mutable_flow(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Tracks exact values across Store -> Read -> SubTrap -> Store -> Read -> AddTrap!
+    let src: [u8; 63] = "machine f() -> u8 { let mutable x: u8 = 50; x = x - 10; x + 2 }";
+    let ok: bool = compile_and_check(@src[..], ts, prog, ir, cs);
+    ok && cs.ok && cs.val_lo[7] == 42 && cs.val_hi[7] == 42
+}
+
+machine test_check_neg_overflow_and_underflow(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // 1. 200 + 100 > 255 -> CHK_ADD_OVERFLOW
+    // 2. 10 - 20 < 0     -> CHK_SUB_UNDERFLOW
+    // 3. 300 as u8 lit   -> CHK_CONST_RANGE
+    let s1: [u8; 34] = "machine bad() -> u8 { 200 + 100 } ";
+    let s2: [u8; 31] = "machine bad() -> u8 { 10 - 20 }";
+    let s3: [u8; 27] = "machine bad() -> u8 { 300 }";
+    let r1: bool = !compile_and_check(@s1[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_ADD_OVERFLOW;
+    let r2: bool = !compile_and_check(@s2[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_SUB_UNDERFLOW;
+    let r3: bool = !compile_and_check(@s3[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_CONST_RANGE;
+    r1 && r2 && r3
+}
+
+machine test_check_neg_unbounded_params(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Unbounded u8 params: hi(a) + hi(b) = 255 + 255 = 510 > 255 -> MUST REJECT!
+    let src: [u8; 40] = "machine bad(a: u8, b: u8) -> u8 { a + b}";
+    let ok: bool = compile_and_check(@src[..], ts, prog, ir, cs);
+    !ok && !cs.ok && cs.err_kind == |chk|::CHK_ADD_OVERFLOW
+}
+
+machine test_check_mutated_ir_controls(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    |arena|::reset_program(prog);
+    // Direct FlatIR mutation controls (independent of Pass 2):
+    // 1. Read an uninitialized PLACE_LOCAL -> CHK_UNINIT_READ
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_U8;
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U8, def_inst: 1, src_tok: 9 }, 9);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U8, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 9 }, 9);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 1, term_inst: 1 }, 0);
+    ir.ok = true;
+    let r1: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_UNINIT_READ && cs.err_pos == 9;
+
+    // 2. Overwrite a live immutable PLACE_PARAM -> CHK_IMMUTABLE_WRITE
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_UNIT;
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, type_id: |fir|::TY_U8, elem_type: 0, name_start: 0, name_len: 1, slot_offset: 0, field_count: 1 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: 1, src_tok: 12 }, 12);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: 1, arg0: 0, arg1: 0, imm: 5, src_tok: 12 }, 12);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U8, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 14 }, 14);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    ir.ok = true;
+    let r2: bool = !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |chk|::CHK_IMMUTABLE_WRITE && cs.err_pos == 14;
+
+    r1 && r2
+}
+
+machine test_check_transition_guards(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Positive twin: true arm proves a+100 <= 200 <= 255; false arm proves a >= 101 so a-101 >= 0!
+    let pos: [u8; 83] = "machine safe(a: u8) -> u8 { transition a <= 100 { true -> a + 100, _ -> a - 101 } }";
+    let ok_p: bool = compile_and_check(@pos[..], ts, prog, ir, cs) && cs.ok;
+
+    // Negative twin 1: guard a <= 200 is too loose for a + 100 -> CHK_ADD_OVERFLOW!
+    let neg1: [u8; 76] = "machine bad(a: u8) -> u8 { transition a <= 200 { true -> a + 100, _ -> 0 } }";
+    let ok_n1: bool = !compile_and_check(@neg1[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_ADD_OVERFLOW;
+
+    // Negative twin 2: false arm has a >= 101, cannot prove a - 102 >= 0 -> CHK_SUB_UNDERFLOW!
+    let neg2: [u8; 76] = "machine bad(a: u8) -> u8 { transition a <= 100 { true -> 0, _ -> a - 102 } }";
+    let ok_n2: bool = !compile_and_check(@neg2[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_SUB_UNDERFLOW;
+
+    ok_p && ok_n1 && ok_n2
+}
+
+machine test_check_calls_and_requires(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Positive twin: callee proves a+100 from `requires a <= 100`; caller proves 42 <= 100!
+    let pos: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
+    let ok_p1: bool = |index|::scan_file(@pos[..], ts, prog)
+        && |lower|::lower_machine(@pos[..], prog, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+    let ok_p2: bool = ok_p1
+        && |lower|::lower_machine(@pos[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+
+    // Negative twin: caller passes 150 > 100 -> MUST REJECT with CHK_CALL_PRECOND!
+    let neg: [u8; 94] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(150) }";
+    let ok_n1: bool = |index|::scan_file(@neg[..], ts, prog)
+        && |lower|::lower_machine(@neg[..], prog, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+    let ok_n2: bool = ok_n1
+        && |lower|::lower_machine(@neg[..], prog, 2, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_CALL_PRECOND;
+
+    ok_p2 && ok_n2
+}
+
+machine test_check_data_records(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Positive twin: field-sensitive mutation (writing p.x preserves p.y == 20, proves 50 + 20 = 70 <= 255)!
+    let pos: [u8; 120] = "data Point { x: u8; y: u8; } machine main() -> u8 { let mutable p: Point = Point { x: 10, y: 20 }; p.x = 50; p.x + p.y }";
+    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+        && prog.decls[1].byte_size == 16
+        && |lower|::lower_machine(@pos[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && cs.ok;
+
+    // Negative twin 1: reading uninitialized field p.y -> CHK_UNINIT_READ!
+    let neg1: [u8; 89] = "data Point { x: u8; y: u8; } machine main() -> u8 { let p: Point = Point { x: 10 }; p.y }";
+    let ok_n1: bool = |index|::scan_file(@neg1[..], ts, prog)
+        && |lower|::lower_machine(@neg1[..], prog, 2, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_UNINIT_READ;
+
+    // Negative twin 2: field sum overflow (200 + 100 > 255) -> CHK_ADD_OVERFLOW!
+    let neg2: [u8; 104] = "data Point { x: u8; y: u8; } machine main() -> u8 { let p: Point = Point { x: 200, y: 100 }; p.x + p.y }";
+    let ok_n2: bool = |index|::scan_file(@neg2[..], ts, prog)
+        && |lower|::lower_machine(@neg2[..], prog, 2, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_ADD_OVERFLOW;
+
+    ok_p && ok_n1 && ok_n2
+}
+
+machine test_check_arrays_and_borrows(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Array positive twin: `requires i < 4` proves a[i] in-bounds!
+    let a_pos: [u8; 84] = "machine get(i: u64) -> u8 requires i < 4 { let mutable a: [u8; 4]; a[i] = 42; a[i] }";
+    let ok_ap: bool = compile_and_check(@a_pos[..], ts, prog, ir, cs) && cs.ok;
+
+    // Array negative twin: `requires i < 5` on `[u8; 4]` -> CHK_INDEX_OOB!
+    let a_neg: [u8; 73] = "machine get(i: u64) -> u8 requires i < 5 { let mutable a: [u8; 4]; a[i] }";
+    let ok_an: bool = !compile_and_check(@a_neg[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_INDEX_OOB;
+
+    // Borrow positive twin: multiple shared borrows + reading x is allowed!
+    let b_pos: [u8; 76] = "machine ok() -> u8 { let x: u8 = 42; let r1: @u8 = @x; let r2: @u8 = @x; x }";
+    let ok_bp: bool = compile_and_check(@b_pos[..], ts, prog, ir, cs) && cs.ok;
+
+    // Borrow negative twin 1: mutating x while shared-borrowed -> CHK_BORROW_CONFLICT!
+    let b_neg1: [u8; 74] = "machine bad() -> u8 { let mutable x: u8 = 10; let r: @u8 = @x; x = 20; x }";
+    let ok_bn1: bool = !compile_and_check(@b_neg1[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_BORROW_CONFLICT;
+
+    // Borrow negative twin 2: two `@mutable` borrows of x -> CHK_BORROW_CONFLICT!
+    let b_neg2: [u8; 117] = "machine bad() -> u8 { let mutable x: u8 = 10; let r1: @mutable u8 = @mutable x; let r2: @mutable u8 = @mutable x; 0 }";
+    let ok_bn2: bool = !compile_and_check(@b_neg2[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_BORROW_CONFLICT;
+
+    ok_ap && ok_an && ok_bp && ok_bn1 && ok_bn2
+}
+
+machine test_check_const_ops_and_casts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Positive twin: const K=10, K * 4 / 2 = 20, proved <= 255 for `as u8`!
+    let pos: [u8; 72] = "const K: u64 = 10; machine f() -> u8 { let x: u64 = K * 4 / 2; x as u8 }";
+    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+        && |lower|::lower_machine(@pos[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && cs.ok;
+
+    // Negative twin 1: unbounded divisor d may be 0 -> CHK_DIV_ZERO!
+    let neg1: [u8; 37] = "machine bad(d: u64) -> u64 { 10 / d }";
+    let ok_n1: bool = !compile_and_check(@neg1[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_DIV_ZERO;
+
+    // Negative twin 2: narrowing cast 300 as u8 > 255 -> CHK_CONST_RANGE!
+    let neg2: [u8; 49] = "machine bad() -> u8 { let x: u64 = 300; x as u8 }";
+    let ok_n2: bool = !compile_and_check(@neg2[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_CONST_RANGE;
+
+    ok_p && ok_n1 && ok_n2
+}
+
+public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    |chk|::lifecycle_example()
+        && test_check_pos_const_add(ts, prog, ir, cs)
+        && test_check_pos_mutable_flow(ts, prog, ir, cs)
+        && test_check_neg_overflow_and_underflow(ts, prog, ir, cs)
+        && test_check_neg_unbounded_params(ts, prog, ir, cs)
+        && test_check_mutated_ir_controls(prog, ir, cs)
+        && test_check_transition_guards(ts, prog, ir, cs)
+        && test_check_calls_and_requires(ts, prog, ir, cs)
+        && test_check_data_records(ts, prog, ir, cs)
+        && test_check_arrays_and_borrows(ts, prog, ir, cs)
+        && test_check_const_ops_and_casts(ts, prog, ir, cs)
+}

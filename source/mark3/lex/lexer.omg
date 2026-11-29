@@ -1,0 +1,570 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-28)
+
+This file is the anchor for MARK III Layer 1: a single-pass, fixed-ASCII byte
+scanner that turns a contiguous source slice (`@[u8]`) into a flat array of
+24-byte `Token` records inside a caller-owned `TokenStream` (living in
+`ScratchArena`).
+
+Every token stores only `(kind, start, len)` pointing directly into the
+caller's `src` bytes — we never allocate or copy identifier or string text.
+Both Pass 1 (header scanning) and Pass 2 (per-machine body parsing) reuse the
+exact same `TokenStream` by calling `reset_tokens`, which resets `count = 0`
+in place without freeing or zeroing the backing array.
+
+// :SentinelSlotZero
+We reserve slot 0 of `TokenStream.tokens` as an all-zero ZII sentinel
+(`TOK_EOF`). Real tokens occupy `1 ..= count`, so index `0` always means
+"none / end of stream" without an `Option` wrapper.
+*/
+
+/*
+Scope Boundary
+
+This lexer intentionally classifies bytes by fixed ASCII rules and never
+queries the host OS for Unicode properties. It scans keywords, identifiers,
+integer literals (with optional alphanumeric suffixes like `u32`), double-quoted
+strings, line comments (`//`), nested block comments (`/* ... */`), and Omega's
+punctuation and multi-character operators.
+
+It does NOT decode escape sequences into a separate byte buffer, validate
+UTF-8 inside string literals, or evaluate numeric values — those belong to
+Pass 2 lowering. Any illegal byte, unterminated string, unterminated block
+comment, or capacity overflow fails closed (`ok = false`, exact `err_pos`).
+*/
+
+/*
+Provenance
+
+Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
+Positive and negative twin tests live in `source/mark3/main.omg`.
+*/
+
+// --- Token kind vocabulary (0 = ZII sentinel / EOF) ---
+
+public const TOK_EOF: u16 = 0;
+public const TOK_IDENT: u16 = 1;
+public const TOK_INT: u16 = 2;
+public const TOK_STRING: u16 = 3;
+
+public const TOK_MACHINE: u16 = 10;
+public const TOK_DATA: u16 = 11;
+public const TOK_USE: u16 = 12;
+public const TOK_AS: u16 = 13;
+public const TOK_PUBLIC: u16 = 14;
+public const TOK_LET: u16 = 15;
+public const TOK_MUTABLE: u16 = 16;
+public const TOK_TRANSITION: u16 = 17;
+public const TOK_REQUIRES: u16 = 18;
+public const TOK_ENSURES: u16 = 19;
+public const TOK_REACHES: u16 = 20;
+public const TOK_CRASHES: u16 = 21;
+public const TOK_TRUE: u16 = 22;
+public const TOK_FALSE: u16 = 23;
+public const TOK_IN: u16 = 24;
+public const TOK_CASE: u16 = 25;
+public const TOK_TRAIT: u16 = 26;
+public const TOK_SATISFIES: u16 = 27;
+public const TOK_CONST: u16 = 28;
+public const TOK_BOUNDARY: u16 = 29;
+
+public const TOK_LBRACE: u16 = 40;    // {
+public const TOK_RBRACE: u16 = 41;    // }
+public const TOK_LPAREN: u16 = 42;    // (
+public const TOK_RPAREN: u16 = 43;    // )
+public const TOK_LBRACKET: u16 = 44;  // [
+public const TOK_RBRACKET: u16 = 45;  // ]
+public const TOK_SEMI: u16 = 46;      // ;
+public const TOK_COLON: u16 = 47;     // :
+public const TOK_COMMA: u16 = 48;     // ,
+public const TOK_DOT: u16 = 49;       // .
+public const TOK_AT: u16 = 50;        // @
+public const TOK_PIPE: u16 = 51;      // |
+public const TOK_PLUS: u16 = 52;      // +
+public const TOK_MINUS: u16 = 53;     // -
+public const TOK_STAR: u16 = 54;      // *
+public const TOK_SLASH: u16 = 55;     // /
+public const TOK_PERCENT: u16 = 56;   // %
+public const TOK_EQ: u16 = 57;        // =
+public const TOK_LT: u16 = 58;        // <
+public const TOK_GT: u16 = 59;        // >
+public const TOK_BANG: u16 = 60;      // !
+public const TOK_AMP: u16 = 61;       // &
+public const TOK_TILDE: u16 = 62;     // ~
+
+public const TOK_ARROW: u16 = 70;     // ->
+public const TOK_COLON2: u16 = 71;    // ::
+public const TOK_EQ2: u16 = 72;       // ==
+public const TOK_NEQ: u16 = 73;       // !=
+public const TOK_LE: u16 = 74;        // <=
+public const TOK_GE: u16 = 75;        // >=
+public const TOK_AMP2: u16 = 76;      // &&
+public const TOK_PIPE2: u16 = 77;     // ||
+public const TOK_DOT2: u16 = 78;      // ..
+public const TOK_DOT2EQ: u16 = 79;    // ..=
+
+// --- Primary data structures ---
+
+public data Token [copy] {
+    kind: u16;  // TOK_* constant; 0 = TOK_EOF (ZII sentinel).
+    start: u64; // Byte offset into the source slice passed to lex_slice.
+    len: u64;   // Byte length; guaranteed start + len <= src.length when ok == true.
+}
+
+public data TokenStream {
+    // Caller-read output (valid only when ok == true):
+    tokens: [Token; 512]; // :SentinelSlotZero — slot 0 is TOK_EOF; live tokens are 1..=count.
+    count: u64;           // Always <= 511; reset to 0 between files/machines.
+
+    // Status & diagnostics:
+    err_pos: u64; // Byte offset of the first lexical failure when ok == false.
+    ok: bool;     // True only if the entire input lexed without error or overflow.
+}
+
+// Parsed lifecycle example (unexported, checked by the compiler on every build):
+//   1. Zero-initialize a TokenStream (ZII makes it valid immediately).
+//   2. Call lex_slice(@src[..], @mutable ts) and check the bool return.
+//   3. Read ts.tokens[1 ..= ts.count]; never trust tokens when ok == false.
+//   4. Reuse the same TokenStream for the next file/body via lex_slice (auto-resets).
+public machine lifecycle_example() -> bool {
+    let mutable ts: TokenStream;
+    let src: [u8; 10] = "let x = 1;";
+    let ok: bool = lex_slice(@src[..], @mutable ts);
+    // Misuse note: reading ts.tokens[1] without checking `ok` would observe
+    // partial tokens left behind by a failed scan. Always gate on `ok`.
+    ok && ts.count == 5 && ts.tokens[1].kind == TOK_LET
+}
+
+public machine reset_tokens(ts: @mutable TokenStream) {
+    ts.count = 0;
+    ts.err_pos = 0;
+    ts.ok = false;
+}
+
+// --- Internal helpers ---
+
+// @Incomplete[2026-11-28]: Fixed capacity of 511 tokens per slice is fine for
+// single-machine bodies and small test files; Pass 1 scanning a large file
+// will eventually need either a larger ScratchArena slice or streaming.
+machine push_token(ts: @mutable TokenStream, kind: u16, start: u64, len: u64) -> bool {
+    transition ts.count < 511 {
+        true -> write_tok(ts, kind, start, len),
+        _ -> fail_cap(ts, start)
+    }
+    machine write_tok(ts: @mutable TokenStream, kind: u16, start: u64, len: u64) -> bool
+    requires ts.count < 511 {
+        let next: u64 = ts.count + 1;
+        ts.tokens[next] = Token { kind: kind, start: start, len: len };
+        ts.count = next;
+        true
+    }
+    machine fail_cap(ts: @mutable TokenStream, pos: u64) -> bool {
+        ts.ok = false;
+        ts.err_pos = pos;
+        false
+    }
+}
+
+machine is_ws(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+machine is_alpha(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+machine is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+machine is_hex_digit(b: u8) -> bool {
+    is_digit(b) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+}
+
+machine is_ident_cont(b: u8) -> bool {
+    is_alpha(b) || is_digit(b)
+}
+
+machine span_eq(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool {
+    transition len == lit.length && start <= src.length && len <= src.length - start {
+        true -> cmp_loop(src, start, lit, 0),
+        _ -> false
+    }
+    machine cmp_loop(src: @[u8], start: u64, lit: @[u8], i: u64) -> bool
+    requires start <= src.length, lit.length <= src.length - start {
+        transition i < lit.length {
+            true -> cmp_byte(src, start, lit, i),
+            _ -> true
+        }
+    }
+    machine cmp_byte(src: @[u8], start: u64, lit: @[u8], i: u64) -> bool
+    requires start <= src.length, lit.length <= src.length - start, i < lit.length {
+        transition src[start + i] == lit[i] {
+            true -> cmp_loop(src, start, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// @Speed[2026-11-28]: Linear check over 20 keywords compares length first inside
+// span_eq, so most mismatches reject in one integer compare. Only switch to a
+// length-bucketed dispatch if /perfaware profiling flags keyword classification.
+machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16 {
+    let k_machine: [u8; 7] = "machine";
+    let k_data: [u8; 4] = "data";
+    let k_use: [u8; 3] = "use";
+    let k_as: [u8; 2] = "as";
+    let k_public: [u8; 6] = "public";
+    let k_let: [u8; 3] = "let";
+    let k_mutable: [u8; 7] = "mutable";
+    let k_transition: [u8; 10] = "transition";
+    let k_requires: [u8; 8] = "requires";
+    let k_ensures: [u8; 7] = "ensures";
+    let k_reaches: [u8; 7] = "reaches";
+    let k_crashes: [u8; 7] = "crashes";
+    let k_true: [u8; 4] = "true";
+    let k_false: [u8; 5] = "false";
+    let k_in: [u8; 2] = "in";
+    let k_case: [u8; 4] = "case";
+    let k_trait: [u8; 5] = "trait";
+    let k_satisfies: [u8; 9] = "satisfies";
+    let k_const: [u8; 5] = "const";
+    let k_boundary: [u8; 8] = "boundary";
+
+    transition {
+        span_eq(src, start, len, @k_machine[..]) -> TOK_MACHINE,
+        span_eq(src, start, len, @k_data[..]) -> TOK_DATA,
+        span_eq(src, start, len, @k_use[..]) -> TOK_USE,
+        span_eq(src, start, len, @k_as[..]) -> TOK_AS,
+        span_eq(src, start, len, @k_public[..]) -> TOK_PUBLIC,
+        span_eq(src, start, len, @k_let[..]) -> TOK_LET,
+        span_eq(src, start, len, @k_mutable[..]) -> TOK_MUTABLE,
+        span_eq(src, start, len, @k_transition[..]) -> TOK_TRANSITION,
+        span_eq(src, start, len, @k_requires[..]) -> TOK_REQUIRES,
+        span_eq(src, start, len, @k_ensures[..]) -> TOK_ENSURES,
+        span_eq(src, start, len, @k_reaches[..]) -> TOK_REACHES,
+        span_eq(src, start, len, @k_crashes[..]) -> TOK_CRASHES,
+        span_eq(src, start, len, @k_true[..]) -> TOK_TRUE,
+        span_eq(src, start, len, @k_false[..]) -> TOK_FALSE,
+        span_eq(src, start, len, @k_in[..]) -> TOK_IN,
+        span_eq(src, start, len, @k_case[..]) -> TOK_CASE,
+        span_eq(src, start, len, @k_trait[..]) -> TOK_TRAIT,
+        span_eq(src, start, len, @k_satisfies[..]) -> TOK_SATISFIES,
+        span_eq(src, start, len, @k_const[..]) -> TOK_CONST,
+        span_eq(src, start, len, @k_boundary[..]) -> TOK_BOUNDARY,
+        _ -> TOK_IDENT
+    }
+}
+
+// --- Entry point ---
+
+public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
+    reset_tokens(ts);
+    transition { _ -> next_tok(src, 0, ts) }
+
+    machine next_tok(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool {
+        transition idx < src.length {
+            true -> dispatch(src, idx, ts),
+            _ -> finish_ok(ts)
+        }
+    }
+
+    machine finish_ok(ts: @mutable TokenStream) -> bool {
+        ts.ok = true;
+        true
+    }
+
+    machine fail_at(ts: @mutable TokenStream, pos: u64) -> bool {
+        ts.ok = false;
+        ts.err_pos = pos;
+        false
+    }
+
+    machine dispatch(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
+    requires idx < src.length {
+        let b: u8 = src[idx];
+        transition {
+            is_ws(b) -> next_tok(src, idx + 1, ts),
+            is_alpha(b) -> scan_ident(src, idx, idx + 1, ts),
+            is_digit(b) -> scan_int(src, idx, idx + 1, ts),
+            b == 34 -> scan_string(src, idx, idx + 1, ts), // '"'
+            b == 47 -> check_slash(src, idx, ts),          // '/'
+            _ -> scan_punct(src, idx, b, ts)
+        }
+    }
+
+    // --- Identifiers & keywords ---
+
+    machine scan_ident(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx <= src.length {
+        transition idx < src.length {
+            true -> check_ident(src, start, idx, ts),
+            _ -> emit_ident(src, start, idx, ts)
+        }
+    }
+    machine check_ident(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx < src.length {
+        transition is_ident_cont(src[idx]) {
+            true -> scan_ident(src, start, idx + 1, ts),
+            _ -> emit_ident(src, start, idx, ts)
+        }
+    }
+    machine emit_ident(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
+    requires start <= end, end <= src.length {
+        let len: u64 = end - start;
+        let kind: u16 = classify_keyword(src, start, len);
+        transition push_token(ts, kind, start, len) {
+            true -> next_tok(src, end, ts),
+            _ -> false
+        }
+    }
+
+    // --- Integer literals ---
+    // @Incomplete[2026-11-28]: Float literals (3.14, 1e-5) and char literals ('a')
+    // are not scanned yet; numbers currently consume ASCII alphanumeric runs so
+    // hex (`0xFF`) and suffixed integers (`42u8`) stay one token.
+
+    machine scan_int(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx <= src.length {
+        transition idx < src.length {
+            true -> check_int(src, start, idx, ts),
+            _ -> emit_int(src, start, idx, ts)
+        }
+    }
+    machine check_int(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx < src.length {
+        transition is_ident_cont(src[idx]) {
+            true -> scan_int(src, start, idx + 1, ts),
+            _ -> emit_int(src, start, idx, ts)
+        }
+    }
+    machine emit_int(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
+    requires start <= end, end <= src.length {
+        transition push_token(ts, TOK_INT, start, end - start) {
+            true -> next_tok(src, end, ts),
+            _ -> false
+        }
+    }
+
+    // --- String literals ---
+
+    machine scan_string(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx <= src.length {
+        transition idx < src.length {
+            true -> check_str(src, start, idx, ts),
+            _ -> fail_at(ts, start)
+        }
+    }
+    machine check_str(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx < src.length {
+        let b: u8 = src[idx];
+        transition {
+            b == 34 -> emit_str(src, start, idx + 1, ts),    // closing '"'
+            b == 92 -> skip_escape(src, start, idx + 1, ts), // '\\'
+            b == 10 || b == 0 -> fail_at(ts, idx),           // raw newline or NUL
+            _ -> scan_string(src, start, idx + 1, ts)
+        }
+    }
+    machine skip_escape(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx <= src.length {
+        transition idx < src.length {
+            true -> check_escape_byte(src, start, idx, ts),
+            _ -> fail_at(ts, start)
+        }
+    }
+    // Closed Omega escape set: \", \\, \n, \r, \t, \0, and \xHH (2 hex digits).
+    // Retired \u{...} and unknown escapes fail closed at the escape byte.
+    machine check_escape_byte(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx < src.length {
+        let b: u8 = src[idx];
+        transition {
+            b == 34 || b == 92 || b == 110 || b == 114 || b == 116 || b == 48 -> scan_string(src, start, idx + 1, ts),
+            b == 120 -> check_hex_escape(src, start, idx, ts), // '\xHH'
+            _ -> fail_at(ts, idx)
+        }
+    }
+    machine check_hex_escape(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx < src.length {
+        transition idx + 1 < src.length && idx + 2 < src.length {
+            true -> check_hex_digits(src, start, idx, ts),
+            _ -> fail_at(ts, idx)
+        }
+    }
+    machine check_hex_digits(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
+    requires start <= idx, idx < src.length, idx + 1 < src.length, idx + 2 < src.length {
+        transition is_hex_digit(src[idx + 1]) && is_hex_digit(src[idx + 2]) {
+            true -> scan_string(src, start, idx + 3, ts),
+            _ -> fail_at(ts, idx)
+        }
+    }
+    machine emit_str(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
+    requires start <= end, end <= src.length {
+        transition push_token(ts, TOK_STRING, start, end - start) {
+            true -> next_tok(src, end, ts),
+            _ -> false
+        }
+    }
+
+    // --- Comments & '/' ---
+
+    machine check_slash(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
+    requires idx < src.length {
+        transition idx + 1 < src.length {
+            true -> slash_peek(src, idx, ts),
+            _ -> emit_one(src, idx, TOK_SLASH, ts)
+        }
+    }
+    machine slash_peek(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length {
+        let n: u8 = src[idx + 1];
+        transition {
+            n == 47 -> skip_line_comment(src, idx + 2, ts),          // '//'
+            n == 42 -> skip_block_comment(src, idx, idx + 2, 1, ts), // '/*'
+            _ -> emit_one(src, idx, TOK_SLASH, ts)
+        }
+    }
+    machine skip_line_comment(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
+    requires idx <= src.length {
+        transition idx < src.length {
+            true -> line_step(src, idx, ts),
+            _ -> finish_ok(ts)
+        }
+    }
+    machine line_step(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
+    requires idx < src.length {
+        transition src[idx] == 10 { // '\n'
+            true -> next_tok(src, idx + 1, ts),
+            _ -> skip_line_comment(src, idx + 1, ts)
+        }
+    }
+    machine skip_block_comment(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream) -> bool
+    requires idx <= src.length, depth > 0 {
+        transition idx < src.length && idx + 1 < src.length {
+            true -> block_step(src, start, idx, depth, ts),
+            _ -> fail_at(ts, start)
+        }
+    }
+    // Fail closed if nested block comment depth exceeds 64 rather than
+    // silently ignoring a nested opener.
+    machine block_step(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length, depth > 0 {
+        let b0: u8 = src[idx];
+        let b1: u8 = src[idx + 1];
+        transition {
+            b0 == 47 && b1 == 42 -> block_open(src, start, idx, depth, ts),
+            b0 == 42 && b1 == 47 -> block_close(src, start, idx + 2, depth - 1, ts),
+            _ -> skip_block_comment(src, start, idx + 1, depth, ts)
+        }
+    }
+    machine block_open(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length, depth > 0 {
+        transition depth < 64 {
+            true -> skip_block_comment(src, start, idx + 2, depth + 1, ts),
+            _ -> fail_at(ts, idx)
+        }
+    }
+    machine block_close(src: @[u8], start: u64, idx: u64, depth: u64, ts: @mutable TokenStream) -> bool
+    requires idx <= src.length {
+        transition depth == 0 {
+            true -> next_tok(src, idx, ts),
+            _ -> skip_block_comment(src, start, idx, depth, ts)
+        }
+    }
+
+    // --- Punctuation & multi-character operators ---
+
+    machine emit_one(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream) -> bool
+    requires idx < src.length {
+        transition push_token(ts, kind, idx, 1) {
+            true -> next_tok(src, idx + 1, ts),
+            _ -> false
+        }
+    }
+    machine emit_two(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length {
+        transition push_token(ts, kind, idx, 2) {
+            true -> next_tok(src, idx + 2, ts),
+            _ -> false
+        }
+    }
+    machine emit_three(src: @[u8], idx: u64, kind: u16, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length, idx + 2 < src.length {
+        transition push_token(ts, kind, idx, 3) {
+            true -> next_tok(src, idx + 3, ts),
+            _ -> false
+        }
+    }
+
+    machine scan_punct(src: @[u8], idx: u64, b: u8, ts: @mutable TokenStream) -> bool
+    requires idx < src.length {
+        transition b {
+            123 -> emit_one(src, idx, TOK_LBRACE, ts),
+            125 -> emit_one(src, idx, TOK_RBRACE, ts),
+            40  -> emit_one(src, idx, TOK_LPAREN, ts),
+            41  -> emit_one(src, idx, TOK_RPAREN, ts),
+            91  -> emit_one(src, idx, TOK_LBRACKET, ts),
+            93  -> emit_one(src, idx, TOK_RBRACKET, ts),
+            59  -> emit_one(src, idx, TOK_SEMI, ts),
+            44  -> emit_one(src, idx, TOK_COMMA, ts),
+            64  -> emit_one(src, idx, TOK_AT, ts),
+            43  -> emit_one(src, idx, TOK_PLUS, ts),
+            42  -> emit_one(src, idx, TOK_STAR, ts),
+            37  -> emit_one(src, idx, TOK_PERCENT, ts),
+            126 -> emit_one(src, idx, TOK_TILDE, ts),
+            45  -> check_two(src, idx, 62, TOK_ARROW, TOK_MINUS, ts),  // '-' / '->'
+            58  -> check_two(src, idx, 58, TOK_COLON2, TOK_COLON, ts), // ':' / '::'
+            61  -> check_two(src, idx, 61, TOK_EQ2, TOK_EQ, ts),       // '=' / '=='
+            33  -> check_two(src, idx, 61, TOK_NEQ, TOK_BANG, ts),     // '!' / '!='
+            60  -> check_two(src, idx, 61, TOK_LE, TOK_LT, ts),        // '<' / '<='
+            62  -> check_two(src, idx, 61, TOK_GE, TOK_GT, ts),        // '>' / '>='
+            38  -> check_two(src, idx, 38, TOK_AMP2, TOK_AMP, ts),     // '&' / '&&'
+            124 -> check_two(src, idx, 124, TOK_PIPE2, TOK_PIPE, ts),  // '|' / '||'
+            46  -> check_dot(src, idx, ts),                            // '.' / '..' / '..='
+            _   -> fail_at(ts, idx)
+        }
+    }
+
+    machine check_two(src: @[u8], idx: u64, second: u8, kind2: u16, kind1: u16, ts: @mutable TokenStream) -> bool
+    requires idx < src.length {
+        transition idx + 1 < src.length {
+            true -> check_two_byte(src, idx, second, kind2, kind1, ts),
+            _ -> emit_one(src, idx, kind1, ts)
+        }
+    }
+    machine check_two_byte(src: @[u8], idx: u64, second: u8, kind2: u16, kind1: u16, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length {
+        transition src[idx + 1] == second {
+            true -> emit_two(src, idx, kind2, ts),
+            _ -> emit_one(src, idx, kind1, ts)
+        }
+    }
+
+    machine check_dot(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
+    requires idx < src.length {
+        transition idx + 1 < src.length {
+            true -> dot_second(src, idx, ts),
+            _ -> emit_one(src, idx, TOK_DOT, ts)
+        }
+    }
+    machine dot_second(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length {
+        transition src[idx + 1] == 46 { // '..'
+            true -> dot_third(src, idx, ts),
+            _ -> emit_one(src, idx, TOK_DOT, ts)
+        }
+    }
+    machine dot_third(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length {
+        transition idx + 2 < src.length {
+            true -> dot_third_byte(src, idx, ts),
+            _ -> emit_two(src, idx, TOK_DOT2, ts)
+        }
+    }
+    machine dot_third_byte(src: @[u8], idx: u64, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length, idx + 2 < src.length {
+        transition src[idx + 2] == 61 { // '..='
+            true -> emit_three(src, idx, TOK_DOT2EQ, ts),
+            _ -> emit_two(src, idx, TOK_DOT2, ts)
+        }
+    }
+}
