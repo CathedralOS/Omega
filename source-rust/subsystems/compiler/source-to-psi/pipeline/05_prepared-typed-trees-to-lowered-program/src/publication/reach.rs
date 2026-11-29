@@ -8,7 +8,7 @@ use crate::source_state::TypedTrees;
 use arena::IdTable;
 use semantic_vocabulary::ServiceReachId;
 use semantic_vocabulary::{MachineId, ServiceId};
-use terminal_check_tables::{Checked, Construct};
+use terminal_check_tables::{Checked, Construct, contracts::StaticCallableEnvelope};
 use terminal_psi::{
     ServiceDeclaration, TerminalCallableEnvelope, TerminalCallableTermination, TerminalModule,
 };
@@ -588,4 +588,59 @@ mod tests {
             "machine ordinary trait cannot enter the service namespace"
         );
     }
+}
+
+/// A conformance witness can call a generic helper whose service reach closes
+/// only once its exact callback arguments have been applied to the lowered calls.
+pub(crate) fn retain_check_form_envelopes(
+    elaboration: &mut Elaboration,
+    checking: &IdTable<MachineId, Option<StaticCallableEnvelope>>,
+) -> Result<(), &'static str> {
+    if !elaboration.check_form_envelopes.is_empty() {
+        return Err("check-form envelopes were already retained");
+    }
+    elaboration.undeclared.sort_unstable_by_key(|(id, _)| *id);
+    for &(id, _) in &elaboration.undeclared {
+        let slot = &mut elaboration.module.execution.callables.machine_envelopes;
+        if let Some(row) = slot.get_mut((id.get() - 1) as usize).and_then(Option::take) {
+            if row.machine != id {
+                return Err("check-form envelope belongs to another machine");
+            }
+            elaboration.check_form_envelopes.push(row);
+            continue;
+        }
+        let Some(known) = checking.get(id).and_then(Option::as_ref) else {
+            continue;
+        };
+        let Ok(position) = elaboration
+            .static_reach_summaries
+            .binary_search_by_key(&id, |row| row.machine)
+        else {
+            continue;
+        };
+        let term = &elaboration.static_reach_summaries[position].term;
+        if !term.parameters.is_empty() {
+            continue;
+        }
+        let machine = elaboration
+            .module
+            .machine(id)
+            .ok_or("check-form reach has no machine")?;
+        if machine.blocks.is_empty() || machine.published_service_ceiling != term.concrete {
+            continue;
+        }
+        elaboration
+            .check_form_envelopes
+            .push(terminal_psi::TerminalMachineEnvelope {
+                machine: id,
+                envelope: TerminalCallableEnvelope {
+                    service_reach: term.concrete.clone(),
+                    invocations: known.invocations.clone(),
+                    suspends: known.suspends,
+                    blocks: known.blocks,
+                    termination: known.termination.clone(),
+                },
+            });
+    }
+    Ok(())
 }
