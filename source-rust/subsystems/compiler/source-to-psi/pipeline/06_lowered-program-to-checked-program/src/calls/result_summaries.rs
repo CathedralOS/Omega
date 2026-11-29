@@ -123,12 +123,11 @@ pub(crate) fn infer(
     }
     let mut indirect = arena::IdSet::new();
     for (id, tables) in scope.source().tables.machines.iter() {
-        if tables.invocations.values().any(|call| {
-            !matches!(
-                call.callee,
-                Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(_))
-            )
-        }) {
+        if tables
+            .invocations
+            .values()
+            .any(|call| matches!(call.callee, Callee::Selected { .. }))
+        {
             mark_callers(scope, id, &mut indirect);
         }
     }

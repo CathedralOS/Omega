@@ -625,7 +625,7 @@ pub use batch::{MathematicalCertificateBatchError, verify_mathematical_certifica
 use std::collections::BTreeSet;
 
 use super::conversion::Budget;
-use super::signature::{Declaration, Signature, check_signature, judgment_assumption_closure};
+use super::signature::{Declaration, Signature, judgment_assumption_closure};
 use super::term::{TermArena, TermHandle};
 use super::typing::{Context, CoreError};
 
@@ -672,15 +672,36 @@ pub fn verify_mathematical_certificate(
 ) -> Result<(), CoreError> {
     // Keep shared syntax and inferred error terms in the caller's arena.
     let certificate = batch::share_certificate_in_place(arena, certificate)?;
-    let signature = check_signature(arena, &certificate.signature, budget)?;
-    crate::typing::check_certificate_context(
+    let mut inferred = crate::typing::InferredTypes::new();
+    let signature = crate::signature::check_signature_with_cache(
         arena,
-        Context::with_level_arity(certificate.level_arity).with_signature(signature),
-        &certificate.context,
-        certificate.term,
-        certificate.expected,
+        &certificate.signature,
         budget,
+        &mut inferred,
     )
+    .map_err(|failure| failure.error)?;
+    let context = Context::with_level_arity(certificate.level_arity).with_signature(signature);
+    if certificate.level_arity == 0 {
+        inferred.clear_scoped();
+        crate::typing::check_certificate_context_with_cache(
+            arena,
+            context,
+            &certificate.context,
+            certificate.term,
+            certificate.expected,
+            budget,
+            &mut inferred,
+        )
+    } else {
+        crate::typing::check_certificate_context(
+            arena,
+            context,
+            &certificate.context,
+            certificate.term,
+            certificate.expected,
+            budget,
+        )
+    }
 }
 
 pub fn certificate_assumption_closure(

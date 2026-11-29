@@ -402,7 +402,7 @@ mod judgments {
     /// Inference and comparison can both extend that context. Distinguish
     /// their actual local bindings even at the same depth.
     #[derive(Default)]
-    struct InferredTypes {
+    pub(crate) struct InferredTypes {
         initial_bindings: usize,
         scopes: FastHashMap<(InferenceScope, TermHandle), InferenceScope>,
         active_bindings: Vec<(TermHandle, InferenceScope)>,
@@ -411,6 +411,17 @@ mod judgments {
     }
 
     impl InferredTypes {
+        pub(crate) fn new() -> Self {
+            Self::default()
+        }
+
+        pub(crate) fn clear_scoped(&mut self) {
+            self.initial_bindings = 0;
+            self.scopes.clear();
+            self.active_bindings.clear();
+            self.types.clear();
+        }
+
         fn under(context: &Context) -> Self {
             Self {
                 initial_bindings: context.len(),
@@ -1873,26 +1884,71 @@ mod judgments {
         )
     }
 
+    pub(crate) fn infer_sort_cached(
+        arena: &mut TermArena,
+        context: &Context,
+        term: TermHandle,
+        budget: &mut Budget,
+        inferred: &mut InferredTypes,
+    ) -> Result<Sort, CoreError> {
+        let ty = drive_in_context(arena, context, Operation::Infer(term), budget, inferred)?
+            .require_inferred();
+        inferred_sort(arena, context, term, ty, budget)
+    }
+
+    pub(crate) fn check_cached(
+        arena: &mut TermArena,
+        context: &Context,
+        term: TermHandle,
+        expected: TermHandle,
+        budget: &mut Budget,
+        inferred: &mut InferredTypes,
+    ) -> Result<(), CoreError> {
+        drive_in_context(
+            arena,
+            context,
+            Operation::Check { term, expected },
+            budget,
+            inferred,
+        )
+        .map(JudgmentValue::require_checked)
+    }
+
     pub(crate) fn check_certificate_context(
+        arena: &mut TermArena,
+        context: Context,
+        bindings: &[TermHandle],
+        term: TermHandle,
+        expected: TermHandle,
+        budget: &mut Budget,
+    ) -> Result<(), CoreError> {
+        let mut inferred = InferredTypes::under(&context);
+        check_certificate_context_with_cache(
+            arena,
+            context,
+            bindings,
+            term,
+            expected,
+            budget,
+            &mut inferred,
+        )
+    }
+
+    pub(crate) fn check_certificate_context_with_cache(
         arena: &mut TermArena,
         mut context: Context,
         bindings: &[TermHandle],
         term: TermHandle,
         expected: TermHandle,
         budget: &mut Budget,
+        inferred: &mut InferredTypes,
     ) -> Result<(), CoreError> {
         // Each binding and the final proof use the same checked signature.
         // The scope key distinguishes terms under different binder prefixes.
-        let mut inferred = InferredTypes::under(&context);
         for &binding in bindings {
-            let ty = drive_in_context(
-                arena,
-                &context,
-                Operation::Infer(binding),
-                budget,
-                &mut inferred,
-            )?
-            .require_inferred();
+            let ty =
+                drive_in_context(arena, &context, Operation::Infer(binding), budget, inferred)?
+                    .require_inferred();
             inferred_sort(arena, &context, binding, ty, budget)?;
             context.bindings.push(binding);
         }
@@ -1901,7 +1957,7 @@ mod judgments {
             &context,
             Operation::Check { term, expected },
             budget,
-            &mut inferred,
+            inferred,
         )
         .map(JudgmentValue::require_checked)
     }
@@ -3159,7 +3215,10 @@ mod judgments {
     }
 }
 
-pub(crate) use judgments::check_certificate_context;
+pub(crate) use judgments::{
+    InferredTypes, check_cached, check_certificate_context, check_certificate_context_with_cache,
+    infer_sort_cached,
+};
 
 pub fn check_type(
     arena: &mut TermArena,
