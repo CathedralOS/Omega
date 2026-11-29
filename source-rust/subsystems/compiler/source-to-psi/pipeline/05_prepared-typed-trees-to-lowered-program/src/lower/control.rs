@@ -5,6 +5,8 @@ A record value returns through `ReturnStructural`, naming the root that
 holds it.
 */
 
+mod conditions;
+
 use semantic_vocabulary::{
     BlockId, CrashCause, EdgeId, MachineId, ObligationId, PlaceId, Proposition, ScalarTerm,
     ScalarType, ValueId,
@@ -539,15 +541,13 @@ impl Lowering<'_> {
                 source,
             } => {
                 self.fallthrough = None;
-                let decided_in = continuing!(self.guarded_path(guard, *source, |lowering| {
-                    lowering.complete(target, *source)
-                }));
-                self.fallthrough = self.owns_body.then_some(crate::Branch {
-                    block: self.current()?,
-                    decided_in,
-                    arm: (*source).into(),
-                    condition: guard.source.into(),
-                });
+                let remaining = continuing!(self.branch_condition_chain(
+                    guard,
+                    true,
+                    *source,
+                    |lowering, _| { lowering.complete(target, *source) }
+                ));
+                self.fallthrough = self.owns_body.then_some(remaining.branch);
                 Ok(Reached::Value(()))
             }
             Statement::Arm {
@@ -671,77 +671,6 @@ impl Lowering<'_> {
             Reached::Value(Value::Record(root)) => self.return_record(root, expression.source),
             Reached::Value(Value::Unit) => self.return_unit(expression.source),
         }
-    }
-
-    /// Branch directly on each conjunct. A successful arm is dominated by
-    /// the actual membership tests that make its payload reads valid. Every
-    /// first-false edge continues at the next arm with the observed result.
-    fn guarded_path(
-        &mut self,
-        guard: &Expression,
-        source: SourceOrigin,
-        finish: impl FnOnce(&mut Self) -> Checked<()>,
-    ) -> Evaluation<BlockId> {
-        let mut tests = logical_operands(guard, true);
-        let mut test = tests.next().expect("a guard has at least one operand");
-        let mut condition = continuing!(self.scalar(test));
-        let decided_in = self.current()?;
-        let mut next = tests.next();
-        let destination_source = |more| {
-            if more {
-                SourceOrigin::Unpositioned(Unpositioned::ShortCircuitRight)
-            } else {
-                source
-            }
-        };
-        let mut destination = self.block(destination_source(next.is_some()));
-        let rest = self.block(SourceOrigin::Unpositioned(
-            Unpositioned::DispatchContinuation,
-        ));
-        let joined = if next.is_some() {
-            let value = self.value(
-                ScalarType::Boolean,
-                ValueOrigin::BlockParameter {
-                    block: rest,
-                    position: 0,
-                },
-            );
-            self.parameter(rest, value, ScalarType::Boolean)?;
-            Some(value)
-        } else {
-            None
-        };
-        let continuation = |condition| (rest, joined.map(|_| condition).into_iter().collect());
-        let not_taken = self.decision(joined.unwrap_or(condition), false)?;
-        let path_len = self.path.len();
-        loop {
-            self.branch(
-                condition,
-                (destination, Vec::new()),
-                continuation(condition),
-                test.source,
-            )?;
-            self.enter(destination);
-            self.path.push(self.decision(condition, true)?);
-            let Some(next_test) = next else {
-                self.authored_arm(destination, decided_in, source, guard.source);
-                let bound = self.slots.clone();
-                finish(self)?;
-                self.slots = bound;
-                break;
-            };
-            test = next_test;
-            let Reached::Value(value) = self.scalar(test)? else {
-                break;
-            };
-            condition = value;
-            next = tests.next();
-            destination = self.block(destination_source(next.is_some()));
-        }
-        self.path.truncate(path_len);
-        self.enter(rest);
-        self.path.push(not_taken);
-        Ok(Reached::Value(decided_in))
     }
 
     /// One branch decision on the path: the branch value equal to the Boolean
@@ -967,7 +896,25 @@ impl Lowering<'_> {
             let mut temporaries = Vec::new();
             for operand in subjects {
                 if let Some(ValueType::Scalar(carrier, _)) = operand.value.result {
-                    let value = continuing!(self.scalar(&operand.value));
+                    let value = if subjects.len() == 1
+                        && let ExpressionKind::ShortCircuit { conjunction, .. } =
+                            &operand.value.kind
+                        && let Some(arms) = conditions::decision_arms(arms, default, *conjunction)
+                    {
+                        match continuing!(self.match_condition(
+                            operand,
+                            *conjunction,
+                            arms,
+                            &mut finish
+                        )) {
+                            conditions::ConditionMatch::Dispatched => {
+                                return Ok(Reached::Value(()));
+                            }
+                            conditions::ConditionMatch::RemainingSubject(value) => value,
+                        }
+                    } else {
+                        continuing!(self.scalar(&operand.value))
+                    };
                     self.scalar_subjects.push((operand.capture, value));
                     if subjects.len() == 1 {
                         tested = Some((value, carrier));
@@ -1181,11 +1128,13 @@ impl Lowering<'_> {
                         result?;
                         return Ok(Reached::Value(()));
                     }
-                    decided_in = Some(continuing!(self.guarded_path(
+                    let remaining = continuing!(self.branch_condition_chain(
                         guard,
+                        true,
                         value.source,
-                        |lowering| { finish(lowering, value) }
-                    )));
+                        |lowering, _| finish(lowering, value)
+                    ));
+                    decided_in = Some(remaining.branch.decided_in);
                     continue;
                 }
                 (Selector::Value(pattern), Some((tested, subject_type))) => {
