@@ -462,37 +462,96 @@ impl Program<'_> {
             // the captured reference decides, and the capture keeps that
             // reference's exact type.
             let declared = self.local_type(id, *referee)?;
-            // The capture names the reference binding itself. Reading it as
-            // a value of the referent's type would be the dereference only
-            // `$` may write, so the binding is found by name.
-            let ExpressionNode::Name(path) = self.node(id, local.initial_value)? else {
-                return unserved("reference capture without an existing reference binding");
-            };
-            let original = self.slot_of(id, slots, path)?;
-            if slots[original].erased {
-                return unserved("reference capture of an erased binding");
+            // The capture names either an existing reference binding or a
+            // newly borrowed record place (`transition @inventory.roots[i]`).
+            // Reading an existing reference binding as a value would dereference
+            // it, so names stay on `CaptureReference` while explicit borrows
+            // observe the borrowed place directly.
+            match self.node(id, local.initial_value)? {
+                ExpressionNode::Name(path) => {
+                    let original = self.slot_of(id, slots, path)?;
+                    if slots[original].erased {
+                        return unserved("reference capture of an erased binding");
+                    }
+                    let value_type = slots[original].value_type;
+                    if slots[original].borrowed != Some(*access)
+                        || !self.same_type(Some(value_type), declared)
+                    {
+                        return unserved("reference capture without matching storage and access");
+                    }
+                    return Ok((
+                        Slot {
+                            symbol: local.symbol,
+                            value_type,
+                            assignable: slots[original].assignable,
+                            homed: slots[original].homed,
+                            erased: false,
+                            borrowed: Some(*access),
+                            borrowed_regions: slots[original].borrowed_regions,
+                        },
+                        Statement::CaptureReference {
+                            slot: self.next_slot(slots),
+                            original,
+                        },
+                    ));
+                }
+                ExpressionNode::Borrow(borrow) => {
+                    if borrow.access != *access {
+                        return unserved("reference capture without matching storage and access");
+                    }
+                    let value = self.expression(id, slots, borrow.target, Some(declared))?;
+                    let Some(value_type) = value.result else {
+                        return unserved("reference capture without matching storage and access");
+                    };
+                    if !self.same_type(Some(value_type), declared) {
+                        return unserved("reference capture without matching storage and access");
+                    }
+                    if !matches!(value_type, ValueType::Record(..)) {
+                        return unserved("reference capture of a non-record borrow");
+                    }
+                    let Some(root) = super::storage_path::root_slot(id, &value, &self.captures)?
+                    else {
+                        return unserved("reference capture without a storage root");
+                    };
+                    if slots[root].erased {
+                        return unserved("reference capture of an erased binding");
+                    }
+                    let permitted = match *access {
+                        language_core::ReferenceAccess::Shared => true,
+                        language_core::ReferenceAccess::Mutable => {
+                            slots[root].borrowed == Some(language_core::ReferenceAccess::Mutable)
+                                || (slots[root].borrowed.is_none() && slots[root].assignable)
+                        }
+                        language_core::ReferenceAccess::WriteOnly => {
+                            return unserved("reference capture of a write-only borrow");
+                        }
+                    };
+                    if !permitted {
+                        return Err(crate::reject(
+                            id,
+                            value.source,
+                            "cannot borrow immutable or shared storage mutably",
+                        ));
+                    }
+                    let borrowed_regions = self.formed_loan_regions(id, slots, &value)?;
+                    return Ok((
+                        Slot {
+                            symbol: local.symbol,
+                            value_type,
+                            assignable: false,
+                            homed: false,
+                            erased: false,
+                            borrowed: Some(*access),
+                            borrowed_regions,
+                        },
+                        Statement::Observe {
+                            slot: self.next_slot(slots),
+                            value,
+                        },
+                    ));
+                }
+                _ => return unserved("reference capture without an existing reference binding"),
             }
-            let value_type = slots[original].value_type;
-            if slots[original].borrowed != Some(*access)
-                || !self.same_type(Some(value_type), declared)
-            {
-                return unserved("reference capture without matching storage and access");
-            }
-            return Ok((
-                Slot {
-                    symbol: local.symbol,
-                    value_type,
-                    assignable: slots[original].assignable,
-                    homed: slots[original].homed,
-                    erased: false,
-                    borrowed: Some(*access),
-                    borrowed_regions: slots[original].borrowed_regions,
-                },
-                Statement::CaptureReference {
-                    slot: self.next_slot(slots),
-                    original,
-                },
-            ));
         }
         if local.relevance != language_core::BindingRelevance::Relevant {
             return self.erased_local(id, slots, local);
