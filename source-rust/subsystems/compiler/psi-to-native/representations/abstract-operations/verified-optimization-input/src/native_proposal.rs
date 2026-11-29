@@ -290,12 +290,15 @@ mod proposal {
             terminal_module,
         )
         .map_err(|message| vec![Diagnostic::error(message)])?;
+        let direct_boundary_leaves =
+            bind_direct_boundary_leaves(terminal_module, &request.direct_boundary_leaves)?;
         let checked_adapters = crate::component_inputs::local_adapters(
             artifact.view(),
             target_profile,
             &selected,
             &request.imports,
         )
+        .and_then(|adapters| adapters.with_direct_checked_adapters(&direct_boundary_leaves))
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
         provider_admission::validate_external_provider_owners(terminal_module, &selected)
             .map_err(|message| vec![Diagnostic::error(message)])?;
@@ -412,10 +415,7 @@ mod proposal {
                     request.native_bindings,
                 )
                 .map_err(|reason| vec![Diagnostic::error(reason)])?,
-                direct_boundary_leaves: bind_direct_boundary_leaves(
-                    terminal_module,
-                    &request.direct_boundary_leaves,
-                )?,
+                direct_boundary_leaves,
                 selection: std::sync::Arc::new(selected),
                 checked_adapters,
                 external_bindings: external_binding_rows,

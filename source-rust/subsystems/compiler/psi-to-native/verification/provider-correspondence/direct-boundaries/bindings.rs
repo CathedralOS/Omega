@@ -24,6 +24,11 @@ pub struct DirectBoundaryLeaf {
 pub enum DirectBoundaryExecution {
     Foreign(Result<calling_conventions::ExternalBindingRow, Vec<diagnostics::Diagnostic>>),
     Intrinsic(Option<native_intrinsics::CompilerIntrinsicExecutionIdentity>),
+    CheckedMachine {
+        provider_declaration: String,
+        provider_identity: String,
+        machine_identity: String,
+    },
 }
 
 /// Where a direct native binding must get its meaning. A compiler operation
@@ -425,22 +430,84 @@ impl DirectBoundaryLeaf {
             let meaning = boundary
                 .numeric_intrinsic
                 .ok_or("numeric leaf lost its closed meaning")?;
-            if self.execution != DirectBoundaryExecution::Intrinsic(Some(meaning.into())) {
-                return Err("numeric leaf changes its declared operation".into());
-            }
             let profile = target::TargetProfile::from_canonical_target_name(&self.plan.target)
                 .map_err(|_| "numeric leaf has an unknown target")?;
             let expected = profile
                 .canonical_float_realization(route)
                 .ok_or("numeric leaf has no target table entry")?;
-            if !matches!(
-                expected,
-                target::CanonicalFloatRealization::CatalogIntrinsic { .. }
-            ) || self.target_realization != Some(expected)
-            {
+            if self.target_realization != Some(expected) {
                 return Err(
                     "numeric leaf differs from its target realization and admissions".into(),
                 );
+            }
+            match expected {
+                target::CanonicalFloatRealization::CatalogIntrinsic { .. } => {
+                    if self.execution != DirectBoundaryExecution::Intrinsic(Some(meaning.into())) {
+                        return Err("numeric leaf changes its declared operation".into());
+                    }
+                }
+                target::CanonicalFloatRealization::CheckedMachine { machine, .. } => {
+                    let (_, candidate) =
+                        terminal_semantics::numeric_primitives::checked_float_machine_candidate(
+                            module,
+                            boundary.id,
+                            machine,
+                        )?;
+                    let expected_declaration = module
+                        .identities
+                        .text(candidate.provider_declaration.identity())
+                        .ok_or("checked float candidate lost its declaration identity")?;
+                    let expected_provider = module
+                        .identities
+                        .text(candidate.provider_identity)
+                        .ok_or("checked float candidate lost its provider identity")?;
+                    let expected_machine = module
+                        .identities
+                        .text(candidate.candidate_identity)
+                        .ok_or("checked float candidate lost its machine identity")?;
+                    let DirectBoundaryExecution::CheckedMachine {
+                        provider_declaration,
+                        provider_identity,
+                        machine_identity,
+                    } = &self.execution
+                    else {
+                        return Err("checked float leaf lost its checked-machine execution".into());
+                    };
+                    if provider_declaration != expected_declaration
+                        || provider_identity != expected_provider
+                        || machine_identity != expected_machine
+                        || self.plan.provider_declaration.as_deref() != Some(expected_declaration)
+                        || self.plan.provider_type != expected_provider
+                        || self.plan.origin_package_identity
+                            != candidate.source_candidate_package_identity
+                    {
+                        return Err(
+                            "checked float leaf disagrees with its authenticated candidate".into(),
+                        );
+                    }
+                    let build_providers::plans::ProviderBinding::CheckedAdapter {
+                        machine_identity: row_machine,
+                        machine_package_identity,
+                    } = &self.plan.rows[0].binding
+                    else {
+                        return Err(
+                            "checked float leaf lost its checked-adapter row binding".into()
+                        );
+                    };
+                    if self.plan.identity_text(*row_machine) != expected_machine
+                        || *machine_package_identity != candidate.source_candidate_package_identity
+                    {
+                        return Err(
+                            "checked float leaf row binding differs from its authenticated machine"
+                                .into(),
+                        );
+                    }
+                }
+                target::CanonicalFloatRealization::Unsupported { .. } => {
+                    return Err(
+                        "numeric leaf claims an unsupported canonical float realization".into(),
+                    );
+                }
             }
         } else if self.target_realization.is_some() {
             return Err("a nonnumeric leaf carries a numeric target realization".into());

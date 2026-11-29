@@ -642,6 +642,24 @@ impl PolicySource<'_> {
         }) {
             return Err(unavailable("the exact Build provider selection custody"));
         }
+        if let Some(reviewed) = checked.package_review()
+            && let Ok(leaves) = reviewed.numeric.as_deref()
+        {
+            for binding in leaves {
+                if let Some(target::CanonicalFloatRealization::CheckedMachine { machine, .. }) =
+                    binding.leaf().target_realization
+                {
+                    let (_, candidate) =
+                        terminal_semantics::numeric_primitives::checked_float_machine_candidate(
+                            module,
+                            binding.boundary(),
+                            machine,
+                        )
+                        .map_err(unavailable)?;
+                    provider_bodies.push(candidate.candidate);
+                }
+            }
+        }
         // Canonical numeric declarations obtain execution from the target,
         // independently of the Build's authored provider selections.
         let numeric = super::numeric::prepare(self, target, provider_bodies)?;

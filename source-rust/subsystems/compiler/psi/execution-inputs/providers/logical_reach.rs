@@ -180,12 +180,37 @@ pub fn close_providers(
     ProviderReach::new(module).close(target, entry, selected_requirements)
 }
 
+pub fn close_providers_with_numeric_support(
+    module: &TerminalModule,
+    target: &str,
+    entry: Option<MachineId>,
+    selected_requirements: &[BoundaryMachineId],
+    numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
+) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
+    ProviderReach::new(module).close_with_numeric_support(
+        target,
+        entry,
+        selected_requirements,
+        numeric_support,
+    )
+}
+
 impl ProviderReach<'_> {
     pub fn close(
         &self,
         target: &str,
         entry: Option<MachineId>,
         selected_requirements: &[BoundaryMachineId],
+    ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
+        self.close_with_numeric_support(target, entry, selected_requirements, None)
+    }
+
+    pub fn close_with_numeric_support(
+        &self,
+        target: &str,
+        entry: Option<MachineId>,
+        selected_requirements: &[BoundaryMachineId],
+        numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
     ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
         let module = self.module;
         let program = terminal_codec::terminal_psi_identity(module).map_err(|error| {
@@ -250,6 +275,45 @@ impl ProviderReach<'_> {
                     };
                     for &position in positions {
                         let candidate = &module.interfaces.provider_candidates[position];
+                        next.push(CallableBoundaryImplementation {
+                            boundary: candidate.boundary,
+                            machine: candidate.candidate,
+                        });
+                    }
+                }
+            }
+            if let Some(support) = numeric_support
+                && support.target == target
+            {
+                for &boundary in &reached {
+                    let Some(declaration) = module.boundary_machine(boundary) else {
+                        continue;
+                    };
+                    if !declaration.declaration.as_ref().is_some_and(|callable| {
+                        callable.execution
+                            == terminal_psi::CheckedBoundaryExecution::NumericPrimitive
+                    }) {
+                        continue;
+                    }
+                    let Some(requirement) = module.identities.text(declaration.identity) else {
+                        continue;
+                    };
+                    if let Some(
+                        language_core::float_operations::NumericOperationSupport::CheckedMachine(
+                            expected,
+                        ),
+                    ) = support.support_for(requirement)
+                    {
+                        let (_, candidate) =
+                            terminal_semantics::numeric_primitives::checked_float_machine_candidate(
+                                module, boundary, expected,
+                            )
+                            .map_err(|reason| {
+                                vec![Diagnostic::error(format!(
+                                    "canonical float operation `{requirement}` on target `{target}` requires checked machine `{}`: {reason}",
+                                    expected.machine
+                                ))]
+                            })?;
                         next.push(CallableBoundaryImplementation {
                             boundary: candidate.boundary,
                             machine: candidate.candidate,

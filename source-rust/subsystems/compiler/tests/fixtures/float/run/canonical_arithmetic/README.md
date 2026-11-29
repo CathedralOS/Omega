@@ -4,7 +4,7 @@ This witness covers ordinary `f32` and `f64` addition, subtraction,
 multiplication and division for **LOWERED-FORM-CHECKER** in
 [TASKS.md](../../../../../../../../TASKS.md). The
 [numeric specification](../../../../../../../../wiki/spec/language/numeric_values.md)
-and [target-realization decision](../../../../../../../../wiki/drafts/designs/target_realized_float_arithmetic.md)
+and [target realization rules](../../../../../../../../wiki/spec/language/numeric_values.md#target-realization-and-control-state)
 define the operations and their rounding and control requirements.
 
 [main.omg](main.omg) passes actual operands into helpers and traps if any

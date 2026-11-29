@@ -203,6 +203,7 @@ impl<'a> ModuleDemand<'a> {
             source,
             module,
             declared: &self.declared,
+            boundary_symbols: Some(&elaboration.boundaries),
             roots: &roots,
             judged: &elaboration.supplied,
             build,
@@ -291,6 +292,18 @@ fn scan_provider_work(
             }) {
                 continue;
             }
+            if !roster.supplies.contains(&chosen) && !new_supplies.contains(&chosen) {
+                new_supplies.push(chosen);
+            }
+        }
+        for numeric in supply.numeric_machines() {
+            if numeric.realization.is_some() {
+                continue;
+            }
+            let chosen = production::TerminalSourceSupply {
+                slot: numeric.requirement,
+                provider: numeric.machine,
+            };
             if !roster.supplies.contains(&chosen) && !new_supplies.contains(&chosen) {
                 new_supplies.push(chosen);
             }

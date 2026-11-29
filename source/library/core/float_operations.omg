@@ -5,10 +5,10 @@ use float_meaning.omg;
 // Public floating-point operations.
 //
 // Primitive spellings resolve to the Float operators below. Each target's
-// declared realization table binds them to the sealed NativeFloats catalog
-// members; no Build program selects or overrides them. Public signatures and
-// contracts stay at these boundaries; the fixed compiler catalog supplies
-// their primitive IEEE execution.
+// declared realization table binds each canonical operation to a catalog
+// intrinsic, a checked Omega machine satisfying the same contract, or
+// unsupported; no Build program selects or overrides them. Public signatures
+// and contracts stay at these boundaries.
 //
 // Named operations use format-qualified F32/F64 names. For example,
 // F32::fused_multiply_add and F64::fused_multiply_add are distinct requirements;
@@ -1411,3 +1411,51 @@ ensures
             Float::meaning64(addend)
         )
     );
+
+// Checked software realizations that a target's declared float realization
+// table can select in place of a catalog intrinsic. Each machine proves the
+// exact canonical FloatSemantics contract of its operation and executes as an
+// ordinary checked Omega call with full calling, storage and state accounting.
+public machine FloatSoftware::multiply_then_add_f32(
+    left: f32,
+    right: f32,
+    addend: f32
+) -> f32
+reaches none
+crashes none
+terminates
+ensures
+    |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        Float::meaning32(result),
+        FloatSemantics::multiply_then_add(
+            |float_format|::FloatFormat::BINARY32,
+            Float::meaning32(left),
+            Float::meaning32(right),
+            Float::meaning32(addend)
+        )
+    )
+{
+    (left * right) + addend
+}
+
+public machine FloatSoftware::multiply_then_add_f64(
+    left: f64,
+    right: f64,
+    addend: f64
+) -> f64
+reaches none
+crashes none
+terminates
+ensures
+    |proof|::Identity::<|float_meaning|::FloatMeaning>(
+        Float::meaning64(result),
+        FloatSemantics::multiply_then_add(
+            |float_format|::FloatFormat::BINARY64,
+            Float::meaning64(left),
+            Float::meaning64(right),
+            Float::meaning64(addend)
+        )
+    )
+{
+    (left * right) + addend
+}

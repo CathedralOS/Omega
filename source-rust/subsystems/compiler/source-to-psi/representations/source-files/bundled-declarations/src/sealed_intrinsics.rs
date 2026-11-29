@@ -211,14 +211,6 @@ mod tests {
             )),
             Some(SealedIntrinsic::TaskRuntimeStart)
         );
-        assert_eq!(
-            SealedIntrinsicCatalog::classify(site(
-                "float_provider.omg",
-                "NativeFloats::float_add_f32_f32",
-                crate::bytes(BundledFile::CoreFloatProvider)
-            )),
-            Some(SealedIntrinsic::NativeFloatOperation)
-        );
         // A lookalike file, an edited source, a nested member, or a bare
         // owner name supplies no custody.
         // Canonical primitive bytes cannot revive a retired target path.
@@ -246,23 +238,6 @@ mod tests {
         assert_eq!(
             SealedIntrinsicCatalog::classify(site("task.omg", "TaskRuntime::start", b"edited")),
             None
-        );
-        assert_eq!(
-            SealedIntrinsicCatalog::classify(site(
-                "float_provider.omg",
-                "NativeFloats::a::b",
-                crate::bytes(BundledFile::CoreFloatProvider)
-            )),
-            None
-        );
-        // The map itself is its own row; a bare member owner is not.
-        assert_eq!(
-            SealedIntrinsicCatalog::classify(site(
-                "float_provider.omg",
-                "NativeFloats",
-                crate::bytes(BundledFile::CoreFloatProvider)
-            )),
-            Some(SealedIntrinsic::NativeFloatMap)
         );
         assert_eq!(
             SealedIntrinsicCatalog::classify(site(

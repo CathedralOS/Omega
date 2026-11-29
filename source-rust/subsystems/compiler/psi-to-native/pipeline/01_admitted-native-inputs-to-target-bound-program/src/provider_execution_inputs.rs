@@ -266,11 +266,16 @@ pub(crate) fn plan_inputs_and_review(
     )?;
     let policy = provider_admission::current_terminal_authority_policy();
     for leaf in primitives {
-        let direct_boundary_bindings::DirectBoundaryExecution::Intrinsic(Some(execution)) = leaf.execution
-        else {
-            return Err(refuse(
-                "core primitive lost its exact native execution".into(),
-            ));
+        let execution = match leaf.execution {
+            direct_boundary_bindings::DirectBoundaryExecution::Intrinsic(Some(execution)) => {
+                execution
+            }
+            direct_boundary_bindings::DirectBoundaryExecution::CheckedMachine { .. } => continue,
+            _ => {
+                return Err(refuse(
+                    "core primitive lost its exact native execution".into(),
+                ));
+            }
         };
         let permitted = policy.classify(execution).map_err(|reason| {
             refuse(format!(

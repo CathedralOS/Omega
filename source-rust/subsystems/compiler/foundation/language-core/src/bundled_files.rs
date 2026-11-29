@@ -24,7 +24,6 @@ macro_rules! bundled_library_files {
             CoreFloatFormat => "core/float_format.omg",
             CoreFloatMeaning => "core/float_meaning.omg",
             CoreFloatOperations => "core/float_operations.omg",
-            CoreFloatProvider => "core/float_provider.omg",
             CoreFoundation => "core/foundation.omg",
             CoreIndexing => "core/indexing/indexing.omg",
             CoreInteger => "core/integer/integer.omg",
@@ -67,7 +66,7 @@ const fn strip_core_prefix(path: &'static str) -> &'static str {
 
 macro_rules! define_files {
     ($($variant:ident => $path:literal,)+) => {
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
         pub enum BundledFile { $($variant,)+ }
 
         impl BundledFile {
@@ -86,6 +85,23 @@ macro_rules! define_files {
                     .iter()
                     .copied()
                     .find(|file| path == std::path::Path::new(file.core_relative_path()))
+            }
+
+            /// Exact toolchain-source identity digest for files pinned by `build.rs`.
+            pub const fn core_revision_digest(self) -> Option<&'static [u8; 32]> {
+                match self {
+                    Self::CoreActivation => Some(&core_revision::ACTIVATION),
+                    Self::CoreExtent => Some(&core_revision::EXTENT),
+                    Self::CoreFilesystemAuthority => Some(&core_revision::FILESYSTEM_AUTHORITY),
+                    Self::CoreFloatOperations => Some(&core_revision::FLOAT_OPERATIONS),
+                    Self::CoreLayout => Some(&core_revision::LAYOUT),
+                    Self::CoreProcessExit => Some(&core_revision::PROCESS_EXIT),
+                    Self::CoreProcessExitNative => Some(&core_revision::PROCESS_EXIT_NATIVE),
+                    Self::CoreProgramImage => Some(&core_revision::PROGRAM_IMAGE),
+                    Self::CoreReply => Some(&core_revision::REPLY),
+                    Self::CoreUnsafe => Some(&core_revision::UNSAFE),
+                    _ => None,
+                }
             }
         }
     };

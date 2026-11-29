@@ -686,6 +686,33 @@ impl DeferredResolvedFrontier {
             }
         }
 
+        // Target-realized checked float machines live beside the canonical
+        // float requirements they realize in bundled core and are selected by
+        // target realization rather than named directly by user code.
+        let float_sources: Vec<source_text::SourceId> = demand
+            .machines
+            .iter()
+            .filter(|&&symbol| {
+                symbols.sealed_intrinsic(symbol)
+                    == Some(
+                        language_core::sealed_intrinsics::SealedIntrinsic::FloatOperationRequirement,
+                    )
+            })
+            .filter_map(|&symbol| symbols.symbol_provenance_source_span(symbol))
+            .map(|span| span.source_id)
+            .collect();
+        if !float_sources.is_empty() {
+            for machine in self.trees.machines.iter() {
+                if is_pending(machine.symbol)
+                    && symbols
+                        .symbol_provenance_source_span(machine.symbol)
+                        .is_some_and(|span| float_sources.contains(&span.source_id))
+                {
+                    push_pending(machine.symbol);
+                }
+            }
+        }
+
         Ok(next)
     }
 

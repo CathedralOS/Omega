@@ -54,8 +54,9 @@ pub use elf_loader::{
 };
 pub use explicit_target_set::ExplicitTargetSet;
 pub use float_realization::{
-    CANONICAL_FLOAT_OPERATIONS, CanonicalFloatRealization, FloatControlObligation,
-    FloatIsaAdmission, canonical_float_operation_name,
+    CANONICAL_FLOAT_OPERATIONS, CanonicalFloatRealization, CheckedFloatMachine,
+    FloatControlObligation, FloatIsaAdmission, NumericOperationSupport,
+    canonical_float_operation_name,
 };
 pub use foreign_locator::{
     ForeignLocatorCandidate, ForeignLocatorIdentityDigest, ForeignLocatorValidationError,

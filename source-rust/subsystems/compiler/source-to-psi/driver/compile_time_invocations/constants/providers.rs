@@ -35,6 +35,7 @@ fn choices(
             source: accepted.source(),
             module: accepted.module(),
             declared: &declared,
+            boundary_symbols: None,
             roots: &[root],
             judged: &accepted.closure().elaboration().supplied,
             build: inputs.build,

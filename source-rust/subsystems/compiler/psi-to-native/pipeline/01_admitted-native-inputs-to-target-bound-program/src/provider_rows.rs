@@ -6,6 +6,7 @@ use build_providers::plans::ProviderPlan;
 pub(crate) struct DirectBoundaryInput {
     declaration_identity: String,
     callable_identity: String,
+    provider_declaration: Option<String>,
     realization_owner: String,
     realization_package: Option<semantic_vocabulary::PackageKeyIdentity>,
 }
@@ -35,6 +36,7 @@ impl DirectBoundaryInput {
         Ok(Self {
             declaration_identity: text(declaration.source.semantic_declaration)?,
             callable_identity: text(declaration.source.callable)?,
+            provider_declaration: None,
             // A direct requirement has no selected named implementation.
             realization_owner: String::new(),
             realization_package,
@@ -60,6 +62,7 @@ impl DirectBoundaryInput {
         Ok(Self {
             declaration_identity: text(source.realization.machine.identity())?,
             callable_identity: text(source.realization.callable)?,
+            provider_declaration: None,
             realization_owner: source
                 .provider
                 .as_ref()
@@ -84,9 +87,10 @@ impl DirectBoundaryInput {
         let satisfied_schema = original.schema.clone();
         let mut plan = original.clone();
         plan.rows = vec![row.clone()];
-        // A direct callable is not a selected provider declaration. Its one
-        // row retains no separate external realization declaration.
-        plan.provider_declaration = None;
+        // Ordinary direct callables retain no separate external realization
+        // declaration; target-realized checked float machines keep their
+        // authenticated candidate declaration.
+        plan.provider_declaration = self.provider_declaration.clone();
         plan.row_numeric_realizations = vec![None];
         std::sync::Arc::make_mut(&mut plan.schema.declaration)
             .methods
@@ -182,7 +186,19 @@ pub fn direct_compiler_primitive_leaves(
         let Some(declaration) = &boundary.declaration else {
             continue;
         };
-        let (canonical, execution, target_realization) = match declaration.execution {
+        enum PrimitiveTarget<'module> {
+            Intrinsic {
+                canonical: &'module terminal_psi::BoundaryMachineDeclaration,
+                execution: native_intrinsics::CompilerIntrinsicExecutionIdentity,
+                target_realization: Option<target::CanonicalFloatRealization>,
+            },
+            CheckedFloat {
+                canonical: &'module terminal_psi::BoundaryMachineDeclaration,
+                candidate: &'module terminal_psi::ProviderCandidateConformance,
+                target_realization: target::CanonicalFloatRealization,
+            },
+        }
+        let target_kind = match declaration.execution {
             terminal_psi::CheckedBoundaryExecution::HostedPrimitive {
                 operation,
                 requirement,
@@ -196,20 +212,60 @@ pub fn direct_compiler_primitive_leaves(
                 let canonical = module
                     .boundary_machine(requirement)
                     .ok_or_else(|| fail("hosted primitive lost its canonical requirement link"))?;
-                (canonical, execution, None)
+                PrimitiveTarget::Intrinsic {
+                    canonical,
+                    execution,
+                    target_realization: None,
+                }
             }
             terminal_psi::CheckedBoundaryExecution::NumericPrimitive => {
                 let meaning = boundary
                     .numeric_intrinsic
                     .ok_or_else(|| fail("numeric primitive lost its semantic meaning"))?;
                 let entry = provider_admission::direct_numeric_target(module, boundary, target)?;
-                (
-                    boundary,
-                    native_intrinsics::CompilerIntrinsicExecutionIdentity::from(meaning),
-                    Some(entry),
-                )
+                match entry {
+                    target::CanonicalFloatRealization::CatalogIntrinsic { .. } => {
+                        PrimitiveTarget::Intrinsic {
+                            canonical: boundary,
+                            execution: native_intrinsics::CompilerIntrinsicExecutionIdentity::from(
+                                meaning,
+                            ),
+                            target_realization: Some(entry),
+                        }
+                    }
+                    target::CanonicalFloatRealization::CheckedMachine { machine, .. } => {
+                        let (_, candidate) =
+                            terminal_semantics::numeric_primitives::checked_float_machine_candidate(
+                                module,
+                                boundary.id,
+                                machine,
+                            )
+                            .map_err(|reason| {
+                                let operation = module
+                                    .identities
+                                    .text(boundary.identity)
+                                    .unwrap_or("<unnamed>");
+                                fail(&format!(
+                                    "canonical float operation `{operation}` on target `{target}` requires checked machine `{}`: {reason}",
+                                    machine.machine
+                                ))
+                            })?;
+                        PrimitiveTarget::CheckedFloat {
+                            canonical: boundary,
+                            candidate,
+                            target_realization: entry,
+                        }
+                    }
+                    target::CanonicalFloatRealization::Unsupported { .. } => {
+                        unreachable!("direct_numeric_target rejects unsupported entries")
+                    }
+                }
             }
             _ => continue,
+        };
+        let canonical = match target_kind {
+            PrimitiveTarget::Intrinsic { canonical, .. }
+            | PrimitiveTarget::CheckedFloat { canonical, .. } => canonical,
         };
         let requirement = text(canonical.identity)?;
         let mut originals = schemas.iter().flat_map(|schema| {
@@ -229,30 +285,83 @@ pub fn direct_compiler_primitive_leaves(
             ..Default::default()
         };
         let coordinate = original.identities.intern(requirement);
-        original.rows.push(build_providers::plans::ProviderPlanRow {
-            method: method.name.clone(),
-            requirement_identity: coordinate,
-            declared_requirement_identity: coordinate,
-            calling_signature: None,
-            requirement_lifetime_partition: Vec::new(),
-            admitted_same_stack_bytes: 0,
-            binding: build_providers::plans::ProviderBinding::CompilerIntrinsic {
-                machine: text(declaration.source.semantic_declaration)?.to_owned(),
-            },
-        });
-        let input = DirectBoundaryInput {
-            declaration_identity: text(declaration.source.semantic_declaration)?.to_owned(),
-            callable_identity: text(declaration.source.callable)?.to_owned(),
-            realization_owner: text(declaration.source.machine.identity())?.to_owned(),
-            // Receiving has already authenticated both declarations as exact
-            // core members; the canonical schema retains that package custody.
-            realization_package: original.schema.declaration.trait_package_identity,
+        let (input, direct_execution, target_realization) = match target_kind {
+            PrimitiveTarget::Intrinsic {
+                execution,
+                target_realization,
+                ..
+            } => {
+                original.rows.push(build_providers::plans::ProviderPlanRow {
+                    method: method.name.clone(),
+                    requirement_identity: coordinate,
+                    declared_requirement_identity: coordinate,
+                    calling_signature: None,
+                    requirement_lifetime_partition: Vec::new(),
+                    admitted_same_stack_bytes: 0,
+                    binding: build_providers::plans::ProviderBinding::CompilerIntrinsic {
+                        machine: text(declaration.source.semantic_declaration)?.to_owned(),
+                    },
+                });
+                let input = DirectBoundaryInput {
+                    declaration_identity: text(declaration.source.semantic_declaration)?.to_owned(),
+                    callable_identity: text(declaration.source.callable)?.to_owned(),
+                    provider_declaration: None,
+                    realization_owner: text(declaration.source.machine.identity())?.to_owned(),
+                    // Receiving has already authenticated both declarations as exact
+                    // core members; the canonical schema retains that package custody.
+                    realization_package: original.schema.declaration.trait_package_identity,
+                };
+                (
+                    input,
+                    direct_boundary_bindings::DirectBoundaryExecution::Intrinsic(Some(execution)),
+                    target_realization,
+                )
+            }
+            PrimitiveTarget::CheckedFloat {
+                candidate,
+                target_realization,
+                ..
+            } => {
+                let provider_declaration =
+                    text(candidate.provider_declaration.identity())?.to_owned();
+                let provider_identity = text(candidate.provider_identity)?.to_owned();
+                let machine_identity = text(candidate.candidate_identity)?.to_owned();
+                let machine_coordinate = original.identities.intern(&machine_identity);
+                original.provider_declaration = Some(provider_declaration.clone());
+                original.provider_type = provider_identity.clone();
+                original.origin_package_identity = candidate.source_candidate_package_identity;
+                original.rows.push(build_providers::plans::ProviderPlanRow {
+                    method: method.name.clone(),
+                    requirement_identity: coordinate,
+                    declared_requirement_identity: coordinate,
+                    calling_signature: None,
+                    requirement_lifetime_partition: Vec::new(),
+                    admitted_same_stack_bytes: 0,
+                    binding: build_providers::plans::ProviderBinding::CheckedAdapter {
+                        machine_identity: machine_coordinate,
+                        machine_package_identity: candidate.source_candidate_package_identity,
+                    },
+                });
+                let input = DirectBoundaryInput {
+                    declaration_identity: text(declaration.source.semantic_declaration)?.to_owned(),
+                    callable_identity: text(declaration.source.callable)?.to_owned(),
+                    provider_declaration: Some(provider_declaration.clone()),
+                    realization_owner: provider_identity.clone(),
+                    realization_package: candidate.source_candidate_package_identity,
+                };
+                (
+                    input,
+                    direct_boundary_bindings::DirectBoundaryExecution::CheckedMachine {
+                        provider_declaration,
+                        provider_identity,
+                        machine_identity,
+                    },
+                    Some(target_realization),
+                )
+            }
         };
         let mut leaf = input
-            .finish(
-                &original,
-                direct_boundary_bindings::DirectBoundaryExecution::Intrinsic(Some(execution)),
-            )
+            .finish(&original, direct_execution)
             .map_err(|diagnostic| vec![diagnostic])?;
         leaf.target_realization = target_realization;
         if !leaf
@@ -322,6 +431,7 @@ mod tests {
         let input = DirectBoundaryInput {
             declaration_identity: "primitive declaration".into(),
             callable_identity: "primitive callable(i32)->core::Never".into(),
+            provider_declaration: None,
             realization_owner: "core::ProcessExitPrimitive".into(),
             realization_package: None,
         };

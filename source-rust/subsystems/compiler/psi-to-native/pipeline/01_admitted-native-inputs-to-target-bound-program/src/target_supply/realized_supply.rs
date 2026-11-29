@@ -187,6 +187,9 @@ pub(super) fn validate_direct_leaves<'a>(
                 }
             }
             direct_boundary_bindings::DirectBoundaryExecution::Foreign(Err(_)) => {}
+            direct_boundary_bindings::DirectBoundaryExecution::CheckedMachine { .. } => {
+                return Err("checked float machine leaf cannot supply an external provider".into());
+            }
         }
     }
     Ok(())

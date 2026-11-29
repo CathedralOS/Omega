@@ -5,23 +5,31 @@ provider for 104 operator slots on every compile. The table is the target's
 declaration under decision `target-realized-float-arithmetic`
 (wiki/spec/language/numeric_values.md#target-realization-and-control-state).
 
-An entry is either a catalog intrinsic, which names the ISA feature it needs
-and the floating-control obligation it carries, or unsupported, which names
-the target constraint a rejecting program reports. Contracts never vary: the
-operation keeps its `FloatSemantics` contract on every target, and a target
-that cannot meet it declares the operation unsupported rather than
-substituting another algorithm.
+An entry is one of three forms:
+- a catalog intrinsic, naming the ISA feature it needs and the floating-control
+  obligation it carries;
+- a checked Omega machine satisfying the exact `FloatSemantics` contract,
+  executed as an ordinary checked call with its real calling, storage and
+  machine-state costs, plus its ISA and floating-control admissions;
+- unsupported, naming the target constraint a rejecting program reports.
 
-The table classifies only canonical operation names. The provider chooser
-consults it for candidates whose provider is the authenticated sealed core
-catalog map; a lookalike name in another package is an ordinary candidate.
+Contracts never vary: the operation keeps its `FloatSemantics` contract on
+every target, and a target that cannot meet it declares the operation
+unsupported rather than substituting another algorithm.
 */
 
 use crate::TargetProfile;
+use language_core::bundled_files::BundledFile;
+pub use language_core::float_operations::{
+    CANONICAL_FLOAT_OPERATIONS, CheckedFloatMachine, NumericOperationSupport,
+    canonical_float_operation_name,
+};
 
-/// The ISA admission a catalog realization requires before native emission.
+/// The ISA admission a target float realization requires before native emission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FloatIsaAdmission {
+    /// No floating-point hardware feature required (pure software realization).
+    None,
     /// Part of the target's baseline floating-point unit.
     Baseline,
     /// x86-64 scalar FMA: the deployment must admit AVX and FMA3.
@@ -31,6 +39,7 @@ pub enum FloatIsaAdmission {
 impl FloatIsaAdmission {
     pub const fn report_name(self) -> &'static str {
         match self {
+            Self::None => "none",
             Self::Baseline => "baseline",
             Self::X86AvxFma3 => "avx+fma3",
         }
@@ -40,6 +49,8 @@ impl FloatIsaAdmission {
 /// The floating-control state a realization relies on or must restore.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FloatControlObligation {
+    /// Does not rely on or modify floating-point control state.
+    None,
     /// Runs under the canonical controls: nearest-even, gradual underflow,
     /// masked exceptions.
     CanonicalControls,
@@ -51,6 +62,7 @@ pub enum FloatControlObligation {
 impl FloatControlObligation {
     pub const fn report_name(self) -> &'static str {
         match self {
+            Self::None => "none",
             Self::CanonicalControls => "canonical-controls",
             Self::DirectedRoundingRestored => "directed-rounding-restored",
         }
@@ -64,14 +76,56 @@ pub enum CanonicalFloatRealization {
         isa: FloatIsaAdmission,
         controls: FloatControlObligation,
     },
+    CheckedMachine {
+        machine: CheckedFloatMachine,
+        isa: FloatIsaAdmission,
+        controls: FloatControlObligation,
+    },
     Unsupported {
         constraint: &'static str,
     },
 }
 
-pub use language_core::float_operations::CANONICAL_FLOAT_OPERATIONS;
+impl CanonicalFloatRealization {
+    pub const fn isa_admission(self) -> Option<FloatIsaAdmission> {
+        match self {
+            Self::CatalogIntrinsic { isa, .. } | Self::CheckedMachine { isa, .. } => Some(isa),
+            Self::Unsupported { .. } => None,
+        }
+    }
 
-pub use language_core::float_operations::canonical_float_operation_name;
+    pub const fn control_obligation(self) -> Option<FloatControlObligation> {
+        match self {
+            Self::CatalogIntrinsic { controls, .. } | Self::CheckedMachine { controls, .. } => {
+                Some(controls)
+            }
+            Self::Unsupported { .. } => None,
+        }
+    }
+
+    /// Human-readable report summary naming the realization kind and its
+    /// ISA-feature and floating-control admissions.
+    pub fn report_summary(self) -> String {
+        match self {
+            Self::CatalogIntrinsic { isa, controls } => format!(
+                "catalog-intrinsic (isa: {}, controls: {})",
+                isa.report_name(),
+                controls.report_name(),
+            ),
+            Self::CheckedMachine {
+                machine,
+                isa,
+                controls,
+            } => format!(
+                "checked-machine {} (isa: {}, controls: {})",
+                machine.machine,
+                isa.report_name(),
+                controls.report_name(),
+            ),
+            Self::Unsupported { constraint } => format!("unsupported ({constraint})"),
+        }
+    }
+}
 
 impl TargetProfile {
     /// An immutable capability observation for source closure, without ABI data.
@@ -88,9 +142,14 @@ impl TargetProfile {
                             (
                                 *operation,
                                 match realization {
-                                    CanonicalFloatRealization::CatalogIntrinsic { .. } => Ok(()),
+                                    CanonicalFloatRealization::CatalogIntrinsic { .. } => {
+                                        NumericOperationSupport::CatalogIntrinsic
+                                    }
+                                    CanonicalFloatRealization::CheckedMachine {
+                                        machine, ..
+                                    } => NumericOperationSupport::CheckedMachine(machine),
                                     CanonicalFloatRealization::Unsupported { constraint } => {
-                                        Err(constraint)
+                                        NumericOperationSupport::Unsupported(constraint)
                                     }
                                 },
                             )
@@ -128,6 +187,24 @@ impl TargetProfile {
             CanonicalFloatRealization::Unsupported {
                 constraint: "the x86-64 scalar FMA provider admits nearest rounding only",
             }
+        } else if operation == "F32::multiply_then_add" {
+            CanonicalFloatRealization::CheckedMachine {
+                machine: CheckedFloatMachine {
+                    file: BundledFile::CoreFloatOperations,
+                    machine: "FloatSoftware::multiply_then_add_f32",
+                },
+                isa: FloatIsaAdmission::Baseline,
+                controls: FloatControlObligation::CanonicalControls,
+            }
+        } else if operation == "F64::multiply_then_add" {
+            CanonicalFloatRealization::CheckedMachine {
+                machine: CheckedFloatMachine {
+                    file: BundledFile::CoreFloatOperations,
+                    machine: "FloatSoftware::multiply_then_add_f64",
+                },
+                isa: FloatIsaAdmission::Baseline,
+                controls: FloatControlObligation::CanonicalControls,
+            }
         } else {
             CanonicalFloatRealization::CatalogIntrinsic {
                 isa: if x86 && fused {
@@ -153,6 +230,7 @@ mod tests {
             TargetProfile::MacosArm64,
             TargetProfile::MacosX64,
             TargetProfile::WindowsX64,
+            TargetProfile::WindowsArm64,
         ] {
             for operation in CANONICAL_FLOAT_OPERATIONS {
                 assert!(profile.canonical_float_realization(operation).is_some());
@@ -184,13 +262,78 @@ mod tests {
     }
 
     #[test]
+    fn multiply_then_add_uses_checked_omega_machine_realizations_distinct_from_fma() {
+        for profile in [
+            TargetProfile::LinuxX64,
+            TargetProfile::WindowsX64,
+            TargetProfile::LinuxArm64,
+            TargetProfile::MacosArm64,
+            TargetProfile::WindowsArm64,
+        ] {
+            let f32_entry = profile
+                .canonical_float_realization("F32::multiply_then_add")
+                .unwrap();
+            assert_eq!(
+                f32_entry,
+                CanonicalFloatRealization::CheckedMachine {
+                    machine: CheckedFloatMachine {
+                        file: BundledFile::CoreFloatOperations,
+                        machine: "FloatSoftware::multiply_then_add_f32",
+                    },
+                    isa: FloatIsaAdmission::Baseline,
+                    controls: FloatControlObligation::CanonicalControls,
+                }
+            );
+            assert_eq!(
+                f32_entry.report_summary(),
+                "checked-machine FloatSoftware::multiply_then_add_f32 (isa: baseline, controls: canonical-controls)"
+            );
+            let f64_entry = profile
+                .canonical_float_realization("F64::multiply_then_add")
+                .unwrap();
+            assert_eq!(
+                f64_entry,
+                CanonicalFloatRealization::CheckedMachine {
+                    machine: CheckedFloatMachine {
+                        file: BundledFile::CoreFloatOperations,
+                        machine: "FloatSoftware::multiply_then_add_f64",
+                    },
+                    isa: FloatIsaAdmission::Baseline,
+                    controls: FloatControlObligation::CanonicalControls,
+                }
+            );
+            assert!(matches!(
+                profile.canonical_float_realization("F32::fused_multiply_add"),
+                Some(CanonicalFloatRealization::CatalogIntrinsic { .. })
+            ));
+            let capabilities = profile.numeric_source_capabilities();
+            assert_eq!(
+                capabilities.support_for("F32::multiply_then_add"),
+                Some(NumericOperationSupport::CheckedMachine(
+                    CheckedFloatMachine {
+                        file: BundledFile::CoreFloatOperations,
+                        machine: "FloatSoftware::multiply_then_add_f32",
+                    }
+                ))
+            );
+        }
+    }
+
+    #[test]
     fn x86_fused_multiply_add_names_its_isa_admission() {
+        let fma = TargetProfile::WindowsX64
+            .canonical_float_realization("F32::fused_multiply_add")
+            .unwrap();
         assert_eq!(
-            TargetProfile::WindowsX64.canonical_float_realization("F32::fused_multiply_add"),
-            Some(CanonicalFloatRealization::CatalogIntrinsic {
+            fma,
+            CanonicalFloatRealization::CatalogIntrinsic {
                 isa: FloatIsaAdmission::X86AvxFma3,
                 controls: FloatControlObligation::CanonicalControls,
-            })
+            }
+        );
+        assert_eq!(
+            fma.report_summary(),
+            "catalog-intrinsic (isa: avx+fma3, controls: canonical-controls)"
         );
         assert_eq!(
             TargetProfile::LinuxX64.canonical_float_realization("FloatNativeOperations"),

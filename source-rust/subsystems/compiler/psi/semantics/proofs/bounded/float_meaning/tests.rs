@@ -488,3 +488,71 @@ fn normalization_matches_independent_exhaustive_miniature_arithmetic() {
     }
     assert!(!IeeeFloatFormat::Binary64.can_exactly_widen_to(IeeeFloatFormat::Binary32));
 }
+
+#[test]
+fn multiply_then_add_matches_separate_multiply_and_add_but_not_fused_multiply_add() {
+    use FloatSemanticValueKind::{Format, Meaning};
+    let op = |name: &str, params: &[FloatSemanticValueKind]| {
+        FloatSemanticOperation::from_source_identity("FloatSemantics", name, params, Meaning)
+            .unwrap()
+            .contract_identity()
+    };
+    let multiply = op("multiply", &[Format, Meaning, Meaning]);
+    let add = op("add", &[Format, Meaning, Meaning]);
+    let multiply_then_add = op("multiply_then_add", &[Format, Meaning, Meaning, Meaning]);
+    let fused_multiply_add = op("fused_multiply_add", &[Format, Meaning, Meaning, Meaning]);
+
+    for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
+        let left = value(1, format);
+        let right = value(2, format);
+        let addend = value(3, format);
+        let product = value(4, format);
+        let sum = value(5, format);
+
+        let eq_mul = Proposition::DeclarationIdentity(
+            ClauseIdentity::float_result_equation(
+                product.clone(),
+                multiply,
+                format,
+                [left.clone(), right.clone()],
+            )
+            .unwrap(),
+        );
+        let eq_add = Proposition::DeclarationIdentity(
+            ClauseIdentity::float_result_equation(
+                sum.clone(),
+                add,
+                format,
+                [product.clone(), addend.clone()],
+            )
+            .unwrap(),
+        );
+        let goal_mta = Proposition::DeclarationIdentity(
+            ClauseIdentity::float_result_equation(
+                sum.clone(),
+                multiply_then_add,
+                format,
+                [left.clone(), right.clone(), addend.clone()],
+            )
+            .unwrap(),
+        );
+        let goal_fma = Proposition::DeclarationIdentity(
+            ClauseIdentity::float_result_equation(
+                sum.clone(),
+                fused_multiply_add,
+                format,
+                [left, right, addend],
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            check_float_meaning_normalization(&goal_mta, [&eq_mul, &eq_add]),
+            Ok(())
+        );
+        // Separate rounding must never satisfy fused_multiply_add!
+        assert_eq!(
+            check_float_meaning_normalization(&goal_fma, [&eq_mul, &eq_add]),
+            Err(FloatMeaningNormalizationError::NotEstablished)
+        );
+    }
+}

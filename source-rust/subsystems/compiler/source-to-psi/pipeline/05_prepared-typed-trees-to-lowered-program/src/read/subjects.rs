@@ -233,6 +233,14 @@ impl Program<'_> {
         let typed = self.typed;
         let unserved = |what| Err(refuse_at(entry, Unserved::Declaration(what)));
         for supply in supplies {
+            if typed.symbols.sealed_intrinsic(supply.slot)
+                == Some(
+                    language_core::sealed_intrinsics::SealedIntrinsic::FloatOperationRequirement,
+                )
+            {
+                self.checked_float_machine_supply(entry, *supply)?;
+                continue;
+            }
             // The slot is a nominal trait, supplied whole, or one
             // exact requirement. Ordinary traits grant no boundary capability.
             let owner = match typed.trait_definition_by_symbol(supply.slot) {
@@ -353,6 +361,87 @@ impl Program<'_> {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn checked_float_machine_supply(
+        &mut self,
+        entry: MachineId,
+        supply: crate::Supply,
+    ) -> Checked<()> {
+        let typed = self.typed;
+        let unserved = |what| Err(refuse_at(entry, Unserved::Declaration(what)));
+        let Some(machine) = typed.machine_by_symbol(supply.provider) else {
+            return unserved("checked float realization has no machine declaration");
+        };
+        if !machine.body_is_present {
+            return unserved("checked float realization has no executable body");
+        }
+        let Some((boundary, signature)) = self.read_boundary_declaration(entry, supply.slot)?
+        else {
+            return unserved("checked float realization lost its numeric boundary");
+        };
+        let root = self.subject_machine(machine.symbol)?;
+        if !self
+            .fixed_contracts
+            .contains(&super::FixedContract::Interface(root))
+        {
+            self.fixed_contracts
+                .push(super::FixedContract::Interface(root));
+        }
+        let supplied = crate::SuppliedRequirement {
+            provider: machine.symbol,
+            requirement: supply.slot,
+            machine: root,
+        };
+        if self.supplied.contains(&supplied) {
+            return Ok(());
+        }
+        let Some(boundary_row) = self.boundaries.rows.get(boundary) else {
+            return unserved("checked float realization lost its boundary row");
+        };
+        let source_requirement = boundary_row.declaration.callable.clone();
+        let envelope = crate::callables::static_contracts::StaticSourceEnvelope {
+            service_reach: crate::callables::static_contracts::SourceServiceCeiling::Closed(
+                boundary_row.envelope.service_reach.clone(),
+            ),
+            invocations: boundary_row.envelope.invocations.clone(),
+            suspends: boundary_row.envelope.suspends,
+            blocks: boundary_row.envelope.blocks,
+            termination: boundary_row.envelope.termination.clone(),
+        };
+        let Some(source_candidate) = typed.machine_callable_identity_text(machine) else {
+            return unserved("checked float realization has no callable identity");
+        };
+        let provider_identity = typed.symbols.display_path(machine.symbol, "::");
+        if provider_identity.is_empty() {
+            return unserved("checked float realization has no declaration path");
+        }
+        let package = typed.symbols.symbol_package_identity(machine.symbol);
+        self.static_contracts.conformances.push(
+            crate::callables::static_contracts::SourceConformance {
+                declaration: machine.symbol,
+                requirement: supply.slot,
+                application: source_requirement.clone(),
+                implementation: crate::callables::static_contracts::SourceImplementation::Machine(
+                    root,
+                ),
+                captured_scalars: Vec::new(),
+                signature,
+                envelope,
+                provider: Some(
+                    crate::callables::static_contracts::StaticProviderCandidate {
+                        boundary,
+                        declaration: machine.symbol,
+                        provider_identity,
+                        source_requirement,
+                        source_candidate,
+                        package,
+                    },
+                ),
+            },
+        );
+        self.supplied.push(supplied);
         Ok(())
     }
 
