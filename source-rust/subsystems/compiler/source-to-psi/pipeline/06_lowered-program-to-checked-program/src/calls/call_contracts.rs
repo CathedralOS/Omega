@@ -445,6 +445,71 @@ pub(crate) fn inputs_at(
     Ok(first)
 }
 
+/// Releasing an empty run returns the stored extent. Memberships on that exact
+/// field travel with it. Any new membership must name this release as an issuer.
+fn empty_release_returns_memberships(
+    module: &TerminalModule,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+) -> bool {
+    let Ok(release) =
+        terminal_semantics::empty_run_release_contract(&module.types.structural_types, boundary)
+    else {
+        return false;
+    };
+    let [run] = boundary.structural_parameters.as_slice() else {
+        return false;
+    };
+    let Some(callable) = &boundary.declaration else {
+        return false;
+    };
+    let declaration = &callable.source;
+    let (issuer, identity) = declaration.specialization.as_ref().map_or(
+        (declaration.semantic_declaration, declaration.callable),
+        |applied| {
+            (
+                applied.template_semantic_declaration,
+                applied.template_callable,
+            )
+        },
+    );
+    let backing = [terminal_psi::StructuralPathSegment::Field(release.storage)];
+    let carried: Vec<_> = run
+        .projected_qualifications
+        .iter()
+        .filter(|row| row.path == backing)
+        .map(|row| row.domain)
+        .collect();
+    release.result.qualifications.iter().all(|id| {
+        let Some(domain) = module.structural_domain(*id) else {
+            return false;
+        };
+        if domain.carrier != release.result.structural_type {
+            return false;
+        }
+        if carried.contains(id) {
+            return true;
+        }
+        let unconditional = domain.complete_predicate_theory
+            && domain
+                .predicate
+                .as_ref()
+                .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
+            && domain.byte_predicate.is_none();
+        let prerequisites =
+            domain.missing_membership_requirements(&module.types.structural_domains, &carried);
+        let authorized = domain.establishment_routes.as_ref().is_some_and(|routes| {
+            routes.iter().any(|route| match route {
+                terminal_psi::StructuralEstablishmentRoute::ExactMachine {
+                    declaration,
+                    machine_identity,
+                } => declaration.identity() == issuer && *machine_identity == identity,
+                _ => false,
+            })
+        });
+        unconditional && prerequisites.is_some_and(|missing| missing.is_empty()) && authorized
+    })
+}
+
 pub(crate) fn invocation<'a>(
     module: &'a TerminalModule,
     caller: &'a TerminalMachine,
@@ -556,7 +621,7 @@ pub(crate) fn invocation<'a>(
                 .iter()
                 .any(|formal| !formal.additional_input_qualifications.is_empty())
                 || matches!(&boundary.result, terminal_psi::BoundaryMachineResult::Structural(result)
-                if !result.qualifications.is_empty())
+                if !result.qualifications.is_empty() && !empty_release_returns_memberships(module, boundary))
             {
                 return Err(crate::refusal(
                     RefusalReason::Unsupported,
