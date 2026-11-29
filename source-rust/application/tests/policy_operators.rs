@@ -44,3 +44,10 @@ fn a_wrapping_count_cannot_relax_an_exact_shift_requirement() {
     assert!(!output.status.success(), "{report}");
     assert!(report.contains(expected.trim()), "{report}");
 }
+
+#[test]
+fn boolean_casts_select_zero_or_one_after_evaluating_the_operand_once() {
+    let fixture = support::repository_root()
+        .join("source-rust/application/tests/fixtures/numeric/run/boolean_integer_cast");
+    declared_exit::assert_declared_exit(&fixture, "main.omg");
+}

@@ -107,7 +107,10 @@ pub(super) fn inspect_bindings(
                 }
                 declared.push(name.to_owned());
             }
-            for parameter in declarations.state_parameters.span_or_empty(state.parameters) {
+            for parameter in declarations
+                .state_parameters
+                .span_or_empty(state.parameters)
+            {
                 annotation(&parameter.type_reference, &opened_scope);
             }
             if let Some(result) = &state.return_type {

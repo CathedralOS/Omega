@@ -100,7 +100,7 @@ impl<'a> Storage<'a> {
                     })?
                     .id;
                 let key = self.observation_key(tables, &leaf.place);
-                self.observations[index(block.id.get())]
+                self.forming().observations[index(block.id.get())]
                     .reads
                     .entry(key)
                     .or_default()

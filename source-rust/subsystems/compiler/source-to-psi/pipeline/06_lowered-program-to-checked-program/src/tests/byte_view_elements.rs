@@ -517,7 +517,10 @@ fn mutable_windows_reborrow_the_same_backing_without_moving_the_parent() {
     let unbounded = source.replace("end > 0 && end <= bytes.length", "end > 0");
     assert!(verdict(&unbounded).starts_with("rejected"));
 
-    let direct = source.replace("window(@mutable bytes[..], 2);", "write(@mutable bytes[1..2]);");
+    let direct = source.replace(
+        "window(@mutable bytes[..], 2);",
+        "write(@mutable bytes[1..2]);",
+    );
     assert_eq!(verdict(&direct), "accepted");
 
     let shared = r#"
@@ -558,7 +561,9 @@ fn mutable_windows_reborrow_the_same_backing_without_moving_the_parent() {
 #[test]
 fn a_length_can_be_used_directly_as_a_call_argument() {
     assert_eq!(
-        verdict("machine build_entry(path: @[u8]) { use(path.length); } machine use(length: u64) {}"),
+        verdict(
+            "machine build_entry(path: @[u8]) { use(path.length); } machine use(length: u64) {}"
+        ),
         "accepted"
     );
 }
@@ -882,7 +887,8 @@ fn a_subslice_cannot_claim_another_measurement_or_mutable_access() {
                 input.multiplicity = terminal_psi::StructuralMultiplicity::Affine;
                 let declaration = changed
                     .module
-                    .types.structural_types
+                    .types
+                    .structural_types
                     .iter_mut()
                     .find(|row| row.id == input.structural_type)
                     .unwrap();
@@ -950,8 +956,8 @@ fn an_exclusive_array_view_lends_shared_access_after_its_cohort_ends() {
             if conflicts.iter().any(|row| row.conflict == crate::LoanConflict::ExclusiveAndShared)),
         "the written exclusive array formation overlaps the live shared view: {rejected:?}"
     );
-    let immutable =
-        source("demand(view); demand(@mutable bytes[..]);").replace("let mutable bytes", "let bytes");
+    let immutable = source("demand(view); demand(@mutable bytes[..]);")
+        .replace("let mutable bytes", "let bytes");
     assert_eq!(
         verdict(&immutable),
         "expression mutable array view without exclusive backing access while reading the body of \
@@ -1228,7 +1234,8 @@ fn a_byte_store_cannot_claim_another_measurement_or_access() {
         let mut changed = elaborate();
         let array_type = changed
             .module
-            .types.structural_types
+            .types
+            .structural_types
             .iter()
             .find(|row| {
                 matches!(
@@ -1332,7 +1339,10 @@ fn byte_store_array_backing_program_is_checked_without_changing_its_operations()
     ))
     .replace("machine main()", "machine build_entry()");
     assert_eq!(verdict(&program), "accepted");
-    let out_of_bounds = program.replace("put(@mutable bytes[..], 1, 73)", "put(@mutable bytes[..], 3, 73)");
+    let out_of_bounds = program.replace(
+        "put(@mutable bytes[..], 1, 73)",
+        "put(@mutable bytes[..], 3, 73)",
+    );
     assert_ne!(out_of_bounds, program);
     assert_eq!(verdict(&out_of_bounds), "rejected");
 }

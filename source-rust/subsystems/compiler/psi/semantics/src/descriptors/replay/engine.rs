@@ -2,7 +2,6 @@ use super::dispatch::join;
 use super::*;
 use crate::descriptors::descriptor_lifetimes;
 use crate::descriptors::descriptor_lifetimes::DescriptorFlowSource;
-use crate::exactly_one::exactly_one;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -20,10 +19,42 @@ pub(crate) enum Origin {
 pub(crate) type Value = Option<BTreeSet<Origin>>;
 /// A saved operation keeps the origin sets for unchanged slots, including
 /// neighbors on the same map page as a later write.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Slots {
     values: LocationMap<Arc<Value>>,
+    alias_index: Option<AliasIndex>,
 }
+
+#[derive(Clone, Debug)]
+struct AliasIndex {
+    // Sorted independent roots. The flag includes direct projections when
+    // the root itself cannot redirect them through a reference or view.
+    independent: Arc<[(PlaceId, bool)]>,
+    indirect: Arc<BTreeSet<DescriptorLocation>>,
+}
+
+impl AliasIndex {
+    fn may_redirect(&self, location: &DescriptorLocation) -> bool {
+        let Ok(index) = self
+            .independent
+            .binary_search_by_key(&location.root, |row| row.0)
+        else {
+            return true;
+        };
+        !location.path.is_empty()
+            && (!self.independent[index].1
+                || location.path.contains(&DescriptorPathSegment::Referent)
+                || location.path.last() == Some(&DescriptorPathSegment::UnknownContents))
+    }
+}
+
+impl PartialEq for Slots {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
+}
+
+impl Eq for Slots {}
 
 impl Slots {
     pub(super) fn get(&self, location: &DescriptorLocation) -> Option<&Value> {
@@ -31,7 +62,71 @@ impl Slots {
     }
 
     pub(super) fn insert(&mut self, location: DescriptorLocation, value: Value) {
+        if let Some(index) = &mut self.alias_index
+            && index.may_redirect(&location)
+            && !self.values.contains_key(&location)
+        {
+            Arc::make_mut(&mut index.indirect).insert(location.clone());
+        }
         self.values.insert(location, Arc::new(value));
+    }
+
+    /// Independent storage can match only below a written prefix. Every
+    /// indirect slot still goes through the snapshot's normal resolution.
+    pub(super) fn aliases(
+        &self,
+        definitions: &[DescriptorLocation],
+        mut resolve: impl FnMut(&DescriptorLocation) -> Option<DescriptorLocation>,
+    ) -> Vec<DescriptorLocation> {
+        if definitions.is_empty() {
+            return Vec::new();
+        }
+        let mut ordered: Vec<_> = definitions.iter().collect();
+        ordered.sort_unstable();
+        let mut prefixes: Vec<&DescriptorLocation> = Vec::with_capacity(ordered.len());
+        for definition in ordered {
+            if prefixes
+                .last()
+                .is_none_or(|parent| !parent.contains(definition))
+            {
+                prefixes.push(definition);
+            }
+        }
+        let mut candidates: Vec<_> = if let Some(index) = &self.alias_index {
+            let mut keys: Vec<_> = index.indirect.iter().collect();
+            for &prefix in &prefixes {
+                keys.extend(self.values.descendants(prefix).map(|(key, _)| key));
+            }
+            keys
+        } else {
+            self.keys().collect()
+        };
+        candidates.sort_unstable();
+        candidates.dedup();
+        candidates
+            .into_iter()
+            .filter_map(|key| {
+                let coordinate = resolve(key)?;
+                // The prefixes are disjoint. Only the last one at or below the
+                // coordinate can contain it in lexicographic path order.
+                let end = prefixes.partition_point(|prefix| *prefix <= &coordinate);
+                prefixes[..end]
+                    .last()?
+                    .contains(&coordinate)
+                    .then(|| key.clone())
+            })
+            .collect()
+    }
+
+    fn has_unknown_ancestor(&self, location: &DescriptorLocation) -> bool {
+        let mut prefix = location.clone();
+        while !prefix.path.is_empty() {
+            if self.get(&prefix) == Some(&None) {
+                return true;
+            }
+            prefix.path.pop();
+        }
+        false
     }
 
     pub(super) fn keys(&self) -> impl Iterator<Item = &DescriptorLocation> {
@@ -44,8 +139,22 @@ impl Slots {
             .map(|(location, value)| (location, value.as_ref()))
     }
 
-    pub(super) fn retain(&mut self, mut keep: impl FnMut(&DescriptorLocation, &Value) -> bool) {
-        self.values.retain(|location, value| keep(location, value));
+    pub(super) fn replace_subtree(&mut self, root: DescriptorLocation, value: Value) {
+        let descendants = self
+            .values
+            .descendants(&root)
+            .filter(|(key, _)| *key != &root)
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>();
+        for key in descendants {
+            self.values.remove(&key);
+            if let Some(index) = &mut self.alias_index
+                && index.indirect.contains(&key)
+            {
+                Arc::make_mut(&mut index.indirect).remove(&key);
+            }
+        }
+        self.insert(root, value);
     }
 }
 
@@ -61,8 +170,7 @@ pub(crate) struct State {
     pub(crate) contents_invalidated: bool,
 }
 pub(crate) type States = BTreeMap<DescriptorPosition, State>;
-pub(crate) type InvocationStates =
-    BTreeMap<(DescriptorPosition, DescriptorInvocationOwner), State>;
+pub(crate) type InvocationStates = BTreeMap<(DescriptorPosition, DescriptorInvocationOwner), State>;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum StorageResolution {
@@ -781,8 +889,9 @@ impl<'a> Replay<'a> {
             // view element cannot be replaced by the descriptor's address.
             let prefix = query.observation();
             if prefix.path.len() < query.steps.len() {
-                let Some(selected) =
-                    self.type_index.descriptor_location_type(*root_type, &prefix.path)
+                let Some(selected) = self
+                    .type_index
+                    .descriptor_location_type(*root_type, &prefix.path)
                 else {
                     return Err("storage write has no declared collection prefix");
                 };
@@ -920,10 +1029,7 @@ impl<'a> Replay<'a> {
         Ok(Some(located))
     }
 
-    pub(crate) fn prepare_write_frame(
-        &mut self,
-        identity: MachineId,
-    ) -> Result<(), &'static str> {
+    pub(crate) fn prepare_write_frame(&mut self, identity: MachineId) -> Result<(), &'static str> {
         if self.machine(identity).is_none() {
             return Err("write frame has no owning machine");
         }
@@ -953,10 +1059,7 @@ impl<'a> Replay<'a> {
         Ok(())
     }
 
-    pub(crate) fn prepare_access_frame(
-        &mut self,
-        identity: MachineId,
-    ) -> Result<(), &'static str> {
+    pub(crate) fn prepare_access_frame(&mut self, identity: MachineId) -> Result<(), &'static str> {
         if self.machine(identity).is_none() {
             return Err("access frame has no owning machine");
         }
@@ -1082,9 +1185,7 @@ impl<'a> Replay<'a> {
                     frame.push(write);
                     continue;
                 };
-                let Some(place) =
-                    exactly_one(machine.places.iter(), |row| row.place == location.root)
-                else {
+                let Some(place) = machine.unique_place(location.root) else {
                     return Err("write frame has no unique storage origin");
                 };
                 match place.definition {
@@ -1138,7 +1239,7 @@ impl<'a> Replay<'a> {
         machine: &'a DescriptorMachine,
         root: PlaceId,
     ) -> Option<(usize, StructuralAccess, StructuralTypeId)> {
-        let row = exactly_one(machine.places.iter(), |row| row.place == root)?;
+        let row = machine.unique_place(root)?;
         match row.definition {
             DescriptorDefinition::Parameter {
                 position,
@@ -1238,8 +1339,7 @@ impl<'a> Replay<'a> {
             machine
                 .place_definition(*source)
                 .ok_or("captured storage source has no current declaration")?;
-            if projection.has_captured_reference_crossing()?
-                && !self.slot_kind.tracks_references()
+            if projection.has_captured_reference_crossing()? && !self.slot_kind.tracks_references()
             {
                 return Err("captured storage crossing needs reference-tracking replay");
             }
@@ -1279,8 +1379,7 @@ impl<'a> Replay<'a> {
             StorageResolution::Unique(location)
             | StorageResolution::CapturedEntry { location, .. }
             | StorageResolution::OpaqueLocation(location, _) => Ok(location),
-            resolution @ (StorageResolution::Projected(_)
-            | StorageResolution::Alternatives(_)) => {
+            resolution @ (StorageResolution::Projected(_) | StorageResolution::Alternatives(_)) => {
                 self.checked_storage_family(machine, state, resolution)?;
                 // A reference variable keeps its own lifetime when different
                 // paths give it different captured addresses. Track that
@@ -1421,11 +1520,14 @@ impl<'a> Replay<'a> {
                 | StorageResolution::OpaqueLocation(location, _) => {
                     origins.insert(self.storage_projection(machine, &location)?);
                 }
-                StorageResolution::Projected(origin) | StorageResolution::OpaqueProjection(origin, _) => {
+                StorageResolution::Projected(origin)
+                | StorageResolution::OpaqueProjection(origin, _) => {
                     origins.insert(origin);
                 }
                 StorageResolution::Alternatives(alternatives)
-                | StorageResolution::OpaqueAlternatives(alternatives, _) => origins.extend(alternatives),
+                | StorageResolution::OpaqueAlternatives(alternatives, _) => {
+                    origins.extend(alternatives)
+                }
             }
         }
         match (origins.len(), unavailable) {
@@ -1675,7 +1777,9 @@ impl<'a> Replay<'a> {
             };
             let reason = unavailable.or_else(|| match prefix.has_captured_reference_crossing() {
                 Ok(false) => None,
-                Ok(true) => Some("captured indirect projection has no retained entry-reference account"),
+                Ok(true) => {
+                    Some("captured indirect projection has no retained entry-reference account")
+                }
                 Err(reason) => Some(reason),
             });
             resolutions.push(match reason {
@@ -1831,8 +1935,7 @@ impl<'a> Replay<'a> {
                     None => None,
                 };
                 let Some(origins) = origins else {
-                    unavailable
-                        .get_or_insert("reference descriptor has no current origin account");
+                    unavailable.get_or_insert("reference descriptor has no current origin account");
                     continue;
                 };
                 if origins.is_empty() {
@@ -1851,8 +1954,7 @@ impl<'a> Replay<'a> {
                     continue;
                 }
                 if origins.len() == 1 && origins.contains(&Origin::Storage(prefix.clone())) {
-                    unavailable
-                        .get_or_insert("reference descriptor names only its storage home");
+                    unavailable.get_or_insert("reference descriptor names only its storage home");
                     continue;
                 }
                 if origins.iter().any(|origin| {
@@ -1900,18 +2002,15 @@ impl<'a> Replay<'a> {
                             )?);
                             continue;
                         }
-                        Origin::Backing(DescriptorCallOrigin::Argument {
-                            source,
-                            projection,
-                        }) => {
+                        Origin::Backing(DescriptorCallOrigin::Argument { source, projection }) => {
                             // A formed reference can retain an indexed address
                             // that has no descriptor-slot location. Crossing it
                             // uses that exact captured address, not its carrier home.
-                            let full = machine.location_path_indexed(&self.type_index, &current, None)?;
+                            let full =
+                                machine.location_path_indexed(&self.type_index, &current, None)?;
                             let prefix_path =
                                 machine.location_path_indexed(&self.type_index, &prefix, None)?;
-                            if full.get(prefix_path.len())
-                                != Some(&StructuralPathSegment::Referent)
+                            if full.get(prefix_path.len()) != Some(&StructuralPathSegment::Referent)
                             {
                                 return None;
                             }
@@ -1956,15 +2055,16 @@ impl<'a> Replay<'a> {
                                 }
                                 Ok(path) => vec![(path, projection.clone())],
                                 Err(_) => {
-                                    let Some(paths) = projection.returned_element_addresses(
-                                        self.types, *source, root_type,
-                                    ) else {
+                                    let Some(paths) = projection
+                                        .returned_element_addresses(self.types, *source, root_type)
+                                    else {
                                         unavailable.get_or_insert(
                                             "reference backing needs captured finite geometry",
                                         );
                                         continue;
                                     };
-                                    paths.into_iter()
+                                    paths
+                                        .into_iter()
                                         .map(|path| {
                                             let address = Projection::new(&path);
                                             (path, address)
@@ -1999,14 +2099,14 @@ impl<'a> Replay<'a> {
                             continue;
                         }
                         Origin::CapturedStorage(account) => {
-                            if self
-                                .storage_account_matches_reference(machine, account, reference)
+                            if self.storage_account_matches_reference(machine, account, reference)
                                 != Some(true)
                             {
                                 unavailable.get_or_insert("captured reference backing changes or cannot identify its declared referee type");
                                 continue;
                             }
-                            let full = machine.location_path_indexed(&self.type_index, &current, None)?;
+                            let full =
+                                machine.location_path_indexed(&self.type_index, &current, None)?;
                             let prefix_path =
                                 machine.location_path_indexed(&self.type_index, &prefix, None)?;
                             projected.push(self.append_storage_capture(
@@ -2021,8 +2121,7 @@ impl<'a> Replay<'a> {
                         }
                         Origin::Storage(backing) => backing.clone(),
                         Origin::IncomingContents(query, projection) => {
-                            if *projection != Projection::new(&[]) || state.contents_invalidated
-                            {
+                            if *projection != Projection::new(&[]) || state.contents_invalidated {
                                 unavailable.get_or_insert("incoming reference contents has no unchanged exact entry account");
                                 continue;
                             }
@@ -2066,9 +2165,7 @@ impl<'a> Replay<'a> {
                         }
                         _ => return None,
                     };
-                    if !self
-                        .reference_backing_matches(machine, state, &target, reference, depth)?
-                    {
+                    if !self.reference_backing_matches(machine, state, &target, reference, depth)? {
                         return None;
                     }
                     target.path.extend_from_slice(&current.path[position + 1..]);
@@ -2081,11 +2178,7 @@ impl<'a> Replay<'a> {
                 if unavailable.is_some() {
                     continue;
                 }
-                Self::expand_storage(
-                    &mut expansions,
-                    prefix,
-                    current.path.len() - position - 1,
-                )?;
+                Self::expand_storage(&mut expansions, prefix, current.path.len() - position - 1)?;
                 if !projected.is_empty() || targets.len() > 1 {
                     for (target, entry) in targets {
                         projected.push(self.resolve_storage_branch(
@@ -2182,8 +2275,10 @@ impl<'a> Replay<'a> {
                     self.types, source, root_type, &path,
                 )?
             } else {
-                vec![self.type_index.descriptor_location( source, root_type, &path, None,
-                )?]
+                vec![
+                    self.type_index
+                        .descriptor_location(source, root_type, &path, None)?,
+                ]
             };
             for member in members {
                 // The captured source can itself be a borrowed header. Name
@@ -2237,8 +2332,7 @@ impl<'a> Replay<'a> {
             let Origin::Storage(backing) = origin else {
                 return None;
             };
-            let target =
-                self.project_storage_origin(machine, state, location, backing, depth)?;
+            let target = self.project_storage_origin(machine, state, location, backing, depth)?;
             if !locations.contains(&target) {
                 locations.push(target);
             }
@@ -2291,12 +2385,12 @@ impl<'a> Replay<'a> {
         };
         let endpoint = self.resolved_location(machine, state, location, depth)?.1?;
         Some(
-            (!self.slot_kind.is_slot(self.types, endpoint)
-                && !self.is_descriptor(endpoint))
-            .then(|| DescriptorLocation {
-                root: location.root,
-                path: path.to_vec(),
-            }),
+            (!self.slot_kind.is_slot(self.types, endpoint) && !self.is_descriptor(endpoint)).then(
+                || DescriptorLocation {
+                    root: location.root,
+                    path: path.to_vec(),
+                },
+            ),
         )
     }
 
@@ -2354,9 +2448,7 @@ impl<'a> Replay<'a> {
         let resolution = self.resolve_storage_with_depth(machine, state, location, depth)?;
         let location = resolution.local_coordinate().unwrap_or(location).clone();
         let root = DescriptorLocation::whole(location.root);
-        if let Some(carrier) =
-            self.reference_referent_carrier(machine, state, &location, depth)?
-        {
+        if let Some(carrier) = self.reference_referent_carrier(machine, state, &location, depth)? {
             return self.read_with_depth(machine, state, &carrier, depth);
         }
         let external_pointee =
@@ -2393,14 +2485,13 @@ impl<'a> Replay<'a> {
             );
         }
         if self.slot_kind == DescriptorSlotKind::AccessOrigins {
-            let prefix = state
-                .slots
-                .keys()
-                .filter(|prefix| {
-                    prefix.root == location.root && location.path.starts_with(&prefix.path)
-                })
-                .max_by_key(|prefix| prefix.path.len())?;
-            let origins = state.slots.get(prefix)?.as_ref()?;
+            let mut prefix = location.clone();
+            let origins = loop {
+                if let Some(value) = state.slots.get(&prefix) {
+                    break value.as_ref()?;
+                }
+                prefix.path.pop()?;
+            };
             if origins.iter().all(|origin| {
                 matches!(
                     origin,
@@ -2413,14 +2504,7 @@ impl<'a> Replay<'a> {
             }
             return None;
         }
-        if !external_pointee
-            && state.slots.iter().any(|(prefix, value)| {
-                value.is_none()
-                    && prefix.root == location.root
-                    && !prefix.path.is_empty()
-                    && location.path.starts_with(&prefix.path)
-            })
-        {
+        if !external_pointee && state.slots.has_unknown_ancestor(&location) {
             return None;
         }
         let path = self.resolved_location(machine, state, &location, depth)?.0;
@@ -2468,6 +2552,25 @@ impl<'a> Replay<'a> {
     }
     pub(crate) fn initial(&self, machine: &DescriptorMachine) -> Option<State> {
         let mut state = State::default();
+        let independent = machine
+            .places
+            .iter()
+            .filter_map(|row| {
+                let ty = *machine.place_types.get(&row.place)?;
+                let definition = machine.place_definition(row.place)?;
+                let direct_fields = self.type_index.find(ty).is_some_and(|decl| {
+                    !matches!(decl.shape, StructuralTypeShape::Reference { .. })
+                        && !self.is_descriptor(ty)
+                });
+                definition
+                    .has_independent_storage()
+                    .then_some((row.place, direct_fields))
+            })
+            .collect();
+        state.slots_mut().alias_index = Some(AliasIndex {
+            independent,
+            indirect: Arc::default(),
+        });
         for row in &machine.places {
             state
                 .slots_mut()
@@ -2513,10 +2616,9 @@ impl<'a> Replay<'a> {
                 );
                 for slot in inventory.slots {
                     if !slot.path.is_empty() {
-                        state.slots_mut().insert(
-                            slot.clone(),
-                            Some(BTreeSet::from([Origin::Incoming(slot)])),
-                        );
+                        state
+                            .slots_mut()
+                            .insert(slot.clone(), Some(BTreeSet::from([Origin::Incoming(slot)])));
                     }
                 }
                 if access != StructuralAccess::WriteOnlyBorrow {
@@ -2551,16 +2653,14 @@ impl<'a> Replay<'a> {
             .map(|origin| match origin {
                 Origin::ProducedContents(_) => None,
                 Origin::CapturedStorage(account) => {
-                    let reason = account.unavailable().or_else(|| {
-                        projection.has_captured_reference_crossing().unwrap_or(true).then_some(
+                    let reason =
+                        account.unavailable().or_else(|| {
+                            projection.has_captured_reference_crossing().unwrap_or(true).then_some(
                         "projected captured reference crossing needs its actual prestate")
-                    });
+                        });
                     let origin = account.singular_coordinate()?.origin();
-                    let mut values = self.project(
-                        machine,
-                        Some(BTreeSet::from([origin])),
-                        Some(projection),
-                    )?;
+                    let mut values =
+                        self.project(machine, Some(BTreeSet::from([origin])), Some(projection))?;
                     let Origin::Backing(origin) = values.pop_first()? else {
                         return None;
                     };
@@ -2586,13 +2686,14 @@ impl<'a> Replay<'a> {
                                 // Exact projections keep their original
                                 // storage identity, including any checked
                                 // presentation step between its fields.
-                                self.type_index.descriptor_location(
-                                    source,
-                                    *machine.place_types.get(&source)?,
-                                    &composed.path,
-                                    None,
-                                )
-                                .map(Origin::Storage)
+                                self.type_index
+                                    .descriptor_location(
+                                        source,
+                                        *machine.place_types.get(&source)?,
+                                        &composed.path,
+                                        None,
+                                    )
+                                    .map(Origin::Storage)
                             } else {
                                 Some(Origin::Backing(DescriptorCallOrigin::Argument {
                                     source,
@@ -2700,12 +2801,9 @@ impl<'a> Replay<'a> {
         projection: Option<&Projection>,
         reads: &DescriptorReadDepth<'_>,
     ) -> Value {
-        let storage =
-            || {
-                Some(self.captured_storage_origins(
-                    self.resolve_storage(machine, state, source, None)?,
-                ))
-            };
+        let storage = || {
+            Some(self.captured_storage_origins(self.resolve_storage(machine, state, source, None)?))
+        };
         let Some(projection) = projection else {
             return storage();
         };
@@ -2776,9 +2874,7 @@ impl<'a> Replay<'a> {
     ) -> Option<bool> {
         let (path, endpoint) = self.resolved_location(machine, state, location, reads)?;
         if let Some(endpoint) = endpoint {
-            return Some(carries_backing(
-                &self.type_index.find(endpoint)?.shape,
-            ));
+            return Some(carries_backing(&self.type_index.find(endpoint)?.shape));
         }
         // Inline scalar and byte-view fields do not need separate type
         // declarations. Only a borrowed view field carries a payload.
@@ -2828,8 +2924,12 @@ impl<'a> Replay<'a> {
                 self.checked_storage_family(machine, before, resolution)
                     .ok()?;
                 let (_, endpoint) = self.resolved_location(machine, before, location, reads)?;
-                let slots = self.slot_kind.owned_slots(self.types, location.root, endpoint?)?;
-                slots.is_empty().then_some(TransferDestination::UntrackedFamily)
+                let slots = self
+                    .slot_kind
+                    .owned_slots(self.types, location.root, endpoint?)?;
+                slots
+                    .is_empty()
+                    .then_some(TransferDestination::UntrackedFamily)
             } else {
                 Some(TransferDestination::Slot(location.clone()))
             }
@@ -2901,7 +3001,7 @@ impl<'a> Replay<'a> {
             if contents_query.is_some() {
                 continue;
             }
-            for location in before.slots.keys() {
+            for (location, _) in before.slots.values.descendants(source) {
                 if location != source
                     && let Some(target) = location.transported(source, &destination)
                 {
@@ -2928,19 +3028,13 @@ impl<'a> Replay<'a> {
             case_storage,
         )?;
         if !definitions.is_empty() {
-            for (location, value) in base.slots.iter() {
-                if value.is_some()
-                    && !assigned.contains_key(location)
-                    && definitions
-                        .iter()
-                        .any(|definition| definition.contains(location))
-                {
-                    after.slots_mut().insert(location.clone(), None);
-                }
-            }
             for definition in &definitions {
-                if !assigned.contains_key(definition)
-                    && after.slots.get(definition) != Some(&None)
+                for (location, value) in base.slots.values.descendants(definition) {
+                    if value.is_some() && !assigned.contains_key(location) {
+                        after.slots_mut().insert(location.clone(), None);
+                    }
+                }
+                if !assigned.contains_key(definition) && after.slots.get(definition) != Some(&None)
                 {
                     after.slots_mut().insert(definition.clone(), None);
                 }
@@ -2981,12 +3075,11 @@ impl<'a> Replay<'a> {
         // A captured indexed address is an exact projection, even when
         // it cannot be expressed as a descriptor-slot location. Forward
         // that address before installing the destination header.
-        let storage_origin =
-            |source: &DescriptorLocation| {
-                Some(self.captured_storage_origins(
-                    self.resolve_storage(machine, before, source, None)?,
-                ))
-            };
+        let storage_origin = |source: &DescriptorLocation| {
+            Some(
+                self.captured_storage_origins(self.resolve_storage(machine, before, source, None)?),
+            )
+        };
         for binding in &edge.bindings {
             let query = match &binding.source {
                 DescriptorFlowSource::Location(location) => {
@@ -2999,8 +3092,8 @@ impl<'a> Replay<'a> {
             // The address of a borrowed scalar need not have a descriptor
             // contents slot. Retain its captured address independently;
             // nested descriptor contents still require their own query.
-            let borrowed_storage = binding.access != StructuralAccess::Owned
-                && !self.is_descriptor(structural_type);
+            let borrowed_storage =
+                binding.access != StructuralAccess::Owned && !self.is_descriptor(structural_type);
             if borrowed_storage || query.is_some() {
                 let value = if borrowed_storage {
                     if let Some((descriptor, projection)) = &binding.captured_storage {
@@ -3084,7 +3177,9 @@ impl<'a> Replay<'a> {
         for write in writes.as_ref()? {
             let query = self.actual_contents(machine, call, write.parameter, &write.steps)?;
             if query.steps.last()
-                == Some(&DescriptorContentsStep::Address(DescriptorPathSegment::UnknownContents))
+                == Some(&DescriptorContentsStep::Address(
+                    DescriptorPathSegment::UnknownContents,
+                ))
             {
                 // The carrier has a storage address. Its packet records the
                 // evidence about every loan the value can contain.
@@ -3098,16 +3193,15 @@ impl<'a> Replay<'a> {
                 if self.location_capture(machine, &location, reads).is_some() {
                     return None;
                 }
-                let inventory = self
-                    .slot_kind
-                    .owned_inventory(self.types, location.root, selected)?;
+                let inventory =
+                    self.slot_kind
+                        .owned_inventory(self.types, location.root, selected)?;
                 if !inventory.slots.is_empty() {
                     return None;
                 }
                 if !inventory.unknown_contents.is_empty() {
-                    let packet = self.canonical_contents_packet(
-                        machine, before, &query.exact_location()?,
-                    )?;
+                    let packet =
+                        self.canonical_contents_packet(machine, before, &query.exact_location()?)?;
                     replacements.insert(
                         DescriptorPayloadTarget::Storage {
                             location: packet,
@@ -3185,10 +3279,7 @@ impl<'a> Replay<'a> {
             self.slot_kind
                 .owned_slots(self.types, result.root, ty)
                 .ok_or("the call result's borrowed fields cannot be identified")?;
-            after
-                .slots_mut()
-                .retain(|stored, _| !result.contains(stored));
-            after.slots_mut().insert(result.clone(), None);
+            after.slots_mut().replace_subtree(result.clone(), None);
             after
                 .contents_mut()
                 .retain(|query, _| !result.contains(&query.observation()));
@@ -3196,26 +3287,21 @@ impl<'a> Replay<'a> {
         }
         let mut replacements = match &summary.effects {
             EffectObservations::Observed(_) => BTreeMap::new(),
-            EffectObservations::Incomplete { unobserved: writes, .. } => {
+            EffectObservations::Incomplete {
+                unobserved: writes, ..
+            } => {
                 let unknown = self
-                    .unobserved_effect_replacements(
-                        machine,
-                        before,
-                        call,
-                        writes,
-                        reads,
-                        |query| {
-                            super::case_flow::retire_query(
-                                self,
-                                machine,
-                                before,
-                                after,
-                                query,
-                                case_storage,
-                                reads,
-                            );
-                        },
-                    )
+                    .unobserved_effect_replacements(machine, before, call, writes, reads, |query| {
+                        super::case_flow::retire_query(
+                            self,
+                            machine,
+                            before,
+                            after,
+                            query,
+                            case_storage,
+                            reads,
+                        );
+                    })
                     .ok_or("cannot locate a write through a borrowed call argument")?;
                 if unknown.keys().any(|target| {
                     matches!(
@@ -3312,9 +3398,7 @@ impl<'a> Replay<'a> {
                         dropped_retired_incoming = true;
                     }
                     None => {
-                        return Err(
-                            "a reference written by the callee has no source in this call",
-                        );
+                        return Err("a reference written by the callee has no source in this call");
                     }
                 }
             }
@@ -3360,9 +3444,9 @@ impl<'a> Replay<'a> {
                                 origins.insert(Origin::Storage(destination.clone()));
                                 continue;
                             }
-                            match self.substitute_result_with_depth(
-                                machine, before, call, origin, reads,
-                            ) {
+                            match self
+                                .substitute_result_with_depth(machine, before, call, origin, reads)
+                            {
                                 Some(substituted) => origins.extend(substituted),
                                 None => {
                                     known = false;
@@ -3388,9 +3472,7 @@ impl<'a> Replay<'a> {
                         Ok::<(), ()>(())
                     },
                 )
-                .map_err(
-                    |()| "a returned reference does not match the result's declared type",
-                )?;
+                .map_err(|()| "a returned reference does not match the result's declared type")?;
             }
             for packet in summary.result.contents() {
                 let mut destination = result.clone();
@@ -3428,9 +3510,7 @@ impl<'a> Replay<'a> {
                         .result_cases
                         .excludes_payload(result_type, &packet.path)
                     {
-                        return Err(
-                            "a reachable result contains borrowed storage with no source",
-                        );
+                        return Err("a reachable result contains borrowed storage with no source");
                     }
                     // Absence supplies no contents or access. The result's
                     // case facts below keep this payload unreachable.
@@ -3558,8 +3638,7 @@ impl<'a> Replay<'a> {
             successor: None,
             detail: Some(detail),
         };
-        let mut failure =
-            incomplete(None, "descriptor state preparation reached its depth bound");
+        let mut failure = incomplete(None, "descriptor state preparation reached its depth bound");
         if self.shared.is_some() {
             self.requested.push(Vec::new());
         }
@@ -3740,18 +3819,13 @@ impl<'a> Replay<'a> {
                     "descriptor origination has no exact completion coordinate",
                 );
                 if let Some(origins) = machine.originations.get(&position) {
-                    let completed =
-                        Some((machine.id, (position.0, position.1.checked_add(1)?)));
+                    let completed = Some((machine.id, (position.0, position.1.checked_add(1)?)));
                     for (location, origin) in origins {
                         let origin = if matches!(origin, DescriptorCallOrigin::Argument { source, projection } if *source == location.root && location.path.is_empty() && projection == &Projection::new(&[]))
                             && machine.place_types.get(&location.root).is_some_and(|ty| {
                                 !self.is_descriptor(*ty)
                                     || machine
-                                        .sequence_construction(
-                                            self.types,
-                                            location.root,
-                                            completed,
-                                        )
+                                        .sequence_construction(self.types, location.root, completed)
                                         .is_some()
                             }) {
                             Origin::Storage(location.clone())
@@ -3882,13 +3956,7 @@ impl<'a> Replay<'a> {
                     .case_successors
                     .get(&position)
                     .and_then(|cases| cases.get(ordinal))
-                    && !super::case_flow::select(
-                        self,
-                        machine,
-                        &mut selected,
-                        predicate,
-                        *truth,
-                    )?
+                    && !super::case_flow::select(self, machine, &mut selected, predicate, *truth)?
                 {
                     continue;
                 }
@@ -3912,14 +3980,7 @@ impl<'a> Replay<'a> {
                 );
                 let carried = {
                     let reads = DescriptorReadDepth::at(machine, &selected, Some(&states));
-                    self.transfer_edge(
-                        machine,
-                        &selected,
-                        &completed,
-                        edge,
-                        &case_storage,
-                        &reads,
-                    )?
+                    self.transfer_edge(machine, &selected, &completed, edge, &case_storage, &reads)?
                 };
                 match states.get_mut(&edge.target) {
                     None => {
@@ -3971,14 +4032,12 @@ impl<'a> Replay<'a> {
         match self.snapshots.get(&identity) {
             Some(PreparedStateCache::Ready(_)) => Ok(()),
             Some(PreparedStateCache::Failed(error)) => Err(*error),
-            Some(PreparedStateCache::Preparing) => {
-                Err(DescriptorGraphError::IncompleteMachine {
-                    machine: identity,
-                    position: None,
-                    successor: None,
-                    detail: Some("descriptor state preparation is recursively in progress"),
-                })
-            }
+            Some(PreparedStateCache::Preparing) => Err(DescriptorGraphError::IncompleteMachine {
+                machine: identity,
+                position: None,
+                successor: None,
+                detail: Some("descriptor state preparation is recursively in progress"),
+            }),
             None => Err(DescriptorGraphError::MissingOrAmbiguousMachine(identity)),
         }
     }
@@ -4143,9 +4202,7 @@ impl<'a> Replay<'a> {
                 let effects = self.summary(*machine, depth)?;
                 Some(Arc::new(selected_target_summary(target, &effects)?))
             }
-            DescriptorInvocationTarget::Public { realizations, .. }
-                if !realizations.is_empty() =>
-            {
+            DescriptorInvocationTarget::Public { realizations, .. } if !realizations.is_empty() => {
                 let summaries = realizations
                     .iter()
                     .map(|machine| self.summary(*machine, depth))
@@ -4164,9 +4221,7 @@ impl<'a> Replay<'a> {
         call: &DescriptorInvocation,
     ) -> Option<Arc<Summary>> {
         match &call.target {
-            DescriptorInvocationTarget::Machine(machine) => {
-                self.summaries.get(machine)?.clone()
-            }
+            DescriptorInvocationTarget::Machine(machine) => self.summaries.get(machine)?.clone(),
             target @ DescriptorInvocationTarget::Public {
                 effects_machine: Some(machine),
                 ..
@@ -4174,9 +4229,7 @@ impl<'a> Replay<'a> {
                 let effects = self.summaries.get(machine)?.as_ref()?;
                 Some(Arc::new(selected_target_summary(target, effects)?))
             }
-            DescriptorInvocationTarget::Public { realizations, .. }
-                if !realizations.is_empty() =>
-            {
+            DescriptorInvocationTarget::Public { realizations, .. } if !realizations.is_empty() => {
                 let summaries = realizations
                     .iter()
                     .map(|machine| self.summaries.get(machine)?.clone())
@@ -4217,12 +4270,13 @@ impl<'a> Replay<'a> {
         let value = self.substitute_with_depth(machine, state, call, origin, reads);
         if !matches!(origin, DescriptorStoredOrigin::NativeAddress { .. })
             && matches!(
-            call.target,
-            DescriptorInvocationTarget::Public {
-                extent: semantic_vocabulary::ReferenceOriginExtent::WithinRegion,
-                ..
-            }
-        ) {
+                call.target,
+                DescriptorInvocationTarget::Public {
+                    extent: semantic_vocabulary::ReferenceOriginExtent::WithinRegion,
+                    ..
+                }
+            )
+        {
             let mut region = Projection::new(&[]);
             region.forget_address();
             self.project(machine, value, Some(&region))
@@ -4305,8 +4359,9 @@ impl<'a> Replay<'a> {
                     projection: projection.clone(),
                 },
             )])),
-            DescriptorStoredOrigin::Provider(_)
-            | DescriptorStoredOrigin::ProducedContents(_) => None,
+            DescriptorStoredOrigin::Provider(_) | DescriptorStoredOrigin::ProducedContents(_) => {
+                None
+            }
             DescriptorStoredOrigin::AccessFormation {
                 machine,
                 operation,
@@ -4560,9 +4615,9 @@ impl<'a> Replay<'a> {
                 return None;
             }
             let mut slots = Vec::new();
-            for relative in
-                self.slot_kind
-                    .owned_slots(self.types, element.root, element_type)?
+            for relative in self
+                .slot_kind
+                .owned_slots(self.types, element.root, element_type)?
             {
                 let mut source = element.clone();
                 source.path.extend_from_slice(&relative.path);
@@ -4629,10 +4684,9 @@ impl<'a> Replay<'a> {
                         .iter()
                         .map(|slot| {
                             descriptor_path(self.types, *element, &slot.path)?;
-                            let expected =
-                                crate::descriptor_lifetimes::descriptor_location_type(
-                                    self.types, *element, &slot.path,
-                                );
+                            let expected = crate::descriptor_lifetimes::descriptor_location_type(
+                                self.types, *element, &slot.path,
+                            );
                             let mut origins = Vec::new();
                             for origin in &slot.origins {
                                 origins.extend(self.reexported_result_origin(
@@ -4904,12 +4958,10 @@ impl<'a> Replay<'a> {
                 else {
                     continue;
                 };
-                let Some(slots) = self.slot_kind.writable_slots(
-                    self.types,
-                    row.place,
-                    structural_type,
-                    access,
-                ) else {
+                let Some(slots) =
+                    self.slot_kind
+                        .writable_slots(self.types, row.place, structural_type, access)
+                else {
                     writable = None;
                     break;
                 };
@@ -4941,7 +4993,10 @@ impl<'a> Replay<'a> {
             let summary = Summary {
                 result: ResultObservations::NoNormalBodyObservation,
                 result_cases: Default::default(),
-                effects: EffectObservations::Incomplete { observed: Vec::new(), unobserved: writable },
+                effects: EffectObservations::Incomplete {
+                    observed: Vec::new(),
+                    unobserved: writable,
+                },
                 invalidates_contents: states.values().any(|state| state.contents_invalidated),
                 storage_frame: StorageFrame::default(),
             };
@@ -4963,17 +5018,14 @@ impl<'a> Replay<'a> {
                     continue;
                 };
                 let structural_type = *machine.place_types.get(&location.root)?;
-                let cases =
-                    super::case_flow::ResultCases::capture(self, machine, state, location);
+                let cases = super::case_flow::ResultCases::capture(self, machine, state, location);
                 if result_type.is_some_and(|previous| previous != structural_type) {
                     return None;
                 }
                 result_type = Some(structural_type);
-                let inventory = self.slot_kind.owned_inventory(
-                    self.types,
-                    location.root,
-                    structural_type,
-                )?;
+                let inventory =
+                    self.slot_kind
+                        .owned_inventory(self.types, location.root, structural_type)?;
                 let contents = result_contents.get_or_insert_with(|| {
                     inventory
                         .unknown_contents
@@ -5072,8 +5124,7 @@ impl<'a> Replay<'a> {
         } else {
             None
         };
-        let mut written: Vec<(usize, Vec<DescriptorContentsStep>, BTreeSet<Origin>)> =
-            Vec::new();
+        let mut written: Vec<(usize, Vec<DescriptorContentsStep>, BTreeSet<Origin>)> = Vec::new();
         let mut unobserved = Vec::new();
         for row in &machine.places {
             let DescriptorDefinition::Parameter {
@@ -5087,7 +5138,10 @@ impl<'a> Replay<'a> {
             };
             let slots = if self.slot_kind.tracks_references() {
                 let inventory = self.slot_kind.writable_inventory(
-                    self.types, row.place, structural_type, access,
+                    self.types,
+                    row.place,
+                    structural_type,
+                    access,
                 )?;
                 for opaque in inventory.unknown_contents {
                     // The packet describes the entire opaque value. A normal
@@ -5142,7 +5196,10 @@ impl<'a> Replay<'a> {
                     if lost {
                         unobserved.push(UnobservedWrite {
                             parameter,
-                            steps: opaque.location.path.into_iter()
+                            steps: opaque
+                                .location
+                                .path
+                                .into_iter()
                                 .map(DescriptorContentsStep::Address)
                                 .collect(),
                         });
@@ -5249,7 +5306,10 @@ impl<'a> Replay<'a> {
             effects: if unobserved.is_empty() {
                 EffectObservations::Observed(effects)
             } else {
-                EffectObservations::Incomplete { observed: effects, unobserved: Some(unobserved) }
+                EffectObservations::Incomplete {
+                    observed: effects,
+                    unobserved: Some(unobserved),
+                }
             },
             invalidates_contents,
             storage_frame: StorageFrame::default(),
@@ -5280,9 +5340,7 @@ impl<'a> Replay<'a> {
                 Origin::Storage(location) => Some(DescriptorSourceOrigin::Backing(
                     self.storage_projection(machine, &location)?,
                 )),
-                Origin::Incoming(location) => {
-                    Some(DescriptorSourceOrigin::IncomingSlot(location))
-                }
+                Origin::Incoming(location) => Some(DescriptorSourceOrigin::IncomingSlot(location)),
                 Origin::IncomingContents(query, projection) => {
                     Some(DescriptorSourceOrigin::IncomingContents { query, projection })
                 }
@@ -5386,8 +5444,14 @@ fn merge_slots(existing: &mut Arc<Slots>, incoming: &Arc<Slots>) -> bool {
     let mut changed = false;
     let mut slot_updates = Vec::new();
     {
-        let mut left = existing.values.unshared_entries(&incoming.values).peekable();
-        let mut right = incoming.values.unshared_entries(&existing.values).peekable();
+        let mut left = existing
+            .values
+            .unshared_entries(&incoming.values)
+            .peekable();
+        let mut right = incoming
+            .values
+            .unshared_entries(&existing.values)
+            .peekable();
         while left.peek().is_some() || right.peek().is_some() {
             let order = match (left.peek(), right.peek()) {
                 (Some((left, _)), Some((right, _))) => left.cmp(right),

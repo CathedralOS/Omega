@@ -648,7 +648,9 @@ impl Program<'_> {
                 // A definition that returns indexed data hands evidence on
                 // and never runs; the mathematical reader checks it
                 // (`families::evidence_definition`).
-                if self.returns_indexed_data(definition) {
+                if self.returns_indexed_data(definition)
+                    || self.predicate_result(definition).is_none()
+                {
                     return Ok(());
                 }
                 if self.owner(entry, definition.symbol, subjects, purpose)? == Owner::Subject {

@@ -254,6 +254,7 @@ impl SourceStorage {
         &mut self,
         path: &Path,
         scope: source_provenance::DependencyScope,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<Vec<(PathBuf, source_provenance::DependencyScope)>, Vec<Diagnostic>> {
         if scope != source_provenance::DependencyScope::Product {
             return Ok(Vec::new());
@@ -269,7 +270,7 @@ impl SourceStorage {
         }
         let excluded = self.nested_package_roots(&root);
         self.package_roots
-            .operator_family_sources(&root, path, &self.filesystem, excluded)
+            .operator_family_sources(&root, path, &self.filesystem, excluded, catalogue)
             .map(|paths| paths.into_iter().map(|path| (path, scope)).collect())
     }
 
@@ -1107,13 +1108,13 @@ mod tests {
         );
         assert!(
             storage
-                .operator_family_sources(&entry, DependencyScope::Build)
+                .operator_family_sources(&entry, DependencyScope::Build, &mut Default::default())
                 .unwrap()
                 .is_empty()
         );
         assert!(
             storage
-                .operator_family_sources(&entry, DependencyScope::Product)
+                .operator_family_sources(&entry, DependencyScope::Product, &mut Default::default())
                 .unwrap()
                 .is_empty()
         );

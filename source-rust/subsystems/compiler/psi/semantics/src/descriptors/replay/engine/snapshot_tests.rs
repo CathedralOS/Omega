@@ -5,10 +5,55 @@ fn location(number: u64) -> DescriptorLocation {
 }
 
 #[test]
-fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences() {
-    use crate::descriptors::descriptor_lifetimes::{
-        DescriptorFlowEdge, DescriptorFlowStep,
+fn multiple_writes_find_indirect_aliases_and_preserve_sibling_snapshots() {
+    let root = location(1);
+    let child = |base: &DescriptorLocation, index| {
+        let mut child = base.clone();
+        child.path.push(DescriptorPathSegment::FixedIndex(index));
+        child
     };
+    let field = child(&root, 1);
+    let nested = child(&field, 0);
+    let sibling = child(&root, 2);
+    let indirect = location(2);
+    let written = vec![nested.clone(), field.clone(), location(3)];
+    let mut slots = Slots {
+        alias_index: Some(AliasIndex {
+            independent: Arc::from([(root.root, true), (location(3).root, true)]),
+            indirect: Arc::default(),
+        }),
+        ..Default::default()
+    };
+    for key in [&root, &field, &nested, &sibling, &indirect] {
+        slots.insert(key.clone(), None);
+    }
+    let resolve = |key: &DescriptorLocation| {
+        Some(if key == &indirect {
+            nested.clone()
+        } else {
+            key.clone()
+        })
+    };
+    let expected: Vec<_> = slots
+        .keys()
+        .filter(|key| {
+            written
+                .iter()
+                .any(|prefix| prefix.contains(&resolve(key).unwrap()))
+        })
+        .cloned()
+        .collect();
+    assert_eq!(slots.aliases(&written, resolve), expected);
+    let before = slots.clone();
+    slots.replace_subtree(field.clone(), Some(BTreeSet::new()));
+    assert!(slots.get(&nested).is_none());
+    assert_eq!(before.get(&nested), Some(&None));
+    assert_eq!(slots.get(&sibling), Some(&None));
+}
+
+#[test]
+fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences() {
+    use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
     use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, ScalarType};
     use terminal_psi::TerminalIdentityIndex;
 
@@ -318,8 +363,7 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
         .derivations
         .clear();
 
-    let mut limited =
-        Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
+    let mut limited = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
     assert!(limited.states(id, 128).is_none());
     let limited_error = limited.prepare_states_checked(id).unwrap_err();
     assert_eq!(limited_error.machine(), id);
@@ -333,8 +377,7 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
     graph[0]
         .flow
         .insert((block, 99), DescriptorFlowStep::default());
-    let mut unavailable =
-        Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
+    let mut unavailable = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
     assert!(unavailable.states(id, 0).is_none());
     let graph_error = unavailable.prepare_states_checked(id).unwrap_err();
     assert_eq!(graph_error.machine(), id);
@@ -404,8 +447,7 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
     // preserve that inner failure when the outer call asks again.
     assert_eq!(nested.flow(caller).err().unwrap(), inner_error);
     assert_eq!(nested.flow(caller).err().unwrap(), inner_error);
-    let mut preparing =
-        Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
+    let mut preparing = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
     preparing
         .snapshots
         .insert(caller, PreparedStateCache::Preparing);
@@ -640,11 +682,7 @@ fn bare_machine(
     id: MachineId,
     places: Vec<DescriptorPlace>,
     place_types: BTreeMap<PlaceId, StructuralTypeId>,
-    storage_derivations: BTreeSet<(
-        DescriptorPosition,
-        DescriptorLocation,
-        DescriptorLocation,
-    )>,
+    storage_derivations: BTreeSet<(DescriptorPosition, DescriptorLocation, DescriptorLocation)>,
 ) -> DescriptorMachine {
     let entry = (semantic_vocabulary::BlockId::new(1).unwrap(), 0);
     DescriptorMachine {
@@ -1196,9 +1234,7 @@ fn returned_storage_borrows_keep_the_resident_argument_after_replacement() {
 
 #[test]
 fn absent_normal_body_observations_preserve_continuations_and_forget_results() {
-    use crate::descriptors::descriptor_lifetimes::{
-        DescriptorFlowEdge, DescriptorFlowStep,
-    };
+    use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
     use semantic_vocabulary::{BlockId, OperationId, StructuralCaseId};
     use terminal_psi::{StructuralCaseDeclaration, TerminalIdentityIndex};
     let caller = MachineId::new(1).unwrap();
@@ -1329,9 +1365,7 @@ fn absent_normal_body_observations_preserve_continuations_and_forget_results() {
                 DescriptorInvocation {
                     native_address_arguments: Vec::new(),
                     scalar_arguments: Vec::new(),
-                    owner: DescriptorInvocationOwner::Operation(
-                        OperationId::new(1).unwrap(),
-                    ),
+                    owner: DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap()),
                     target: DescriptorInvocationTarget::Machine(callee),
                     arguments: actuals.clone(),
                     argument_contents: contents.clone(),
@@ -1340,8 +1374,7 @@ fn absent_normal_body_observations_preserve_continuations_and_forget_results() {
             )
             .unwrap();
         let mut graph = vec![outer, body];
-        let mut replay =
-            Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
+        let mut replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
         let states = replay.states(caller, 0).unwrap();
         assert!(
             states.contains_key(&at(2)),
@@ -1406,7 +1439,10 @@ fn absent_normal_body_observations_preserve_continuations_and_forget_results() {
             usize::from(mutable_slot)
         );
         assert!(!joined.result.is_unobserved());
-        assert!(matches!(joined.effects, EffectObservations::Incomplete { .. }));
+        assert!(matches!(
+            joined.effects,
+            EffectObservations::Incomplete { .. }
+        ));
         if mutable_slot {
             assert!(
                 matches!(&joined.result.slots().unwrap()[0].origins[0], DescriptorStoredOrigin::IncomingSlot { position: 0, path } if path.is_empty())
@@ -1422,17 +1458,14 @@ fn absent_normal_body_observations_preserve_continuations_and_forget_results() {
         // carrier is unavailable analysis, not absent observations.
         graph[1].normal_exits = vec![at(0)];
         graph[1].returns = Some(vec![(at(0), location(99))]);
-        let mut rejected =
-            Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
+        let mut rejected = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
         assert!(rejected.summary(callee, 0).is_none());
     }
 }
 
 #[test]
 fn storage_access_frames_keep_helper_identity_and_unknown_calls() {
-    use crate::descriptors::descriptor_lifetimes::{
-        DescriptorFlowSource, DescriptorFlowStep,
-    };
+    use crate::descriptors::descriptor_lifetimes::{DescriptorFlowSource, DescriptorFlowStep};
     use access_vocabulary::AccessOperation;
     use semantic_vocabulary::{BlockId, OperationId};
 
@@ -1485,9 +1518,7 @@ fn storage_access_frames_keep_helper_identity_and_unknown_calls() {
             owner: DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap()),
             target: DescriptorInvocationTarget::Machine(helper_id),
             arguments: vec![Some(parameter.clone())],
-            argument_contents: vec![Some(DescriptorContentsQuery::from_location(
-                &parameter,
-            ))],
+            argument_contents: vec![Some(DescriptorContentsQuery::from_location(&parameter))],
             result: None,
         }]),
     );
@@ -1555,9 +1586,7 @@ fn storage_access_frames_keep_helper_identity_and_unknown_calls() {
                 invalidates_contents: false,
             },
             arguments: vec![Some(parameter.clone())],
-            argument_contents: vec![Some(DescriptorContentsQuery::from_location(
-                &parameter,
-            ))],
+            argument_contents: vec![Some(DescriptorContentsQuery::from_location(&parameter))],
             result: None,
         }]),
     );
@@ -1573,9 +1602,7 @@ fn storage_access_frames_keep_helper_identity_and_unknown_calls() {
 // caller's physical storage snapshot can nevertheless complete.
 #[test]
 fn late_return_summary_cannot_freeze_an_earlier_storage_query() {
-    use crate::descriptors::descriptor_lifetimes::{
-        DescriptorFlowEdge, DescriptorFlowStep,
-    };
+    use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
     use semantic_vocabulary::{BlockId, OperationId};
 
     let caller_id = MachineId::new(1).unwrap();
@@ -1755,9 +1782,7 @@ fn late_return_summary_cannot_freeze_an_earlier_storage_query() {
 
 #[test]
 fn a_transferred_reference_keeps_its_write_crossing_until_caller_substitution() {
-    use crate::descriptors::descriptor_lifetimes::{
-        DescriptorFlowEdge, DescriptorFlowStep,
-    };
+    use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
     use semantic_vocabulary::{BlockId, OperationId};
     let caller_id = MachineId::new(1).unwrap();
     let callee_id = MachineId::new(2).unwrap();
@@ -1821,9 +1846,7 @@ fn a_transferred_reference_keeps_its_write_crossing_until_caller_substitution() 
                 owner: DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap()),
                 target: DescriptorInvocationTarget::Machine(callee_id),
                 arguments: vec![Some(location(2))],
-                argument_contents: vec![Some(DescriptorContentsQuery::from_location(
-                    &location(2),
-                ))],
+                argument_contents: vec![Some(DescriptorContentsQuery::from_location(&location(2)))],
                 result: None,
             },
         )
@@ -1857,9 +1880,7 @@ fn a_transferred_reference_keeps_its_write_crossing_until_caller_substitution() 
 
 #[test]
 fn cleanup_actions_replay_in_order_at_their_real_edge_and_normal_exit() {
-    use crate::descriptors::descriptor_lifetimes::{
-        DescriptorFlowEdge, DescriptorFlowStep,
-    };
+    use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
     use semantic_vocabulary::{BlockId, EdgeId};
     let identity = MachineId::new(1).unwrap();
     let scalar = StructuralTypeId::new(1).unwrap();
@@ -2080,20 +2101,16 @@ fn cleanup_actions_replay_in_order_at_their_real_edge_and_normal_exit() {
 
 #[test]
 fn a_backedge_cannot_make_a_replaced_descriptor_preserve_its_input() {
-    use crate::descriptors::descriptor_lifetimes::{
-        DescriptorFlowEdge, DescriptorFlowStep,
-    };
+    use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
     use semantic_vocabulary::{BlockId, OperationId};
 
     let caller_id = MachineId::new(1).unwrap();
     let callee_id = MachineId::new(2).unwrap();
     let view = StructuralTypeId::new(1).unwrap();
     let types = vec![StructuralTypeDeclaration {
-        shape: StructuralTypeShape::ByteSequence(
-            terminal_psi::ByteSequenceCarrier::BorrowedView {
-                access: Some(StructuralAccess::SharedBorrow),
-            },
-        ),
+        shape: StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+            access: Some(StructuralAccess::SharedBorrow),
+        }),
         ..scalar_type(1)
     }];
     let stored = location(1);
@@ -2184,8 +2201,7 @@ fn a_backedge_cannot_make_a_replaced_descriptor_preserve_its_input() {
     ]);
     callee.normal_exits = vec![exit];
     let graph = vec![caller, callee];
-    let mut replay =
-        Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
+    let mut replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
     let states = replay.states(callee_id, 0).unwrap();
     let initial = replay.initial(&graph[1]).unwrap();
     let original = replay.read(&graph[1], &initial, &stored).unwrap();
@@ -2435,8 +2451,7 @@ fn exact_incoming_contents_keep_entry_identity_without_blessing_unknown_state() 
         BTreeSet::new(),
     );
     let graph = [machine];
-    let replay =
-        Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
+    let replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
     let machine = &graph[0];
     let mut state = replay.initial(machine).unwrap();
     let mut entry_descriptor = source.clone();
@@ -2527,9 +2542,10 @@ fn exact_incoming_contents_keep_entry_identity_without_blessing_unknown_state() 
         "unknown pointers retain their logical source for symbolic queries"
     );
     let parameter = |origin: &Origin| match replay.exported(machine, origin) {
-        Some(DescriptorStoredOrigin::Parameter { position, projection }) => {
-            Some((position, projection))
-        }
+        Some(DescriptorStoredOrigin::Parameter {
+            position,
+            projection,
+        }) => Some((position, projection)),
         _ => None,
     };
     let expected_parameter = parameter(&logical).expect("the logical source names a parameter");
@@ -2640,8 +2656,7 @@ fn projected_reference_families_keep_the_declared_referee_type() {
         BTreeSet::new(),
     );
     let graph = [machine];
-    let replay =
-        Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
+    let replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
     let machine = &graph[0];
     let mut asked = location(3);
     asked.path.push(DescriptorPathSegment::Referent);
@@ -2724,8 +2739,7 @@ fn an_indexed_reference_arrival_keeps_address_and_contents_separate() {
         BTreeSet::new(),
     );
     let graph = [machine];
-    let replay =
-        Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
+    let replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
     let address = DescriptorCallOrigin::Argument {
         source: location(1).root,
         projection: Projection::new(&[StructuralPathSegment::RuntimeIndex {
@@ -2787,31 +2801,39 @@ fn an_opaque_arrival_keeps_its_input_loan_observations() {
         BTreeSet::new(),
     );
     let target = (semantic_vocabulary::BlockId::new(2).unwrap(), 0);
-    machine.flow.insert(machine.entry, DescriptorFlowStep {
-        successors: vec![DescriptorFlowEdge {
-            borrowed_header_ends: Box::default(),
-            edge: None,
-            effects: Vec::new(),
-            definitions: Vec::new(),
-            target,
-            parameters: vec![arrival.clone()],
-            bindings: vec![DescriptorFlowBinding::new(
-                parameter.clone(), arrival.clone(), access, access
-            ).unwrap()],
-        }],
-        ..Default::default()
-    });
+    machine.flow.insert(
+        machine.entry,
+        DescriptorFlowStep {
+            successors: vec![DescriptorFlowEdge {
+                borrowed_header_ends: Box::default(),
+                edge: None,
+                effects: Vec::new(),
+                definitions: Vec::new(),
+                target,
+                parameters: vec![arrival.clone()],
+                bindings: vec![
+                    DescriptorFlowBinding::new(parameter.clone(), arrival.clone(), access, access)
+                        .unwrap(),
+                ],
+            }],
+            ..Default::default()
+        },
+    );
     machine.flow.insert(target, DescriptorFlowStep::default());
     let mut graph = [machine];
     let mut replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
-    let states = replay.states(graph[0].id, 0).expect("the generic header accepts this borrow");
+    let states = replay
+        .states(graph[0].id, 0)
+        .expect("the generic header accepts this borrow");
     let packet = |mut place: DescriptorLocation| {
         place.path.push(DescriptorPathSegment::UnknownContents);
         place
     };
     assert_eq!(
         replay.read(&graph[0], &states[&target], &packet(arrival)),
-        Some(BTreeSet::from([Origin::Incoming(packet(parameter.clone()))])),
+        Some(BTreeSet::from([Origin::Incoming(packet(
+            parameter.clone()
+        ))])),
     );
 
     let entry = graph[0].entry;
@@ -2916,9 +2938,7 @@ fn check_indexed_arrival_capture(contents_available: bool) {
             Some(DescriptorContentsQuery {
                 root: source.root,
                 steps: vec![
-                    crate::descriptor_lifetimes::DescriptorContentsStep::any_element(
-                        scalar,
-                    ),
+                    crate::descriptor_lifetimes::DescriptorContentsStep::any_element(scalar),
                 ],
             }),
         ),
@@ -2983,8 +3003,7 @@ fn check_indexed_arrival_capture(contents_available: bool) {
         graph[0].flow.get_mut(&entry).unwrap().successors[0].bindings[0].source =
             DescriptorFlowSource::Unavailable(source.root);
     }
-    let mut replay =
-        Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
+    let mut replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
     let states = replay.states(graph[0].id, 0).unwrap();
     let expected = DescriptorCallOrigin::Argument {
         source: source.root,
@@ -3204,9 +3223,7 @@ fn mixed_storage_arrival() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine
             Some(DescriptorContentsQuery {
                 root: source.root,
                 steps: vec![
-                    crate::descriptor_lifetimes::DescriptorContentsStep::any_element(
-                        scalar,
-                    ),
+                    crate::descriptor_lifetimes::DescriptorContentsStep::any_element(scalar),
                 ],
             }),
         ),
@@ -3482,34 +3499,33 @@ fn complete_storage_family_refuses_missing_capture_unknown_and_stale_inputs() {
         let (_, mut changed) = mixed_storage_arrival();
         match mutation {
             0 => {
-                let (_, projection) =
-                    changed.flow.get_mut(&changed.entry).unwrap().successors[0].bindings[0]
-                        .captured_storage
-                        .as_mut()
-                        .unwrap();
+                let (_, projection) = changed.flow.get_mut(&changed.entry).unwrap().successors[0]
+                    .bindings[0]
+                    .captured_storage
+                    .as_mut()
+                    .unwrap();
                 *projection = Projection::new(&projection.path);
             }
             1 => {
-                let (_, projection) =
-                    changed.flow.get_mut(&changed.entry).unwrap().successors[0].bindings[0]
-                        .captured_storage
-                        .as_mut()
-                        .unwrap();
+                let (_, projection) = changed.flow.get_mut(&changed.entry).unwrap().successors[0]
+                    .bindings[0]
+                    .captured_storage
+                    .as_mut()
+                    .unwrap();
                 *projection = projection.clone().without_runtime_coordinates();
             }
             2 => {
-                changed.flow.get_mut(&changed.entry).unwrap().successors[1].bindings[0]
-                    .source =
+                changed.flow.get_mut(&changed.entry).unwrap().successors[1].bindings[0].source =
                     crate::descriptor_lifetimes::DescriptorFlowSource::Unavailable(
                         location(2).root,
                     );
             }
             3 => {
-                let (_, projection) =
-                    changed.flow.get_mut(&changed.entry).unwrap().successors[0].bindings[0]
-                        .captured_storage
-                        .as_mut()
-                        .unwrap();
+                let (_, projection) = changed.flow.get_mut(&changed.entry).unwrap().successors[0]
+                    .bindings[0]
+                    .captured_storage
+                    .as_mut()
+                    .unwrap();
                 *projection = Projection::new(&projection.path)
                     .at((semantic_vocabulary::BlockId::new(99).unwrap(), 0));
             }
@@ -3583,12 +3599,14 @@ fn branch_selected_storage_keeps_every_backing_origin() {
     let present = semantic_vocabulary::StructuralCaseId::new(2).unwrap();
     let types = [StructuralTypeDeclaration {
         shape: StructuralTypeShape::Sum {
-            cases: [empty, present].map(|id| terminal_psi::StructuralCaseDeclaration {
-                declaration_identity: Default::default(),
-                id,
-                identity: terminal_psi::TerminalIdentityIndex(id.get() as u32),
-                fields: Vec::new(),
-            }).to_vec(),
+            cases: [empty, present]
+                .map(|id| terminal_psi::StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id,
+                    identity: terminal_psi::TerminalIdentityIndex(id.get() as u32),
+                    fields: Vec::new(),
+                })
+                .to_vec(),
         },
         ..scalar_type(1)
     }];
@@ -3694,21 +3712,27 @@ fn branch_selected_storage_keeps_every_backing_origin() {
     // A store through the choice can change either candidate's tag.
     // Neither earlier membership can justify a later dispatch.
     for fact in &facts {
-        assert!(super::case_flow::established(&replay, &machine, &before, fact));
+        assert!(super::case_flow::established(
+            &replay, &machine, &before, fact
+        ));
     }
-    let written = replay.transfer(
-        &machine,
-        &before,
-        std::slice::from_ref(&selected),
-        &[],
-        std::iter::empty(),
-        super::case_flow::Transfer::Operation {
-            position,
-            reads: &DescriptorReadDepth::at(&machine, &before, None),
-        },
-        &case_storage,
-    ).unwrap();
+    let written = replay
+        .transfer(
+            &machine,
+            &before,
+            std::slice::from_ref(&selected),
+            &[],
+            std::iter::empty(),
+            super::case_flow::Transfer::Operation {
+                position,
+                reads: &DescriptorReadDepth::at(&machine, &before, None),
+            },
+            &case_storage,
+        )
+        .unwrap();
     for fact in &facts {
-        assert!(!super::case_flow::established(&replay, &machine, &written, fact));
+        assert!(!super::case_flow::established(
+            &replay, &machine, &written, fact
+        ));
     }
 }

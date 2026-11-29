@@ -276,15 +276,22 @@ impl Program<'_> {
             let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
             let uses = CallCollector::for_body(id, signature, body, &self.records)?;
             if uses.sites.iter().any(|call| call.static_binding.is_some())
-                && let Some(instance) = self.typed.machine_instantiation(*symbol)
+                && let Some(instance) = self
+                    .typed
+                    .machine_instantiation(*symbol)
                     .map_err(|reason| unavailable(id, reason))?
             {
-                let bindings = self.typed.expression_table
+                let bindings = self
+                    .typed
+                    .expression_table
                     .static_machine_application_bindings(instance.binding_application());
                 for position in uses.sites.iter().filter_map(|call| call.static_binding) {
-                    let Some(bound) = bindings.get(position as usize)
-                        .and_then(|binding| self.typed.retained_static_machine_contract(binding.parameter))
-                    else { continue };
+                    let Some(bound) = bindings.get(position as usize).and_then(|binding| {
+                        self.typed
+                            .retained_static_machine_contract(binding.parameter)
+                    }) else {
+                        continue;
+                    };
                     // A closed call pays the selected worker's public bounds. Keep
                     // the authored ceilings above for the generic and its checker.
                     let bound = bound.signature();

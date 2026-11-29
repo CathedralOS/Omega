@@ -570,42 +570,77 @@ fn build_dead_tail_cutoff(
             }
         }
     }
-    // Derivation flows forward from `src` (`left`) to `dst` (`right`), so `src`
-    // must remain eligible and active through `dst`'s lifetime (or drop its
-    // cutoff if `dst` escapes or lives in another block). `dst` does not
-    // inherit `src`'s earlier escape or block status.
-    derived_pairs.sort_unstable();
-    derived_pairs.dedup();
-    loop {
-        let mut changed = false;
-        for &(left, right) in &derived_pairs {
-            let left_idx = usize::try_from(left.get() - 1).unwrap_or(usize::MAX);
-            let right_idx = usize::try_from(right.get() - 1).unwrap_or(usize::MAX);
-            let (Some(left_touch), Some(right_touch)) = (
-                touches.get(left_idx).cloned(),
-                touches.get(right_idx).cloned(),
-            ) else {
-                continue;
-            };
-            let disable = left_touch.escapes_block
-                || right_touch.escapes_block
-                || match (left_touch.block, right_touch.block) {
-                    (Some(a), Some(b)) => a != b,
-                    _ => false,
-                };
-            if disable {
-                if !touches[left_idx].escapes_block {
-                    touches[left_idx].ineligible = true;
-                    touches[left_idx].escapes_block = true;
-                    changed = true;
-                }
-            } else if touches[left_idx].last_ordinal < right_touch.last_ordinal {
-                touches[left_idx].last_ordinal = right_touch.last_ordinal;
-                changed = true;
+    // A source must live through every place derived from it. Propagate
+    // escape first, including edges between different blocks. Among the
+    // remaining places, walk backward from the latest uses first. A marked
+    // source already has its largest reachable use, even on a derivation cycle.
+    let place_count = touches.len();
+    let mut offsets = vec![0usize; place_count + 1];
+    for &(_, destination) in &derived_pairs {
+        offsets[destination.get() as usize] += 1;
+    }
+    for i in 1..offsets.len() {
+        offsets[i] += offsets[i - 1];
+    }
+    let mut cursors = offsets[..place_count].to_vec();
+    let mut sources = vec![0usize; derived_pairs.len()];
+    for (source, destination) in derived_pairs {
+        let src = (source.get() - 1) as usize;
+        let dst = (destination.get() - 1) as usize;
+        sources[cursors[dst]] = src;
+        cursors[dst] += 1;
+        if touches[src].block != touches[dst].block {
+            touches[src].escapes_block = true;
+            touches[src].ineligible = true;
+        }
+    }
+    let mut pending: Vec<_> = (0..place_count)
+        .filter(|&i| touches[i].escapes_block)
+        .collect();
+    while let Some(dst) = pending.pop() {
+        for &src in &sources[offsets[dst]..offsets[dst + 1]] {
+            if !touches[src].escapes_block {
+                touches[src].escapes_block = true;
+                touches[src].ineligible = true;
+                pending.push(src);
             }
         }
-        if !changed {
-            break;
+    }
+
+    // Within a block ordinals are dense. Bound the bucket allocation by
+    // the actual flow size even when supplied an independently built graph.
+    let max = touches.iter().map(|t| t.last_ordinal).max().unwrap_or(0) as usize;
+    let mut latest_first: Vec<usize> = Vec::with_capacity(place_count);
+    if max <= flow.len().saturating_add(machine.operations().count()) {
+        let mut heads = vec![None; max + 1];
+        let mut next = vec![None; place_count];
+        for (i, touch) in touches.iter().enumerate() {
+            next[i] = heads[touch.last_ordinal as usize].replace(i);
+        }
+        for mut head in heads.into_iter().rev() {
+            while let Some(i) = head {
+                latest_first.push(i);
+                head = next[i];
+            }
+        }
+    } else {
+        latest_first.extend(0..place_count);
+        latest_first.sort_unstable_by_key(|&i| std::cmp::Reverse(touches[i].last_ordinal));
+    }
+    let mut settled = vec![false; place_count];
+    for seed in latest_first {
+        if touches[seed].escapes_block || std::mem::replace(&mut settled[seed], true) {
+            continue;
+        }
+        let last = touches[seed].last_ordinal;
+        pending.push(seed);
+        while let Some(dst) = pending.pop() {
+            for &src in &sources[offsets[dst]..offsets[dst + 1]] {
+                if !touches[src].escapes_block && !std::mem::replace(&mut settled[src], true) {
+                    touches[src].last_ordinal = last;
+                    pending.push(src);
+                }
+            }
         }
     }
     let stops: Vec<Option<DescriptorPosition>> = touches

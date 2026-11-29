@@ -4,7 +4,9 @@
 
 pub mod closure;
 mod physical;
-use build_model::behavior_exclusions::{AuthoredBehaviorExclusion, AuthoredBehaviorExclusionKind};
+use build_model::behavior_exclusions::{
+    PublishedBehaviorExclusion, PublishedBehaviorExclusionKind,
+};
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{CrashCause, ServiceId, TerminalAuthorityClass};
 use terminal_psi::TerminalModule;
@@ -111,19 +113,19 @@ impl BehaviorExclusions {
 }
 
 pub fn authored_behavior_exclusion_set_in(
-    requests: &[AuthoredBehaviorExclusion],
+    requests: &[PublishedBehaviorExclusion],
     module: &TerminalModule,
 ) -> Result<BehaviorExclusions, Vec<Diagnostic>> {
     let mut resolved = Vec::with_capacity(requests.len());
     for row in requests {
         let exclusion = match &row.kind {
-            AuthoredBehaviorExclusionKind::CrashCause { cause, .. } => {
+            PublishedBehaviorExclusionKind::CrashCause(cause) => {
                 BehaviorExclusion::CrashCause(*cause)
             }
-            AuthoredBehaviorExclusionKind::PhysicalAuthorityClass { class, .. } => {
+            PublishedBehaviorExclusionKind::PhysicalAuthorityClass(class) => {
                 BehaviorExclusion::PhysicalAuthorityClass(*class)
             }
-            AuthoredBehaviorExclusionKind::Service { identity, .. } => {
+            PublishedBehaviorExclusionKind::Service(identity) => {
                 let id = service_for_exclusion(module, identity).map_err(|reason| {
                     vec![
                         Diagnostic::error(format!("excluded service `{identity}` {reason}"))
@@ -143,7 +145,8 @@ fn service_for_exclusion(
     identity: &str,
 ) -> Result<ServiceId, &'static str> {
     let mut matches = module
-        .interfaces.services
+        .interfaces
+        .services
         .iter()
         .filter(|service| module.identities.text(service.identity) == Some(identity));
     let service = matches

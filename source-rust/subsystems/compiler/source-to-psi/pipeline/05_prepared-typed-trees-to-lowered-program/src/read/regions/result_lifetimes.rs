@@ -225,10 +225,9 @@ fn boundary_output_dependencies(
         for slot in boundary_lifetime_slots(types, parameter, path)? {
             let path = descriptor_path(types, parameter.structural_type, &slot.path)
                 .ok_or("boundary output lifetime anchor has no exact descriptor path")?;
-            let access = terminal_semantics::references::boundary_descriptor_access(
-                types, parameter, &path,
-            )
-            .ok_or("boundary output lifetime anchor has no readable descriptor")?;
+            let access =
+                terminal_semantics::references::boundary_descriptor_access(types, parameter, &path)
+                    .ok_or("boundary output lifetime anchor has no readable descriptor")?;
             dependencies.push(BoundaryLifetimeDependency::Stored {
                 argument_index: *argument_index,
                 path,

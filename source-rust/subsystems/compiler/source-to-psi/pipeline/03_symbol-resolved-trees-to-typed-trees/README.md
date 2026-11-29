@@ -44,6 +44,10 @@ An uninvoked data application used as an expression, such as
 reference. A member selection such as `Ledger::<u32>::balance` retains the
 selected member and its owning application. [Expression lowering](src/expressions/expression_lowering.rs)
 
+When checking type arguments, typed trees consult the declared sort of a
+generic binder. For example, `Option<A>` accepts `A: |proof|::Type<u>`
+and refuses an ordinary value supplied for the same argument.
+
 ## Data patterns
 
 A positional pattern, `(first, _, ..)`, names no field, and a final `..` in

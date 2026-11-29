@@ -80,9 +80,7 @@ machine build_entry() {{
     )
 }
 
-fn judge_portable_byte_build(
-    source: &str,
-) -> Result<RouteVerdict, crate::CompilationRefusal> {
+fn judge_portable_byte_build(source: &str) -> Result<RouteVerdict, crate::CompilationRefusal> {
     use super::build_purpose::{frontier_with_core, package, roster, symbol};
     let source =
         format!("use {{omega}}/language/core/byte_observation/byte_observation.omg;\n{source}");
@@ -128,7 +126,8 @@ fn valid_text_is_stored_and_invalid_bytes_are_rejected() {
         .expect("the complete primitive theory crosses the actual receiving boundary");
     let mut incomplete = module.clone();
     incomplete
-        .types.structural_domains
+        .types
+        .structural_domains
         .iter_mut()
         .find(|domain| domain.byte_predicate == Some(ByteSequencePredicate::ValidUtf8))
         .expect("the literal retains its exact primitive domain")
@@ -368,7 +367,8 @@ machine build_entry() -> bool {
 
     let mut changed_header = module.clone();
     let callable = changed_header
-        .execution.callables
+        .execution
+        .callables
         .contracts
         .iter_mut()
         .find(|row| row.id == contract)
@@ -463,7 +463,8 @@ machine build_entry() {
         .expect("the actual established descriptor crosses receiving validation");
     let mut forged_theory = module.clone();
     let domain = forged_theory
-        .types.structural_domains
+        .types
+        .structural_domains
         .iter_mut()
         .find(|domain| domain.byte_predicate == Some(terminal_psi::ByteSequencePredicate::NoNul))
         .expect("the source retains its primitive NoNul domain");
@@ -562,7 +563,8 @@ fn the_field_carries_its_predicates_on_its_type() {
     let fields: Vec<&StructuralFieldType> = accepted
         .elaboration
         .module
-        .types.structural_types
+        .types
+        .structural_types
         .iter()
         .filter_map(|declared| match &declared.shape {
             StructuralTypeShape::Record { fields, .. } => Some(fields),
@@ -690,7 +692,8 @@ machine build_entry() { let n: Named = Named { name: "x" as +Filled }; }
         })
         .expect("the source emitted its zeroed fixed-array record");
     let mut domain = module
-        .types.structural_domains
+        .types
+        .structural_domains
         .iter()
         .find(|domain| domain.byte_predicate == Some(ByteSequencePredicate::ValidUtf8))
         .expect("the source retains its complete primitive byte theory")
@@ -843,7 +846,11 @@ fn a_formal_in_a_byte_domain_requires_its_predicate_of_the_bytes_passed() {
 }
 
 fn sliced_cast(predicate: &str, source_domain: &str, bytes: &str) -> String {
-    let collection = if source_domain.is_empty() { "text" } else { "(text as -Text)" };
+    let collection = if source_domain.is_empty() {
+        "text"
+    } else {
+        "(text as -Text)"
+    };
     format!(
         r#"
 domain [u8]::Text requires |byte_observation|::{predicate}(@self[..]);

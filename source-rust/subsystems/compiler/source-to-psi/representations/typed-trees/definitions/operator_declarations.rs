@@ -94,7 +94,7 @@ pub mod operator {
                     | crate::source_state::data::TypeParameterKind::Value { type_reference } => {
                         const_bindings
                             .iter()
-                            .find_map(|OperatorConstBinding { symbol, value }| {
+                            .find_map(|OperatorConstBinding { symbol, value, .. }| {
                                 (*symbol == parameter.symbol).then_some(
                                     ClosedOperatorApplicationArgument::Const {
                                         binder_symbol: parameter.symbol,
@@ -1900,7 +1900,13 @@ pub mod operator {
                         type_parameters,
                         &mut bindings,
                         &mut const_bindings,
-                    )) && qualifications_match(program, actual, expected.type_reference, &bindings)
+                    )) && qualifications_match(
+                        program,
+                        actual,
+                        expected.type_reference,
+                        &bindings,
+                        &const_bindings,
+                    )
                 });
             // Missing numeric syntax supplies a carrier only. Check it after
             // inference, so a formal `T` uses the known partner's substitution
@@ -1946,11 +1952,18 @@ pub mod operator {
             actual: TypeReferenceHandle,
             expected: TypeReferenceHandle,
             bindings: &[(SymbolHandle, TypeReferenceHandle)],
+            const_bindings: &[OperatorConstBinding],
         ) -> bool {
             let Some(actual) = qualification_identity(program, actual, &[]) else {
                 return false;
             };
-            let Some(expected) = qualification_identity(program, expected, bindings) else {
+            let mut substitutions = std::borrow::Cow::Borrowed(bindings);
+            for binding in const_bindings {
+                if let Some(argument) = binding.argument {
+                    substitutions.to_mut().push((binding.symbol, argument));
+                }
+            }
+            let Some(expected) = qualification_identity(program, expected, &substitutions) else {
                 return false;
             };
             actual == expected
@@ -2568,12 +2581,14 @@ pub mod operator {
                     &program,
                     selected,
                     renamed,
+                    &[],
                     &[]
                 ));
                 assert!(!super::qualifications_match(
                     &program,
                     selected,
                     unrelated,
+                    &[],
                     &[]
                 ));
                 let meaning = program.semantic_domains.intern("SharedMeaning");
@@ -2583,6 +2598,7 @@ pub mod operator {
                     &program,
                     shared_first,
                     shared_other,
+                    &[],
                     &[]
                 ));
             }
@@ -3443,22 +3459,90 @@ pub mod operator {
         ) -> bool {
             let original_types = bindings.len();
             let original_constants = const_bindings.len();
-            let matched =
-                carrier_type_reference_matches(
-                    program,
-                    actual,
-                    expected,
-                    bindable_owner,
-                    type_parameters,
-                    bindings,
-                    const_bindings,
-                    allow_name_fallback,
-                ) && super::spellings::qualifications_match(program, actual, expected, bindings);
+            let matched = carrier_type_reference_matches(
+                program,
+                actual,
+                expected,
+                bindable_owner,
+                type_parameters,
+                bindings,
+                const_bindings,
+                allow_name_fallback,
+            ) && domain_arguments_match(
+                program,
+                actual,
+                expected,
+                type_parameters,
+                bindings,
+                const_bindings,
+            ) && super::spellings::qualifications_match(
+                program,
+                actual,
+                expected,
+                bindings,
+                const_bindings,
+            );
             if !matched {
                 bindings.truncate(original_types);
                 const_bindings.truncate(original_constants);
             }
             matched
+        }
+
+        // A domain index is an argument to its declaration. Infer an operator's
+        // binders from those arguments under the same rules used for the carrier.
+        // The complete qualification comparison still checks all surviving domains.
+        fn domain_arguments_match(
+            program: &TypedTrees,
+            actual: TypeReferenceHandle,
+            expected: TypeReferenceHandle,
+            parameters: arena::RootRows<'_, TypeParameter>,
+            bindings: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
+            constants: &mut Vec<OperatorConstBinding>,
+        ) -> bool {
+            if parameters.is_empty() {
+                return true;
+            }
+            let formals = super::spellings::declared_domain_constraints(program, expected);
+            if formals.is_empty() {
+                return true;
+            }
+            let supplied = super::spellings::declared_domain_constraints(program, actual);
+            for formal in formals {
+                if formal.subject != crate::source_state::types::DomainConstraintSubject::Declared {
+                    continue;
+                }
+                let mut candidates = supplied
+                    .iter()
+                    .filter(|domain| domain.symbol == formal.symbol);
+                let Some(actual) = candidates.next() else {
+                    continue;
+                };
+                // A repeated domain contributes no unique index binding. Its
+                // complete qualification must still agree after substitution.
+                if candidates.next().is_some() {
+                    continue;
+                }
+                let formal_arguments = program
+                    .domain_arguments_for_instance(formal.symbol, formal.semantic_id)
+                    .unwrap_or(&formal.arguments);
+                let actual_arguments = program
+                    .domain_arguments_for_instance(actual.symbol, actual.semantic_id)
+                    .unwrap_or(&actual.arguments);
+                if formal_arguments.len() != actual_arguments.len() {
+                    return false;
+                }
+                for (&expected, &actual) in formal_arguments.iter().zip(actual_arguments) {
+                    if expected_type_parameter(program, expected, parameters, false).is_some()
+                        && !type_reference_matches_with_policy(
+                            program, actual, expected, None, parameters, bindings, constants, false,
+                        )
+                    {
+                        return false;
+                    }
+                }
+            }
+            true
         }
 
         fn carrier_type_reference_matches(
@@ -3515,7 +3599,12 @@ pub mod operator {
                 if let Some(value) =
                     closed_const_identity_from_type_reference(program, actual, type_reference)
                 {
-                    return bind_operator_const(const_bindings, parameter.symbol, value);
+                    return bind_operator_const(
+                        const_bindings,
+                        parameter.symbol,
+                        value,
+                        Some(actual),
+                    );
                 }
                 if !allow_name_fallback {
                     return false;
@@ -3755,6 +3844,7 @@ pub mod operator {
                     },
                     value,
                 ),
+                None,
             )
         }
 
@@ -3806,11 +3896,20 @@ pub mod operator {
             bindings: &mut Vec<OperatorConstBinding>,
             symbol: SymbolHandle,
             value: CanonicalConstIdentity,
+            argument: Option<TypeReferenceHandle>,
         ) -> bool {
-            if let Some(existing) = bindings.iter().find(|binding| binding.symbol == symbol) {
-                return existing.value == value;
+            if let Some(existing) = bindings.iter_mut().find(|binding| binding.symbol == symbol) {
+                if existing.value != value {
+                    return false;
+                }
+                existing.argument = existing.argument.or(argument);
+                return true;
             }
-            bindings.push(OperatorConstBinding { symbol, value });
+            bindings.push(OperatorConstBinding {
+                symbol,
+                value,
+                argument,
+            });
             true
         }
 
@@ -3917,6 +4016,9 @@ pub mod operator {
     pub struct OperatorConstBinding {
         pub symbol: SymbolHandle,
         pub value: CanonicalConstIdentity,
+        /// A supplied argument can also occur inside an operand qualification.
+        /// Fixed-array bounds supply their value without a type-reference row.
+        argument: Option<TypeReferenceHandle>,
     }
 
     #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
