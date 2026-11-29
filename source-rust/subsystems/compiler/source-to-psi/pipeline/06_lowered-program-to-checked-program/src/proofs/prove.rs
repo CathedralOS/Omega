@@ -814,8 +814,12 @@ pub struct ProofSearchActivity {
 }
 
 impl ProofSearchActivity {
-    pub(crate) fn has_full_search_allowance(&self) -> bool {
-        self.exhausted_steps == 0
+    /// True whenever every independent search in a parallel batch sees the same
+    /// per-goal step budget: either no goal has exhausted yet (full budget) or
+    /// the scope allowance is already spent (reduced budget for all further
+    /// goals).
+    pub(crate) fn has_constant_search_budget(&self) -> bool {
+        self.exhausted_steps == 0 || self.exhausted_steps >= EXHAUSTED_SCOPE_ALLOWANCE
     }
 
     /// Each result search in an immutable inference batch starts with the
@@ -836,9 +840,10 @@ impl ProofSearchActivity {
     }
 
     pub(crate) fn finish_continuation(&mut self, searched: Self) -> bool {
-        let spent = self.exhausted_steps != searched.exhausted_steps;
-        self.exhausted_steps = searched.exhausted_steps;
-        spent
+        let was_full = self.exhausted_steps < EXHAUSTED_SCOPE_ALLOWANCE;
+        self.exhausted_steps = self.exhausted_steps.max(searched.exhausted_steps);
+        let is_full = self.exhausted_steps < EXHAUSTED_SCOPE_ALLOWANCE;
+        was_full != is_full
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -6894,4 +6899,30 @@ fn arithmetic_target(
         }
     }
     .map_err(|_| "operation term")
+}
+
+#[cfg(test)]
+mod search_budget_tests {
+    use super::*;
+
+    #[test]
+    fn reduced_search_budget_stays_constant_across_continuations() {
+        let mut activity = ProofSearchActivity::default();
+        assert!(activity.has_constant_search_budget());
+
+        // First exhausted goal transitions from full budget to reduced budget.
+        let mut first = activity.continuation();
+        first.exhausted_steps = EXHAUSTED_SCOPE_ALLOWANCE;
+        assert!(activity.finish_continuation(first));
+        assert!(activity.has_constant_search_budget());
+
+        // Further exhausted goals keep the same reduced per-goal budget, so
+        // parallel batches do not need to re-run their tail.
+        let mut second = activity.continuation();
+        second.exhausted_steps = second
+            .exhausted_steps
+            .saturating_add(EXHAUSTED_SCOPE_STEP_BUDGET);
+        assert!(!activity.finish_continuation(second));
+        assert!(activity.has_constant_search_budget());
+    }
 }

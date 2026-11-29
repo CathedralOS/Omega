@@ -86,7 +86,7 @@ pub(crate) fn infer(
         // Install their pending entry requirements up front so the whole ready
         // frontier can describe its outgoing calls in parallel against one
         // shared `ModuleAnalyses` snapshot.
-        let wave_len = if workers > 1 && activity.has_full_search_allowance() {
+        let wave_len = if workers > 1 && activity.has_constant_search_budget() {
             ready.len()
         } else {
             1
@@ -99,7 +99,7 @@ pub(crate) fn infer(
         let (reusable, invalidated) = scope.take_reusable_analyses();
         let reusable_slot = std::sync::Mutex::new(Some((reusable, invalidated)));
         let analyses = std::sync::OnceLock::new();
-        let width = if workers > 1 && activity.has_full_search_allowance() {
+        let width = if workers > 1 && activity.has_constant_search_budget() {
             wave_len
         } else {
             1

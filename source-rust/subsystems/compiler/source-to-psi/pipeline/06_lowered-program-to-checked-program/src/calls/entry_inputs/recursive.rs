@@ -86,7 +86,7 @@ pub(super) fn infer(
     let reusable_slot = std::sync::Mutex::new(Some((reusable, invalidated)));
     let analyses = std::sync::OnceLock::new();
     let workers = worker_budget::current_workers().max(1);
-    if workers > 1 && callers.len() > 1 && activity.has_full_search_allowance() {
+    if workers > 1 && callers.len() > 1 && activity.has_constant_search_budget() {
         use rayon::prelude::*;
         let scope_ref: &ReplayScope<'_> = scope;
         let unreached_ref: &Unreached = unreached;

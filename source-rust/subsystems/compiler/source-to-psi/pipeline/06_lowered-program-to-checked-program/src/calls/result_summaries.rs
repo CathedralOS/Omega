@@ -135,7 +135,7 @@ pub(crate) fn infer(
     }
     let mut visited = arena::IdSet::new();
     let mut stale_callers = arena::IdSet::new();
-    let parallel = worker_budget::current_workers() > 1 && activity.has_full_search_allowance();
+    let parallel = worker_budget::current_workers() > 1 && activity.has_constant_search_budget();
     if parallel {
         use rayon::prelude::*;
         let mut pending = machines;
@@ -172,14 +172,14 @@ pub(crate) fn infer(
                 reusable,
                 &invalidated,
             );
-            let evaluated: Vec<_> = if wave.len() >= 2 && activity.has_full_search_allowance() {
+            let evaluated: Vec<_> = if wave.len() >= 2 && activity.has_constant_search_budget() {
                 let scope_ref: &crate::ReplayScope<'_> = scope;
                 let unreached_ref: &crate::Unreached = unreached;
                 wave.into_par_iter()
                     .with_max_len(1)
                     .map(|id| {
                         let mut beyond = false;
-                        let mut local_activity = crate::ProofSearchActivity::default();
+                        let mut local_activity = activity.continuation();
                         let proposal = summarize(
                             scope_ref,
                             &analyses,
@@ -196,7 +196,7 @@ pub(crate) fn infer(
                 wave.into_iter()
                     .map(|id| {
                         let mut beyond = false;
-                        let mut local_activity = crate::ProofSearchActivity::default();
+                        let mut local_activity = activity.continuation();
                         let proposal = summarize(
                             scope,
                             &analyses,
@@ -216,9 +216,10 @@ pub(crate) fn infer(
             let mut publications = Vec::new();
             let mut evaluated = evaluated;
             for (_, _, _, local_activity) in &mut evaluated {
-                activity.merge(std::mem::take(local_activity));
+                activity.record_continuation_work(local_activity);
             }
-            for (id, beyond, proposal, _) in evaluated {
+            for (id, beyond, proposal, local_activity) in evaluated {
+                activity.finish_continuation(local_activity);
                 let proposal = proposal?;
                 if beyond {
                     unreached.mark_result(id);
