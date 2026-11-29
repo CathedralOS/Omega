@@ -1319,23 +1319,7 @@ mod scalar_forms {
                     Kind::CompareI64Zero | Kind::CompareI64 | Kind::CompareI64Immediate { .. }
                 ) {
                     e.implicit_unit_defs = units("condition_flags");
-                }
-                if matches!(
-                    kind,
-                    Kind::ExactSubtractI64 { .. }
-                        | Kind::WrappingSubtractI64
-                        | Kind::ExactMultiplyI64 { .. }
-                        | Kind::WrappingMultiplyI64
-                        | Kind::WrappingShiftLeftI64
-                        | Kind::WrappingShiftRightI64
-                        | Kind::WrappingShiftRightU64
-                        | exact_shift_i64_pair_pattern!()
-                        | Kind::ExactShiftRightU64 { .. }
-                        | Kind::BitwiseAndI64
-                        | Kind::BitwiseOrI64
-                        | Kind::BitwiseXorI64
-                ) || (writes_rflags && matches!(kind, Kind::MaterializeI64 { .. }))
-                {
+                } else if writes_rflags {
                     e.implicit_unit_clobbers = units("condition_flags");
                 }
                 if matches!(
@@ -1353,7 +1337,6 @@ mod scalar_forms {
                     e.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
                 }
                 if matches!(kind, exact_wrapping_divrem_set_pattern!(..)) {
-                    e.implicit_unit_clobbers = units("condition_flags");
                     e.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
                 }
                 e
@@ -2702,10 +2685,28 @@ mod tests {
                 &[0x66, 0x4d, 0x0f, 0x6e, 0xff],
             ),
         ];
+        let constraints = crate::validate_x86_64_register_constraint_catalog(
+            crate::x86_64_register_constraint_catalog(p),
+            p,
+        )
+        .unwrap();
+        let catalog =
+            crate::x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap();
         for &(kind, family, variant, names, expected) in cases {
             let ops = views(p, names);
             let key = Key { family, variant };
             let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+            let planned = catalog
+                .declarations
+                .iter()
+                .flat_map(|declaration| &declaration.alternatives)
+                .find(|alternative| alternative.key == key)
+                .unwrap();
+            assert_eq!(
+                enc.footprint().encoded,
+                planned.encoded,
+                "{kind:?} v{variant}"
+            );
             assert_eq!(enc.bytes(), expected, "{kind:?} v{variant}");
             assert_eq!(
                 validate_x86_64_selected_form_encoding(p, kind, key, &ops, expected).unwrap(),
