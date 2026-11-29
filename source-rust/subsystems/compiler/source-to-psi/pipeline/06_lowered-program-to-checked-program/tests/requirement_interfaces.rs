@@ -204,11 +204,11 @@ fn each_entry_argument_is_its_own_entry_and_brings_no_parent() {
 fn a_member_inherited_from_a_parent_trait_calls_the_row_that_supplies_it() {
     for supplied in ["same", "twice"] {
         let program = Program::of(&format!(
-            "trait Q {{ machine id(x: u8) -> u8; }} trait C: Q {{}}
+            "trait Q<T> {{ machine id(x: T) -> T; }} trait C<U>: Q<U> {{}}
 machine same(x: u8) -> u8 {{ x }} machine twice(x: u8) -> u8 {{ x }}
-Selected satisfies C {{ Q::id = {supplied}; }}
+Selected satisfies C<u8> {{ Q::id = {supplied}; }}
 machine call(x: u8) -> u8 {{ Selected::id(x) }}
-machine via<const Record: C>(x: u8) -> u8 {{ Record::id(x) }}
+machine via<const Record: C<u8>>(x: u8) -> u8 {{ Record::id(x) }}
 machine indirect(x: u8) -> u8 {{ via::<Selected>(x) }}"
         ));
         let callee = |caller: &str| {

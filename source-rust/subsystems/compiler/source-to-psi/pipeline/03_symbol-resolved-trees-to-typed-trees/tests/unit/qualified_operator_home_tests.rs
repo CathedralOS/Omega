@@ -1462,24 +1462,71 @@ fn the_typed_generic_bound_decides_if_a_local_name_conflicts() {
 }
 
 #[test]
+fn an_inherited_operator_keeps_its_supplied_operand_domain() {
+    use crate::declaration_selection::AuthoredDeclarationSelectionKind;
+    use crate::source_state::expression::ExpressionNode;
+
+    let program = typed(&[(
+        "main.omg",
+        r#"
+domain u32::Measure;
+data Meter [copy] { raw: u32; }
+trait Arithmetic<Left> { machine + sum(left: Left, right: Meter) -> Meter; }
+trait Advanced<T>: Arithmetic<T> {}
+machine qualified<const Record: Advanced<u32 in Measure>>(left: u32 in Measure, right: Meter) -> Meter { left + right }
+machine plain<const Record: Advanced<u32 in Measure>>(left: u32, right: Meter) -> Meter { left + right }
+"#,
+    )]);
+    let owners = program
+        .expression_table
+        .iter_backing_expressions()
+        .filter_map(|(_, node)| {
+            let ExpressionNode::Call(call) = node else {
+                return None;
+            };
+            let selection = program
+                .authored_declaration_selections()
+                .get(call.authored_call_selection?)?;
+            if selection.kind() != AuthoredDeclarationSelectionKind::Operator
+                || call.target.as_str() != "sum"
+            {
+                return None;
+            }
+            let application = program
+                .expression_table
+                .static_machine_application(call.authored_machine_application);
+            program
+                .machine_by_own_or_state_symbol(application.lexical_owner)
+                .map(|machine| machine.name.as_str())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(owners, ["qualified"]);
+}
+
+#[test]
 fn a_trait_token_keeps_the_application_of_the_equivalent_named_member() {
     use crate::declaration_selection::AuthoredDeclarationSelectionKind as Kind;
     use crate::source_state::expression::ExpressionNode;
 
     let source = r#"
 data Meter [copy] { raw: u32; }
+data Tick [copy] { raw: u32; }
+data Operand<L, R> [copy] { left: L; right: R; }
 data Pair<T> [copy] { first: T; second: T; }
-trait Arithmetic<Out> { machine + sum<Input>(left: Input, right: Input) -> Out; }
-machine use_pair<const Chosen: Arithmetic<Pair<Meter>>>(left: Meter, right: Meter) -> Pair<Meter> {
-    let named: Pair<Meter> = Chosen::sum::<Meter>(left, right);
+trait Arithmetic<Out, Left> { machine + sum<Right>(left: Operand<Left, Right>, right: Right) -> Out; }
+trait Advanced<T>: Arithmetic<Pair<T>, T> {}
+machine use_pair<const Chosen: Arithmetic<Pair<Meter>, Meter>>(left: Operand<Meter, Tick>, right: Tick) -> Pair<Meter> {
+    let named: Pair<Meter> = Chosen::sum::<Tick>(left, right);
     left + right
 }
 "#;
     for binder in [
-        "const Chosen: Arithmetic<Pair<Meter>>",
-        "Chosen satisfies Arithmetic<Pair<Meter>>",
+        "const Chosen: Arithmetic<Pair<Meter>, Meter>",
+        "Chosen satisfies Arithmetic<Pair<Meter>, Meter>",
+        "const Chosen: Advanced<Meter>",
+        "Chosen satisfies Advanced<Meter>",
     ] {
-        let input = source.replace("const Chosen: Arithmetic<Pair<Meter>>", binder);
+        let input = source.replace("const Chosen: Arithmetic<Pair<Meter>, Meter>", binder);
         let program = typed(&[("main.omg", &input)]);
         let table = &program.expression_table;
         let find = |kind| {
@@ -1516,7 +1563,7 @@ machine use_pair<const Chosen: Arithmetic<Pair<Meter>>>(left: Meter, right: Mete
             };
             assert_eq!(
                 program.display_type_reference_with_constraints(argument.type_reference),
-                "Meter"
+                "Tick"
             );
             let application = table.static_machine_application(call.authored_machine_application);
             assert_eq!(application.registration_operation, call.target_symbol);

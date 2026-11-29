@@ -1861,12 +1861,24 @@ pub mod operator {
             type_parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
             operand_types: &[OperandType],
             indexed_collection: bool,
-            trait_arguments: Option<&[(SymbolHandle, TypeReferenceHandle)]>,
+            trait_scope: Option<&crate::source_state::trait_definition::AppliedTraitScope<'_>>,
         ) -> Option<OperatorOperandBindings> {
             if parameters.len() != operand_types.len() {
                 return None;
             }
-            let mut bindings = trait_arguments.unwrap_or_default().to_vec();
+            use super::type_matching::OperatorTypeScope;
+            let type_scope =
+                trait_scope.map_or(OperatorTypeScope::Declaration, OperatorTypeScope::Trait);
+            let mut bindings = Vec::new();
+            if let Some(scope) = trait_scope {
+                for parameter in program.trait_type_parameters(scope.declaration) {
+                    let argument = scope.parameter_argument(program, parameter.symbol);
+                    if program.contains_type_reference(argument) {
+                        bindings.push((parameter.symbol, argument));
+                    }
+                }
+            }
+            let supplied = bindings.len();
             let mut const_bindings = Vec::new();
             let matches = operand_types
                 .iter()
@@ -1880,28 +1892,30 @@ pub mod operator {
                     let collection = indexed_collection && position == 0;
                     let expected = expected.type_reference;
                     let (left, right) = if collection {
-                        indexing::shared_collection_elements(program, actual, expected).unwrap_or((actual, expected))
+                        indexing::shared_collection_elements(program, actual, expected)
+                            .unwrap_or((actual, expected))
                     } else {
-                        (scalar_operand_read_type(program, actual, expected), expected)
-                    };
-                    let mut matches = |left, right| {
-                        if let Some(substitutions) = trait_arguments
-                            && program.normalized_type_identity(left) == program.type_identity(
-                                crate::source_state::type_identity::TypeIdentityRequest {
-                                    substitutions,
-                                    ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(right)
-                                },
-                            )
-                        {
-                            return true;
-                        }
-                        super::type_matching::type_reference_matches_with_policy(
-                            program, left, right, None, type_parameters, &mut bindings,
-                            &mut const_bindings, trait_arguments.is_none(),
+                        (
+                            scalar_operand_read_type(program, actual, expected),
+                            expected,
                         )
                     };
-                    (matches(left, right) || collection && indexing::borrowed_collection_types(program, actual, expected)
-                        .is_some_and(|(actual, expected)| matches(actual, expected)))
+                    let mut matches = |left, right| {
+                        super::type_matching::type_reference_matches_with_policy(
+                            program,
+                            left,
+                            right,
+                            None,
+                            type_parameters,
+                            &mut bindings,
+                            &mut const_bindings,
+                            type_scope,
+                        )
+                    };
+                    (matches(left, right)
+                        || collection
+                            && indexing::borrowed_collection_types(program, actual, expected)
+                                .is_some_and(|(actual, expected)| matches(actual, expected)))
                         && qualifications_match(program, actual, expected, &bindings)
                 });
             // Missing numeric syntax supplies a carrier only. Check it after
@@ -1918,10 +1932,15 @@ pub mod operator {
                     OperandType::Primitive(actual) => reference().and_then(|reference| program.primitive_type_reference(reference)) == Some(*actual),
                 }
             });
-            (numeric_operands_match
-                && bindings_satisfy_known_multiplicities(program, type_parameters, &bindings))
-            .then_some(OperatorOperandBindings {
-                types: bindings,
+            if !numeric_operands_match
+                || !bindings_satisfy_known_multiplicities(program, type_parameters, &bindings)
+            {
+                return None;
+            }
+            // The receiver already owns its trait arguments. Only bindings
+            // learned from this operand tuple belong to the call.
+            Some(OperatorOperandBindings {
+                types: bindings.split_off(supplied),
                 constants: const_bindings,
             })
         }
@@ -2927,11 +2946,10 @@ pub mod operator {
     pub(crate) mod trait_operators {
         use crate::source_state::TypedTrees;
         use crate::source_state::declarations::operator::type_matching::closed_const_identity_from_type_reference;
-        use crate::source_state::type_identity;
+        use crate::source_state::type_identity::TypeIdentityQualification;
         use crate::source_state::types::TypeReferenceHandle;
         use language_core::operator_spelling::OperatorSpelling;
         use symbols::SymbolHandle;
-        use type_identity::TypeIdentityRequest;
 
         pub fn trait_operator_matches_application(
             program: &TypedTrees,
@@ -2942,10 +2960,11 @@ pub mod operator {
         ) -> bool {
             let Some(bindings) = trait_operator_operand_bindings(
                 program,
-                trait_definition,
+                &crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(
+                    trait_definition,
+                ),
                 requirement,
                 operand_types,
-                None,
             ) else {
                 return false;
             };
@@ -2967,10 +2986,9 @@ pub mod operator {
 
         pub fn trait_operator_operand_bindings(
             program: &TypedTrees,
-            trait_definition: &crate::source_state::trait_definition::TraitDefinition,
+            scope: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
             requirement: &crate::source_state::signature::StateSignature,
             operand_types: &[Option<TypeReferenceHandle>],
-            application: Option<&[(SymbolHandle, TypeReferenceHandle)]>,
         ) -> Option<super::OperatorOperandBindings> {
             let parameters = program.state_signature_parameters(requirement);
             if parameters.len() != operand_types.len() || operand_types.iter().all(Option::is_none)
@@ -2979,7 +2997,7 @@ pub mod operator {
             }
 
             let type_parameters = program
-                .trait_type_parameters(trait_definition)
+                .trait_type_parameters(scope.declaration)
                 .iter()
                 .chain(program.state_signature_type_parameters(requirement))
                 .cloned()
@@ -2999,7 +3017,7 @@ pub mod operator {
                 (&type_parameters).into(),
                 &operands,
                 indexed,
-                Some(application.unwrap_or_default()),
+                Some(scope),
             )
         }
 
@@ -3138,18 +3156,13 @@ pub mod operator {
         ) {
             scope.visit(program, &mut |scope| {
                 let trait_definition = scope.declaration;
-                let substitutions = scope.substitutions.as_slice();
                 for requirement in program.trait_machine_signatures(trait_definition) {
                     if requirement.spelling != Some(spelling) {
                         continue;
                     }
-                    let Some(bindings) = trait_operator_operand_bindings(
-                        program,
-                        trait_definition,
-                        requirement,
-                        operand_types,
-                        Some(substitutions),
-                    ) else {
+                    let Some(bindings) =
+                        trait_operator_operand_bindings(program, scope, requirement, operand_types)
+                    else {
                         continue;
                     };
                     let matches =
@@ -3157,50 +3170,38 @@ pub mod operator {
                             .trait_type_parameters(trait_definition)
                             .iter()
                             .all(|parameter| {
-                                let actual = bindings
-                                    .types
-                                    .iter()
-                                    .find(|(binder, _)| *binder == parameter.symbol);
-                                let constant = bindings
+                                if let Some(binding) = bindings
                                     .constants
                                     .iter()
-                                    .find(|binding| binding.symbol == parameter.symbol);
-                                if actual.is_none() && constant.is_none() {
-                                    return true;
-                                }
-                                let Some(expected) = substitutions
-                                    .iter()
-                                    .find(|(binder, _)| *binder == parameter.symbol)
-                                    .map(|(_, reference)| *reference)
-                                    .or_else(|| {
-                                        program
-                                            .type_reference_table
-                                            .find_named_type_reference(parameter.symbol)
-                                    })
-                                else {
-                                    return false;
-                                };
-                                if let Some(binding) = constant {
+                                    .find(|binding| binding.symbol == parameter.symbol)
+                                {
                                     let crate::source_state::data::TypeParameterKind::Const {
                                         type_reference,
                                     } = parameter.kind
                                     else {
                                         return false;
                                     };
-                                    return closed_const_identity_from_type_reference(
-                                        program,
-                                        expected,
-                                        type_reference,
-                                    )
-                                    .is_some_and(|expected| expected == binding.value);
+                                    let supplied =
+                                        scope.parameter_argument(program, parameter.symbol);
+                                    return program.contains_type_reference(supplied)
+                                        && closed_const_identity_from_type_reference(
+                                            program,
+                                            supplied,
+                                            type_reference,
+                                        )
+                                        .is_some_and(|expected| expected == binding.value);
                                 }
-                                let Some((_, actual)) = actual else {
-                                    return true;
-                                };
-                                program.normalized_type_identity(*actual)
-                                    == program.type_identity(TypeIdentityRequest {
-                                        substitutions,
-                                        ..TypeIdentityRequest::ordinary(expected)
+                                bindings
+                                    .types
+                                    .iter()
+                                    .find(|(binder, _)| *binder == parameter.symbol)
+                                    .is_none_or(|(_, actual)| {
+                                        program.normalized_type_identity(*actual)
+                                            == scope.parameter_identity(
+                                                program,
+                                                parameter.symbol,
+                                                TypeIdentityQualification::Ordinary,
+                                            )
                                     })
                             });
                     if !matches {
@@ -3365,6 +3366,15 @@ pub mod operator {
         use arena::HandleSpan;
         use symbols::SymbolHandle;
 
+        #[derive(Clone, Copy)]
+        pub(super) enum OperatorTypeScope<'scope, 'program> {
+            /// An authored direct declaration may still have an unresolved name.
+            Declaration,
+            /// An already inferred argument is in the caller's type scope.
+            Resolved,
+            Trait(&'scope crate::source_state::trait_definition::AppliedTraitScope<'program>),
+        }
+
         pub(crate) fn type_reference_matches(
             program: &TypedTrees,
             actual: TypeReferenceHandle,
@@ -3382,11 +3392,11 @@ pub mod operator {
                 type_parameters,
                 bindings,
                 const_bindings,
-                true,
+                OperatorTypeScope::Declaration,
             )
         }
 
-        pub(crate) fn type_reference_matches_with_policy(
+        pub(super) fn type_reference_matches_with_policy(
             program: &TypedTrees,
             actual: TypeReferenceHandle,
             expected: TypeReferenceHandle,
@@ -3394,8 +3404,16 @@ pub mod operator {
             type_parameters: arena::RootRows<'_, TypeParameter>,
             bindings: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
             const_bindings: &mut Vec<OperatorConstBinding>,
-            allow_name_fallback: bool,
+            scope: OperatorTypeScope<'_, '_>,
         ) -> bool {
+            if let OperatorTypeScope::Trait(application) = scope
+                && program.contains_type_reference(actual)
+                && program.contains_type_reference(expected)
+                && program.normalized_type_identity(actual)
+                    == application.type_identity(program, expected)
+            {
+                return true;
+            }
             let original_types = bindings.len();
             let original_constants = const_bindings.len();
             let matched =
@@ -3407,7 +3425,7 @@ pub mod operator {
                     type_parameters,
                     bindings,
                     const_bindings,
-                    allow_name_fallback,
+                    scope,
                 ) && super::spellings::qualifications_match(program, actual, expected, bindings);
             if !matched {
                 bindings.truncate(original_types);
@@ -3424,8 +3442,9 @@ pub mod operator {
             type_parameters: arena::RootRows<'_, TypeParameter>,
             bindings: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
             const_bindings: &mut Vec<OperatorConstBinding>,
-            allow_name_fallback: bool,
+            scope: OperatorTypeScope<'_, '_>,
         ) -> bool {
+            let allow_name_fallback = matches!(scope, OperatorTypeScope::Declaration);
             macro_rules! match_reference {
                 ($actual:expr, $expected:expr $(,)?) => {
                     type_reference_matches_with_policy(
@@ -3436,7 +3455,7 @@ pub mod operator {
                         type_parameters,
                         bindings,
                         const_bindings,
-                        allow_name_fallback,
+                        scope,
                     )
                 };
             }
@@ -3453,7 +3472,7 @@ pub mod operator {
                         type_parameters,
                         bindings,
                         const_bindings,
-                        allow_name_fallback,
+                        scope,
                     )
                 };
             }
@@ -3495,7 +3514,11 @@ pub mod operator {
                         Default::default(),
                         &mut Vec::new(),
                         &mut Vec::new(),
-                        allow_name_fallback,
+                        if allow_name_fallback {
+                            scope
+                        } else {
+                            OperatorTypeScope::Resolved
+                        },
                     );
                 }
                 bindings.push((bindable_symbol, actual));
@@ -3618,7 +3641,7 @@ pub mod operator {
                         type_parameters,
                         bindings,
                         const_bindings,
-                        allow_name_fallback,
+                        scope,
                     )
                 }
                 (TypeReferenceNode::Unit, TypeReferenceNode::Unit) => true,
@@ -3634,7 +3657,7 @@ pub mod operator {
             type_parameters: arena::RootRows<'_, TypeParameter>,
             bindings: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
             const_bindings: &mut Vec<OperatorConstBinding>,
-            allow_name_fallback: bool,
+            scope: OperatorTypeScope<'_, '_>,
         ) -> bool {
             let actual = program.type_reference_table.type_reference_handles(actual);
             let expected = program.type_reference_handles(expected);
@@ -3648,7 +3671,7 @@ pub mod operator {
                         type_parameters,
                         bindings,
                         const_bindings,
-                        allow_name_fallback,
+                        scope,
                     )
                 })
         }
