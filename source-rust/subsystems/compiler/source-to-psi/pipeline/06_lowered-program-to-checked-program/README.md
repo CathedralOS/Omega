@@ -517,6 +517,12 @@ caller's later arrivals need when the body returns it whatever it is given;
 what it returns only because of the input its callers establish is a further
 clause, added when it is not already in the contract.
 
+A private helper can establish a fact about its immutable scalar arguments
+when it returns. For example, if a guard returns only when its Boolean input
+is true, its caller learns that the argument was true on the continuation.
+The checker proves the fact at every normal exit and ties that evidence to
+the exit and its returned value, including a Unit return.
+
 Input inference states, beside the facts a caller holds about an actual, the
 interval the caller derives for it (`entry_inputs.rs`, `derived`): `step(total)`
 after `total = v1 + v2` carries the sum's bounds, which no fact names. A
