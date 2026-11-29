@@ -1,9 +1,9 @@
 //! Form each source call before its unfolded value can supply an assumption.
 
-use super::{Facts, Root, Scope, roots};
+use super::{Facts, Scope};
 use crate::ProofSearchActivity;
 use terminal_check_tables::{Checked, program::ClauseApplications};
-use terminal_psi::{StructuralAccess, TerminalModule};
+use terminal_psi::TerminalModule;
 use terminal_semantics::substitution::clauses::substitute_clause;
 
 pub(super) fn check(
@@ -12,27 +12,14 @@ pub(super) fn check(
     activity: &mut ProofSearchActivity,
 ) -> Checked<()> {
     for declaration in declarations {
-        let mut places = roots(&declaration.places);
-        if let Some(result) = declaration.result.structural() {
-            places.push(Root {
-                place: result.place,
-                ty: result.structural_type,
-                access: StructuralAccess::Owned,
-                result: true,
-                has_entry: false,
-            });
-        }
-        let mut scope = Scope {
+        let mut scope = Scope::for_signature(
             module,
-            diagnostic: declaration.diagnostic,
-            inputs: declaration.inputs.clone(),
-            result: declaration.result.scalar(),
-            roots: places,
-            subject_prefix: Vec::new(),
-            completion: false,
-            facts: Facts::default(),
+            declaration.diagnostic,
+            declaration.inputs.clone(),
+            &declaration.places,
+            &declaration.result,
             activity,
-        };
+        );
         for call in &declaration.calls {
             scope.completion = call.at_completion;
             scope.facts = Facts::default();

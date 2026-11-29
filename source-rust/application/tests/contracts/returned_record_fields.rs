@@ -57,6 +57,9 @@ fn a_clause_call_proves_its_requirement_from_prior_conditions() {
         ("requires n >= 2u8 ensures positive(n) == result", true),
         ("requires n > 0u8 ensures positive(n) == result", true),
         ("requires n >= 2u8, positive(n) == n", true),
+        ("requires n >= 2u8 && positive(n) == n", true),
+        ("requires n <= 1u8 || positive(n) == n", true),
+        ("requires positive(n) == n && n >= 2u8", false),
         ("requires positive(n) == n, n >= 2u8", false),
         ("ensures positive(n) == result", false),
     ] {

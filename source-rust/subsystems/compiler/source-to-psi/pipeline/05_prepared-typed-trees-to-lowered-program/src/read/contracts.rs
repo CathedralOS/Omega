@@ -146,6 +146,25 @@ pub(super) enum ResultTerm {
     Absent(&'static str),
 }
 
+/// Integer order has an ordered complement. Other propositions can express
+/// negation by implication to false, including unordered IEEE comparisons.
+fn negated(clause: Proposition) -> Proposition {
+    match clause {
+        Proposition::LessThan(left, right) => Proposition::LessOrEqual(right, left),
+        Proposition::LessOrEqual(left, right) => Proposition::LessThan(right, left),
+        Proposition::IntegerMathLessThan(left, right) => {
+            Proposition::IntegerMathLessOrEqual(right, left)
+        }
+        Proposition::IntegerMathLessOrEqual(left, right) => {
+            Proposition::IntegerMathLessThan(right, left)
+        }
+        premise => Proposition::Implication {
+            premise: Box::new(premise),
+            conclusion: Box::new(Proposition::Falsehood),
+        },
+    }
+}
+
 /// A supplied value or checked literal already forms. More complex terms
 /// need their formation obligations retained with the owning proposition.
 pub(super) fn needs_call_argument_formation(term: &ScalarTerm) -> bool {
@@ -433,14 +452,22 @@ impl Program<'_> {
         scope: &ClauseScope<'_>,
         operands: &[ExpressionHandle],
     ) -> Checked<Proposition> {
-        let mut disjuncts = Vec::new();
-        for &operand in operands {
-            match self.clause(id, scope, operand)? {
-                Proposition::Disjunction(inner) => disjuncts.extend(inner),
-                other => disjuncts.push(other),
+        let saved = self.enclosing_requires.len();
+        let read = (|| {
+            let mut disjuncts = Vec::new();
+            for &operand in operands {
+                let clause = self.clause(id, scope, operand)?;
+                // Only a false left operand reaches the next alternative.
+                self.enclosing_requires.push(negated(clause.clone()));
+                match clause {
+                    Proposition::Disjunction(inner) => disjuncts.extend(inner),
+                    other => disjuncts.push(other),
+                }
             }
-        }
-        canonical::disjunction(disjuncts, id)
+            canonical::disjunction(disjuncts, id)
+        })();
+        self.enclosing_requires.truncate(saved);
+        read
     }
 
     /// Read one authored callable predicate at the observation its contract
@@ -688,23 +715,7 @@ impl Program<'_> {
                 };
             }
             ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
-                // An integer order and its reverse cover every pair of values.
-                // Publish the reverse bound so subtraction can use it directly.
-                // IEEE comparisons have their own proposition and may be unordered.
-                return Ok(match self.clause(id, scope, unary.operand)? {
-                    Proposition::LessThan(left, right) => Proposition::LessOrEqual(right, left),
-                    Proposition::LessOrEqual(left, right) => Proposition::LessThan(right, left),
-                    Proposition::IntegerMathLessThan(left, right) => {
-                        Proposition::IntegerMathLessOrEqual(right, left)
-                    }
-                    Proposition::IntegerMathLessOrEqual(left, right) => {
-                        Proposition::IntegerMathLessThan(right, left)
-                    }
-                    premise => Proposition::Implication {
-                        premise: Box::new(premise),
-                        conclusion: Box::new(Proposition::Falsehood),
-                    },
-                });
+                return Ok(negated(self.clause(id, scope, unary.operand)?));
             }
             ExpressionNode::Name(path)
                 if path.static_application.is_valid()

@@ -2701,7 +2701,7 @@ impl Program<'_> {
                     if let Some(calls) = &mut program.reading_clause_calls {
                         calls.push(terminal_check_tables::program::ClauseCall {
                             premises: program.enclosing_requires.clone(),
-                            requirement: req_prop,
+                            requirement: req_prop.clone(),
                             at_completion: program.clause_at_completion,
                             source: table.try_source_span(expression),
                         });
@@ -2713,6 +2713,9 @@ impl Program<'_> {
                             ),
                         ));
                     }
+                    // Following premises and the callee body may use this
+                    // requirement only after its own question was emitted.
+                    program.enclosing_requires.push(req_prop);
                 }
                 match usage {
                     ClauseUse::Operand(..)
