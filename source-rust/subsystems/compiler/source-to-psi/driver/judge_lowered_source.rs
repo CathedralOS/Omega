@@ -289,7 +289,7 @@ impl SourcePublication {
 }
 
 #[cfg(test)]
-fn judge_authored_ieee(
+fn judge_authored_product(
     source: &str,
     entry: &str,
 ) -> Result<AcceptedTerminalSource, Vec<Diagnostic>> {
@@ -330,13 +330,40 @@ fn judge_authored_ieee(
 }
 
 #[test]
+fn a_machine_index_selects_an_opaque_owner_without_giving_a_field_record_runtime_layout() {
+    let declarations = r"
+        use {omega}/language/core/activation.omg;
+        use {omega}/language/core/task.omg;
+        data Worker = machine(x: u8) -> u8 reaches none crashes none;
+        machine identity(x: u8) -> u8 reaches none crashes none { x }
+    ";
+    let owner = "|activation|::ReadyActivation<'storage, u8, u8, identity, |task|::ActivationStorage::Fixed>";
+    let opaque =
+        format!("{declarations} machine preserve<'storage>(x: {owner}) -> {owner} {{ move x }}");
+    judge_authored_product(&opaque, "preserve")
+        .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
+
+    let record = format!(
+        "{declarations} data Owner<const F: Worker> {{ value: u8; }}
+         machine observe(x: Owner<identity>) -> u8 {{ x.value }}"
+    );
+    let Err(refused) = judge_authored_product(&record, "observe") else {
+        panic!("a finite field record cannot declare a machine binder");
+    };
+    assert!(
+        diagnostics::join_messages(&refused).contains("mathematical declaration of `observe`"),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn a_cast_of_an_integer_field_publishes_its_exact_core_conversion() {
     let source = r"
 use {omega}/language/core/float_operations.omg;
 data Reading { samples: [i32; 2]; }
 machine main(reading: @Reading) -> f64 { reading.samples[1] as f64 }
 ";
-    let judged = judge_authored_ieee(source, "main")
+    let judged = judge_authored_product(source, "main")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
     let published = judged
         .produce(Default::default(), &mut CompileTimings::default())
@@ -344,7 +371,7 @@ machine main(reading: @Reading) -> f64 { reading.samples[1] as f64 }
 
     assert!(published.source_selections().is_some());
 
-    let Err(refused) = judge_authored_ieee(&source.replace("i32", "i64"), "main") else {
+    let Err(refused) = judge_authored_product(&source.replace("i32", "i64"), "main") else {
         panic!("an arbitrary 64-bit integer need not be exactly representable in f64");
     };
     assert!(
@@ -372,7 +399,7 @@ use {omega}/language/core/foundation.omg as proof;
         "
         .replace("WRAPPER_BODY", body)
         .replace("OTHER_VALUE", other);
-        judge_authored_ieee(&source, entry)
+        judge_authored_product(&source, entry)
     };
     judge("value", "other", "main")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
@@ -409,9 +436,10 @@ use {omega}/language/core/foundation.omg as proof;
             |float_operations|::FloatSemantics::square_root(|float_format|::FloatFormat::PRECISION, |float_operations|::F64::meaning(value)))
         { |float_operations|::F64::square_root(value) }
     ";
-    judge_authored_ieee(&source.replace("PRECISION", "BINARY64"), "main")
+    judge_authored_product(&source.replace("PRECISION", "BINARY64"), "main")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
-    let Err(wrong) = judge_authored_ieee(&source.replace("PRECISION", "BINARY32"), "main") else {
+    let Err(wrong) = judge_authored_product(&source.replace("PRECISION", "BINARY32"), "main")
+    else {
         panic!("a binary32 rounding contract for a binary64 operation");
     };
     assert!(

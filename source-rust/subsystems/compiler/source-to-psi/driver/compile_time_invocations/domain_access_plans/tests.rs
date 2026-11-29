@@ -426,30 +426,6 @@ fn judge_activation(
 }
 
 #[test]
-fn a_machine_index_selects_an_opaque_owner_without_giving_a_field_record_runtime_layout() {
-    let source = r"
-        data Worker = machine(x: u8) -> u8 reaches none crashes none;
-        machine identity(x: u8) -> u8 reaches none crashes none { x }
-        boundary data Owner<const F: Worker> [linear];
-        machine preserve(x: Owner<identity>) -> Owner<identity> { move x }
-    ";
-    judge_activation(source, &["preserve"]).unwrap_or_else(|errors| panic!("{errors:?}"));
-
-    let record = source.replace(
-        "boundary data Owner<const F: Worker> [linear];",
-        "data Owner<const F: Worker> { value: u8; }",
-    );
-    let refused = judge_activation(&record, &["preserve"])
-        .expect_err("a finite field record cannot declare a machine binder");
-    assert!(
-        refused
-            .iter()
-            .any(|error| error.message.contains("mathematical")),
-        "{refused:?}"
-    );
-}
-
-#[test]
 fn park_requires_the_source_revision_of_its_nominal_reply() {
     use language_core::sealed_intrinsics::ActivationOperation::Park;
     use terminal_psi::{CheckedBoundaryExecution, ClosedReachArgument};
