@@ -146,6 +146,7 @@ pub use language_core::inline_assembly::{
 };
 pub use psi_effect_contracts::{
     ContractDependency, template_contract_commitment, validate_published_dependency,
+    validate_published_set_dependency,
 };
 pub use semantic_vocabulary::byte_predicates::ByteSequencePredicate;
 pub use semantic_vocabulary::byte_predicates::ByteSequencePredicateSet;

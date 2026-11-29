@@ -577,7 +577,17 @@ impl Program<'_> {
                         None,
                         static_reach_binding,
                     )?;
-                    self.retain_static_reach(id, call, static_reach_binding)?
+                    let call = self.retain_static_reach(id, call, static_reach_binding)?;
+                    let forwarded = if static_reach_binding.is_some() {
+                        Vec::new()
+                    } else {
+                        self.forwarded_machine_binders(
+                            id,
+                            path.symbol,
+                            crate::source_state::static_applications::StaticMachineApplicationHandle::default(),
+                        )?
+                    };
+                    self.retain_forwarded_binders(id, call, forwarded)?
                 };
                 crate::lower::operational::retain(&mut call, *operational_acknowledgement, true);
                 call

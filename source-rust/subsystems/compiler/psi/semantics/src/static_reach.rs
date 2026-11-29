@@ -4,10 +4,12 @@
 use semantic_vocabulary::{InvocationSite, MachineId, ServiceId};
 use std::fmt;
 use terminal_psi::static_reach::{
-    StaticReachApplication, StaticReachArgument, StaticReachParameter, StaticReachSummary,
-    StaticReachTerm,
+    StaticOperationalTerm, StaticReachApplication, StaticReachArgument, StaticReachParameter,
+    StaticReachSummary, StaticReachTerm,
 };
-use terminal_psi::{TerminalModule, UnoptimizedBehaviorOperation, UnoptimizedMachineBehavior};
+use terminal_psi::{
+    ContractDependency, TerminalModule, UnoptimizedBehaviorOperation, UnoptimizedMachineBehavior,
+};
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -70,10 +72,17 @@ impl fmt::Display for DerivationError {
 impl std::error::Error for DerivationError {}
 
 enum Contribution<'a> {
-    Fixed(Vec<ServiceId>),
+    Fixed {
+        reach: Vec<ServiceId>,
+        operational: [bool; 2],
+    },
     Call {
         callee: usize,
         arguments: &'a [StaticReachArgument],
+        reach_only: bool,
+    },
+    OperationalCall {
+        callee: usize,
     },
 }
 
@@ -84,8 +93,7 @@ fn union<T: Ord + Clone>(target: &mut Vec<T>, source: &[T]) {
 }
 
 fn join(target: &mut StaticReachTerm, source: &StaticReachTerm) {
-    union(&mut target.concrete, &source.concrete);
-    union(&mut target.parameters, &source.parameters);
+    target.join(source);
 }
 
 fn position(machines: &[MachineId], machine: MachineId) -> Result<usize> {
@@ -104,18 +112,49 @@ pub fn substitute<'term>(
     let mut answer = StaticReachTerm::default();
     let mut pending = vec![(term, arguments)];
     while let Some((term, arguments)) = pending.pop() {
-        union(&mut answer.concrete, &term.concrete);
-        for requirement in &term.parameters {
+        answer.extend_concrete(&term.concrete);
+        for &requirement in &term.parameters {
             match arguments
                 .iter()
-                .find(|argument| argument.requirement == *requirement)
+                .find(|argument| argument.requirement == requirement)
             {
                 Some(argument) => {
                     let selected = published(argument.selected)
                         .ok_or("selected callback has no published reach contract")?;
                     pending.push((selected, &argument.arguments));
                 }
-                None => union(&mut answer.parameters, &[*requirement]),
+                None => answer.insert_parameter(requirement),
+            }
+        }
+    }
+    Ok(answer)
+}
+
+/// Apply selected callback arguments to a boolean operational dependency term
+/// (suspension or blocking). A dependency without a matching actual remains a
+/// projection in the result.
+pub fn substitute_operational<'term>(
+    term: &'term StaticOperationalTerm,
+    arguments: &'term [StaticReachArgument],
+    published: impl Fn(MachineId) -> Option<&'term StaticOperationalTerm>,
+) -> Result<StaticOperationalTerm> {
+    let mut answer = StaticOperationalTerm::default();
+    let mut pending = vec![(term, arguments)];
+    while let Some((term, arguments)) = pending.pop() {
+        if term.concrete {
+            return Ok(true.into());
+        }
+        for &requirement in &term.parameters {
+            match arguments
+                .iter()
+                .find(|argument| argument.requirement == requirement)
+            {
+                Some(argument) => {
+                    let selected = published(argument.selected)
+                        .ok_or("selected callback has no published operational contract")?;
+                    pending.push((selected, &argument.arguments));
+                }
+                None => answer.insert_parameter(requirement),
             }
         }
     }
@@ -177,6 +216,13 @@ pub fn fixed_specialization_reach(
     Ok(fixed)
 }
 
+pub fn direct_machine_service_reach(
+    module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+) -> Result<Vec<ServiceId>> {
+    direct_service_reach(module, machine)
+}
+
 fn direct_service_reach(
     module: &TerminalModule,
     machine: &terminal_psi::TerminalMachine,
@@ -216,6 +262,32 @@ fn direct_service_reach(
         }
     }
     Ok(direct)
+}
+
+fn direct_operational(
+    module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+) -> Result<[bool; 2]> {
+    let mut flags = [false; 2];
+    for invocation in machine.boundary_invocations() {
+        let envelope = module
+            .execution
+            .callables
+            .boundary_envelope(invocation.boundary)
+            .ok_or("static reach call has no exact boundary operational contract")?;
+        flags[0] |= envelope.suspends;
+        flags[1] |= envelope.blocks;
+    }
+    for invocation in machine.callable_invocations() {
+        let contract = module
+            .execution
+            .callables
+            .contract(invocation.inputs.contract)
+            .ok_or("static reach call has no exact runtime callable contract")?;
+        flags[0] |= contract.envelope.suspends;
+        flags[1] |= contract.envelope.blocks;
+    }
+    Ok(flags)
 }
 
 /// This reads canonical calls, including cleanup calls. The caller checks each
@@ -266,9 +338,12 @@ pub fn derive<'bounds>(
         )?;
     }
     let mut rows = Vec::with_capacity(machines.len());
+    let mut operational_rows: Vec<[StaticOperationalTerm; 2]> = Vec::with_capacity(machines.len());
     let mut fixed = Vec::with_capacity(machines.len());
+    let mut operational_fixed = Vec::with_capacity(machines.len());
     for machine in &module.machines {
-        let term = if projections.binary_search(&machine.id).is_ok() {
+        let is_projection = projections.binary_search(&machine.id).is_ok();
+        let term = if is_projection {
             Some(StaticReachTerm {
                 concrete: Vec::new(),
                 parameters: vec![machine.id],
@@ -295,8 +370,23 @@ pub fn derive<'bounds>(
                     parameters: Vec::new(),
                 })
         };
+        let operational = if is_projection {
+            [
+                ContractDependency::parameter(machine.id, machine.published_may_suspend),
+                ContractDependency::parameter(machine.id, machine.published_may_block),
+            ]
+        } else if machine.blocks.is_empty() {
+            [
+                machine.published_may_suspend.into(),
+                machine.published_may_block.into(),
+            ]
+        } else {
+            [false.into(), false.into()]
+        };
         fixed.push(machine.blocks.is_empty() || machine.declared_service_reach.is_some());
+        operational_fixed.push(machine.blocks.is_empty());
         rows.push(term);
+        operational_rows.push(operational);
     }
     let mut contributions = Vec::with_capacity(machines.len());
     let mut predecessors = vec![Vec::new(); machines.len()];
@@ -345,9 +435,10 @@ pub fn derive<'bounds>(
                     .declaration_contract(contract)
                     .filter(|header| selected_realization(header) == Some(invocation.inputs.callee))
                     .ok_or("static reach call has no exact public contract")?;
-                calls.push(Contribution::Fixed(
-                    header.published_service_ceiling.clone(),
-                ));
+                calls.push(Contribution::Fixed {
+                    reach: header.published_service_ceiling.clone(),
+                    operational: [header.published_may_suspend, header.published_may_block],
+                });
             } else {
                 let arguments = if let Some(index) = application {
                     let application = &applications[index];
@@ -365,12 +456,29 @@ pub fn derive<'bounds>(
                     pending.extend(&argument.arguments);
                 }
                 predecessors[callee].push(caller);
-                calls.push(Contribution::Call { callee, arguments });
+                calls.push(Contribution::Call {
+                    callee,
+                    arguments,
+                    reach_only: false,
+                });
             }
         }
+        for tail_callee in machine
+            .call_formations
+            .iter()
+            .filter_map(|formation| formation.tail_callee)
+        {
+            let callee = position(&machines, tail_callee)?;
+            predecessors[callee].push(caller);
+            calls.push(Contribution::OperationalCall { callee });
+        }
         let direct = direct_service_reach(module, machine)?;
-        if !direct.is_empty() {
-            calls.push(Contribution::Fixed(direct));
+        let direct_ops = direct_operational(module, machine)?;
+        if !direct.is_empty() || direct_ops[0] || direct_ops[1] {
+            calls.push(Contribution::Fixed {
+                reach: direct,
+                operational: direct_ops,
+            });
         }
         contributions.push(calls);
     }
@@ -381,49 +489,167 @@ pub fn derive<'bounds>(
         callers.sort_unstable();
         callers.dedup();
     }
-    let mut pending = (0..machines.len()).collect::<Vec<_>>();
-    let mut queued = vec![true; machines.len()];
-    let mut cursor = 0;
-    while cursor < pending.len() {
-        let caller = pending[cursor];
-        cursor += 1;
-        queued[caller] = false;
-        if fixed[caller] {
+    let propagate = |rows: &mut [Option<StaticReachTerm>],
+                     operational_rows: &mut [[StaticOperationalTerm; 2]],
+                     conservative: &[bool; 2],
+                     initial_pending: Vec<usize>|
+     -> Result<()> {
+        let mut pending = initial_pending;
+        let mut queued = vec![false; machines.len()];
+        for &caller in &pending {
+            queued[caller] = true;
+        }
+        let mut cursor = 0;
+        while cursor < pending.len() {
+            let caller = pending[cursor];
+            cursor += 1;
+            queued[caller] = false;
+            let mut changed = false;
+            if !fixed[caller] {
+                let mut next = StaticReachTerm::default();
+                for contribution in &contributions[caller] {
+                    match contribution {
+                        Contribution::Fixed { reach, .. } => next.extend_concrete(reach),
+                        Contribution::Call {
+                            callee, arguments, ..
+                        } => {
+                            let callee = rows[*callee]
+                                .as_ref()
+                                .ok_or("open call reach has no originating static parameter")?;
+                            join(
+                                &mut next,
+                                &substitute(callee, arguments, |selected| {
+                                    position(&machines, selected)
+                                        .ok()
+                                        .and_then(|position| rows[position].as_ref())
+                                })?,
+                            );
+                        }
+                        Contribution::OperationalCall { .. } => {}
+                    }
+                }
+                if rows[caller].as_ref() != Some(&next) {
+                    rows[caller] = Some(next);
+                    changed = true;
+                }
+            }
+            if !operational_fixed[caller] {
+                let mut next_ops = [
+                    StaticOperationalTerm::default(),
+                    StaticOperationalTerm::default(),
+                ];
+                let declared = [
+                    module.machines[caller].contract.declared_suspension,
+                    module.machines[caller].contract.declared_blocking,
+                ];
+                for contribution in &contributions[caller] {
+                    match contribution {
+                        Contribution::Fixed { operational, .. } => {
+                            for axis in 0..2 {
+                                if operational[axis] {
+                                    next_ops[axis] = true.into();
+                                }
+                            }
+                        }
+                        Contribution::Call {
+                            callee,
+                            arguments,
+                            reach_only: false,
+                        } => {
+                            for axis in 0..2 {
+                                let substituted = substitute_operational(
+                                    &operational_rows[*callee][axis],
+                                    arguments,
+                                    |selected| {
+                                        position(&machines, selected)
+                                            .ok()
+                                            .map(|position| &operational_rows[position][axis])
+                                    },
+                                )?;
+                                next_ops[axis].join(&substituted);
+                            }
+                        }
+                        Contribution::Call {
+                            reach_only: true, ..
+                        } => {}
+                        Contribution::OperationalCall { callee } => {
+                            for axis in 0..2 {
+                                next_ops[axis].join(&operational_rows[*callee][axis]);
+                            }
+                        }
+                    }
+                }
+                // A declared ceiling without any callback dependency remains
+                // conservative (`true`), per effects.md.
+                for axis in 0..2 {
+                    if conservative[axis]
+                        && declared[axis] == Some(true)
+                        && !next_ops[axis].possible()
+                    {
+                        next_ops[axis] = true.into();
+                    }
+                }
+                if operational_rows[caller] != next_ops {
+                    operational_rows[caller] = next_ops;
+                    changed = true;
+                }
+            }
+            if changed {
+                for &caller in &predecessors[caller] {
+                    if !queued[caller] {
+                        queued[caller] = true;
+                        pending.push(caller);
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+    propagate(
+        &mut rows,
+        &mut operational_rows,
+        &[false, false],
+        (0..machines.len()).collect(),
+    )?;
+    // Apply conservative authored ceilings after the body-derived fixed point
+    // settles so wrappers that genuinely forward a binder keep their binder
+    // term, while bodies with an authored `suspends`/`blocks` and no binder
+    // dependency publish `true` and propagate it to their callers.
+    let mut conservative_seeds = Vec::new();
+    for (index, machine) in module.machines.iter().enumerate() {
+        if operational_fixed[index] {
             continue;
         }
-        let mut next = StaticReachTerm::default();
-        for contribution in &contributions[caller] {
-            match contribution {
-                Contribution::Fixed(reach) => union(&mut next.concrete, reach),
-                Contribution::Call { callee, arguments } => {
-                    let callee = rows[*callee]
-                        .as_ref()
-                        .ok_or("open call reach has no originating static parameter")?;
-                    join(
-                        &mut next,
-                        &substitute(callee, arguments, |selected| {
-                            position(&machines, selected)
-                                .ok()
-                                .and_then(|position| rows[position].as_ref())
-                        })?,
-                    );
-                }
-            }
+        let declared = [
+            machine.contract.declared_suspension,
+            machine.contract.declared_blocking,
+        ];
+        if (declared[0] == Some(true) && !operational_rows[index][0].possible())
+            || (declared[1] == Some(true) && !operational_rows[index][1].possible())
+        {
+            conservative_seeds.push(index);
         }
-        if rows[caller].as_ref() != Some(&next) {
-            rows[caller] = Some(next);
-            for &caller in &predecessors[caller] {
-                if !queued[caller] {
-                    queued[caller] = true;
-                    pending.push(caller);
-                }
-            }
-        }
+    }
+    if !conservative_seeds.is_empty() {
+        propagate(
+            &mut rows,
+            &mut operational_rows,
+            &[true, true],
+            conservative_seeds,
+        )?;
     }
     Ok(machines
         .into_iter()
         .zip(rows)
-        .filter_map(|(machine, term)| term.map(|term| StaticReachSummary { machine, term }))
+        .zip(operational_rows)
+        .filter_map(|((machine, term), [suspension, blocking])| {
+            term.map(|term| StaticReachSummary {
+                machine,
+                term,
+                suspension,
+                blocking,
+            })
+        })
         .collect())
 }
 
@@ -444,6 +670,33 @@ pub fn applied_reach(
     substitute(callee, &application.arguments, published)
 }
 
+/// Substitute one call's operational dependencies (suspension and blocking).
+pub fn applied_operational(
+    summaries: &[StaticReachSummary],
+    application: &StaticReachApplication,
+) -> Result<[StaticOperationalTerm; 2]> {
+    let suspension = |id| {
+        summaries
+            .binary_search_by_key(&id, |row| row.machine)
+            .ok()
+            .map(|position| &summaries[position].suspension)
+    };
+    let blocking = |id| {
+        summaries
+            .binary_search_by_key(&id, |row| row.machine)
+            .ok()
+            .map(|position| &summaries[position].blocking)
+    };
+    let callee_suspend = suspension(application.callee)
+        .ok_or("static application has no published generic operational contract")?;
+    let callee_block = blocking(application.callee)
+        .ok_or("static application has no published generic operational contract")?;
+    Ok([
+        substitute_operational(callee_suspend, &application.arguments, suspension)?,
+        substitute_operational(callee_block, &application.arguments, blocking)?,
+    ])
+}
+
 /// Commit portable parameter/member identities rather than allocation-local
 /// machine IDs. Reordering calls cannot change this normalized interface.
 pub fn template_commitment<'identity>(
@@ -451,8 +704,13 @@ pub fn template_commitment<'identity>(
     fixed: &[ServiceId],
     projections: impl IntoIterator<Item = (u32, &'identity str)>,
     invocations: &[terminal_psi::TerminalCallableInvocation],
+    suspension: &ContractDependency<bool, Vec<u32>>,
+    blocking: &ContractDependency<bool, Vec<u32>>,
     service_identity: impl Fn(ServiceId) -> Option<&'identity str>,
 ) -> Result<[u8; 32]> {
+    if !suspension.is_normalized() || !blocking.is_normalized() {
+        return Err("generic operational dependency is not normalized");
+    }
     let mut services = fixed
         .iter()
         .map(|service| {
@@ -470,7 +728,7 @@ pub fn template_commitment<'identity>(
     projections.sort_unstable();
     projections.dedup();
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-        b"omega.generic-callable-reach-contract.v1\0",
+        b"omega.generic-callable-reach-contract.v2\0",
     );
     digest.raw(&base);
     digest.len(services.len());
@@ -523,6 +781,13 @@ pub fn template_commitment<'identity>(
     for (parameter, identity) in projections {
         digest.raw(&parameter.to_le_bytes());
         digest.bytes(identity.as_bytes());
+    }
+    for term in [suspension, blocking] {
+        digest.byte(u8::from(term.concrete));
+        digest.len(term.parameters.len());
+        for parameter in &term.parameters {
+            digest.u64(u64::from(*parameter));
+        }
     }
     Ok(digest.finish())
 }

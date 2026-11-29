@@ -55,6 +55,13 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 313 appends a counted list of forwarded callback calls to each closed
+reach application, after its direct call rows. Each forwarded call encodes its
+call site (`0` operation id, `1` edge id), the specialized callee machine id,
+and a counted list of `(u32 callee_binder, u32 caller_binder)` pairs strictly
+ordered by callee binder position. Earlier markers reject before reading the
+payload.
+
 Marker 312 starts each section 54 row with its execution owner. Tag 1 carries
 the TaskRuntime start operation, requirement identity, owner path, optional
 package, scope flag and authored requirement identity. Tag 2 carries the
@@ -2240,7 +2247,8 @@ A closed reach application is a `bool` presence flag; when present it carries
 the template identity index, the 32-byte template commitment, its operational
 contract payload (below), the 32-byte specialization commitment, a counted declaration-kind roster, a counted
 invocation telescope, the fixed service ceiling, a
-counted `u32` dependency binder list, and counted call rows. After the invocation
+counted `u32` dependency binder list, counted call rows, and counted forwarded
+call rows. After the invocation
 telescope, a `bool` marks a distinct capture receipt: template identity, 32-byte
 template commitment, operational contract payload, 32-byte capture commitment, a counted declaration-kind
 roster, and its counted telescope.
@@ -2256,6 +2264,7 @@ when present, by the call application.
 | --- | --- |
 | machine binding | `bool` nominal-requirement presence + requirement string when present + counted requirement declaration kinds + counted argument identity indices + upper-bound service ceiling + `bool` upper-bound suspension + `bool` upper-bound blocking + `bool` selected suspension + `bool` selected blocking + selected identity index + 32-byte selected contract commitment + selected-reach service ceiling + optional callee machine identity + `bool` schema presence + schema template identity index and 32-byte schema template commitment when present |
 | call application | callee machine id + 32-byte specialization commitment + counted reach arguments |
+| forwarded call | call site (`0` operation id, `1` edge id) + specialized callee machine id + counted `(u32 callee_binder, u32 caller_binder)` pairs |
 
 <!-- reach-parameter-tags -->
 | Tag | Telescope parameter | Fields after the tag |
@@ -3474,7 +3483,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 312 | yes |
+| semantic module | `PSITERM\0` | 313 | yes |
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |

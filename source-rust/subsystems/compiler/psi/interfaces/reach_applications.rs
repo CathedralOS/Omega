@@ -22,8 +22,7 @@ pub fn closed_reach_template_commitment<'parameter, 'identity>(
             continue;
         };
         let digest = bounds.get_or_insert_with(|| {
-            let mut digest =
-                DomainDigestEncoder::new(b"omega.machine-template-binder-bounds.v1\0");
+            let mut digest = DomainDigestEncoder::new(b"omega.machine-template-binder-bounds.v1\0");
             digest.raw(&base);
             digest
         });
@@ -67,9 +66,19 @@ pub struct ClosedReachApplication {
     pub parameter_kinds: Vec<u8>,
     pub telescope: Vec<ClosedReachParameter>,
     pub capture: Option<ClosedReachCapture>,
-    pub fixed: Vec<ServiceId>,
-    pub dependencies: Vec<u32>,
+    pub reach_dependency: psi_effect_contracts::ContractDependency<Vec<ServiceId>, Vec<u32>>,
     pub calls: Vec<ClosedReachCall>,
+    pub forwarded_calls: Vec<ClosedForwardedCall>,
+}
+
+/// A call to another specialized generic machine that forwards one or more of
+/// this machine's static machine binders into the callee's telescope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosedForwardedCall {
+    pub site: crate::CallSite,
+    pub callee: MachineId,
+    /// Strictly increasing by callee binder position: `(callee_binder, caller_binder)`.
+    pub bindings: Vec<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

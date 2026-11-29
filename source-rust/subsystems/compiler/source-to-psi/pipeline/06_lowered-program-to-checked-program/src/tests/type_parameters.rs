@@ -375,6 +375,7 @@ fn relay(item_type: ValueType, bound: u128) -> Shape {
                 kind: ExpressionKind::Call {
                     required_contract: None,
                     static_reach_binding: None,
+                    forwarded_binders: Vec::new(),
                     static_reach_arguments: Vec::new(),
                     proof_arguments: Vec::new(),
                     callee: id::<MachineId>(2).into(),
@@ -614,6 +615,7 @@ fn rigid_result_transport(
             callee: id::<MachineId>(2).into(),
             required_contract: None,
             static_reach_binding: None,
+            forwarded_binders: Vec::new(),
             static_reach_arguments: Vec::new(),
             proof_arguments: Vec::new(),
             arguments: vec![item(input_type)],
@@ -942,6 +944,7 @@ fn a_real_helper_cannot_supply_an_unresolved_requirements_service_reach() {
             kind: ExpressionKind::Call {
                 required_contract: None,
                 static_reach_binding: None,
+                forwarded_binders: Vec::new(),
                 static_reach_arguments: Vec::new(),
                 proof_arguments: Vec::new(),
                 callee: id::<MachineId>(callee).into(),

@@ -641,6 +641,7 @@ impl Lowering<'_> {
         source: SourceOrigin,
         static_reach_binding: Option<u32>,
         static_reach_arguments: &[terminal_psi::static_reach::StaticReachArgument],
+        forwarded_binders: &[(u32, u32)],
     ) -> Checked<()> {
         if let EvaluatedCallTarget::Boundary { boundary } = target {
             return self.invoke_boundary_no_normal(boundary, arguments, acknowledgement, source);
@@ -697,6 +698,14 @@ impl Lowering<'_> {
                     arguments: static_reach_arguments.to_vec(),
                 },
             );
+        }
+        if !forwarded_binders.is_empty() {
+            self.forwarded_calls
+                .push(terminal_psi::ClosedForwardedCall {
+                    site: terminal_psi::CallSite::Edge(edge),
+                    callee: machine,
+                    bindings: forwarded_binders.to_vec(),
+                });
         }
         self.terminate(Terminator::InvokeNoNormal {
             edge,
@@ -813,10 +822,17 @@ impl Lowering<'_> {
         arguments: &[Expression],
         designated: Option<crate::body::DesignatedOperands>,
         result: Option<ValueType>,
-        (source, static_reach_binding, static_reach_arguments, proof_arguments): (
+        (
+            source,
+            static_reach_binding,
+            static_reach_arguments,
+            forwarded_binders,
+            proof_arguments,
+        ): (
             SourceOrigin,
             Option<u32>,
             &[terminal_psi::static_reach::StaticReachArgument],
+            &[(u32, u32)],
             &[crate::body::ProofSupply],
         ),
         acknowledgement: terminal_psi::CallAcknowledgement,
@@ -888,6 +904,7 @@ impl Lowering<'_> {
                 source,
                 static_reach_binding,
                 static_reach_arguments,
+                forwarded_binders,
             )?;
             return Ok(Reached::Ended(source));
         }
@@ -1092,6 +1109,17 @@ impl Lowering<'_> {
                     arguments: static_reach_arguments.to_vec(),
                 },
             );
+        }
+        if !forwarded_binders.is_empty() {
+            let EvaluatedCallTarget::Machine(callee) = target else {
+                return Err(self.internal("a forwarded callback call has no exact machine callee"));
+            };
+            self.forwarded_calls
+                .push(terminal_psi::ClosedForwardedCall {
+                    site: terminal_psi::CallSite::Operation(operation),
+                    callee,
+                    bindings: forwarded_binders.to_vec(),
+                });
         }
         self.returned_loans(&arguments.loans, operation)?;
         if empty_operation_result {

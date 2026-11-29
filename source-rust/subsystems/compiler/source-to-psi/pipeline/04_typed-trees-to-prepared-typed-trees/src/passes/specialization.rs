@@ -702,7 +702,23 @@ fn serve(program: &mut TypedTrees, site: Site, generated: &mut GeneratedMachines
         return Ok(());
     }
     if parameters.len() != arguments.len() {
+        let old_len = arguments.len();
         arguments = remaining_arguments(program, callee, &arguments)?;
+        let dropped = old_len.saturating_sub(arguments.len());
+        if dropped > 0 {
+            let entry = program
+                .expression_table
+                .static_machine_application_mut(applied.application);
+            let shifted = entry
+                .forwarded_machine_binders
+                .iter()
+                .filter_map(|&(pos, sym)| {
+                    pos.checked_sub(u32::try_from(dropped).ok()?)
+                        .map(|new_pos| (new_pos, sym))
+                })
+                .collect::<Vec<_>>();
+            entry.forwarded_machine_binders = shifted.into_boxed_slice();
+        }
         program
             .expression_table
             .set_static_machine_application_arguments(applied.application, &arguments);
@@ -2795,15 +2811,26 @@ fn substitute_arguments(
             .expression_table
             .static_machine_application_arguments_mut(application)
             .to_vec();
+        let forwarded = arguments
+            .iter()
+            .enumerate()
+            .filter_map(|(position, argument)| {
+                let operand = operands
+                    .iter()
+                    .find(|operand| operand.parameter == argument.symbol)?;
+                matches!(operand.value, StaticMachineBindingValue::Machine(_))
+                    .then_some((u32::try_from(position).ok()?, operand.parameter))
+            })
+            .collect::<Vec<_>>();
         replace(program, &mut arguments)?;
         let table = &mut program.expression_table;
         table
             .static_machine_application_arguments_mut(application)
             .swap_with_slice(&mut arguments);
         table.set_static_machine_application_bindings(application, &[]);
-        table
-            .static_machine_application_mut(application)
-            .lexical_owner = holder;
+        let entry = table.static_machine_application_mut(application);
+        entry.lexical_owner = holder;
+        entry.forwarded_machine_binders = forwarded.into_boxed_slice();
     }
     Ok(())
 }

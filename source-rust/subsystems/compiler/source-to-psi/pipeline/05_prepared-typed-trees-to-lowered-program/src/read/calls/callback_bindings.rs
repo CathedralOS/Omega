@@ -152,6 +152,80 @@ impl Program<'_> {
         Ok(selection.occurrence_id())
     }
 
+    pub(in super::super) fn forwarded_machine_binders(
+        &self,
+        id: MachineId,
+        target: SymbolHandle,
+        application: crate::source_state::static_applications::StaticMachineApplicationHandle,
+    ) -> Checked<Vec<(u32, u32)>> {
+        let Some(&owner) = self.symbols.get(id) else {
+            return Ok(Vec::new());
+        };
+        let unserved = |what| refuse_at(id, Unserved::Call(what));
+        if application.is_valid() {
+            let forwarded = &self
+                .typed
+                .expression_table
+                .static_machine_application(application)
+                .forwarded_machine_binders;
+            if !forwarded.is_empty() {
+                let arguments = self
+                    .typed
+                    .expression_table
+                    .static_machine_application_arguments(application);
+                let mut pairs = Vec::with_capacity(forwarded.len());
+                for &(callee_position, binder) in forwarded.iter() {
+                    let Some(argument) = arguments.get(callee_position as usize) else {
+                        continue;
+                    };
+                    if let Some(caller_position) = self
+                        .typed
+                        .static_machine_binding_position(owner, binder, argument.symbol)
+                        .map_err(unserved)?
+                    {
+                        pairs.push((callee_position, caller_position));
+                    }
+                }
+                pairs.sort_unstable_by_key(|&(callee_pos, _)| callee_pos);
+                pairs.dedup_by_key(|(callee_pos, _)| *callee_pos);
+                return Ok(pairs);
+            }
+        }
+        if !target.is_valid() {
+            return Ok(Vec::new());
+        }
+        let target_machine = self
+            .typed
+            .machine_by_own_or_state_symbol(target)
+            .map_or(target, |machine| machine.symbol);
+        let (Ok(Some(caller_instance)), Ok(Some(callee_instance))) = (
+            self.typed.machine_instantiation(owner),
+            self.typed.machine_instantiation(target_machine),
+        ) else {
+            return Ok(Vec::new());
+        };
+        if caller_instance.binding_application() != callee_instance.binding_application() {
+            return Ok(Vec::new());
+        }
+        let bindings = self
+            .typed
+            .expression_table
+            .static_machine_application_bindings(caller_instance.binding_application());
+        let pairs = bindings
+            .iter()
+            .enumerate()
+            .filter_map(|(position, binding)| {
+                matches!(
+                    binding.value,
+                    crate::source_state::static_applications::StaticMachineBindingValue::Machine(_)
+                )
+                .then(|| u32::try_from(position).ok().map(|pos| (pos, pos)))
+                .flatten()
+            })
+            .collect();
+        Ok(pairs)
+    }
+
     pub(in super::super) fn retain_static_reach(
         &self,
         id: MachineId,
@@ -171,6 +245,38 @@ impl Program<'_> {
                 ));
             };
             *static_reach_binding = Some(binding.position);
+        }
+        Ok(call)
+    }
+
+    pub(in super::super) fn retain_forwarded_binders(
+        &self,
+        id: MachineId,
+        mut call: Expression,
+        forwarded: Vec<(u32, u32)>,
+    ) -> Checked<Expression> {
+        if !forwarded.is_empty() {
+            match &mut call.kind {
+                ExpressionKind::Call {
+                    callee: CallTarget::Machine(_),
+                    forwarded_binders,
+                    ..
+                } => {
+                    *forwarded_binders = forwarded;
+                }
+                ExpressionKind::Call {
+                    callee: CallTarget::Boundary { .. },
+                    ..
+                } => {}
+                _ => {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Call(
+                            "forwarded callback did not retain its exact machine invocation",
+                        ),
+                    ));
+                }
+            }
         }
         Ok(call)
     }

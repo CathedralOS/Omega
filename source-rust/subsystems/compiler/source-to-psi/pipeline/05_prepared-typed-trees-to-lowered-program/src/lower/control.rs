@@ -173,6 +173,7 @@ impl Lowering<'_> {
         cleanup_actions: Vec<terminal_psi::TerminalAffineCleanupAction>,
         source: SourceOrigin,
         acknowledgement: Option<terminal_psi::CallAcknowledgement>,
+        forwarded_binders: &[(u32, u32)],
     ) -> Checked<()> {
         let Some(head) = self.heads.iter().find(|head| head.member == member) else {
             return Err(self.internal("an arrival at a machine outside the call component"));
@@ -197,6 +198,14 @@ impl Lowering<'_> {
                 acknowledgement,
                 tail_callee: Some(member),
             });
+            if !forwarded_binders.is_empty() {
+                self.forwarded_calls
+                    .push(terminal_psi::ClosedForwardedCall {
+                        site: terminal_psi::CallSite::Edge(edge),
+                        callee: member,
+                        bindings: forwarded_binders.to_vec(),
+                    });
+            }
         }
         self.terminate(Terminator::Jump {
             edge,
@@ -231,13 +240,19 @@ impl Lowering<'_> {
 
     /// The member and arguments of a call in terminal position whose callee
     /// lies in this machine's call component: such a call is a jump back.
-    fn loops<'e>(&self, expression: &'e Expression) -> Option<(MachineId, &'e [Expression])> {
+    fn loops<'e>(
+        &self,
+        expression: &'e Expression,
+    ) -> Option<(MachineId, &'e [Expression], &'e [(u32, u32)])> {
         match &expression.kind {
             ExpressionKind::Call {
                 callee: crate::body::CallTarget::Machine(callee),
+                forwarded_binders,
                 arguments,
                 ..
-            } if self.heads.iter().any(|head| head.member == *callee) => Some((*callee, arguments)),
+            } if self.heads.iter().any(|head| head.member == *callee) => {
+                Some((*callee, arguments, forwarded_binders))
+            }
             _ => None,
         }
     }
@@ -656,7 +671,7 @@ impl Lowering<'_> {
             )?;
             return Ok(());
         }
-        if let Some((member, arguments)) = self.loops(expression) {
+        if let Some((member, arguments, forwarded_binders)) = self.loops(expression) {
             let (values, structural, mut cleanup) =
                 match self.tail_arguments(member, arguments, expression.source)? {
                     Reached::Value(arguments) => arguments,
@@ -674,6 +689,7 @@ impl Lowering<'_> {
                 cleanup,
                 expression.source,
                 Some(expression.call_context.unwrap_or_default()),
+                forwarded_binders,
             );
         }
         // An arm whose every path ends at a call that never returns is

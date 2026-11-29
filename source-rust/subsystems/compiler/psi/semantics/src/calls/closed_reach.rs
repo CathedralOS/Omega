@@ -98,20 +98,18 @@ fn validate_operational_contract<'identity>(
     let evaluate = |term: &terminal_psi::ContractDependency<bool, Vec<u32>>,
                     suspension_axis: bool|
      -> Result<bool, &'static str> {
-        let mut possible = term.concrete;
-        for parameter in &term.parameters {
+        term.evaluate(|parameter| {
             let Some(ClosedReachParameter::Machine(binding)) =
-                parameters.get(*parameter as usize).copied()
+                parameters.get(parameter as usize).copied()
             else {
                 return Err("closed callback dependency is outside its exact machine telescope");
             };
-            possible |= if suspension_axis {
+            Ok(if suspension_axis {
                 binding.selected_may_suspend
             } else {
                 binding.selected_may_block
-            };
-        }
-        Ok(possible)
+            })
+        })
     };
     Ok((evaluate(suspension, true)?, evaluate(blocking, false)?))
 }
@@ -273,6 +271,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
         if invocations
             .values()
             .any(|call| call.static_reach_binding.is_some())
+            || !application.forwarded_calls.is_empty()
         {
             super::operational_dependencies::validate_body(module, machine, application)?;
         }
@@ -288,7 +287,7 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                 service_identity,
             )?;
         }
-        row(&application.fixed)?;
+        row(&application.reach_dependency.concrete)?;
         row(&machine.published_service_ceiling)?;
         for parameter in application.parameters() {
             match parameter {
@@ -382,29 +381,94 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
             }
         }
         if application
-            .dependencies
+            .reach_dependency
+            .parameters
             .windows(2)
             .any(|pair| pair[0] >= pair[1])
         {
             return Err("closed reach dependency binders are not strictly ordered");
         }
-        let mut union = application.fixed.iter().copied().collect::<BTreeSet<_>>();
+        if application
+            .forwarded_calls
+            .windows(2)
+            .any(|pair| pair[0].site >= pair[1].site)
+        {
+            return Err("closed forwarded call occurrences are not strictly ordered");
+        }
+        let mut forwarded_binders = BTreeSet::new();
+        for call in &application.forwarded_calls {
+            if call.bindings.is_empty()
+                || call.bindings.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+            {
+                return Err("closed forwarded call bindings are empty or not strictly ordered");
+            }
+            let valid_site = invocations.values().any(|invocation| {
+                let invocation_site = match invocation.site {
+                    semantic_vocabulary::InvocationSite::Operation(id) => {
+                        terminal_psi::CallSite::Operation(id)
+                    }
+                    semantic_vocabulary::InvocationSite::ExternalCompletion(id)
+                    | semantic_vocabulary::InvocationSite::InvokeNoNormal(id)
+                    | semantic_vocabulary::InvocationSite::Cleanup { edge: id, .. } => {
+                        terminal_psi::CallSite::Edge(id)
+                    }
+                };
+                invocation_site == call.site
+                    && invocation.inputs.callee == call.callee
+                    && invocation.static_reach_binding.is_none()
+            }) || machine.call_formations.iter().any(|formation| {
+                formation.site == call.site && formation.tail_callee == Some(call.callee)
+            });
+            if !valid_site {
+                return Err("closed forwarded call has no exact owner invocation");
+            }
+            let callee = machines
+                .get(&call.callee)
+                .ok_or("closed forwarded call callee is absent")?;
+            let callee_app = callee
+                .closed_reach_application
+                .as_ref()
+                .ok_or("closed forwarded call callee has no retained application")?;
+            for &(callee_binder, caller_binder) in &call.bindings {
+                let Some(ClosedReachParameter::Machine(callee_binding)) =
+                    callee_app.parameter(callee_binder)
+                else {
+                    return Err("closed forwarded call callee binder is outside its telescope");
+                };
+                let Some(ClosedReachParameter::Machine(caller_binding)) =
+                    application.parameter(caller_binder)
+                else {
+                    return Err("closed forwarded call caller binder is outside its telescope");
+                };
+                if identity(callee_binding.selected_identity)?
+                    != identity(caller_binding.selected_identity)?
+                    || callee_binding.selected_contract_commitment
+                        != caller_binding.selected_contract_commitment
+                {
+                    return Err("closed forwarded call changed its selected callback contract");
+                }
+                forwarded_binders.insert(caller_binder);
+            }
+        }
         let called_binders = application
             .calls
             .iter()
             .map(|call| call.binder)
             .collect::<BTreeSet<_>>();
-        for dependency in &application.dependencies {
-            let Some(ClosedReachParameter::Machine(binding)) = application.parameter(*dependency)
+        let union = application.reach_dependency.evaluate(|dependency| {
+            let Some(ClosedReachParameter::Machine(binding)) = application.parameter(dependency)
             else {
                 return Err("closed reach dependency is outside its machine telescope");
             };
-            if binding.nominal_requirement.is_none() && !called_binders.contains(dependency) {
+            if binding.nominal_requirement.is_none()
+                && !called_binders.contains(&dependency)
+                && !forwarded_binders.contains(&dependency)
+            {
                 return Err("closed reach structural dependency has no exact call occurrence");
             }
-            union.extend(binding.selected_reach.iter().copied());
-        }
-        if union.into_iter().collect::<Vec<_>>() != machine.published_service_ceiling {
+            Ok(binding.selected_reach.as_slice())
+        })?;
+        if union != machine.published_service_ceiling {
             return Err("closed reach finite union differs from its published service row");
         }
         if application

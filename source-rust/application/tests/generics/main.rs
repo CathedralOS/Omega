@@ -4,6 +4,7 @@ mod program;
 mod support;
 
 mod applied_constructors;
+mod binder_contract_dependencies;
 mod declaration_copy_layout;
 mod generic_case_payloads;
 mod generic_parameter_ownership;

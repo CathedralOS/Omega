@@ -1,8 +1,9 @@
 //! The closed service reach of an applied machine.
 use semantic_vocabulary::ServiceId;
 use terminal_psi::{
-    ClosedReachApplication, ClosedReachArgument, ClosedReachCall, ClosedReachCallApplication,
-    ClosedReachCapture, ClosedReachMachineBinding, ClosedReachParameter, ClosedReachSchema,
+    CallSite, ClosedForwardedCall, ClosedReachApplication, ClosedReachArgument, ClosedReachCall,
+    ClosedReachCallApplication, ClosedReachCapture, ClosedReachMachineBinding,
+    ClosedReachParameter, ClosedReachSchema, ContractDependency,
 };
 
 use super::CodecError;
@@ -46,9 +47,12 @@ pub fn encode(
         encode_kinds(writer, &capture.parameter_kinds)?;
         encode_telescope(writer, &capture.telescope)?;
     }
-    encode_service_ceiling(writer, &application.fixed)?;
-    writer.len("reach dependencies", application.dependencies.len())?;
-    for binder in &application.dependencies {
+    encode_service_ceiling(writer, &application.reach_dependency.concrete)?;
+    writer.len(
+        "reach dependencies",
+        application.reach_dependency.parameters.len(),
+    )?;
+    for binder in &application.reach_dependency.parameters {
         writer.u32(*binder);
     }
     writer.len("reach calls", application.calls.len())?;
@@ -65,7 +69,38 @@ pub fn encode(
             }
         }
     }
+    writer.len("forwarded calls", application.forwarded_calls.len())?;
+    for call in &application.forwarded_calls {
+        encode_call_site(writer, call.site);
+        writer.id(call.callee);
+        writer.len("forwarded call bindings", call.bindings.len())?;
+        for &(callee_binder, caller_binder) in &call.bindings {
+            writer.u32(callee_binder);
+            writer.u32(caller_binder);
+        }
+    }
     Ok(())
+}
+
+fn encode_call_site(writer: &mut Writer, site: CallSite) {
+    match site {
+        CallSite::Operation(operation) => {
+            writer.u8(0);
+            writer.id(operation);
+        }
+        CallSite::Edge(edge) => {
+            writer.u8(1);
+            writer.id(edge);
+        }
+    }
+}
+
+fn decode_call_site(reader: &mut Reader<'_>) -> Result<CallSite, CodecError> {
+    match reader.u8()? {
+        0 => Ok(CallSite::Operation(reader.id("OperationId")?)),
+        1 => Ok(CallSite::Edge(reader.id("EdgeId")?)),
+        tag => Err(CodecError::InvalidTag("CallSite", tag)),
+    }
 }
 
 fn encode_kinds(writer: &mut Writer, kinds: &[u8]) -> Result<(), CodecError> {
@@ -155,11 +190,8 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
     let capture = if reader.boolean()? {
         let template_identity = TerminalIdentityIndex(reader.u32()?);
         let template_commitment = reader.array()?;
-        let (
-            template_base_commitment,
-            suspension_dependency,
-            blocking_dependency,
-        ) = decode_operational(reader)?;
+        let (template_base_commitment, suspension_dependency, blocking_dependency) =
+            decode_operational(reader)?;
         Some(ClosedReachCapture {
             template_identity,
             template_commitment,
@@ -183,8 +215,10 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
         parameter_kinds,
         telescope,
         capture,
-        fixed: decode_ids(reader, "ServiceId")?,
-        dependencies: decode_counted(reader, |reader| reader.u32())?,
+        reach_dependency: ContractDependency {
+            concrete: decode_ids(reader, "ServiceId")?,
+            parameters: decode_counted(reader, |reader| reader.u32())?,
+        },
         calls: decode_counted(reader, |reader| {
             Ok(ClosedReachCall {
                 site: InvocationSite::read(reader)?,
@@ -198,6 +232,13 @@ pub fn decode(reader: &mut Reader<'_>) -> Result<Option<ClosedReachApplication>,
                 } else {
                     None
                 },
+            })
+        })?,
+        forwarded_calls: decode_counted(reader, |reader| {
+            Ok(ClosedForwardedCall {
+                site: decode_call_site(reader)?,
+                callee: reader.id("MachineId")?,
+                bindings: decode_counted(reader, |reader| Ok((reader.u32()?, reader.u32()?)))?,
             })
         })?,
     }))
