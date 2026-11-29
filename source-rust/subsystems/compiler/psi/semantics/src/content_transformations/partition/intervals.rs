@@ -103,7 +103,7 @@ impl Bounds {
         Ok(None)
     }
 
-    fn ordered(&self, a: &Term, b: &Term) -> Result<bool, &'static str> {
+    pub(super) fn ordered(&self, a: &Term, b: &Term) -> Result<bool, &'static str> {
         if let Some(order) = self.compare(a, b)? {
             return Ok(order != Ordering::Greater);
         }

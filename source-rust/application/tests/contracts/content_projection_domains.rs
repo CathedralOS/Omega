@@ -553,6 +553,27 @@ Keeper satisfies Move { Move::pass = keep; }
     assert!(receive(&unproved_return).is_err());
 }
 
+#[test]
+fn counted_exchange_preserves_the_total_and_the_distinct_claims() {
+    let source = include_str!("../fixtures/contracts/pass/counted_quantity_partition/main.omg");
+    let inspect = ["psi", "inspect", "--machine", "redistribute"];
+    let (output, report) = program::invoke(source, &inspect);
+    assert!(output.status.success(), "{report}");
+
+    for magnitude in [5, 7] {
+        let wrong = source.replace("count: 6u64", &format!("count: {magnitude}u64"));
+        let (output, report) = program::invoke(&wrong, &inspect);
+        assert!(
+            !output.status.success() && report.contains("total magnitude"),
+            "{report}"
+        );
+    }
+
+    let duplicate = source.replace("old(@right)", "old(@left)");
+    let (output, report) = program::invoke(&duplicate, &inspect);
+    assert!(!output.status.success(), "{report}");
+}
+
 /// A machine that forwards an `Extent` through a boundary call restates the
 /// boundary's interval law as its own: `extent.omg` declares
 /// `Identity(Granted::content(old(@storage)), Granted::content(@result))` on
