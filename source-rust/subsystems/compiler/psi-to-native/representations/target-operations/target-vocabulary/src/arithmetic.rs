@@ -19,7 +19,15 @@ Terminal identity. Keeping each `TrappingForm` as one instruction that branches 
 architectural trap (`brk #0` / `ud2`) preserves a 1-to-1 control-flow correspondence.
 */
 
-use semantic_vocabulary::{IntegerCarrier, IntegerSign, IntegerType};
+use semantic_vocabulary::{
+    ClosedIntegerType, ClosedScalarType, IntegerCarrier, IntegerSign, IntegerType,
+};
+
+/// The fixed integer whose complete bit pattern fits in a 64-bit register.
+pub fn fixed_integer_word(scalar: impl TryInto<ClosedScalarType>) -> Option<ClosedIntegerType> {
+    let integer = scalar.try_into().ok()?.as_integer()?;
+    (integer.carrier() == IntegerCarrier::Fixed && integer.bits() <= 64).then_some(integer)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SaturatingCarrier {
@@ -237,6 +245,36 @@ impl TrappingForm {
 #[cfg(test)]
 mod tests {
     use super::{SaturatingCarrier, TrappingForm, TrappingOperation};
+
+    #[test]
+    fn a_fixed_word_keeps_each_width_that_fits_one_register() {
+        use super::fixed_integer_word;
+        use semantic_vocabulary::{
+            ClosedIntegerType, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+            WidthParameter,
+        };
+
+        let parameter = WidthParameter {
+            owner: MachineId::new(1).unwrap(),
+            value: ValueId::new(2).unwrap(),
+        };
+        for sign in [IntegerSign::Unsigned, IntegerSign::Signed] {
+            for bits in 1..=128 {
+                let integer = IntegerType::new(sign, bits).unwrap();
+                let expected = (bits <= 64).then(|| ClosedIntegerType::try_from(integer).unwrap());
+                assert_eq!(fixed_integer_word(ScalarType::Integer(integer)), expected);
+            }
+            for other in [
+                IntegerType::parameterized(sign, parameter),
+                IntegerType::unbounded(sign),
+            ] {
+                assert_eq!(fixed_integer_word(ScalarType::Integer(other)), None);
+            }
+        }
+        let address = IntegerType::address(64).unwrap();
+        assert_eq!(fixed_integer_word(ScalarType::Integer(address)), None);
+        assert_eq!(fixed_integer_word(ScalarType::Boolean), None);
+    }
 
     #[test]
     fn saturation_requires_a_supported_concrete_fixed_carrier() {

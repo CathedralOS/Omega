@@ -348,11 +348,6 @@ pub(crate) fn trapping_form(
     Some(TrappingForm { operation, carrier })
 }
 
-pub(crate) fn supports_wrapping_division(integer: IntegerType) -> bool {
-    integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-        && scalar_shape(ScalarType::Integer(integer)).is_some()
-}
-
 pub(crate) fn unique_row(
     function: &TargetFunction,
     mut matches: impl FnMut(&TargetUnitOperation) -> bool,

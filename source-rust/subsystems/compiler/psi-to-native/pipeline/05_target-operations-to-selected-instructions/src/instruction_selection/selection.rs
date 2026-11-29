@@ -1342,36 +1342,25 @@ pub(crate) mod integer_conversion {
             return Some(register_form_normalization(scalar));
         }
         let target = scalar.as_integer()?;
-        let fixed = |integer: semantic_vocabulary::ClosedIntegerType| {
-            integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-                && matches!(integer.bits(), 8 | 16 | 32 | 64)
-        };
-        let narrower = match kind {
-            LegalizedScalarInstructionKind::IntegerWiden { source_type, .. } => {
-                let from = *source_type;
-                if !fixed(from)
-                    || !fixed(target)
-                    || !from.as_checking().can_widen_to(target.as_checking())
-                {
-                    return None;
-                }
-                from
+        let source = match kind {
+            LegalizedScalarInstructionKind::IntegerWiden { source_type, .. }
+                if source_type.as_checking().can_widen_to(target.as_checking()) =>
+            {
+                *source_type
             }
-            LegalizedScalarInstructionKind::IntegerExactCast { source_type, .. } => {
-                let from = *source_type;
-                if !crate::instruction_selection::native_geometry::exact_cast_has_native_carriers(
-                    from.as_checking(),
-                    target.as_checking(),
-                ) {
-                    return None;
-                }
-                if from.bits() < target.bits() {
-                    from
-                } else {
-                    target
-                }
-            }
+            LegalizedScalarInstructionKind::IntegerExactCast { source_type, .. } => *source_type,
             _ => return None,
+        };
+        if !crate::instruction_selection::native_geometry::exact_cast_has_native_carriers(
+            source.as_checking(),
+            target.as_checking(),
+        ) {
+            return None;
+        }
+        let narrower = if source.bits() < target.bits() {
+            source
+        } else {
+            target
         };
         Some(
             crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(

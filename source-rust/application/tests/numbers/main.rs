@@ -5,10 +5,12 @@ mod support;
 
 mod anonymous_integer_landing;
 mod executable_quotients;
+mod fixed_word_arithmetic;
 mod mixed_integer_order;
 mod order_case_splits;
 mod out_of_reach_bound_search;
 mod right_shift_tokens;
 mod width_indexed_calls;
+mod word_integer_conversions;
 mod word_saturation;
 mod wrapping_shift_counts;
