@@ -2810,6 +2810,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "selected-instruction-body"
+version = "0.1.0"
+dependencies = [
+ "optimization-core",
+ "physical-program",
+ "register-environment",
+ "selected-instruction-body-issuer",
+ "selected-instructions",
+]
+
+[[package]]
+name = "selected-instruction-body-issuer"
+version = "0.1.0"
+
+[[package]]
 name = "selected-instructions"
 version = "0.1.0"
 dependencies = [
@@ -2864,10 +2879,10 @@ dependencies = [
  "selected-body",
  "selected-body-issuer",
  "selected-instruction-analyses",
+ "selected-instruction-body",
  "selected-instructions",
  "semantic-vocabulary",
  "target",
- "target-operations-to-selected-instructions",
  "target-vocabulary",
  "terminal-psi",
 ]
@@ -3474,6 +3489,8 @@ dependencies = [
  "register-environment",
  "register-model",
  "runtime-abi",
+ "selected-instruction-body",
+ "selected-instruction-body-issuer",
  "selected-instructions",
  "semantic-vocabulary",
  "structural-storage",

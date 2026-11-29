@@ -29,6 +29,8 @@ optimization-core = { path = "../../representations/optimization-records" }
 register-environment = { path = "../../targets/register-environment" }
 register-model = { path = "../../targets/register-model" }
 selected-instructions = { path = "../../representations/selected-instructions" }
+selected-instruction-body = { path = "../../representations/selected-instructions/selection" }
+selected-instruction-body-issuer = { path = "../../representations/selected-instructions/selection/issuer" }
 target = { path = "../../targets/target" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 calling-conventions = { path = "../../targets/calling-conventions" }

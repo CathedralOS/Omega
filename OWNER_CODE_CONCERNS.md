@@ -89,13 +89,6 @@ framework or a list of unimplemented features.
 - Cost: An invocation can acquire executable storage for a machine-indexed finite record even though [the generic binder rules](wiki/spec/language/generics.md#invocation-lifetime-families) limit those indices to proof families for data with declared fields. The storage reader checks the worker's signature but does not require the record to have an executable layout.
 - Reported: 2026-11-28, Codex, while checking the worker selected by the core activation owner.
 
-### Selected optimization still obtains its input from the preceding implementation crate
-- Category: 2. Knowledge crossing a boundary
-- Where: [stage 06 entry](source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions/src/selected_rewrites/selected_optimization.rs#L232), [stage 05 result](source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/selected.rs#L15), and [stage 06 dependency](source-rust/subsystems/compiler/psi-to-native/pipeline/06_selected-instructions-to-selected-instructions/Cargo.toml#L12)
-- Saw: `optimize_selected_instructions` receives stage 05's `StagedOptimizedSelectedInstructions`. Stage 06 links the instruction-selection implementation to extract the selected plan, body facts, environment, optimization settings and receipt. Those records are the handoff, but their admitted wrapper and unpacking API belong to the preceding transformation crate.
-- Cost: the representation directory still does not define this earlier boundary. Publish the admitted stage 05 result in the selected-instructions representation and keep its issuing authority with instruction selection. Stage 06 should consume that product and remain the owner of liveness and range preparation; do not make its completed `SelectedBody` accept missing analyses just to reuse the type at an earlier stage.
-- Reported: 2026-11-27, Codex, while following the same ownership defect upstream after separating the stage 06-to-07 and 07-to-08 products; inspected on `b2e3b070ad832`, no performance measurement.
-
 <a id="resuming-a-typing-from-retained-source-costs-more-than-typing-afresh"></a>
 ### Completing demanded bodies repeats whole-program name resolution
 - Category: 4. Re-deriving
