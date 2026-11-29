@@ -981,6 +981,13 @@ pub(crate) struct Prover<'a> {
     /// An auxiliary sign query can revisit its parent through contradiction
     /// search. The same goal under these unchanged premises supplies no proof.
     active_goals: Vec<Proposition>,
+    /// Shallowest `active_goals` index hit by a cycle during the current subgoal,
+    /// or `usize::MAX` if no ancestor cycle was encountered.
+    active_goal_hit_depth: usize,
+    /// Subgoals that unconditionally failed under this `Prover`'s fixed premises
+    /// (without hitting an ancestor cycle or exhausting step/case budgets), keyed
+    /// by `(case_split, refuting, goal)` -> exact `Unproven` error.
+    failed_goals: std::collections::BTreeMap<(bool, bool, Proposition), Unproven>,
     /// A direct Falsehood or unreachable query already searches these premises
     /// for a contradiction. Repeating that search for another conclusion adds
     /// no information and multiplies work by the order facts at each level.
@@ -1553,6 +1560,8 @@ impl<'a> Prover<'a> {
             case_combinations_exhausted: false,
             active_cuts: Vec::new(),
             active_goals: Vec::new(),
+            active_goal_hit_depth: usize::MAX,
+            failed_goals: std::collections::BTreeMap::new(),
             refuting: false,
             remaining_steps: PROOF_STEP_BUDGET,
             steps_exhausted: false,
@@ -2086,7 +2095,8 @@ impl<'a> Prover<'a> {
     /// A certificate whose conclusion is exactly `goal`: directly, or by a
     /// case split over a disjunctive fact.
     pub(crate) fn prove(&mut self, goal: &Proposition) -> Result<ProofNode, Unproven> {
-        if self.active_goals.contains(goal) {
+        if let Some(index) = self.active_goals.iter().position(|active| active == goal) {
+            self.active_goal_hit_depth = self.active_goal_hit_depth.min(index);
             return Err("recursive goal under unchanged premises");
         }
         let top_level = !self.branch && self.active_goals.is_empty();
@@ -2100,14 +2110,35 @@ impl<'a> Prover<'a> {
             self.steps_exhausted = false;
             self.step_limit = budget;
         }
+        if !top_level
+            && self.active_cuts.is_empty()
+            && let Some(&reason) =
+                self.failed_goals
+                    .get(&(self.case_split, self.refuting, goal.clone()))
+        {
+            return Err(reason);
+        }
         let Some(remaining) = self.remaining_steps.checked_sub(1) else {
             self.steps_exhausted = true;
             return Err(STEPS_EXHAUSTED);
         };
         self.remaining_steps = remaining;
+        let depth = self.active_goals.len();
+        let saved_hit_depth = std::mem::replace(&mut self.active_goal_hit_depth, usize::MAX);
         self.active_goals.push(goal.clone());
         let result = self.prove_goal(goal);
         self.active_goals.pop();
+        let inner_hit_depth = self.active_goal_hit_depth;
+        self.active_goal_hit_depth = saved_hit_depth.min(inner_hit_depth);
+        if let Err(reason) = result
+            && self.active_cuts.is_empty()
+            && !self.steps_exhausted
+            && !self.case_combinations_exhausted
+            && inner_hit_depth >= depth
+        {
+            self.failed_goals
+                .insert((self.case_split, self.refuting, goal.clone()), reason);
+        }
         if top_level && self.steps_exhausted {
             self.activity.exhausted_steps = self.activity.exhausted_steps.saturating_add(budget);
         }

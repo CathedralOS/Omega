@@ -3658,7 +3658,8 @@ pub(crate) fn decide_indexed_cached(
             ) {
                 let goal_copy = goal.clone();
                 let narrowed_copy = narrowed.clone();
-                let evidence = verify(context, id, obligation, goal, narrowed, certificate)?;
+                let evidence =
+                    verify_compacted(context, id, obligation, goal, narrowed, certificate)?;
                 store(&goal_copy, &narrowed_copy, &evidence);
                 return Ok(evidence);
             }
@@ -3681,7 +3682,7 @@ pub(crate) fn decide_indexed_cached(
             )?;
             let goal_copy = goal.clone();
             let full_copy = full.clone();
-            let evidence = verify(context, id, obligation, goal, full, certificate)?;
+            let evidence = verify_compacted(context, id, obligation, goal, full, certificate)?;
             store(&goal_copy, &full_copy, &evidence);
             Ok(evidence)
         }
@@ -3704,7 +3705,8 @@ pub(crate) fn decide_indexed_cached(
             )?;
             let goal_copy = goal.clone();
             let hypotheses_copy = hypotheses.clone();
-            let evidence = verify(context, id, obligation, goal, hypotheses, certificate)?;
+            let evidence =
+                verify_compacted(context, id, obligation, goal, hypotheses, certificate)?;
             store(&goal_copy, &hypotheses_copy, &evidence);
             Ok(evidence)
         }
@@ -5520,7 +5522,43 @@ fn compact_for_verification(hypotheses: &mut Hypotheses, certificate: &mut Certi
 
 /// Keep the actual program-point dependencies beside the kernel's accepted
 /// certificate so a later consumer can reconstruct the same judgment.
+///
+/// The kernel still checks a compacted copy with unreferenced premises pruned,
+/// while the returned `Evidence` keeps the caller's original premise ordinals
+/// so `reverify` can replay the saved certificate against the same view.
 pub(crate) fn verify(
+    context: &PropositionContext,
+    id: MachineId,
+    obligation: ObligationId,
+    goal: Proposition,
+    hypotheses: Hypotheses,
+    certificate: CertificateEnvelope,
+) -> Checked<Evidence> {
+    let mut compacted_hypotheses = hypotheses.clone();
+    let mut compacted_certificate = certificate.clone();
+    compact_for_verification(&mut compacted_hypotheses, &mut compacted_certificate);
+    let fact = verify_certificate(
+        context,
+        id,
+        obligation,
+        &goal,
+        &compacted_hypotheses.assumptions,
+        &compacted_hypotheses.axioms_for(&goal),
+        &compacted_certificate,
+    )?;
+    Ok(Evidence {
+        goal,
+        assumptions: hypotheses.assumption_rows,
+        axioms: hypotheses.axiom_rows,
+        certificate,
+        fact,
+    })
+}
+
+/// Like [`verify`], but retains the compacted premise rows and remapped
+/// certificate in the returned `Evidence` so arrival-evidence caches only
+/// depend on the premises the proof actually referenced.
+fn verify_compacted(
     context: &PropositionContext,
     id: MachineId,
     obligation: ObligationId,
