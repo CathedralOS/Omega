@@ -295,10 +295,9 @@ impl PolicySource<'_> {
         if signature.is_default
             || !signature.conformance_bounds.is_empty()
             || !signature.native_callback_parameters.is_empty()
-            || signature.spelling.is_some()
         {
             return Err(unavailable(
-                "the requirement's complete conformance, spelling, default, or callback contract",
+                "the requirement's complete conformance, default, or callback contract",
             ));
         }
         let exposure = if declaration.is_public {
@@ -361,7 +360,7 @@ impl PolicySource<'_> {
         qualifications.dedup();
         Ok(PackagePolicyTraitRequirement {
             identity: self.nominal(signature.symbol)?,
-            spelling: None,
+            spelling: signature.spelling,
             has_default_realization: false,
             lifetime_parameter_count: metadata.lifetime_parameter_count,
             type_parameters,

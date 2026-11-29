@@ -1492,7 +1492,6 @@ impl PolicySource<'_> {
             };
         }
         unretained!(signature.conformance_bounds);
-        unretained!(signature.spelling, signature.spelling.is_some());
         unretained!(signature.is_default, signature.is_default);
         unretained!(signature.native_callback_parameters);
         unretained!(

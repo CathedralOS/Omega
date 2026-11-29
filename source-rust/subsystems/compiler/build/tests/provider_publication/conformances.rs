@@ -59,3 +59,93 @@ public Direct satisfies Parent<u16, Wrapped<u32>> { machine get(value: u16) -> u
     assert_eq!(parent.declaring_trait_arguments, direct.arguments);
     assert_eq!(inherited.requirements, direct.requirements);
 }
+
+#[test]
+fn public_trait_requirements_retain_their_declared_operator_spellings() {
+    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-trait-operator-spelling",
+        false,
+    )
+    .unwrap();
+    let root = temporary.path();
+    let build = root.join("build.omg");
+    std::fs::write(
+        &build,
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "arithmetic" };
+    Build::select_provider::<|app|::Ops, |app|::Choice>(builder, linux_x86_64);
+}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.omg"),
+        r#"
+public data Meter [copy] { raw: u32; }
+public boundary trait Ops {
+    machine + sum(left: Meter, right: Meter) -> u32 reaches none terminates crashes none;
+    machine scale(value: Meter) -> u32 reaches none terminates crashes none;
+}
+public trait Compare {
+    machine == same(left: Meter, right: Meter) -> bool reaches none terminates crashes none;
+    machine measure(value: Meter) -> u32 reaches none terminates crashes none;
+}
+machine add(left: Meter, right: Meter) -> u32 satisfies Ops::sum { left.raw +% right.raw }
+machine double(value: Meter) -> u32 satisfies Ops::scale { value.raw +% value.raw }
+Choice satisfies Ops {
+    Ops::sum = add;
+    Ops::scale = double;
+}
+public machine combine(left: Meter, right: Meter) -> u32 reaches Ops {
+    Ops::sum(left, right) +% Ops::scale(left)
+}
+"#,
+    )
+    .unwrap();
+    let policy = reviewed_policy(&build, TargetProfile::LinuxX64).policy;
+    let bytes = policy.canonical_bytes().unwrap();
+    let saved = PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).unwrap();
+    let [plan] = saved.selected_providers.plans.as_slice() else {
+        panic!("expected one selected provider plan")
+    };
+    let requirement_named = |path: &str| {
+        saved
+            .public_api
+            .traits
+            .iter()
+            .flat_map(|row| &row.requirements)
+            .find(|row| row.identity.path == path)
+            .unwrap()
+    };
+    let check_boundary = |path: &str, expected: Option<language_core::OperatorSpelling>| {
+        let requirement = requirement_named(path);
+        let method = plan
+            .methods
+            .iter()
+            .find(|row| row.requirement == requirement.identity)
+            .unwrap();
+        let callable = saved
+            .callables
+            .callables
+            .iter()
+            .find(|row| row.identity == requirement.identity)
+            .unwrap();
+        assert_eq!(requirement.spelling, expected);
+        assert_eq!(callable.spelling, expected);
+        assert_eq!(callable.parameters, requirement.parameters);
+        assert_eq!(method.signature.parameters, requirement.parameters);
+    };
+    check_boundary(
+        "main.omg::Ops::sum",
+        Some(language_core::OperatorSpelling::Add),
+    );
+    check_boundary("main.omg::Ops::scale", None);
+    assert_eq!(
+        requirement_named("main.omg::Compare::same").spelling,
+        Some(language_core::OperatorSpelling::Equal)
+    );
+    assert_eq!(
+        requirement_named("main.omg::Compare::measure").spelling,
+        None
+    );
+}
