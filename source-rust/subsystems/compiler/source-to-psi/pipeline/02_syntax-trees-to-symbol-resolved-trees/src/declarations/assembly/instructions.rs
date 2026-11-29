@@ -482,6 +482,7 @@ pub(super) fn prepare_instruction(
                         guard: TransitionGuardNode::Always,
                         proof_selectors: HandleSpan::empty(),
                         exit: TransitionExit::Ordinary,
+                        subject_count: 0,
                         ends_dispatch: true,
                         source_span: Default::default(),
                     })),

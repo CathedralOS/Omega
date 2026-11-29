@@ -1,0 +1,43 @@
+data Choice [copy] { case Item(value: u64); case Empty; }
+machine choose(left: @Choice, right: @Choice) -> u64 {
+    transition (left, right) {
+        (Choice::Empty, _) -> answer(1u64),
+        (Choice::Item { value as a }, Choice::Item { value as b }) if a == b -> answer(8u64),
+        (Choice::Item { value }, Choice::Empty) -> answer(value),
+        (Choice::Item { value as a }, Choice::Item { value as b }) -> answer(a ^ b),
+    }
+    machine answer(v: u64) -> u64 { v }
+}
+
+machine take(bits: @mutable u64) -> bool {
+    let old: u64 = $bits;
+    $bits = old >> 1u64;
+    (old & 1u64) == 1u64
+}
+machine classify(bits: @mutable u64) -> u64 {
+    transition (take(bits), take(bits)) {
+        (true, true) -> answer(1u64),
+        (true, false) if $bits == 0u64 -> answer(1u64),
+        (true, false) -> answer(2u64),
+        (false, true) -> answer(3u64),
+        (false, false) -> answer(4u64),
+    }
+    machine answer(value: u64) -> u64 { value }
+}
+
+machine main() crashes Trap {
+    let a: Choice = Choice::Item { value: 4u64 };
+    let b: Choice = Choice::Item { value: 2u64 };
+    let empty: Choice = Choice::Empty;
+    let mutable bits: u64 = 25u64;
+    let first: u64 = classify(@mutable bits);
+    let after_first: u64 = bits;
+    let second: u64 = classify(@mutable bits);
+    transition first == 2u64 && after_first == 6u64 && second == 3u64 && bits == 1u64
+        && choose(@empty, @b) == 1u64 && choose(@empty, @empty) == 1u64
+        && choose(@a, @b) == 6u64 && choose(@a, @a) == 8u64 && choose(@a, @empty) == 4u64 {
+        true -> done(), false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

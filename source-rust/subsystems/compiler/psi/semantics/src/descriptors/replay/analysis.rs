@@ -523,6 +523,36 @@ impl<'a> DescriptorAnalysis<'a> {
             .collect()
     }
 
+    /// Remove lenders whose captured address and type match this initializer.
+    /// An unresolved initializer supplies no evidence for any pending lender.
+    pub(crate) fn match_reference_initializer(
+        &mut self,
+        machine: MachineId,
+        at: DescriptorPosition,
+        input: &DescriptorLocation,
+        reference: semantic_vocabulary::StructuralTypeId,
+        pending: &mut std::collections::BTreeSet<&(
+            PlaceId,
+            Vec<terminal_psi::StructuralPathSegment>,
+        )>,
+    ) -> Option<bool> {
+        if let Some(captures) = self.local_reference_homes(machine, at, input) {
+            let types = self.replay.types;
+            let flow = self.replay.machine(machine)?;
+            for capture in &captures {
+                if crate::reference_source_projection_compatible(
+                    types.iter(),
+                    *flow.place_types.get(&capture.0)?,
+                    &capture.1,
+                    reference,
+                ) {
+                    pending.remove(capture);
+                }
+            }
+        }
+        Some(pending.is_empty())
+    }
+
     /// One complete captured storage address, including indexed backing.
     /// Unknown or competing addresses cannot establish a singular projection.
     pub fn storage_projection(

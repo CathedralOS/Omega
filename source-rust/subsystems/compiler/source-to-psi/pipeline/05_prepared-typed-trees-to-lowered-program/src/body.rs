@@ -1281,7 +1281,10 @@ pub(crate) fn scalar_clause_value(
                     scalar_type,
                 }
             }
-            ClauseOperand::Input(_) | ClauseOperand::Formal(_) | ClauseOperand::FloatMeaning(_) => {
+            ClauseOperand::Input(_)
+            | ClauseOperand::Formal(_)
+            | ClauseOperand::MathematicalApplication { .. }
+            | ClauseOperand::FloatMeaning(_) => {
                 return None;
             }
         };

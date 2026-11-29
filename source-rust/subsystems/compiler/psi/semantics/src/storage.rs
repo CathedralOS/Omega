@@ -19,3 +19,17 @@ pub(crate) mod storage_dependencies;
 pub(crate) mod storage_regions;
 pub(crate) mod structural_locals;
 pub(crate) mod zero_valid_storage;
+
+pub(crate) fn storage_use_root(
+    used: terminal_psi::StructuralStorageUse<'_>,
+) -> Option<semantic_vocabulary::PlaceId> {
+    use terminal_psi::StructuralStorageUse;
+    match used {
+        StructuralStorageUse::Place(root)
+        | StructuralStorageUse::Canonical { root, .. }
+        | StructuralStorageUse::ObservedField { root, .. } => Some(root),
+        StructuralStorageUse::Projection(projection) => Some(projection.root),
+        StructuralStorageUse::Element { descriptor, .. } => Some(descriptor.root),
+        StructuralStorageUse::Type(_) => None,
+    }
+}

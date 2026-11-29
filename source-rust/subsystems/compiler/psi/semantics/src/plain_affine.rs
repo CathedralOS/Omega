@@ -445,6 +445,29 @@ enum Decomposition {
     QualifiedRoot,
 }
 
+/// A qualification below a reference belongs to its backing. A consuming
+/// pattern partitions only the wrapper's owned components. The ordinary
+/// loan and handback checks still apply to its reference fields.
+fn owned_qualification_region(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    root: semantic_vocabulary::StructuralTypeId,
+    path: &[terminal_psi::StructuralPathSegment],
+) -> Option<Option<Vec<Segment>>> {
+    if let Some(at) = path
+        .iter()
+        .position(|step| *step == terminal_psi::StructuralPathSegment::Referent)
+        && let Some((_, descriptor)) =
+            crate::canonical_static_projection(types.iter(), root, &path[..at])
+        && matches!(
+            descriptor.shape,
+            terminal_psi::StructuralTypeShape::Reference { .. }
+        )
+    {
+        return None;
+    }
+    Some(crate::canonical_inline_region(types.iter(), root, path))
+}
+
 impl Decomposition {
     /// Keep the whole restriction when a projection cannot be resolved to an
     /// inline storage region (for example, membership of every array element).
@@ -669,18 +692,6 @@ fn index(raw: u64) -> Result<usize, Error> {
         .ok()
         .and_then(|raw| raw.checked_sub(1))
         .ok_or(Error::malformed("zero or oversized dense identity"))
-}
-
-fn storage_root(used: terminal_psi::StructuralStorageUse<'_>) -> Option<PlaceId> {
-    use terminal_psi::StructuralStorageUse;
-    match used {
-        StructuralStorageUse::Place(root)
-        | StructuralStorageUse::Canonical { root, .. }
-        | StructuralStorageUse::ObservedField { root, .. } => Some(root),
-        StructuralStorageUse::Projection(projection) => Some(projection.root),
-        StructuralStorageUse::Element { descriptor, .. } => Some(descriptor.root),
-        StructuralStorageUse::Type(_) => None,
-    }
 }
 
 // Cleanup is output of this analysis, never an observation that keeps its
@@ -968,7 +979,7 @@ fn live_entries(
                 .kind
                 .storage_uses()
                 .into_iter()
-                .filter_map(|(storage, _)| storage_root(storage))
+                .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
             {
                 observe(before, used)?;
             }
@@ -1163,7 +1174,7 @@ pub fn borrowed_address_liveness(
                 .kind
                 .storage_uses()
                 .into_iter()
-                .filter_map(|(storage, _)| storage_root(storage))
+                .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
             {
                 retain(place, position);
             }
@@ -1992,12 +2003,11 @@ fn walk(
             protect(parameter.place, None)?;
         } else {
             for row in &parameter.projected_qualifications {
-                let path = crate::canonical_inline_region(
-                    types.iter(),
-                    parameter.structural_type,
-                    &row.path,
-                );
-                protect(parameter.place, path)?;
+                if let Some(path) =
+                    owned_qualification_region(types, parameter.structural_type, &row.path)
+                {
+                    protect(parameter.place, path)?;
+                }
             }
         }
         let required = machine
@@ -2054,12 +2064,11 @@ fn walk(
                 protect(result.place, None)?;
             } else {
                 for row in &result.projected_qualifications {
-                    let path = crate::canonical_inline_region(
-                        types.iter(),
-                        result.structural_type,
-                        &row.path,
-                    );
-                    protect(result.place, path)?;
+                    if let Some(path) =
+                        owned_qualification_region(types, result.structural_type, &row.path)
+                    {
+                        protect(result.place, path)?;
+                    }
                 }
             }
             if !(result.is_affine_plain() || result.is_unrestricted_plain())

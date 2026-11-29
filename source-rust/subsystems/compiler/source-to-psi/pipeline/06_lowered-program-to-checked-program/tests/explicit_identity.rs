@@ -281,6 +281,24 @@ fn the_returned_comparison_is_the_operation_on_the_same_values() {
 /// source identity"): not IEEE `==`, and not the payload-erased meaning.
 const PROOF: &str = "use {omega}/language/core/foundation.omg as proof;\n";
 
+#[test]
+fn identity_keeps_the_element_type_of_a_specialized_record() {
+    let source = "data Cell<T> { value: T; }
+machine reflexive<T>(xs: @Cell<T>, ys: @Cell<T>) ensures |proof|::Identity::<Cell<T>>($xs, $xs) {}
+machine demand(xs: @Cell<u64>, ys: @Cell<u64>) { reflexive::<u64>(xs, ys); }";
+    accepted(&proof(source));
+    let wrong_carrier = proof(&source.replace("Identity::<Cell<T>>", "Identity::<Cell<bool>>"));
+    refused_before_checking(
+        &wrong_carrier,
+        "Identity operand has no exact input observation",
+    );
+    let wrong = proof(&source.replace("($xs, $xs)", "($xs, $ys)"));
+    assert!(
+        matches!(checked(&wrong), Ok(Verdict::Rejected(_))),
+        "the second cell is independent"
+    );
+}
+
 fn proof(program: &str) -> String {
     format!("{PROOF}{program}")
 }

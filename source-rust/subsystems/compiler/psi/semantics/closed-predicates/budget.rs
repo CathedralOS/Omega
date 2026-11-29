@@ -89,9 +89,11 @@ impl PredicateBudget {
                         semantic_vocabulary::ClauseOperand::Scalar(term) => {
                             self.scalar(term, depth + 1)?
                         }
-                        semantic_vocabulary::ClauseOperand::Application { arguments, .. } => {
-                            self.count(arguments.len())?
-                        }
+                        semantic_vocabulary::ClauseOperand::Application { arguments, .. }
+                        | semantic_vocabulary::ClauseOperand::MathematicalApplication {
+                            arguments,
+                            ..
+                        } => self.count(arguments.len())?,
                         semantic_vocabulary::ClauseOperand::Input(subject) => {
                             self.count(subject.path().len())?
                         }

@@ -79,6 +79,7 @@ impl PackagePolicyDataShape {
     field_projection_accessors!(copied lifetime_parameter_count: usize);
     field_projection_accessors!(sliced type_parameters: &[PackagePolicyTypeParameter]);
     field_projection_accessors!(borrowed kind: &PackageReviewDataKind);
+    field_projection_accessors!(optional cleanup: Option<&PackageReviewNominalIdentity>);
     field_projection_accessors!(copied supply: language_core::DataSupplyMode);
     field_projection_accessors!(copied properties: PackageReviewDataProperties);
     field_projection_accessors!(copied zero_gated: bool);

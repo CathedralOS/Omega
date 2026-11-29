@@ -2943,7 +2943,10 @@ fn adapt(
                             .subject
                             .path
                             .contains(&StructuralPathSegment::Referent)
-                        || !cleanup.claim_transfers.is_empty()
+                        || cleanup
+                            .claim_transfers
+                            .iter()
+                            .any(|transfer| transfer.argument_index != 0)
                     {
                         return None;
                     }

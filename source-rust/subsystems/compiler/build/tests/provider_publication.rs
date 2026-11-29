@@ -1451,6 +1451,11 @@ public boundary trait Framed<Frame> {
     machine send<const Count: u64>(text: @[u8; Count]) -> u64
     requires Count > 0 requires text[Count - 1] == 0 reaches none crashes none;
 }
+public data Socket [linear] dropped by close_socket { handle: u64; }
+machine close_socket(socket: Socket) { let Socket { handle } = move socket; }
+public boundary trait ReferenceOrder {
+    machine compare(first: @u64, second: @u64) requires $first < $second reaches none crashes none;
+}
 "#,
     )
     .unwrap();
@@ -1462,6 +1467,47 @@ public boundary trait Framed<Frame> {
     policy
         .validate_package_membership(|owner| owner == policy.package, Default::default())
         .unwrap();
+    assert!(
+        policy
+            .canonical_text()
+            .unwrap()
+            .contains("main.omg::close_socket")
+    );
+    let socket = policy
+        .public_data()
+        .iter()
+        .find(|data| data.identity.path == "main.omg::Socket")
+        .unwrap();
+    assert_eq!(
+        socket.cleanup.as_ref().unwrap().path,
+        "main.omg::close_socket"
+    );
+    let reference_order = policy
+        .public_api
+        .traits
+        .iter()
+        .find(|row| row.identity.path == "main.omg::ReferenceOrder")
+        .unwrap();
+    let [compare] = reference_order.requirements.as_slice() else {
+        panic!("expected compare");
+    };
+    let dereference = |ordinal| Expression::Unary {
+        operator: review_evidence::record::PackageReviewContractUnaryOperator::Dereference,
+        operand: Box::new(Expression::Parameter(ordinal)),
+    };
+    let [contract] = compare.contracts.as_slice() else {
+        panic!("expected one reference precondition");
+    };
+    assert_eq!(contract.kind, PackageReviewContractKind::Requires);
+    assert_eq!(
+        contract.fact,
+        PackageReviewContractFact::Expression(Expression::Binary {
+            meaning: review_evidence::record::PackageReviewContractOperatorMeaning::Builtin,
+            operator: PackageReviewContractBinaryOperator::Less,
+            left: Box::new(dereference(0)),
+            right: Box::new(dereference(1)),
+        })
+    );
     for (path, count_binder) in [("main.omg::Receiver", 0), ("main.omg::Framed", 1)] {
         let owner = policy
             .public_api

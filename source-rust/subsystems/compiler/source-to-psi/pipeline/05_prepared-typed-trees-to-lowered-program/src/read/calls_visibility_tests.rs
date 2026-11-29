@@ -822,6 +822,43 @@ fn a_build_boundary_publishes_its_own_complete_service_contract() {
 }
 
 #[test]
+fn a_build_reader_cannot_nominate_its_private_boundary_as_a_product_policy() {
+    use super::calling::{CallingPolicySelections, SourceCallingPolicies};
+    use crate::source_state::trait_definition::AppliedTraitScope;
+
+    let fixture = Fixture::with_scope_and_effects(true, false, false, DependencyScope::Build);
+    let typed = &fixture.typed;
+    let owner = typed.trait_definition_by_symbol(fixture.owner).unwrap();
+    let applications = [AppliedTraitScope::abstract_scope(owner).environment()];
+    let selections = CallingPolicySelections {
+        source: typed,
+        applications: &applications,
+        entries: &[],
+    };
+    let mut program = Program::with_captures(
+        typed,
+        false,
+        DependencyScope::Build,
+        crate::shared_reading(typed),
+    );
+    let mut policies = SourceCallingPolicies::default();
+    let refusal = program
+        .prepare_calling_policies(
+            semantic_vocabulary::MachineId::new(1).unwrap(),
+            Some(selections),
+            &mut policies,
+        )
+        .expect_err("nominating a Product policy cannot consult a private Build declaration");
+    assert!(
+        refusal
+            .detail
+            .contains("outside the Product dependency scope"),
+        "{}",
+        refusal.detail
+    );
+}
+
+#[test]
 fn service_metadata_refuses_lost_provenance_in_a_tree_with_sources() {
     let fixture = Fixture::with_owner_provenance(true, false, false, DependencyScope::Build, false);
     assert!(fixture.typed.symbols.source_files().next().is_some());

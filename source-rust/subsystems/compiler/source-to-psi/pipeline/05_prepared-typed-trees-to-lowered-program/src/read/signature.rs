@@ -183,6 +183,7 @@ impl Program<'_> {
             bodies,
             satisfactions,
             signature: MathematicalSignature::default(),
+            type_parameters: vec![None; self.mathematical_type_binders.len()],
             data: Vec::new(),
             boolean: None,
             function_types: Default::default(),
@@ -733,6 +734,7 @@ struct HeldPremise {
 }
 
 struct Converter<'p, 't> {
+    type_parameters: Vec<Option<u32>>,
     program: &'p Program<'t>,
     bodies: &'p IdTable<MachineId, Body>,
     satisfactions: &'p [Satisfaction],
@@ -4183,6 +4185,33 @@ impl<'p> Converter<'p, '_> {
     /// `bool`, which an admitted total computation may return
     /// (mathematical_bindings.md). Every other scalar is refused.
     fn ty(&mut self, id: MachineId, value_type: ValueType) -> Checked<(TermHandle, u32)> {
+        if let Some(rigid) = self.program.logical_parameter(value_type) {
+            let position = rigid.0 as usize;
+            let symbol = *self
+                .program
+                .mathematical_type_binders
+                .get(position)
+                .ok_or_else(|| unserved(id, "mathematical type parameter has no source binder"))?;
+            let entry = match self.type_parameters[position] {
+                Some(entry) => entry,
+                None => {
+                    let ty = self
+                        .signature
+                        .arena
+                        .insert(Term::Sort(Sort::Type(Level::Constant(0))));
+                    let entry = self.push(
+                        Declaration::assumption(0, ty),
+                        SignatureEntryKind::TypeParameter {
+                            declaration: symbol,
+                        },
+                        self.name(symbol),
+                    );
+                    self.type_parameters[position] = Some(entry);
+                    entry
+                }
+            };
+            return Ok((self.constant(entry), entry));
+        }
         if value_type == ValueType::plain(ScalarType::Boolean) {
             let entry = self.boolean(id)?;
             return Ok((self.constant(entry), entry));
@@ -8373,6 +8402,19 @@ impl<'p> Converter<'p, '_> {
         let Some((machine, _)) = program.symbols.iter().find(|(_, known)| **known == member) else {
             return Ok(Vec::new());
         };
+        self.owed_by_machine(id, machine, operands)
+    }
+
+    fn owed_by_machine(
+        &mut self,
+        id: MachineId,
+        machine: MachineId,
+        operands: &[TermHandle],
+    ) -> Checked<Vec<TermHandle>> {
+        if self.stating_premises {
+            return Ok(Vec::new());
+        }
+        let program = self.program;
         let called = program.machine_signature(machine)?;
         if called.requires.is_empty() {
             return Ok(Vec::new());
@@ -8445,7 +8487,14 @@ impl<'p> Converter<'p, '_> {
         let mut carriers = Vec::with_capacity(values.len());
         for value in values {
             carriers.push(match value.carrier {
-                ClauseCarrier::Structural(record) => self.data(id, record)?,
+                ClauseCarrier::Structural(record) => self.ty(id, ValueType::record(record))?.1,
+                ClauseCarrier::Parameter(parameter) => {
+                    self.ty(
+                        id,
+                        ValueType::Rigid(terminal_check_tables::values::RigidType(parameter)),
+                    )?
+                    .1
+                }
                 ClauseCarrier::Scalar(ScalarType::Boolean) => self.boolean(id)?,
                 ClauseCarrier::Scalar(ScalarType::Callable(contract)) => {
                     self.function_type(id, contract)?
@@ -8526,6 +8575,17 @@ impl<'p> Converter<'p, '_> {
                     .and_then(|formal| formals.get(formal))
                     .copied()
                     .ok_or_else(|| unserved(id, "law names storage outside its formals"))?,
+                ClauseOperand::MathematicalApplication { machine, arguments } => {
+                    let head = self.function(*machine)?;
+                    let mut actuals: Vec<_> = arguments
+                        .iter()
+                        .map(|&argument| terms[argument as usize])
+                        .collect();
+                    let witnesses = self.owed_by_machine(id, *machine, &actuals)?;
+                    actuals.extend(witnesses);
+                    let head = self.constant(head);
+                    self.signature.arena.apply_arguments(head, &actuals)
+                }
                 ClauseOperand::Application {
                     declaration,
                     arguments,

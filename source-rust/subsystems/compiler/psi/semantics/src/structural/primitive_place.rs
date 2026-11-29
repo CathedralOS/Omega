@@ -27,6 +27,21 @@ pub(crate) fn primitive_operation_projection_type<'a>(
     primitive_projection_type(declarations, root, &path)
 }
 
+/// A primitive store changes a scalar in one storage region. After a reference
+/// crossing it cannot consume its container's owned value or content claims.
+/// The storage path and its write authority are checked independently.
+pub fn primitive_store_preserves_custody(
+    multiplicity: terminal_psi::StructuralMultiplicity,
+    has_claims: bool,
+    path: &[StructuralPathSegment],
+) -> bool {
+    use terminal_psi::StructuralMultiplicity;
+    path.contains(&StructuralPathSegment::Referent)
+        || (!has_claims
+            && (multiplicity == StructuralMultiplicity::Unrestricted
+                || (multiplicity == StructuralMultiplicity::Affine && !path.is_empty())))
+}
+
 pub fn primitive_projection_type<'a>(
     declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,

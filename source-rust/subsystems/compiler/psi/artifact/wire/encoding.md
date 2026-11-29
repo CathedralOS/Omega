@@ -2756,18 +2756,19 @@ by boundary machine id, then provider identity, then selecting declaration, then
 candidate machine id.
 
 Machine proof contracts and boundary declarations encode separate counted
-lists for input and normal-result domain memberships. An input row names one
-formal or a projection of it. A result row names the normal result or a
-projection of it. Both lists use the same row encoding: a scalar term and
+lists for entry and normal-return domain memberships. An entry row names one
+formal or a projection of it. A normal-return row names the result, a formal,
+or a projection of either. Both lists use the same row encoding: a scalar term and
 scalar domain, or a structural root, canonical path, content version and
 structural domain. Each list is strictly increasing. The declared types and
 overload keys stay the same. Predicates remain ordinary requirements or
 guarantees, and checked bodies must establish the promised facts after cleanup.
 
 Each service method encodes its membership list in public parameter order,
-followed by normal-result memberships. A row starts with a one-byte subject tag:
-`1` for the normal result, or `2` followed by a little-endian `u32` input
-ordinal. Next come the counted path and the canonical domain application
+followed by result memberships and then normal-return input memberships. A row
+starts with a one-byte subject tag. Tag `1` selects the normal result. Tags `2`
+and `3` select an input on entry and on normal return, respectively. Both input
+tags carry a little-endian `u32` ordinal. Next come the counted path and the canonical domain application
 identity. Field and case steps retain named or numbered member identities;
 fixed indices retain their exact integer. Receivers validate the input ordinal
 or result presence against the signature. Native checks compare the complete

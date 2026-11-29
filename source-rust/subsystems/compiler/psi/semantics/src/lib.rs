@@ -245,9 +245,10 @@ pub use structural::primitive_place::{
     canonical_primitive_read_path, canonical_primitive_read_type, canonical_read_projection,
     canonical_static_projection, inline_descriptor_type, preceding_collection_length,
     primitive_projection_declaration, primitive_projection_restriction, primitive_projection_type,
-    primitive_read_projection_type, projection_stays_in_inline_storage,
-    runtime_read_projection_tip, runtime_structural_copy_type, runtime_structural_path_tip,
-    scalar_index_bound, stored_descriptor_paths, visit_runtime_index_goals,
+    primitive_read_projection_type, primitive_store_preserves_custody,
+    projection_stays_in_inline_storage, runtime_read_projection_tip, runtime_structural_copy_type,
+    runtime_structural_path_tip, scalar_index_bound, stored_descriptor_paths,
+    visit_runtime_index_goals,
 };
 pub(crate) use structural::primitive_place::{
     byte_carrier_geometry_matches, primitive_operation_projection_type, primitive_read_field,

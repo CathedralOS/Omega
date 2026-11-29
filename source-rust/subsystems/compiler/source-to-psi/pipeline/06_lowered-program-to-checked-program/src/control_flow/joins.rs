@@ -263,18 +263,12 @@ fn available_place(
         .is_some_and(|formal| formal.place == place && formal.position == position)
 }
 
-/// A join can name an integer result or a scalar snapshot established on a
-/// call's normal return when that operation dominates the join. For example,
-/// a guard after a callback can describe the exact contents it returned even
-/// if one arm of `&&` never reads them. Later reads still have to find their
-/// reaching value independently.
-///
-/// Only integers are admitted, because they carry the bounds a guard
-/// establishes. A dominating Boolean result adds no bound, only another
-/// alternative per arrival: `left == right && count == 2` over byte views
-/// then left a predicate whose case split exhausted the prover's bounded
-/// disjunction search (`byte_view_elements.rs`). Leaving a value out only
-/// weakens the predicate.
+/// An arrival may name a dominating integer, the case at an established
+/// storage boundary, or a Boolean returned by an external operation. A
+/// second call can return a different Boolean, so its own identity matters.
+/// Expand computed Boolean comparisons into facts about their operands.
+/// Keeping those intermediate results too introduces redundant alternatives
+/// when the prover splits a join over a byte-view comparison.
 fn available_value(
     lowered: &TerminalMachine,
     tables: &MachineTables,
@@ -295,19 +289,42 @@ fn available_value(
         .map(|row| (row.origin, row.scalar_type))
     {
         Some((ValueOrigin::MachineParameter { .. }, _)) => true,
-        Some((ValueOrigin::StorageContent { place, after: None }, _)) => {
-            match crate::places::content_root_kind(lowered, tables, place) {
-                Some(StructuralPlaceKind::Parameter { .. }) => true,
-                Some(StructuralPlaceKind::BlockParameter { block: owner, .. }) => {
-                    owner == block || dominates(ProgramPoint::BlockEntry(owner))
-                }
-                _ => false,
+        Some((
+            ValueOrigin::StorageContent { place, after: None }
+            | ValueOrigin::StorageCase {
+                place, after: None, ..
+            },
+            _,
+        )) => match crate::places::content_root_kind(lowered, tables, place) {
+            Some(StructuralPlaceKind::Parameter { .. }) => true,
+            Some(StructuralPlaceKind::BlockParameter { block: owner, .. }) => {
+                owner == block || dominates(ProgramPoint::BlockEntry(owner))
             }
+            _ => false,
+        },
+        Some((ValueOrigin::Operation(operation), ScalarType::Boolean)) => {
+            let point = ProgramPoint::AfterOperation(operation);
+            dominates(point)
+                && dominating_bindings
+                    .and_then(|graph| graph.locate(point).ok())
+                    .and_then(|(owner, after)| {
+                        crate::arrivals::block(lowered, owner)?
+                            .operations
+                            .get(after.checked_sub(1)?)
+                    })
+                    .is_some_and(|operation| operation.kind.external_reach().is_some())
         }
         Some((ValueOrigin::BlockParameter { block: owner, .. }, _)) => {
             owner == block || dominates(ProgramPoint::BlockEntry(owner))
         }
-        Some((ValueOrigin::Operation(operation), ScalarType::Integer(_)))
+        Some((
+            ValueOrigin::StorageCase {
+                after: Some(operation),
+                ..
+            },
+            ScalarType::Boolean,
+        ))
+        | Some((ValueOrigin::Operation(operation), ScalarType::Integer(_)))
         | Some((
             ValueOrigin::StorageContent {
                 after: Some(operation),

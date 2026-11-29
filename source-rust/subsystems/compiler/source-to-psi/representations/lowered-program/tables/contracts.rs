@@ -423,6 +423,8 @@ pub struct StaticConformanceQuestion {
     pub requirement: SymbolHandle,
     pub application: String,
     pub implementation: StaticImplementation,
+    /// Checking formals supplied by the selected machine application after its ordinary inputs.
+    pub captured_scalars: Vec<semantic_vocabulary::ScalarType>,
     pub required: CallableHeader,
     pub envelope: StaticCallableEnvelope,
     pub provider: Option<StaticProviderCandidate>,

@@ -31,6 +31,13 @@ pub enum ClauseOperand {
         declaration: ClauseDeclaration,
         arguments: Vec<u32>,
     },
+    /// A mathematical function at the checking instance selected by its
+    /// static type arguments. The lowered-form checker consumes its proof;
+    /// this operand has no executable meaning.
+    MathematicalApplication {
+        machine: crate::MachineId,
+        arguments: Vec<u32>,
+    },
     /// A meaning projection of a float, or a float-semantics catalog
     /// application whose meaning operands name earlier values.
     FloatMeaning(FloatMeaningClauseValue),
@@ -146,6 +153,7 @@ impl ClauseIdentity {
                     }
                 }
                 ClauseOperand::Application { arguments, .. }
+                | ClauseOperand::MathematicalApplication { arguments, .. }
                     if arguments.iter().any(|&arg| arg as usize >= position) =>
                 {
                     return Err(invalid());

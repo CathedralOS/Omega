@@ -803,8 +803,7 @@ fn a_prepared_execution_owner_cannot_escape_its_backing() {
         if may_return {
             judgment.expect("the caller's backing can accompany the returned owner");
         } else {
-            let error = judgment
-                .expect_err("a local array cannot accompany the returned owner");
+            let error = judgment.expect_err("a local array cannot accompany the returned owner");
             let detail = format!("{error:?}").to_lowercase();
             assert!(
                 detail.contains("lifetime")
@@ -847,8 +846,8 @@ fn stepping_keeps_the_original_backing_live_in_both_outcomes() {
             let encoded = terminal_codec::encode_module(accepted.module()).unwrap();
             terminal_codec::decode_module(&encoded).unwrap();
         } else {
-            let error = judgment
-                .expect_err("the completed or parked owner cannot export stack backing");
+            let error =
+                judgment.expect_err("the completed or parked owner cannot export stack backing");
             let detail = format!("{error:?}").to_lowercase();
             assert!(
                 detail.contains("lifetime")
@@ -894,8 +893,7 @@ fn a_stepped_worker_returns_its_input_reference_with_the_original_lifetime() {
             let encoded = terminal_codec::encode_module(accepted.module()).unwrap();
             terminal_codec::decode_module(&encoded).unwrap();
         } else {
-            let error = judgment
-                .expect_err("a wrapper cannot export its local through the worker");
+            let error = judgment.expect_err("a wrapper cannot export its local through the worker");
             let detail = format!("{error:?}").to_lowercase();
             assert!(
                 detail.contains("lifetime")
@@ -937,8 +935,7 @@ fn two_ready_owners_need_independent_live_backing() {
         if independent {
             verdict.expect("separate mutable inputs may fund two owners");
         } else {
-            let error = verdict
-                .expect_err("two live ready owners cannot hold the same backing");
+            let error = verdict.expect_err("two live ready owners cannot hold the same backing");
             let detail = format!("{error:?}").to_lowercase();
             assert!(
                 detail.contains("borrow")

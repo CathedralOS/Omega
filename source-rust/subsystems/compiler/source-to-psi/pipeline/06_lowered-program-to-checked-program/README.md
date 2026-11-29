@@ -96,7 +96,10 @@ per case, over an arbitrary value of that case, and assembles the cases into
 one induction. A case is proved by normalizing both sides with the kernel and
 rewriting with the laws the case cites and with the law itself at a field of
 the case ([equality.rs](src/proofs/equality.rs), `prove_under`). The kernel checks
-the assembled term against the law's statement; the judgment is
+the assembled term against the law's statement. An open element type in that
+signature supplies a type with no constructors, instances or equality axioms.
+The checker can use the surrounding list's induction principle while its
+elements remain arbitrary. The judgment is
 `RouteVerdict::Laws`, and a law or case left unproved is one entry of
 `RouteVerdict::UnprovedLaws` that names the equality and the arm.
 
