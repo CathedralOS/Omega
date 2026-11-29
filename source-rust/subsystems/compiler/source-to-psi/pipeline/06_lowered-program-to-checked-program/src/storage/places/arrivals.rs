@@ -41,6 +41,82 @@ impl Storage<'_> {
         }))
     }
 
+    /// A folded call may give a borrowed view a different, call-local element
+    /// ID. Follow its actual, checked block bindings back to the original
+    /// element. A subslice keeps its source element. A cycle alone proves
+    /// nothing about the storage that entered it.
+    pub(super) fn view_arrives_with_element(
+        &self,
+        view: &StructuralArgument,
+        element: StructuralTypeId,
+        concerns: Construct,
+    ) -> Checked<bool> {
+        if self.nominal_calls.is_empty() {
+            return Ok(false);
+        }
+        let element_of = |place: &Lineage| {
+            let ty = self.projection_type(place, concerns)?;
+            match self.declaration(ty, concerns).ok()?.shape {
+                StructuralTypeShape::ElementView { element, .. } => Some(element),
+                _ => None,
+            }
+        };
+        let mut pending = vec![self.argument(view, concerns)?];
+        let mut seen = std::collections::BTreeSet::new();
+        let mut entered = false;
+        while let Some(place) = pending.pop() {
+            if !seen.insert(place.clone()) {
+                continue;
+            }
+            let Some(selected) = element_of(&place) else {
+                return Ok(false);
+            };
+            if selected == element {
+                entered = true;
+                continue;
+            }
+            if !place.segments.is_empty() {
+                return Ok(false);
+            }
+            match self.root_kind(place.root, concerns)? {
+                StructuralPlaceKind::BlockParameter { block, position } => {
+                    self.visit_incoming_storage(
+                        self.block(block)?,
+                        position as usize,
+                        concerns,
+                        |_, actual| {
+                            pending.push(actual.clone());
+                            Ok(())
+                        },
+                    )?;
+                }
+                StructuralPlaceKind::OperationResult { producer, .. } => {
+                    let operation = self.operation(producer, concerns)?;
+                    let source = match &operation.kind {
+                        OperationKind::EstablishElementView {
+                            source,
+                            region: terminal_psi::ElementViewRegion::WholeCollection,
+                            ..
+                        }
+                        | OperationKind::ElementViewSubslice { source, .. } => {
+                            self.argument(source, concerns)?
+                        }
+                        OperationKind::StructuralLeafCopy { source, path } => {
+                            self.stored_at(*source, path, concerns)?
+                        }
+                        _ => return Ok(false),
+                    };
+                    if element_of(&source) != Some(selected) {
+                        return Ok(false);
+                    }
+                    pending.push(source);
+                }
+                _ => return Ok(false),
+            }
+        }
+        Ok(entered)
+    }
+
     /// Visit every incoming binding of one block input in checker order.
     /// Retain its argument lineages only after each edge and its requested
     /// observation have been checked.

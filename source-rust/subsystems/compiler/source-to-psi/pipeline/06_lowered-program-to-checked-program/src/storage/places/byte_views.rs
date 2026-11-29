@@ -1125,25 +1125,49 @@ impl<'a> Storage<'a> {
             })?;
         for origin in origins {
             let authenticated = match origin {
-                DescriptorCallOrigin::Argument { source, projection } => {
+                DescriptorCallOrigin::Argument {
+                    source: backing,
+                    projection,
+                } => {
                     if matches!(
-                        self.root_kind(source, concerns)?,
+                        self.root_kind(backing, concerns)?,
                         StructuralPlaceKind::Parameter { .. }
-                    ) && is_descriptor(&self.byte_shape(source, &projection.path, concerns)?)
-                        && self.descriptor_access(source, &projection.path, concerns, access)?
-                    {
-                        continue;
+                    ) {
+                        let shape = self.byte_shape(backing, &projection.path, concerns)?;
+                        let valid = is_descriptor(&shape)
+                            || match shape {
+                                StructuralTypeShape::ElementView {
+                                    element,
+                                    access: declared,
+                                } if typed => {
+                                    declared
+                                        .is_none_or(|available| access.admits_referent(available))
+                                        && self
+                                            .view_arrives_with_element(source, element, concerns)?
+                                }
+                                _ => false,
+                            };
+                        if valid
+                            && self.descriptor_access(
+                                backing,
+                                &projection.path,
+                                concerns,
+                                access,
+                            )?
+                        {
+                            continue;
+                        }
                     }
                     let enclosing = projection.enclosing_storage().ok_or_else(|| {
                         self.unsupported(concerns, "a shared subslice has no captured backing path")
                     })?;
-                    let root = self.root_type(source, concerns)?;
-                    let backing = terminal_semantics::runtime_structural_path_tip(
+                    let root = self.root_type(backing, concerns)?;
+                    let declaration = terminal_semantics::runtime_structural_path_tip(
                         self.type_index,
                         root,
                         &enclosing.path,
                     );
-                    let matching_backing = match backing.map(|declaration| &declaration.shape) {
+                    let matching_backing = match declaration.map(|declaration| &declaration.shape) {
                         Some(StructuralTypeShape::FixedArray {
                             element: backing_element,
                             length,
@@ -1157,7 +1181,14 @@ impl<'a> Storage<'a> {
                                 ArrayExtent::Application(_) => true,
                             };
                             let matching_element = match element {
-                                Some(element) => *backing_element == element,
+                                Some(element) => {
+                                    *backing_element == element
+                                        || self.view_arrives_with_element(
+                                            source,
+                                            *backing_element,
+                                            concerns,
+                                        )?
+                                }
                                 None => is_plain_byte_element(
                                     self.declaration(*backing_element, concerns)?,
                                 ),
@@ -1170,7 +1201,7 @@ impl<'a> Storage<'a> {
                         _ => false,
                     };
                     matching_backing
-                        && self.descriptor_access(source, &enclosing.path, concerns, access)?
+                        && self.descriptor_access(backing, &enclosing.path, concerns, access)?
                 }
                 DescriptorCallOrigin::Literal { machine, place }
                     if !typed && access == StructuralAccess::SharedBorrow =>
