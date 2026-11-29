@@ -51,7 +51,7 @@ impl EmittedImageOutput {
     pub fn validate_final_initialized_data_relocation_envelope(
         &self,
         encoded_data_bytes: &[u8],
-        relocations: &object_file::RelocationPlan,
+        relocations: &native_object::RelocationPlan,
     ) -> Result<(), diagnostics::Diagnostic> {
         crate::relocation_envelope::validate_final_initialized_data_relocation_envelope(
             encoded_data_bytes,

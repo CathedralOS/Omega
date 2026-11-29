@@ -18,7 +18,7 @@ use crate::entry_symbol::elf_entry_address;
 use crate::imports::{ElfImportLocator, ElfImportRequest, canonical_referenced_imports};
 use diagnostics::Diagnostic;
 use image::{FinalImage, FinalImageLayout, FinalImageSection};
-use object_file::SymbolKind;
+use native_object::SymbolKind;
 use target::{NormalizedElfInterpreterPlan, TargetProfile};
 
 pub(crate) const DYNAMIC_PROGRAM_HEADER_COUNT: usize = 5;

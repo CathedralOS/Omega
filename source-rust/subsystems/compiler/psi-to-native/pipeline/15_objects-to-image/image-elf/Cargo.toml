@@ -12,7 +12,7 @@ machine-code = { path = "../../../representations/machine-code" }
 arena = { path = "../../../../../../foundation/arena" }
 diagnostics = { path = "../../../../../../foundation/diagnostics" }
 image = { path = "../image" }
-object-file = { path = "../../14_placed-functions-to-objects" }
+native-object = { path = "../../../representations/object-file" }
 target = { path = "../../../targets/target" }
 
 [dev-dependencies]

@@ -54,7 +54,11 @@ pub(crate) fn check(mut assert_case: impl FnMut(&str, &[NormalizedImportLocatorR
             true,
         ),
         ("no x64 helper on arm64", &[&arm64][..], false),
-        ("external spelling alone", &[&external_known_name][..], false),
+        (
+            "external spelling alone",
+            &[&external_known_name][..],
+            false,
+        ),
         ("unknown name", &[&external][..], false),
         (
             "case variant of the same DLL",

@@ -11,7 +11,7 @@ use crate::{
     final_image_symbol_address, final_image_symbol_name, patch_bytes,
 };
 use diagnostics::Diagnostic;
-use object_file::RelocationKind;
+use native_object::RelocationKind;
 use target::Architecture;
 
 pub fn apply_relocations(
@@ -297,7 +297,7 @@ mod tests {
         FinalImageSymbol,
     };
     use arena::Handle;
-    use object_file::{RelocationKind, SymbolKind};
+    use native_object::{RelocationKind, SymbolKind};
     use target::NativeTarget;
 
     #[test]

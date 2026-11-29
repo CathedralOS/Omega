@@ -10,14 +10,14 @@ retained object plans equal the exact output constructed from their placed text.
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::RelocationFreeObjectError;
 use crate::{
-    ObjectLocalSymbolId, RelocationFreeFunctionSymbol, RelocationFreeObjectNormalizedImport,
-    RelocationFreeObjectPlan, RelocationFreeObjectRelocationRequirements,
-    RelocationFreeObjectSymbolLinkage, RelocationFreeObjectSymbolPolicy,
-    RelocationFreeObjectSymbolRole, RelocationFreeObjectTextSection,
-    RelocationFreeObjectUnresolvedForeignCall, canonical_normalized_foreign_import_symbol_name,
-    canonical_private_machine_symbol_name, object_target_policy, validate_relocation_free_object,
+    ObjectLocalSymbolId, RelocationFreeFunctionSymbol, RelocationFreeObjectError,
+    RelocationFreeObjectNormalizedImport, RelocationFreeObjectPlan,
+    RelocationFreeObjectRelocationRequirements, RelocationFreeObjectSymbolLinkage,
+    RelocationFreeObjectSymbolPolicy, RelocationFreeObjectSymbolRole,
+    RelocationFreeObjectTextSection, RelocationFreeObjectUnresolvedForeignCall,
+    canonical_normalized_foreign_import_symbol_name, canonical_private_machine_symbol_name,
+    object_target_policy, validate_relocation_free_object,
 };
 use machine_code::{RelocationFreeTextSectionPlacement, TextSectionRelocationRequirements};
 use optimization_core::OptimizationSelectionIdentity;
@@ -138,12 +138,12 @@ fn assemble_object(
         selected: std::sync::Arc::clone(&text.selected),
         selections,
         target: text.target,
-        text_section: RelocationFreeObjectTextSection {
-            name: text_name,
-            alignment: text.section_alignment,
-            byte_count: text.byte_count,
-            placement: Arc::clone(text),
-        },
+        text_section: RelocationFreeObjectTextSection::new(
+            text_name,
+            text.section_alignment,
+            text.byte_count,
+            Arc::clone(text),
+        ),
         symbol_policy: RelocationFreeObjectSymbolPolicy::PrivateSemanticMachineSymbolsV1,
         symbols,
         semantic_entry: text.semantic_entry,
@@ -167,12 +167,46 @@ fn assemble_object(
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::text_with_target;
     use super::construct_relocation_free_object_from_text;
-    use crate::{ObjectLocalSymbolId, TextSectionRelocationRequirements};
+    use crate::{
+        ObjectLocalSymbolId, PlacedFunctionFragment, RelocationFreeTextSectionPlacement,
+        TextSectionPlacementPolicy, TextSectionRelocationRequirements,
+    };
     use optimization_core::OptimizationSelectionIdentity;
-    use semantic_vocabulary::MachineId;
+    use semantic_vocabulary::{MachineId, WorkScheduleIdentity};
     use target::NativeTarget;
+    use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
+
+    fn text_with_target(target: NativeTarget) -> RelocationFreeTextSectionPlacement {
+        let machine = MachineId::new(7).unwrap();
+        RelocationFreeTextSectionPlacement {
+            psi: TerminalPsiIdentity {
+                vocabulary_marker: VocabularyMarker::CURRENT,
+                program_fingerprint: SemanticFingerprint::from_bytes([4; 32]),
+            },
+            work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+            selected: selected_instructions::test_support::placeholder_plan(5),
+            target,
+            semantic_entry: machine,
+            semantic_entry_offset: 0,
+            policy: TextSectionPlacementPolicy::DenseValidatedFragmentOrderNoPaddingV1,
+            section_alignment: crate::object_target_policy(target).text_section_alignment,
+            byte_count: 4,
+            bytes: vec![0x20, 0, 0, 0xb5],
+            functions: vec![PlacedFunctionFragment {
+                source_function_index: 0,
+                machine,
+                section_offset: 0,
+                byte_count: 4,
+                blocks: vec![],
+            }],
+            resolved_internal_machine_calls: vec![],
+            relocation_requirements:
+                TextSectionRelocationRequirements::ProvenNoneForFullyResolvedInternalControlV1,
+            unresolved_normalized_foreign_calls: vec![],
+            unresolved_image_addresses: Vec::new(),
+        }
+    }
 
     #[test]
     fn construction_declares_sorted_imports_and_binds_unresolved_fields() {

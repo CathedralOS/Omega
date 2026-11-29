@@ -9,7 +9,7 @@ so a new architecture or object format must declare its own row.
 use target::{Architecture, NativeTarget, ObjectFormat};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ObjectTargetPolicy {
+pub struct ObjectTargetPolicy {
     pub entry_symbol_name: &'static str,
     pub text_section_name: &'static str,
     pub data_section_name: &'static str,
@@ -33,7 +33,7 @@ const fn row(
     }
 }
 
-pub(crate) fn object_target_policy(target: NativeTarget) -> ObjectTargetPolicy {
+pub fn object_target_policy(target: NativeTarget) -> ObjectTargetPolicy {
     match (target.architecture, target.object_format) {
         (Architecture::Aarch64, ObjectFormat::Elf | ObjectFormat::Coff) => {
             row("main", ".text", ".data", ".bss", 4)

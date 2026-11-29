@@ -113,6 +113,7 @@ members = [
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/resolved/issuer",
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/scalar-encoding",
     "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/stack-demand",
+    "source-rust/subsystems/compiler/psi-to-native/representations/object-file",
     "source-rust/subsystems/compiler/psi-to-native/representations/operation-evidence",
     "source-rust/subsystems/compiler/psi-to-native/representations/operation-evidence/boundary-applications",
     "source-rust/subsystems/compiler/psi-to-native/representations/operation-operands",

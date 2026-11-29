@@ -1,0 +1,16 @@
+[package]
+name = "native-object"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+arena = { path = "../../../../../foundation/arena" }
+calling-conventions = { path = "../../targets/calling-conventions" }
+function-identity = { path = "../function-identity" }
+machine-code = { path = "../machine-code" }
+optimization-core = { path = "../optimization-records" }
+selected-instructions = { path = "../selected-instructions" }
+semantic-vocabulary = { path = "../../../foundation/semantic-records" }
+target = { path = "../../targets/target" }
+terminal-psi = { path = "../../../psi" }

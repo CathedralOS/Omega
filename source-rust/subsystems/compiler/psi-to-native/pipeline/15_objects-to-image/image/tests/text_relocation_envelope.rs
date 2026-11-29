@@ -14,7 +14,7 @@ use common::layout;
 use image::{
     FinalImageInput, apply_relocations, build_final_image, validate_final_text_relocation_envelope,
 };
-use object_file::{
+use native_object::{
     ObjectPlan, ObjectSymbolHandle, RelocationKind, RelocationOrigin, RelocationPlan,
     RelocationRecord, SectionKind, SectionPlan, SymbolKind, SymbolPlan, SymbolSection,
 };

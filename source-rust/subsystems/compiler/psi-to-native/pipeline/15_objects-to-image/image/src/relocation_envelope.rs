@@ -9,7 +9,7 @@ eight-byte-aligned `Absolute64` slots.
 
 use crate::relocations::relocation_field_geometry;
 use diagnostics::Diagnostic;
-use object_file::{RelocationKind, RelocationPlan, SectionKind};
+use native_object::{RelocationKind, RelocationPlan, SectionKind};
 
 pub fn validate_final_initialized_data_relocation_envelope(
     encoded_data_bytes: &[u8],
@@ -147,7 +147,7 @@ pub fn validate_final_text_relocation_envelope(
 #[cfg(test)]
 mod tests {
     use super::validate_final_initialized_data_relocation_envelope;
-    use object_file::{
+    use native_object::{
         ObjectSymbolHandle, RelocationKind, RelocationOrigin, RelocationPlan, RelocationRecord,
         SectionKind,
     };
