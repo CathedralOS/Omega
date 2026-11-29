@@ -487,12 +487,12 @@ pub(super) fn check(
             },
         )?;
     }
-    let mut originals = Measurements::new(projection)?;
+    let mut remaining = 65_536usize;
+    let mut originals = Measurements::new(projection);
     for input in inputs {
         let record = initial.record(module, *input, &[])?;
-        originals.observe(&mut initial, module, &record)?;
+        originals.observe(&mut initial, module, &record, &mut remaining)?;
     }
-    let mut remaining = 65_536usize;
     let mut pending = assume_all(vec![initial], &machine.requires, 0, &mut remaining)?
         .into_iter()
         .map(|flow| (machine.entry, flow, BTreeSet::<BlockId>::new()))
@@ -531,7 +531,7 @@ pub(super) fn check(
                         "content partition did not consume its promised original input".into(),
                     );
                 }
-                let mut pieces = Measurements::new(projection)?;
+                let mut pieces = Measurements::new(projection);
                 let mut origins = BTreeSet::new();
                 for path in paths {
                     if crate::exactly_one::exactly_one(returned_claims.iter(), |r| r.path == *path)
@@ -548,7 +548,7 @@ pub(super) fn check(
                             "partition returns the same constructed child more than once".into(),
                         );
                     }
-                    pieces.observe(&mut flow, module, &record)?;
+                    pieces.observe(&mut flow, module, &record, &mut remaining)?;
                 }
                 originals.conserve(&pieces, &flow.bounds)?;
                 for (arrival, origin) in &flow.arrivals {

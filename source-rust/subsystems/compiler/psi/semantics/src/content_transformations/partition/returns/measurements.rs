@@ -7,7 +7,7 @@ use terminal_psi::TerminalModule;
 
 pub(super) enum Measurements<'a> {
     Intervals {
-        endpoints: &'a (ContentProjectionScalar, ContentProjectionScalar),
+        members: &'a [(ContentProjectionScalar, ContentProjectionScalar)],
         values: Vec<Interval>,
     },
     Quantities {
@@ -17,21 +17,16 @@ pub(super) enum Measurements<'a> {
 }
 
 impl<'a> Measurements<'a> {
-    pub(super) fn new(projection: &'a ContentProjectionExpression) -> Checked<Self> {
+    pub(super) fn new(projection: &'a ContentProjectionExpression) -> Self {
         match projection {
-            ContentProjectionExpression::IntervalSet(intervals) => {
-                let [endpoints] = intervals.as_slice() else {
-                    return Err("partition requires a single interval per projected owner");
-                };
-                Ok(Self::Intervals {
-                    endpoints,
-                    values: Vec::new(),
-                })
-            }
-            ContentProjectionExpression::CountedQuantity(magnitude) => Ok(Self::Quantities {
+            ContentProjectionExpression::IntervalSet(members) => Self::Intervals {
+                members,
+                values: Vec::new(),
+            },
+            ContentProjectionExpression::CountedQuantity(magnitude) => Self::Quantities {
                 magnitude,
                 values: Vec::new(),
-            }),
+            },
         }
     }
 
@@ -40,12 +35,22 @@ impl<'a> Measurements<'a> {
         flow: &mut Flow,
         module: &TerminalModule,
         record: &Record,
+        remaining: &mut usize,
     ) -> Checked<()> {
         match self {
-            Self::Intervals { endpoints, values } => values.push((
-                flow.coordinate(module, record, &endpoints.0, 0)?,
-                flow.coordinate(module, record, &endpoints.1, 0)?,
-            )),
+            Self::Intervals { members, values } => {
+                // A projection can contribute several members per owner. Bound
+                // that expansion by the return check's existing work budget.
+                *remaining = remaining
+                    .checked_sub(members.len())
+                    .ok_or("content partition exceeds its receiving work budget")?;
+                for (start, end) in *members {
+                    values.push((
+                        flow.coordinate(module, record, start, 0)?,
+                        flow.coordinate(module, record, end, 0)?,
+                    ));
+                }
+            }
             Self::Quantities { magnitude, values } => {
                 values.push(flow.coordinate(module, record, magnitude, 0)?)
             }
@@ -104,5 +109,74 @@ fn natural(bounds: &Bounds, value: &Term, zero: &Term) -> Checked<bool> {
         }
         Term::Subtract(left, right) => bounds.ordered(right, left),
         _ => bounds.ordered(zero, value),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Fields;
+    use super::*;
+    use semantic_vocabulary::{PlaceId, StructuralTypeId};
+
+    #[test]
+    fn a_projection_contributes_every_member_in_the_owners_set() {
+        let interval = |a: u8, b: u8| {
+            (
+                ContentProjectionScalar::Natural(a.to_string()),
+                ContentProjectionScalar::Natural(b.to_string()),
+            )
+        };
+        let empty = ContentProjectionExpression::IntervalSet(Vec::new());
+        let projection =
+            ContentProjectionExpression::IntervalSet(vec![interval(1, 2), interval(6, 9)]);
+        let missing = ContentProjectionExpression::IntervalSet(vec![interval(1, 2)]);
+        let overlapping =
+            ContentProjectionExpression::IntervalSet(vec![interval(0, 6), interval(2, 8)]);
+        let module = TerminalModule::declarations();
+        let record = Record {
+            ty: StructuralTypeId::new(1).unwrap(),
+            fields: Fields::Entry(PlaceId::new(1).unwrap(), Vec::new()),
+        };
+        let mut flow = Flow::default();
+        let mut remaining = 5;
+        let mut none = Measurements::new(&empty);
+        none.observe(&mut flow, &module, &record, &mut remaining)
+            .unwrap();
+        assert_eq!(remaining, 5);
+        assert!(none.conserve(&none, &flow.bounds).is_ok());
+
+        let mut original = Measurements::new(&projection);
+        original
+            .observe(&mut flow, &module, &record, &mut remaining)
+            .unwrap();
+        let mut returned = Measurements::new(&missing);
+        returned
+            .observe(&mut flow, &module, &record, &mut remaining)
+            .unwrap();
+        assert_eq!(remaining, 2);
+        assert!(original.conserve(&original, &flow.bounds).is_ok());
+        assert!(matches!(
+            original.conserve(&returned, &flow.bounds),
+            Err(Failure::Unproved(_))
+        ));
+        assert!(matches!(
+            none.conserve(&returned, &flow.bounds),
+            Err(Failure::Unproved(_))
+        ));
+
+        let mut bad = Measurements::new(&overlapping);
+        bad.observe(&mut flow, &module, &record, &mut remaining)
+            .unwrap();
+        assert_eq!(remaining, 0);
+        assert!(matches!(
+            bad.conserve(&bad, &flow.bounds),
+            Err(Failure::Unproved(_))
+        ));
+
+        assert!(
+            returned
+                .observe(&mut flow, &module, &record, &mut remaining)
+                .is_err()
+        );
     }
 }
