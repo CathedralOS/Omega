@@ -69,7 +69,7 @@ fn drop_last_obligations(tables: &mut MachineTables, count: usize) {
     for row in tables.obligations.values().take(keep) {
         kept.push(*row);
     }
-    tables.obligations = kept;
+    *tables.obligations = kept;
 }
 
 /// The `nth` obligation row whose kind `select` picks.
@@ -632,7 +632,7 @@ fn knowledge_the_elaborator_supplies_is_never_used() {
             let entry = elaboration.module.machines[0].entry;
             let tables = entry_tables(elaboration);
             for formal in [1, 2] {
-                let proposition = tables.propositions.push(at_most(formal, 100));
+                let proposition = tables.propositions.intern(at_most(formal, 100));
                 tables.knowledge.push(KnowledgeRow {
                     proposition,
                     available_from: ProgramPoint::BlockEntry(entry),
@@ -816,7 +816,7 @@ fn a_zero_fact_does_not_survive_a_write_but_its_sibling_stays_zero() {
             let zero = Proposition::Equal(ScalarTerm::value(read.1, u32_type()), number(0));
             assert!(!tables.knowledge.values().any(|row| row.justification
                 == Justification::OperationSemantics(read.0)
-                && tables.propositions.get(row.proposition) == Some(&zero)));
+                && tables.propositions.get(row.proposition).as_ref() == Some(&zero)));
         } else {
             assert_read_equation(tables, read, number(0));
         }

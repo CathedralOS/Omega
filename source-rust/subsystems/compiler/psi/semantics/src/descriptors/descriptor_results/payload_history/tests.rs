@@ -1,7 +1,6 @@
 use super::*;
 use crate::descriptors::descriptor_lifetimes::{
-    DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource,
-    DescriptorPathSegment,
+    DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource, DescriptorPathSegment,
 };
 use semantic_vocabulary::{
     BlockId, IntegerSign, IntegerType, Proposition, ScalarTerm, ScalarType, ValueId,
@@ -71,10 +70,7 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
         )),
         unsigned_index_literals: Vec::new(),
         payload_scalar_definitions: BTreeMap::new(),
-        payload_scalar_postconditions: BTreeMap::from([(
-            position(2),
-            vec![condition(1)],
-        )]),
+        payload_scalar_postconditions: BTreeMap::from([(position(2), vec![condition(1)])]),
         payload_scalar_parameters: BTreeMap::new(),
         scalar_payload_reads: BTreeMap::new(),
         payload_edge_predicates: BTreeMap::new(),
@@ -339,8 +335,7 @@ fn equal_raw_observations_still_normalize_at_meet() {
             };
             let mut arrival = retained.clone();
             if different_ambient {
-                arrival.scalar_requirements =
-                    Arc::new(vec![SharedPremise::new(condition(1))]);
+                arrival.scalar_requirements = Arc::new(vec![SharedPremise::new(condition(1))]);
             }
             let changed = retained.meet(arrival);
             assert!(
@@ -474,8 +469,7 @@ fn publication_and_retirement_detach_only_affected_payload_rows() {
 fn content_writes_keep_only_existing_content_independent_memberships() {
     use semantic_vocabulary::{DomainSemanticId, StructuralDomainId};
     use terminal_psi::{
-        StructuralDomainDeclaration, StructuralDomainPredicate,
-        StructuralPathQualification,
+        StructuralDomainDeclaration, StructuralDomainPredicate, StructuralPathQualification,
     };
     let id = |raw| StructuralDomainId::new(raw).unwrap();
     let semantic = |raw| DomainSemanticId::new(raw).unwrap();
@@ -537,18 +531,12 @@ fn content_writes_keep_only_existing_content_independent_memberships() {
         content_independent
     );
     malformed.push(domain(1));
-    assert!(
-        StructuralDomainDeclaration::content_independent_memberships(&malformed)
-            .is_empty()
-    );
+    assert!(StructuralDomainDeclaration::content_independent_memberships(&malformed).is_empty());
     let mut ambiguous = domains.to_vec();
     let mut duplicate_semantic = domain(10);
     duplicate_semantic.semantic_domain = semantic(1);
     ambiguous.push(duplicate_semantic);
-    assert!(
-        StructuralDomainDeclaration::content_independent_memberships(&ambiguous)
-            .is_empty()
-    );
+    assert!(StructuralDomainDeclaration::content_independent_memberships(&ambiguous).is_empty());
     let first = StructuralPathSegment::FixedIndex(0);
     let second = StructuralPathSegment::FixedIndex(1);
     let original = PayloadMembershipContract {
@@ -605,8 +593,7 @@ fn content_writes_keep_only_existing_content_independent_memberships() {
     let mut replaced = original.clone();
     retire(&content_independent, &mut replaced, &[], &[]);
     assert!(
-        replaced.qualifications.is_empty()
-            && replaced.projected_qualifications.is_empty(),
+        replaced.qualifications.is_empty() && replaced.projected_qualifications.is_empty(),
         "whole replacement or moved-out slot reuse cannot reissue an old tag"
     );
     let root = PlaceId::new(1).unwrap();
@@ -713,10 +700,12 @@ fn retained_payload_snapshot_survives_later_writes_retirement_and_closure() {
                 }));
             }
             Change::Close => {
-                super::super::payload_predicates::close_with_shared_requirements::<
-                    Proposition,
-                >(
-                    &[], &[], later.values.get_mut(&root).unwrap(), &[], None
+                super::super::payload_predicates::close_with_shared_requirements::<Proposition>(
+                    &[],
+                    &[],
+                    later.values.get_mut(&root).unwrap(),
+                    &[],
+                    None,
                 );
                 expected.qualifications = vec![domain(1), domain(2)];
             }

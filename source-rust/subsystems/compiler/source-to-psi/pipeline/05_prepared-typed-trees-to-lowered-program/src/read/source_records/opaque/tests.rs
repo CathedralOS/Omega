@@ -248,7 +248,8 @@ fn by_value_abi_publishes_carrier_bytes_and_preserves_the_opaque_claim() {
     // A by-reference permit needs no bytes. Changing that same argument to
     // owned must fail even though the receipt has a selected representation.
     module
-        .interfaces.calling_abi_signatures
+        .interfaces
+        .calling_abi_signatures
         .push(terminal_psi::CallingAbiDeclaration {
             id: signature,
             requirement_identity: Default::default(),

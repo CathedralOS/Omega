@@ -195,7 +195,7 @@ impl Program<'_> {
         reference: crate::source_state::types::TypeReferenceHandle,
     ) -> Checked<ValueType> {
         let typed = self.typed;
-        let semantic = super::source_records::semantic_reference(typed, reference, id)?;
+        let semantic = self.semantic_reference(reference, id)?;
         // The canonical layout links to a natural semantic schema. Discover
         // that same record first, with its own identity and field namespace.
         if semantic != reference {
@@ -215,7 +215,7 @@ impl Program<'_> {
         if data.quotient.is_some() && data.generic_instance.is_some() {
             return self.record_definition(id, data, None);
         }
-        let application = self.source_record_application(data, reference, id)?;
+        let application = self.source_record_application(data, reference, semantic, id)?;
         let regions = self.applied_record_regions(id, data, semantic, &application)?;
         self.record_definition(id, data, Some(application))
             .map(|value_type| with_regions(value_type, regions))
@@ -1604,7 +1604,10 @@ impl Program<'_> {
                 ExpressionNode::Name(path) if !path.static_application.is_valid() => path.symbol,
                 _ => return Err(unserved("record pattern head that is not a name")),
             };
-            if named != source.declaration {
+            // Name resolution builds the same membership test as `value in D`.
+            // Its checked carrier and predicate decide this arm even when the
+            // domain declaration and the subject record have different names.
+            if named != source.declaration && !self.names_domain(pattern) {
                 return Err(crate::reject(
                     id,
                     at,
@@ -1877,8 +1880,7 @@ impl Program<'_> {
                 // A layout storage application holds its semantic record's
                 // fields; the literal names that record and builds the
                 // storage representation.
-                let semantic =
-                    super::source_records::semantic_reference(self.typed, reference, id)?;
+                let semantic = self.semantic_reference(reference, id)?;
                 let selected = self
                     .typed
                     .data_application_definition(semantic)
@@ -2298,10 +2300,22 @@ impl Program<'_> {
         })
     }
 
+    pub(super) fn names_domain(&self, pattern: &TableDestructurePattern) -> bool {
+        let expressions = &self.typed.expression_table;
+        expressions.expression_is_valid(pattern.head)
+            && expressions
+                .name_path_node(pattern.head)
+                .is_some_and(|name| {
+                    !name.static_application.is_valid()
+                        && self.typed.domain_definition(name.symbol).is_some()
+                })
+    }
+
     /// Field tests and the optional guard can reject an otherwise matching
     /// shape. Resolution already assembled their ordered Boolean condition.
     fn has_pattern_predicate(&self, pattern: &TableDestructurePattern) -> bool {
-        pattern.guard.is_valid()
+        self.names_domain(pattern)
+            || pattern.guard.is_valid()
             || self
                 .typed
                 .expression_table

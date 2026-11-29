@@ -1,7 +1,7 @@
-//! Run one requested source compilation. Parse batches stream through 00–01.
-//! Build can pause the 02–03 resolver and typer to query declarations or extend
+//! Run one requested source compilation. Parse batches stream through 00â€“01.
+//! Build can pause the 02â€“03 resolver and typer to query declarations or extend
 //! the package scope. Product and Build both prepare typed source and use the
-//! same 05–06 judgment before publishing through 07.
+//! same 05â€“06 judgment before publishing through 07.
 //! Compile-time calls run checked invocations and return their values to preparation.
 
 pub(crate) mod compile_build;
@@ -20,6 +20,7 @@ use crate::{
     CompileTimings, PublishedPsi, PublishedTargetProgram, RuntimePermissionDeclarations,
     SourceTypingCheckpoint, StageSource,
 };
+use artifacts::compile_timings::source as stages;
 use compile_product::{
     CompletedProductSource, ProductEntry, ProductSourceInputs, prepare_lower_and_check,
 };
@@ -34,18 +35,24 @@ pub(crate) fn publish_stage(
     accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
     timings: &mut CompileTimings,
 ) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
-    let (product, continuation) = source.resolve(timings)?;
-    let checked = product.judge(continuation, entry, accounting, timings)?;
-    let psi = product.publish(&checked, timings)?;
+    let (product, continuation) =
+        timings.record_scope(stages::RESOLVE_SOURCE, |timings| source.resolve(timings))?;
+    let checked = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
+        product.judge(continuation, entry, accounting, timings)
+    })?;
+    let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
+        product.publish(&checked, timings)
+    })?;
     if let Some(declaration_usage) = declaration_usage {
         declaration_usage.extend(&checked.declaration_usage);
     }
     if let Some(advisories) = advisories {
         // The checker searches for its advisories only when they are read,
         // so their cost is recorded here rather than in Psi 06.
-        let found = timings.record_result(artifacts::compile_timings::source::ADVISORIES, || {
-            Ok::<_, Vec<Diagnostic>>(checked.terminal_publication.advisories())
-        })?;
+        let found = timings
+            .record_result(artifacts::compile_timings::source::ADVISORIES, || {
+                Ok::<_, Vec<Diagnostic>>(checked.terminal_publication.advisories())
+            })?;
         advisories.extend_from_slice(found);
     }
     Ok((psi, checked))
@@ -168,8 +175,19 @@ impl<'a> StageSource<'a> {
         {
             entry_files.push(id);
         }
-        for request in self.product.policy.declared {
-            if let Some(file) = self.parsed.files.get(request.source_span.source_id)
+        let policy = &self.product.policy;
+        let occurrences = policy
+            .declared
+            .iter()
+            .map(|request| request.source_span)
+            .chain(
+                policy
+                    .exclusions
+                    .iter()
+                    .map(|event| event.request.source_span),
+            );
+        for occurrence in occurrences {
+            if let Some(file) = self.parsed.files.get(occurrence.source_id)
                 && let Some(id) = self.parsed.files.rejoined_source_id(file)
                 && !entry_files.contains(&id)
             {
@@ -197,13 +215,11 @@ impl<'a> StageSource<'a> {
             .first()
             .copied()
             .ok_or_else(|| vec![Diagnostic::error("Product stage has no root source")])?;
-        let mut request = self
-            .parsed
-            .into_request(
-                self.product.build_host.canonical_name(),
-                source_provenance::DependencyScope::Product,
-                primary,
-            )?;
+        let mut request = self.parsed.into_request(
+            self.product.build_host.canonical_name(),
+            source_provenance::DependencyScope::Product,
+            primary,
+        )?;
         request.selection_authority = self.product.declaration_scope.clone();
         let continuation = prepare(
             request.with_build_entry(self.product.policy.activation),
@@ -252,7 +268,7 @@ pub(crate) fn published_target(
         subject,
         artifact,
         providers,
-        exclusions: checked.exclusions.clone(),
+        exclusions: checked.exclusions.iter().map(Into::into).collect(),
         runtime_declarations: RuntimePermissionDeclarations {
             source: Arc::clone(&checked.program),
             root_grants: checked.grants.as_slice().into(),

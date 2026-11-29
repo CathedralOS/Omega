@@ -73,10 +73,8 @@ pub(super) fn frontier_with_product_files(
             .unwrap();
         match &mut syntax {
             None => {
-                syntax = Some(
-                    crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens)
-                        .unwrap(),
-                );
+                syntax =
+                    Some(crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap());
             }
             Some(syntax) => {
                 crate::frontend_fixture::parse(syntax, id, &tokens).unwrap();
@@ -110,18 +108,18 @@ pub(super) fn frontier_with_product_files(
         crate::frontend_fixture::parse(&mut syntax, id, &tokens).unwrap();
     }
     if !loaded.contains(&"foundation.omg") {
-    sources.add_checked_instance(
-        root.join("foundation.omg"),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../../source/library/core/foundation.omg"
-        )),
-        root.clone(),
-        None,
-        source_admission::SourceOrigin::Toolchain,
-        source_admission::SourceResolutionStratum::Base,
-        core_scope,
-    );
+        sources.add_checked_instance(
+            root.join("foundation.omg"),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../../../../source/library/core/foundation.omg"
+            )),
+            root.clone(),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            core_scope,
+        );
     }
     let bindings = crate::resolution::fixture_local_and_core_imports(&syntax, &sources, &root);
     let mut request = crate::resolution::ResolutionRequest::new(syntax);
@@ -241,9 +239,7 @@ fn a_compilation_claims_the_subject_declarations_of_its_own_purpose_only() {
 /// The checker's verdict on the Build program `build`, rooted at its
 /// `build_entry`, beside an empty Product. Acceptance covers every subject
 /// declaration; only then is its closure returned for table inspection.
-pub(super) fn judge_build(
-    build: &str,
-) -> Result<RouteVerdict, crate::CompilationRefusal> {
+pub(super) fn judge_build(build: &str) -> Result<RouteVerdict, crate::CompilationRefusal> {
     judge_build_with_core(build, &[])
 }
 
@@ -326,9 +322,7 @@ fn a_build_subject_cannot_hide_a_generic_guarantee_rejection() {
 
 /// Every verdict of the Build program `build`: its closure, then each
 /// generic check form and refinement witness it declares.
-pub(super) fn judge_build_all(
-    build: &str,
-) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
+pub(super) fn judge_build_all(build: &str) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
     let typed = crate::prepare_fixture(frontier_of("machine product_entry() { }", build));
     let entry = symbol(typed.trees(), "build_entry");
     crate::judge_compilation(

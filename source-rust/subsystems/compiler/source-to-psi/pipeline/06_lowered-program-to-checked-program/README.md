@@ -18,7 +18,9 @@ the compilation verdict, including every demanded generic and conformance form.
 A selected entry also has obligations that depend on which machines it calls
 and which storage they receive. For an atomic wait on a private cell, the
 checker follows the initial value and the callee’s retry condition. An entry
-requirement can prove that the wait returns. When progress remains unproved,
+requirement can prove that the wait returns. When a runtime callback can select
+several known handlers, the checker follows each handler on the caller’s actual
+storage and checks waits that follow its return. When progress remains unproved,
 the diagnostic points to the call. A known permanently blocked call receives
 a deadlock diagnostic. [Synchronization checking](../../../psi/semantics/src/synchronization.rs)
 
@@ -26,6 +28,8 @@ Time the synchronization judgment with
 `mbx test --release -p lowered-program-to-checked-program --lib finite_branch_timing -- --ignored --nocapture`.
 It reports the median for 8 to 256 independent branches, with and without a
 reachable private wait. Source compilation and publication happen before the timer starts.
+
+Formation builds the control-flow graph and value-type context once for each machine. Return inference, entry inference and final checking share that structure. Each phase judges its obligations against the contracts available in that phase.
 
 ## Find the code
 

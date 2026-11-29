@@ -370,7 +370,7 @@ fn width_questions_are_exact_and_cannot_move_after_the_entry() {
         .expect("lowering emits width formation");
     let mut omitted = form.clone();
     let tables = omitted.tables.machines.get_mut(id(1)).unwrap();
-    tables.obligations = IdTable::from_rows(
+    *tables.obligations = IdTable::from_rows(
         tables
             .obligations
             .iter()
@@ -415,11 +415,7 @@ fn width_questions_are_exact_and_cannot_move_after_the_entry() {
 #[test]
 fn a_width_body_needs_its_own_positive_width_proof() {
     let mut valid = width_form_without_discharge(true);
-    let found = discharge(
-        &mut valid,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .unwrap();
+    let found = discharge(&mut valid, &mut crate::ProofSearchActivity::default()).unwrap();
     assert!(
         verdicts(&valid, &found, 1, |kind| matches!(
             kind,
@@ -429,11 +425,7 @@ fn a_width_body_needs_its_own_positive_width_proof() {
         .all(|(_, verdict)| verdict.is_ok())
     );
     let mut missing = width_form_without_discharge(false);
-    let found = discharge(
-        &mut missing,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .unwrap();
+    let found = discharge(&mut missing, &mut crate::ProofSearchActivity::default()).unwrap();
     let questions = verdicts(&missing, &found, 1, |kind| {
         matches!(kind, ObligationKind::IntegerWidthPositive { .. })
     });

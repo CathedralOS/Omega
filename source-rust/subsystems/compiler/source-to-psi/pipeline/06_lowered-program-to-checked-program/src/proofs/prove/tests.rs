@@ -1368,6 +1368,51 @@ fn wrapping_headroom_reuses_a_completed_bound_without_assuming_its_goal() {
 }
 
 #[test]
+fn only_a_proved_nonzero_difference_refutes_a_wrapping_result() {
+    let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let mut parameter = |position| {
+        ScalarTerm::value(
+            values.push(ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            }),
+            scalar_type,
+        )
+    };
+    let input = parameter(0);
+    let result = parameter(1);
+    let literal = |n| ScalarTerm::integer(integer, IntegerValue::Unsigned(n)).unwrap();
+    let add = |left, right| ScalarTerm::WrappingIntegerAdd {
+        scalar_type: integer,
+        left: Box::new(left),
+        right: Box::new(right),
+    };
+    let assumptions = [Proposition::Equal(
+        result.clone(),
+        add(input.clone(), literal(7)),
+    )];
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    for (comparison, refused) in [
+        (add(input.clone(), literal(9)), true),
+        (add(add(input.clone(), literal(6)), literal(1)), false),
+        // The difference at zero is nonzero, but the two sides agree at 7.
+        (add(input.clone(), input), false),
+    ] {
+        assert_eq!(
+            prover.proves_modular_offset(&Proposition::Equal(result.clone(), comparison)),
+            refused
+        );
+    }
+}
+
+#[test]
 fn input_counterexamples_need_a_defined_result_and_all_the_input_bounds() {
     let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
     let scalar_type = ScalarType::Integer(integer);

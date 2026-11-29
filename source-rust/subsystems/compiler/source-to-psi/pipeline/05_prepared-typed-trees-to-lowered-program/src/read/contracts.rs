@@ -66,11 +66,7 @@ fn compare_conditions(
         .into_iter()
         .map(|terms| canonical::conjunction(terms.into(), id))
         .collect::<Checked<Vec<_>>>()?;
-    Ok(Proposition::Disjunction(canonical::clauses(
-        alternatives,
-        Repeated::Merge,
-        id,
-    )?))
+    canonical::disjunction(alternatives, id)
 }
 
 /// Names a clause is being read through, each standing for an expression.
@@ -427,7 +423,7 @@ impl Program<'_> {
                 other => disjuncts.push(other),
             }
         }
-        canonical::clauses(disjuncts, Repeated::Refuse, id).map(Proposition::Disjunction)
+        canonical::disjunction(disjuncts, id)
     }
 
     /// Read one authored callable predicate at the observation its contract
@@ -1063,15 +1059,13 @@ impl Program<'_> {
             // disjunction the kernel denotes a false integer equality by
             // (`predicate_denotation`: `a < b or b < a`), so a requirement
             // and a guard of the same disequality state the same fact.
-            BinaryOperator::NotEqual => canonical::clauses(
+            BinaryOperator::NotEqual => canonical::disjunction(
                 vec![
                     Proposition::LessThan(left.clone(), right.clone()),
                     Proposition::LessThan(right, left),
                 ],
-                Repeated::Refuse,
                 id,
-            )
-            .map(Proposition::Disjunction),
+            ),
             _ => unserved("comparison"),
         }
     }
@@ -2265,7 +2259,16 @@ impl Program<'_> {
                     return Err(unavailable("index of something that is not an array"));
                 };
                 let array = self.through_shared_referent(id, &mut path, array)?;
-                let (element, qualification, extent) = self.array_element(id, array)?;
+                let (value_type, extent) = if self.is_readable_byte_view(id, array.record())? {
+                    let element = self.byte_view_element_type(id, array.record())?;
+                    (
+                        self.value_type(id, element)?,
+                        terminal_semantics::CollectionExtent::StoredLength,
+                    )
+                } else {
+                    let (element, qualification, extent) = self.array_element(id, array)?;
+                    (self.storage_value_type(id, element, qualification)?, extent)
+                };
                 let count = ScalarType::Integer(
                     semantic_vocabulary::IntegerType::new(
                         semantic_vocabulary::IntegerSign::Unsigned,
@@ -2324,7 +2327,6 @@ impl Program<'_> {
                 // Keep the checked index in the same typed path as fields
                 // and cases. Storage substitution must follow this exact leaf.
                 path.push(selector);
-                let value_type = self.storage_value_type(id, element, qualification)?;
                 return Ok(Some((root, path, value_type)));
             }
             // `$held.slot` follows a shared reference stored in a field or
@@ -2948,15 +2950,13 @@ fn mathematical_relation(
         BinaryOperator::LessOrEqual => Ok(Proposition::IntegerMathLessOrEqual(left, right)),
         BinaryOperator::Greater => Ok(Proposition::IntegerMathLessThan(right, left)),
         BinaryOperator::GreaterOrEqual => Ok(Proposition::IntegerMathLessOrEqual(right, left)),
-        BinaryOperator::NotEqual => canonical::clauses(
+        BinaryOperator::NotEqual => canonical::disjunction(
             vec![
                 Proposition::IntegerMathLessThan(left.clone(), right.clone()),
                 Proposition::IntegerMathLessThan(right, left),
             ],
-            Repeated::Refuse,
             id,
-        )
-        .map(Proposition::Disjunction),
+        ),
         _ => Err(refuse_at(id, Unserved::Contract("comparison"))),
     }
 }

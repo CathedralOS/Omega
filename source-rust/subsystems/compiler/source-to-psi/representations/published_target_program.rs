@@ -10,7 +10,7 @@ pub struct PublishedTargetProgram {
     pub(crate) subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub(crate) artifact: PublishedPsi,
     pub(crate) providers: provider_supply::PublishedTargetProviders,
-    pub(crate) exclusions: Vec<build_model::behavior_exclusions::AuthoredBehaviorExclusion>,
+    pub(crate) exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
     pub(crate) runtime_declarations: RuntimePermissionDeclarations,
 }
 
@@ -68,7 +68,7 @@ impl PublishedTargetProgram {
     ) -> (
         PublishedPsi,
         provider_supply::PublishedTargetProviders,
-        Vec<build_model::behavior_exclusions::AuthoredBehaviorExclusion>,
+        Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
     ) {
         (self.artifact, self.providers, self.exclusions)
     }

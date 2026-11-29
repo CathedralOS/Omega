@@ -21,12 +21,11 @@ argument terms.
 Only a machine whose meaning is exactly one body expression the clause reader
 itself accepts is unfolded, so the call adds no operation a clause could not
 already state. The callee must be closed (no type parameters or static
-arguments), take plain by-value scalar parameters and end in a single value
-expression. Scalar helpers declare no contracts. Proof-only IEEE views may
+arguments) and end in a single value expression. Scalar arguments retain
+their exact qualification through the call. Proof-only IEEE views may
 declare result guarantees that their checked body establishes for every
-input (`float_meaning`). A callee with `requires`
-would owe them at the call, which this reader does not yet discharge, so it
-is refused, as is any recursion through unfolding.
+input (`float_meaning`). The caller must establish each precondition before
+unfolding the body. Recursion through unfolding is refused.
 */
 
 use crate::source_state::expression::TableCallExpression;
@@ -53,6 +52,7 @@ pub(super) struct Unfolded<R> {
 /// formal slots and preconditions that must be established by the enclosing
 /// machine's `requires`.
 pub(super) struct UnfoldedCall {
+    pub(super) qualifications: Vec<(usize, Qualification)>,
     pub(super) machine: SymbolHandle,
     pub(super) bound: Vec<(SymbolHandle, ScalarTerm)>,
     pub(super) callee_slots: Vec<super::Slot>,
@@ -65,8 +65,25 @@ pub(super) struct UnfoldedCall {
 /// A scalar term forms all its operands. Track substitutions during its
 /// expansion so only discarded arguments need a separate formation clause.
 pub(super) struct Unfolding {
+    /// Plain formals need no domain record. Qualified entries follow the
+    /// order of the scalar arguments substituted into the predicate body.
+    qualifications: Vec<(usize, Qualification)>,
     machine: SymbolHandle,
     used: Vec<bool>,
+}
+
+impl Unfolding {
+    pub(super) fn new(
+        machine: SymbolHandle,
+        arguments: usize,
+        qualifications: Vec<(usize, Qualification)>,
+    ) -> Self {
+        Self {
+            machine,
+            qualifications,
+            used: vec![false; arguments],
+        }
+    }
 }
 
 impl Program<'_> {
@@ -76,14 +93,10 @@ impl Program<'_> {
     pub(super) fn within_unfolding<T>(
         &mut self,
         id: MachineId,
-        machine: SymbolHandle,
-        arguments: usize,
+        frame: Unfolding,
         body: impl FnOnce(&mut Self) -> Checked<T>,
     ) -> Checked<(T, Vec<bool>)> {
-        self.unfolding_calls.push(Unfolding {
-            machine,
-            used: vec![false; arguments],
-        });
+        self.unfolding_calls.push(frame);
         let read = body(self);
         let unfolding = self.unfolding_calls.pop().ok_or_else(|| {
             refuse_at(
@@ -92,8 +105,8 @@ impl Program<'_> {
             )
         })?;
         if read.is_ok() {
-            self.admitted_declarations.include(machine);
-            self.admitted_bodies.include(machine);
+            self.admitted_declarations.include(unfolding.machine);
+            self.admitted_bodies.include(unfolding.machine);
         }
         read.map(|result| (result, unfolding.used))
     }
@@ -103,7 +116,7 @@ impl Program<'_> {
         id: MachineId,
         owner: SymbolHandle,
         position: usize,
-    ) -> Checked<()> {
+    ) -> Checked<Qualification> {
         if let Some(unfolding) = self
             .unfolding_calls
             .last_mut()
@@ -116,8 +129,14 @@ impl Program<'_> {
                 )
             })?;
             *used = true;
+            if let Ok(i) = unfolding
+                .qualifications
+                .binary_search_by_key(&position, |q| q.0)
+            {
+                return Ok(unfolding.qualifications[i].1);
+            }
         }
-        Ok(())
+        Ok(Qualification::NONE)
     }
 
     pub(super) fn unfold(
@@ -145,29 +164,6 @@ impl Program<'_> {
         {
             return unserved("called machine in a clause is not a closed, contract-free body");
         }
-        let mut requires = Vec::new();
-        for contract in typed
-            .machine_contracts(declaration)
-            .iter()
-            .chain(typed.state_contracts(state).iter())
-        {
-            if contract.kind != crate::source_state::signature::SignatureContractKind::Requires
-                || contract.binding.is_some()
-            {
-                return unserved("called machine in a clause is not a closed, contract-free body");
-            }
-            for fact in typed.proof_facts.span_or_empty(contract.facts) {
-                let expr = fact.as_expression().copied().ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Contract(
-                            "called machine in a clause has a non-expression precondition",
-                        ),
-                    )
-                })?;
-                requires.push(expr);
-            }
-        }
         let Some(result) = self
             .result_type(id, state.return_type)?
             .filter(|result| result.qualification() == Qualification::NONE)
@@ -184,6 +180,7 @@ impl Program<'_> {
             return unserved("call in a clause with the wrong number of arguments");
         }
         let mut bound = Vec::new();
+        let mut qualifications: Vec<(usize, Qualification)> = Vec::new();
         let mut callee_slots: Vec<super::Slot> = scope
             .slots
             .iter()
@@ -250,16 +247,21 @@ impl Program<'_> {
             }
             match value_type {
                 ValueType::Scalar(scalar, qualification) => {
-                    if qualification != Qualification::NONE {
-                        return unserved("called machine in a clause takes a qualified parameter");
-                    }
                     let (actual, supplied) = self
                         .clause_term(id, scope, argument, ClauseUse::Scalar(Some(scalar)))?
                         .scalar(id)?;
-                    if supplied.scalar() != Some(scalar) {
-                        return unserved(
+                    if supplied != value_type {
+                        return Err(self.mistyped(
+                            id,
+                            crate::SourceOrigin::of(typed.expression_table.source_span(argument)),
+                            super::rejections::Destination::Parameter,
+                            Some(value_type),
+                            Some(supplied),
                             "argument in a clause call differs from its parameter type",
-                        );
+                        ));
+                    }
+                    if qualification != Qualification::NONE {
+                        qualifications.push((bound.len(), qualification));
                     }
                     bound.push((parameter.symbol, actual));
                 }
@@ -296,9 +298,52 @@ impl Program<'_> {
                 }
             }
         }
+        let mut requires = Vec::new();
+        for contract in typed
+            .machine_contracts(declaration)
+            .iter()
+            .chain(typed.state_contracts(state).iter())
+        {
+            if contract.kind != crate::source_state::signature::SignatureContractKind::Requires
+                || contract.binding.is_some()
+            {
+                return unserved("called machine in a clause is not a closed, contract-free body");
+            }
+            for fact in typed.proof_facts.span_or_empty(contract.facts) {
+                // The argument already has its formal's exact static type.
+                // Only that formal's own retained membership is discharged
+                // by type agreement. Other predicates still need evidence.
+                if let crate::source_state::domain::ProofFact::Membership(member) = fact
+                    && member.value.is_valid()
+                    && member.semantic_domain != semantic_vocabulary::SemanticDomainId::NULL
+                    && let crate::source_state::expression::ExpressionNode::Name(path) =
+                        typed.expression_table.expression(member.value)
+                    && typed.expression_table.name_path_members(path.members).len() == 1
+                    && qualifications.iter().any(|&(position, qualification)| {
+                        bound[position].0 == path.symbol
+                            && qualification.domains.members().any(|domain| {
+                                domain.declaration == member.domain_symbol
+                                    && domain.identity == member.semantic_domain
+                            })
+                    })
+                {
+                    continue;
+                }
+                let expr = fact.as_expression().copied().ok_or_else(|| {
+                    refuse_at(
+                        id,
+                        Unserved::Contract(
+                            "called machine in a clause has a non-expression precondition",
+                        ),
+                    )
+                })?;
+                requires.push(expr);
+            }
+        }
         Ok(UnfoldedCall {
             machine,
             bound,
+            qualifications,
             callee_slots: if has_record_param {
                 callee_slots
             } else {
@@ -393,7 +438,8 @@ impl Program<'_> {
             ));
         }
         let formal_fields = scope.formal_fields;
-        let (proposition, _) = self.within_unfolding(id, machine, 0, |program| {
+        let frame = Unfolding::new(machine, 0, Vec::new());
+        let (proposition, _) = self.within_unfolding(id, frame, |program| {
             let callee = ClauseScope {
                 slots: &callee_slots,
                 values: &[],

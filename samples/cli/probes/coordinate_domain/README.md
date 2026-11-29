@@ -1,27 +1,5 @@
 # Coordinate domain
 
-Depend-free compile-scope probe: a user-authored domain — the first sample
-to declare `domain<const Axis: u64> i64::Coordinate<Axis>` and to attach
-generic machines to it. Domain-typed values erase to the carrier inside an
-operation body and re-qualify with the unit on the way out; there is no
-builtin arithmetic fallback — only the machines homed in the domain serve
-`+` and `*` on `i64 in Coordinate`.
+The `Coordinate<Axis>` domain distinguishes coordinates that share the `i64` carrier. Its `+` operator requires two coordinates on the same axis. Its `*` operator accepts a plain scale factor. Each body removes the coordinate domain for wrapping arithmetic and attaches the original axis to the result.
 
-- `as i64 in Coordinate<7>` casts a plain i64 into the domain
-- `a + b` resolves to `Coordinate::add<Axis>` over the shared axis
-- `v * k` resolves to `Coordinate::scale<Axis>` (the raw factor stays a
-  plain `i64` — mixed domain/raw operands spell each side explicitly)
-- a different axis is a different type: `Coordinate<3>` only composes with
-  `Coordinate<3>` machines (the mix itself is a fail-corpus shape)
-
-The machine computes `(40 + 2) * 2 == 84` on axis 7, then `20 + 1 == 21`
-on axis 3. Compile-checked only (no system dependency, no ProcessExit
-provider):
-
-```sh
-mbx run -p omega -- --check samples/cli/probes/coordinate_domain/main.omg
-mbx run -p omega -- packages update --project samples/cli/probes/coordinate_domain
-```
-
-Both complete green on Linux x86-64; `omega.lock` publishes locally and is
-ignored like every sample lock.
+On axis 7 the sample computes `(40 + 2) * 2 == 84`. On axis 3 it computes `20 + 1 == 21`. The entry returns normally. Run `mbx xtask sample-gate --filter probes/coordinate_domain` to compare native and Psi execution.

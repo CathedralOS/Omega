@@ -47,7 +47,8 @@ by the kernel. When some arrival cannot be proved, the inferred facts are
 discarded and the join is reported in `MachineDischarge::weakened_joins`.
 The original declared predicate, if any, stays mandatory and its arrivals are
 checked again. A join that dominates one of its arrivals needs an induction
-hypothesis. This inference skips it. A dispatch arm's payload parameters are
+hypothesis. A ranked recursive head may take the input expression of a return
+equality as a candidate, checked on entry and on every backedge. A dispatch arm's payload parameters are
 bound by `DispatchBinding` rows, and lowering mints no arrival for them.
 
 Nothing here reads a name or text: values are compared by identity.
@@ -59,7 +60,6 @@ use semantic_vocabulary::{
     ScalarType, StructuralPlaceKind, ValueId,
 };
 use std::cell::LazyCell;
-use terminal_check_tables::edges::Destination;
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::{Justification, ValueOrigin};
 use terminal_check_tables::{
@@ -71,11 +71,192 @@ use crate::arrivals::{self, block};
 use crate::graph::Graph;
 use crate::{Discharged, goal, push_knowledge, refusal};
 
+/// Lowering fixes the candidate headers, incoming edges and obligations.
+pub(crate) struct JoinPlan {
+    checked: std::sync::Mutex<Option<CheckedJoinFacts>>,
+    candidates: Vec<Candidate>,
+    incoming: Vec<(EdgeId, usize)>,
+    obligations: Vec<(usize, ObligationId, EdgeId, ProgramPoint)>,
+}
+
+// A copied loop head can depend on another machine's entry contract. The
+// checker discards all saved join facts when it publishes a contract.
+struct CheckedJoinFacts {
+    unreached: Vec<ValueId>,
+    premises: Vec<(terminal_check_tables::values::KnowledgeRow, Proposition)>,
+    additions: Vec<(terminal_check_tables::values::KnowledgeRow, Proposition)>,
+    declared: Vec<(BlockId, Proposition)>,
+}
+
+impl CheckedJoinFacts {
+    fn restore(&self, tables: &mut MachineTables, unreached: &[ValueId]) -> bool {
+        let Some(phase) = tables.knowledge.contract_and_join_rows() else {
+            return false;
+        };
+        if unreached != self.unreached
+            || phase.len() != self.premises.len()
+            || !phase
+                .iter()
+                .zip(&self.premises)
+                .all(|(row, (prior, proposition))| {
+                    row == prior
+                        && tables.propositions.get(row.proposition).as_ref() == Some(proposition)
+                })
+        {
+            return false;
+        }
+        for (row, proposition) in &self.additions {
+            let mut row = row.clone();
+            row.proposition = tables.propositions.intern(proposition.clone());
+            tables.knowledge.push(row);
+        }
+        true
+    }
+}
+
+struct Candidate {
+    position: usize,
+    snapshots: Vec<(ValueId, ScalarType)>,
+    edges: std::ops::Range<usize>,
+    cyclic: bool,
+    recurrence: bool,
+    skip: bool,
+}
+
+impl JoinPlan {
+    pub(crate) fn form(
+        lowered: &TerminalMachine,
+        tables: &MachineTables,
+        graph: &Graph,
+    ) -> Checked<Self> {
+        let id = lowered.id;
+        // Only actual demanded snapshots participate. Group them once by the
+        // owning block, using the already validated dense block roster rather
+        // than scanning all values again for each join or allocating by raw IDs.
+        let mut snapshots = vec![Vec::new(); lowered.blocks.len()];
+        for (value, row) in tables.values.iter() {
+            let ValueOrigin::StorageContent { place, after: None } = row.origin else {
+                continue;
+            };
+            let Some(root) = crate::places::content_root(lowered, tables, place) else {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Value(value),
+                    "a storage snapshot names no structural root",
+                ));
+            };
+            let StructuralPlaceKind::BlockParameter {
+                block,
+                position: formal_position,
+            } = root.kind
+            else {
+                continue;
+            };
+            let position = usize::try_from(block.get() - 1)
+                .ok()
+                .filter(|position| {
+                    lowered
+                        .blocks
+                        .get(*position)
+                        .is_some_and(|row| row.id == block)
+                })
+                .ok_or_else(|| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        id,
+                        Construct::Value(value),
+                        "a join snapshot names no actual block",
+                    )
+                })?;
+            if !usize::try_from(formal_position)
+                .ok()
+                .and_then(|formal| lowered.blocks[position].structural_parameters.get(formal))
+                .is_some_and(|formal| formal.place == root.id && formal.position == formal_position)
+            {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Value(value),
+                    "a join snapshot is not rooted at its exact destination formal",
+                ));
+            }
+            if !matches!(row.scalar_type, ScalarType::Callable(_)) {
+                snapshots[position].push((value, row.scalar_type));
+            }
+        }
+        let obligations = tables
+            .obligations
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (obligation, row))| match row.kind {
+                ObligationKind::ArrivalInvariant { edge } => {
+                    Some((index, obligation, edge, row.created_at))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut candidates = Vec::new();
+        let mut incoming = Vec::new();
+        for &block in graph.reverse_postorder()? {
+            let position = usize::try_from(block.get() - 1).expect("dense block");
+            let join = &lowered.blocks[position];
+            if join.parameters.is_empty() && join.structural_parameters.is_empty() {
+                continue;
+            }
+            let start = incoming.len();
+            let mut skip = false;
+            let mut backedge = false;
+            let mut all_bind_parameters = true;
+            for &edge in graph.incoming_edges(block)? {
+                let point = ProgramPoint::Edge(edge);
+                let (source, _) = graph.locate(point)?;
+                let source = usize::try_from(source.get() - 1).expect("dense block");
+                let arguments = arrival(&lowered.blocks[source].terminator, edge);
+                // Dispatch payloads use their own evidence. A recurrence predicate
+                // needs ordinary argument bindings on every edge, including backedges.
+                all_bind_parameters &=
+                    arguments.is_some_and(|(_, values)| values.len() == join.parameters.len());
+                if !skip {
+                    backedge = graph.dominates(ProgramPoint::BlockEntry(block), point)?;
+                    skip = backedge || arguments.is_none();
+                    if !skip {
+                        incoming.push((edge, source));
+                    }
+                }
+            }
+            candidates.push(Candidate {
+                position,
+                snapshots: std::mem::take(&mut snapshots[position]),
+                edges: start..incoming.len(),
+                cyclic: graph.in_cycle(block)?,
+                recurrence: backedge && all_bind_parameters,
+                skip,
+            });
+        }
+        Ok(Self {
+            checked: Default::default(),
+            candidates,
+            incoming,
+            obligations,
+        })
+    }
+
+    pub(crate) fn discard_checked(&self) {
+        self.checked.lock().expect("join facts").take();
+    }
+
+    pub(crate) fn has_work(&self) -> bool {
+        !self.candidates.is_empty() || !self.obligations.is_empty()
+    }
+}
+
 /// The declared and inferred predicates available at block entries. Both
 /// ordinary discharge and private-input inference prepare the same rows;
 /// `check` verifies their arrivals before downstream obligations use them.
 #[allow(clippy::too_many_arguments)]
 fn prepare<'a>(
+    plan: &JoinPlan,
     lowered: &TerminalMachine,
     id: MachineId,
     tables: &mut MachineTables,
@@ -88,7 +269,7 @@ fn prepare<'a>(
 ) -> Checked<Vec<(BlockId, Proposition)>> {
     let mut declared = Vec::new();
     for invariant in invariants.iter().filter(|row| row.machine == id) {
-        arrivals::admit(id, lowered, tables, invariant)?;
+        arrivals::admit(id, lowered, tables, invariant, graph)?;
         let header = block(lowered, invariant.header).ok_or_else(|| {
             refusal(
                 RefusalReason::ForeignIdentity,
@@ -128,33 +309,30 @@ fn prepare<'a>(
         declared.push((invariant.header, predicate));
     }
     infer(
-        lowered, id, tables, graph, context, storage, references, activity,
+        plan, lowered, id, tables, graph, context, storage, references, activity,
     )?;
     Ok(declared)
 }
 
 /// The arguments an edge passes to its destination, and that destination.
-fn arrival(lowered: &TerminalMachine, edge: EdgeId) -> Option<(BlockId, &[ValueId])> {
+fn arrival(terminator: &Terminator, edge: EdgeId) -> Option<(BlockId, &[ValueId])> {
     fn successor(successor: &SuccessorEdge, edge: EdgeId) -> Option<(BlockId, &[ValueId])> {
         (successor.edge == edge).then_some((successor.target, successor.arguments.as_slice()))
     }
-    lowered
-        .blocks
-        .iter()
-        .find_map(|block| match &block.terminator {
-            Terminator::Jump {
-                edge: jump,
-                target,
-                arguments,
-                ..
-            } if *jump == edge => Some((*target, arguments.as_slice())),
-            Terminator::Conditional {
-                when_true,
-                when_false,
-                ..
-            } => successor(when_true, edge).or_else(|| successor(when_false, edge)),
-            _ => None,
-        })
+    match terminator {
+        Terminator::Jump {
+            edge: jump,
+            target,
+            arguments,
+            ..
+        } if *jump == edge => Some((*target, arguments.as_slice())),
+        Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => successor(when_true, edge).or_else(|| successor(when_false, edge)),
+        _ => None,
+    }
 }
 
 /// The knowledge row holding `block`'s predicate, if it has one.
@@ -435,7 +613,8 @@ pub(crate) fn project(
 /// declared predicate keeps its own scope and gains incoming facts expressed
 /// in that scope.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn infer<'a>(
+fn infer<'a>(
+    plan: &JoinPlan,
     lowered: &TerminalMachine,
     id: MachineId,
     tables: &mut MachineTables,
@@ -445,98 +624,23 @@ pub(crate) fn infer<'a>(
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<()> {
-    // Only actual demanded snapshots participate. Group them once by the
-    // owning block, using the already validated dense block roster rather
-    // than scanning all values again for each join or allocating by raw IDs.
-    let mut snapshots = vec![Vec::new(); lowered.blocks.len()];
-    for (value, row) in tables.values.iter() {
-        let ValueOrigin::StorageContent { place, after: None } = row.origin else {
-            continue;
-        };
-        let Some(root) = crate::places::content_root(lowered, tables, place) else {
-            return Err(refusal(
-                RefusalReason::ForeignIdentity,
-                id,
-                Construct::Value(value),
-                "a storage snapshot names no structural root",
-            ));
-        };
-        let StructuralPlaceKind::BlockParameter {
-            block,
-            position: formal_position,
-        } = root.kind
-        else {
-            continue;
-        };
-        let position = usize::try_from(block.get() - 1)
-            .ok()
-            .filter(|position| {
-                lowered
-                    .blocks
-                    .get(*position)
-                    .is_some_and(|row| row.id == block)
-            })
-            .ok_or_else(|| {
-                refusal(
-                    RefusalReason::ForeignIdentity,
-                    id,
-                    Construct::Value(value),
-                    "a join snapshot names no actual block",
-                )
-            })?;
-        if !usize::try_from(formal_position)
-            .ok()
-            .and_then(|formal| lowered.blocks[position].structural_parameters.get(formal))
-            .is_some_and(|formal| formal.place == root.id && formal.position == formal_position)
-        {
-            return Err(refusal(
-                RefusalReason::ForeignIdentity,
-                id,
-                Construct::Value(value),
-                "a join snapshot is not rooted at its exact destination formal",
-            ));
-        }
-        if !matches!(row.scalar_type, ScalarType::Callable(_)) {
-            snapshots[position].push((value, row.scalar_type));
-        }
-    }
-    let mut arrivals = Vec::new();
-    for &block in graph.reverse_postorder()? {
-        let join = &lowered.blocks[usize::try_from(block.get() - 1).expect("dense block position")];
-        let snapshots = &snapshots[usize::try_from(block.get() - 1).expect("dense block position")];
+    for candidate in &plan.candidates {
+        let join = &lowered.blocks[candidate.position];
+        let snapshots = &candidate.snapshots;
         let byte_predicates = storage.byte_arrival_predicates(join)?;
         if join.parameters.is_empty() && snapshots.is_empty() && byte_predicates.is_empty() {
             continue;
         }
-        let entry = ProgramPoint::BlockEntry(join.id);
         let declared = predicate_row(tables, join.id);
-        // Acyclic arrivals can retain dominating values beside the checked
-        // declaration, including when a qualification edge declares Truth.
-        // At a declared cyclic head only the inductive telescope is available.
+        // A single forward arrival binds its values even inside a larger loop.
         let dominating_bindings =
-            (declared.is_none() || !graph.in_cycle(join.id)?).then_some(graph);
-        arrivals.clear();
-        // A block entered by a cycle, or by an edge that passes no arguments
-        // (a dispatch arm, whose parameters the payload binds through
-        // `Justification::DispatchBinding`), gets no inferred predicate.
-        let mut skip = false;
-        for (edge, row) in tables.edges.iter() {
-            if row.destination != Destination::Block(join.id) {
-                continue;
-            }
-            let at_edge = ProgramPoint::Edge(edge);
-            if graph.dominates(entry, at_edge)? {
-                skip = true;
-                break;
-            }
-            let Some((_, arguments)) = arrival(lowered, edge) else {
-                skip = true;
-                break;
-            };
-            arrivals.push((edge, arguments));
-        }
+            (declared.is_none() || candidate.edges.len() == 1 || !candidate.cyclic)
+                .then_some(graph);
+        let skip = candidate.skip;
         let mut disjuncts = Vec::new();
-        for &(edge, arguments) in &arrivals {
+        for &(edge, source) in &plan.incoming[candidate.edges.clone()] {
+            let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
+                .expect("the prepared arrival belongs to this body");
             let at_edge = ProgramPoint::Edge(edge);
             // A later backedge or dispatch arm discards the whole predicate.
             // Keep validating the preceding arrivals even in that case.
@@ -599,25 +703,31 @@ pub(crate) fn infer<'a>(
                 bounds,
             )?);
         }
-        if skip || disjuncts.is_empty() {
-            continue;
-        }
-        // Qualifications are conclusions at the destination, never premises
-        // on the edges that introduce them. The same arrival obligation
-        // substitutes these templates onto each actual and proves them there.
-        let predicate = connective(
-            std::iter::once(joined_predicate(disjuncts))
-                .chain(byte_predicates)
-                .collect(),
-            true,
-        );
+        let predicate = if skip || disjuncts.is_empty() {
+            if !candidate.recurrence {
+                continue;
+            }
+            let Some(candidate) = recurrence_input_invariant(lowered, join) else {
+                continue;
+            };
+            candidate
+        } else {
+            // Qualifications are conclusions at the destination. The arrival
+            // obligation checks them on their actual incoming values.
+            connective(
+                std::iter::once(joined_predicate(disjuncts))
+                    .chain(byte_predicates)
+                    .collect(),
+                true,
+            )
+        };
         if predicate != Proposition::Truth {
             if let Some(row) = declared {
                 let previous = tables
                     .knowledge
                     .get(row)
                     .map(|row| row.proposition)
-                    .and_then(|proposition| tables.propositions.get_mut(proposition))
+                    .and_then(|proposition| tables.propositions.get(proposition))
                     .ok_or_else(|| {
                         refusal(
                             RefusalReason::ForeignIdentity,
@@ -626,7 +736,13 @@ pub(crate) fn infer<'a>(
                             "a declared block predicate has no proposition",
                         )
                     })?;
-                *previous = connective(vec![previous.clone(), predicate], true);
+                let strengthened = connective(vec![previous, predicate], true);
+                let id = tables.propositions.intern(strengthened);
+                tables
+                    .knowledge
+                    .get_mut(row)
+                    .expect("read the knowledge row above")
+                    .proposition = id;
             } else {
                 push_knowledge(
                     tables,
@@ -638,6 +754,73 @@ pub(crate) fn infer<'a>(
         }
     }
     Ok(())
+}
+
+/// A tail call can change each input while preserving the expression on the
+/// input side of a return guarantee. Propose that equality on the recursive
+/// head. Its initial binding and every recursive arrival must prove it.
+fn recurrence_input_invariant(
+    machine: &TerminalMachine,
+    head: &terminal_psi::Block,
+) -> Option<Proposition> {
+    machine.ranked_scc.as_ref()?;
+    let terminal_psi::Terminator::Jump {
+        target, arguments, ..
+    } = &machine.block(&machine.entry)?.terminator
+    else {
+        return None;
+    };
+    if *target != head.id || arguments.len() != head.parameters.len() {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    for clause in &machine.ensures {
+        let Proposition::Equal(left, right) = &clause.proposition else {
+            continue;
+        };
+        for side in [left, right] {
+            if side.scalar_type().as_integer().is_none() {
+                continue;
+            }
+            let mut pending = vec![side];
+            let mut closed = true;
+            while let Some(term) = pending.pop() {
+                match term {
+                    ScalarTerm::Value { .. } | semantic_vocabulary::scalar_integer_literal!() => {}
+                    ScalarTerm::WrappingIntegerAdd { left, right, .. }
+                    | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
+                    | ScalarTerm::WrappingIntegerMultiply { left, right, .. }
+                    | ScalarTerm::ExactIntegerAdd { left, right, .. }
+                    | ScalarTerm::ExactIntegerSubtract { left, right, .. }
+                    | ScalarTerm::ExactIntegerMultiply { left, right, .. } => {
+                        pending.push(left);
+                        pending.push(right);
+                    }
+                    _ => {
+                        closed = false;
+                        break;
+                    }
+                }
+            }
+            if !closed {
+                continue;
+            }
+            let mut current = side.clone();
+            let mut bound = true;
+            current.remap_value_ids(|v| {
+                if let Some(pos) = arguments.iter().position(|a| *a == v) {
+                    head.parameters[pos].id
+                } else {
+                    bound = false;
+                    v
+                }
+            });
+            if bound && current != *side {
+                candidates.push(Proposition::Equal(current, side.clone()));
+            }
+        }
+    }
+    (!candidates.is_empty()).then(|| connective(candidates, true))
 }
 
 /// The literal range of each integer argument an arrival passes, stated on
@@ -772,7 +955,7 @@ fn describe(
                             && !visible_as_itself(subject, proposition)
                 )
         })
-        .map(|(_, proposition, _)| *proposition)
+        .map(|(_, proposition, _)| proposition)
         .collect();
     let mut defined_values: Vec<ValueId> = equations
         .iter()
@@ -800,7 +983,7 @@ fn describe(
                     ) if defined_values.binary_search(id).is_err()
                 )
         })
-        .map(|(_, proposition, _)| *proposition)
+        .map(|(_, proposition, _)| proposition)
         .collect();
     let operation_equations = equations.len();
     // A checked block predicate can also relate an earlier parameter to its
@@ -816,7 +999,7 @@ fn describe(
         .filter(|(justification, _, _)| {
             matches!(justification, Justification::BlockInvariant { .. })
         })
-        .map(|(_, proposition, _)| *proposition)
+        .map(|(_, proposition, _)| proposition)
         .collect();
     while let Some(proposition) = pending.pop() {
         match proposition {
@@ -901,7 +1084,7 @@ fn describe(
         // supplied by operation semantics). Every arrival still proves the
         // inferred predicate; no storage observation is re-read here.
         let stated = rename(proposition, &renaming);
-        if stated != **proposition && in_scope(&stated) {
+        if stated != *proposition && in_scope(&stated) {
             parts.push(stated);
         }
         if matches!(justification, Justification::OperationSemantics(_)) {
@@ -1022,7 +1205,7 @@ pub(crate) fn arrival_goal<'a>(
         );
         refused
     };
-    let stated = crate::substitute_goal(predicate, &mut bindings).map_err(explain)?;
+    let stated = crate::substitute_goal(&predicate, &mut bindings).map_err(explain)?;
     // The original contract remains an arrival goal after its header's
     // storage observations have been stated over exact logical values.
     let original = invariants
@@ -1092,6 +1275,8 @@ pub(crate) fn rename(proposition: &Proposition, renaming: &[(ValueId, ValueId)])
 
 /// The analysis can outlive this check's locally prepared predicates.
 pub(crate) struct Machine<'view, 'analysis> {
+    pub(crate) formed_body_facts: bool,
+    pub(crate) plan: &'view JoinPlan,
     pub(crate) module: &'analysis terminal_psi::TerminalModule,
     pub(crate) lowered: &'analysis TerminalMachine,
     pub(crate) storage: &'view crate::places::Storage<'analysis>,
@@ -1110,44 +1295,80 @@ pub(crate) struct Machine<'view, 'analysis> {
 /// then decides every `ArrivalInvariant` obligation into `decided`. An inferred
 /// join any of whose arrivals is not proved loses its inferred predicate.
 /// Its original declared predicate, when present, remains mandatory. Then
-/// every arrival is decided again, since one join's predicate may be a fact
-/// on another's arrival. Each round weakens at least one predicate, so this
-/// ends. Returns the weakened joins.
+/// revisit arrivals whose goal changed or whose available premises include a
+/// weakened block. All other arrivals have the same goal and proof inputs.
+/// Each round weakens at least one predicate, so this ends.
 pub(crate) fn check<'a>(
     machine: &Machine<'_, 'a>,
     tables: &mut MachineTables,
-    decided: &mut [Option<Checked<Discharged>>],
+    mut decided: Option<&mut [Option<Checked<Discharged>>]>,
     activity: &mut crate::ProofSearchActivity,
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
 ) -> Checked<Vec<BlockId>> {
     // Keep the producer's original predicates separate from inferred facts.
     // An inference can be discarded; a failed declared claim still rejects.
-    let declared = prepare(
-        machine.lowered,
-        machine.id,
-        tables,
-        machine.graph,
-        machine.context,
-        &machine.module.proofs.scalar_block_invariants,
-        machine.storage,
-        references,
-        activity,
-    )?;
-    let arrivals: Vec<(usize, ObligationId, EdgeId, ProgramPoint)> = tables
-        .obligations
-        .iter()
-        .enumerate()
-        .filter_map(|(index, (obligation, row))| match row.kind {
-            ObligationKind::ArrivalInvariant { edge } => {
-                Some((index, obligation, edge, row.created_at))
-            }
-            _ => None,
+    let prior_len = tables.knowledge.contract_and_join_rows().map(<[_]>::len);
+    let reuse = machine.formed_body_facts
+        && prior_len.is_some()
+        && machine.plan.has_work()
+        && activity.has_full_search_allowance();
+    let restored = if reuse {
+        let checked = machine.plan.checked.lock().expect("join facts");
+        checked.as_ref().and_then(|facts| {
+            facts
+                .restore(tables, machine.unreached)
+                .then(|| facts.declared.clone())
         })
-        .collect();
+    } else {
+        None
+    };
+    let declared = if let Some(declared) = restored {
+        if decided.is_none() {
+            return Ok(Vec::new());
+        }
+        // Final discharge must issue each arrival's verdict in its final law scope.
+        declared
+    } else {
+        prepare(
+            machine.plan,
+            machine.lowered,
+            machine.id,
+            tables,
+            machine.graph,
+            machine.context,
+            &machine.module.proofs.scalar_block_invariants,
+            machine.storage,
+            references,
+            activity,
+        )?
+    };
+    let mut all_proved = true;
     let mut weakened = Vec::new();
+    let mut changed_since = 0;
     loop {
+        // An arrival wave reads one set of predicates. A failed arrival can change
+        // a predicate only after all arrivals in this wave have been decided.
+        let mut knowledge = None;
+        let changes = &weakened[changed_since..];
         let mut failed = Vec::new();
-        for &(index, obligation, edge, point) in &arrivals {
+        for &(index, obligation, edge, point) in &machine.plan.obligations {
+            if !changes.is_empty() {
+                let (target, _, _) = machine
+                    .storage
+                    .arrival(edge, Construct::Obligation(obligation))?;
+                let mut affected = changes.contains(&target);
+                for &block in changes {
+                    if affected {
+                        break;
+                    }
+                    affected = machine
+                        .graph
+                        .dominates(ProgramPoint::BlockEntry(block), point)?;
+                }
+                if !affected {
+                    continue;
+                }
+            }
             let kind = ObligationKind::ArrivalInvariant { edge };
             let verdict = goal(
                 machine.module,
@@ -1162,10 +1383,17 @@ pub(crate) fn check<'a>(
             )
             .and_then(|goal| {
                 let mut certify = |goal| {
-                    crate::decide(
+                    let knowledge = match &mut knowledge {
+                        Some(index) => index,
+                        None => {
+                            knowledge.insert(crate::KnowledgeIndex::new(machine.graph, tables)?)
+                        }
+                    };
+                    crate::decide_indexed(
                         machine.context,
                         machine.graph,
                         tables,
+                        knowledge,
                         machine.id,
                         obligation,
                         point,
@@ -1211,26 +1439,29 @@ pub(crate) fn check<'a>(
                 )
             };
             if verdict.is_err() {
-                let (target, _) = arrival(machine.lowered, edge)
-                    .ok_or_else(|| refuse("the arrival edge is not a successor in the module"))?;
+                all_proved = false;
+                let (target, _, _) = machine
+                    .storage
+                    .arrival(edge, Construct::Obligation(obligation))?;
                 if let Some(row) = predicate_row(tables, target)
                     && !failed.contains(&(target, row))
                 {
                     failed.push((target, row));
                 }
             }
-            *decided
-                .get_mut(index)
-                .ok_or_else(|| refuse("the obligation is past the end of the verdicts"))? =
-                Some(verdict);
+            if let Some(verdicts) = decided.as_deref_mut() {
+                *verdicts
+                    .get_mut(index)
+                    .ok_or_else(|| refuse("the obligation is past the end of the verdicts"))? =
+                    Some(verdict);
+            }
         }
-        let mut changed = false;
+        changed_since = weakened.len();
         for (target, row) in failed {
             let predicate = tables
                 .knowledge
                 .get(row)
                 .map(|row| row.proposition)
-                .and_then(|proposition| tables.propositions.get_mut(proposition))
                 .ok_or_else(|| {
                     refusal(
                         RefusalReason::ForeignIdentity,
@@ -1243,13 +1474,45 @@ pub(crate) fn check<'a>(
                 .iter()
                 .find(|(block, _)| *block == target)
                 .map_or(Proposition::Truth, |(_, predicate)| predicate.clone());
-            if *predicate != required {
-                *predicate = required;
+            let id = tables.propositions.intern(required);
+            if predicate != id {
+                tables
+                    .knowledge
+                    .get_mut(row)
+                    .expect("read the knowledge row above")
+                    .proposition = id;
                 weakened.push(target);
-                changed = true;
             }
         }
-        if !changed {
+        if weakened.len() == changed_since {
+            if reuse
+                && decided.is_none()
+                && all_proved
+                && weakened.is_empty()
+                && activity.has_full_search_allowance()
+                && let Some(rows) = tables.knowledge.contract_and_join_rows()
+            {
+                let (prior, added) = rows.split_at(prior_len.expect("shared body"));
+                let retain = |rows: &[terminal_check_tables::values::KnowledgeRow]| {
+                    rows.iter()
+                        .map(|row| Some((row.clone(), tables.propositions.get(row.proposition)?)))
+                        .collect::<Option<Vec<_>>>()
+                };
+                // A phase that already contained a block invariant could have
+                // had that row strengthened in place rather than appended.
+                if !prior
+                    .iter()
+                    .any(|row| matches!(row.justification, Justification::BlockInvariant { .. }))
+                    && let (Some(premises), Some(additions)) = (retain(prior), retain(added))
+                {
+                    *machine.plan.checked.lock().expect("join facts") = Some(CheckedJoinFacts {
+                        unreached: machine.unreached.to_vec(),
+                        premises,
+                        additions,
+                        declared,
+                    });
+                }
+            }
             return Ok(weakened);
         }
     }

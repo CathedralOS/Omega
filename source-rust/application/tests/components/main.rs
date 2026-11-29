@@ -13,3 +13,4 @@ mod independent_guarded_word;
 mod independent_returned_guard;
 mod independent_scalar_results;
 mod independent_scalar_samples;
+mod request_reply;

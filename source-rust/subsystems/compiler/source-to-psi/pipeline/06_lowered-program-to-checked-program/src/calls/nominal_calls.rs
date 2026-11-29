@@ -138,7 +138,9 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
                     }),
                 )
             });
-            for (position, actual_type, formal_type, presentation_matches) in parameters.chain(result) {
+            for (position, actual_type, formal_type, presentation_matches) in
+                parameters.chain(result)
+            {
                 let key = (caller.id, operation.id, position);
                 let row = rows
                     .binary_search_by_key(&key, |row| (row.caller, row.operation, row.position))

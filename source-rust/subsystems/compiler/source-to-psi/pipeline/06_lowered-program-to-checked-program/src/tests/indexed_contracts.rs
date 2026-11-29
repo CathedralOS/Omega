@@ -270,7 +270,10 @@ machine entry(bag: @mutable Bag, index: u64) requires index < 2 {
     assert!(reached.invocations.iter().any(|call| {
         call.invocation.structural_arguments.iter().any(|actual| {
             actual.path.iter().any(|step| {
-                matches!(step, terminal_psi::ResolvedStructuralPathSegment::RuntimeIndex { .. })
+                matches!(
+                    step,
+                    terminal_psi::ResolvedStructuralPathSegment::RuntimeIndex { .. }
+                )
             })
         })
     }));

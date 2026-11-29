@@ -1,16 +1,15 @@
 // A case payload carrying a predicate domain: `By(amount: i32 in
 // NonZero)` — `NonZero` excludes one value from the middle of i32, so
 // no bounded carrier could represent it. Construction proves `7 != 0`;
-// the dispatched payload carries the membership into `490 / amount`,
+// the dispatched payload carries the membership into `490 / (amount as -NonZero)`,
 // discharging the divisor obligation with no guard.
 //
-//   * `domain i32::NonZero(value) requires value != 0` — predicate
+//   * `domain i32::NonZero requires self != 0` — predicate
 //     domain, not an interval.
 //   * `Divisor::By { amount }` — record-name case-payload destructure.
 //   * `hits == 1` proves the division ran on the dispatched payload.
 //
-// Compile-checked only: no standard-library dependency, no ProcessExit
-// provider.
+// Expected exit: 0
 
 domain i32::NonZero requires self != 0;
 
@@ -24,21 +23,21 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
-    main.hits = 0;
-    main.divisor = Divisor::By { amount: 7 };
+machine exercise(main: @mutable Main) {
+    main.hits = 0i32 as +Wrapping;
+    main.divisor = Divisor::By { amount: 7i32 as +NonZero };
     transition main.divisor {
-        Divisor::By { amount } -> Main::quotient(main, 490 / amount),
-        Divisor::Unset -> Main::wrong(main)
+        Divisor::By { amount } -> quotient(main, 490 / (amount as -NonZero)),
+        Divisor::Unset -> wrong(main)
     }
     machine quotient(main: @mutable Main, value: i32) {
-        main.hits = (value == 70) as i32 +Wrapping;
+        main.hits = ((value == 70) as i32) as +Wrapping;
     }
-    machine wrong(main: @mutable Main) { main.hits = -1; }
+    machine wrong(main: @mutable Main) { main.hits = -1i32 as +Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    exercise(@mutable entry_storage);
 }
