@@ -2604,14 +2604,7 @@ pub(crate) fn complete_equation_arguments(
     supplied: &[TypeReferenceHandle],
     selection: Option<&declaration_selection::ConstantSelection>,
 ) -> Result<Vec<TypeReferenceHandle>, Diagnostic> {
-    complete_equation_arguments_with_types(
-        syntax,
-        base_info,
-        base_name,
-        supplied,
-        &[],
-        selection,
-    )
+    complete_equation_arguments_with_types(syntax, base_info, base_name, supplied, &[], selection)
 }
 
 /*
@@ -2880,10 +2873,7 @@ impl<'a, 's> Solver<'a, 's> {
         false
     }
 
-    fn apply(
-        &mut self,
-        equation: &TypeEquation,
-    ) -> Result<Outcome, Diagnostic> {
+    fn apply(&mut self, equation: &TypeEquation) -> Result<Outcome, Diagnostic> {
         match &equation.shape {
             EquationShape::Boolean {
                 operator,
@@ -2976,10 +2966,7 @@ impl<'a, 's> Solver<'a, 's> {
         observing either outcome. Every leaf is formed, including on an arm
         whose Boolean value is already determined by its sibling.
     */
-    fn predicate_value(
-        &mut self,
-        equation: &TypeEquation,
-    ) -> Result<Option<bool>, Diagnostic> {
+    fn predicate_value(&mut self, equation: &TypeEquation) -> Result<Option<bool>, Diagnostic> {
         match &equation.shape {
             EquationShape::Boolean {
                 operator, operands, ..

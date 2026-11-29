@@ -590,7 +590,8 @@ mod routing {
                         && matches!(
                             symbols.get(selected).kind,
                             SymbolKind::Variant | SymbolKind::Domain
-                        ) {
+                        )
+                    {
                         let is_case = symbols.get(selected).kind == SymbolKind::Variant;
                         Some(expression_table.insert(ExpressionNode::Membership(
                             TableMembershipExpression {

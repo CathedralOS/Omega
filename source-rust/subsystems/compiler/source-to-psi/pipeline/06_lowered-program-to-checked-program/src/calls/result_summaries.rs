@@ -180,26 +180,6 @@ fn mark_callers(
         }
     }
 }
-
-/// Only a direct call inside this verification unit can consume a private
-/// helper's inferred result summary. An uncalled helper (such as a loop member
-/// reached only by internal jumps) has no consumer for a summary.
-fn directly_called_machines(elaboration: &Elaboration) -> Checked<arena::IdSet<MachineId>> {
-    let mut called = arena::IdSet::new();
-    for (id, tables) in elaboration.tables.machines.iter() {
-        for call in tables.invocations.values() {
-            if let Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) =
-                call.callee
-            {
-                if elaboration.tables.machines.get(callee).is_none() {
-                    return Err(foreign(id, "a call names a machine past the module"));
-                }
-                called.insert(callee);
-            }
-        }
-    }
-    Ok(called)
-}
 /// Inputs and results can strengthen a caller through any chain of direct
 /// calls. Bodies outside that chain have exactly the premises seen on the
 /// first pass. A selected call reads the callable type's written contract.

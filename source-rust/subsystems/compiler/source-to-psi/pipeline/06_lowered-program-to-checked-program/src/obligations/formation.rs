@@ -333,6 +333,19 @@ impl ReplayScope<'_> {
         }
     }
 
+    fn discard_contract_facts_for(&mut self, machine: MachineId) {
+        if let Some(structures) = &mut self.structures {
+            for &id in
+                std::iter::once(&machine).chain(self.callers.get(machine).into_iter().flatten())
+            {
+                if let Some(Ok(row)) = structures.get_mut(id) {
+                    row.inputs.take();
+                    row.structure.join_plan.discard_checked();
+                }
+            }
+        }
+    }
+
     pub(crate) fn source(&self) -> &terminal_check_tables::program::Elaboration {
         self.elaboration
     }
@@ -380,7 +393,7 @@ impl ReplayScope<'_> {
         incoming: &crate::crashes::IncomingCalls,
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
-        self.discard_contract_facts();
+        self.discard_contract_facts_for(machine);
         crate::crashes::publish(self.elaboration, machine, routes, incoming, activity)
     }
 
@@ -392,7 +405,7 @@ impl ReplayScope<'_> {
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
         // This publisher forms the proposed contract before changing it.
-        self.discard_contract_facts();
+        self.discard_contract_facts_for(callee);
         crate::entry_inputs::require(
             self.elaboration,
             &mut self.inferred_calls,
@@ -409,8 +422,8 @@ impl ReplayScope<'_> {
         proposal: crate::result_summaries::ResultProposal,
     ) -> Checked<()> {
         // This publisher also forms the complete replacement before use.
-        self.discard_contract_facts();
         let machine = proposal.machine;
+        self.discard_contract_facts_for(machine);
         crate::result_summaries::publish(self.elaboration, proposal)?;
         if self
             .elaboration

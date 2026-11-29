@@ -1331,8 +1331,11 @@ fn expression_candidates(
                 && !membership.case_type_symbol.is_valid()
                 && matches!(
                     crate::resolution::names::membership_selection(
-                        &program.symbols, &members.joined_path(), reference,
-                    ).map_err(|message| Diagnostic::error(message).with_source_span(reference))?,
+                        &program.symbols,
+                        &members.joined_path(),
+                        reference,
+                    )
+                    .map_err(|message| Diagnostic::error(message).with_source_span(reference))?,
                     Some(crate::resolution::names::MembershipSelection::DomainNeedsCarrier),
                 );
             if membership.domain_symbol.is_valid() || needs_carrier {
@@ -1341,7 +1344,10 @@ fn expression_candidates(
                     expression,
                     source_span: reference,
                     kind: Kind::DomainMembership,
-                    target: resolved_or_late(membership.domain_symbol, LateBinding::CheckedDomainMembership),
+                    target: resolved_or_late(
+                        membership.domain_symbol,
+                        LateBinding::CheckedDomainMembership,
+                    ),
                 });
             } else {
                 if membership.case_type_symbol.is_valid() {

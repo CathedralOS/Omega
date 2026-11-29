@@ -1843,7 +1843,8 @@ impl<'t> Program<'t> {
             if !summary.fixed_inputs_and_full_write_ceiling
                 && let Some(body) = summary.fixed_root_body
             {
-                self.root_witness_callees.push((id, body, signature.clone()));
+                self.root_witness_callees
+                    .push((id, body, signature.clone()));
             }
         }
         let summary_reaches = if matches!(signature.reaches, crate::Ceiling::Inferred) {

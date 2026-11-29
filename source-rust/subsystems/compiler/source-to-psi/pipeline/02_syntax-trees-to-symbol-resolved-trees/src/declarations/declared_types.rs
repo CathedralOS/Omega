@@ -909,12 +909,18 @@ impl Expansion<'_, '_> {
                 let public = parameters
                     .iter()
                     .filter(|&&role| role != GenericParameterRole::PackageWitness);
-                let is_opening = |argument: &TypeReferenceHandle| matches!(
-                    syntax.type_references.type_reference(*argument), TypeReferenceNode::SomeOpening(_)
-                );
+                let is_opening = |argument: &TypeReferenceHandle| {
+                    matches!(
+                        syntax.type_references.type_reference(*argument),
+                        TypeReferenceNode::SomeOpening(_)
+                    )
+                };
                 if arguments.iter().any(is_opening) {
                     super::declaration_selection::package_opening_positions(
-                        syntax, &head, &parameters, &arguments
+                        syntax,
+                        &head,
+                        &parameters,
+                        &arguments,
                     )?;
                     arguments.retain(|argument| !is_opening(argument));
                 } else if parameters.contains(&GenericParameterRole::PackageWitness) {

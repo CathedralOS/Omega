@@ -632,10 +632,20 @@ fn infer<'a>(
             continue;
         }
         let declared = predicate_row(tables, join.id);
-        // A single forward arrival binds its values even inside a larger loop.
-        let dominating_bindings =
-            (declared.is_none() || candidate.edges.len() == 1 || !candidate.cyclic)
-                .then_some(graph);
+        let declared_is_truth = declared.is_some_and(|row| {
+            tables
+                .knowledge
+                .get(row)
+                .and_then(|k| tables.propositions.get(k.proposition))
+                .as_ref()
+                == Some(&Proposition::Truth)
+        });
+        let dominating_facts = (declared.is_none() || !candidate.cyclic).then_some(graph);
+        // A qualification edge (declaring Truth) with a single forward arrival
+        // binds its supplied values even inside a larger loop, without
+        // republishing dominating facts across declared loop states.
+        let binding_scope = dominating_facts
+            .or_else(|| (declared_is_truth && candidate.edges.len() == 1).then_some(graph));
         let skip = candidate.skip;
         let mut disjuncts = Vec::new();
         for &(edge, source) in &plan.incoming[candidate.edges.clone()] {
@@ -697,7 +707,8 @@ fn infer<'a>(
                 context,
                 join,
                 at_edge,
-                dominating_bindings,
+                dominating_facts,
+                binding_scope,
                 arguments,
                 snapshot_bindings,
                 bounds,
@@ -899,11 +910,14 @@ fn describe(
     join: &terminal_psi::Block,
     at_edge: ProgramPoint,
     dominating_bindings: Option<&Graph>,
+    binding_scope: Option<&Graph>,
     arguments: &[ValueId],
     snapshot_bindings: Vec<Proposition>,
     bounds: Vec<Proposition>,
 ) -> Checked<Proposition> {
     let entry = ProgramPoint::BlockEntry(join.id);
+    let in_binding_scope =
+        |proposition: &Proposition| in_scope(lowered, tables, binding_scope, join.id, proposition);
     let in_scope = |proposition: &Proposition| {
         in_scope(lowered, tables, dominating_bindings, join.id, proposition)
     };
@@ -1042,6 +1056,7 @@ fn describe(
         named
     };
     let mut parts = bounds;
+    parts.retain(|part| *part != Proposition::Falsehood && in_scope(part));
     let renaming: Vec<_> = arguments
         .iter()
         .copied()
@@ -1067,7 +1082,9 @@ fn describe(
             && let Ok(defined) = definitions.substitute(&binding)
             && defined != binding
         {
-            parts.push(defined);
+            if in_binding_scope(&defined) {
+                parts.push(defined);
+            }
             // A cyclic parameter is rebound. Its expanded arrival describes
             // that iteration; the incoming identity must not shadow it when
             // checking arithmetic on the next visit to a ranked head.
@@ -1075,7 +1092,9 @@ fn describe(
                 continue;
             }
         }
-        parts.push(binding);
+        if in_binding_scope(&binding) {
+            parts.push(binding);
+        }
     }
     for (justification, proposition, path) in &available {
         // A dominating fact about an argument is not yet a fact about the
@@ -1129,7 +1148,7 @@ fn describe(
     // A part outside the scope, or one this route does not state (a
     // contradiction, which would make the disjunct unprovable here), is left
     // out: that weakens the disjunct, never strengthens it.
-    parts.retain(|part| *part != Proposition::Falsehood && in_scope(part));
+    parts.retain(|part| *part != Proposition::Falsehood);
     Ok(connective(parts, true))
 }
 
