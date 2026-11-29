@@ -263,6 +263,20 @@ fn two_input_extents_can_be_repartitioned_into_two_new_extents() {
 }
 
 #[test]
+fn empty_projections_conserve_content_while_consuming_distinct_claims() {
+    let source = include_str!("../fixtures/contracts/pass/empty_interval_projection/main.omg");
+    let inspect = ["psi", "inspect", "--machine", "redistribute"];
+    let (output, report) = program::invoke(source, &inspect);
+    assert!(output.status.success(), "{report}");
+    let duplicate = source.replace("old(@right)", "old(@left)");
+    let (output, report) = program::invoke(&duplicate, &inspect);
+    assert!(
+        !output.status.success() && report.contains("distinct content operands"),
+        "{report}"
+    );
+}
+
+#[test]
 fn opening_a_pair_preserves_ownership_of_each_qualified_field() {
     let source = r#"use {omega}/language/core/extent.omg as ranges;
 machine forward(parts: |ranges|::VacantExtentParts) -> |ranges|::VacantExtentParts {
