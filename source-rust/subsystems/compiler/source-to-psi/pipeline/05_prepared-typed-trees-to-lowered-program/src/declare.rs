@@ -1124,7 +1124,14 @@ fn application(
                 {
                     return Err("a specialization changed its bound or remaining binder roster");
                 }
-                (parameters, false)
+                let mut bound = parameters.to_vec();
+                bound.extend(
+                    typed
+                        .machine_callable_parameters(declared)
+                        .into_iter()
+                        .skip(source.len()),
+                );
+                (bound, false)
             }
             MachineInstantiation::Capture(selection, capture) => {
                 let owner = typed
@@ -1133,24 +1140,27 @@ fn application(
                 if capture.normalized_template_identity != callable {
                     return Err("a captured application lost its exact source template");
                 }
-                (typed.conformance_type_parameters(owner), true)
+                (typed.conformance_type_parameters(owner).to_vec(), true)
             }
         };
-    let mut prepared = (declared.conformance_bounds.is_empty()
-        && parameters.iter().all(|parameter| {
+    let mut prepared = parameters
+        .iter()
+        .all(|parameter| {
             matches!(
                 parameter.kind,
-                TypeParameterKind::Type | TypeParameterKind::Machine { .. }
+                TypeParameterKind::Type
+                    | TypeParameterKind::Implementation
+                    | TypeParameterKind::Machine { .. }
             ) || parameter.kind.is_const_or_value()
-        }))
-    .then(|| PreparedApplication {
-        template,
-        enclosing_capture,
-        fixed: None,
-        operational: None,
-        parameter_kinds: Vec::with_capacity(bindings.len()),
-        telescope: Vec::with_capacity(bindings.len()),
-    });
+        })
+        .then(|| PreparedApplication {
+            template,
+            enclosing_capture,
+            fixed: None,
+            operational: None,
+            parameter_kinds: Vec::with_capacity(bindings.len()),
+            telescope: Vec::with_capacity(bindings.len()),
+        });
     if prepared.is_some()
         && (parameters.len() != bindings.len()
             || !parameters.iter().zip(bindings).all(|(parameter, binding)| {
@@ -1160,6 +1170,9 @@ fn application(
                             matches!(parameter.kind, TypeParameterKind::Type)
                         }
                         StaticMachineBindingValue::Const(_) => parameter.kind.is_const_or_value(),
+                        StaticMachineBindingValue::Conformance(_) => {
+                            parameter.kind == TypeParameterKind::Implementation
+                        }
                         StaticMachineBindingValue::Machine(_) => {
                             matches!(parameter.kind, TypeParameterKind::Machine { .. })
                         }
@@ -1171,6 +1184,7 @@ fn application(
     }
     let commitment = application_bindings_commitment(
         typed,
+        sources,
         &callable,
         bindings,
         binder_reach,
@@ -1204,6 +1218,7 @@ fn application(
 // Checked bodies and descriptions use the same complete argument calculation.
 fn application_bindings_commitment(
     typed: &TypedTrees,
+    sources: &[(source_text::SourceId, [u8; 32])],
     callable: &str,
     bindings: &[crate::source_state::static_applications::StaticMachineBinding],
     binder_reach: &[(SymbolHandle, Option<Vec<semantic_vocabulary::ServiceId>>)],
@@ -1228,35 +1243,10 @@ fn application_bindings_commitment(
                         }));
                 }
             }
-            // conformances.md, "Resulting-value identity": a name "creates
-            // no additional identity", so the implementation is stated by
-            // the declaration that stands for its value, whichever name the
-            // application wrote. The kind is hashed with it, so a type and
-            // an implementation never commit alike.
-            StaticMachineBindingValue::Conformance(argument) => {
-                let named = argument.symbol;
-                if !named.is_valid()
-                    || !typed.symbols.symbols().nodes().is_valid(named)
-                    || typed.symbols.get(named).kind != symbols::SymbolKind::Conformance
-                {
-                    return Err("an application's implementation argument names no implementation");
-                }
-                let identity =
-                    semantic_identity(typed, typed.implementation_value_head(named), identities)?;
-                commitment.conformance_argument(identities.text(identity).ok_or(
-                    "an application's implementation identity is absent from its table",
-                )?)?;
-            }
-            // generics.md, "Closed applications and canonical identity":
-            // a value argument is part of the application's identity. It is
-            // stated by the exact binder's type and the prepared value's
-            // canonical typed encoding, so `7` given to a `u8` and to a `u64`
-            // parameter, or a value and a type, never commit alike. A
-            // Boolean is stated the same way, by `true` or `false`: its
-            // parameter's type is `bool`, which no integer literal lands in.
-            StaticMachineBindingValue::Const(value_reference) => {
-                let argument =
-                    const_argument(typed, binding.parameter, *value_reference, bindings)?;
+            // The record supplied to an implementation binder is an ordinary
+            // static value. Both spellings publish its complete canonical value.
+            StaticMachineBindingValue::Conformance(_) | StaticMachineBindingValue::Const(_) => {
+                let argument = const_argument(typed, sources, binding, bindings)?;
                 commitment.const_argument(&argument)?;
                 if let Some(prepared) = prepared.as_mut() {
                     prepared.parameter_kinds.push(1);
@@ -1448,6 +1438,7 @@ pub(crate) fn access_caller_route(
         } else {
             let commitment = application_bindings_commitment(
                 typed,
+                sources,
                 &callable,
                 &bindings,
                 &[],
@@ -1479,13 +1470,25 @@ fn type_argument(
 
 fn const_argument(
     typed: &TypedTrees,
-    binder: SymbolHandle,
-    reference: crate::source_state::types::TypeReferenceHandle,
+    sources: &[(source_text::SourceId, [u8; 32])],
+    binding: &crate::source_state::static_applications::StaticMachineBinding,
     bindings: &[crate::source_state::static_applications::StaticMachineBinding],
 ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
     use crate::source_state::data::TypeParameterKind;
+    use crate::source_state::static_applications::StaticMachineBindingValue;
     use application_identity::const_value::CanonicalConstValue;
 
+    let reference = match &binding.value {
+        StaticMachineBindingValue::Conformance(argument) => {
+            let selected = typed
+                .conformance_by_symbol(argument.symbol)
+                .ok_or("an application's implementation argument names no implementation")?;
+            return typed.canonical_operation_record_value(selected.symbol, sources);
+        }
+        StaticMachineBindingValue::Const(reference) => *reference,
+        _ => return Err("an application's value belongs to another binding kind"),
+    };
+    let binder = binding.parameter;
     let parameter = typed
         .data_type_parameter_by_symbol(binder)
         .ok_or("an application's value binder has no declaration")?;
@@ -1530,11 +1533,7 @@ fn const_argument(
         if !required.same_application(typed, &actual) {
             return Err("an application's record argument has another declared schema");
         }
-        let sources = source_admission::source_identity::toolchain_source_identities(
-            typed.symbols.source_files(),
-        )
-        .map_err(|_| "an application's record argument lost its exact source registry")?;
-        return typed.canonical_operation_record_value(operand.symbol, &sources);
+        return typed.canonical_operation_record_value(selected.symbol, sources);
     }
     if typed.primitive_type_reference(type_reference).is_none() {
         let operand = typed.static_operand_from_type_reference(reference)?;

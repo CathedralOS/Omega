@@ -1310,10 +1310,18 @@ fn apply_requirement(
         .static_machine_application(applied.application)
         .lexical_owner;
     let environment = if reference.is_valid() {
+        let (owner, _) = program
+            .trait_machine_signature(applied.target)
+            .ok_or(unserved("applied requirement lost its declaration"))?;
+        let receiver = program
+            .applied_requirement_scope(lexical_owner, reference)
+            .ok_or(unserved("requirement call lost its applied trait scope"))?;
         Some(
-            program
-                .applied_requirement_scope(lexical_owner, reference)
-                .ok_or(unserved("requirement call lost its applied trait scope"))?
+            receiver
+                .declaring_scope(program, owner.symbol)
+                .ok_or(unserved(
+                    "requirement call has no unique declaring trait application",
+                ))?
                 .environment(),
         )
     } else if let Some(receiver) = receiver

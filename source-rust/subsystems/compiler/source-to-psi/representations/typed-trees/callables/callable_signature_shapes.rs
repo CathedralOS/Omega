@@ -441,7 +441,7 @@ impl crate::source_state::TypedTrees {
         };
         if let Some(dispatch) = dispatch {
             // The receipt is the unique one the operand query authenticated.
-            let (receipt, _, _) =
+            let (receipt, operand, _) =
                 self.selected_implementation_receipt(owner, dispatch.evidence_parameter)?;
             let original = authored_binding
                 .map(|binding| binding.original)
@@ -463,19 +463,16 @@ impl crate::source_state::TypedTrees {
             {
                 return Err("public call changed its declaring trait or requirement".into());
             }
-            // A bound applied at the template's own binders, such as
-            // `E satisfies EqualImpliesIdentity<T>`, was given a named
-            // implementation of that trait at exactly the supplied types
-            // (`Operand::read_after`). Its row's header is the requirement
-            // at those types.
+            // The selected record owns the applied requirement. Its
+            // realization may be an independent machine shared by other rows.
             if !bound.application.declaration.type_parameters.is_empty() {
-                let (implementation, _) = self
-                    .owned_conformance_realization(dispatch.realization_machine)
-                    .ok_or("public call lost its selected implementation row")?;
+                let selected = self.implementation_value_head(operand.symbol);
                 let (_, row, signature) = self
-                    .named_conformance_member(implementation.symbol, dispatch.requirement)?
+                    .named_conformance_member(selected, dispatch.requirement)?
                     .ok_or("public call has no applied requirement in its implementation")?;
-                if row.realization_machine != dispatch.realization_machine {
+                if row.realization_machine != dispatch.realization_machine
+                    || row.realization_state != dispatch.realization_state
+                {
                     return Err("public call selected a different implementation member".into());
                 }
                 return Ok(signature);

@@ -650,9 +650,22 @@ impl Capture<'_> {
         if !self.valid_symbol(target, "referenced declaration") {
             return;
         }
-        // An applied header reads substituted types in the supplying scope.
-        // Its own formals and binders still belong to the authored signature.
-        let owner = if self.typed.symbols.get(target).parent == self.owner {
+        // The supplier owns substituted arguments. Formals still in the
+        // admitted signature belong to the member or its declaring schema.
+        let parent = self.typed.symbols.get(target).parent;
+        let declared_by_schema = self.active_signature_view.is_some_and(|view| {
+            self.typed
+                .trait_machine_signature(view.symbol)
+                .is_some_and(|(declaration, _)| {
+                    parent == declaration.symbol
+                        && self
+                            .typed
+                            .trait_type_parameters(declaration)
+                            .iter()
+                            .any(|parameter| parameter.symbol == target)
+                })
+        });
+        let owner = if parent == self.owner || declared_by_schema {
             self.owner
         } else {
             self.dependency_owner.unwrap_or(self.owner)

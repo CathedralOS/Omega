@@ -1399,6 +1399,11 @@ mod queries {
         target: &DiagnosticName,
     ) -> SymbolHandle {
         let type_symbol = type_reference_symbol(child_type_references, type_reference);
+        if type_symbol.is_valid() && symbols.get(type_symbol).kind == SymbolKind::Trait {
+            return machine
+                .lexical_requirements
+                .select_in(symbols, type_symbol, target.as_str());
+        }
         let direct_child =
             child_symbol_by_kinds(symbols, type_symbol, &[SymbolKind::State], target.as_str());
         if direct_child.is_valid() {

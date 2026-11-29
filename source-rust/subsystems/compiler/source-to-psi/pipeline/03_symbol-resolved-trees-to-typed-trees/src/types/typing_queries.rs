@@ -1512,6 +1512,16 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                     Diagnostic::error("named operation call lost its authored selection")
                 })?;
             let span = selection.source_span();
+            // An infix call retains its operator occurrence. Operator formation
+            // has already resolved it to this exact declaration.
+            if selection.kind() == Kind::Operator
+                && selection
+                    .target()
+                    .as_resolved()
+                    .is_some_and(|selected| selected.selected_symbol() == target)
+            {
+                continue;
+            }
             if selection.kind() != Kind::Call {
                 return Err(
                     Diagnostic::error("named operation call has a non-call selection")
@@ -1719,7 +1729,7 @@ impl DeclaredExpressionTypes {
                 );
             }
             let Some(target) = crate::expressions::operator_calls::selection_for_operands(
-                program, form, &operands, span,
+                program, owner, form, &operands, span,
             )
             .ok()
             .flatten() else {
@@ -1728,11 +1738,7 @@ impl DeclaredExpressionTypes {
             if !target.arguments.is_empty() {
                 return None;
             }
-            return program
-                .machine_by_symbol(target.target)
-                .and_then(|machine| program.machine_states(machine).first())
-                .map(|state| state.return_type)
-                .filter(|reference| {
+            return target.result_type.filter(|reference| {
                     program
                         .type_reference_table
                         .contains_type_reference(*reference)
