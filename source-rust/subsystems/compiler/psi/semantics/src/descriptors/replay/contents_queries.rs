@@ -446,7 +446,11 @@ impl Replay<'_> {
         query: &DescriptorContentsQuery,
         depth: &DescriptorReadDepth<'_>,
     ) -> Value {
-        if let Some(location) = query.exact_location() {
+        // An inline value owns its packet at this coordinate. A reference
+        // can point into caller storage, so follow its retained origin first.
+        if let Some(location) = query.exact_location()
+            && !location.path.contains(&DescriptorPathSegment::Referent)
+        {
             self.unknown_contents_type(machine, &location)?;
             return self.read_with_depth(machine, state, &location, depth);
         }
