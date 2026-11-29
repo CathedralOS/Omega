@@ -599,8 +599,7 @@ impl Lowering<'_> {
                 self.case_membership(subject, *case, source)
             }
             ExpressionKind::Match {
-                capture,
-                subject,
+                subjects,
                 arms,
                 default,
             } => {
@@ -610,14 +609,7 @@ impl Lowering<'_> {
                     None => None,
                     Some(_) => Some(ValueType::plain(self.result_type(expression)?)),
                 };
-                self.match_value(
-                    subject,
-                    arms,
-                    default.as_deref(),
-                    result_type,
-                    source,
-                    *capture,
-                )
+                self.match_value(subjects, arms, default.as_deref(), result_type, source)
             }
             // A block is always an arm's value. The arm's dispatch restores
             // the slots its statements bind, and the join's ownership plan

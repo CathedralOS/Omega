@@ -217,33 +217,43 @@ fn assign_expression_symbols_in_role(
         // Typing refuses a block value in a proposition.
         ExpressionNode::Block(_) => {}
         ExpressionNode::Match(dispatch) => {
-            recurse!(dispatch.subject);
+            for subject in expressions
+                .match_subject_values(dispatch)
+                .collect::<Vec<_>>()
+            {
+                recurse!(subject);
+            }
             for arm in expressions.match_arms(dispatch.arms).to_vec() {
-                let head = match arm.pattern {
-                    MatchPattern::Value(head) => head,
-                    MatchPattern::Destructure(pattern) => pattern.head,
-                    MatchPattern::Guard(_) | MatchPattern::Wildcard => ExpressionHandle::invalid(),
-                };
-                for pattern in expressions
-                    .match_pattern_dependencies(arm.pattern)
-                    .collect::<Vec<_>>()
-                {
-                    assign_expression_symbols_in_role(
-                        expressions,
-                        child_type_references,
-                        type_constraints,
-                        symbols,
-                        owner_symbol,
-                        local_type_parameters,
-                        (
-                            pattern,
-                            if pattern == head {
-                                NameRole::PatternHead
-                            } else {
-                                NameRole::Value
-                            },
-                        ),
-                    );
+                for component in expressions.match_patterns(arm.patterns).to_vec() {
+                    let head = match component {
+                        MatchPattern::Value(head) => head,
+                        MatchPattern::Destructure(pattern) => pattern.head,
+                        MatchPattern::Wildcard => ExpressionHandle::invalid(),
+                    };
+                    for pattern in expressions
+                        .match_pattern_dependencies(component)
+                        .collect::<Vec<_>>()
+                    {
+                        assign_expression_symbols_in_role(
+                            expressions,
+                            child_type_references,
+                            type_constraints,
+                            symbols,
+                            owner_symbol,
+                            local_type_parameters,
+                            (
+                                pattern,
+                                if pattern == head {
+                                    NameRole::PatternHead
+                                } else {
+                                    NameRole::Value
+                                },
+                            ),
+                        );
+                    }
+                }
+                if arm.guard.is_valid() {
+                    recurse!(arm.guard);
                 }
                 if let MatchPattern::Destructure(pattern) = arm.pattern {
                     super::expression_paths::assign_pattern_field_symbols(
@@ -567,7 +577,7 @@ mod tests {
             panic!("the mathematical body must retain its match");
         };
         let arm = &expressions.match_arms(dispatch.arms)[0];
-        let MatchPattern::Destructure(pattern) = arm.pattern else {
+        let [MatchPattern::Destructure(pattern)] = expressions.match_patterns(arm.patterns) else {
             panic!("the case pattern must retain its destructure selector");
         };
         let ExpressionNode::Name(selector) = expressions.expression(pattern.head) else {

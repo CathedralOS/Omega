@@ -1757,8 +1757,10 @@ fn a_never_returning_later_pattern_keeps_earlier_match_arrivals() {
         slots: scalars(vec![u32_type()]),
         statements: vec![returns(expression(
             ExpressionKind::Match {
-                capture: None,
-                subject: Box::new(slot(0, u32_type())),
+                subjects: vec![crate::body::MatchOperand {
+                    capture: arena::Handle::from_arena_index(1),
+                    value: slot(0, u32_type()),
+                }],
                 arms: vec![
                     (Selector::Value(integer(1)), integer(7)),
                     (
@@ -4070,8 +4072,10 @@ fn a_value_match_joins_its_arms_with_the_result_as_one_block_parameter() {
     let scalar = ValueType::Scalar(u32_type(), Qualification::NONE);
     let matched = of_type(
         ExpressionKind::Match {
-            capture: None,
-            subject: Box::new(place(0, shape())),
+            subjects: vec![crate::body::MatchOperand {
+                capture: arena::Handle::from_arena_index(1),
+                value: place(0, shape()),
+            }],
             arms: vec![(
                 Selector::Case(CaseSelector::tag(DOT)),
                 payload(place(0, shape()), DOT, 0, scalar),
@@ -4622,8 +4626,10 @@ fn a_scalar_match_evaluates_its_subject_once_and_tests_each_value_in_authored_or
     // Bind the match so each arm arrives at its value join.
     let matched = expression(
         ExpressionKind::Match {
-            capture: None,
-            subject: Box::new(call(2, Vec::new(), Some(u32_type()))),
+            subjects: vec![crate::body::MatchOperand {
+                capture: arena::Handle::from_arena_index(1),
+                value: call(2, Vec::new(), Some(u32_type())),
+            }],
             arms: vec![
                 (Selector::Value(integer(0)), integer(10)),
                 (Selector::Value(integer(1)), integer(20)),

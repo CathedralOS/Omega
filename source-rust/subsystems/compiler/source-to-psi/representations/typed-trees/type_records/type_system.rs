@@ -86,7 +86,9 @@ pub mod closed_numeric {
                     .is_empty()
                     && program
                         .expression_table
-                        .match_arms_all(dispatch.arms, |_, value| visit(program, value, active));
+                        .match_arms(dispatch.arms)
+                        .iter()
+                        .all(|arm| visit(program, arm.value, active));
                 active.pop();
                 anonymous
             } else {

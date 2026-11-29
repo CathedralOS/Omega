@@ -1399,7 +1399,21 @@ mod index {
                 reader.opaque(Label::ResultCustody, visitor)
             }),
             IndexForm::Match => compound(reader, visitor, |reader, visitor| {
-                expression(reader, visitor)?;
+                if reader.peek::<Label>() == Some(Label::Subjects) {
+                    reader.expect_tag(Label::Subjects)?;
+                    compound(reader, visitor, |reader, visitor| {
+                        expression(reader, visitor)?;
+                        reader.expect(b',')?;
+                        expression(reader, visitor)?;
+                        while reader.next(b',') {
+                            reader.expect(b',')?;
+                            expression(reader, visitor)?;
+                        }
+                        Ok(())
+                    })?;
+                } else {
+                    expression(reader, visitor)?;
+                }
                 while reader.next(b',') {
                     reader.expect(b',')?;
                     reader.expect_tag(Label::Arm)?;
@@ -1413,8 +1427,11 @@ mod index {
             }),
             IndexForm::SavedSubject => compound(reader, visitor, |reader, visitor| {
                 reader.opaque(Label::Depth, visitor)?;
-                reader.expect(b',')?;
-                expression(reader, visitor)
+                if reader.next(b',') {
+                    reader.expect(b',')?;
+                    expression(reader, visitor)?;
+                }
+                Ok(())
             }),
             IndexForm::StaticApplication => Err(Error::MalformedIdentity),
             IndexForm::UnsupportedConstSubstitution | IndexForm::UnboundMatchSubject => {
@@ -1432,6 +1449,20 @@ mod index {
             Some(PatternForm::Wildcard) => {
                 reader.production::<PatternForm>()?;
                 scoped(visitor, |_| Ok(()))
+            }
+            Some(PatternForm::Components) => {
+                reader.production::<PatternForm>()?;
+                compound(reader, visitor, |reader, visitor| {
+                    group(reader, visitor, pattern)
+                })
+            }
+            Some(PatternForm::Guarded) => {
+                reader.production::<PatternForm>()?;
+                compound(reader, visitor, |reader, visitor| {
+                    pattern(reader, visitor)?;
+                    reader.expect(b',')?;
+                    expression(reader, visitor)
+                })
             }
             Some(PatternForm::Destructure) => {
                 reader.production::<PatternForm>()?;
@@ -1813,6 +1844,8 @@ pub mod vocabulary {
         PatternForm {
             Wildcard = "wildcard",
             Destructure = "destructure",
+            Components = "components",
+            Guarded = "guarded",
         }
 
         FieldActionForm {
@@ -1853,6 +1886,7 @@ pub mod vocabulary {
             Field = "field",
             Fields = "fields",
             Arm = "arm",
+            Subjects = "subjects",
             NoGuard = "no-guard",
             Rest = "rest",
             ProofSelectors = "proof-selectors",

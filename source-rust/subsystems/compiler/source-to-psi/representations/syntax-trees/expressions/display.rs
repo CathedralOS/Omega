@@ -10,31 +10,47 @@ impl ExpressionNode {
     pub fn display_name(&self, table: &crate::SyntaxTrees) -> String {
         match self {
             Self::Match(dispatch) => {
+                let subjects = table.expressions.match_captures(*dispatch);
                 let arms = table
                     .expressions
                     .match_arms(dispatch.arms)
                     .iter()
                     .map(|arm| {
-                        let pattern = match arm.pattern {
-                            MatchPattern::Value(value) | MatchPattern::Guard(value) => {
-                                table.display_expression_name(value)
+                        let components = table.expressions.match_patterns(arm.patterns);
+                        let mut head = match components {
+                            [] if subjects.is_empty() && arm.guard.is_valid() => {
+                                table.display_expression_name(arm.guard)
                             }
-                            MatchPattern::Destructure(pattern) => {
-                                display_destructure_pattern(table, pattern)
-                            }
-                            MatchPattern::Wildcard => "_".to_owned(),
+                            [] => "_".to_owned(),
+                            _ => display_match_list(components.iter().map(
+                                |pattern| match *pattern {
+                                    MatchPattern::Value(value) => {
+                                        table.display_expression_name(value)
+                                    }
+                                    MatchPattern::Destructure(pattern) => {
+                                        display_destructure_pattern(table, pattern)
+                                    }
+                                    MatchPattern::Wildcard => "_".to_owned(),
+                                },
+                            )),
                         };
-                        format!("{pattern} -> {}", table.display_expression_name(arm.value))
+                        if !subjects.is_empty() && arm.guard.is_valid() {
+                            head.push_str(" if ");
+                            head.push_str(&table.display_expression_name(arm.guard));
+                        }
+                        format!("{head} -> {}", table.display_expression_name(arm.value))
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
-                if dispatch.subject.is_valid() {
-                    format!(
-                        "match {} {{ {arms} }}",
-                        table.display_expression_name(dispatch.subject)
-                    )
-                } else {
+                if subjects.is_empty() {
                     format!("match {{ {arms} }}")
+                } else {
+                    let subjects = display_match_list(subjects.iter().map(|&capture| {
+                        table.display_expression_name(
+                            table.expressions.match_subject(capture).subject,
+                        )
+                    }));
+                    format!("match {subjects} {{ {arms} }}")
                 }
             }
             Self::Block(block) => {
@@ -144,6 +160,14 @@ impl ExpressionNode {
             Self::ZeroValue(_) => "zero_value::<type>()".to_owned(),
             Self::TypeExpression(_) => "<type expression>".to_owned(),
         }
+    }
+}
+
+fn display_match_list(items: impl Iterator<Item = String>) -> String {
+    let values: Vec<_> = items.collect();
+    match values.as_slice() {
+        [single] => single.clone(),
+        _ => format!("({})", values.join(", ")),
     }
 }
 

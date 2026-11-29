@@ -441,3 +441,34 @@ fn legacy_generic_calls_and_chained_comparisons_reject_at_parse_time() {
     }
     crate::tests::parse_error("data Holder { field: Box::<u32>; }");
 }
+
+#[test]
+fn file_qualified_static_calls_and_type_paths_keep_their_operand_kinds() {
+    use syntax_trees::types::TypeReferenceNode;
+
+    let syntax = crate::tests::parse_source(
+        "Selected satisfies Slot<|models|::Record, |reflect|::callable(Timer::tick)> {}",
+    );
+    let Some(syntax_trees::item::Item::Conformance(selected)) = syntax.root_items().next() else {
+        panic!("expected a named implementation");
+    };
+    let [record, descriptor] = syntax
+        .type_references
+        .type_reference_handles(selected.trait_arguments)
+    else {
+        panic!("expected the record and its descriptor");
+    };
+    assert!(matches!(
+        syntax.type_references.type_reference(*record),
+        TypeReferenceNode::Named(_)
+    ));
+    let TypeReferenceNode::ConstExpression(expression) =
+        syntax.type_references.type_reference(*descriptor)
+    else {
+        panic!("the descriptor is the result of a static call");
+    };
+    assert!(matches!(
+        syntax.expressions.expression(*expression),
+        ExpressionNode::Call(_)
+    ));
+}

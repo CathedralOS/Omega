@@ -160,6 +160,12 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
                     })
             })
         },
+        |header| {
+            header
+                .selected_application
+                .as_ref()
+                .map(|selection| selection.realization)
+        },
     )
     .map_err(|error| {
         let machine = error.call.as_ref().map_or(first, |call| call.caller);

@@ -2346,7 +2346,7 @@ impl Program<'_> {
         if !conditional
             && !super::expressions::same_computation(
                 &condition,
-                &super::expressions::case_condition(subject, case),
+                &super::dispatch::case_condition(subject, case),
             )
         {
             return Err(refuse_at(

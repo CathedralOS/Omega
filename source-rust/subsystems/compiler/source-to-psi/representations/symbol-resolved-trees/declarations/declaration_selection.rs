@@ -249,7 +249,6 @@ mod product {
         pub selecting_machine: source_text::SourceSpan,
     }
 
-
     #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
     pub struct ProductDeclarationRequest {
         pub source_span: source_text::SourceSpan,
@@ -577,6 +576,8 @@ pub mod product_operands {
         pub constraints: Arena<ProductOperandConstraint>,
         pub fields: Arena<ProductOperandField>,
         pub match_subjects: Arena<ProductMatchSubject>,
+        pub match_captures: Arena<Handle<ProductMatchSubject>>,
+        pub match_patterns: Arena<ProductMatchPattern>,
         pub match_arms: Arena<ProductMatchArm>,
         pub match_fields: Arena<ProductMatchField>,
         pub proof_selectors: Arena<ProductProofSelector>,
@@ -682,8 +683,7 @@ pub mod product_operands {
         #[default]
         Invalid,
         Match {
-            subject: Handle<ProductOperandExpression>,
-            capture: Handle<ProductMatchSubject>,
+            subjects: HandleSpan<Handle<ProductMatchSubject>>,
             arms: HandleSpan<ProductMatchArm>,
         },
         SavedSubject {
@@ -799,7 +799,8 @@ pub mod product_operands {
     }
     #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
     pub struct ProductMatchArm {
-        pub pattern: ProductMatchPattern,
+        pub patterns: HandleSpan<ProductMatchPattern>,
+        pub guard: Handle<ProductOperandExpression>,
         pub value: Handle<ProductOperandExpression>,
         pub source_span: SourceSpan,
     }

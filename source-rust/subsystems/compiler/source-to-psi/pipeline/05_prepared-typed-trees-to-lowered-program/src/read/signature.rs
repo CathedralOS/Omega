@@ -1,5 +1,6 @@
 mod named_data;
 mod named_definitions;
+mod named_laws;
 
 use crate::read::refuse_at;
 /*
@@ -969,7 +970,14 @@ impl<'p> Converter<'p, '_> {
         {
             return self.quotient(id, quotient);
         }
-        if program.self_containing.binary_search(&record).is_err() {
+        let source = program.record_source(id, record)?;
+        // An erased finite sum may already have a checked mathematical
+        // declaration. Read its nominal body at this same application.
+        let named_sum = self
+            .generic
+            .iter()
+            .any(|(symbol, _, _)| *symbol == source.declaration);
+        if program.self_containing.binary_search(&record).is_err() && !named_sum {
             if self.declaring.contains(&record) {
                 return Err(unserved(
                     id,
@@ -982,7 +990,6 @@ impl<'p> Converter<'p, '_> {
             return entry;
         }
         let declared = program.record_type(id, record)?;
-        let source = program.record_source(id, record)?;
         // A payload that is itself data being declared further up is a
         // recursion through another declaration: a mutual block, which this
         // reader does not declare.
@@ -4302,7 +4309,13 @@ impl<'p> Converter<'p, '_> {
                 "mathematical use needs a checked argument witness for a routed input membership",
             ));
         }
-        if !signature.erased.is_empty() || !signature.borrowed.is_empty() {
+        let named = self
+            .program
+            .symbols
+            .get(id)
+            .and_then(|symbol| self.program.typed.machine_by_symbol(*symbol))
+            .is_some_and(|machine| self.program.named_law_clause(machine).is_some());
+        if (!signature.erased.is_empty() && !named) || !signature.borrowed.is_empty() {
             return Err(unserved(
                 id,
                 "mathematical machine with an erased or borrowed formal",
@@ -7910,6 +7923,11 @@ impl<'p> Converter<'p, '_> {
 
     fn read_laws(&mut self, id: MachineId) -> Checked<Vec<u32>> {
         let program = self.program;
+        if let Some(machine) = program.typed.machine_by_symbol(program.machine_symbol(id)?)
+            && let Some(expression) = program.named_law_clause(machine)
+        {
+            return self.named_law(id, machine, expression);
+        }
         let signature = program.machine_signature(id)?;
         let names = program.machine_names(id)?;
         let formals = self.formals(id)?;
