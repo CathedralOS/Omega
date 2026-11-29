@@ -103,10 +103,8 @@ pub(crate) mod nodes {
         /// Exact integer representability, including complete-carrier
         /// embedding. Provisional until derived in the mathematical core.
         IntegerFloatExact,
-        /// `c in S::A || c in S::B || ...`: a sum input of a theorem is in
-        /// one of its cases, each named once. The kernel derives it by
-        /// induction over the sum's declaration, so it is checked only where
-        /// that declaration is bound.
+        /// The alternatives exhaust the cases of one sum or the two values
+        /// of one Boolean. The kernel derives the disjunction by case analysis.
         StructuralCaseExhaustion,
         /// A checked exactness premise entails the converter's entry
         /// conditions. Alternatively, finite nonzero IEEE equality

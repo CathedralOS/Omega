@@ -1102,6 +1102,31 @@ fn boolean_value_literal(proposition: &Proposition) -> Option<(ValueId, bool)> {
     }
 }
 
+fn reserve_cases(available: &mut usize, exhausted: &mut bool, count: usize) -> Option<usize> {
+    // A k-way split turns this goal's one combination into k.
+    let Some(remaining) = (*available).checked_sub(count.saturating_sub(1)) else {
+        *exhausted = true;
+        return None;
+    };
+    Some(std::mem::replace(available, remaining))
+}
+
+fn boolean_tests(alternative: &Proposition) -> impl Iterator<Item = (ValueId, bool)> + '_ {
+    let terms = match alternative {
+        Proposition::Conjunction(parts) => parts.as_slice(),
+        term => std::slice::from_ref(term),
+    };
+    terms.iter().filter_map(|term| match term {
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } if matches!(**conclusion, Proposition::Falsehood) => {
+            boolean_value_literal(premise).map(|(id, value)| (id, !value))
+        }
+        _ => boolean_value_literal(term),
+    })
+}
+
 fn collect_proposition_values(proposition: &Proposition, out: &mut Vec<ValueId>) {
     proposition.visit_scalar_terms(|term| collect_term_values(term, out));
 }
@@ -2057,6 +2082,7 @@ impl<'a> Prover<'a> {
             return Ok(split);
         }
         self.unreachable(goal)
+            .or_else(|| self.split_boolean_alternatives(goal))
             .ok_or(if self.case_combinations_exhausted {
                 "the bounded disjunction search was exhausted"
             } else if self.steps_exhausted {
@@ -2332,33 +2358,19 @@ impl<'a> Prover<'a> {
         let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
             unreachable!("a split candidate is a disjunctive fact");
         };
-        // A k-way split turns this goal's one combination into k.
-        let Some(remaining) = self
-            .remaining_case_combinations
-            .checked_sub(parts.len().saturating_sub(1))
-        else {
-            self.case_combinations_exhausted = true;
-            return None;
-        };
+        let before = reserve_cases(
+            &mut self.remaining_case_combinations,
+            &mut self.case_combinations_exhausted,
+            parts.len(),
+        )?;
         let parts = parts.clone();
-        let before = self.remaining_case_combinations;
-        self.remaining_case_combinations = remaining;
         self.active_cuts.push(ActiveCut {
             proposition: self.facts[index].proposition().clone(),
             origin: self.facts[index].disjunction_origin(&self.facts),
         });
-        let mut branches = Vec::with_capacity(parts.len());
-        for part in &parts {
-            let Some(branch) = self.branch(part, goal) else {
-                break;
-            };
-            branches.push(branch);
-        }
+        let branches = self.prove_alternatives(&parts, goal, before);
         self.active_cuts.pop();
-        if branches.len() != parts.len() {
-            self.remaining_case_combinations = before;
-            return None;
-        }
+        let branches = branches?;
         // Failed cuts need no owned derivation of the disjunction. Facts
         // stay fixed while branches are checked, so expand this exact
         // selected source only after every alternative has proved the goal.
@@ -2371,6 +2383,77 @@ impl<'a> Prover<'a> {
             goal.clone(),
             ProofRule::DisjunctionElimination {
                 disjunction: Box::new(proof),
+                branches,
+            },
+        ))
+    }
+
+    fn prove_alternatives(
+        &mut self,
+        parts: &[Proposition],
+        goal: &Proposition,
+        before: usize,
+    ) -> Option<Vec<ProofNode>> {
+        let mut branches = Vec::with_capacity(parts.len());
+        for part in parts {
+            let Some(branch) = self.branch(part, goal) else {
+                break;
+            };
+            branches.push(branch);
+        }
+        if branches.len() != parts.len() {
+            self.remaining_case_combinations = before;
+            return None;
+        }
+        Some(branches)
+    }
+
+    /// A Boolean equality can describe two cases for the same result. If neither
+    /// alternative follows alone, prove both under the result's two possible values.
+    fn split_boolean_alternatives(&mut self, goal: &Proposition) -> Option<ProofNode> {
+        let Proposition::Disjunction(alternatives) = goal else {
+            return None;
+        };
+        let [left, right] = alternatives.as_slice() else {
+            return None;
+        };
+        let mut opposite: Vec<_> = boolean_tests(right).collect();
+        if opposite.is_empty() {
+            return None;
+        }
+        opposite.sort_unstable();
+        let id = boolean_tests(left).find_map(|(id, polarity)| {
+            if opposite.binary_search(&(id, !polarity)).is_err() {
+                return None;
+            }
+            let subject = ScalarTerm::value(id, ScalarType::Boolean);
+            let fixed = [false, true].into_iter().any(|literal| {
+                let value = ScalarTerm::Boolean(literal);
+                self.exact_fact(&Proposition::Equal(subject.clone(), value.clone()))
+                    .is_some()
+                    || self
+                        .exact_fact(&Proposition::Equal(value, subject.clone()))
+                        .is_some()
+            });
+            (!fixed).then_some(id)
+        })?;
+        let value = ScalarTerm::value(id, ScalarType::Boolean);
+        let parts = [false, true]
+            .map(|literal| Proposition::Equal(value.clone(), ScalarTerm::Boolean(literal)));
+        let before = reserve_cases(
+            &mut self.remaining_case_combinations,
+            &mut self.case_combinations_exhausted,
+            parts.len(),
+        )?;
+        let branches = self.prove_alternatives(&parts, goal, before)?;
+        let cases = node(
+            Proposition::Disjunction(parts.into()),
+            ProofRule::StructuralCaseExhaustion,
+        );
+        Some(node(
+            goal.clone(),
+            ProofRule::DisjunctionElimination {
+                disjunction: Box::new(cases),
                 branches,
             },
         ))
