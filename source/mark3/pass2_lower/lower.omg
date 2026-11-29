@@ -114,12 +114,14 @@ machine spans_equal(src: @[u8], s1: u64, l1: u64, s2: u64, l2: u64) -> bool {
 
 machine resolve_builtin_type(src: @[u8], start: u64, len: u64) -> u16 {
     let t_u8: [u8; 2] = "u8";
+    let t_u16: [u8; 3] = "u16";
     let t_u32: [u8; 3] = "u32";
     let t_u64: [u8; 3] = "u64";
     let t_bool: [u8; 4] = "bool";
     transition {
         len == 0 -> |fir|::TY_UNIT,
         span_eq(src, start, len, @t_u8[..]) -> |fir|::TY_U8,
+        span_eq(src, start, len, @t_u16[..]) -> |fir|::TY_U16,
         span_eq(src, start, len, @t_u32[..]) -> |fir|::TY_U32,
         span_eq(src, start, len, @t_u64[..]) -> |fir|::TY_U64,
         span_eq(src, start, len, @t_bool[..]) -> |fir|::TY_BOOL,
@@ -128,7 +130,7 @@ machine resolve_builtin_type(src: @[u8], start: u64, len: u64) -> u16 {
 }
 
 machine is_int_type(ty: u16) -> bool {
-    ty == |fir|::TY_U8 || ty == |fir|::TY_U32 || ty == |fir|::TY_U64
+    ty == |fir|::TY_U8 || ty == |fir|::TY_U16 || ty == |fir|::TY_U32 || ty == |fir|::TY_U64
 }
 
 machine lookup_place(src: @[u8], ir: @|fir|::FlatIR, name_s: u64, name_l: u64) -> u64 {
@@ -942,8 +944,31 @@ requires i < 504 {
     }
 }
 
+machine lower_log_not(src: @[u8], ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+requires i < 510 {
+    let pos: u64 = tok_abs_start(ts, i, base);
+    let inner: ExprResult = lower_leaf(src, ts, i + 1, base, |fir|::TY_BOOL, ir);
+    let cur_ic: u64 = ir.inst_count;
+    transition inner.val_id > 0 && (expected_ty == |fir|::TY_NONE || expected_ty == |fir|::TY_BOOL) && cur_ic < 127 {
+        true -> emit_not(inner.next_tok, cur_ic + 1, inner.val_id, pos, ir),
+        _ -> err_expr(ir, pos)
+    }
+    machine emit_not(next_i: u64, next_inst_id: u64, src_v: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let vid: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_BOOL, def_inst: next_inst_id, src_tok: pos }, pos);
+        let iid: u64 = match vid > 0 {
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_LOG_NOT, type_id: |fir|::TY_BOOL, dst: vid, arg0: src_v, arg1: 0, imm: 0, src_tok: pos }, pos),
+            _ -> 0
+        };
+        transition iid > 0 {
+            true -> ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: next_i },
+            _ -> ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+        }
+    }
+}
+
 machine lower_atom_base(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
     transition {
+        tok_kind(ts, i) == |lex|::TOK_BANG && i < 510 -> lower_log_not(src, ts, i, base, expected_ty, ir),
         tok_kind(ts, i) == |lex|::TOK_MATCH && i < 504 -> lower_match_expr(src, ts, i, base, expected_ty, ir),
         tok_kind(ts, i) == |lex|::TOK_PIPE && i < 505 -> lower_qualified_atom(src, prog, ts, i, base, expected_ty, ir),
         tok_kind(ts, i) == |lex|::TOK_IDENT && i < 510 && tok_kind(ts, i + 1) == |lex|::TOK_LPAREN -> lower_call(src, prog, ts, i, base, expected_ty, ir),
@@ -981,7 +1006,21 @@ machine lower_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenSt
             k == |lex|::TOK_PERCENT && lhs.next_tok < 511 -> apply_bin(src, prog, ts, lhs, |fir|::OP_MOD_TRAP, base, ir),
             k == |lex|::TOK_AMP && lhs.next_tok < 511     -> apply_bin(src, prog, ts, lhs, |fir|::OP_BIT_AND, base, ir),
             k == |lex|::TOK_PIPE && lhs.next_tok < 511    -> apply_bin(src, prog, ts, lhs, |fir|::OP_BIT_OR, base, ir),
+            k == |lex|::TOK_SHL && lhs.next_tok < 511     -> apply_bin(src, prog, ts, lhs, |fir|::OP_SHL, base, ir),
+            k == |lex|::TOK_SHR && lhs.next_tok < 511     -> apply_bin(src, prog, ts, lhs, |fir|::OP_SHR, base, ir),
+            k == |lex|::TOK_AMP2 && lhs.next_tok < 511    -> apply_log(src, prog, ts, lhs, |fir|::OP_LOG_AND, base, ir),
+            k == |lex|::TOK_PIPE2 && lhs.next_tok < 511   -> apply_log(src, prog, ts, lhs, |fir|::OP_LOG_OR, base, ir),
             _ -> lhs
+        }
+    }
+
+    machine apply_log(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, lhs: ExprResult, op: u8, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires lhs.next_tok < 511 {
+        let op_pos: u64 = tok_abs_start(ts, lhs.next_tok, base);
+        let rhs: ExprResult = lower_atom(src, prog, ts, lhs.next_tok + 1, base, |fir|::TY_BOOL, ir);
+        transition rhs.val_id > 0 && lhs.type_id == |fir|::TY_BOOL && rhs.type_id == |fir|::TY_BOOL {
+            true -> emit_bin(src, prog, ts, lhs.val_id, rhs.val_id, rhs.next_tok, op, |fir|::TY_BOOL, op_pos, base, ir),
+            _ -> err_expr(ir, op_pos)
         }
     }
 

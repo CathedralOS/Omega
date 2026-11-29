@@ -54,6 +54,7 @@ public const CHK_CALL_PRECOND: u8 = 7;
 public const CHK_INDEX_OOB: u8 = 8;
 public const CHK_BORROW_CONFLICT: u8 = 9;
 public const CHK_DIV_ZERO: u8 = 10;
+public const CHK_SHIFT_RANGE: u8 = 11;
 
 public data CheckState {
     // Engine A: per-Place storage state (indexed by slot 1..=63):
@@ -137,8 +138,19 @@ machine carrier_max(ty: u16) -> u64 {
     transition {
         ty == |fir|::TY_BOOL -> 1,
         ty == |fir|::TY_U8   -> 255,
+        ty == |fir|::TY_U16  -> 65535,
         ty == |fir|::TY_U32  -> 4294967295,
         ty == |fir|::TY_U64  -> 18446744073709551615,
+        _ -> 0
+    }
+}
+
+machine carrier_bits(ty: u16) -> u64 {
+    transition {
+        ty == |fir|::TY_U8  -> 8,
+        ty == |fir|::TY_U16 -> 16,
+        ty == |fir|::TY_U32 -> 32,
+        ty == |fir|::TY_U64 -> 64,
         _ -> 0
     }
 }
@@ -1031,6 +1043,49 @@ machine check_select_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -
     }
 }
 
+machine check_shift_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 128 && ins.arg0 > 0 && ins.arg0 < 128 && ins.arg1 > 0 && ins.arg1 < 128 {
+        true -> prove(ins, idx, ins.dst, ins.arg0, ins.arg1, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine prove(ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, a0 < 128, a1 < 128 {
+        let bits: u64 = carrier_bits(ins.type_id);
+        transition cs.val_known[a0] == 1 && cs.val_known[a1] == 1 && cs.val_hi[a1] < bits {
+            true -> record(dst, 0, carrier_max(ins.type_id), cs),
+            _ -> reject(cs, CHK_SHIFT_RANGE, idx, ins.src_tok)
+        }
+    }
+    machine record(dst: u64, lo: u64, hi: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128 {
+        cs.val_lo[dst] = lo;
+        cs.val_hi[dst] = hi;
+        cs.val_known[dst] = 1;
+        true
+    }
+}
+
+machine check_log_not_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 128 && ins.arg0 > 0 && ins.arg0 < 128 {
+        true -> prove(ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine prove(ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, a0 < 128 {
+        transition cs.val_known[a0] == 1 && cs.val_hi[a0] <= 1 {
+            true -> record(dst, cs),
+            _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+    machine record(dst: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128 {
+        cs.val_lo[dst] = 0;
+        cs.val_hi[dst] = 1;
+        cs.val_known[dst] = 1;
+        true
+    }
+}
+
 data BlockOutcome [copy] {
     ok: bool;
     branched: bool;
@@ -1109,6 +1164,11 @@ machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk
             ins.op == |fir|::OP_BIT_OR      -> check_bitwise_inst(ins, idx, false, cs),
             ins.op == |fir|::OP_CAST        -> check_cast_inst(ins, idx, cs),
             ins.op == |fir|::OP_SELECT      -> check_select_inst(ins, idx, cs),
+            ins.op == |fir|::OP_SHL         -> check_shift_inst(ins, idx, cs),
+            ins.op == |fir|::OP_SHR         -> check_shift_inst(ins, idx, cs),
+            ins.op == |fir|::OP_LOG_AND     -> check_cmp_inst(ins, idx, cs),
+            ins.op == |fir|::OP_LOG_OR      -> check_cmp_inst(ins, idx, cs),
+            ins.op == |fir|::OP_LOG_NOT     -> check_log_not_inst(ins, idx, cs),
             ins.op == |fir|::OP_RETURN      -> check_return_inst(ir, ins, idx, cs),
             _                             -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }

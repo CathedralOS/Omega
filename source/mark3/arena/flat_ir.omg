@@ -45,6 +45,7 @@ public const TY_U64: u16 = 5;
 public const TY_ARRAY: u16 = 6;      // Fixed array `[T; N]` (elem_type on Place, len = field_count).
 public const TY_BORROW: u16 = 7;     // Shared borrow `@T`.
 public const TY_BORROW_MUT: u16 = 8; // Mutable borrow `@mutable T`.
+public const TY_U16: u16 = 9;        // Unsigned 16-bit integer.
 public const TY_DATA_BASE: u16 = 100; // User `data` decl_id (1..63) has TypeId = 100 + decl_id.
 
 // --- Place, Val, and Inst kind vocabularies (0 = ZII sentinel / None) ---
@@ -84,6 +85,11 @@ public const OP_BIT_AND: u8 = 22;     // dst = ValId, arg0 = lhs ValId, arg1 = r
 public const OP_BIT_OR: u8 = 23;      // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
 public const OP_CAST: u8 = 24;        // dst = ValId, arg0 = src ValId, type_id = target TypeId
 public const OP_SELECT: u8 = 25;      // dst = ValId, arg0 = cond ValId, arg1 = true ValId, imm = false ValId
+public const OP_SHL: u8 = 26;         // dst = ValId, arg0 << arg1 (proves arg1_hi < carrier_bits)
+public const OP_SHR: u8 = 27;         // dst = ValId, arg0 >> arg1 (proves arg1_hi < carrier_bits)
+public const OP_LOG_AND: u8 = 28;     // dst = ValId (bool), arg0 && arg1
+public const OP_LOG_OR: u8 = 29;      // dst = ValId (bool), arg0 || arg1
+public const OP_LOG_NOT: u8 = 30;     // dst = ValId (bool), !arg0
 
 // --- Flat POD records ---
 

@@ -182,6 +182,20 @@ machine test_check_const_ops_and_casts(ts: @mutable |lex|::TokenStream, prog: @m
     ok_p && ok_n1 && ok_n2
 }
 
+machine test_check_u16_shifts_and_logic(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    // Positive twin: u16 shift by 8 (< 16) + logical ! && ||
+    let pos1: [u8; 40] = "machine sh(x: u16) -> u16 { x >> 8 }    ";
+    let ok_p1: bool = compile_and_check(@pos1[..], ts, prog, ir, cs) && cs.ok;
+    let pos2: [u8; 44] = "machine lg(a: bool) -> bool { !a || true }  ";
+    let ok_p2: bool = compile_and_check(@pos2[..], ts, prog, ir, cs) && cs.ok;
+
+    // Negative twin: u8 shift by 8 (>= 8 bits) -> MUST REJECT with CHK_SHIFT_RANGE!
+    let neg: [u8; 34] = "machine bad(x: u8) -> u8 { x << 8}";
+    let ok_n: bool = !compile_and_check(@neg[..], ts, prog, ir, cs) && cs.err_kind == |chk|::CHK_SHIFT_RANGE;
+
+    ok_p1 && ok_p2 && ok_n
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
     |chk|::lifecycle_example()
         && test_check_pos_const_add(ts, prog, ir, cs)
@@ -194,4 +208,5 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::
         && test_check_data_records(ts, prog, ir, cs)
         && test_check_arrays_and_borrows(ts, prog, ir, cs)
         && test_check_const_ops_and_casts(ts, prog, ir, cs)
+        && test_check_u16_shifts_and_logic(ts, prog, ir, cs)
 }

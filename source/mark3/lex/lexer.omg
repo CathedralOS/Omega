@@ -103,6 +103,8 @@ public const TOK_AMP2: u16 = 76;      // &&
 public const TOK_PIPE2: u16 = 77;     // ||
 public const TOK_DOT2: u16 = 78;      // ..
 public const TOK_DOT2EQ: u16 = 79;    // ..=
+public const TOK_SHL: u16 = 80;       // <<
+public const TOK_SHR: u16 = 81;       // >>
 
 // --- Primary data structures ---
 
@@ -518,8 +520,8 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
             58  -> check_two(src, idx, 58, TOK_COLON2, TOK_COLON, ts), // ':' / '::'
             61  -> check_two(src, idx, 61, TOK_EQ2, TOK_EQ, ts),       // '=' / '=='
             33  -> check_two(src, idx, 61, TOK_NEQ, TOK_BANG, ts),     // '!' / '!='
-            60  -> check_two(src, idx, 61, TOK_LE, TOK_LT, ts),        // '<' / '<='
-            62  -> check_two(src, idx, 61, TOK_GE, TOK_GT, ts),        // '>' / '>='
+            60  -> check_two_alt(src, idx, 61, TOK_LE, 60, TOK_SHL, TOK_LT, ts), // '<' / '<=' / '<<'
+            62  -> check_two_alt(src, idx, 61, TOK_GE, 62, TOK_SHR, TOK_GT, ts), // '>' / '>=' / '>>'
             38  -> check_two(src, idx, 38, TOK_AMP2, TOK_AMP, ts),     // '&' / '&&'
             124 -> check_two(src, idx, 124, TOK_PIPE2, TOK_PIPE, ts),  // '|' / '||'
             46  -> check_dot(src, idx, ts),                            // '.' / '..' / '..='
@@ -539,6 +541,23 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
         transition src[idx + 1] == second {
             true -> emit_two(src, idx, kind2, ts),
             _ -> emit_one(src, idx, kind1, ts)
+        }
+    }
+
+    machine check_two_alt(src: @[u8], idx: u64, s1: u8, k1: u16, s2: u8, k2: u16, k0: u16, ts: @mutable TokenStream) -> bool
+    requires idx < src.length {
+        transition idx + 1 < src.length {
+            true -> check_alt_b(src, idx, s1, k1, s2, k2, k0, ts),
+            _ -> emit_one(src, idx, k0, ts)
+        }
+    }
+    machine check_alt_b(src: @[u8], idx: u64, s1: u8, k1: u16, s2: u8, k2: u16, k0: u16, ts: @mutable TokenStream) -> bool
+    requires idx < src.length, idx + 1 < src.length {
+        let next_b: u8 = src[idx + 1];
+        transition {
+            next_b == s1 -> emit_two(src, idx, k1, ts),
+            next_b == s2 -> emit_two(src, idx, k2, ts),
+            _ -> emit_one(src, idx, k0, ts)
         }
     }
 

@@ -408,6 +408,28 @@ machine emit_tail_call(ir: @|fir|::FlatIR, p_slots: u64, ins: |fir|::Inst, out: 
     }
 }
 
+// Shift (width < carrier_bits proved by Pass 3):
+//   mov rax, [a0]; mov rcx, [a1]; shl/shr rax, cl (48 D3 E0 / 48 D3 E8); mov [dst], rax
+machine emit_shift(out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, a0: u64, a1: u64, is_shr: bool) -> bool {
+    transition p_slots <= 64 && dst_v > 0 && dst_v <= 128 && a0 > 0 && a0 <= 128 && a1 > 0 && a1 <= 128 {
+        true -> (emit_rbp_op(out, 139, p_slots + a0)
+            && emit_rbp_reg_op(out, 139, 141, p_slots + a1) // mov rcx, [a1]
+            && push_u8(out, 72) && push_u8(out, 211) && push_u8(out, match is_shr { true -> 232, _ -> 224 })
+            && emit_rbp_op(out, 137, p_slots + dst_v)),
+        _ -> false
+    }
+}
+
+// Logical NOT on 0/1 bool: mov rax, [a0]; xor rax, 1 (48 83 F0 01); mov [dst], rax
+machine emit_log_not(out: @mutable OutputBuffer, p_slots: u64, dst_v: u64, a0: u64) -> bool {
+    transition p_slots <= 64 && dst_v > 0 && dst_v <= 128 && a0 > 0 && a0 <= 128 {
+        true -> (emit_rbp_op(out, 139, p_slots + a0)
+            && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 240) && push_u8(out, 1)
+            && emit_rbp_op(out, 137, p_slots + dst_v)),
+        _ -> false
+    }
+}
+
 // Bare ADD (0x03) or SUB (0x2B) — zero overflow/underflow branch!
 machine emit_binop(out: @mutable OutputBuffer, p_cnt: u64, dst_v: u64, a0: u64, a1: u64, alu_op: u8) -> bool {
     transition p_cnt <= 64 && dst_v > 0 && dst_v <= 128 && a0 > 0 && a0 <= 128 && a1 > 0 && a1 <= 128 {
@@ -747,6 +769,11 @@ public machine emit_x64_append(ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out: 
             ins.op == |fir|::OP_BIT_OR      -> emit_binop(out, p_slots, ins.dst, ins.arg0, ins.arg1, 11), // 0x0B = OR
             ins.op == |fir|::OP_CAST        -> emit_cast(out, p_slots, ins.dst, ins.arg0),
             ins.op == |fir|::OP_SELECT      -> emit_select(out, p_slots, ins.dst, ins.arg0, ins.arg1, ins.imm),
+            ins.op == |fir|::OP_SHL         -> emit_shift(out, p_slots, ins.dst, ins.arg0, ins.arg1, false),
+            ins.op == |fir|::OP_SHR         -> emit_shift(out, p_slots, ins.dst, ins.arg0, ins.arg1, true),
+            ins.op == |fir|::OP_LOG_AND     -> emit_binop(out, p_slots, ins.dst, ins.arg0, ins.arg1, 35),
+            ins.op == |fir|::OP_LOG_OR      -> emit_binop(out, p_slots, ins.dst, ins.arg0, ins.arg1, 11),
+            ins.op == |fir|::OP_LOG_NOT     -> emit_log_not(out, p_slots, ins.dst, ins.arg0),
             ins.op == |fir|::OP_RETURN      -> emit_return(out, p_slots, ins.arg0),
             _                               -> false
         }

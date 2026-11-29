@@ -122,6 +122,14 @@ machine test_emit_const_ops_and_casts(ts: @mutable |lex|::TokenStream, prog: @mu
     ok && out.ok && out.len > 80 && out.bytes[0] == 85
 }
 
+machine test_emit_shifts_and_logic(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+    let s1: [u8; 40] = "machine sh(x: u16) -> u16 { x >> 8 }    ";
+    let ok1: bool = compile_full(@s1[..], ts, prog, ir, cs, out) && out.ok && out.len > 40;
+    let s2: [u8; 44] = "machine lg(a: bool) -> bool { !a || true }  ";
+    let ok2: bool = compile_full(@s2[..], ts, prog, ir, cs, out) && out.ok && out.len > 40;
+    ok1 && ok2
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
     |emit|::lifecycle_example()
         && test_emit_add_consts(ts, prog, ir, cs, out)
@@ -133,4 +141,5 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::
         && test_emit_data_record(ts, prog, ir, cs, out)
         && test_emit_array_and_borrow(ts, prog, ir, cs, out)
         && test_emit_const_ops_and_casts(ts, prog, ir, cs, out)
+        && test_emit_shifts_and_logic(ts, prog, ir, cs, out)
 }
