@@ -97,7 +97,8 @@ pub(crate) fn produce(
     let elaboration = &accepted.closure().elaboration();
     let correspondence = accepted.correspondence();
     let mut companions = BuildCompanions::default();
-    capture_declared_inputs(accepted, module, &mut companions)?;
+    let mut formations = crate::source_state::product_operand::NativeBindingFormations::new(source);
+    capture_declared_inputs(accepted, module, &mut companions, &mut formations)?;
     let mut shapes = NativeLocatorShapes::new(module)?;
     let mut native_authors = None;
     let mut protocols = elaboration.boundaries.map(|_, &symbol| (symbol, None));
@@ -258,13 +259,8 @@ pub(crate) fn produce(
                             _ => None,
                         }
                         .ok_or_else(|| refused("a native Build binding has no exact Build root"))?;
-                        let formation =
-                            crate::source_state::product_operand::native_binding_formation(
-                                source,
-                                author,
-                                Some(root),
-                                Arc::clone(request),
-                            )
+                        let formation = formations
+                            .form(author, Some(root), Arc::clone(request))
                             .map_err(refused)?;
                         if !companions.native_formations.contains(&formation) {
                             companions.native_formations.push(formation);
@@ -630,6 +626,7 @@ fn capture_declared_inputs(
     accepted: &AcceptedTerminalSource,
     module: &TerminalModule,
     companions: &mut BuildCompanions,
+    formations: &mut crate::source_state::product_operand::NativeBindingFormations<'_>,
 ) -> Result<(), Diagnostic> {
     let source = accepted.source().as_ref();
     let elaboration = &accepted.closure().elaboration();
@@ -646,18 +643,13 @@ fn capture_declared_inputs(
     selected.dedup();
     // Formation is checked for source in this compilation even when no branch
     // issues the request. Unselected Product source supplies no Build intent.
-    for occurrence in
-        crate::source_state::product_operand::collect_product_selection_occurrences(source)
+    let machines = source.machines().iter().filter(|machine| {
+        selected
+            .binary_search(&(machine.symbol.arena_index(), machine.symbol.generation()))
+            .is_ok()
+    });
+    for occurrence in crate::source_state::product_operand::selections_in_machines(source, machines)
     {
-        if selected
-            .binary_search(&(
-                occurrence.machine.arena_index(),
-                occurrence.machine.generation(),
-            ))
-            .is_err()
-        {
-            continue;
-        }
         let declaration = occurrence.request;
         if !companions.declarations.contains(&declaration) {
             companions.declarations.push(Arc::clone(&declaration));
@@ -665,13 +657,9 @@ fn capture_declared_inputs(
         if declaration.operation != BuildOperation::NativeBinding {
             continue;
         }
-        let formation = crate::source_state::product_operand::native_binding_formation(
-            source,
-            occurrence.machine,
-            root,
-            declaration,
-        )
-        .map_err(refused)?;
+        let formation = formations
+            .form(occurrence.machine, root, declaration)
+            .map_err(refused)?;
         match companions
             .native_formations
             .iter()

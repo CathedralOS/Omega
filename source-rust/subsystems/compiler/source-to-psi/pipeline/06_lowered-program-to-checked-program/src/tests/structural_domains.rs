@@ -588,9 +588,15 @@ fn assert_unsigned_invocation(source: &str, expected: u128) {
 fn the_lowered_record_type_retains_its_domains_and_casts() {
     let elaboration = invocation(STAMPED).unwrap();
     let module = &elaboration.module;
-    assert_eq!(module.types.structural_domains.len(), 1, "one record domain");
+    assert_eq!(
+        module.types.structural_domains.len(),
+        1,
+        "one record domain"
+    );
     assert!(
-        module.types.structural_domains[0].establishment_routes.is_some(),
+        module.types.structural_domains[0]
+            .establishment_routes
+            .is_some(),
         "the issuer restriction survives"
     );
     // The issuer's cast names its route; the erasure names none.
@@ -620,7 +626,10 @@ fn the_lowered_record_type_retains_its_domains_and_casts() {
     let decoded =
         terminal_codec::ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes()).unwrap();
     let decoded = decoded.module();
-    assert_eq!(decoded.types.structural_domains, lowered.types.structural_domains);
+    assert_eq!(
+        decoded.types.structural_domains,
+        lowered.types.structural_domains
+    );
     assert_eq!(
         decoded.types.structural_qualification_changes,
         lowered.types.structural_qualification_changes
@@ -634,7 +643,11 @@ fn the_lowered_record_type_retains_its_domains_and_casts() {
 #[test]
 fn a_qualified_parameter_does_not_replace_its_cast_edge() {
     let mut elaboration = invocation(STAMPED).unwrap();
-    elaboration.module.types.structural_qualification_changes.clear();
+    elaboration
+        .module
+        .types
+        .structural_qualification_changes
+        .clear();
     refused(
         elaboration,
         "a structural successor does not deliver its parameter's exact domains",
@@ -1022,7 +1035,8 @@ machine entry() -> u32 crashes none {
     missing.membership_ensures.clear();
     let mut changed = module.clone();
     let mut identities = changed.identities.clone().into_builder();
-    changed.types.structural_domains[0].identity = identities.intern("another-exact-domain-application");
+    changed.types.structural_domains[0].identity =
+        identities.intern("another-exact-domain-application");
     changed.identities = identities.build();
     let mut changed_commitment = changed.interfaces.boundary_machines[0].clone();
     changed_commitment
@@ -1235,7 +1249,8 @@ fn normal_result_membership_checks_stored_machine_contracts_against_the_target()
             },
         });
     module
-        .execution.callables
+        .execution
+        .callables
         .descriptors
         .push(TerminalMachineDescriptor {
             id: semantic_vocabulary::MachineDescriptorId::new(1).unwrap(),
@@ -1341,7 +1356,10 @@ ensures result in Positive { value as -Positive }
     ]
     .map(|(name, source)| {
         let mut elaboration = invocation(source).unwrap();
-        assert_eq!(elaboration.module.types.scalar_qualifications.domains.len(), 1);
+        assert_eq!(
+            elaboration.module.types.scalar_qualifications.domains.len(),
+            1
+        );
         let domain = elaboration.module.types.scalar_qualifications.domains[0].id;
         for machine in &mut elaboration.module.machines {
             let result = machine.result.scalar_ref().unwrap();
@@ -1388,12 +1406,14 @@ machine entry() -> u64 crashes none {
     .unwrap()
     .module;
     let own = module
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter()
         .find(|row| !row.membership_ensures.is_empty())
         .unwrap();
     let other = module
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter()
         .find(|row| row.membership_ensures.is_empty())
         .unwrap();

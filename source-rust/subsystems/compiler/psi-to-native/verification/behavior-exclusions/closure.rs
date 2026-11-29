@@ -39,15 +39,17 @@ impl ProhibitedSite {
                 site,
                 boundary,
             } => {
-                let identity =
-                    terminal_psi::find_boundary_machine(&module.interfaces.boundary_machines, *boundary)
-                        .map(|declaration| {
-                            module
-                                .identities
-                                .text(declaration.identity)
-                                .unwrap_or("<undeclared boundary>")
-                        })
-                        .unwrap_or("<undeclared boundary>");
+                let identity = terminal_psi::find_boundary_machine(
+                    &module.interfaces.boundary_machines,
+                    *boundary,
+                )
+                .map(|declaration| {
+                    module
+                        .identities
+                        .text(declaration.identity)
+                        .unwrap_or("<undeclared boundary>")
+                })
+                .unwrap_or("<undeclared boundary>");
                 match site {
                     semantic_vocabulary::InvocationSite::Operation(operation) => format!(
                         "call to boundary `{identity}` (block {block}, operation {operation})"
@@ -361,14 +363,18 @@ fn boundary_realization_coverage(
 
                         let query_row = CheckedProviderRow {
                             requirement: plan.identity_text(row.requirement_identity),
-                            declared_requirement: plan.identity_text(row.declared_requirement_identity),
+                            declared_requirement: plan
+                                .identity_text(row.declared_requirement_identity),
                             machine: plan.identity_text(*machine_identity),
                             machine_package: *machine_package_identity,
                         };
                         let positions = selected_candidate_positions(
                             CheckedProviderQuery {
                                 name: &plan.name,
-                                declaration: plan.provider_declaration.as_deref().unwrap_or_default(),
+                                declaration: plan
+                                    .provider_declaration
+                                    .as_deref()
+                                    .unwrap_or_default(),
                                 provider: &plan.provider_type,
                                 surface: &plan.schema.declaration,
                                 rows: std::slice::from_ref(&query_row),
@@ -382,7 +388,9 @@ fn boundary_realization_coverage(
                                 && module.identities.text(candidate.requirement_identity)
                                     == Some(requirement_identity)
                                 && specialization.is_none_or(|row| {
-                                    selected_provider_plans.identities().text(row.machine_identity)
+                                    selected_provider_plans
+                                        .identities()
+                                        .text(row.machine_identity)
                                         == module.identities.text(candidate.candidate_identity)
                                 })
                             {
@@ -612,7 +620,8 @@ fn inspect_boundary<'module>(
         }
     }
     let candidates: Vec<&ProviderCandidateConformance> = module
-        .interfaces.provider_candidates
+        .interfaces
+        .provider_candidates
         .iter()
         .filter(|candidate| candidate.boundary == boundary)
         .collect();
@@ -848,13 +857,13 @@ mod boundary_reach_tests {
         );
 
         // A direct invocation brings the private body into even the single-entry scope.
-        module.execution.unoptimized_behavior[0]
-            .operations
-            .push(UnoptimizedBehaviorOperation::Invocation {
+        module.execution.unoptimized_behavior[0].operations.push(
+            UnoptimizedBehaviorOperation::Invocation {
                 block,
                 site: InvocationSite::Operation(OperationId::new(1).unwrap()),
                 callee: private,
-            });
+            },
+        );
         assert!(
             check(&module, Some(&[entry])).unwrap_err()[0]
                 .message
@@ -906,7 +915,11 @@ mod boundary_reach_tests {
 
         let mut module = module();
         let boundary = &module.interfaces.boundary_machines[0];
-        let requirement_name = module.identities.text(boundary.identity).unwrap().to_owned();
+        let requirement_name = module
+            .identities
+            .text(boundary.identity)
+            .unwrap()
+            .to_owned();
         let machine_name = "Provider::read()";
         let mut plan = ProviderPlan {
             name: "checked".into(),
@@ -978,14 +991,21 @@ mod boundary_reach_tests {
         // Missing machine bodies expose exactly which selected calls were followed.
         let selected = report(&module);
         assert_eq!(selected.gaps.len(), 1, "{selected:?}");
-        assert_eq!(selected.gaps[0].kind, EvidenceGapKind::UnknownCallee(selected_machine));
+        assert_eq!(
+            selected.gaps[0].kind,
+            EvidenceGapKind::UnknownCallee(selected_machine)
+        );
         module.interfaces.provider_candidates.pop();
         for _ in 0..2 {
             let missing = report(&module);
             assert!(
-                matches!(missing.gaps.as_slice(), [EvidenceGap {
-                    kind: EvidenceGapKind::ProviderRealization { .. }, ..
-                }]),
+                matches!(
+                    missing.gaps.as_slice(),
+                    [EvidenceGap {
+                        kind: EvidenceGapKind::ProviderRealization { .. },
+                        ..
+                    }]
+                ),
                 "{missing:?}",
             );
             module.interfaces.provider_candidates.clear();
@@ -999,7 +1019,9 @@ mod boundary_reach_tests {
         let empty = inspect(&module, owner);
         assert!(empty.prohibited.is_empty(), "{empty:?}");
         assert!(empty.gaps.is_empty(), "{empty:?}");
-        module.interfaces.boundary_machines[0].fixed_service_reach.push(owner);
+        module.interfaces.boundary_machines[0]
+            .fixed_service_reach
+            .push(owner);
         let reached = inspect(&module, owner);
         assert!(
             reached
@@ -1008,7 +1030,9 @@ mod boundary_reach_tests {
                 .any(|row| row.exclusion == BehaviorExclusion::Service(owner)),
             "{reached:?}"
         );
-        module.interfaces.boundary_machines[0].fixed_service_reach.clear();
+        module.interfaces.boundary_machines[0]
+            .fixed_service_reach
+            .clear();
         module.interfaces.boundary_machines[0]
             .fixed_service_reach
             .push(ServiceId::new(3).unwrap());
@@ -1025,7 +1049,9 @@ mod boundary_reach_tests {
                 .prohibited
                 .is_empty()
         );
-        module.interfaces.boundary_machines[0].fixed_service_reach.clear();
+        module.interfaces.boundary_machines[0]
+            .fixed_service_reach
+            .clear();
         module.interfaces.boundary_machines[0]
             .published_service_ceiling
             .push(owner);

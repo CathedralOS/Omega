@@ -5,13 +5,10 @@ use crate::descriptors::descriptor_results::{
     DescriptorAnalysis, DescriptorCallOrigin, DescriptorDefinition, DescriptorInvocationOwner,
     DescriptorMachine, DescriptorSourceOrigin,
 };
-use semantic_vocabulary::{
-    BoundaryMachineId, MachineId, OperationId, PlaceId, StructuralTypeId,
-};
+use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId, PlaceId, StructuralTypeId};
 use std::collections::BTreeSet;
 use terminal_psi::{
-    OperationKind, StructuralArgument, StructuralTypeShape, TerminalAccessorKind,
-    TerminalModule,
+    OperationKind, StructuralArgument, StructuralTypeShape, TerminalAccessorKind, TerminalModule,
 };
 
 type OriginQuery = (
@@ -41,9 +38,7 @@ pub enum AccessRamOrigin {
 impl AccessRamOrigin {
     fn carrier(&self) -> StructuralTypeId {
         match self {
-            Self::Formation(formation) | Self::ProviderFormation(formation) => {
-                formation.carrier
-            }
+            Self::Formation(formation) | Self::ProviderFormation(formation) => formation.carrier,
             Self::PrivateEntry { carrier, .. } => *carrier,
         }
     }
@@ -67,7 +62,10 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         Self {
             module,
             graph,
-            analysis: DescriptorAnalysis::with_access_origins(&module.types.structural_types, graph),
+            analysis: DescriptorAnalysis::with_access_origins(
+                &module.types.structural_types,
+                graph,
+            ),
             reachable,
             entry,
             private_entry_roots: Vec::new(),
@@ -91,15 +89,20 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         let [argument] = arguments else {
             return None;
         };
-        let mut accesses = self.module.access.access_view_plans.iter().flat_map(|plan| {
-            plan.fields.iter().flat_map(move |field| {
-                field
-                    .operations
-                    .iter()
-                    .filter(move |operation| operation.boundary == boundary)
-                    .map(move |operation| (plan, field, operation.kind))
-            })
-        });
+        let mut accesses = self
+            .module
+            .access
+            .access_view_plans
+            .iter()
+            .flat_map(|plan| {
+                plan.fields.iter().flat_map(move |field| {
+                    field
+                        .operations
+                        .iter()
+                        .filter(move |operation| operation.boundary == boundary)
+                        .map(move |operation| (plan, field, operation.kind))
+                })
+            });
         let (Some((plan, field, kind)), None) = (accesses.next(), accesses.next()) else {
             return None;
         };
@@ -116,8 +119,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
             .find(|place| place.id == argument.place)?;
         let root_type = match root.kind {
             semantic_vocabulary::StructuralPlaceKind::OperationResult {
-                structural_type,
-                ..
+                structural_type, ..
             } => structural_type,
             _ => {
                 current
@@ -245,7 +247,8 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                         OperationKind::BoundaryCall { boundary, .. } => {
                             let plan = self
                                 .module
-                                .access.access_lifecycle_plans
+                                .access
+                                .access_lifecycle_plans
                                 .iter()
                                 .find(|plan| plan.boundary == boundary)?;
                             let crate::AccessResultContract::View {
@@ -280,20 +283,22 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                         DescriptorSourceOrigin::IncomingContents { query, .. } => query.root,
                         _ => return None,
                     };
-                    let callback_entry = self
-                        .module
-                        .machine(machine)?
-                        .declaration
-                        .as_ref()
-                        .is_some_and(|declaration| {
-                            self.module.interfaces.callback_applications.iter().any(|application| {
-                                declaration.same_identity_as(
-                                    &self.module.identities,
-                                    &application.body,
-                                    &self.module.identities,
+                    let callback_entry =
+                        self.module
+                            .machine(machine)?
+                            .declaration
+                            .as_ref()
+                            .is_some_and(|declaration| {
+                                self.module.interfaces.callback_applications.iter().any(
+                                    |application| {
+                                        declaration.same_identity_as(
+                                            &self.module.identities,
+                                            &application.body,
+                                            &self.module.identities,
+                                        )
+                                    },
                                 )
-                            })
-                        });
+                            });
                     if callback_entry {
                         return None;
                     }

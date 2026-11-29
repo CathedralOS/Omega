@@ -8,6 +8,7 @@ use std::process::Output;
 
 #[path = "observations.rs"]
 mod observations;
+pub(crate) use observations::project;
 
 const BUILD_INPUTS: &[&str] = &[
     "--build-input",
@@ -18,10 +19,8 @@ const BUILD_INPUTS: &[&str] = &[
 ];
 
 /// Each execution path and checker receives its own copy of the source.
-fn project(source: &str) -> TemporaryDirectory {
-    let scratch = TemporaryDirectory::create("omega-test-program", false).unwrap();
-    std::fs::write(scratch.path().join("main.omg"), source).unwrap();
-    scratch
+fn source_project(source: &str) -> TemporaryDirectory {
+    project::stage("omega-test-program", &[("main.omg", source)])
 }
 
 fn fixture_project(fixture: &Path) -> TemporaryDirectory {
@@ -33,11 +32,11 @@ fn fixture_project(fixture: &Path) -> TemporaryDirectory {
 }
 
 pub fn invoke(source: &str, arguments: &[&str]) -> (Output, String) {
-    observations::run(&project(source), arguments, &["main.omg"])
+    observations::run(&source_project(source), arguments, &["main.omg"])
 }
 
 pub fn assert_silent_return(source: &str) {
-    observations::assert_silent_return(|| project(source), &["main.omg"]);
+    observations::assert_silent_return(|| source_project(source), &["main.omg"]);
 }
 
 pub fn check_fixture(fixture: &Path) -> (Output, String) {

@@ -31,7 +31,7 @@
 
 use crate::lock::{PackageLock, PackageLockRecoveryLimits, PackageLockTarget};
 use crate::lockfile::publication::{
-    PackageFileTransaction, PackagePublicationError, PackagePublicationLimits,
+    PackageFileTransaction, PackagePublicationError, PackagePublicationLimits, ProjectFiles,
 };
 use crate::resolution::graph::{
     CanonicalRootSourceRequest, GitDependencyPins, GitResolutionOptions, PackageRootSourceRequest,
@@ -62,8 +62,7 @@ pub struct PreparedLocalProject {
 }
 
 pub struct LocalProjectPreparation {
-    transaction: Option<PackageFileTransaction>,
-    baseline: Option<(Vec<u8>, Option<Vec<u8>>)>,
+    transaction: Option<(PackageFileTransaction, ProjectFiles)>,
     accepted: Option<PackageLock>,
     targets: Vec<PreparedProjectTarget>,
     canonical_root: PathBuf,
@@ -289,19 +288,17 @@ fn begin_local_project_preparation_in_storage(
             Err(error) => return Err(PrepareLocalProjectError::Locked(error.to_string())),
         }
     }
-    if let Some(transaction) = &mut transaction {
-        transaction
-            .recover()
-            .map_err(PrepareLocalProjectError::Publication)?;
-    }
-    let baseline = transaction
-        .as_ref()
-        .map(PackageFileTransaction::read_pair)
+    let transaction = transaction
+        .map(|mut guard| {
+            guard.recover()?;
+            let baseline = guard.read_files()?;
+            Ok((guard, baseline))
+        })
         .transpose()
         .map_err(PrepareLocalProjectError::Publication)?;
-    let accepted = baseline
+    let accepted = transaction
         .as_ref()
-        .and_then(|(_, lock)| lock.as_deref())
+        .and_then(|(_, files)| files.lock.as_deref())
         .map(|bytes| {
             let text = std::str::from_utf8(bytes)
                 .map_err(|error| PrepareLocalProjectError::Locked(error.to_string()))?;
@@ -369,7 +366,6 @@ fn begin_local_project_preparation_in_storage(
         open_storage(&canonical_project_root).map_err(PrepareLocalProjectError::Storage)?;
     Ok(LocalProjectPreparation {
         transaction,
-        baseline,
         accepted,
         targets: prepared_targets,
         canonical_root: canonical_project_root,
@@ -437,7 +433,6 @@ impl LocalProjectPreparation {
             local_project_storage(&canonical_root).map_err(PrepareLocalProjectError::Storage)?;
         Ok(Self {
             transaction: None,
-            baseline: None,
             accepted: None,
             targets: profiles
                 .iter()
@@ -454,16 +449,16 @@ impl LocalProjectPreparation {
     }
 
     fn require_current_files(&self) -> Result<(), PrepareLocalProjectError> {
-        if let (Some(transaction), Some(baseline)) = (&self.transaction, &self.baseline) {
+        if let Some((transaction, baseline)) = &self.transaction {
             let current = transaction
-                .read_pair()
+                .read_files()
                 .map_err(PrepareLocalProjectError::Publication)?;
-            if current.0 != baseline.0 {
+            if current.build != baseline.build {
                 return Err(PrepareLocalProjectError::Publication(
                     PackagePublicationError::ConcurrentEdit { file: "build.omg" },
                 ));
             }
-            if current.1 != baseline.1 {
+            if current.lock != baseline.lock {
                 return Err(PrepareLocalProjectError::Publication(
                     PackagePublicationError::ConcurrentEdit { file: "omega.lock" },
                 ));

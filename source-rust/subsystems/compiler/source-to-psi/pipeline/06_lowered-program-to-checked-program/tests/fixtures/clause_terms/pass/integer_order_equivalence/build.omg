@@ -1,0 +1,5 @@
+machine build_entry(x: u8, y: u8)
+ensures (x < y) == (x <= y && x != y)
+{
+    transition { x < y -> {}, x == y -> {}, _ -> {} }
+}

@@ -17,6 +17,7 @@ test-support = [
 ]
 
 [dependencies]
+closed-predicates = { path = "../psi/semantics/closed-predicates" }
 build-time-evaluation = { path = "../build/build-time" }
 build-model = { path = "../build/model" }
 retained-product-selections = { path = "representations/retained-product-selections" }

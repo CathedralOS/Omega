@@ -15,7 +15,7 @@ ensures result * 2 == acc * 2 + n * (n + 1)
 machine use(n: u64 in Wrapping) -> u64 in Wrapping
 ensures result * 2 == n * (n + 1)
 {
-    let total: u64 in Wrapping = gauss(n, 0);
+    let total: u64 in Wrapping = gauss(n, 0u64 as +Wrapping);
     total
 }
 

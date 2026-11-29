@@ -302,9 +302,9 @@ fn retarget_expression(
             children.push(block.tail);
         }
         ExpressionNode::Match(dispatch) => {
-            children.push(dispatch.subject);
+            children.extend(body_expressions(program).match_subject_values(dispatch));
             for arm in program.tables.bodies.expressions.match_arms(dispatch.arms) {
-                children.extend(body_expressions(program).match_pattern_dependencies(arm.pattern));
+                children.extend(body_expressions(program).match_row_dependencies(arm));
                 children.push(arm.value);
             }
         }

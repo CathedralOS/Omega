@@ -4913,20 +4913,8 @@ pub(crate) mod fragmented_scalar {
         left: VirtualRegisterId,
         right: VirtualRegisterId,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-        let constraint = match kind {
-            SelectedInstructionKind::WrappingAddI64 => builder.constraints.keys.add_i64,
-            SelectedInstructionKind::WrappingMultiplyI64 => builder.constraints.keys.multiply_i64,
-            SelectedInstructionKind::WrappingSubtractI64
-            | SelectedInstructionKind::BitwiseAndI64
-            | SelectedInstructionKind::BitwiseOrI64
-            | SelectedInstructionKind::BitwiseXorI64 => builder.constraints.keys.subtract_i64,
-            _ => {
-                return Err(SelectedInstructionError::custody_because(
-                    "binary register helper requires a supported arithmetic or bitwise operation",
-                ));
-            }
-        };
         let output = transport_register(builder, place, 0)?;
+        let constraint = builder.word_binary_constraint(kind)?;
         builder.emit(kind, constraint, &[left, right, output], provenance(row))?;
         Ok(output)
     }
@@ -4946,18 +4934,12 @@ pub(crate) mod fragmented_scalar {
             return Err(invalid());
         }
         let count = constant(builder, row, place, count)?;
-        let output = transport_register(builder, place, 0)?;
-        builder.emit(
-            if left {
-                SelectedInstructionKind::WrappingShiftLeftI64
-            } else {
-                SelectedInstructionKind::WrappingShiftRightU64
-            },
-            builder.constraints.keys.shift_i64,
-            &[input, count, output],
-            provenance(row),
-        )?;
-        Ok(output)
+        let kind = if left {
+            SelectedInstructionKind::WrappingShiftLeftI64
+        } else {
+            SelectedInstructionKind::WrappingShiftRightU64
+        };
+        binary(builder, row, place, kind, input, count)
     }
 
     pub(crate) fn mask(width: u64) -> Result<u64, SelectedInstructionError> {

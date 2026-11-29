@@ -38,8 +38,15 @@ pub(in crate::synchronization) fn normal_effects(
     }
     for id in order {
         let body = module.machine(id)?;
-        let effects =
-            super::sequence::effects_in_body(module, body, &boundary, &completed, program_size);
+        // A reply can write its signal only after the request wait returns.
+        // Keep the complete retry in the same ordered summary as later writes.
+        let effects = if let Some(wait) = crate::synchronization::spin_wait(module, body) {
+            let mut effects = NormalEffects::default();
+            effects.push(super::Effect::Wait(Box::new(wait)));
+            Some(effects)
+        } else {
+            super::sequence::effects_in_body(module, body, &boundary, &completed, program_size)
+        };
         completed.insert(id, effects);
     }
     completed.remove(&entry)?

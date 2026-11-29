@@ -1,8 +1,5 @@
-
 use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
-use terminal_psi::{
-    StructuralFieldDeclaration, StructuralFieldType, StructuralTypeDeclaration,
-};
+use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType, StructuralTypeDeclaration};
 
 pub struct ByteCarrierScalarLeaf {
     pub field: StructuralFieldId,
@@ -18,7 +15,9 @@ pub struct ByteCarrierLayout {
 impl ByteCarrierLayout {
     /// A record occupies its complete layout, including padding after its last field.
     pub fn fits_at(&self, offset: u64, byte_extent: u64) -> bool {
-        offset.checked_add(self.size).is_some_and(|end| end <= byte_extent)
+        offset
+            .checked_add(self.size)
+            .is_some_and(|end| end <= byte_extent)
     }
 }
 

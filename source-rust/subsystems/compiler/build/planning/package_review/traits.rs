@@ -1,6 +1,7 @@
 //! Project ordinary public trait contracts from checked declarations.
 
-use super::declarations::{ContractScope, unavailable};
+use super::contracts::ContractScope;
+use super::declarations::unavailable;
 use super::input::PolicySource;
 use super::telescope::SignatureScope;
 use diagnostics::Diagnostic;

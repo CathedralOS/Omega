@@ -119,6 +119,7 @@ impl WorkSchedule {
             | OperationKind::FloatResultPolicy { .. }
             | OperationKind::StorageAddress { .. }
             | OperationKind::StorageAlignment { .. }
+            | OperationKind::FixedArrayLength { .. }
             | OperationKind::BorrowAt { .. }
             | OperationKind::UpgradeMutability { .. }
             | OperationKind::GlobalDescriptorTable { .. }

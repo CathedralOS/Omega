@@ -17,6 +17,7 @@ use product_publication::CompletedProduct;
 use project_build::PlannedProduct;
 use std::cell::RefCell;
 use std::fmt::Write as _;
+use std::io::Write as _;
 use target::TargetProfile;
 
 struct Timeline {
@@ -81,6 +82,7 @@ pub(crate) fn run(arguments: CompileArguments, output: DiagnosticOutput) {
     let started = Instant::now();
     let outcome = compile_project(&arguments, output, started);
     if arguments.timings {
+        print_work_counters();
         print_elapsed(started);
     }
     if outcome != CompilerRequestOutcome::Complete {
@@ -208,6 +210,7 @@ fn compile_targets(
                     arguments.timings,
                     &base,
                     root_inputs,
+                    &|bytes| std::io::stderr().lock().write_all(bytes),
                 )
             });
             match subjects {
@@ -894,6 +897,19 @@ fn print_phases(scope: &str, timings: &CompileTimings) {
             phase.measurements
         );
     }
+}
+
+fn print_work_counters() {
+    let counts = artifacts::compile_timings::counters::compile_work_counters();
+    eprintln!(
+        "Work counters: kernel_verifications={} join_prepares={} join_plan_discards={} result_summary_evals={} compile_time_judgments={} lowered_machines={}",
+        counts.kernel_verifications,
+        counts.join_prepares,
+        counts.join_plan_discards,
+        counts.result_summary_evals,
+        counts.compile_time_judgments,
+        counts.lowered_machines,
+    );
 }
 
 fn print_elapsed(started: Instant) {

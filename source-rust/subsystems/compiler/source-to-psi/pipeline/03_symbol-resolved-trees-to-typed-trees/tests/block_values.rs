@@ -39,9 +39,12 @@ fn a_block_arm_owns_its_statements_and_its_value_names_its_local() {
             _ => None,
         })
         .expect("a match holds the block as an arm value");
-    assert!(matches!(arms[0].pattern, MatchPattern::Value(_)));
+    assert!(matches!(
+        trees.expression_table.match_patterns(arms[0].patterns),
+        [MatchPattern::Value(_)]
+    ));
     assert_eq!(arms[0].value, block);
-    assert!(matches!(arms[1].pattern, MatchPattern::Wildcard));
+    assert!(arms[1].patterns.is_empty());
 
     // The block binds `port` to 41 and delivers `port`.
     let [StatementNode::LocalData(port)] = trees.statement_table.statements(found.statements)

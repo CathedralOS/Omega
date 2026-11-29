@@ -184,7 +184,8 @@ mod data {
                         data_definition.predicate_subject_symbol,
                     );
                 }
-                let public_parameters = local_type_parameters.iter()
+                let public_parameters = local_type_parameters
+                    .iter()
                     .filter(|parameter| !matches!(parameter.kind, TypeParameterKind::SomeType));
                 data_definition.predicate_subject_type =
                     if !data_definition.predicate_subject_symbol.is_valid()
@@ -453,7 +454,7 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
 }
         .resolve_type_parameter_kind_symbols(
             machine.type_parameters,
-            &local_type_parameters,
+            &mut local_type_parameters,
             crate::resolution::names::top_level::MachineParameterArm::ResolveWithAuthoredTraitArguments,
             true,
         );
@@ -765,6 +766,7 @@ mod mathematical {
     ) {
         let binders = &mut program.tables.declarations.data_type_parameters;
         let parameters = &mut program.tables.declarations.mathematical_parameters;
+        let types = &mut program.tables.declarations.mathematical_types;
         let definitions = &mut program.roots.mathematical_definitions;
 
         definitions.for_each_mut(|definition| {
@@ -791,6 +793,17 @@ mod mathematical {
                 for binder in parameters.span_mut_or_empty(arrow_binders) {
                     binder.symbol =
                         next_child_of_kind(&mut children, symbols, SymbolKind::Parameter);
+                }
+            }
+            for handle in crate::resolution::names::mathematical::local_arrow_binders(
+                definition, parameters, types,
+            ) {
+                if let crate::source_resolved::mathematical::MathematicalType::Arrow {
+                    binder: Some((_, symbol)),
+                    ..
+                } = types.get_mut(handle)
+                {
+                    *symbol = next_child_of_kind(&mut children, symbols, SymbolKind::Local);
                 }
             }
         });
@@ -1031,7 +1044,7 @@ mod traits {
             };
             type_parameter.symbol = next_child_of_kind(&mut trait_children, symbols, kind);
         }
-        let local_type_parameters = data_type_parameters
+        let mut local_type_parameters = data_type_parameters
             .span_or_empty(trait_definition.type_parameters)
             .to_vec();
 
@@ -1077,7 +1090,7 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
 }
         .resolve_type_parameter_kind_symbols(
             trait_definition.type_parameters,
-            &local_type_parameters,
+            &mut local_type_parameters,
             crate::resolution::names::top_level::MachineParameterArm::ResolveWithAuthoredTraitArguments,
             true,
         );
@@ -1176,7 +1189,7 @@ mod type_aliases {
                 };
                 parameter.symbol = next_child_of_kind(&mut children, symbols, kind);
             }
-            let locals = parameters.span_or_empty(alias.type_parameters).to_vec();
+            let mut locals = parameters.span_or_empty(alias.type_parameters).to_vec();
             SignatureSymbolTables {
                 symbols,
                 data_type_parameters: parameters,
@@ -1188,7 +1201,7 @@ mod type_aliases {
             }
             .resolve_type_parameter_kind_symbols(
                 alias.type_parameters,
-                &locals,
+                &mut locals,
                 MachineParameterArm::ResolveWithAuthoredTraitArguments,
                 true,
             );
@@ -1353,7 +1366,7 @@ fn assign_conformance_parameter_symbols(program: &mut SymbolResolvedTrees, symbo
             };
             parameter.symbol = next_child_of_kind(&mut children, symbols, kind);
         }
-        let local_type_parameters = data_type_parameters
+        let mut local_type_parameters = data_type_parameters
             .span_or_empty(conformance.type_parameters)
             .to_vec();
 
@@ -1368,7 +1381,7 @@ fn assign_conformance_parameter_symbols(program: &mut SymbolResolvedTrees, symbo
         }
         .resolve_type_parameter_kind_symbols(
             conformance.type_parameters,
-            &local_type_parameters,
+            &mut local_type_parameters,
             MachineParameterArm::ResolveWithAuthoredTraitArguments,
             false,
         );
@@ -1438,7 +1451,7 @@ impl SignatureSymbolTables<'_> {
     pub(super) fn resolve_type_parameter_kind_symbols(
         &mut self,
         span: arena::HandleSpan<TypeParameter>,
-        local_type_parameters: &[TypeParameter],
+        local_type_parameters: &mut [TypeParameter],
         machine_parameter_arm: MachineParameterArm,
         resolve_reference_arms: bool,
     ) {
@@ -1515,6 +1528,9 @@ impl SignatureSymbolTables<'_> {
                 }
                 other => other,
             };
+            // The declaration's own binders lead its lexical scope. A later
+            // type use can only see A: Type<u> after the sort is resolved.
+            local_type_parameters[index].kind.clone_from(&resolved_kind);
             self.data_type_parameters.span_mut_or_empty(span)[index].kind = resolved_kind;
         }
     }
@@ -1585,7 +1601,7 @@ pub(super) fn assign_callable_signature_symbols(
 
     tables.resolve_type_parameter_kind_symbols(
         contract.type_parameters,
-        &local_type_parameters,
+        &mut local_type_parameters,
         MachineParameterArm::ResolveWithAuthoredTraitArguments,
         true,
     );

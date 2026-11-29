@@ -76,7 +76,7 @@ impl<'t> Program<'t> {
     /// mathematical signature whose every generic parameter is a machine
     /// with a declared signature.
     pub(crate) fn mathematical_template(&self, machine: &Machine) -> bool {
-        if !self.mathematical || !self.is_generic_template(machine) {
+        if !self.mathematical || !self.is_generic_template(machine) || self.in_named_law(machine) {
             return false;
         }
         let parameters = self.typed.machine_type_parameters(machine);
@@ -94,6 +94,14 @@ impl<'t> Program<'t> {
 
     /// Each declared type parameter can stand for a fresh kernel type.
     pub(crate) fn open_type_template(&self, machine: &Machine) -> bool {
+        if self.mathematical && self.is_generic_template(machine) && self.in_named_law(machine) {
+            return machine.conformance_bounds.is_empty()
+                && self
+                    .typed
+                    .machine_type_parameters(machine)
+                    .iter()
+                    .all(|parameter| self.mathematical_binder(parameter));
+        }
         self.type_template(machine)
             && self
                 .typed
@@ -250,7 +258,7 @@ impl<'t> Program<'t> {
         values.push(ClauseValue {
             carrier: ClauseCarrier::Structural(record),
             operand: ClauseOperand::Application {
-                declaration: ClauseDeclaration {
+                declaration: ClauseDeclaration::Source {
                     member: (member.arena_index(), member.generation()),
                     supplier: None,
                 },

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{BuildDeclarationKind, PackageSourceBinding};
 use build_output::PackageGeneratedSource;
-use source_compiler::representations::source_inputs::SourceCatalogue;
+use source_compiler::CompilationSources;
 use source_compiler::representations::source_symbols::SourceScopedTopLevelBinding;
 use std::sync::Arc;
 
@@ -55,7 +55,7 @@ fn generated_files_can_import_the_checked_base_and_one_another() {
         vec![],
     )
     .unwrap();
-    let mut catalogue = SourceCatalogue::default();
+    let mut catalogue = CompilationSources::default();
     use crate::source::assembly::{
         CapturedBuildEntry, ImmutableSourceParseCheckpoint, ProductEntrySources,
     };
@@ -105,7 +105,7 @@ fn generated_files_can_import_the_checked_base_and_one_another() {
         ),
     ];
     let assemble =
-        |units: &[PackageGeneratedSource], timings: &mut _, catalogue: &mut SourceCatalogue| {
+        |units: &[PackageGeneratedSource], timings: &mut _, catalogue: &mut CompilationSources| {
             deferred.clone().assemble(
                 Some(&graph),
                 ProductEntrySources::default(),

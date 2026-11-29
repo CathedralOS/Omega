@@ -242,8 +242,8 @@ pub use calls::{
 pub mod control_flow;
 pub use control_flow::{
     LegalizedCasePointerSlot, LegalizedDescriptorOrigin, LegalizedNormalizedForeignCall,
-    LegalizedRuntimeIndexOperand, LegalizedScalarArgument, LegalizedScalarBlock,
-    LegalizedScalarCall, LegalizedScalarComparison, LegalizedScalarFunction,
+    LegalizedRuntimeIndexOperand, LegalizedSaturatingOperator, LegalizedScalarArgument,
+    LegalizedScalarBlock, LegalizedScalarCall, LegalizedScalarComparison, LegalizedScalarFunction,
     LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarParameter,
     LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarSuccessor,
     LegalizedScalarTerminator, LegalizedStructuralBinding, LegalizedStructuralCasePayload,

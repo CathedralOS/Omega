@@ -40,6 +40,37 @@ pub fn scalar_application_read_equation(
     )))
 }
 
+/// The source path identifies the array whose declared element count a read returns.
+/// A nested selector is still part of the operation and carries its own bounds proof.
+pub fn fixed_array_length<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    machine: &terminal_psi::TerminalMachine,
+    operation: &Operation,
+) -> Result<terminal_psi::ArrayExtent, &'static str> {
+    let OperationKind::FixedArrayLength { source } = &operation.kind else {
+        return Err("fixed-array length requires a fixed-array observation");
+    };
+    let count = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+    if operation
+        .result
+        .scalar_ref()
+        .map(|result| result.scalar_type)
+        != Some(ScalarType::Integer(count))
+        || source.access != StructuralAccess::SharedBorrow
+    {
+        return Err("fixed-array length requires readable storage and a u64 result");
+    }
+    let root = machine
+        .structural_place_type(source.place)
+        .ok_or("fixed-array length has no declared root")?;
+    let selected = crate::runtime_structural_path_tip(types, root, &source.path)
+        .ok_or("fixed-array length has no declared projection")?;
+    match selected.shape {
+        StructuralTypeShape::FixedArray { length, .. } => Ok(length),
+        _ => Err("fixed-array length selected another storage shape"),
+    }
+}
+
 /// Every observation returns a positive guarantee. A fresh inline allocation
 /// additionally proves the alignment shared by its base, offset and selected
 /// carrier when those measurements are already target independent. An
@@ -241,8 +272,7 @@ pub fn structural_read_type_with_crossings<'a>(
                 let Target::Declaration(root) = target else {
                     return None;
                 };
-                let StructuralTypeShape::Reference { referent, access } =
-                    declaration(root)?.shape
+                let StructuralTypeShape::Reference { referent, access } = declaration(root)?.shape
                 else {
                     return None;
                 };
@@ -259,13 +289,12 @@ pub fn structural_read_type_with_crossings<'a>(
                 let Target::Declaration(root) = target else {
                     return None;
                 };
-                let (StructuralTypeShape::Sum { cases }
-                | StructuralTypeShape::Mixed { cases, .. }) = &declaration(root)?.shape
+                let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
+                    &declaration(root)?.shape
                 else {
                     return None;
                 };
-                case_fields =
-                    Some(&exactly_one(cases.iter(), |case| case.id == *identity)?.fields);
+                case_fields = Some(&exactly_one(cases.iter(), |case| case.id == *identity)?.fields);
             }
             ScalarReadProjection::Static(Static::Field(identity)) => {
                 let Target::Declaration(root) = target else {

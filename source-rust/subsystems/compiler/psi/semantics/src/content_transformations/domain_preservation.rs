@@ -3,8 +3,8 @@ use crate::projected_field_declaration;
 use crate::structural_paths_may_overlap;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Segment, ContentProjectionExpression,
-    ContentProjectionScalar, PlaceId, Proposition, ScalarReadProjection, ScalarTerm,
-    ScalarType, StructuralTypeId,
+    ContentProjectionScalar, PlaceId, Proposition, ScalarReadProjection, ScalarTerm, ScalarType,
+    StructuralTypeId,
 };
 use terminal_psi::{
     StructuralDomainDeclaration, StructuralDomainPredicate, StructuralPathQualification,
@@ -23,9 +23,7 @@ fn term_dependencies<'a>(
         return None;
     }
     let observation = match term {
-        ScalarTerm::Boolean(_)
-        | ScalarTerm::Integer { .. }
-        | ScalarTerm::IeeeFloatLiteral(_) => {
+        ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. } | ScalarTerm::IeeeFloatLiteral(_) => {
             return Some(());
         }
         ScalarTerm::BooleanField {
@@ -56,8 +54,7 @@ fn term_dependencies<'a>(
             )
             .expect("u64 is a valid descriptor count type");
             let selected = crate::canonical_structural_path_tip(types, carrier, path)?;
-            if *root != subject || *scalar_type != count || !selected.shape.is_view_descriptor()
-            {
+            if *root != subject || *scalar_type != count || !selected.shape.is_view_descriptor() {
                 return None;
             }
             // A length depends on this descriptor's stored geometry.
@@ -147,16 +144,14 @@ fn predicate_dependencies<'a>(
                         return None;
                     }
                     match term {
-                        semantic_vocabulary::IntegerMathTerm::Embed(scalar) => {
-                            term_dependencies(
-                                types.clone(),
-                                carrier,
-                                subject,
-                                scalar,
-                                output,
-                                depth + 1,
-                            )?
-                        }
+                        semantic_vocabulary::IntegerMathTerm::Embed(scalar) => term_dependencies(
+                            types.clone(),
+                            carrier,
+                            subject,
+                            scalar,
+                            output,
+                            depth + 1,
+                        )?,
                         semantic_vocabulary::IntegerMathTerm::MathValue { .. } => return None,
                         term => pending.extend(
                             term.operands()
@@ -270,8 +265,7 @@ fn storage_path<'a>(
             Some((Segment::Case(case), sum)) => (sum, Some(*case)),
             _ => (prefix, None),
         };
-        let mut storage =
-            crate::canonical_structural_storage_path(types.clone(), carrier, sum)?;
+        let mut storage = crate::canonical_structural_storage_path(types.clone(), carrier, sum)?;
         storage.extend(case.map(StructuralPathSegment::Case));
         let field = crate::observed_field_declaration(types, carrier, prefix, *field)?;
         storage.push(StructuralPathSegment::Field(field.identity));
@@ -359,8 +353,7 @@ pub(crate) fn domain_write_is_disjoint<'a>(
     let Some(predicate) = &domain.predicate else {
         return false;
     };
-    let Some(mut paths) = predicate_dependencies(types.clone(), domain.carrier, predicate)
-    else {
+    let Some(mut paths) = predicate_dependencies(types.clone(), domain.carrier, predicate) else {
         return false;
     };
     content_dependencies(types.clone(), identities, domain, &mut paths).is_some()
@@ -478,8 +471,7 @@ pub fn scalar_field_store_preserves_domain_content<'a>(
     path: &[StructuralPathSegment],
     field: semantic_vocabulary::StructuralFieldId,
 ) -> bool {
-    let Some(declaration) = projected_field_declaration(types.clone(), root, path, field)
-    else {
+    let Some(declaration) = projected_field_declaration(types.clone(), root, path, field) else {
         return false;
     };
     let mut write = path.to_vec();
@@ -501,9 +493,7 @@ pub fn reference_preserves_ancestor_qualifications<'a>(
     }
     let ancestors = projected
         .iter()
-        .filter(|row| {
-            row.path.len() < path.len() && structural_paths_may_overlap(&row.path, path)
-        })
+        .filter(|row| row.path.len() < path.len() && structural_paths_may_overlap(&row.path, path))
         .cloned()
         .collect::<Vec<_>>();
     store_preserves_qualifications(types, domains, identities, whole, &ancestors, path)
@@ -519,8 +509,7 @@ pub fn scalar_field_store_preserves_content<'a>(
     path: &[StructuralPathSegment],
     field: semantic_vocabulary::StructuralFieldId,
 ) -> bool {
-    let Some(declaration) = projected_field_declaration(types.clone(), root, path, field)
-    else {
+    let Some(declaration) = projected_field_declaration(types.clone(), root, path, field) else {
         return false;
     };
     let mut write = path.to_vec();

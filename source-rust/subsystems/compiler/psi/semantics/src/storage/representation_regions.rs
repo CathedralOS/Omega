@@ -1,7 +1,7 @@
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{
-    IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm, ScalarType,
-    StructuralTypeId, ValueId,
+    IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm, ScalarType, StructuralTypeId,
+    ValueId,
 };
 use terminal_psi::{
     ByteSequenceCarrier, ElementViewRegion, StructuralPathSegment, StructuralTypeDeclaration,
@@ -28,8 +28,7 @@ impl RepresentationElementLayout {
             if leaf.offset != end {
                 return false;
             }
-            let Some(width) =
-                crate::storage::element_representation::scalar_size(leaf.scalar_type)
+            let Some(width) = crate::storage::element_representation::scalar_size(leaf.scalar_type)
             else {
                 return false;
             };
@@ -90,8 +89,7 @@ fn representation_shape_byte_extent<'a>(
             matches!(element.shape, StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer)) if !integer.is_address() && integer.sign() == IntegerSign::Unsigned && integer.bits()==Some(8)).then_some(*length)
         }
         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
-            capacity,
-            ..
+            capacity, ..
         }) => Some(*capacity),
         _ => None,
     }
@@ -175,10 +173,7 @@ fn literal(value: u64) -> ScalarTerm {
 fn value(value: ValueId) -> ScalarTerm {
     ScalarTerm::value(value, ScalarType::Integer(word()))
 }
-pub fn whole_representation_count_goal(
-    source_length: ValueId,
-    factor: u64,
-) -> Option<Proposition> {
+pub fn whole_representation_count_goal(source_length: ValueId, factor: u64) -> Option<Proposition> {
     if factor == 0 {
         return None;
     }

@@ -2812,7 +2812,8 @@ pub(crate) mod byte_sequences {
                 {
                     return Err(malformed());
                 }
-                let binding = self.byte_sequence_values.require(&place)?;
+                let argument = StructuralArgument::whole(place, StructuralAccess::MutableBorrow);
+                let binding = &self.byte_descriptor_binding(&argument, value)?;
                 binding.validate_mutable_referent(self, value)?;
                 if let ByteSequenceBinding::MutableArray {
                     array,

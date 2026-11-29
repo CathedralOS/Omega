@@ -1243,9 +1243,10 @@ impl<'t> Program<'t> {
         {
             return unserved("layout query without exactly one type operand");
         }
-        let subject = match self.value_type(id, operand.type_reference)? {
+        let value = self.value_type(id, operand.type_reference)?;
+        let subject = match value {
             ValueType::Record(subject, _, _) => subject,
-            ValueType::Scalar(scalar, _) => self.plain_scalar_storage(id, scalar)?,
+            ValueType::Scalar(..) => self.storage_type(id, operand.type_reference, value)?,
             ValueType::Rigid(_) => {
                 return unserved("layout query with an unresolved storage carrier");
             }
@@ -1878,21 +1879,18 @@ impl<'t> Program<'t> {
                 premises: Vec::new(),
             };
         }
-        let required_contract = self.declaration_signatures.push(required);
-        if self.declaration_envelopes.push(envelope) != required_contract {
-            return unserved("selected contract lost its complete envelope coordinate");
-        }
-        if self.declaration_sources.push(required_source) != required_contract
-            || self.declaration_selections.push(Some((
-                id,
-                callee,
-                dispatch.clone(),
+        let required_contract = self.declarations.push(super::DeclarationContract {
+            signature: required,
+            source: required_source,
+            envelope,
+            selection: Some(super::DeclarationSelection {
+                caller: id,
+                body: callee,
+                dispatch: dispatch.clone(),
                 operand,
-                operand_owner,
-            ))) != required_contract
-        {
-            return unserved("selected contract lost its declaration coordinate");
-        }
+                owner: operand_owner,
+            }),
+        });
         let read = self.call_of(
             id,
             slots,
@@ -2309,6 +2307,54 @@ impl<'t> Program<'t> {
         }
         self.direct_selection(id, call.target, call.selection, call.binding)?;
         let caller = self.machine_symbol(id)?;
+        if target == caller
+            && self.mathematical
+            && self
+                .typed
+                .machine_by_symbol(target)
+                .is_some_and(|machine| self.named_law_clause(machine).is_some())
+        {
+            // A recursive citation at the same universe and carrier tuple
+            // uses the open theorem. These binders have no scalar operands.
+            let prepared = self.application_bindings(
+                id,
+                caller,
+                target,
+                call.application,
+                call.authored_arguments,
+            )?;
+            let typed = self.typed;
+            let exact = |reference| {
+                typed
+                    .static_operand_from_type_reference(reference)
+                    .ok()
+                    .filter(|value| value.is_bare_declaration())
+                    .map(|value| value.symbol)
+            };
+            use crate::source_state::static_applications::StaticMachineBindingValue as Binding;
+            if !prepared.parameters.iter().all(|parameter| {
+                prepared
+                    .bindings
+                    .get(&parameter.symbol)
+                    .is_some_and(|binding| match binding.value {
+                        Binding::Type(reference) | Binding::Const(reference) => {
+                            exact(reference) == Some(parameter.symbol)
+                        }
+                        Binding::RuntimeValue { subject, .. } => subject == parameter.symbol,
+                        _ => false,
+                    })
+            }) {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Call(
+                        "recursive theorem citation changes its universe or carrier arguments",
+                    ),
+                ));
+            }
+            return self
+                .call_of(id, slots, (id.into(), None), call.arguments, source, None)
+                .map(Some);
+        }
         let arguments = self.application_arguments(
             id,
             caller,
@@ -2333,6 +2379,24 @@ impl<'t> Program<'t> {
             // Only the generic source check calls this rigid header. Closed
             // applications still dispatch through their selected boundary.
             self.applied_requirement(id, requirement, arguments.types, arguments.type_sources)?
+        } else if self
+            .typed
+            .sealed_callable(target)
+            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
+        {
+            // The generic caller proves the primitive's declared contract at
+            // its own type arguments. The closed call names the checked boundary.
+            let (_, header) = self
+                .typed
+                .bodyless_machine_signature(target)
+                .map_err(|reason| crate::read::unavailable(id, reason))?
+                .ok_or_else(|| {
+                    refuse_at(
+                        id,
+                        Unserved::Call("compiler operation lost its declared header"),
+                    )
+                })?;
+            self.applied_requirement(id, &header, arguments.types, arguments.type_sources)?
         } else if matches!(
             self.typed
                 .compiler_primitive_schema(target)
@@ -3521,6 +3585,11 @@ impl<'t> Program<'t> {
         {
             return Ok(None);
         }
+        // The theorem and this lexical step share the very same mathematical
+        // binders. Its open declaration checks the step at those binders.
+        if self.open_type_template(machine) && self.in_named_law(machine) {
+            return Ok(None);
+        }
         self.application_arguments(
             id,
             caller,
@@ -3722,7 +3791,9 @@ impl<'t> Program<'t> {
         required_contract: Option<semantic_vocabulary::ContractId>,
     ) -> Checked<&Signature> {
         if let Some(required) = required_contract {
-            let Some(Some((caller, body, ..))) = self.declaration_selections.get(required) else {
+            let contract =
+                terminal_check_tables::row(&self.declarations, required, id, Construct::Machine)?;
+            let Some(super::DeclarationSelection { caller, body, .. }) = &contract.selection else {
                 return Err(refuse_at(
                     id,
                     Unserved::Call("selected call has no exact public declaration association"),
@@ -3734,12 +3805,7 @@ impl<'t> Program<'t> {
                     Unserved::Call("selected call changes its public contract body or caller"),
                 ));
             }
-            return terminal_check_tables::row(
-                &self.declaration_signatures,
-                required,
-                id,
-                Construct::Machine,
-            );
+            return Ok(&contract.signature);
         }
         match callee {
             CallTarget::Machine(machine) => {
@@ -3856,9 +3922,9 @@ impl<'t> Program<'t> {
     ) -> Checked<Expression> {
         let free = if let Some(required) = required_contract {
             let signature = self
-                .declaration_sources
+                .declarations
                 .get(required)
-                .copied()
+                .map(|contract| contract.source)
                 .ok_or_else(|| {
                     refuse_at(
                         id,
@@ -3952,7 +4018,28 @@ impl<'t> Program<'t> {
             // The argument for an erased formal is a term, not a
             // computation; the argument for a borrowed formal is a loan of
             // a place.
-            read.push(if *erased {
+            // A proof-only theorem's record subjects already name mathematical
+            // values. Resolve a constructor field through its typed receiver.
+            let proof_subject = *erased
+                && self.mathematical
+                && formal.scalar().is_none()
+                && self
+                    .typed
+                    .machine_by_symbol(self.machine_symbol(id)?)
+                    .is_some_and(|machine| self.in_named_law(machine))
+                && match self.node(id, *argument)? {
+                    ExpressionNode::Name(_) => true,
+                    ExpressionNode::Member(member) => {
+                        member.case_variant.is_some()
+                            && member.selection.field_symbol().is_valid()
+                            && matches!(
+                                self.node(id, member.receiver)?,
+                                ExpressionNode::Name(_) | ExpressionNode::SavedSubject(_)
+                            )
+                    }
+                    _ => false,
+                };
+            read.push(if *erased && !proof_subject {
                 self.erased_term(id, slots, *argument, formal.scalar())?
             } else if let Some(borrowed) = borrowed {
                 let (mut lent, lender) = self.lent(id, slots, *argument, borrowed, *formal)?;
@@ -5059,17 +5146,21 @@ impl Touches<'_> {
             }
             ExpressionKind::Block { .. } => Ok(!self.lent.is_empty()),
             ExpressionKind::Match {
-                capture,
-                subject,
+                subjects,
                 arms,
                 default,
             } => {
-                if self.expression(subject, changes, captures)? {
-                    return Ok(true);
+                for operand in subjects {
+                    if self.expression(&operand.value, changes, captures)? {
+                        return Ok(true);
+                    }
                 }
-                if let Some(capture) = capture {
-                    captures.push((*capture, subject));
-                }
+                let outer = captures.len();
+                captures.extend(
+                    subjects
+                        .iter()
+                        .map(|operand| (operand.capture, &operand.value)),
+                );
                 let result = (|| {
                     for (selector, arm) in arms {
                         if let Some(pattern) = selector.test()
@@ -5086,9 +5177,7 @@ impl Touches<'_> {
                         None => Ok(false),
                     }
                 })();
-                if capture.is_some() {
-                    captures.pop();
-                }
+                captures.truncate(outer);
                 result
             }
             ExpressionKind::TestMembership {

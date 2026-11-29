@@ -1,7 +1,7 @@
 //! Compare array types at a call using the scalar arguments that supply their lengths.
 
-use crate::body::{Signature, StorageShape, ValueType};
 use super::Program;
+use crate::body::{Signature, StorageShape, ValueType};
 use semantic_vocabulary::{MachineId, StructuralTypeId};
 use terminal_psi::ArrayExtent;
 
@@ -52,7 +52,8 @@ impl Program<'_> {
                 || !right.requires.is_empty()
                 || left.cleanup.is_some()
                 || right.cleanup.is_some()
-                || (actual_length != expected_length && !length_matches(actual_length, expected_length))
+                || (actual_length != expected_length
+                    && !length_matches(actual_length, expected_length))
             {
                 return false;
             }

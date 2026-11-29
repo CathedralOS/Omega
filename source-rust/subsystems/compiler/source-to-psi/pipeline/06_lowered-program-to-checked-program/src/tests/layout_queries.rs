@@ -16,21 +16,32 @@ fn storage_address_exposes_the_referent_of_an_ordinary_reference() {
     let RouteVerdict::Accepted(accepted) = verdict else {
         panic!("both references denote the same live field: {verdict:?}");
     };
-    let addresses = accepted.elaboration.module.machines.iter()
+    let addresses = accepted
+        .elaboration
+        .module
+        .machines
+        .iter()
         .flat_map(|machine| machine.operations())
-        .filter(|operation| matches!(operation.kind, terminal_psi::OperationKind::StorageAddress { .. }))
+        .filter(|operation| {
+            matches!(
+                operation.kind,
+                terminal_psi::OperationKind::StorageAddress { .. }
+            )
+        })
         .count();
     assert_eq!(addresses, 2);
     accepted.publish_invocation().unwrap();
 
-    let typed = super::boundary_calls::typed(
-        "machine main(value: u64) -> address { address_of(value) }",
-    );
+    let typed =
+        super::boundary_calls::typed("machine main(value: u64) -> address { address_of(value) }");
     let verdict = super::entryless::judged_typed_result(&typed, false).unwrap();
     let RouteVerdict::Rejected { violations, .. } = verdict else {
         panic!("an owned scalar cannot expose a referent: {verdict:?}");
     };
-    assert!(violations.iter().any(|rule| rule.statement.contains("address_of needs an ordinary reference")));
+    assert!(violations.iter().any(|rule| {
+        rule.statement
+            .contains("address_of needs an ordinary reference")
+    }));
 }
 
 #[test]
@@ -161,7 +172,7 @@ fn alignment_floors_are_replayed_from_the_consumers_formed_observations() {
     accepted.elaboration.module =
         terminal_codec::decode_module(publication.artifact.semantic_bytes()).unwrap();
     for (_, tables) in accepted.elaboration.tables.machines.iter_mut() {
-        tables.knowledge = IdTable::default();
+        tables.knowledge = Default::default();
     }
     let mut activity = crate::ProofSearchActivity::default();
     let mut consumer = crate::prepare_replay(&mut accepted.elaboration, &mut activity).unwrap();
@@ -368,7 +379,10 @@ fn assert_deferred_wrong_size(closure: &crate::AcceptedClosure) {
             subject,
             measurement,
             ..
-        } = module.scalars.scalar_applications.declaration(application)?
+        } = module
+            .scalars
+            .scalar_applications
+            .declaration(application)?
         else {
             return None;
         };
@@ -380,9 +394,15 @@ fn assert_deferred_wrong_size(closure: &crate::AcceptedClosure) {
             StructuralTypeShape::PrimitiveScalar(ScalarType::IeeeFloat(
                 semantic_vocabulary::IeeeFloatFormat::Binary64,
             )) => (8, 8),
-            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer)) if integer.is_address() => (8, 8),
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
+                if integer.is_address() =>
+            {
+                (8, 8)
+            }
             StructuralTypeShape::Record { fields, .. }
-                if fields.len() == 1 && fields[0].field_type == terminal_psi::StructuralFieldType::Scalar(u32_carrier) =>
+                if fields.len() == 1
+                    && fields[0].field_type
+                        == terminal_psi::StructuralFieldType::Scalar(u32_carrier) =>
             {
                 (size, 4)
             }
@@ -397,7 +417,9 @@ fn assert_deferred_wrong_size(closure: &crate::AcceptedClosure) {
     let mut pending = 0;
     let mut false_at_four = 0;
     for machine in &module.machines {
-        for (obligation, condition) in terminal_semantics::layout_call_conditions(module, machine).unwrap() {
+        for (obligation, condition) in
+            terminal_semantics::layout_call_conditions(module, machine).unwrap()
+        {
             let verdict = closure
                 .discharge
                 .machines
@@ -415,7 +437,8 @@ fn assert_deferred_wrong_size(closure: &crate::AcceptedClosure) {
             assert_eq!(retained, &condition);
             assert!(
                 module
-                    .scalars.scalar_applications
+                    .scalars
+                    .scalar_applications
                     .conditions
                     .predicates()
                     .contains(retained)
@@ -460,8 +483,14 @@ machine main() {
 "#;
     for (guard, permitted) in [
         ("size_of::<u32>() == 4u64", [true, true, false, false]),
-        ("size_of::<u32>() <= 16u64 && size_of::<u32>() != 16u64", [true, true, false, false]),
-        ("size_of::<u32>() == 4u64 || size_of::<u32>() == 16u64", [true, true, true, false]),
+        (
+            "size_of::<u32>() <= 16u64 && size_of::<u32>() != 16u64",
+            [true, true, false, false],
+        ),
+        (
+            "size_of::<u32>() == 4u64 || size_of::<u32>() == 16u64",
+            [true, true, true, false],
+        ),
     ] {
         let typed = super::boundary_calls::typed(&source.replace("SELECT", guard));
         let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
@@ -474,16 +503,26 @@ machine main() {
         let conditions = module
             .machines
             .iter()
-            .flat_map(|machine| terminal_semantics::layout_call_conditions(module, machine).unwrap())
+            .flat_map(|machine| {
+                terminal_semantics::layout_call_conditions(module, machine).unwrap()
+            })
             .map(|(_, condition)| condition)
             .collect::<Vec<_>>();
-        assert_eq!(conditions.len(), 1, "the called machine has one target prerequisite");
+        assert_eq!(
+            conditions.len(),
+            1,
+            "the called machine has one target prerequisite"
+        );
         for (size, permitted) in [4, 8, 16, 32].into_iter().zip(permitted) {
             let checked = conditions[0].evaluate(&mut |value| {
                 matches!(value, ScalarRangeObservation::Application(_))
                     .then(|| ScalarValue::Integer(bignum::BigInt::from_u64(size)))
             });
-            assert_eq!(checked, Some(ScalarValue::Boolean(permitted)), "{guard} at size {size}");
+            assert_eq!(
+                checked,
+                Some(ScalarValue::Boolean(permitted)),
+                "{guard} at size {size}"
+            );
         }
     }
 }

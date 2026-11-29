@@ -782,6 +782,7 @@ pub(crate) mod contracts {
                             lower_membership_domain_arguments(lowerer, membership, source_span)?;
                         let expanded = expand_domain_reference(
                             lowerer.source_trees,
+                            &lowerer.typed_trees,
                             membership.domain_symbol,
                             authored_path,
                         )?;
@@ -805,6 +806,19 @@ pub(crate) mod contracts {
                                     .domain_path_members
                                     .append_to_span(&mut domain, lower_name(&member));
                             }
+                            let (semantic_domain, domain_arguments) = match atom.application {
+                                Some((identity, indices)) => (
+                                    identity,
+                                    lowerer
+                                        .typed_trees
+                                        .type_reference_table
+                                        .insert_type_reference_handles(indices),
+                                ),
+                                None => (
+                                    semantic_vocabulary::SemanticDomainId::NULL,
+                                    domain_arguments,
+                                ),
+                            };
                             let handle = lowerer.typed_trees.proof_facts.append_to_span(
                                 &mut lowered,
                                 typed::domain::ProofFact::Membership(
@@ -813,8 +827,7 @@ pub(crate) mod contracts {
                                         domain,
                                         domain_symbol: atom.symbol,
                                         domain_arguments,
-                                        semantic_domain:
-                                            semantic_vocabulary::SemanticDomainId::NULL,
+                                        semantic_domain,
                                         authored_domain_selection: membership
                                             .authored_domain_selection,
                                     },
@@ -985,9 +998,11 @@ pub(crate) mod contracts {
                     let identity = typed::domain::expanded_alias_members(program, alias.symbol)
                         .ok()
                         .and_then(|leaves| {
-                            leaves
-                                .into_iter()
-                                .find(|(leaf, _)| leaf.symbol == domain.symbol)
+                            leaves.into_iter().find(|(leaf, identity)| {
+                                leaf.symbol == domain.symbol
+                                    && (!membership.semantic_domain.is_valid()
+                                        || *identity == membership.semantic_domain)
+                            })
                         })
                         .map(|(_, identity)| identity)
                         .unwrap_or_default();
@@ -1303,7 +1318,6 @@ pub(crate) mod signatures {
     pub(crate) mod evidence {
         use crate::lowerer::Lowerer;
         use crate::lowerer::name::lower_name;
-        use crate::types::type_reference::lower_type_reference_into_table;
         use diagnostics::Diagnostic;
 
         pub(crate) fn lower_conformance_bounds<'source>(
@@ -1316,10 +1330,11 @@ pub(crate) mod signatures {
             bounds
                 .into_iter()
                 .map(|bound| {
-                    let mut arguments = Vec::new();
-                    for argument in lowerer.source_trees.child_type_references(bound.arguments) {
-                        arguments.push(lower_type_reference_into_table(lowerer, argument)?);
-                    }
+                    let arguments = crate::types::type_reference::lower_trait_arguments(
+                        lowerer,
+                        bound.trait_symbol,
+                        bound.arguments,
+                    )?;
                     Ok(crate::source_state::machine::GenericConformanceBound {
                         binder: bound.binder,
                         binder_name: lower_name(&bound.binder_name),
@@ -1589,13 +1604,12 @@ pub(crate) mod signatures {
                                 lowerer.type_reference_exposure,
                                 "nominal machine-parameter requirement",
                             )?;
-                            let mut lowered_arguments = Vec::new();
-                            for argument in
-                                lowerer.source_trees.child_type_references(*trait_arguments)
-                            {
-                                lowered_arguments
-                                    .push(lower_type_reference_into_table(lowerer, argument)?);
-                            }
+                            let lowered_arguments =
+                                crate::types::type_reference::lower_trait_arguments(
+                                    lowerer,
+                                    *trait_definition,
+                                    *trait_arguments,
+                                )?;
                             typed::data::MachineParameterContract::Nominal {
                                 receiving_trait: *trait_definition,
                                 receiving_arguments: lowered_arguments.clone(),

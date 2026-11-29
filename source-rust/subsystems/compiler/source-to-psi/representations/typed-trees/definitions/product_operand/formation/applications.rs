@@ -400,7 +400,9 @@ impl Lower<'_> {
         if parameters.len() != inputs.len() {
             return Err(Stop::Rejected(format!(
                 "static type `{}` needs {} arguments, received {}",
-                name.text, parameters.len(), inputs.len()
+                name.text,
+                parameters.len(),
+                inputs.len()
             )));
         }
         let mut arguments = Vec::with_capacity(inputs.len());
@@ -424,7 +426,10 @@ impl Lower<'_> {
     ) -> TypeReferenceHandle {
         use crate::source_state::types::{ProductTypeInput, TypeOperandOrigin};
         let reference = self.program.type_reference_table.insert(node);
-        if matches!(self.program.symbols.get(symbol).kind, SymbolKind::Data | SymbolKind::TypeAlias) {
+        if matches!(
+            self.program.symbols.get(symbol).kind,
+            SymbolKind::Data | SymbolKind::TypeAlias
+        ) {
             self.program.type_reference_table.set_operand_origin(
                 reference,
                 TypeOperandOrigin::ProductInput(std::sync::Arc::new(ProductTypeInput {
@@ -476,10 +481,11 @@ impl Lower<'_> {
             return Err(unserved("a static type its request does not hold"));
         }
         match self.graph.types.get(handle).clone() {
-            ProductOperandType::Unit => Ok(Closed::Type(self
-                .program
-                .type_reference_table
-                .insert(TypeReferenceNode::Unit))),
+            ProductOperandType::Unit => Ok(Closed::Type(
+                self.program
+                    .type_reference_table
+                    .insert(TypeReferenceNode::Unit),
+            )),
             ProductOperandType::Named(name) => {
                 let name = self.graph.names.get(name).clone();
                 self.bare_name(&name, expects_type)
@@ -517,15 +523,16 @@ impl Lower<'_> {
                     }
                 };
                 let Closed::Type(element_type) = self.ty(element, true)? else {
-                    return Err(Stop::Rejected("an array element in a Product operand must be a type".into()));
+                    return Err(Stop::Rejected(
+                        "an array element in a Product operand must be a type".into(),
+                    ));
                 };
-                Ok(Closed::Type(self
-                    .program
-                    .type_reference_table
-                    .insert(TypeReferenceNode::FixedArray {
+                Ok(Closed::Type(self.program.type_reference_table.insert(
+                    TypeReferenceNode::FixedArray {
                         element_type,
                         length: FixedArrayLength::Literal(length),
-                    })))
+                    },
+                )))
             }
             ProductOperandType::Constrained { base, constraints } => {
                 self.qualified_type(base, constraints)

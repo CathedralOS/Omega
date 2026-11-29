@@ -179,6 +179,12 @@ pub(crate) fn capture_provider_selection(
     Ok(RetainedProviderSelection {
         subject,
         provider: anchor(provider.symbol).map_err(str::to_owned)?,
+        record_constants: selection
+            .record_constants
+            .iter()
+            .copied()
+            .map(anchor)
+            .collect::<Result<_, _>>()?,
         provider_identity: typed.normalized_hermetic_symbol_identity(provider.symbol)?,
         provider_application: captured(typed, provider)?,
         target: selection.target,
@@ -233,7 +239,6 @@ fn rejoin_provider_selection(
             &program.symbols.display_path(symbol, "::"),
         )
     };
-    let mut provider_identity = named(program, provider);
     let subject_identity = match &retained.subject {
         RetainedProviderSubject::Declaration {
             declaration,
@@ -279,6 +284,20 @@ fn rejoin_provider_selection(
             named(program, symbol)
         }
     };
+    let record = if let Some(first) = retained.record_constants.first() {
+        crate::source_symbols::rejoin_declaration(
+            &anchor_in_scope(program, first)?,
+            &program.symbols,
+            candidates
+                .at_span(&program.symbols, first.span())
+                .into_iter()
+                .filter(|&symbol| program.const_declaration_by_symbol(symbol).is_some()),
+        )
+        .map_err(Diagnostic::error)?
+    } else {
+        provider
+    };
+    let mut provider_identity = named(program, record);
     if let Some(application) = &retained.provider_application {
         applied(
             program,
@@ -297,6 +316,25 @@ fn rejoin_provider_selection(
         retained.target,
         retained.composition_mode,
     )?;
+    if selection.provider_type.symbol != provider
+        || selection.record_constants.len() != retained.record_constants.len()
+    {
+        return Err(Diagnostic::error(
+            "retained provider constant changed its selected record",
+        ));
+    }
+    for (&actual, saved) in selection
+        .record_constants
+        .iter()
+        .zip(&retained.record_constants)
+    {
+        crate::source_symbols::rejoin_declaration(
+            &anchor_in_scope(program, saved)?,
+            &program.symbols,
+            [actual],
+        )
+        .map_err(Diagnostic::error)?;
+    }
     match (&retained.subject, &selection.subject) {
         (
             RetainedProviderSubject::OperatorFamily(family),

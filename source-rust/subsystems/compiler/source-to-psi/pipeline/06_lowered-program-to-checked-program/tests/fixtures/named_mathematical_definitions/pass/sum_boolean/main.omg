@@ -1,0 +1,43 @@
+use {omega}/language/core/foundation.omg as proof;
+
+public data Sum<A, B> { case Inl(value: A); case Inr(value: B); }
+
+public let inl<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(value: A): Sum<A, B> =
+    Sum::Inl { value: value };
+
+public let is_left<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s: Sum<A, B>): bool =
+    match s {
+        Sum::Inl { value } -> true,
+        Sum::Inr { value } -> false
+    };
+
+public let is_right<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s: Sum<A, B>): bool =
+    match s {
+        Sum::Inl { value } -> false,
+        Sum::Inr { value } -> true
+    };
+
+let is_left_inl_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a: A): |proof|::Type<0> =
+    |proof|::Identity::<bool>(is_left::<A, B>(inl::<A, B>(a)), true);
+
+public machine is_left_inl<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(a [erased]: A)
+ensures is_left_inl_statement::<A, B>(a)
+{}
+
+public let swap<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s: Sum<A, B>): Sum<B, A> =
+    match s {
+        Sum::Inl { value } -> Sum::Inr { value: value },
+        Sum::Inr { value } -> Sum::Inl { value: value }
+    };
+
+let is_left_swap_statement<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s: Sum<A, B>): |proof|::Type<0> =
+    |proof|::Identity::<bool>(is_left::<B, A>(swap::<A, B>(s)), is_right::<A, B>(s));
+
+public machine is_left_swap<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(s [erased]: Sum<A, B>)
+ensures is_left_swap_statement::<A, B>(s)
+{
+    transition s {
+        Sum::Inl { value } -> {},
+        Sum::Inr { value } -> {}
+    }
+}

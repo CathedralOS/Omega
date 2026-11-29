@@ -3,7 +3,7 @@
 domain<const Bound: u64> u64::BelowIndex<Bound> requires self < Bound;
 
 machine verify(observed: u64 in BelowIndex<4>) crashes Trap {
-    transition (observed as u64) == 3 {
+    transition (observed as -BelowIndex<4>) == 3 {
         true -> done(),
         _ -> bad()
     }
@@ -12,6 +12,6 @@ machine verify(observed: u64 in BelowIndex<4>) crashes Trap {
 }
 
 machine main() crashes Trap {
-    let scoped: u64 in BelowIndex<4> = 3;
+    let scoped: u64 in BelowIndex<4> = 3u64 as +BelowIndex<4>;
     verify(scoped);
 }

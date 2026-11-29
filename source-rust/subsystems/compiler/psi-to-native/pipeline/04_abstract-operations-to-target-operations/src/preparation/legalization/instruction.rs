@@ -947,25 +947,13 @@ fn arithmetic_instruction(
             )?,
         ))
     };
-    let carrier = || {
-        let ScalarType::Integer(integer) = scalar_type else {
-            return Err(Error::custody());
-        };
-        crate::preparation::legalization::scalar_graph_input::saturating_carrier(integer)
-            .ok_or_else(Error::custody)
-    };
     Ok(match (arithmetic.policy(), arithmetic.operator()) {
         (Policy::Wrapping, Operator::Add) => Kind::WrappingAdd { left, right },
         (Policy::Wrapping, Operator::Subtract) => Kind::WrappingSubtract { left, right },
         (Policy::Wrapping, Operator::Multiply) => Kind::WrappingMultiply { left, right },
         (Policy::Wrapping, operator @ (Operator::Divide | Operator::Remainder)) => {
             let (obligation, accepted_fact) = fact()?;
-            let ScalarType::Integer(integer) = scalar_type else {
-                return Err(Error::custody());
-            };
-            if !crate::preparation::legalization::scalar_graph_input::supports_wrapping_division(
-                integer,
-            ) {
+            if target_vocabulary::arithmetic::fixed_integer_word(scalar_type).is_none() {
                 return Err(Error::custody());
             }
             if operator == Operator::Divide {
@@ -984,39 +972,34 @@ fn arithmetic_instruction(
                 }
             }
         }
-        (Policy::Saturating, Operator::Add) => Kind::SaturatingAdd {
-            carrier: carrier()?,
-            left,
-            right,
-        },
-        (Policy::Saturating, Operator::Subtract) => Kind::SaturatingSubtract {
-            carrier: carrier()?,
-            left,
-            right,
-        },
-        (Policy::Saturating, Operator::Multiply) => Kind::SaturatingMultiply {
-            carrier: carrier()?,
-            left,
-            right,
-        },
-        (Policy::Saturating, operator @ (Operator::Divide | Operator::Remainder)) => {
-            let (obligation, accepted_fact) = fact()?;
-            if operator == Operator::Divide {
-                Kind::SaturatingDivide {
-                    carrier: carrier()?,
-                    left,
-                    right,
-                    obligation,
-                    accepted_fact,
+        (Policy::Saturating, operator) => {
+            use legalized_operations::LegalizedSaturatingOperator as Saturating;
+            if !matches!(scalar_type, ScalarType::Integer(_)) {
+                return Err(Error::custody());
+            }
+            let operator = match operator {
+                Operator::Add => Saturating::Add,
+                Operator::Subtract => Saturating::Subtract,
+                Operator::Multiply => Saturating::Multiply,
+                Operator::Divide | Operator::Remainder => {
+                    let (obligation, accepted_fact) = fact()?;
+                    if operator == Operator::Divide {
+                        Saturating::Divide {
+                            obligation,
+                            accepted_fact,
+                        }
+                    } else {
+                        Saturating::Remainder {
+                            obligation,
+                            accepted_fact,
+                        }
+                    }
                 }
-            } else {
-                Kind::SaturatingRemainder {
-                    carrier: carrier()?,
-                    left,
-                    right,
-                    obligation,
-                    accepted_fact,
-                }
+            };
+            Kind::SaturatingBinary {
+                operator,
+                left,
+                right,
             }
         }
         (Policy::Exact, operator) => {

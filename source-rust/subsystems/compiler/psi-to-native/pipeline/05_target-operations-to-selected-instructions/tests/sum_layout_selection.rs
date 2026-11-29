@@ -241,6 +241,7 @@ fn activation_claim() -> String {
                 1,
                 vec![
                     AbstractOperation::IntegerConstant {
+                        observed: None,
                         psi_operation: op(1),
                         result: val(1),
                         scalar_type: ScalarType::Integer(integer),

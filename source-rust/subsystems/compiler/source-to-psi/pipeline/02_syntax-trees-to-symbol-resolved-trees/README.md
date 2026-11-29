@@ -2,10 +2,13 @@
 
 Start at [resolver.rs](src/resolver.rs). A spelling such as `kit::pick` becomes a reference to a specific declaration. The source compiler can index declarations now and request a machine's implementation later.
 
+Each dependent arrow declares a local symbol whose scope is its codomain. Mathematical application arguments and result types see the symbols bound earlier in their telescope.
+
 | If you want to know… | Start here |
 | --- | --- |
 | Which targets admit a machine’s inline assembly? | [Assembly preparation](src/declarations/assembly/mod.rs) intersects the instruction catalog targets for each body. The resolved machine keeps that requirement when place instructions become ordinary assignments. |
 | Where does a transition block acquire branches? | [Dispatch preparation](src/declarations/dispatches.rs) saves each runtime subject once and lowers the ordered arms. A complete Boolean pattern table can end with an unconditional branch. |
+| What does a domain head test? | A qualified path retains its carrier and domain declarations. [Match resolution](src/names/expressions.rs) and [transition resolution](src/names/statements.rs) attach the same membership test to the saved subject before evaluating field tests or an authored guard. |
 | Why does this resolved body contain an extra local? | [Statement lowering](src/lowering/statement.rs) saves evaluations that source order requires to run once. Typing derives the type of each compiler-created temporary from the expression it stores. |
 | Who can supply this bodyless machine? | [Machine supply](src/lowering/machine_supply.rs) authenticates compiler-provided signatures. [Machine token bindings](src/selections/machine_token_bindings.rs) checks the resolved operand shapes for token-bearing declarations. |
 | What runs, and in what order? | [Resolve declarations](src/resolver.rs), then [complete the requested machine bodies](src/deferred_bodies.rs). An appended source forest follows the same two operations. |
@@ -25,6 +28,19 @@ the parameter types and the definition to find the machine bodies typing
 will need. A stored condition can be the only reference to one of those
 bodies. For a quotient the resolver follows its relation and selected
 equivalence conformance. [Declaration dependencies](src/constants/initializer_dependencies.rs)
+
+A binder such as `A: |proof|::Type<u>` names a type in the rest of a
+mathematical definition or machine signature. The resolver records the
+selected core universe sort in the local scope before resolving later
+parameters. Their type references select the local binder even when a
+package type has the same name. A scalar value binder occupies only the
+value role. Inside a foundation sort such as `Type<max(u, succ(v))>`, the
+resolver selects the universe operations and the lexical binders for `u` and
+`v`. Typing preserves those selections for the proof reader.
+
+A mathematical match binds each payload to the field selected by its case.
+References in the arm carry that field symbol and the captured subject, just
+as they do in a machine expression.
 
 ## Porting the pass to Omega
 

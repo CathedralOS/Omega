@@ -109,12 +109,11 @@ pub fn reference_view_compatible(
         applications,
     } = view_layouts(module, source, *referent)?;
     let Some(inputs) = inputs else {
-        return Ok(
-            ReferenceStorageGeometry::new(module.types.structural_types.iter(), |application| {
-                Err(StorageGeometryError::UnresolvedExtent(application))
-            })
-            .view_source_compatible(source, path, reference, stored),
-        );
+        return Ok(ReferenceStorageGeometry::new(
+            module.types.structural_types.iter(),
+            |application| Err(StorageGeometryError::UnresolvedExtent(application)),
+        )
+        .view_source_compatible(source, path, reference, stored));
     };
     for input in inputs {
         let records = RetainedLayout { module, input };
@@ -239,7 +238,8 @@ impl RecordStorageResolver for RetainedLayout<'_> {
         application: LayoutApplicationId,
     ) -> Result<&TargetLayoutRealization, StorageGeometryError> {
         self.module
-            .layouts.target_layout_applications
+            .layouts
+            .target_layout_applications
             .iter()
             .find(|row| row.id == application && row.record == record)
             .and_then(|application| {
@@ -563,7 +563,8 @@ mod tests {
             })
             .collect();
         module
-            .layouts.target_layout_applications
+            .layouts
+            .target_layout_applications
             .push(TargetLayoutApplication {
                 id: LayoutApplicationId(1),
                 record: ty(3),
@@ -780,7 +781,8 @@ mod tests {
             element: ty(1),
             length: ArrayExtent::Literal(16),
         };
-        let StructuralTypeShape::Record { fields, .. } = &mut module.types.structural_types[2].shape
+        let StructuralTypeShape::Record { fields, .. } =
+            &mut module.types.structural_types[2].shape
         else {
             unreachable!();
         };

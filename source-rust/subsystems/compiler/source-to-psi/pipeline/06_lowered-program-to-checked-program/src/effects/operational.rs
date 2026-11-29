@@ -70,24 +70,27 @@ fn calls(elaboration: &Elaboration, machine: &TerminalMachine) -> Checked<Vec<Ca
         .machines
         .get(machine.id)
         .ok_or_else(|| malformed("operational caller has no invocation tables"))?;
+    let sites = crate::call_contracts::MachineCalls::new(machine, tables)?;
     let invocation = |site| -> Checked<_> {
-        let mut rows = tables
-            .invocations
-            .iter()
-            .filter(|(_, row)| row.site == site);
-        let (Some((id, row)), None) = (rows.next(), rows.next()) else {
-            return Err(malformed(
-                "operational call has no unique exact invocation row",
-            ));
-        };
-        crate::call_contracts::invocation(&elaboration.module, machine, tables, id, row)
+        let (id, inputs) = sites
+            .get(site)
+            .ok_or_else(|| malformed("operational call has no unique exact invocation row"))?;
+        let row = tables.invocations.get(id).expect("indexed invocation row");
+        crate::call_contracts::invocation_with_inputs(
+            &elaboration.module,
+            machine,
+            tables,
+            id,
+            row,
+            inputs,
+        )
     };
     let tails = crate::call_contracts::TailCallSites::new(machine);
     let mut calls = Vec::new();
     for block in &machine.blocks {
         for operation in &block.operations {
             let site = InvocationSite::Operation(operation.id);
-            if crate::call_contracts::inputs_at(machine, site)?.is_some() {
+            if crate::call_contracts::operation_inputs(operation).is_some() {
                 let actual = invocation(site)?;
                 calls.push(Call {
                     site: CallSite::Operation(operation.id),

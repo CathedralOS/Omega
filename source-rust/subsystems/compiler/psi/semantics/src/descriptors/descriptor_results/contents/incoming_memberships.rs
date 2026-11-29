@@ -17,8 +17,7 @@ pub(crate) fn select(
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
-    let mut contract =
-        super::select_payload_memberships(types, domains, &contract, &address)?;
+    let mut contract = super::select_payload_memberships(types, domains, &contract, &address)?;
     let carrier = contract.carrier;
     let Some(DescriptorContentsStep::Element { element, .. }) = steps.get(count) else {
         super::close_predicate_memberships(types, domains, &mut contract);

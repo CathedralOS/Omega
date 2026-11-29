@@ -72,36 +72,39 @@ impl Program<'_> {
                 )
             })?;
         let outer = self.borrowed_view_region(machine, reference, owner, &occurrence)?;
-        // Erase regions only for the shared storage row, through the existing
-        // declared-carrier identity owner. The occurrence's qualification and
-        // complete region tuple remain on ValueType and are compared at use.
-        let identity = self
-            .source_scope
-            .declared_carrier_identity(self.typed, reference)
-            .and_then(|identity| self.typed.type_identity_text(identity))
-            .filter(|identity| !identity.is_empty())
-            .ok_or_else(|| {
-                refuse_at(
-                    machine,
-                    Unserved::Type("reference without its declared storage identity"),
-                )
-            })?;
         let referent = self.value_type(machine, referee)?;
         let qualification = referent.qualification();
-        let bare = referent.qualified(Qualification::NONE).ok_or_else(|| {
+        // Psi records a scalar referent's complete type on its primitive
+        // storage row. Record referents carry their domains at the referent
+        // path. Lifetimes remain on this use of either kind of reference.
+        let scalar = matches!(referent, ValueType::Scalar(..));
+        let identity = super::source_records::reference_storage_identity(
+            self.typed,
+            &self.source_scope,
+            reference,
+            scalar,
+        )
+        .filter(|identity| !identity.is_empty())
+        .ok_or_else(|| {
             refuse_at(
                 machine,
-                Unserved::Type("reference to a rigid value without storage"),
+                Unserved::Type("reference without its declared storage identity"),
             )
         })?;
         let mut tuple = vec![outer];
         tuple.extend_from_slice(self.region_tuple(referent.regions()));
         let regions = self.intern_regions(tuple);
-        let bare_referee = self
-            .typed
-            .type_reference_table
-            .unconstrained_type_reference(referee);
-        let referent = self.storage_type(machine, bare_referee, bare)?;
+        let referent = if scalar {
+            self.storage_type(machine, referee, referent)?
+        } else {
+            let bare = referent.qualified(Qualification::NONE).ok_or_else(|| {
+                refuse_at(
+                    machine,
+                    Unserved::Type("reference to a rigid value without storage"),
+                )
+            })?;
+            self.storage_type(machine, table.unconstrained_type_reference(referee), bare)?
+        };
         let shape = StorageShape::Reference { referent, access };
         let constant_input_owner = self.storage_constant_input_owner(machine, &shape)?;
         let identity = super::places::storage_identity_for_inputs(identity, constant_input_owner);
@@ -377,7 +380,7 @@ impl Program<'_> {
     /// region within that storage's, which the places the loan is given to
     /// decide (`regions::RegionVariable`). A view passed on is no new loan
     /// and keeps its own region (`loan_regions`).
-    fn formed_loan_regions(
+    pub(super) fn formed_loan_regions(
         &mut self,
         machine: MachineId,
         slots: &[super::Slot],
@@ -457,7 +460,7 @@ impl Program<'_> {
 
     /// Borrowing a descriptor's home is distinct from borrowing the storage
     /// the descriptor views. Its backing lifetime cannot keep that home live.
-    pub(super) fn storage_loan_regions(
+    fn storage_loan_regions(
         &mut self,
         machine: MachineId,
         slots: &[super::Slot],
@@ -770,7 +773,7 @@ mod tests {
         let mut sources = SourceMap::default();
         let source = sources
             .add_with_metadata(
-                PathBuf::from("references.omg"),
+                PathBuf::from("package/references.omg"),
                 text.into(),
                 PathBuf::from("package"),
                 semantic_vocabulary::PackageKeyIdentity::from_digest([42; 32]),
@@ -890,7 +893,7 @@ mod tests {
         let ValueType::Record(row, _, _) = d_first else {
             unreachable!()
         };
-        assert!(matches!(e_first, ValueType::Record(other, _, _) if other == row));
+        assert!(matches!(e_first, ValueType::Record(other, _, _) if other != row));
         assert!(matches!(d_second, ValueType::Record(other, _, _) if other == row));
         assert_ne!(d_first.qualification(), e_first.qualification());
         assert_ne!(d_first.regions(), d_second.regions());
@@ -936,7 +939,7 @@ mod tests {
         };
         assert_eq!(
             program.records.get(referent).unwrap().identity,
-            typed.normalized_type_identity_text(scalar)
+            typed.normalized_type_identity_text(referee)
         );
         let required_regions = program
             .own_regions(first)

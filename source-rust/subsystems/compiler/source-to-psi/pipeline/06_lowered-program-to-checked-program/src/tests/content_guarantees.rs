@@ -1,6 +1,6 @@
 //! Calling a boundary keeps the law it declared before the call can use its result.
-use crate::verdict::RouteVerdict;
 use super::build_purpose::{frontier_with_core, package, roster, symbol};
+use crate::verdict::RouteVerdict;
 use semantic_vocabulary::{
     ContentConservation, ContentPlaceVersion, ContentTerm, Proposition, StructuralPlaceKind,
 };
@@ -175,10 +175,13 @@ fn with_content(source: &str) -> crate::source_state::TypedTrees {
 #[test]
 fn checked_conservation_follows_the_owned_input_through_an_explicit_erasure() {
     let (definitions, _) = SOURCE.split_once("public boundary trait Transfer").unwrap();
-    let source = format!(r#"{}machine relay(input: Region in Owned) -> Region
+    let source = format!(
+        r#"{}machine relay(input: Region in Owned) -> Region
         ensures result in Owned, |proof|::Identity::<|content|::CountedQuantity<Bytes>>(
             Owned::measure(old(@input)), Owned::measure(@result))
-        {{ input as -Owned }}"#, definitions.replace("data Region {", "data Region [linear] {"));
+        {{ input as -Owned }}"#,
+        definitions.replace("data Region {", "data Region [linear] {")
+    );
     let typed = with_content(&source);
     let entry = symbol(&typed, "relay");
     let prepared = crate::prepare_fixture(typed);
@@ -186,24 +189,49 @@ fn checked_conservation_follows_the_owned_input_through_an_explicit_erasure() {
         prepared.trees(),
         roster(&[entry], &[Some(package())], DependencyScope::Product),
         terminal_codec::TerminalPublication::Invocation,
-    ).unwrap();
-    let crate::verdict::RouteVerdict::Accepted(accepted) = crate::verdict::judge(Ok(lowered)).unwrap()
-        else { panic!("an unchanged qualified input establishes its exact normal content") };
+    )
+    .unwrap();
+    let crate::verdict::RouteVerdict::Accepted(accepted) =
+        crate::verdict::judge(Ok(lowered)).unwrap()
+    else {
+        panic!("an unchanged qualified input establishes its exact normal content")
+    };
     let module = &accepted.elaboration.module;
-    let machine = module.machines.iter().find(|machine| machine.ensures.iter().any(|clause|
-        matches!(clause.proposition, Proposition::ContentConservation(_))
-    )).unwrap();
-    let returns = terminal_semantics::content_transformations::forwarding::checked_returns(module, machine).unwrap();
+    let machine = module
+        .machines
+        .iter()
+        .find(|machine| {
+            machine
+                .ensures
+                .iter()
+                .any(|clause| matches!(clause.proposition, Proposition::ContentConservation(_)))
+        })
+        .unwrap();
+    let returns =
+        terminal_semantics::content_transformations::forwarding::checked_returns(module, machine)
+            .unwrap();
     assert_eq!(returns, [(0, vec![machine.entry_claims[0].claim])]);
     let mut changed = module.clone();
-    let candidate = changed.machines.iter_mut().find(|body| body.id == machine.id).unwrap();
+    let candidate = changed
+        .machines
+        .iter_mut()
+        .find(|body| body.id == machine.id)
+        .unwrap();
     for block in &mut candidate.blocks {
-        if let terminal_psi::Terminator::ReturnStructural { returned_claims, .. } = &mut block.terminator {
+        if let terminal_psi::Terminator::ReturnStructural {
+            returned_claims, ..
+        } = &mut block.terminator
+        {
             returned_claims[0].claim = semantic_vocabulary::ClaimId::new(999).unwrap();
         }
     }
-    assert!(terminal_semantics::content_transformations::forwarding::checked_returns(
-        &changed, changed.machine(machine.id).unwrap()).is_err());
+    assert!(
+        terminal_semantics::content_transformations::forwarding::checked_returns(
+            &changed,
+            changed.machine(machine.id).unwrap()
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -214,20 +242,30 @@ fn selected_provider_must_return_the_promised_input_under_its_result_field() {
         reaches none ensures result.left in Owned, |proof|::Identity::<|content|::CountedQuantity<Bytes>>(
             Owned::measure(old(@first)), Owned::measure(@result.left)) crashes none"#;
     let checked = |supplied: &str, left: &str, right: &str| {
-        let source = format!(r#"{definitions}
+        let source = format!(
+            r#"{definitions}
             data Pair {{ left: Region in Owned; right: Region in Owned; }}
             boundary trait Transfer {{ {header}; }}
             Native satisfies Transfer {{ {supplied} {{ Pair {{ left: {left}, right: {right} }} }} }}
             machine entry() {{}}
-        "#);
+        "#
+        );
         super::provider_supplies::supplied_trees(
-            with_content(&source), "Transfer", &[Some(package())],
+            with_content(&source),
+            "Transfer",
+            &[Some(package())],
         )
     };
     let selected = checked(header, "first", "second").unwrap();
-    assert!(selected.iter().any(|name| name.ends_with("Native::pass")), "{selected:?}");
+    assert!(
+        selected.iter().any(|name| name.ends_with("Native::pass")),
+        "{selected:?}"
+    );
     let refused = checked(header, "second", "first").unwrap_err();
-    assert!(refused.contains("normal return does not forward the content claim of the promised input"), "{refused}");
+    assert!(
+        refused.contains("normal return does not forward the content claim of the promised input"),
+        "{refused}"
+    );
 
     let different_input = header.replace("old(@first)", "old(@second)");
     let refused = checked(&different_input, "second", "first").unwrap_err();
@@ -252,7 +290,8 @@ fn opening_a_qualified_partition_keeps_each_projection_on_its_original_claim() {
     };
     let mut lowered = lower(include_str!(
         "../../../../../../../../samples/cli/facts/independent_content_partition/local/main.omg"
-    )).unwrap();
+    ))
+    .unwrap();
     let machine = &lowered.module.machines[0];
     let id = machine.id;
     let [entry] = machine.content_entry_claims.as_slice() else {
@@ -262,14 +301,21 @@ fn opening_a_qualified_partition_keeps_each_projection_on_its_original_claim() {
     assert_eq!(machine.entry_claims[0].claim, entry.claim);
     terminal_semantics::plain_affine::verify_claims_in(&lowered.module, id).unwrap();
 
-    lowered.module.machines[0].contract.content_entry_claims.clear();
+    lowered.module.machines[0]
+        .contract
+        .content_entry_claims
+        .clear();
     assert!(terminal_semantics::plain_affine::verify_claims_in(&lowered.module, id).is_err());
 
     let missing = lower(include_str!(
         "../../../../../../../../samples/cli/facts/independent_content_partition/invalid_local/main.omg"
     ))
     .expect_err("one law cannot account for both domains");
-    assert!(missing.detail.contains("partition law for each independent input projection"));
+    assert!(
+        missing
+            .detail
+            .contains("partition law for each independent input projection")
+    );
 }
 
 #[test]
@@ -285,29 +331,59 @@ fn independently_qualified_intervals_cover_the_consumed_range_on_every_return() 
             prepared.trees(),
             roster(&[entry], &[], DependencyScope::Product),
             terminal_codec::TerminalPublication::Invocation,
-        ).map_err(|error| error.detail.to_string())?;
+        )
+        .map_err(|error| error.detail.to_string())?;
         let module = &lowered.module;
-        let machine = module.machines.iter().find(|machine| !machine.content_entry_claims.is_empty()).unwrap();
+        let machine = module
+            .machines
+            .iter()
+            .find(|machine| !machine.content_entry_claims.is_empty())
+            .unwrap();
         let claim = machine.content_entry_claims[0].claim;
-        let returns = terminal_semantics::content_transformations::forwarding::checked_returns(module, machine)?;
+        let returns = terminal_semantics::content_transformations::forwarding::checked_returns(
+            module, machine,
+        )?;
         assert_eq!(returns, [(0, vec![claim]), (1, vec![claim])]);
-        terminal_semantics::structural_qualifications::validate_shape_for_bodies(module, &[machine.id])
-            .map_err(|error| error.detail.to_owned())
+        terminal_semantics::structural_qualifications::validate_shape_for_bodies(
+            module,
+            &[machine.id],
+        )
+        .map_err(|error| error.detail.to_owned())
     };
     verify(SOURCE).unwrap();
-    let branched = SOURCE.replace(
-        "whole.base == 10 && whole.length == 48 && requested == 16", "requested <= whole.length",
-    ).replace("let { base, length } = whole;", r#"let { base, length } = whole;
+    let branched = SOURCE
+        .replace(
+            "whole.base == 10 && whole.length == 48 && requested == 16",
+            "requested <= whole.length",
+        )
+        .replace(
+            "let { base, length } = whole;",
+            r#"let { base, length } = whole;
         let rest_base: u64 = match requested < length {
             true -> base + requested,
             false -> base,
-        };"#).replace("right: Region { base: base + requested", "right: Region { base: rest_base");
+        };"#,
+        )
+        .replace(
+            "right: Region { base: base + requested",
+            "right: Region { base: rest_base",
+        );
     verify(&branched).unwrap();
     for wrong in ["base + requested - 1", "base + requested + 1"] {
-        let corrupted = SOURCE.replace("right: Region { base: base + requested", &format!("right: Region {{ base: {wrong}"));
-        assert!(verify(&corrupted).unwrap_err().contains("overlap or leave an unproved gap"));
+        let corrupted = SOURCE.replace(
+            "right: Region { base: base + requested",
+            &format!("right: Region {{ base: {wrong}"),
+        );
+        assert!(
+            verify(&corrupted)
+                .unwrap_err()
+                .contains("overlap or leave an unproved gap")
+        );
     }
-    let short = SOURCE.replace("length: length - requested", "length: length - requested - 1");
+    let short = SOURCE.replace(
+        "length: length - requested",
+        "length: length - requested - 1",
+    );
     assert!(
         verify(&short)
             .unwrap_err()
@@ -431,9 +507,15 @@ machine hold(input: Region in {incoming}) -> Region in First & Second {{
         crate::verdict::judge(lowered)
     };
     let accepted = check("First & Second").unwrap();
-    assert!(matches!(accepted, RouteVerdict::Accepted(_)), "{accepted:?}");
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
     let missing = check("First");
-    assert!(!matches!(missing, Ok(RouteVerdict::Accepted(_))), "{missing:?}");
+    assert!(
+        !matches!(missing, Ok(RouteVerdict::Accepted(_))),
+        "{missing:?}"
+    );
 }
 
 #[test]

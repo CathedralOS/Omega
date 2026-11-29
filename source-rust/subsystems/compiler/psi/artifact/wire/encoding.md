@@ -209,6 +209,13 @@ descriptors and synchronous-entry rows
 of marker 257 and the flat term tables. Every earlier module marker rejects at
 the header; decoding cannot supply its missing records.
 
+The counted structural identity in a callable contract can include a suffixed
+integer operation. Its canonical text puts `domain`, the left `type` and the
+right `type` before the operand expressions, for example
+`add(domain(Wrapping),type(i8),type(i8),integer(127),integer(1))`.
+Older readers reject these new expressions. Existing bare expressions keep
+their encoding and the enclosing wire fields retain their lengths and tags.
+
 Content terms do not nest: a separation's members are projections, so a
 separated member that is itself a separation rejects, and content terms keep
 their inline encoding.
@@ -969,16 +976,13 @@ Tags 12, 18 and 19 are retired; a decoder rejects them.
 Tag 23 is `Identity` at a type: two values of one carrier are the same
 value. Its layout is a counted list of values, then the `u32` positions of the
 left and right value. Each value is a carrier followed by an operand. A module
-publishes only an Identity whose every value is an input, or a field of one,
-at its data type (carrier 2, operand 0), a scalar term at its scalar type
-(carrier 1, operand 1), or a float meaning (carrier 3, operand 4). The input's canonical structural field must end at a
-record, sum, mixed or fixed-array declaration equal to the carrier, and module
-validation checks each scalar term as it checks any other. The other carriers
-and operands name what only the source checker's signature defines: a type
-parameter, a schema formal or an applied declaration. The encoder refuses them
-in a module and a decoder rejects their tags; the source checker writes them
-only into the byte key it uses to put a machine's clauses in canonical order,
-which never leaves the compiler.
+can publish an input or field at its data carrier, a typed scalar term, a
+float meaning, or a selected operation applied to earlier values. An input's
+canonical field path must end at its exact record, sum, mixed or fixed-array
+type. Module admission checks each scalar term and resolves each selected
+operation through its closed conformance. Type parameters, schema formals
+and frontend declaration handles belong to the producer's checking form.
+The decoder rejects their tags.
 
 | Carrier tag | Form | Fields |
 | --- | --- | --- |
@@ -994,8 +998,19 @@ which never leaves the compiler.
 | 2 | Formal | `u32` formal position |
 | 3 | Application | Boolean supplier flag, then when set the supplier's `u32` slot and `u32` generation; the applied declaration's `u32` slot and `u32` generation; counted `u32` positions of earlier values |
 | 4 | FloatMeaning | one clause row, below |
+| 5 | SelectedApplication | 32-byte selection commitment and counted `u32` positions of earlier arguments |
 
-An application names a declaration and its arguments in order. The declaration
+A selected application's commitment is SHA-256 over the domain
+`omega.psi.selected-clause-operation.v1\0` followed by the canonical nominal
+identities of the supplying conformance, original public requirement and
+selected realization in that order. Each identity has its UTF-8 byte length
+as a little-endian `u64` before its bytes. The receiver resolves the selection
+under the contract's owning machine. It checks the argument and result carriers
+against the selected machine and requires an unconditional, pure, terminating
+operation. Previous Identity encodings keep their original tags and layouts.
+A reader predating tag 5 rejects an artifact that uses it.
+
+A source application names a declaration and its arguments in order. The declaration
 is a trait operation with its supplying record, a machine with a result, or a
 case of a data declaration applied to its fields.
 
@@ -1195,6 +1210,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 144 | ElementViewFixedArray | source structural argument naming a shared element or byte view + length value id + `u64` extent + obligation id; affine shared reference to `[T; extent]` result, immediately after the view's length measurement |
 | 145 | BorrowAt | address value id; affine shared or mutable reference result specifies referent type and access |
 | 146 | UpgradeMutability | structural argument selecting the input shared reference or typed view; the affine mutable result preserves its referent or exact view geometry, extent and lifetime |
+| 147 | FixedArrayLength | shared structural argument naming the fixed array |
 
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction
 (1), a two-input shuffle (2), wrapping 16-byte unsigned addition (3),

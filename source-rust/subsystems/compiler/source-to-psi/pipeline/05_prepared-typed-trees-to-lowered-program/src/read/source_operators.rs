@@ -138,6 +138,12 @@ impl Program<'_> {
             ScalarType::Boolean => BuiltinTypeAtom::Bool,
             ScalarType::Integer(integer) if integer.is_address() => BuiltinTypeAtom::Address,
             ScalarType::Integer(integer) => {
+                if qualification.policy.is_none()
+                    && let Some(semantic_vocabulary::IntegerWidth::Parameter(parameter)) =
+                        integer.width()
+                {
+                    return self.width_parameter_reference(integer.sign(), parameter);
+                }
                 BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::new(
                     integer.sign(),
                     integer.bits()?.into(),
@@ -163,6 +169,44 @@ impl Program<'_> {
                     Some(Policy::Trapping) => numerics::arithmetic::ArithmeticDomain::Trapping,
                 },
             )
+    }
+
+    /// A plain open integer is identified by its sign and the declaration of
+    /// its width. Translate the machine-local Psi binder through this reading's
+    /// const scope before looking up a spelling in the frozen source.
+    fn width_parameter_reference(
+        &self,
+        sign: semantic_vocabulary::IntegerSign,
+        parameter: semantic_vocabulary::WidthParameter,
+    ) -> Option<TypeReferenceHandle> {
+        use crate::source_state::types::TypeReferenceNode;
+        let binder = self.const_scope.iter().find(|binding| {
+            binding.owner == parameter.owner
+                && binding.value == parameter.value
+                && binding.scalar_type
+                    == ScalarType::Integer(semantic_vocabulary::IntegerType::width_binder())
+        })?;
+        let table = &self.typed.type_reference_table;
+        let references = self.shared.width_parameter_types.get_or_init(|| {
+            let mut references = crate::WidthParameterTypes::new();
+            for (reference, node) in table.type_reference_rows() {
+                if let TypeReferenceNode::Generic {
+                    base_symbol,
+                    lifetime_arguments,
+                    arguments,
+                    ..
+                } = node
+                    && lifetime_arguments.is_empty()
+                    && let Some(sign) = self.typed.symbols.integer_family(*base_symbol)
+                    && let [width] = table.type_reference_handles(*arguments)
+                    && let TypeReferenceNode::Named { symbol, .. } = table.type_reference(*width)
+                {
+                    references.entry((sign, *symbol)).or_insert(reference);
+                }
+            }
+            references
+        });
+        references.get(&(sign, binder.symbol)).copied()
     }
 
     /// A structural operator keeps the exact source operand type, including

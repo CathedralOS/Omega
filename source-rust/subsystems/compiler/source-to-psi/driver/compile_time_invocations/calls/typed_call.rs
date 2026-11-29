@@ -21,6 +21,7 @@ use symbols::SymbolHandle;
 #[derive(Debug, Clone)]
 pub(super) struct TypedCall {
     pub(super) caller: SymbolHandle,
+    pub(super) schema_type: Option<TypeReferenceHandle>,
     pub(super) call: ExpressionHandle,
     /// Actual backing and issued opaque inputs of the checked probe. Constructed
     /// source values retain their ordinary literal premises.
@@ -40,6 +41,7 @@ pub(super) fn prepare_into(
     arguments: &[BuildTimeValue],
     request_expression: ExpressionHandle,
     selected: Option<(&StaticMachineArgument, SymbolHandle)>,
+    shared_schema: bool,
 ) -> Result<TypedCall, String> {
     if request.authored_machine_application.is_valid()
         && !program
@@ -66,6 +68,16 @@ pub(super) fn prepare_into(
     // application. Its result below comes from that public signature before
     // the caller enters typed preparation or judgment.
     let original_result = declaration.shape(program)?.return_type;
+    // Layout schemas are compiler-supplied data. Other invocations retain
+    // their literal expressions as premises for value-dependent calls.
+    let layout_schema = selected.is_some()
+        && matches!(declaration,
+            CallableDeclaration::Signature(signature) if {
+                let template = program.closed_requirement_application(signature.symbol)
+                    .map_or(signature.symbol, |application| application.template);
+                program.core_vocabulary(template) == Some(language_core::core_vocabulary::CoreVocabulary::FixedLayoutPlan)
+            }
+        );
     let caller = TypedInvocationDeclaration::new(probe, requester, "@const-invocation");
     let mut call = request.clone();
     if request_expression.is_valid() && matches!(declaration, CallableDeclaration::Signature(_)) {
@@ -255,8 +267,15 @@ pub(super) fn prepare_into(
         &mut body.machine,
     )?;
     body.state.return_type = result_type;
-    let actuals =
-        arguments::materialize(probe, &mut body.state, &parameters, arguments, &input_types)?;
+    let actuals = arguments::materialize(
+        probe,
+        &mut body.state,
+        &parameters,
+        arguments,
+        &input_types,
+        layout_schema,
+        shared_schema,
+    )?;
     if materialized && !call.machine_arguments.is_empty() {
         call.machine_arguments = supplied.into_boxed_slice();
     }
@@ -274,6 +293,7 @@ pub(super) fn prepare_into(
     probe.retain_call_static_argument_context(concrete, owner)?;
     Ok(TypedCall {
         caller: owner,
+        schema_type: actuals.schema_type,
         call: concrete,
         input_values: actuals.input_values,
     })

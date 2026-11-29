@@ -87,6 +87,7 @@ mod propositions;
 mod provider_methods;
 mod quotients;
 mod reflected_fields;
+mod type_expressions;
 
 #[cfg(test)]
 fn prepare(program: &mut TypedTrees) -> Result<(), Vec<Diagnostic>> {
@@ -134,6 +135,9 @@ pub(crate) fn prepare_selected(
     // first, so the rows generated for it are visited in turn below.
     quotients::close(program, &mut generated_propositions);
     let mut captures = crate::source_state::NamedConformanceCaptureIndex::new(program);
+    for (holder, site) in type_expressions::call_sites(program) {
+        prepare_site(program, holder, site, &mut generated, &mut captures, true)?;
+    }
     // A generated machine is appended to the machines and read in its turn.
     let mut selected_methods = provider_methods::SelectedMethods::new(program, &selected_providers);
     let mut position = 0;
@@ -169,39 +173,14 @@ pub(crate) fn prepare_selected(
         }
         sites.extend(call_sites(program, position));
         for site in sites {
-            let served = named_conformances::serve(program, holder, site, &mut captures)
-                .and_then(|handled| {
-                    if handled {
-                        Ok(())
-                    } else {
-                        serve(program, site, &mut generated)
-                    }
-                })
-                .and_then(|()| {
-                    let Some(call) = site.call(program) else {
-                        return Ok(());
-                    };
-                    let dispatch = match call {
-                        StaticArgumentCall::Expression(_, call) => {
-                            call.static_requirement_dispatch.clone()
-                        }
-                        StaticArgumentCall::Statement(call) => {
-                            call.static_requirement_dispatch.clone()
-                        }
-                    };
-                    let Some(dispatch) = dispatch else {
-                        return Ok(());
-                    };
-                    let application = call.application();
-                    let original = call.registration_operation(program);
-                    program
-                        .prepare_selected_requirement_application(application, &dispatch, original)
-                        .map_err(unserved)
-                });
-            if let Err(stop) = served {
-                let span = site.source_span(program);
-                report_static_request(program, holder, stop, span, conditional)?;
-            }
+            prepare_site(
+                program,
+                holder,
+                site,
+                &mut generated,
+                &mut captures,
+                conditional,
+            )?;
         }
         if conditional {
             let machines = program.machines();
@@ -215,6 +194,46 @@ pub(crate) fn prepare_selected(
     data_applications::prepare_from(program, first_type)
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
     Ok(roots)
+}
+
+fn prepare_site(
+    program: &mut TypedTrees,
+    holder: SymbolHandle,
+    site: Site,
+    generated: &mut GeneratedMachines,
+    captures: &mut crate::source_state::NamedConformanceCaptureIndex,
+    conditional: bool,
+) -> Result<(), Vec<Diagnostic>> {
+    let served = named_conformances::serve(program, holder, site, captures)
+        .and_then(|handled| {
+            if handled {
+                Ok(())
+            } else {
+                serve(program, site, generated)
+            }
+        })
+        .and_then(|()| {
+            let Some(call) = site.call(program) else {
+                return Ok(());
+            };
+            let dispatch = match call {
+                StaticArgumentCall::Expression(_, call) => call.static_requirement_dispatch.clone(),
+                StaticArgumentCall::Statement(call) => call.static_requirement_dispatch.clone(),
+            };
+            let Some(dispatch) = dispatch else {
+                return Ok(());
+            };
+            let application = call.application();
+            let original = call.registration_operation(program);
+            program
+                .prepare_selected_requirement_application(application, &dispatch, original)
+                .map_err(unserved)
+        });
+    if let Err(stop) = served {
+        let span = site.source_span(program);
+        report_static_request(program, holder, stop, span, conditional)?;
+    }
+    Ok(())
 }
 
 /// A rejected reflection branch is diagnosed when lowering demands that branch.
@@ -498,7 +517,7 @@ fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
             }
         }
         // A clause names the closed application of a machine generic over
-        // types it is about, as a body does
+        // types or scalar constants, as a body does
         // (`ensures |proof|::Identity::<Nat>(count::<u64>(nil), zero)`). A
         // clause applying a machine generic over machines keeps naming the
         // template, which the mathematical signature reads as one term.
@@ -520,8 +539,8 @@ fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
     sites
 }
 
-/// The calls under `root`, a clause, that apply a machine generic over
-/// types only.
+/// Prepare computational type and scalar arguments. An abstract operation
+/// supplied by a machine or evidence binder stays in the mathematical signature.
 fn clause_sites(program: &TypedTrees, root: ExpressionHandle, sites: &mut Vec<Site>) {
     program.subtree_for_each(root, SubtreeEdges::default(), |handle, node| {
         if let ExpressionNode::Call(call) = node
@@ -530,9 +549,19 @@ fn clause_sites(program: &TypedTrees, root: ExpressionHandle, sites: &mut Vec<Si
         {
             let parameters = program.machine_type_parameters(machine);
             if !parameters.is_empty()
-                && parameters
-                    .iter()
-                    .all(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
+                && parameters.iter().all(|parameter| match parameter.kind {
+                    TypeParameterKind::Type => true,
+                    TypeParameterKind::Const { type_reference } => matches!(
+                        program
+                            .type_reference_table
+                            .primitive_type(type_reference, &program.symbols),
+                        Some(
+                            crate::source_state::types::PrimitiveType::Bool
+                                | crate::source_state::types::PrimitiveType::Integer(_)
+                        )
+                    ),
+                    _ => false,
+                })
             {
                 sites.push(Site::Expression(handle));
             }
@@ -596,10 +625,9 @@ fn serve(program: &mut TypedTrees, site: Site, generated: &mut GeneratedMachines
             .preparable_bodyless_declaration(applied.target)
             .map_err(unserved)?
             .is_some()
-        && !matches!(
-            program.sealed_callable(declaration),
-            Some(language_core::sealed_intrinsics::SealedIntrinsic::OwnedActivation(_))
-        )
+        && !program
+            .sealed_callable(declaration)
+            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
     {
         installed_interrupts::prepare_registrar(program, site, &applied)?;
         program
@@ -1531,17 +1559,15 @@ fn copied_parts(
     // separate executable body.
     let sealed_header = machine.has_bodyless_signature()
         && machine.supply_mode == source_declarations::MachineSupplyMode::Boundary
-        && matches!(
-            program.sealed_callable(symbol),
-            Some(language_core::sealed_intrinsics::SealedIntrinsic::OwnedActivation(_))
-        );
+        && program
+            .sealed_callable(symbol)
+            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header());
     let plain = ((machine.body_is_present
-        && machine.supply_mode == source_declarations::MachineSupplyMode::CheckedBody) || sealed_header)
+        && machine.supply_mode == source_declarations::MachineSupplyMode::CheckedBody)
+        || sealed_header)
         && machine.owned_data.is_empty()
         && machine.satisfies.is_empty()
         && program.signature_invokes.span(machine.invokes).is_some()
-        // The written prefix and operator spelling are diagnostic labels on
-        // this same callable. Actual data attachment still needs its copier.
         && !machine.attached_data_symbol.is_valid()
         && !machine.attached_data_application.is_valid()
         && !machine.generic_data_template.is_valid()
@@ -1552,10 +1578,12 @@ fn copied_parts(
         && plan.checked_summary == source_declarations::TerminationGuarantee::NoGuarantee
         && program.authored_service_reach_rows_for(symbol).all(|row| {
             !row.installation_bound
-                && row
-                    .targets
-                    .iter()
-                    .all(|target| target.service.symbol(program).is_some_and(|symbol| program.symbols.symbols().nodes().is_valid(symbol)))
+                && row.targets.iter().all(|target| {
+                    target
+                        .service
+                        .symbol(program)
+                        .is_some_and(|symbol| program.symbols.symbols().nodes().is_valid(symbol))
+                })
         })
         && !program
             .proof_output_calls
@@ -2266,18 +2294,9 @@ fn substitute_widths(
                     program.symbols.name(operand.parameter),
                 )));
             };
-            let atom = symbols::BuiltinTypeAtom::Integer(carrier);
-            program.symbols.install_integer_types([carrier]);
-            let symbol = program
-                .symbols
-                .builtin_atom_symbol(atom)
-                .ok_or(Stop::Defect("an installed integer carrier has no symbol"))?;
             let replacement = program
-                .type_reference_table
-                .insert(TypeReferenceNode::Named {
-                    symbol,
-                    name: Identifier::generated(carrier.to_string()),
-                });
+                .fixed_integer_reference(carrier)
+                .map_err(Stop::Defect)?;
             program
                 .type_reference_table
                 .substitute_from(occurrence, replacement)

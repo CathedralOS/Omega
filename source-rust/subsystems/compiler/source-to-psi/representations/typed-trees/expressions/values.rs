@@ -338,6 +338,7 @@ pub mod const_integer {
                 operator,
                 right,
                 policy: ArithmeticDomain::Exact,
+                policy_operands: None,
                 negation: false,
             }));
             closed_literal(&expressions, root).map(|literal| {
@@ -424,6 +425,7 @@ pub mod const_integer {
                 operator,
                 right,
                 policy,
+                policy_operands: None,
                 negation: false,
             }))
         }
@@ -816,37 +818,11 @@ pub mod expression {
                         out.push('}');
                     }
                     Self::Match(dispatch) => {
-                        out.push_str("match ");
-                        table.write_display_name(dispatch.subject, out);
-                        out.push_str(" { ");
-                        for (index, arm) in table.match_arms(dispatch.arms).iter().enumerate() {
-                            if index > 0 {
-                                out.push_str(", ");
-                            }
-                            match arm.pattern {
-                                crate::source_state::expression::MatchPattern::Value(value)
-                                | crate::source_state::expression::MatchPattern::Guard(value) => {
-                                    table.write_display_name(value, out)
-                                }
-                                crate::source_state::expression::MatchPattern::Destructure(_) => {
-                                    out.push_str(&display_match_pattern(
-                                        table.table,
-                                        arm.pattern,
-                                        |value| {
-                                            let mut rendered = String::new();
-                                            table.write_display_name(value, &mut rendered);
-                                            rendered
-                                        },
-                                    ))
-                                }
-                                crate::source_state::expression::MatchPattern::Wildcard => {
-                                    out.push('_')
-                                }
-                            }
-                            out.push_str(" -> ");
-                            table.write_display_name(arm.value, out);
-                        }
-                        out.push_str(" }");
+                        out.push_str(&display_match(table.table, *dispatch, " -> ", |value| {
+                            let mut rendered = String::new();
+                            table.write_display_name(value, &mut rendered);
+                            rendered
+                        }));
                     }
                     Self::SavedSubject(saved) => {
                         let _ = write!(
@@ -946,6 +922,51 @@ pub mod expression {
             }
         }
 
+        pub fn display_match(
+            table: &ExpressionTable,
+            dispatch: crate::source_state::expression::TableMatchExpression,
+            arrow: &str,
+            render: impl Fn(ExpressionHandle) -> String,
+        ) -> String {
+            fn joined(parts: Vec<String>) -> String {
+                match parts.as_slice() {
+                    [] => String::new(),
+                    [one] => one.clone(),
+                    _ => format!("({})", parts.join(", ")),
+                }
+            }
+            let subjects = joined(table.match_subject_values(dispatch).map(&render).collect());
+            let rows = table
+                .match_arms(dispatch.arms)
+                .iter()
+                .map(|arm| {
+                    let mut head = joined(
+                        table
+                            .match_patterns(arm.patterns)
+                            .iter()
+                            .map(|&part| display_match_pattern(table, part, &render))
+                            .collect(),
+                    );
+                    if head.is_empty() && (!subjects.is_empty() || !arm.guard.is_valid()) {
+                        head.push('_');
+                    }
+                    if arm.guard.is_valid() {
+                        if !head.is_empty() {
+                            head.push_str(" if ");
+                        }
+                        head.push_str(&render(arm.guard));
+                    }
+                    format!("{head}{arrow}{}", render(arm.value))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            if subjects.is_empty() {
+                format!("match {{ {rows} }}")
+            } else {
+                format!("match {subjects} {{ {rows} }}")
+            }
+        }
+
         pub fn display_match_pattern(
             table: &ExpressionTable,
             pattern: crate::source_state::expression::MatchPattern,
@@ -953,7 +974,7 @@ pub mod expression {
         ) -> String {
             use crate::source_state::expression::{MatchFieldAction, MatchPattern};
             let pattern = match pattern {
-                MatchPattern::Value(value) | MatchPattern::Guard(value) => return render(value),
+                MatchPattern::Value(value) => return render(value),
                 MatchPattern::Wildcard => return "_".to_owned(),
                 MatchPattern::Destructure(pattern) => pattern,
             };
@@ -1526,6 +1547,7 @@ pub mod expression {
                 let child = source.insert(ExpressionNode::Boolean(true));
                 let root = source.insert(ExpressionNode::Binary(TableBinaryExpression {
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                     left: child,
                     operator: BinaryOperator::And,
@@ -1903,20 +1925,21 @@ pub mod expression {
                         self.remap_symbols_in_inner(block.tail, symbols, visited)
                     }
                     ExpressionNode::Match(dispatch) => {
-                        self.remap_symbols_in_inner(dispatch.subject, symbols, visited);
+                        for subject in self.match_subject_values(dispatch).collect::<Vec<_>>() {
+                            self.remap_symbols_in_inner(subject, symbols, visited);
+                        }
                         let arms = self.match_arms(dispatch.arms).to_vec();
                         for arm in arms {
-                            for pattern in self
-                                .match_pattern_dependencies(arm.pattern)
-                                .collect::<Vec<_>>()
-                            {
+                            for pattern in self.match_row_dependencies(&arm).collect::<Vec<_>>() {
                                 self.remap_symbols_in_inner(pattern, symbols, visited);
                             }
-                            if let MatchPattern::Destructure(pattern) = arm.pattern {
-                                for position in 0..pattern.fields.count() {
-                                    let field =
-                                        self.match_field_mut(pattern.fields.handle_at(position));
-                                    field.field_symbol = remapped(field.field_symbol, symbols);
+                            for component in self.match_patterns(arm.patterns).to_vec() {
+                                if let MatchPattern::Destructure(pattern) = component {
+                                    for position in 0..pattern.fields.count() {
+                                        let field = self
+                                            .match_field_mut(pattern.fields.handle_at(position));
+                                        field.field_symbol = remapped(field.field_symbol, symbols);
+                                    }
                                 }
                             }
                             self.remap_symbols_in_inner(arm.value, symbols, visited);
@@ -2184,45 +2207,47 @@ pub mod expression {
                         }))
                     }
                     ExpressionNode::Match(dispatch) => {
-                        let subject = self.copy_subtree_with_occurrences(
-                            source,
-                            dispatch.subject,
-                            retain,
-                            copies,
-                        );
-                        let capture =
-                            self.copy_match_subject(source, dispatch.capture, retain, copies);
+                        let originals = source.table(self).match_captures(dispatch).to_vec();
+                        let captures = originals
+                            .into_iter()
+                            .map(|capture| self.copy_match_subject(source, capture, retain, copies))
+                            .collect::<Vec<_>>();
+                        let subjects = self.insert_match_captures(captures);
                         let source_arms = source.table(self).match_arms(dispatch.arms).to_vec();
                         let mut arms = Vec::with_capacity(source_arms.len());
                         for arm in source_arms {
-                            let pattern = match arm.pattern {
-                                MatchPattern::Value(value) => {
-                                    MatchPattern::Value(self.copy_subtree_with_occurrences(
-                                        source, value, retain, copies,
-                                    ))
-                                }
-                                MatchPattern::Guard(condition) => {
-                                    MatchPattern::Guard(self.copy_subtree_with_occurrences(
-                                        source, condition, retain, copies,
-                                    ))
-                                }
-                                MatchPattern::Wildcard => MatchPattern::Wildcard,
-                                MatchPattern::Destructure(pattern) => MatchPattern::Destructure(
-                                    self.copy_destructure_pattern(source, pattern, retain, copies),
-                                ),
-                            };
-                            let value = self
-                                .copy_subtree_with_occurrences(source, arm.value, retain, copies);
+                            let components =
+                                source.table(self).match_patterns(arm.patterns).to_vec();
+                            let patterns = components
+                                .into_iter()
+                                .map(|component| match component {
+                                    MatchPattern::Value(value) => {
+                                        MatchPattern::Value(self.copy_subtree_with_occurrences(
+                                            source, value, retain, copies,
+                                        ))
+                                    }
+                                    MatchPattern::Wildcard => MatchPattern::Wildcard,
+                                    MatchPattern::Destructure(pattern) => {
+                                        MatchPattern::Destructure(self.copy_destructure_pattern(
+                                            source, pattern, retain, copies,
+                                        ))
+                                    }
+                                })
+                                .collect::<Vec<_>>();
                             arms.push(TableMatchArm {
-                                pattern,
-                                value,
+                                patterns: self.insert_match_patterns(patterns),
+                                guard: self.copy_subtree_with_occurrences(
+                                    source, arm.guard, retain, copies,
+                                ),
+                                value: self.copy_subtree_with_occurrences(
+                                    source, arm.value, retain, copies,
+                                ),
                                 source_span: arm.source_span,
                             });
                         }
                         let arms = self.insert_match_arms(arms);
                         self.insert(ExpressionNode::Match(TableMatchExpression {
-                            subject,
-                            capture,
+                            subjects,
                             arms,
                         }))
                     }
@@ -2286,6 +2311,7 @@ pub mod expression {
                         );
                         self.insert(ExpressionNode::Binary(TableBinaryExpression {
                             policy: binary.policy,
+                            policy_operands: binary.policy_operands,
                             negation: binary.negation,
                             left,
                             operator: binary.operator,
@@ -2839,6 +2865,7 @@ pub mod expression {
                         operator: BinaryOperator::Subtract,
                         right: one,
                         policy,
+                        policy_operands: None,
                         negation,
                     }))
                 };
@@ -2871,6 +2898,7 @@ pub mod expression {
                 let expected = table.insert(ExpressionNode::Boolean(true));
                 let equality = table.insert(ExpressionNode::Binary(TableBinaryExpression {
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                     left: observed,
                     operator: BinaryOperator::Equal,
@@ -2879,6 +2907,7 @@ pub mod expression {
                 let guard = table.insert(ExpressionNode::Boolean(true));
                 let condition = table.insert(ExpressionNode::Binary(TableBinaryExpression {
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                     left: equality,
                     operator: BinaryOperator::And,
@@ -2927,14 +2956,15 @@ pub mod expression {
                 let subject = table.insert(ExpressionNode::Boolean(true));
                 let result = table.insert(ExpressionNode::Boolean(false));
                 let capture = table.insert_match_subject(subject);
+                let subjects = table.insert_match_captures([capture]);
+                let patterns = table.insert_match_patterns([pattern]);
                 let arms = table.insert_match_arms([TableMatchArm {
-                    pattern,
+                    patterns,
                     value: result,
                     ..Default::default()
                 }]);
                 let dispatch = table.insert(ExpressionNode::Match(TableMatchExpression {
-                    subject,
-                    capture,
+                    subjects,
                     arms,
                 }));
                 let mut visited = Vec::new();
@@ -3215,7 +3245,9 @@ pub mod expression {
 
     pub use table_copies::ExpressionCopy;
 
-    pub use display::{display_call_label, display_match_pattern, display_name_path};
+    pub use display::{
+        display_call_label, display_match, display_match_pattern, display_name_path,
+    };
     pub type ExpressionHandle = Handle<ExpressionNode>;
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
@@ -3288,6 +3320,8 @@ pub mod expression {
         name_path_member_symbols: Arena<SymbolHandle>,
         struct_fields: Arena<TableStructLiteralField>,
         match_arms: Arena<TableMatchArm>,
+        match_patterns: Arena<MatchPattern>,
+        match_capture_handles: Arena<Handle<CompletedValueCapture>>,
         match_fields: Arena<TableMatchField>,
         completed_values: Arena<CompletedValueCapture>,
         match_proof_selectors: Arena<crate::source_state::statement::OutcomeProofSelector>,
@@ -3353,6 +3387,31 @@ pub mod expression {
             } else {
                 None
             }
+        }
+
+        pub fn insert_match_patterns(
+            &mut self,
+            patterns: impl IntoIterator<Item = MatchPattern>,
+        ) -> HandleSpan<MatchPattern> {
+            self.match_patterns.insert_many(patterns)
+        }
+
+        pub fn match_patterns(&self, patterns: HandleSpan<MatchPattern>) -> &[MatchPattern] {
+            self.match_patterns.span_or_empty(patterns)
+        }
+
+        pub fn insert_match_captures(
+            &mut self,
+            captures: impl IntoIterator<Item = Handle<CompletedValueCapture>>,
+        ) -> HandleSpan<Handle<CompletedValueCapture>> {
+            self.match_capture_handles.insert_many(captures)
+        }
+
+        pub fn match_captures(
+            &self,
+            dispatch: TableMatchExpression,
+        ) -> &[Handle<CompletedValueCapture>] {
+            self.match_capture_handles.span_or_empty(dispatch.subjects)
         }
 
         pub fn insert_match_arms(
@@ -3428,11 +3487,20 @@ pub mod expression {
             let ExpressionNode::Match(dispatch) = self.expression(capture.definition) else {
                 return None;
             };
-            (dispatch.capture == saved.capture
-                && dispatch.subject == capture.subject
-                && self.expression_is_valid(capture.subject)
+            let position = self
+                .match_captures(*dispatch)
+                .iter()
+                .position(|&id| id == saved.capture)?;
+            if !saved.pattern_head.is_valid()
+                && saved.component == language_core::PatternComponent::Fields
+            {
+                return self
+                    .expression_is_valid(capture.subject)
+                    .then_some(capture.subject);
+            }
+            (self.expression_is_valid(capture.subject)
                 && self.match_arms(dispatch.arms).iter().any(|arm| {
-                    matches!(arm.pattern, MatchPattern::Destructure(pattern)
+                    matches!(self.match_patterns(arm.patterns).get(position), Some(MatchPattern::Destructure(pattern))
                     if pattern.head == saved.pattern_head
                     && (saved.component == language_core::PatternComponent::Fields
                         || self.match_fields(pattern.fields).iter().any(|field|
@@ -3456,6 +3524,35 @@ pub mod expression {
             self.match_proof_selectors.span_or_empty(selectors)
         }
 
+        pub fn match_subject_values(
+            &self,
+            dispatch: TableMatchExpression,
+        ) -> impl Iterator<Item = ExpressionHandle> + '_ {
+            self.match_captures(dispatch)
+                .iter()
+                .map(|&capture| self.value_capture(capture).subject)
+        }
+
+        pub fn match_row_dependencies(
+            &self,
+            arm: &TableMatchArm,
+        ) -> impl Iterator<Item = ExpressionHandle> + '_ {
+            self.match_patterns(arm.patterns)
+                .iter()
+                .flat_map(|&pattern| self.match_pattern_dependencies(pattern))
+                .chain(arm.guard.is_valid().then_some(arm.guard))
+        }
+
+        pub fn match_row_operands(
+            &self,
+            arm: &TableMatchArm,
+        ) -> impl Iterator<Item = ExpressionHandle> + '_ {
+            self.match_patterns(arm.patterns)
+                .iter()
+                .flat_map(|&pattern| self.match_pattern_operands(pattern))
+                .chain(arm.guard.is_valid().then_some(arm.guard))
+        }
+
         pub fn match_pattern_dependencies(
             &self,
             pattern: MatchPattern,
@@ -3464,7 +3561,6 @@ pub mod expression {
             // guard and any case test. Its graph owns those dependencies.
             let roots = match pattern {
                 MatchPattern::Value(value) => [value, ExpressionHandle::invalid()],
-                MatchPattern::Guard(condition) => [condition, ExpressionHandle::invalid()],
                 MatchPattern::Destructure(pattern) => [pattern.head, pattern.condition],
                 MatchPattern::Wildcard => [ExpressionHandle::invalid(); 2],
             };
@@ -3476,21 +3572,11 @@ pub mod expression {
             pattern: MatchPattern,
         ) -> impl Iterator<Item = ExpressionHandle> + '_ {
             let value = match pattern {
-                MatchPattern::Value(value) | MatchPattern::Guard(value) => value,
+                MatchPattern::Value(value) => value,
                 MatchPattern::Destructure(pattern) => pattern.condition,
                 MatchPattern::Wildcard => ExpressionHandle::invalid(),
             };
             value.is_valid().then_some(value).into_iter()
-        }
-
-        pub fn match_arms_all(
-            &self,
-            arms: HandleSpan<TableMatchArm>,
-            mut visit: impl FnMut(MatchPattern, ExpressionHandle) -> bool,
-        ) -> bool {
-            self.match_arms(arms)
-                .iter()
-                .all(|arm| visit(arm.pattern, arm.value))
         }
 
         pub fn new() -> Self {
@@ -3531,6 +3617,8 @@ pub mod expression {
                 name_path_member_symbols: Arena::with_capacity(capacity.name_path_member_symbols),
                 struct_fields: Arena::with_capacity(capacity.struct_fields),
                 match_arms: Arena::with_capacity(capacity.match_arms),
+                match_patterns: Arena::new(),
+                match_capture_handles: Arena::new(),
                 match_fields: Arena::with_capacity(capacity.match_fields),
                 completed_values: Arena::with_capacity(capacity.completed_values),
                 match_proof_selectors: Arena::with_capacity(capacity.match_proof_selectors),
@@ -3566,6 +3654,8 @@ pub mod expression {
             self.name_path_member_symbols.retire_all_retain_capacity();
             self.struct_fields.retire_all_retain_capacity();
             self.match_arms.retire_all_retain_capacity();
+            self.match_patterns.retire_all_retain_capacity();
+            self.match_capture_handles.retire_all_retain_capacity();
             self.match_fields.retire_all_retain_capacity();
             self.completed_values.retire_all_retain_capacity();
             self.match_proof_selectors.retire_all_retain_capacity();
@@ -3837,9 +3927,9 @@ pub mod expression {
                 ExpressionNode::SavedSubject(saved) => saved.component,
                 _ => language_core::PatternComponent::Fields,
             };
-            let capture = match &expression {
-                ExpressionNode::Match(dispatch) => dispatch.capture,
-                _ => Handle::invalid(),
+            let captures = match &expression {
+                ExpressionNode::Match(dispatch) => dispatch.subjects,
+                _ => HandleSpan::empty(),
             };
             let alias_capture = match &expression {
                 ExpressionNode::SavedSubject(saved) => saved.capture,
@@ -3858,7 +3948,10 @@ pub mod expression {
                     capture.value_anchor = handle;
                 }
             }
-            if self.completed_values.is_valid(capture) {
+            for &capture in self.match_capture_handles.span_or_empty(captures) {
+                if !self.completed_values.is_valid(capture) {
+                    continue;
+                }
                 let subject = self.completed_values.get_mut(capture);
                 if !subject.definition.is_valid() {
                     subject.definition = handle;
@@ -4623,6 +4716,8 @@ pub mod expression {
                 name_path_member_symbols,
                 struct_fields,
                 match_arms,
+                match_patterns,
+                match_capture_handles,
                 match_fields,
                 completed_values,
                 match_proof_selectors,
@@ -4651,22 +4746,26 @@ pub mod expression {
                 (ExpressionNode::Match(x), ExpressionNode::Match(y)) => {
                     let x_arms = self.match_arms(x.arms);
                     let y_arms = self.match_arms(y.arms);
-                    x.capture == y.capture
-                        && self.expressions_structurally_equal(x.subject, y.subject)
+                    self.match_captures(*x) == self.match_captures(*y)
                         && x_arms.len() == y_arms.len()
                         && x_arms.iter().zip(y_arms).all(|(x, y)| {
-                            let patterns_equal = match (x.pattern, y.pattern) {
-                                (MatchPattern::Value(x), MatchPattern::Value(y)) => {
-                                    self.expressions_structurally_equal(x, y)
-                                }
-                                (MatchPattern::Wildcard, MatchPattern::Wildcard) => true,
-                                (
-                                    MatchPattern::Destructure(left),
-                                    MatchPattern::Destructure(right),
-                                ) => left == right,
-                                _ => false,
-                            };
-                            patterns_equal && self.expressions_structurally_equal(x.value, y.value)
+                            let left = self.match_patterns(x.patterns);
+                            let right = self.match_patterns(y.patterns);
+                            let patterns_equal = left.len() == right.len()
+                                && left.iter().zip(right).all(|(&x, &y)| match (x, y) {
+                                    (MatchPattern::Value(x), MatchPattern::Value(y)) => {
+                                        self.expressions_structurally_equal(x, y)
+                                    }
+                                    (MatchPattern::Wildcard, MatchPattern::Wildcard) => true,
+                                    (
+                                        MatchPattern::Destructure(left),
+                                        MatchPattern::Destructure(right),
+                                    ) => left == right,
+                                    _ => false,
+                                });
+                            patterns_equal
+                                && self.expressions_structurally_equal(x.guard, y.guard)
+                                && self.expressions_structurally_equal(x.value, y.value)
                         })
                 }
                 (ExpressionNode::SavedSubject(left), ExpressionNode::SavedSubject(right)) => {
@@ -4903,10 +5002,10 @@ pub mod expression {
         /// (`+%`, `+|`, `+!`); `Exact` for the bare operator. Executable code,
         /// contracts and mathematical definitions may retain this suffix for
         /// their policy-aware lowering; constant type positions reject it.
-        /// Canonical identities support raw Exact recipes. A non-Exact raw
-        /// recipe needs a complete selected operation identity, including its
-        /// carrier, and refuses until that representation is available.
+        /// A callable identity includes the selected policy and both operand carriers.
         pub policy: numerics::arithmetic::ArithmeticDomain,
+        /// Typing retains the exact operand carriers for a suffixed core operation.
+        pub policy_operands: Option<[numerics::integer_carrier::FixedInteger; 2]>,
         /// `true` when the parser formed this subtraction from prefix negation
         /// `-right`; `left` is then the implied zero. Operator selection reads
         /// it to select a declared one-operand `-` (expressions.md, "Operator
@@ -5652,8 +5751,7 @@ pub mod expression {
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
     pub struct TableMatchExpression {
-        pub subject: ExpressionHandle,
-        pub capture: Handle<CompletedValueCapture>,
+        pub subjects: HandleSpan<Handle<CompletedValueCapture>>,
         pub arms: HandleSpan<TableMatchArm>,
     }
 
@@ -5698,20 +5796,17 @@ pub mod expression {
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
     pub struct TableMatchArm {
-        pub pattern: MatchPattern,
+        pub patterns: HandleSpan<MatchPattern>,
+        pub guard: ExpressionHandle,
         pub value: ExpressionHandle,
         pub source_span: SourceSpan,
     }
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
-    /// What an arm tests. `Guard` is the arm of a `match` without a subject: its
-    /// condition reads existing values, and the arm is taken when it is true
-    /// (`wiki/spec/language/patterns.md`, "In a dispatch without a subject, an
-    /// arm condition such as `ready -> 1` reads the existing value of `ready`").
+    /// A component tests one captured subject. The row owns its guard.
     pub enum MatchPattern {
         Value(ExpressionHandle),
         Destructure(TableDestructurePattern),
-        Guard(ExpressionHandle),
         #[default]
         Wildcard,
     }
@@ -6065,16 +6160,14 @@ pub mod subtrees {
                 }
                 ExpressionNode::SavedSubject(_) => {}
                 ExpressionNode::Match(dispatch) => {
-                    if child(dispatch.subject) {
+                    if table.match_subject_values(*dispatch).any(&mut child) {
                         return;
                     }
                     for arm in table.match_arms(dispatch.arms) {
                         let stop = if edges.pattern_dependencies {
-                            table
-                                .match_pattern_dependencies(arm.pattern)
-                                .any(&mut child)
+                            table.match_row_dependencies(arm).any(&mut child)
                         } else {
-                            table.match_pattern_operands(arm.pattern).any(&mut child)
+                            table.match_row_operands(arm).any(&mut child)
                         };
                         if stop || child(arm.value) {
                             return;
@@ -6577,6 +6670,7 @@ mod storage_ownership_tests {
             operator: BinaryOperator::Equal,
             right: leaves[8],
             policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            policy_operands: None,
             negation: false,
         }));
         let dropped = leaves[5];

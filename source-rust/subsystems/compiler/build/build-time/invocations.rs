@@ -35,6 +35,7 @@ pub struct InvocationInput<'input> {
 /// One invocation, including its actual account. Execution accepts no replacement
 /// inputs or meter and consumes the binding, so it cannot quietly replay a call.
 pub struct ArtifactInvocation<'input> {
+    entry: terminal_psi::TargetMachineCallable,
     input: InvocationInput<'input>,
     meter: &'input mut EvaluationWorkMeter,
 }
@@ -125,17 +126,14 @@ impl<'input> ArtifactInvocation<'input> {
         input: InvocationInput<'input>,
         meter: &'input mut EvaluationWorkMeter,
     ) -> Result<Self, String> {
-        let entry = input
-            .code
-            .module()
-            .entry
-            .ok_or("source invocation lost its emitted root")?;
+        let entry = input.supplies.require_compiler_evaluation(
+            input.code,
+            input.admission,
+            input.scalars,
+        )?;
         input
             .admission
             .require_invocation(input.code, input.target, entry)?;
-        input
-            .supplies
-            .require_compiler_evaluation(input.code, input.admission, input.scalars)?;
         if input.target.is_none() && input.layout_target.is_some() {
             return Err("target-independent evaluation cannot carry target observations".into());
         }
@@ -149,14 +147,18 @@ impl<'input> ArtifactInvocation<'input> {
                 );
             }
         }
-        Ok(Self { input, meter })
+        Ok(Self {
+            input,
+            meter,
+            entry,
+        })
     }
 
     pub fn execute(mut self) -> InvocationOutcome {
         let value = self.run();
         let input = &self.input;
         // bind established the entry; execution cannot change this immutable code.
-        let entry = input.code.module().entry.expect("bound invocation entry");
+        let entry = self.entry;
         let receipt = InvocationReceipt {
             code: input.code.custody_identity(),
             requester: input.admission.requester(),

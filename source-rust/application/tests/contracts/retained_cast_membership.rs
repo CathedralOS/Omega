@@ -49,6 +49,22 @@ machine main() {}
 }
 
 #[test]
+fn an_erased_vacancy_cannot_be_restored_on_another_extent() {
+    let source = r#"use {omega}/language/core/extent.omg as extent;
+data Pair {
+    first: |extent|::Extent in |extent|::Extent::Granted;
+    second: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+}
+machine carry(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, other: |extent|::Extent in |extent|::Extent::Granted) -> Pair {
+    let erased: |extent|::Extent in |extent|::Extent::Granted = vacant as = |extent|::Extent::Granted - |extent|::Extent::Vacant;
+    Pair { first: erased, second: other as = |extent|::Extent::Granted + |extent|::Extent::Vacant }
+}
+machine main() {}
+"#;
+    assert_denied(source, "Extent::Vacant");
+}
+
+#[test]
 fn erasing_a_scalar_membership_preserves_its_fact_on_the_original_value() {
     let source = r#"domain u64::Stamped established by Source::issue;
 boundary trait Source { machine issue() -> u64 in Stamped reaches none crashes none; }

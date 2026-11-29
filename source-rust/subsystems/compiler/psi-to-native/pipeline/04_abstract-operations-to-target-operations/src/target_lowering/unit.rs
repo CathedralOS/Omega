@@ -2107,10 +2107,12 @@ pub(crate) mod scalar_definitions {
         {
             return Err(invalid());
         }
-        let source_shape = super::super::scalar_abi::fixed_native_integer_shape(*source_type)
-            .ok_or_else(invalid)?;
-        let result_shape = super::super::scalar_abi::fixed_native_integer_shape(*target_type)
-            .ok_or_else(invalid)?;
+        let source_shape =
+            calling_conventions::ValueShape::for_internal_scalar(ScalarType::Integer(*source_type))
+                .ok_or_else(invalid)?;
+        let result_shape =
+            calling_conventions::ValueShape::for_internal_scalar(ScalarType::Integer(*target_type))
+                .ok_or_else(invalid)?;
         let known = values
             .get(operand)
             .copied()

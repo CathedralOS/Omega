@@ -56,69 +56,72 @@ pub(crate) mod match_dispatch {
         syntax_trees: &SyntaxTrees,
         dispatch: syntax::TableMatchExpression,
     ) -> Result<ExpressionHandle, Diagnostic> {
-        let subject = lower_expression_into_table(lowerer, syntax_trees, dispatch.subject)?;
-        let capture = if dispatch.capture.is_valid() {
-            if syntax_expressions(syntax_trees)
-                .match_subject(dispatch.capture)
-                .subject
-                != dispatch.subject
-            {
+        let source = syntax_expressions(syntax_trees);
+        let mut captures = Vec::new();
+        for &capture in source.match_captures(dispatch) {
+            let subject = lower_expression_into_table(
+                lowerer,
+                syntax_trees,
+                source.match_subject(capture).subject,
+            )?;
+            let resolved = expression_table(lowerer).insert_match_subject(subject);
+            captures.push((capture, resolved));
+        }
+        let subjects = expression_table(lowerer)
+            .insert_match_captures(captures.iter().map(|&(_, resolved)| resolved));
+        let mut arms = Vec::new();
+        for arm in source.match_arms(dispatch.arms) {
+            let components = source.match_patterns(arm.patterns);
+            if !components.is_empty() && components.len() != captures.len() {
                 return Err(Diagnostic::error(
-                    "match subject capture does not name its defining subject",
+                    "match row has a different number of patterns and subjects",
                 ));
             }
-            expression_table(lowerer).insert_match_subject(subject)
-        } else {
-            Handle::invalid()
-        };
-        let mut arms = Vec::new();
-        for arm in syntax_trees.expressions.match_arms(dispatch.arms) {
-            let pattern = match arm.pattern {
-                syntax::MatchPattern::Value(value) => {
-                    MatchPattern::Value(lower_expression_into_table(lowerer, syntax_trees, value)?)
+            let outer = lowerer.expression_match_captures.len();
+            let lowered = (|| {
+                let mut patterns = Vec::with_capacity(components.len());
+                for (&component, &(authored, resolved)) in components.iter().zip(&captures) {
+                    let pattern = match component {
+                        syntax::MatchPattern::Value(value) => MatchPattern::Value(
+                            lower_expression_into_table(lowerer, syntax_trees, value)?,
+                        ),
+                        syntax::MatchPattern::Wildcard => MatchPattern::Wildcard,
+                        syntax::MatchPattern::Destructure(pattern) => {
+                            let lowered = lower_destructure_pattern(
+                                lowerer,
+                                syntax_trees,
+                                pattern,
+                                authored,
+                                resolved,
+                            )?;
+                            let MatchPattern::Destructure(ref selected) = lowered else {
+                                unreachable!()
+                            };
+                            lowerer.expression_match_captures.push(MatchArmCapture {
+                                syntax_capture: authored,
+                                syntax_head: pattern.head,
+                                resolved_capture: resolved,
+                                resolved_head: selected.head,
+                            });
+                            lowered
+                        }
+                    };
+                    patterns.push(pattern);
                 }
-                syntax::MatchPattern::Guard(condition) => MatchPattern::Guard(
-                    lower_expression_into_table(lowerer, syntax_trees, condition)?,
-                ),
-                syntax::MatchPattern::Wildcard => MatchPattern::Wildcard,
-                syntax::MatchPattern::Destructure(pattern) => lower_destructure_pattern(
-                    lowerer,
-                    syntax_trees,
-                    pattern,
-                    dispatch.capture,
-                    capture,
-                )?,
-            };
-            let has_aliases = if let (
-                syntax::MatchPattern::Destructure(source),
-                MatchPattern::Destructure(resolved),
-            ) = (arm.pattern, pattern)
-            {
-                lowerer.expression_match_captures.push(MatchArmCapture {
-                    syntax_capture: dispatch.capture,
-                    syntax_head: source.head,
-                    resolved_capture: capture,
-                    resolved_head: resolved.head,
-                });
-                true
-            } else {
-                false
-            };
-            let value = lower_expression_into_table(lowerer, syntax_trees, arm.value);
-            if has_aliases {
-                lowerer.expression_match_captures.pop();
-            }
-            arms.push(TableMatchArm {
-                pattern,
-                value: value?,
-                source_span: arm.source_span,
-            });
+                Ok::<_, Diagnostic>(TableMatchArm {
+                    patterns: expression_table(lowerer).insert_match_patterns(patterns),
+                    guard: lower_expression_into_table(lowerer, syntax_trees, arm.guard)?,
+                    value: lower_expression_into_table(lowerer, syntax_trees, arm.value)?,
+                    source_span: arm.source_span,
+                })
+            })();
+            lowerer.expression_match_captures.truncate(outer);
+            arms.push(lowered?);
         }
         let arms = expression_table(lowerer).insert_match_arms(arms);
         Ok(
             expression_table(lowerer).insert(ExpressionNode::Match(TableMatchExpression {
-                subject,
-                capture,
+                subjects,
                 arms,
             })),
         )
@@ -320,6 +323,15 @@ pub(crate) fn lower_expression_into_table(
         )?
     };
     retain_authored_expression(lowerer, lowered, source_span);
+    if lowerer.current_authored_expression_exposure.is_none()
+        && matches!(
+            syntax_trees.expressions.expression(expression),
+            syntax::expression::ExpressionNode::Call(_)
+        )
+        && lowerer.alias_definition_references.contains(&source_span)
+    {
+        lowerer.projected_alias_calls.push(lowered);
+    }
     if let Some(sources) = &mut lowerer.equation_sources {
         sources.expressions.push((expression, lowered));
     }

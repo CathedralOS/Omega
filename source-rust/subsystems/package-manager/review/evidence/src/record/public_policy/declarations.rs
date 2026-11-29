@@ -6,10 +6,10 @@ use crate::record::{
     PackageReviewCallableContract, PackageReviewConformanceBound, PackageReviewContractFact,
     PackageReviewDataKind, PackageReviewDataMember, PackageReviewDataProperties,
     PackageReviewDomainClassification, PackageReviewDomainEstablishmentRoute,
-    PackageReviewDomainSemanticRole, PackageReviewEvidenceInterface, PackageReviewNominalIdentity,
-    PackageReviewOperatorCoordinate, PackageReviewParameterQualification,
-    PackageReviewSignatureParameter, PackageReviewSynchronousInvocation, PackageReviewTraitParent,
-    PackageReviewTypeIdentity,
+    PackageReviewDomainRequirements, PackageReviewDomainSemanticRole,
+    PackageReviewEvidenceInterface, PackageReviewNominalIdentity, PackageReviewOperatorCoordinate,
+    PackageReviewParameterQualification, PackageReviewSignatureParameter,
+    PackageReviewSynchronousInvocation, PackageReviewTraitParent, PackageReviewTypeIdentity,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,11 +65,27 @@ pub struct PackagePolicyDomainShape {
     pub index_arguments: Vec<PackageReviewTypeIdentity>,
     pub predicate_presence: language_core::DomainPredicatePresence,
     pub predicate_facts: Vec<PackageReviewContractFact>,
-    pub alias_expansion: Option<Vec<PackageReviewNominalIdentity>>,
+    pub requirements: PackageReviewDomainRequirements,
     pub classification: Option<PackageReviewDomainClassification>,
     pub semantic_roles: Vec<PackageReviewDomainSemanticRole>,
-    /// None permits unrestricted issuance. Some(empty) permits no issuer.
+    /// Direct issuance of this declaration. Each alias constituent carries its own routes.
     pub issuance: Option<Vec<PackageReviewDomainEstablishmentRoute>>,
+}
+
+impl PackagePolicyDomainShape {
+    pub(crate) fn requirements_for_version(
+        &self,
+        version: u16,
+    ) -> Result<&PackageReviewDomainRequirements, &'static str> {
+        if matches!(
+            self.requirements,
+            PackageReviewDomainRequirements::Legacy(_)
+        ) != (version < crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS)
+        {
+            return Err("reviewed domain requirements disagree with their policy version");
+        }
+        Ok(&self.requirements)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

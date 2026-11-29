@@ -10,7 +10,7 @@
 */
 
 use crate::declaration_selection::{
-    AuthoredDeclarationSelectionKind as Kind,
+    AuthoredDeclarationSelectionExposure as Exposure, AuthoredDeclarationSelectionKind as Kind,
     AuthoredDeclarationSelectionLateBinding as LateBinding, BuildOperation,
     ResolvedAuthoredCallBinding,
 };
@@ -20,8 +20,8 @@ use crate::resolution::lowering::lowerer::{
 use crate::resolution::tables::body_expressions;
 use crate::resolution::tables::resolved_declarations;
 use crate::source_selections::{
-    AuthoredDeclarationSelectionOccurrenceId, AuthoredDeclarationSelectionRecordError,
-    CompilerDerivedSelectionPartition,
+    AuthoredDeclarationSelection, AuthoredDeclarationSelectionOccurrenceId,
+    AuthoredDeclarationSelectionRecordError, CompilerDerivedSelectionPartition,
 };
 use diagnostics::Diagnostic;
 use source_text::SourceSpan;
@@ -231,6 +231,7 @@ pub(crate) fn finalize_authored_expression_selections(
     work: &[ExpressionHandle],
     pending: &[PendingAuthoredExpression],
     pending_proof_memberships: &[PendingAuthoredProofMembership],
+    projected_alias_calls: &[ExpressionHandle],
 ) -> Result<(), Diagnostic> {
     for pending_expression in pending {
         if body_expressions(program).authored_expression_exposure(pending_expression.expression)
@@ -259,7 +260,7 @@ pub(crate) fn finalize_authored_expression_selections(
         })
         .collect::<Vec<_>>();
 
-    finalize_expression_groups(program, authored_expressions)?;
+    finalize_expression_groups(program, authored_expressions, ExpressionOrigin::Authored)?;
 
     for pending in pending_proof_memberships {
         if let ProofFact::Expression(expression) =
@@ -326,8 +327,7 @@ pub(crate) fn finalize_authored_expression_selections(
     finalize_authored_statement_call_selections(program)?;
 
     finalize_statement_static_argument_selections(program)?;
-
-    Ok(())
+    attach_projected_alias_calls(program, projected_alias_calls)
 }
 
 pub(super) fn normalize_case_membership_facts(
@@ -503,14 +503,15 @@ fn finalize_authored_statement_call_selections(
     }
 
     for candidate in candidates {
-        let occurrence = if let Some(occurrence) = existing_call_occurrence(
+        let occurrence = if let Some(selection) = existing_occurrence(
             program,
             candidate.source_span,
-            Exposure::PrivateImplementation,
+            Kind::Call,
+            Some(Exposure::PrivateImplementation),
             candidate.compiler_partition,
             candidate.target,
         )? {
-            occurrence
+            selection.occurrence_id()
         } else {
             match candidate.target {
                 CandidateTarget::Resolved(symbol) => program
@@ -537,13 +538,14 @@ fn finalize_authored_statement_call_selections(
     Ok(())
 }
 
-fn existing_call_occurrence(
+fn existing_occurrence(
     program: &SymbolResolvedTrees,
     source_span: SourceSpan,
-    exposure: crate::declaration_selection::AuthoredDeclarationSelectionExposure,
+    kind: Kind,
+    exposure: Option<Exposure>,
     compiler_partition: Option<CompilerDerivedSelectionPartition>,
     target: CandidateTarget,
-) -> Result<Option<AuthoredDeclarationSelectionOccurrenceId>, Diagnostic> {
+) -> Result<Option<AuthoredDeclarationSelection>, Diagnostic> {
     use crate::declaration_selection::AuthoredDeclarationSelectionTarget as Target;
 
     let mut retained = None;
@@ -551,9 +553,9 @@ fn existing_call_occurrence(
         .authored_declaration_selections()
         .at_source_span(source_span)
     {
-        if selection.kind() != Kind::Call
+        if selection.kind() != kind
             || selection.compiler_partition() != compiler_partition
-            || selection.exposure() != exposure
+            || exposure.is_some_and(|exposure| selection.exposure() != exposure)
         {
             continue;
         }
@@ -562,19 +564,19 @@ fn existing_call_occurrence(
             Target::LateBound(binding) => CandidateTarget::LateBound(binding),
             Target::Intrinsic(intrinsic) => {
                 return Err(Diagnostic::error(format!(
-                    "authored call reclassification found an intrinsic selection for the same source token: at {source_span:?}, retained {:?} {intrinsic:?}, candidate {target:?}, exposure {exposure:?}, partition {compiler_partition:?}", selection.occurrence_id(),
+                    "authored {kind:?} reclassification found an intrinsic selection for the same source token: at {source_span:?}, retained {:?} {intrinsic:?}, candidate {target:?}, exposure {exposure:?}, partition {compiler_partition:?}", selection.occurrence_id(),
                 ))
                 .with_source_span(source_span));
             }
         };
-        reconcile_copy_targets(program, source_span, Kind::Call, existing_target, target)?;
-        if retained.is_some_and(|occurrence| occurrence != selection.occurrence_id()) {
+        reconcile_copy_targets(program, source_span, kind, existing_target, target)?;
+        if retained.is_some() {
             return Err(Diagnostic::error(format!(
-                "authored call reclassification found duplicate selections for the same source token: at {source_span:?}, earlier {retained:?}, repeated {:?} {:?}, candidate {target:?}, exposure {exposure:?}, partition {compiler_partition:?}", selection.occurrence_id(), selection.target(),
+                "authored {kind:?} reclassification found duplicate selections for the same source token: at {source_span:?}, earlier {retained:?}, repeated {:?} {:?}, candidate {target:?}, exposure {exposure:?}, partition {compiler_partition:?}", selection.occurrence_id(), selection.target(),
             ))
             .with_source_span(source_span));
         }
-        retained = Some(selection.occurrence_id());
+        retained = Some(*selection);
     }
     Ok(retained)
 }
@@ -1201,10 +1203,12 @@ fn collect_expression_subtree(
         // Contract clauses hold no block; typing refuses one there.
         ExpressionNode::Block(block) => collect_expression_subtree(program, block.tail, handles),
         ExpressionNode::Match(dispatch) => {
-            collect_expression_subtree(program, dispatch.subject, handles);
+            for subject in expressions.match_subject_values(*dispatch) {
+                collect_expression_subtree(program, subject, handles);
+            }
             for arm in expressions.match_arms(dispatch.arms) {
                 collect_expression_subtree(program, arm.value, handles);
-                for pattern in expressions.match_pattern_dependencies(arm.pattern) {
+                for pattern in expressions.match_row_dependencies(arm) {
                     collect_expression_subtree(program, pattern, handles);
                 }
             }
@@ -1329,8 +1333,11 @@ fn expression_candidates(
                 && !membership.case_type_symbol.is_valid()
                 && matches!(
                     crate::resolution::names::membership_selection(
-                        &program.symbols, &members.joined_path(), reference,
-                    ).map_err(|message| Diagnostic::error(message).with_source_span(reference))?,
+                        &program.symbols,
+                        &members.joined_path(),
+                        reference,
+                    )
+                    .map_err(|message| Diagnostic::error(message).with_source_span(reference))?,
                     Some(crate::resolution::names::MembershipSelection::DomainNeedsCarrier),
                 );
             if membership.domain_symbol.is_valid() || needs_carrier {
@@ -1339,7 +1346,10 @@ fn expression_candidates(
                     expression,
                     source_span: reference,
                     kind: Kind::DomainMembership,
-                    target: resolved_or_late(membership.domain_symbol, LateBinding::CheckedDomainMembership),
+                    target: resolved_or_late(
+                        membership.domain_symbol,
+                        LateBinding::CheckedDomainMembership,
+                    ),
                 });
             } else {
                 if membership.case_type_symbol.is_valid() {
@@ -1632,15 +1642,51 @@ pub(crate) fn finalize_constant_expression_selections(
                 .map(|exposure| (expression, exposure))
         })
         .collect();
-    finalize_expression_groups(program, expressions)
+    finalize_expression_groups(program, expressions, ExpressionOrigin::Authored)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExpressionOrigin {
+    Authored,
+    AliasExpansion,
+}
+
+/// Expressions projected from an alias reuse its original selections. The
+/// copied call has no public or private exposure of its own.
+fn attach_projected_alias_calls(
+    program: &mut SymbolResolvedTrees,
+    projected: &[ExpressionHandle],
+) -> Result<(), Diagnostic> {
+    let table = body_expressions(program);
+    let mut expressions = Vec::new();
+    for &expression in projected {
+        let ExpressionNode::Call(call) = table.expression(expression) else {
+            continue;
+        };
+        if call.target_symbol.is_valid()
+            && let Some(source) = existing_occurrence(
+                program,
+                call.target.source_span(),
+                Kind::Call,
+                None,
+                table.compiler_selection_partition(expression),
+                CandidateTarget::Resolved(call.target_symbol),
+            )?
+            && source.target().as_resolved().is_some()
+        {
+            expressions.push((expression, source.exposure()));
+        }
+    }
+    if expressions.is_empty() {
+        return Ok(());
+    }
+    finalize_expression_groups(program, expressions, ExpressionOrigin::AliasExpansion)
 }
 
 fn finalize_expression_groups(
     program: &mut SymbolResolvedTrees,
-    authored_expressions: Vec<(
-        ExpressionHandle,
-        crate::declaration_selection::AuthoredDeclarationSelectionExposure,
-    )>,
+    authored_expressions: Vec<(ExpressionHandle, Exposure)>,
+    origin: ExpressionOrigin,
 ) -> Result<(), Diagnostic> {
     let contract_clause_expressions = contract_clause_expression_handles(program);
     let mut operand_nodes = Vec::new();
@@ -1664,6 +1710,16 @@ fn finalize_expression_groups(
             &type_operands,
             &contract_clause_expressions,
         )? {
+            if origin == ExpressionOrigin::AliasExpansion {
+                let source = body_expressions(program).source_span(expression);
+                if !matches!(candidate.target, CandidateTarget::Resolved(_))
+                    || source.source_id != candidate.source_span.source_id
+                    || source.span.start > candidate.source_span.span.start
+                    || source.span.end < candidate.source_span.span.end
+                {
+                    continue;
+                }
+            }
             let top_level_static_argument_position = match candidate.argument_path.as_deref() {
                 Some([StaticArgumentStep::Argument(position)])
                     if matches!(
@@ -1730,19 +1786,35 @@ fn finalize_expression_groups(
     }
 
     for group in groups {
-        let retained = if group.kind == Kind::Call {
-            existing_call_occurrence(
+        let retained = if origin == ExpressionOrigin::AliasExpansion || group.kind == Kind::Call {
+            existing_occurrence(
                 program,
                 group.source_span,
-                group.exposure,
+                group.kind,
+                Some(group.exposure),
                 group.compiler_partition,
                 group.target,
             )?
         } else {
             None
         };
-        let occurrence = if let Some(occurrence) = retained {
-            occurrence
+        let occurrence = if let Some(row) = retained {
+            if origin == ExpressionOrigin::AliasExpansion {
+                if row.target().as_resolved().is_none() {
+                    continue;
+                }
+                if row.top_level_static_argument_position()
+                    != group.top_level_static_argument_position
+                {
+                    return Err(Diagnostic::error(
+                        "an alias expansion changed the position of an authored static operand",
+                    )
+                    .with_source_span(group.source_span));
+                }
+            }
+            row.occurrence_id()
+        } else if origin == ExpressionOrigin::AliasExpansion {
+            continue;
         } else {
             match group.target {
                 CandidateTarget::Resolved(symbol) => program

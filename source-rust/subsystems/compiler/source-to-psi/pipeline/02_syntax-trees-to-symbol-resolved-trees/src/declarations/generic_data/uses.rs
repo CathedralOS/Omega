@@ -1004,11 +1004,13 @@ mod expressions {
             }
             ExpressionNode::Match(dispatch) => {
                 for arm in syntax.expressions.match_arms(dispatch.arms) {
-                    if let syntax_trees::expression::MatchPattern::Destructure(pattern) =
-                        arm.pattern
-                        && pattern.application_type.is_valid()
-                    {
-                        visit(pattern.application_type);
+                    for component in syntax.expressions.match_patterns(arm.patterns) {
+                        if let syntax_trees::expression::MatchPattern::Destructure(pattern) =
+                            component
+                            && pattern.application_type.is_valid()
+                        {
+                            visit(pattern.application_type);
+                        }
                     }
                 }
             }
@@ -1258,8 +1260,7 @@ mod expressions {
                     collect_expression_handles(syntax, guard, handles);
                 }
                 for target in transition.targets() {
-                    if let Some(value) = syntax.statements.transition_target(target).expression()
-                    {
+                    if let Some(value) = syntax.statements.transition_target(target).expression() {
                         collect_expression_handles(syntax, value, handles);
                     }
                 }
@@ -1283,10 +1284,19 @@ mod expressions {
                 collect_expression_handles(syntax, block.tail, handles);
             }
             ExpressionNode::Match(dispatch) => {
-                collect_expression_handles(syntax, dispatch.subject, handles);
+                for &capture in syntax.expressions.match_captures(*dispatch) {
+                    collect_expression_handles(
+                        syntax,
+                        syntax.expressions.match_subject(capture).subject,
+                        handles,
+                    );
+                }
                 for arm in syntax.expressions.match_arms(dispatch.arms) {
-                    for pattern in syntax.expressions.match_pattern_dependencies(arm.pattern) {
-                        collect_expression_handles(syntax, pattern, handles);
+                    collect_expression_handles(syntax, arm.guard, handles);
+                    for &component in syntax.expressions.match_patterns(arm.patterns) {
+                        for child in syntax.expressions.match_pattern_dependencies(component) {
+                            collect_expression_handles(syntax, child, handles);
+                        }
                     }
                     collect_expression_handles(syntax, arm.value, handles);
                 }
@@ -1470,22 +1480,37 @@ mod patterns {
                 if let ExpressionNode::Match(dispatch) =
                     syntax.expressions.expression(expression).clone()
                 {
-                    let expected = subject_annotation(
-                        syntax,
-                        dispatch.subject,
-                        &local_types,
-                        &statements,
-                        &mut Vec::new(),
-                    );
+                    let expected = syntax
+                        .expressions
+                        .match_captures(dispatch)
+                        .iter()
+                        .map(|&capture| {
+                            subject_annotation(
+                                syntax,
+                                syntax.expressions.match_subject(capture).subject,
+                                &local_types,
+                                &statements,
+                                &mut Vec::new(),
+                            )
+                        })
+                        .collect::<Vec<_>>();
                     let mut arms = syntax.expressions.match_arms(dispatch.arms).to_vec();
                     let mut changed_application = false;
                     for arm in &mut arms {
-                        if let syntax_trees::expression::MatchPattern::Destructure(pattern) =
-                            &mut arm.pattern
-                        {
-                            let authored = pattern.application_type;
-                            relabel_pattern(syntax, instances, selection, expected, pattern);
-                            changed_application |= authored != pattern.application_type;
+                        let mut patterns = syntax.expressions.match_patterns(arm.patterns).to_vec();
+                        let mut changed = false;
+                        for (component, &expected) in patterns.iter_mut().zip(&expected) {
+                            if let syntax_trees::expression::MatchPattern::Destructure(pattern) =
+                                component
+                            {
+                                let authored = pattern.application_type;
+                                relabel_pattern(syntax, instances, selection, expected, pattern);
+                                changed |= authored != pattern.application_type;
+                            }
+                        }
+                        if changed {
+                            arm.patterns = syntax.expressions.insert_match_patterns(patterns);
+                            changed_application = true;
                         }
                     }
                     if !changed_application {

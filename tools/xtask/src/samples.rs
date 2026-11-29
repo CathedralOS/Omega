@@ -321,7 +321,15 @@ pub fn discover_samples(
     search_root: &Path,
     repo: &Path,
     filters: &[String],
+    exact: bool,
 ) -> Result<Vec<SampleProject>, String> {
+    let mut requested = BTreeSet::new();
+    if exact {
+        if filters.is_empty() {
+            return Err("--exact requires at least one sample path in --filter".into());
+        }
+        requested.extend(filters.iter().map(String::as_str));
+    }
     let mut out = Vec::new();
     let mut stack = vec![search_root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -349,14 +357,29 @@ pub fn discover_samples(
                 .unwrap_or(&dir)
                 .to_string_lossy()
                 .replace('\\', "/");
-            if !filters.is_empty() && !filters.iter().any(|f| rel.contains(f.as_str())) {
+            let selected = if exact {
+                requested.contains(rel.as_str())
+            } else {
+                filters.is_empty()
+                    || filters
+                        .iter()
+                        .any(|fragment| rel.contains(fragment.as_str()))
+            };
+            if !selected {
                 continue;
             }
             let proj = project_at(&dir, repo)?;
             if proj.role != "library" {
+                requested.remove(rel.as_str());
                 out.push(proj);
             }
         }
+    }
+    if !requested.is_empty() {
+        return Err(format!(
+            "no sample project matched these exact paths: {}",
+            requested.into_iter().collect::<Vec<_>>().join(", ")
+        ));
     }
     out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     Ok(out)
@@ -422,12 +445,14 @@ fn with_source_inputs<'command>(
 #[derive(Clone, Copy)]
 struct SampleCompiler<'a> {
     path: &'a Path,
+    library: &'a Path,
     workers: Option<usize>,
 }
 
 impl SampleCompiler<'_> {
     fn command(self) -> Command {
         let mut command = Command::new(self.path);
+        command.env("OMEGA_LIBRARY_ROOT", self.library);
         if let Some(workers) = self.workers {
             command.env("RAYON_NUM_THREADS", workers.to_string());
         }
@@ -728,6 +753,7 @@ impl GateMode {
 
 pub fn verify_sample(
     cli: &Path,
+    library: &Path,
     project: &SampleProject,
     target: &str,
     evidence: &Path,
@@ -735,6 +761,7 @@ pub fn verify_sample(
     verify_sample_in_mode(
         SampleCompiler {
             path: cli,
+            library,
             workers: None,
         },
         project,
@@ -964,6 +991,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     }
     let repo = repo_root()?;
     let mut filters: Vec<String> = Vec::new();
+    let mut exact = false;
     let mut facts_only = false;
     let mut programs_only = false;
     let available = std::thread::available_parallelism().map_or(1, usize::from);
@@ -982,7 +1010,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         match args[i].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "usage: cargo xtask sample-gate [--filter <fragments>] [--facts] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only | --source-only] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
+                    "usage: cargo xtask sample-gate [--filter <paths-or-fragments>] [--exact] [--facts] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--check-only | --source-only] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
                 );
                 return Ok(());
             }
@@ -998,6 +1026,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 }
                 mode = selected;
             }
+            "--exact" => exact = true,
             "--facts" => facts_only = true,
             "--programs-only" => programs_only = true,
             "--jobs" => {
@@ -1059,7 +1088,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     } else {
         repo.join("samples")
     };
-    let mut projects = discover_samples(&search_root, &repo, &filters).map_err(|e| {
+    let mut projects = discover_samples(&search_root, &repo, &filters, exact).map_err(|e| {
         eprintln!("sample-gate: {e}");
         2u8
     })?;
@@ -1099,8 +1128,10 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .ok()
         .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
         .map_or(share, |limit| share.min(limit.get()));
+    let library = repo.join("source/library");
     let cli = SampleCompiler {
         path: &producer.cli,
+        library: &library,
         workers: Some(workers),
     };
     println!("sample-gate: {jobs} concurrent sample(s), {workers} compiler worker(s) per sample");
@@ -1230,6 +1261,7 @@ mod tests {
             let reason = settle_review(
                 SampleCompiler {
                     path: &cli,
+                    library: &directory,
                     workers: None,
                 },
                 &project,
@@ -1386,7 +1418,7 @@ mod tests {
             }"#,
         )
         .unwrap();
-        let samples = discover_samples(&root, &root, &[]).unwrap();
+        let samples = discover_samples(&root, &root, &[], false).unwrap();
         assert_eq!(samples.len(), 1);
         assert_eq!(samples[0].entry, Some(root.join("build.omg")));
         assert_eq!(samples[0].role, "check-only");
@@ -1401,11 +1433,47 @@ mod tests {
     }
 
     #[test]
+    fn exact_filters_select_each_named_project_once() {
+        let root = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let parent = "samples/family";
+        let child = "samples/family/nested";
+        fs::create_dir_all(root.join(child)).unwrap();
+        for path in [parent, child] {
+            fs::write(root.join(path).join("sample.json"), "{}").unwrap();
+        }
+        let select = |paths: &[&str], exact| {
+            let filters = paths
+                .iter()
+                .map(|path| (*path).to_owned())
+                .collect::<Vec<_>>();
+            discover_samples(&root.join("samples"), &root, &filters, exact)
+                .map(|projects| projects.into_iter().map(|p| p.rel_path).collect::<Vec<_>>())
+        };
+        assert_eq!(select(&[parent], false).unwrap(), [parent, child]);
+        assert_eq!(select(&[parent], true).unwrap(), [parent]);
+        assert_eq!(
+            select(&[child, parent, child], true).unwrap(),
+            [parent, child]
+        );
+        assert!(
+            select(&[parent, "absent"], true)
+                .unwrap_err()
+                .contains("absent")
+        );
+        assert!(select(&[], true).unwrap_err().contains("--filter"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn sample_input_errors_during_discovery_name_the_unreadable_root() {
         let root = execution::reserve_directory(&std::env::temp_dir()).unwrap();
-        assert!(discover_samples(&root, &root, &[]).unwrap().is_empty());
+        assert!(
+            discover_samples(&root, &root, &[], false)
+                .unwrap()
+                .is_empty()
+        );
         let missing = root.join("missing-samples");
-        let result = discover_samples(&missing, &root, &[]);
+        let result = discover_samples(&missing, &root, &[], false);
         fs::remove_dir_all(root).unwrap();
         assert!(result.unwrap_err().contains("missing-samples"));
     }
@@ -1482,7 +1550,7 @@ mod tests {
         // A descriptor-only child is still independently discovered; no
         // directory spelling supplies the boundary or its rejection oracle.
         fs::write(root.join("examples/second/sample.json"), "{}").unwrap();
-        let projects = discover_samples(&root, &root, &[]).unwrap();
+        let projects = discover_samples(&root, &root, &[], false).unwrap();
         assert_eq!(projects.len(), 2);
         let parent = projects
             .iter()
@@ -1595,9 +1663,11 @@ mod tests {
         )
         .unwrap();
         let cli = directory.join("compiler");
+        let library = directory.join("producer-library");
         fs::write(
             &cli,
             r#"#!/bin/sh
+[ "$OMEGA_LIBRARY_ROOT" = "${0%/*}/producer-library" ] || exit 90
 main=no
 build=no
 previous=''
@@ -1670,13 +1740,20 @@ esac
         .unwrap();
         let project = project_at(&directory, &directory).unwrap();
         assert!(
-            verify_sample(&cli, &project, host_target(), &directory.join("evidence"))
-                .unwrap()
-                .starts_with("pass")
+            verify_sample(
+                &cli,
+                &library,
+                &project,
+                host_target(),
+                &directory.join("evidence")
+            )
+            .unwrap()
+            .starts_with("pass")
         );
         fs::write(directory.join("omit-file"), []).unwrap();
         let missing = verify_sample(
             &cli,
+            &library,
             &project,
             host_target(),
             &directory.join("one-missing"),
@@ -1692,13 +1769,25 @@ esac
         );
         fs::remove_file(directory.join("omit-file")).unwrap();
         fs::write(directory.join("diverge"), []).unwrap();
-        let mismatch =
-            verify_sample(&cli, &project, host_target(), &directory.join("mismatch")).unwrap_err();
+        let mismatch = verify_sample(
+            &cli,
+            &library,
+            &project,
+            host_target(),
+            &directory.join("mismatch"),
+        )
+        .unwrap_err();
         assert!(mismatch.contains("stderr differs at byte"), "{mismatch}");
         fs::remove_file(directory.join("diverge")).unwrap();
         fs::write(directory.join("expected_stdout.txt"), [0xfe]).unwrap();
-        let wrong =
-            verify_sample(&cli, &project, host_target(), &directory.join("wrong")).unwrap_err();
+        let wrong = verify_sample(
+            &cli,
+            &library,
+            &project,
+            host_target(),
+            &directory.join("wrong"),
+        )
+        .unwrap_err();
         for fragment in [
             "native expectation: expected stdout differs at byte 0",
             "Psi expectation: expected stdout differs at byte 0",
@@ -1717,6 +1806,7 @@ esac
         assert!(
             verify_sample(
                 &cli,
+                &library,
                 &standalone,
                 host_target(),
                 &directory.join("standalone")
@@ -1737,8 +1827,14 @@ esac
                 fs::write(directory.join("expected.txt"), text).unwrap();
                 sample = project_at(&directory, &directory).unwrap();
             }
-            let error = verify_sample(&cli, &sample, host_target(), &directory.join("evidence"))
-                .unwrap_err();
+            let error = verify_sample(
+                &cli,
+                &directory,
+                &sample,
+                host_target(),
+                &directory.join("evidence"),
+            )
+            .unwrap_err();
             assert!(
                 error.contains("requires diagnostic expectations"),
                 "{error}"
@@ -1752,8 +1848,14 @@ esac
         ] {
             fs::write(directory.join("sample.json"), meta).unwrap();
             sample = project_at(&directory, &directory).unwrap();
-            let error = verify_sample(&cli, &sample, host_target(), &directory.join("evidence"))
-                .unwrap_err();
+            let error = verify_sample(
+                &cli,
+                &directory,
+                &sample,
+                host_target(),
+                &directory.join("evidence"),
+            )
+            .unwrap_err();
             assert!(error.contains("diagnostic expectations"), "{error}");
         }
         assert!(!directory.join("evidence").exists());
@@ -1803,7 +1905,13 @@ esac
             )
             .unwrap();
             fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
-            let result = verify_sample(&cli, &sample, host_target(), &directory.join(name));
+            let result = verify_sample(
+                &cli,
+                &directory,
+                &sample,
+                host_target(),
+                &directory.join(name),
+            );
             if let Some(fragment) = expected {
                 let error = result.unwrap_err();
                 assert!(error.contains(fragment), "{error}");
@@ -1820,7 +1928,14 @@ esac
         )
         .unwrap();
         assert_eq!(
-            verify_sample(&cli, &sample, host_target(), &directory.join("casefold")).unwrap(),
+            verify_sample(
+                &cli,
+                &directory,
+                &sample,
+                host_target(),
+                &directory.join("casefold")
+            )
+            .unwrap(),
             "rejected"
         );
         fs::remove_dir_all(directory).unwrap();

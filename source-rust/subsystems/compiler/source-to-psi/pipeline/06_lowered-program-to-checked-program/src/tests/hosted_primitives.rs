@@ -66,7 +66,8 @@ fn hosted_primitive_retains_distinct_source_and_public_completion() {
     );
     let module = &accepted.elaboration.module;
     let primitive = module
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter()
         .find(|boundary| {
             matches!(
@@ -151,14 +152,19 @@ fn hosted_primitive_retains_distinct_source_and_public_completion() {
     let mut relocated = module.clone();
     let moved_id = semantic_vocabulary::BoundaryMachineId::new(99).unwrap();
     relocated
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter_mut()
         .find(|row| row.id == requirement)
         .unwrap()
         .id = moved_id;
-    relocated.interfaces.boundary_machines.sort_by_key(|row| row.id);
+    relocated
+        .interfaces
+        .boundary_machines
+        .sort_by_key(|row| row.id);
     let moved = relocated
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter_mut()
         .find(|row| row.id == primitive.id)
         .unwrap();
@@ -177,7 +183,8 @@ fn hosted_primitive_retains_distinct_source_and_public_completion() {
     assert!(actual.same_identity_as(module, moved, &relocated));
     let mut unrelated = relocated.clone();
     unrelated
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter_mut()
         .find(|row| row.id == moved_id)
         .unwrap()
@@ -194,7 +201,10 @@ fn hosted_primitive_retains_distinct_source_and_public_completion() {
         .unwrap();
     assert!(!actual.same_identity_as(module, moved, &unrelated));
     let mut absent = relocated.clone();
-    absent.interfaces.boundary_machines.retain(|row| row.id != moved_id);
+    absent
+        .interfaces
+        .boundary_machines
+        .retain(|row| row.id != moved_id);
     let moved = absent
         .boundary_machine(primitive.id)
         .unwrap()
@@ -207,7 +217,8 @@ fn hosted_primitive_retains_distinct_source_and_public_completion() {
         let mut changed = module.clone();
         if mutation == 5 {
             changed
-                .interfaces.boundary_machines
+                .interfaces
+                .boundary_machines
                 .iter_mut()
                 .find(|row| row.id == requirement)
                 .unwrap()
@@ -215,7 +226,8 @@ fn hosted_primitive_retains_distinct_source_and_public_completion() {
                 .push(Proposition::Falsehood);
         }
         let boundary = changed
-            .interfaces.boundary_machines
+            .interfaces
+            .boundary_machines
             .iter_mut()
             .find(|row| row.id == primitive.id)
             .unwrap();

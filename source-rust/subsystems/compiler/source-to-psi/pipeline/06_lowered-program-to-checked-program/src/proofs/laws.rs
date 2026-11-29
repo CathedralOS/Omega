@@ -416,6 +416,7 @@ fn script(law: &Law, case: usize) -> Option<&LawCase> {
         | LawProof::Integers
         | LawProof::Pointwise { .. } => None,
         LawProof::Cases { cases, .. } => cases.get(case),
+        LawProof::AppliedCases { cases, .. } => cases.get(case).map(|branch| &branch.script),
     }
 }
 
@@ -631,6 +632,14 @@ impl Cited<'_> {
                         .find(|law| law.statement == cited)
                         .map_or(&[][..], |law| law.premises.as_slice());
                     (constant(self.arena, cited), premises, arguments.clone())
+                }
+                Evidence::Hypothesis { field, at: None }
+                    if matches!(self.law.proof, LawProof::AppliedCases { .. })
+                        && arguments.is_empty() =>
+                {
+                    let proof =
+                        (self.hypothesis)(field).ok_or(Uncited::Search(SearchError::NoProof))?;
+                    (proof, &[][..], Vec::new())
                 }
                 Evidence::Hypothesis { field, at } => {
                     // The law at a field: the field in the dispatched
@@ -2517,7 +2526,9 @@ fn prove_law(
     };
     let definitions = Definitions::of_signature(&entries[..law.statement as usize]);
     let prefix = declarations[..law.statement as usize].to_vec();
-    let closed = Context::empty().with_signature(checked_signature.prefix(law.statement as usize));
+    let level_arity = declarations[law.statement as usize].level_arity;
+    let closed = Context::with_level_arity(level_arity)
+        .with_signature(checked_signature.prefix(law.statement as usize));
     let statement = declarations[law.statement as usize].ty;
     let count = law.formals.len();
     let held = law.premises.len() as u32;
@@ -2568,6 +2579,38 @@ fn prove_law(
             script,
             None,
         )?,
+        LawProof::AppliedCases {
+            eliminator,
+            subject,
+            cases,
+        } => {
+            let mut arguments = Vec::with_capacity(cases.len() + 1);
+            for (index, case) in cases.iter().enumerate() {
+                let mut telescope = frame.telescope.clone();
+                telescope.extend_from_slice(&case.domains);
+                let mut branch = proving.case(
+                    Frame {
+                        telescope,
+                        goal: case.goal,
+                        names: case.operands.clone(),
+                        evidence: Vec::new(),
+                        hypotheses: case.hypotheses.clone(),
+                        companions: Vec::new(),
+                    },
+                    &case.script,
+                    Some(index),
+                )?;
+                for &domain in case.domains.iter().rev() {
+                    branch = proving.arena.insert(Term::Lambda {
+                        domain,
+                        body: branch,
+                    });
+                }
+                arguments.push(branch);
+            }
+            arguments.push(*subject);
+            proving.arena.apply_arguments(*eliminator, &arguments)
+        }
         LawProof::Pointwise { row, binders } => {
             let mut context = closed.clone();
             for &ty in &frame.telescope {
@@ -2671,7 +2714,9 @@ fn prove_law(
     // or a premise had one of its own, so what a search computed on the way
     // is no part of what the law costs to check.
     let mut check = Budget::default();
-    let certificate = MathematicalCertificate::with_signature(prefix, Vec::new(), proof, statement);
+    let mut certificate =
+        MathematicalCertificate::with_signature(prefix, Vec::new(), proof, statement);
+    certificate.level_arity = level_arity;
     let receipt =
         MathematicalJudgmentReceipt::verify(arena, &certificate, &mut check).map_err(kernel)?;
     if let Some(declared) = &law.declared {
@@ -2797,6 +2842,13 @@ fn statement(
                 .get(constructor as usize)
                 .map_or("?", |entry| entry.name.as_str())
         );
+    }
+    if let (Some(case), LawProof::AppliedCases { cases, .. }) = (case, &law.proof)
+        && let Some(branch) = cases.get(case)
+    {
+        goal = branch.goal;
+        names.extend(branch.script.field_names.iter().cloned());
+        within = format!(" in the case `{}`", branch.name);
     }
     let mut equality = render(arena, entries, goal, &names);
     // A field of a record is a projection of a tuple, which carries no name

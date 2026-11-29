@@ -56,6 +56,45 @@ impl ValueSequence<'_, '_> {
         provenance
     }
 
+    fn word_register(&mut self) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        self.state.register(
+            self.value,
+            self.site,
+            semantic_vocabulary::ClosedScalarType::Integer(
+                semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
+                    .map_err(|_| SelectedInstructionError::custody())?,
+            ),
+        )
+    }
+
+    pub(super) fn word_binary(
+        &mut self,
+        kind: SelectedInstructionKind,
+        left: VirtualRegisterId,
+        right: VirtualRegisterId,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let output = self.word_register()?;
+        let provenance = self.provenance();
+        let key = self.state.word_binary_constraint(kind)?;
+        self.state
+            .emit_integer(kind, key, &[left, right, output], provenance)?;
+        Ok(output)
+    }
+
+    pub(super) fn constant(
+        &mut self,
+        bits: u64,
+    ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+        let output = self.word_register()?;
+        let provenance = self.provenance();
+        self.state.emit_materialize_i64(
+            IntegerValue::Unsigned(u128::from(bits)),
+            output,
+            provenance,
+        )?;
+        Ok(output)
+    }
+
     /// Compare two 64-bit registers and materialize the boolean `materialize`
     /// selects from the flags.
     pub(crate) fn compare(
@@ -3265,8 +3304,8 @@ pub(crate) mod float_result_policy {
 }
 pub(crate) mod ieee_comparison {
     use super::{
-        Builder, IntegerSign, IntegerValue, LegalizedScalarInstructionKind,
-        SelectedInstructionKind, VirtualRegisterId,
+        Builder, IntegerSign, LegalizedScalarInstructionKind, SelectedInstructionKind,
+        VirtualRegisterId,
     };
     use crate::instruction_selection::SelectedInstructionError;
     use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
@@ -3362,23 +3401,6 @@ pub(crate) mod ieee_comparison {
     }
 
     impl super::ValueSequence<'_, '_> {
-        fn constant(&mut self, bits: u64) -> Result<VirtualRegisterId, SelectedInstructionError> {
-            let output = self.state.register(
-                self.value,
-                self.site,
-                semantic_vocabulary::ClosedScalarType::Integer(
-                    semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
-                        .map_err(|_| SelectedInstructionError::custody())?,
-                ),
-            )?;
-            let provenance = self.provenance();
-            self.state.emit_materialize_i64(
-                IntegerValue::Unsigned(u128::from(bits)),
-                output,
-                provenance,
-            )?;
-            Ok(output)
-        }
         fn equal(
             &mut self,
             left: VirtualRegisterId,
@@ -3592,6 +3614,8 @@ pub(crate) mod integer_arithmetic {
     use crate::instruction_selection::SelectedInstructionError;
     use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
 
+    use target_vocabulary::arithmetic::fixed_integer_word;
+
     pub(crate) fn emit(
         function: usize,
         environment: &register_environment::ValidatedTargetRegisterEnvironment,
@@ -3663,9 +3687,7 @@ pub(crate) mod integer_arithmetic {
                     builder.resolve(*right).ok_or_else(invalid)?;
                 if left_type != scalar_type
                     || right_type != scalar_type
-                    || !matches!(scalar_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
-                            if integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-                            && matches!(integer.bits(), 8 | 16 | 32 | 64))
+                    || fixed_integer_word(scalar_type).is_none()
                 {
                     return Err(invalid());
                 }
@@ -3688,11 +3710,7 @@ pub(crate) mod integer_arithmetic {
             }
             LegalizedScalarInstructionKind::BitwiseNot { operand } => {
                 let (_, input, _, operand_type) = builder.resolve(*operand).ok_or_else(invalid)?;
-                if operand_type != scalar_type
-                    || !matches!(scalar_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
-                            if integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-                            && matches!(integer.bits(), 8 | 16 | 32 | 64))
-                {
+                if operand_type != scalar_type || fixed_integer_word(scalar_type).is_none() {
                     return Err(invalid());
                 }
                 let raw = builder.register(result.value, result.definition_site, scalar_type)?;
@@ -3711,61 +3729,100 @@ pub(crate) mod integer_arithmetic {
                 };
                 normalized_result(builder, normalization, raw)?
             }
-            LegalizedScalarInstructionKind::SaturatingAdd {
-                carrier,
-                left,
-                right,
-            }
-            | LegalizedScalarInstructionKind::SaturatingSubtract {
-                carrier,
-                left,
-                right,
-            }
-            | LegalizedScalarInstructionKind::SaturatingMultiply {
-                carrier,
+            LegalizedScalarInstructionKind::SaturatingBinary {
+                operator,
                 left,
                 right,
             } => {
+                use legalized_operations::LegalizedSaturatingOperator as Operator;
+                use semantic_vocabulary::{ClosedScalarType, IntegerCarrier};
+
                 let (_, left_register, _, left_type) =
                     builder.resolve(*left).ok_or_else(invalid)?;
                 let (_, right_register, _, right_type) =
                     builder.resolve(*right).ok_or_else(invalid)?;
+                let ClosedScalarType::Integer(integer) = scalar_type else {
+                    return Err(invalid());
+                };
                 if left_type != scalar_type
                     || right_type != scalar_type
-                    || !carries(scalar_type, *carrier)
+                    || integer.carrier() != IntegerCarrier::Fixed
+                    || integer.bits() > 64
                 {
                     return Err(invalid());
                 }
-                let (kind, constraint, scratch) = match operation.kind {
-                    LegalizedScalarInstructionKind::SaturatingMultiply { .. } => (
-                        SelectedInstructionKind::SaturatingMultiply { carrier: *carrier },
-                        saturating_multiply_selection(*carrier, &constraints.keys),
+                let carrier = SaturatingCarrier::from_integer(integer.as_checking()).unwrap_or(
+                    if integer.sign() == IntegerSign::Signed {
+                        SaturatingCarrier::I64
+                    } else {
+                        SaturatingCarrier::U64
+                    },
+                );
+                let mut provenance =
+                    operation_provenance(operation, vec![*left, *right, result.value]);
+                let mut pinned = false;
+                let (kind, constraint, scratch) = match *operator {
+                    Operator::Add | Operator::Subtract => saturating_add_or_subtract_selection(
+                        *operator == Operator::Add,
+                        carrier,
+                        &constraints.keys,
+                    ),
+                    Operator::Multiply => (
+                        SelectedInstructionKind::SaturatingMultiply { carrier },
+                        saturating_multiply_selection(carrier, &constraints.keys),
                         BinaryScratch::Signed,
                     ),
-                    _ => {
-                        let adds = matches!(
-                            operation.kind,
-                            LegalizedScalarInstructionKind::SaturatingAdd { .. }
-                        );
-                        saturating_add_or_subtract_selection(adds, *carrier, &constraints.keys)
+                    Operator::Divide {
+                        obligation,
+                        accepted_fact,
+                    }
+                    | Operator::Remainder {
+                        obligation,
+                        accepted_fact,
+                    } => {
+                        provenance.obligations.push(obligation);
+                        pinned = environment.target().architecture == target::Architecture::X86_64;
+                        saturating_division_selection(
+                            matches!(operator, Operator::Divide { .. }),
+                            carrier,
+                            obligation,
+                            accepted_fact,
+                            &constraints.keys,
+                            environment.target().architecture,
+                        )
                     }
                 };
-                let output = builder.register(result.value, result.definition_site, scalar_type)?;
+                let physical_type = ClosedScalarType::Integer(
+                    semantic_vocabulary::ClosedIntegerType::new(carrier.sign(), carrier.bits())
+                        .map_err(|_| invalid())?,
+                );
+                let raw = builder.register(result.value, result.definition_site, physical_type)?;
                 let [left_register, right_register] = binary_operands(
                     builder,
                     constraint,
                     (*left, left_register),
                     (*right, right_register),
                 )?;
-                let mut operands = vec![left_register, right_register, output];
+                let mut operands = vec![left_register, right_register, raw];
                 scratch.append(builder, &mut operands)?;
-                builder.emit_integer(
-                    kind,
-                    constraint,
-                    &operands,
-                    operation_provenance(operation, vec![*left, *right, result.value]),
-                )?;
-                output
+                builder.emit_integer(kind, constraint, &operands, provenance)?;
+                let raw = if pinned {
+                    builder.copy(raw, result.value, result.definition_site, physical_type)?
+                } else {
+                    raw
+                };
+                if carrier.bits() == integer.bits() {
+                    raw
+                } else {
+                    let limited = super::ValueSequence {
+                        state: builder,
+                        value: result.value,
+                        site: result.definition_site,
+                        provenance: super::value_provenance(result.value),
+                    }
+                    .clamp_saturating_word(raw, integer)?;
+                    builder.copy(limited, result.value, result.definition_site, scalar_type)?
+                }
             }
             LegalizedScalarInstructionKind::TrappingBinary { form, left, right } => {
                 let (_, left_register, _, left_type) =
@@ -3820,69 +3877,6 @@ pub(crate) mod integer_arithmetic {
                 )?;
                 output
             }
-            LegalizedScalarInstructionKind::SaturatingDivide {
-                carrier,
-                left,
-                right,
-                obligation,
-                accepted_fact,
-            }
-            | LegalizedScalarInstructionKind::SaturatingRemainder {
-                carrier,
-                left,
-                right,
-                obligation,
-                accepted_fact,
-            } => {
-                let (_, left_register, _, left_type) =
-                    builder.resolve(*left).ok_or_else(invalid)?;
-                let (_, right_register, _, right_type) =
-                    builder.resolve(*right).ok_or_else(invalid)?;
-                if left_type != scalar_type
-                    || right_type != scalar_type
-                    || !carries(scalar_type, *carrier)
-                {
-                    return Err(invalid());
-                }
-                let divides = matches!(
-                    operation.kind,
-                    LegalizedScalarInstructionKind::SaturatingDivide { .. }
-                );
-                let (kind, constraint, scratch) = saturating_division_selection(
-                    divides,
-                    *carrier,
-                    *obligation,
-                    *accepted_fact,
-                    &constraints.keys,
-                    environment.target().architecture,
-                );
-                let output = builder.register(result.value, result.definition_site, scalar_type)?;
-                let [left_register, right_register] = binary_operands(
-                    builder,
-                    constraint,
-                    (*left, left_register),
-                    (*right, right_register),
-                )?;
-                let mut operands = vec![left_register, right_register, output];
-                scratch.append(builder, &mut operands)?;
-                builder.emit_integer(
-                    kind,
-                    constraint,
-                    &operands,
-                    obligated_binary_provenance(
-                        operation,
-                        *left,
-                        *right,
-                        result.value,
-                        *obligation,
-                    ),
-                )?;
-                if environment.target().architecture == target::Architecture::X86_64 {
-                    builder.copy(output, result.value, result.definition_site, scalar_type)?
-                } else {
-                    output
-                }
-            }
             LegalizedScalarInstructionKind::WrappingRemainder {
                 left,
                 right,
@@ -3899,14 +3893,8 @@ pub(crate) mod integer_arithmetic {
                     builder.resolve(*left).ok_or_else(invalid)?;
                 let (_, right_register, _, right_type) =
                     builder.resolve(*right).ok_or_else(invalid)?;
-                let semantic_vocabulary::ClosedScalarType::Integer(integer) = scalar_type else {
-                    return Err(invalid());
-                };
-                if left_type != scalar_type
-                    || right_type != scalar_type
-                    || integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
-                    || !matches!(integer.bits(), 8 | 16 | 32 | 64)
-                {
+                let integer = fixed_integer_word(scalar_type).ok_or_else(invalid)?;
+                if left_type != scalar_type || right_type != scalar_type {
                     return Err(invalid());
                 }
                 let divides = matches!(
@@ -3983,9 +3971,7 @@ pub(crate) mod integer_arithmetic {
                     builder.resolve(*right).ok_or_else(invalid)?;
                 if left_type != scalar_type
                     || right_type != scalar_type
-                    || !matches!(scalar_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
-                            if integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-                                && matches!(integer.bits(), 8 | 16 | 32 | 64))
+                    || fixed_integer_word(scalar_type).is_none()
                 {
                     return Err(invalid());
                 }
@@ -4038,9 +4024,9 @@ pub(crate) mod integer_arithmetic {
                 };
                 if resolved_value_type != scalar_type
                     || value_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
-                    || !matches!(value_integer.bits(), 8 | 16 | 32 | 64)
+                    || !(1..=64).contains(&value_integer.bits())
                     || count_integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
-                    || !matches!(count_integer.bits(), 8 | 16 | 32 | 64)
+                    || !(1..=64).contains(&count_integer.bits())
                 {
                     return Err(invalid());
                 }
@@ -4058,27 +4044,17 @@ pub(crate) mod integer_arithmetic {
                     _ => None,
                 };
                 if proof.is_none() && value_integer.bits() < 64 {
-                    let mask = builder.register(
-                        *count,
-                        count_site,
-                        semantic_vocabulary::ClosedScalarType::Integer(
-                            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
-                                .map_err(|_| invalid())?,
-                        ),
+                    count_register = super::ValueSequence {
+                        state: builder,
+                        value: *count,
+                        site: count_site,
+                        provenance: super::value_provenance(*count),
+                    }
+                    .wrapping_shift_count(
+                        count_register,
+                        count_integer.sign(),
+                        value_integer.bits(),
                     )?;
-                    builder.emit_materialize_i64(
-                        IntegerValue::Unsigned(u128::from(value_integer.bits() - 1)),
-                        mask,
-                        super::value_provenance(*count),
-                    )?;
-                    let masked = builder.register(*count, count_site, count_type)?;
-                    builder.emit_integer(
-                        SelectedInstructionKind::BitwiseAndI64,
-                        constraints.keys.subtract_i64,
-                        &[count_register, mask, masked],
-                        super::value_provenance(*count),
-                    )?;
-                    count_register = masked;
                 }
                 let left_shift = matches!(
                     operation.kind,
@@ -4172,13 +4148,7 @@ pub(crate) mod integer_arithmetic {
                     legalized_operations::LegalizedExactIntegerOperator::Divide
                         | legalized_operations::LegalizedExactIntegerOperator::Remainder
                 );
-                if divide_operator
-                    && !matches!(scalar_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
-                            if integer.carrier()
-                                == semantic_vocabulary::IntegerCarrier::Fixed
-                                && matches!(integer.bits(), 8 | 16 | 32 | 64)
-                    )
-                {
+                if divide_operator && fixed_integer_word(scalar_type).is_none() {
                     return Err(invalid());
                 }
                 let unsigned_divide = divide_operator
@@ -7600,11 +7570,7 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::ExactBinary { .. }
                     | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
                     | LegalizedScalarInstructionKind::ExactShiftRight { .. }
-                    | LegalizedScalarInstructionKind::SaturatingAdd { .. }
-                    | LegalizedScalarInstructionKind::SaturatingDivide { .. }
-                    | LegalizedScalarInstructionKind::SaturatingMultiply { .. }
-                    | LegalizedScalarInstructionKind::SaturatingRemainder { .. }
-                    | LegalizedScalarInstructionKind::SaturatingSubtract { .. }
+                    | LegalizedScalarInstructionKind::SaturatingBinary { .. }
                     | LegalizedScalarInstructionKind::TrappingBinary { .. }
                     | LegalizedScalarInstructionKind::TrappingConvert { .. }
                     | LegalizedScalarInstructionKind::WrappingAdd { .. }
@@ -8308,6 +8274,32 @@ impl Builder<'_> {
         }
         self.instructions.push(instruction);
         Ok(())
+    }
+
+    /// The target's register constraints for a binary word operation.
+    pub(crate) fn word_binary_constraint(
+        &self,
+        kind: SelectedInstructionKind,
+    ) -> Result<RegisterConstraintKey, SelectedInstructionError> {
+        use SelectedInstructionKind as Kind;
+        let keys = &self.constraints.keys;
+        let key = match kind {
+            Kind::WrappingAddI64 => keys.add_i64,
+            Kind::WrappingMultiplyI64 => keys.multiply_i64,
+            Kind::WrappingSubtractI64
+            | Kind::BitwiseAndI64
+            | Kind::BitwiseOrI64
+            | Kind::BitwiseXorI64 => keys.subtract_i64,
+            Kind::WrappingShiftLeftI64
+            | Kind::WrappingShiftRightI64
+            | Kind::WrappingShiftRightU64 => keys.shift_i64,
+            _ => {
+                return Err(SelectedInstructionError::custody_because(
+                    "expected a binary word operation",
+                ));
+            }
+        };
+        Ok(key)
     }
 
     pub(crate) fn emit_integer(

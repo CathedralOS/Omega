@@ -39,9 +39,9 @@ These are design guarantees, within the stated trust boundaries:
 | Stack overflow | ✅ Prevented | Worst case stack calculations and tail-recursion only |
 | Data races | ✅ Prevented| Borrow-checking and synchronization. |
 | Hidden or unexpected service reach | ✅ Prevented | Queryable call reachability graphs with no circumvention. |
+| Deadlocks / indefinite waits | ✅ Prevented | Protocol proofs. |
 | Integer overflow / division by zero | 🌟 Prevented by default | Compile-time checked by default. |
 | Unintended infinite loops | 🌟 Opt-in Prevention | Termination proofs. |
-| Deadlocks / indefinite waits | 🌟 Preventable | Protocol proofs. |
 | Dependency supply-chain attacks | 🌟 Preventable | Reviewable reach graphs, package manager reports. |
 | Compiler supply-chain attacks | 🌟 Preventable | Auditable bootstrap chain. |
 

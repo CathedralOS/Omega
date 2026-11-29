@@ -1,0 +1,20 @@
+use {omega}/language/core/foundation.omg as proof;
+public data Option<T> { case None; case Some(value: T); }
+let map<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(f: A -> B, x: Option<A>): Option<B> =
+    match x {
+        Option::None -> Option::None,
+        Option::Some { value } -> Option::Some { value: f(value) }
+    };
+let compose<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(f: B -> C, g: A -> B, x: A): C = f(g(x));
+let maps_compose_at<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(x: Option<A>): |proof|::Type<max(u, max(v, w))> =
+    (f: A -> B) -> (g: B -> C) -> |proof|::Identity::<Option<C>>(
+        map::<B, C>(g, map::<A, B>(f, x)),
+        map::<A, C>(compose::<A, B, C>(g, f), x));
+public machine map_map<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(x [erased]: Option<A>)
+ensures maps_compose_at::<A, B, C>(x)
+{
+    transition x {
+        Option::None -> {},
+        Option::Some { value } -> {}
+    }
+}

@@ -286,8 +286,11 @@ impl<'a> ProductStage<'a> {
             .map(|target| target.target_name())
             .collect::<Vec<_>>();
         let mut advisories = Vec::new();
+        let realized = [profile.target_name()];
+        let mut source = stage.source();
+        source.product.realization_targets = &realized;
         let publications = source_compiler::compile_for_targets_with_advisories(
-            stage.source(),
+            source,
             &names,
             Some(&mut advisories),
             declaration_usage,
@@ -387,6 +390,7 @@ impl<'a> ProductStage<'a> {
                 build_host: self.build_host,
                 build_accounting: Some(&self.product.evaluated().source_completion_accounting),
                 targets: &self.targets,
+                realization_targets: &self.deployments,
                 calling_targets: &self.deployments,
                 subject: self.product.package_inputs().map(|inputs| inputs.root()),
                 root_binding_requests: &self.entries,

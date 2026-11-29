@@ -21,16 +21,15 @@ argument terms.
 Only a machine whose meaning is exactly one body expression the clause reader
 itself accepts is unfolded, so the call adds no operation a clause could not
 already state. The callee must be closed (no type parameters or static
-arguments), take plain by-value scalar parameters and end in a single value
-expression. Scalar helpers declare no contracts. Proof-only IEEE views may
+arguments) and end in a single value expression. Scalar arguments retain
+their exact qualification through the call. Proof-only IEEE views may
 declare result guarantees that their checked body establishes for every
-input (`float_meaning`). A callee with `requires`
-would owe them at the call, which this reader does not yet discharge, so it
-is refused, as is any recursion through unfolding.
+input (`float_meaning`). The caller must establish each precondition before
+unfolding the body. Recursion through unfolding is refused.
 */
 
 use crate::source_state::expression::TableCallExpression;
-use semantic_vocabulary::{MachineId, ScalarTerm, ScalarType, ValueId};
+use semantic_vocabulary::{MachineId, ScalarTerm, ValueId};
 use symbols::{SymbolHandle, SymbolKind};
 use terminal_check_tables::Checked;
 
@@ -53,20 +52,38 @@ pub(super) struct Unfolded<R> {
 /// formal slots and preconditions that must be established by the enclosing
 /// machine's `requires`.
 pub(super) struct UnfoldedCall {
+    pub(super) qualifications: Vec<(usize, Qualification)>,
     pub(super) machine: SymbolHandle,
     pub(super) bound: Vec<(SymbolHandle, ScalarTerm)>,
     pub(super) callee_slots: Vec<super::Slot>,
     pub(super) formal_fields: bool,
     pub(super) requires: Vec<crate::source_state::expression::ExpressionHandle>,
     pub(super) body: crate::source_state::expression::ExpressionHandle,
-    pub(super) result: ScalarType,
+    pub(super) result: ValueType,
 }
 
 /// A scalar term forms all its operands. Track substitutions during its
 /// expansion so only discarded arguments need a separate formation clause.
 pub(super) struct Unfolding {
+    /// Plain formals need no domain record. Qualified entries follow the
+    /// order of the scalar arguments substituted into the predicate body.
+    qualifications: Vec<(usize, Qualification)>,
     machine: SymbolHandle,
     used: Vec<bool>,
+}
+
+impl Unfolding {
+    pub(super) fn new(
+        machine: SymbolHandle,
+        arguments: usize,
+        qualifications: Vec<(usize, Qualification)>,
+    ) -> Self {
+        Self {
+            machine,
+            qualifications,
+            used: vec![false; arguments],
+        }
+    }
 }
 
 impl Program<'_> {
@@ -76,14 +93,10 @@ impl Program<'_> {
     pub(super) fn within_unfolding<T>(
         &mut self,
         id: MachineId,
-        machine: SymbolHandle,
-        arguments: usize,
+        frame: Unfolding,
         body: impl FnOnce(&mut Self) -> Checked<T>,
     ) -> Checked<(T, Vec<bool>)> {
-        self.unfolding_calls.push(Unfolding {
-            machine,
-            used: vec![false; arguments],
-        });
+        self.unfolding_calls.push(frame);
         let read = body(self);
         let unfolding = self.unfolding_calls.pop().ok_or_else(|| {
             refuse_at(
@@ -92,8 +105,8 @@ impl Program<'_> {
             )
         })?;
         if read.is_ok() {
-            self.admitted_declarations.include(machine);
-            self.admitted_bodies.include(machine);
+            self.admitted_declarations.include(unfolding.machine);
+            self.admitted_bodies.include(unfolding.machine);
         }
         read.map(|result| (result, unfolding.used))
     }
@@ -103,7 +116,7 @@ impl Program<'_> {
         id: MachineId,
         owner: SymbolHandle,
         position: usize,
-    ) -> Checked<()> {
+    ) -> Checked<Qualification> {
         if let Some(unfolding) = self
             .unfolding_calls
             .last_mut()
@@ -116,8 +129,14 @@ impl Program<'_> {
                 )
             })?;
             *used = true;
+            if let Ok(i) = unfolding
+                .qualifications
+                .binary_search_by_key(&position, |q| q.0)
+            {
+                return Ok(unfolding.qualifications[i].1);
+            }
         }
-        Ok(())
+        Ok(Qualification::NONE)
     }
 
     pub(super) fn unfold(
@@ -127,7 +146,9 @@ impl Program<'_> {
         call: &TableCallExpression,
     ) -> Checked<UnfoldedCall> {
         let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
-        let machine = self.clause_call_machine(id, call)?;
+        let machine = self.selected_clause_machine(id, call)?;
+        let mut bound = Vec::new();
+        self.bind_static_arguments(id, scope, machine, call, &mut bound)?;
         let typed = self.typed;
         let (declaration, state) = self.declaration(id, machine)?;
         self.served(id, machine)?;
@@ -141,39 +162,17 @@ impl Program<'_> {
         if !declaration.body_is_present
             || declaration.suspends
             || declaration.blocks
-            || !declaration.type_parameters.is_empty()
+            || bound.len() != declaration.type_parameters.len()
         {
-            return unserved("called machine in a clause is not a closed, contract-free body");
-        }
-        let mut requires = Vec::new();
-        for contract in typed
-            .machine_contracts(declaration)
-            .iter()
-            .chain(typed.state_contracts(state).iter())
-        {
-            if contract.kind != crate::source_state::signature::SignatureContractKind::Requires
-                || contract.binding.is_some()
-            {
-                return unserved("called machine in a clause is not a closed, contract-free body");
-            }
-            for fact in typed.proof_facts.span_or_empty(contract.facts) {
-                let expr = fact.as_expression().copied().ok_or_else(|| {
-                    refuse_at(
-                        id,
-                        Unserved::Contract(
-                            "called machine in a clause has a non-expression precondition",
-                        ),
-                    )
-                })?;
-                requires.push(expr);
-            }
+            return unserved(
+                "called machine in a clause has an unbound input or operational effect",
+            );
         }
         let Some(result) = self
             .result_type(id, state.return_type)?
             .filter(|result| result.qualification() == Qualification::NONE)
-            .and_then(|result| result.scalar())
         else {
-            return unserved("called machine in a clause has no plain scalar result");
+            return unserved("called machine in a clause has no unqualified result");
         };
         let Some(body) = state.returned_expression(typed) else {
             return unserved("called machine in a clause is not one value expression");
@@ -183,7 +182,7 @@ impl Program<'_> {
         if arguments.len() != parameters.len() {
             return unserved("call in a clause with the wrong number of arguments");
         }
-        let mut bound = Vec::new();
+        let mut qualifications: Vec<(usize, Qualification)> = Vec::new();
         let mut callee_slots: Vec<super::Slot> = scope
             .slots
             .iter()
@@ -250,16 +249,21 @@ impl Program<'_> {
             }
             match value_type {
                 ValueType::Scalar(scalar, qualification) => {
-                    if qualification != Qualification::NONE {
-                        return unserved("called machine in a clause takes a qualified parameter");
-                    }
                     let (actual, supplied) = self
                         .clause_term(id, scope, argument, ClauseUse::Scalar(Some(scalar)))?
                         .scalar(id)?;
-                    if supplied.scalar() != Some(scalar) {
-                        return unserved(
+                    if supplied != value_type {
+                        return Err(self.mistyped(
+                            id,
+                            crate::SourceOrigin::of(typed.expression_table.source_span(argument)),
+                            super::rejections::Destination::Parameter,
+                            Some(value_type),
+                            Some(supplied),
                             "argument in a clause call differs from its parameter type",
-                        );
+                        ));
+                    }
+                    if qualification != Qualification::NONE {
+                        qualifications.push((bound.len(), qualification));
                     }
                     bound.push((parameter.symbol, actual));
                 }
@@ -296,9 +300,52 @@ impl Program<'_> {
                 }
             }
         }
+        let mut requires = Vec::new();
+        for contract in typed
+            .machine_contracts(declaration)
+            .iter()
+            .chain(typed.state_contracts(state).iter())
+        {
+            if contract.kind != crate::source_state::signature::SignatureContractKind::Requires
+                || contract.binding.is_some()
+            {
+                return unserved("called machine in a clause is not a closed, contract-free body");
+            }
+            for fact in typed.proof_facts.span_or_empty(contract.facts) {
+                // The argument already has its formal's exact static type.
+                // Only that formal's own retained membership is discharged
+                // by type agreement. Other predicates still need evidence.
+                if let crate::source_state::domain::ProofFact::Membership(member) = fact
+                    && member.value.is_valid()
+                    && member.semantic_domain != semantic_vocabulary::SemanticDomainId::NULL
+                    && let crate::source_state::expression::ExpressionNode::Name(path) =
+                        typed.expression_table.expression(member.value)
+                    && typed.expression_table.name_path_members(path.members).len() == 1
+                    && qualifications.iter().any(|&(position, qualification)| {
+                        bound[position].0 == path.symbol
+                            && qualification.domains.members().any(|domain| {
+                                domain.declaration == member.domain_symbol
+                                    && domain.identity == member.semantic_domain
+                            })
+                    })
+                {
+                    continue;
+                }
+                let expr = fact.as_expression().copied().ok_or_else(|| {
+                    refuse_at(
+                        id,
+                        Unserved::Contract(
+                            "called machine in a clause has a non-expression precondition",
+                        ),
+                    )
+                })?;
+                requires.push(expr);
+            }
+        }
         Ok(UnfoldedCall {
             machine,
             bound,
+            qualifications,
             callee_slots: if has_record_param {
                 callee_slots
             } else {
@@ -393,7 +440,8 @@ impl Program<'_> {
             ));
         }
         let formal_fields = scope.formal_fields;
-        let (proposition, _) = self.within_unfolding(id, machine, 0, |program| {
+        let frame = Unfolding::new(machine, 0, Vec::new());
+        let (proposition, _) = self.within_unfolding(id, frame, |program| {
             let callee = ClauseScope {
                 slots: &callee_slots,
                 values: &[],
@@ -415,7 +463,111 @@ impl Program<'_> {
         .map_err(unserved)
     }
 
+    /// Bind a generic helper in the same scalar scope that forms its enclosing clause.
+    fn bind_static_arguments(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        machine: SymbolHandle,
+        call: &TableCallExpression,
+        bound: &mut Vec<(SymbolHandle, ScalarTerm)>,
+    ) -> Checked<()> {
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::static_applications::StaticMachineBindingValue;
+
+        let unavailable = |reason| refuse_at(id, Unserved::Contract(reason));
+        if call.machine_arguments.is_empty() {
+            self.applies_nothing(
+                id,
+                call.target_symbol,
+                call.authored_machine_application,
+                &[],
+            )?;
+            return Ok(());
+        }
+        let typed = self.typed;
+        let caller = typed
+            .machine_by_own_or_state_symbol(scope.owner)
+            .map_or(scope.owner, |machine| machine.symbol);
+        let applied = self.application_bindings(
+            id,
+            caller,
+            machine,
+            call.authored_machine_application,
+            &call.machine_arguments,
+        )?;
+        bound.reserve(applied.parameters.len());
+        for parameter in applied.parameters.iter() {
+            let TypeParameterKind::Const { type_reference } = parameter.kind else {
+                return Err(unavailable(
+                    "a clause helper requires a scalar static parameter",
+                ));
+            };
+            let binding = applied
+                .bindings
+                .get(&parameter.symbol)
+                .ok_or_else(|| unavailable("a clause helper lost a static binding"))?;
+            let StaticMachineBindingValue::Const(reference) = binding.value else {
+                return Err(unavailable(
+                    "a clause helper expected a static scalar argument",
+                ));
+            };
+            let scalar = self.scalar_type(id, type_reference)?;
+            let operand = typed
+                .static_operand_from_type_reference(reference)
+                .map_err(unavailable)?;
+            let static_formal = operand.is_bare_declaration()
+                && typed
+                    .declaration_type_parameters(caller)
+                    .iter()
+                    .any(|formal| {
+                        formal.symbol == operand.symbol
+                            && matches!(formal.kind, TypeParameterKind::Const { .. })
+                    });
+            let supplied = if static_formal
+                && let Some((position, (_, value))) = scope
+                    .bound
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (symbol, _))| *symbol == operand.symbol)
+            {
+                let qualification = self.use_unfolded_argument(id, scope.owner, position)?;
+                let actual = ValueType::Scalar(value.scalar_type(), qualification);
+                if actual != ValueType::plain(scalar) {
+                    return Err(self.mistyped(
+                        id,
+                        self.declared_at(operand.symbol),
+                        super::rejections::Destination::Parameter,
+                        Some(ValueType::plain(scalar)),
+                        Some(actual),
+                        "static argument in a clause call differs from its parameter type",
+                    ));
+                }
+                value.clone()
+            } else {
+                self.bound_scalar_value(id, scalar, &operand, static_formal)?
+            };
+            bound.push((parameter.symbol, supplied));
+        }
+        Ok(())
+    }
+
     pub(super) fn clause_call_machine(
+        &mut self,
+        id: MachineId,
+        call: &TableCallExpression,
+    ) -> Checked<SymbolHandle> {
+        let machine = self.selected_clause_machine(id, call)?;
+        self.applies_nothing(
+            id,
+            call.target_symbol,
+            call.authored_machine_application,
+            &call.machine_arguments,
+        )?;
+        Ok(machine)
+    }
+
+    fn selected_clause_machine(
         &mut self,
         id: MachineId,
         call: &TableCallExpression,
@@ -452,12 +604,6 @@ impl Program<'_> {
             target,
             call.authored_call_selection,
             call.authored_call_binding,
-        )?;
-        self.applies_nothing(
-            id,
-            target,
-            call.authored_machine_application,
-            &call.machine_arguments,
         )?;
         Ok(machine)
     }

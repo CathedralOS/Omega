@@ -340,7 +340,10 @@ machine entry() {{
 "#
         )
     };
-    for (formal, actual) in [("@mutable Carrier", "@mutable carrier"), ("Carrier", "carrier")] {
+    for (formal, actual) in [
+        ("@mutable Carrier", "@mutable carrier"),
+        ("Carrier", "carrier"),
+    ] {
         assert_eq!(
             run(&program(formal, actual, "")),
             Ok(terminal_interpreter::TerminalExecutionStatus::Complete(

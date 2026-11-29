@@ -81,9 +81,15 @@ impl<'source> Program<'source> {
             let source = typed
                 .expression_table
                 .static_machine_application(application);
-            if typed
-                .machine_by_own_or_state_symbol(source.lexical_owner)
-                .is_none_or(|machine| source.lexical_owner != caller && machine.symbol != caller)
+            if !typed
+                .symbols
+                .symbols()
+                .nodes()
+                .is_valid(source.lexical_owner)
+                || (source.lexical_owner != caller
+                    && typed
+                        .machine_by_own_or_state_symbol(source.lexical_owner)
+                        .is_none_or(|machine| machine.symbol != caller))
                 || (source.registration_operation != target
                     && typed
                         .machine_by_own_or_state_symbol(source.registration_operation)

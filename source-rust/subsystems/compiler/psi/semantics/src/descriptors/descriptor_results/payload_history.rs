@@ -98,10 +98,7 @@ impl State {
         predicate: Option<&semantic_vocabulary::Proposition>,
     ) -> Option<PayloadMembershipContract> {
         let mut contract = self.values.get(&root)?.clone();
-        extend_canonical_premises(
-            &mut contract.scalar_requirements,
-            &self.shared_requirements,
-        );
+        extend_canonical_premises(&mut contract.scalar_requirements, &self.shared_requirements);
         if let Some(predicate) = predicate
             && !contract.scalar_requirements.contains(predicate)
         {
@@ -114,10 +111,8 @@ impl State {
         let previous_shared = std::mem::take(&mut self.shared_requirements);
         let mut shared = previous_shared.clone();
         retain_common_snapshot(&mut shared, &arrival.shared_requirements);
-        let mut changed = retain_common_snapshot(
-            &mut self.scalar_requirements,
-            &arrival.scalar_requirements,
-        );
+        let mut changed =
+            retain_common_snapshot(&mut self.scalar_requirements, &arrival.scalar_requirements);
         let previous_values = self.values.len();
         self.values.0.retain(|place, contract| {
             let Some(incoming) = arrival.values.remove(place) else {
@@ -127,8 +122,7 @@ impl State {
                 return false;
             }
             let contract = Arc::make_mut(contract);
-            let previous_premises =
-                contract.scalar_requirements.len() + previous_shared.len();
+            let previous_premises = contract.scalar_requirements.len() + previous_shared.len();
             retain_captured_premises(
                 &mut contract.scalar_requirements,
                 &incoming.scalar_requirements,
@@ -136,12 +130,8 @@ impl State {
             );
             let mut incoming_premises = incoming.scalar_requirements.clone();
             retain_common_premises(&mut incoming_premises, &previous_shared);
-            extend_canonical_premises(
-                &mut contract.scalar_requirements,
-                &incoming_premises,
-            );
-            changed |=
-                contract.scalar_requirements.len() + shared.len() != previous_premises;
+            extend_canonical_premises(&mut contract.scalar_requirements, &incoming_premises);
+            changed |= contract.scalar_requirements.len() + shared.len() != previous_premises;
             let previous_counts = (
                 contract.qualifications.len(),
                 contract.projected_qualifications.len(),
@@ -150,10 +140,7 @@ impl State {
                 &mut contract.scalar_observations,
                 &incoming.scalar_observations,
             );
-            retain_common_memberships(
-                &mut contract.qualifications,
-                &incoming.qualifications,
-            );
+            retain_common_memberships(&mut contract.qualifications, &incoming.qualifications);
             retain_common_memberships(
                 &mut contract.projected_qualifications,
                 &incoming.projected_qualifications,
@@ -234,9 +221,7 @@ impl<'input> PayloadMembershipHistory<'input> {
         analysis: &DescriptorAnalysis<'_>,
     ) -> Result<(), &'static str> {
         if !analysis.uses_source_graph(self.types, self.graph) {
-            return Err(
-                "payload history analysis belongs to another immutable source graph",
-            );
+            return Err("payload history analysis belongs to another immutable source graph");
         }
         match self.replay.inventory {
             Some(inventory) if inventory != analysis.slot_kind() => {
@@ -287,9 +272,7 @@ impl<'input> PayloadMembershipHistory<'input> {
                     .iter()
                     .any(|(previous, _)| previous == root)
             {
-                return Err(
-                    "current payload declaration disagrees with its exact graph carrier",
-                );
+                return Err("current payload declaration disagrees with its exact graph carrier");
             }
         }
         Ok(Self {
@@ -341,18 +324,15 @@ impl<'input> PayloadMembershipHistory<'input> {
         let sources = &self.sources;
         let source = |place| sources.contract(place);
         let root_contract = source(root).ok_or("selected payload root is absent")?;
-        let query =
-            descriptor_contents_query(self.types, root, root_contract.carrier, path, None)
-                .ok_or("selected payload path has no typed coordinate")?;
+        let query = descriptor_contents_query(self.types, root, root_contract.carrier, path, None)
+            .ok_or("selected payload path has no typed coordinate")?;
         let targets = analysis
             .payload_targets(identity, position, &query)
             .ok_or("selected payload backing is unresolved")?;
         let descriptor = self.descriptor;
         let incoming = self
             .incoming
-            .get_or_insert_with(|| {
-                descriptor.and_then(|machine| incoming_flow(&machine.flow))
-            })
+            .get_or_insert_with(|| descriptor.and_then(|machine| incoming_flow(&machine.flow)))
             .as_ref();
         let mut failure = None;
         let entry_snapshots = self.entry_snapshots.as_deref().unwrap_or(&[]);
@@ -388,9 +368,7 @@ impl<'input> PayloadMembershipHistory<'input> {
         let descriptor = self.descriptor;
         let incoming = self
             .incoming
-            .get_or_insert_with(|| {
-                descriptor.and_then(|machine| incoming_flow(&machine.flow))
-            })
+            .get_or_insert_with(|| descriptor.and_then(|machine| incoming_flow(&machine.flow)))
             .as_ref();
         current_payload_contract_reusing(
             self.types,
@@ -639,19 +617,17 @@ fn payload_contract_at_cut(
         let identity = machine.id;
         failure = "payload query reachability is invalid or exceeds its finite budget";
         let mut relevant = match incoming {
-            Some(incoming) => payload_reachability::predecessors_with_incoming(
-                machine, incoming, position,
-            )?,
+            Some(incoming) => {
+                payload_reachability::predecessors_with_incoming(machine, incoming, position)?
+            }
             None => payload_reachability::predecessors(machine, position)?,
         };
         let premises = &mut replay.premises;
         let previous = replay.cached.take();
-        let frontier = previous.as_ref().and_then(|previous| {
-            relevant.compatible_frontier(&previous.relevant, &machine.flow)
-        });
-        let (mut snapshots, mut pending, previous_relevant) = if let Some(frontier) =
-            frontier
-        {
+        let frontier = previous
+            .as_ref()
+            .and_then(|previous| relevant.compatible_frontier(&previous.relevant, &machine.flow));
+        let (mut snapshots, mut pending, previous_relevant) = if let Some(frontier) = frontier {
             let previous = previous.expect("frontier owns the preceding immutable history");
             (previous.snapshots, frontier, Some(previous.relevant))
         } else {
@@ -747,31 +723,24 @@ fn payload_contract_at_cut(
                         for location in writes {
                             if let Some(contract) = after.values.get_mut(&location.root) {
                                 failure = "call payload write has no typed coordinate";
-                                let path = descriptor_path(
-                                    types,
-                                    contract.carrier,
-                                    &location.path,
-                                )?;
-                                retire(
-                                    content_independent,
-                                    contract,
-                                    &path,
-                                    &location.path,
-                                );
+                                let path =
+                                    descriptor_path(types, contract.carrier, &location.path)?;
+                                retire(content_independent, contract, &path, &location.path);
                             }
                         }
                     }
                     None => {
                         let private = machine.private_observation_inputs.at(current);
-                        clear_except(&mut after.values, |place| private.binary_search(place).is_ok());
+                        clear_except(&mut after.values, |place| {
+                            private.binary_search(place).is_ok()
+                        });
                     }
-
                 }
             } else if let Some(writes) = machine.payload_invalidations.get(&current) {
                 for query in writes {
-                    let targets = query.as_ref().and_then(|query| {
-                        analysis.payload_targets(identity, current, query)
-                    });
+                    let targets = query
+                        .as_ref()
+                        .and_then(|query| analysis.payload_targets(identity, current, query));
                     match targets {
                         Some(targets) => {
                             for target in targets {
@@ -780,8 +749,7 @@ fn payload_contract_at_cut(
                                         location,
                                         completed: None,
                                     } => {
-                                        if let Some(contract) =
-                                            after.values.get_mut(&location.root)
+                                        if let Some(contract) = after.values.get_mut(&location.root)
                                         {
                                             failure = "payload write path has no typed coordinate";
                                             let path = descriptor_path(
@@ -798,8 +766,7 @@ fn payload_contract_at_cut(
                                         }
                                     }
                                     DescriptorPayloadTarget::Storage {
-                                        completed: Some(_),
-                                        ..
+                                        completed: Some(_), ..
                                     }
                                     | DescriptorPayloadTarget::Incoming(_) => {
                                         clear(&mut after.values)
@@ -826,8 +793,7 @@ fn payload_contract_at_cut(
                     select_payload_memberships(types, domains, contract, &actual.path)
                 });
                 failure = "structural store backing is unresolved";
-                let destinations =
-                    analysis.storage_origins(identity, current, destination)?;
+                let destinations = analysis.storage_origins(identity, current, destination)?;
                 // A borrowed header such as one slice element has its own
                 // contract beside the storage it reaches. The store replaces
                 // the value behind the header whichever member it selected.
@@ -920,34 +886,20 @@ fn payload_contract_at_cut(
                     {
                         continue;
                     }
-                    if let Some(incoming) =
-                        source_values.get(&actual.root).and_then(|contract| {
-                            select_payload_memberships(
-                                types,
-                                domains,
-                                contract,
-                                &actual.path,
-                            )
-                        })
-                    {
+                    if let Some(incoming) = source_values.get(&actual.root).and_then(|contract| {
+                        select_payload_memberships(types, domains, contract, &actual.path)
+                    }) {
                         // A sequence constructor authenticates the exact ordinal of
                         // each operand. Plain type paths lack that storage context.
                         failure = "payload producer destination has no typed coordinate";
-                        let (path, destination_carrier) = machine.resolve_location(
-                            types,
-                            destination,
-                            Some(completion),
-                        )?;
+                        let (path, destination_carrier) =
+                            machine.resolve_location(types, destination, Some(completion))?;
                         let Some(incoming) =
                             incoming.presented(types, domains, destination_carrier?)
                         else {
                             continue;
                         };
-                        append_scalar_observations(
-                            &mut produced,
-                            &incoming,
-                            &destination.path,
-                        );
+                        append_scalar_observations(&mut produced, &incoming, &destination.path);
                         if path.is_empty() {
                             produced.qualifications.extend(&incoming.qualifications);
                             produced
@@ -973,22 +925,21 @@ fn payload_contract_at_cut(
             if let Some(writes) = machine.scalar_payload_writes.get(&current) {
                 for (destination, value) in writes {
                     let resolved;
-                    let destination = if machine.payload_producers.get(&current)
-                        == Some(&destination.root)
-                    {
-                        destination
-                    } else {
-                        let Some(destinations) =
-                            analysis.storage_origins(identity, current, destination)
-                        else {
-                            continue;
+                    let destination =
+                        if machine.payload_producers.get(&current) == Some(&destination.root) {
+                            destination
+                        } else {
+                            let Some(destinations) =
+                                analysis.storage_origins(identity, current, destination)
+                            else {
+                                continue;
+                            };
+                            if destinations.len() != 1 {
+                                continue;
+                            }
+                            resolved = destinations.into_iter().next()?;
+                            &resolved
                         };
-                        if destinations.len() != 1 {
-                            continue;
-                        }
-                        resolved = destinations.into_iter().next()?;
-                        &resolved
-                    };
                     let Some(contract) = after.values.get_mut(&destination.root) else {
                         continue;
                     };
@@ -1011,8 +962,7 @@ fn payload_contract_at_cut(
             if let Some(reads) = machine.scalar_payload_reads.get(&current) {
                 for (location, value) in reads {
                     if let Some(contract) = after.values.get_mut(&location.root)
-                        && let Some(equality) =
-                            observe_scalar(contract, &location.path, value)
+                        && let Some(equality) = observe_scalar(contract, &location.path, value)
                     {
                         Arc::make_mut(&mut after.scalar_requirements)
                             .push(premises.intern(equality));
@@ -1069,16 +1019,13 @@ fn payload_contract_at_cut(
                     .and_then(Option::as_ref);
                 if let Some(predicate) = edge_predicate {
                     Arc::make_mut(&mut arrival.scalar_requirements).extend(
-                        super::scalar_contracts::scalar_conjuncts(std::slice::from_ref(
-                            predicate,
-                        ))
-                        .into_iter()
-                        .map(|premise| premises.intern(premise)),
+                        super::scalar_contracts::scalar_conjuncts(std::slice::from_ref(predicate))
+                            .into_iter()
+                            .map(|premise| premises.intern(premise)),
                     );
                     canonicalize_snapshot(&mut arrival.scalar_requirements);
                     for contract in arrival.values.values_mut() {
-                        if !payload_predicates::closure_may_change(types, domains, contract)
-                        {
+                        if !payload_predicates::closure_may_change(types, domains, contract) {
                             continue;
                         }
                         payload_predicates::close_with_shared_requirements(
@@ -1096,16 +1043,12 @@ fn payload_contract_at_cut(
                     if !parameter.path.is_empty() {
                         return None;
                     }
-                    if let Some(contract) = arrival
-                        .contract(actual.root, edge_predicate)
-                        .and_then(|contract| {
-                            select_payload_memberships(
-                                types,
-                                domains,
-                                &contract,
-                                &actual.path,
-                            )
-                        })
+                    if let Some(contract) =
+                        arrival
+                            .contract(actual.root, edge_predicate)
+                            .and_then(|contract| {
+                                select_payload_memberships(types, domains, &contract, &actual.path)
+                            })
                     {
                         let Some(contract) = contract.presented(
                             types,
@@ -1162,8 +1105,7 @@ fn payload_contract_at_cut(
                     arrival.values.insert(parameter, contract);
                 }
                 if edge.target.1 == 0
-                    && let Some(parameters) =
-                        machine.payload_scalar_parameters.get(&edge.target.0)
+                    && let Some(parameters) = machine.payload_scalar_parameters.get(&edge.target.0)
                 {
                     let incoming_requirements = arrival.scalar_requirements.clone();
                     retire_scalar_instances(&mut arrival, parameters);
@@ -1177,10 +1119,7 @@ fn payload_contract_at_cut(
                             bindings,
                             parameters,
                         );
-                        if !contains_rebound_premises(
-                            &arrival.scalar_requirements,
-                            &rebound,
-                        ) {
+                        if !contains_rebound_premises(&arrival.scalar_requirements, &rebound) {
                             Arc::make_mut(&mut arrival.scalar_requirements).extend(rebound);
                         }
                         canonicalize_snapshot(&mut arrival.scalar_requirements);
@@ -1238,9 +1177,7 @@ fn payload_contract_at_cut(
                 .snapshots
                 .get(&position)?
                 .contract(root, None)?,
-            PayloadMembershipCut::NormalCompletion => {
-                completed.as_ref()?.contract(root, None)?
-            }
+            PayloadMembershipCut::NormalCompletion => completed.as_ref()?.contract(root, None)?,
         };
         if cut != PayloadMembershipCut::BeforeOperationWithDeclaredBytes {
             return Some(current);
@@ -1253,12 +1190,8 @@ fn payload_contract_at_cut(
         }
         let byte_domain = |carrier, domain| {
             crate::byte_predicate_carrier(types.iter(), carrier)
-                && crate::byte_qualification_predicates_in(
-                    domains.iter(),
-                    carrier,
-                    &[domain],
-                )
-                .is_some()
+                && crate::byte_qualification_predicates_in(domains.iter(), carrier, &[domain])
+                    .is_some()
         };
         current.qualifications.extend(
             declared
@@ -1281,10 +1214,7 @@ fn payload_contract_at_cut(
     result.ok_or(failure)
 }
 
-fn contains_rebound_premises(
-    retained: &[SharedPremise],
-    rebound: &[SharedPremise],
-) -> bool {
+fn contains_rebound_premises(retained: &[SharedPremise], rebound: &[SharedPremise]) -> bool {
     if rebound.windows(2).any(|pair| pair[0] > pair[1]) {
         return rebound
             .iter()
@@ -1306,9 +1236,7 @@ fn next_premise_is<'a, Premise: PartialOrd + 'a>(
     matches!(remaining.peek(), Some(candidate) if *candidate == premise)
 }
 
-pub(crate) fn extend_canonical_premises<
-    Additional: Borrow<semantic_vocabulary::Proposition>,
->(
+pub(crate) fn extend_canonical_premises<Additional: Borrow<semantic_vocabulary::Proposition>>(
     retained: &mut Vec<semantic_vocabulary::Proposition>,
     additional: &[Additional],
 ) {
@@ -1438,8 +1366,7 @@ fn retire(
     scalar_path: &[crate::descriptors::descriptor_lifetimes::DescriptorPathSegment],
 ) {
     contract.scalar_observations.retain(|observation| {
-        !observation.path.starts_with(scalar_path)
-            && !scalar_path.starts_with(&observation.path)
+        !observation.path.starts_with(scalar_path) && !scalar_path.starts_with(&observation.path)
     });
     let survives = |domain| content_independent.binary_search(&domain).is_ok();
     // A write beneath an already installed restriction does not issue
@@ -1567,10 +1494,7 @@ fn append_scalar_observations(
     }
 }
 
-fn retire_scalar_instances(
-    state: &mut State,
-    definitions: &[semantic_vocabulary::ValueId],
-) {
+fn retire_scalar_instances(state: &mut State, definitions: &[semantic_vocabulary::ValueId]) {
     if definitions.is_empty() {
         return;
     }
@@ -1593,9 +1517,10 @@ fn retire_scalar_instances(
     for contract in state.values.values_mut() {
         if !contract.scalar_observations.iter().any(|observation| {
             (observation.value.is_none() && observation.entry.is_none())
-                || observation.value.as_ref().is_some_and(|value| {
-                    value.any_value_id(|value| definitions.contains(&value))
-                })
+                || observation
+                    .value
+                    .as_ref()
+                    .is_some_and(|value| value.any_value_id(|value| definitions.contains(&value)))
         }) && !contract
             .scalar_requirements
             .iter()
@@ -1605,9 +1530,11 @@ fn retire_scalar_instances(
         }
         let contract = Arc::make_mut(contract);
         contract.scalar_observations.retain_mut(|observation| {
-            if observation.value.as_ref().is_some_and(|value| {
-                value.any_value_id(|value| definitions.contains(&value))
-            }) {
+            if observation
+                .value
+                .as_ref()
+                .is_some_and(|value| value.any_value_id(|value| definitions.contains(&value)))
+            {
                 observation.value = None;
             }
             observation.value.is_some() || observation.entry.is_some()

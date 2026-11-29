@@ -200,6 +200,20 @@ fn assign_expression_symbols_in_role(
     local_type_parameters: &[TypeParameter],
     (expression, role): (ExpressionHandle, NameRole),
 ) {
+    let local = |name: &str| {
+        local_type_parameters
+            .iter()
+            .rev()
+            .find(|binding| {
+                binding.name.as_str() == name
+                    && binding.symbol.is_valid()
+                    && matches!(
+                        symbols.get(binding.symbol).kind,
+                        SymbolKind::Local | SymbolKind::Parameter
+                    )
+            })
+            .map(|binding| binding.symbol)
+    };
     macro_rules! recurse {
         ($expression:expr) => {
             assign_expression_symbols(
@@ -217,33 +231,50 @@ fn assign_expression_symbols_in_role(
         // Typing refuses a block value in a proposition.
         ExpressionNode::Block(_) => {}
         ExpressionNode::Match(dispatch) => {
-            recurse!(dispatch.subject);
+            for subject in expressions
+                .match_subject_values(dispatch)
+                .collect::<Vec<_>>()
+            {
+                recurse!(subject);
+            }
             for arm in expressions.match_arms(dispatch.arms).to_vec() {
-                let head = match arm.pattern {
-                    MatchPattern::Value(head) => head,
-                    MatchPattern::Destructure(pattern) => pattern.head,
-                    MatchPattern::Guard(_) | MatchPattern::Wildcard => ExpressionHandle::invalid(),
-                };
-                for pattern in expressions
-                    .match_pattern_dependencies(arm.pattern)
-                    .collect::<Vec<_>>()
-                {
-                    assign_expression_symbols_in_role(
-                        expressions,
-                        child_type_references,
-                        type_constraints,
-                        symbols,
-                        owner_symbol,
-                        local_type_parameters,
-                        (
+                for component in expressions.match_patterns(arm.patterns).to_vec() {
+                    let head = match component {
+                        MatchPattern::Value(head) => head,
+                        MatchPattern::Destructure(pattern) => pattern.head,
+                        MatchPattern::Wildcard => ExpressionHandle::invalid(),
+                    };
+                    for pattern in expressions
+                        .match_pattern_dependencies(component)
+                        .collect::<Vec<_>>()
+                    {
+                        assign_expression_symbols_in_role(
+                            expressions,
+                            child_type_references,
+                            type_constraints,
+                            symbols,
+                            owner_symbol,
+                            local_type_parameters,
+                            (
+                                pattern,
+                                if pattern == head {
+                                    NameRole::PatternHead
+                                } else {
+                                    NameRole::Value
+                                },
+                            ),
+                        );
+                    }
+                    if let MatchPattern::Destructure(pattern) = component {
+                        super::expression_paths::assign_pattern_field_symbols(
+                            symbols,
+                            expressions,
                             pattern,
-                            if pattern == head {
-                                NameRole::PatternHead
-                            } else {
-                                NameRole::Value
-                            },
-                        ),
-                    );
+                        );
+                    }
+                }
+                if arm.guard.is_valid() {
+                    recurse!(arm.guard);
                 }
                 recurse!(arm.value);
             }
@@ -311,16 +342,18 @@ fn assign_expression_symbols_in_role(
             } else if call.receiver.is_valid() {
                 SymbolHandle::invalid()
             } else {
-                let parameter = child_symbol_by_kinds(
-                    symbols,
-                    owner_symbol,
-                    &[
-                        SymbolKind::Parameter,
-                        SymbolKind::PropositionParameter,
-                        SymbolKind::MachineParameter,
-                    ],
-                    call.target.as_str(),
-                );
+                let parameter = local(call.target.as_str()).unwrap_or_else(|| {
+                    child_symbol_by_kinds(
+                        symbols,
+                        owner_symbol,
+                        &[
+                            SymbolKind::Parameter,
+                            SymbolKind::PropositionParameter,
+                            SymbolKind::MachineParameter,
+                        ],
+                        call.target.as_str(),
+                    )
+                });
                 if parameter.is_valid() {
                     parameter
                 } else {
@@ -331,7 +364,11 @@ fn assign_expression_symbols_in_role(
                 call.target_symbol = target_symbol;
                 for argument in &mut call.machine_arguments {
                     assign_static_argument_symbols(
-                        symbols, owner_symbol, local_type_parameters, argument, true,
+                        symbols,
+                        owner_symbol,
+                        local_type_parameters,
+                        argument,
+                        true,
                     );
                 }
             }
@@ -361,7 +398,18 @@ fn assign_expression_symbols_in_role(
                 );
             }
         }
-        ExpressionNode::Member(member) => recurse!(member.receiver),
+        ExpressionNode::Member(member) => {
+            recurse!(member.receiver);
+            if let Some(field) = super::expression_paths::saved_payload_field_symbol(
+                symbols,
+                expressions,
+                member.receiver,
+                &member.member,
+            ) && let ExpressionNode::Member(selected) = expressions.expression_mut(expression)
+            {
+                selected.member_symbol = field;
+            }
+        }
         ExpressionNode::Borrow(inner) => recurse!(inner.target),
         // A foundation type applied in a formula, `|proof|::Box::<S>` or
         // `|proof|::Squash::<W>`, names the type its static arguments form;
@@ -396,28 +444,34 @@ fn assign_expression_symbols_in_role(
         }
         ExpressionNode::Name(path) => {
             let members = expressions.name_path_members(path.members);
-            let (head_symbol, symbol) = if let [name] = members {
-                let symbol = child_symbol_by_kinds(
-                    symbols,
-                    owner_symbol,
-                    &[
-                        SymbolKind::Parameter,
-                        SymbolKind::TypeParameter,
-                        SymbolKind::PropositionMachineParameter,
-                    ],
-                    name.as_str(),
-                );
-                (symbol, symbol)
-            } else {
-                resolve_state_scoped_table_path(
-                    symbols,
-                    owner_symbol,
-                    SymbolHandle::invalid(),
-                    expressions,
-                    &path,
-                    None,
-                )
+            let parameter = match members {
+                [name] => local(name.as_str()).unwrap_or_else(|| {
+                    child_symbol_by_kinds(
+                        symbols,
+                        owner_symbol,
+                        &[
+                            SymbolKind::Parameter,
+                            SymbolKind::TypeParameter,
+                            SymbolKind::PropositionMachineParameter,
+                        ],
+                        name.as_str(),
+                    )
+                }),
+                _ => SymbolHandle::invalid(),
             };
+            let (head_symbol, symbol) =
+                if parameter.is_valid() || (members.len() == 1 && role == NameRole::Value) {
+                    (parameter, parameter)
+                } else {
+                    resolve_state_scoped_table_path(
+                        symbols,
+                        owner_symbol,
+                        SymbolHandle::invalid(),
+                        expressions,
+                        &path,
+                        None,
+                    )
+                };
             let member_count = members.len();
             // Mathematical bodies and proof formulas construct the same case
             // values as machine expressions. Resolve the lexical head first so
@@ -516,9 +570,9 @@ mod tests {
     #[test]
     fn mathematical_match_keeps_case_selector_separate_from_constructed_value() {
         let text = r#"
-                data Choice { case First; case Other; }
+                data Choice { case First(item: bool); case Other; }
                 let select(value: Choice): Choice = match value {
-                    Choice::First {} -> Choice::First,
+                    Choice::First { item } -> Choice::First { item: item },
                     _ -> Choice::Other
                 };
             "#;
@@ -545,7 +599,7 @@ mod tests {
             panic!("the mathematical body must retain its match");
         };
         let arm = &expressions.match_arms(dispatch.arms)[0];
-        let MatchPattern::Destructure(pattern) = arm.pattern else {
+        let [MatchPattern::Destructure(pattern)] = expressions.match_patterns(arm.patterns) else {
             panic!("the case pattern must retain its destructure selector");
         };
         let ExpressionNode::Name(selector) = expressions.expression(pattern.head) else {
@@ -559,6 +613,14 @@ mod tests {
             panic!("the arm result must construct its case value");
         };
         assert_eq!(value.case_symbol, Some(selector.symbol));
+        let field = &expressions.match_fields(pattern.fields)[0];
+        let result_field = &expressions.struct_fields(value.fields)[0];
+        let ExpressionNode::Member(read) = expressions.expression(result_field.value) else {
+            panic!("the case body reads its bound field");
+        };
+        assert!(field.field_symbol.is_valid());
+        assert_eq!(read.member_symbol, field.field_symbol);
+        assert_eq!(result_field.field_symbol, field.field_symbol);
     }
 
     #[test]

@@ -259,6 +259,8 @@ fn classify_builtin_function(function: BuiltinFunction) -> TerminalAuthorityDisp
         | BuiltinFunction::ContentOld
         | BuiltinFunction::ContentSeparate
         | BuiltinFunction::IntegerEmbed
+        | BuiltinFunction::LevelMaximum
+        | BuiltinFunction::LevelSuccessor
         | BuiltinFunction::AddressOf
         | BuiltinFunction::CodeLayout
         | BuiltinFunction::QuotientLift
