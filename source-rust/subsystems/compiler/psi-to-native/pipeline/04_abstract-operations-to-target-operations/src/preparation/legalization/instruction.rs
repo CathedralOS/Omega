@@ -959,12 +959,7 @@ fn arithmetic_instruction(
         (Policy::Wrapping, Operator::Multiply) => Kind::WrappingMultiply { left, right },
         (Policy::Wrapping, operator @ (Operator::Divide | Operator::Remainder)) => {
             let (obligation, accepted_fact) = fact()?;
-            let ScalarType::Integer(integer) = scalar_type else {
-                return Err(Error::custody());
-            };
-            if !crate::preparation::legalization::scalar_graph_input::supports_wrapping_division(
-                integer,
-            ) {
+            if target_vocabulary::arithmetic::fixed_integer_word(scalar_type).is_none() {
                 return Err(Error::custody());
             }
             if operator == Operator::Divide {

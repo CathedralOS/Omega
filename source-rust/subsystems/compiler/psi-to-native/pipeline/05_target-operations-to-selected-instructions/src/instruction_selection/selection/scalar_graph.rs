@@ -3614,6 +3614,8 @@ pub(crate) mod integer_arithmetic {
     use crate::instruction_selection::SelectedInstructionError;
     use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
 
+    use target_vocabulary::arithmetic::fixed_integer_word;
+
     pub(crate) fn emit(
         function: usize,
         environment: &register_environment::ValidatedTargetRegisterEnvironment,
@@ -3685,9 +3687,7 @@ pub(crate) mod integer_arithmetic {
                     builder.resolve(*right).ok_or_else(invalid)?;
                 if left_type != scalar_type
                     || right_type != scalar_type
-                    || !matches!(scalar_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
-                            if integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-                            && matches!(integer.bits(), 8 | 16 | 32 | 64))
+                    || fixed_integer_word(scalar_type).is_none()
                 {
                     return Err(invalid());
                 }
@@ -3710,11 +3710,7 @@ pub(crate) mod integer_arithmetic {
             }
             LegalizedScalarInstructionKind::BitwiseNot { operand } => {
                 let (_, input, _, operand_type) = builder.resolve(*operand).ok_or_else(invalid)?;
-                if operand_type != scalar_type
-                    || !matches!(scalar_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
-                            if integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-                            && matches!(integer.bits(), 8 | 16 | 32 | 64))
-                {
+                if operand_type != scalar_type || fixed_integer_word(scalar_type).is_none() {
                     return Err(invalid());
                 }
                 let raw = builder.register(result.value, result.definition_site, scalar_type)?;
@@ -3921,14 +3917,8 @@ pub(crate) mod integer_arithmetic {
                     builder.resolve(*left).ok_or_else(invalid)?;
                 let (_, right_register, _, right_type) =
                     builder.resolve(*right).ok_or_else(invalid)?;
-                let semantic_vocabulary::ClosedScalarType::Integer(integer) = scalar_type else {
-                    return Err(invalid());
-                };
-                if left_type != scalar_type
-                    || right_type != scalar_type
-                    || integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
-                    || !matches!(integer.bits(), 8 | 16 | 32 | 64)
-                {
+                let integer = fixed_integer_word(scalar_type).ok_or_else(invalid)?;
+                if left_type != scalar_type || right_type != scalar_type {
                     return Err(invalid());
                 }
                 let divides = matches!(
@@ -4005,9 +3995,7 @@ pub(crate) mod integer_arithmetic {
                     builder.resolve(*right).ok_or_else(invalid)?;
                 if left_type != scalar_type
                     || right_type != scalar_type
-                    || !matches!(scalar_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
-                            if integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
-                                && matches!(integer.bits(), 8 | 16 | 32 | 64))
+                    || fixed_integer_word(scalar_type).is_none()
                 {
                     return Err(invalid());
                 }
@@ -4184,13 +4172,7 @@ pub(crate) mod integer_arithmetic {
                     legalized_operations::LegalizedExactIntegerOperator::Divide
                         | legalized_operations::LegalizedExactIntegerOperator::Remainder
                 );
-                if divide_operator
-                    && !matches!(scalar_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
-                            if integer.carrier()
-                                == semantic_vocabulary::IntegerCarrier::Fixed
-                                && matches!(integer.bits(), 8 | 16 | 32 | 64)
-                    )
-                {
+                if divide_operator && fixed_integer_word(scalar_type).is_none() {
                     return Err(invalid());
                 }
                 let unsigned_divide = divide_operator
