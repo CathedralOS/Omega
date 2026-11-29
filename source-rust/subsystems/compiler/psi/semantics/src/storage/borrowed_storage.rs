@@ -751,16 +751,9 @@ impl Projection {
                 .iter()
                 .any(|step| matches!(step, StructuralPathSegment::FixedRange { .. }));
         if has_window
-            && let Some(segments) = self.origin_path_with(|at, index| {
+            && let Some(path) = self.fixed_storage_path_with(|at, index| {
                 producer_position(at).then(|| known_index(index)).flatten()
             })
-            && let Some(path) = segments
-                .into_iter()
-                .map(|segment| match segment {
-                    terminal_psi::ReferenceOriginProjection::Exact(step) => Some(step),
-                    terminal_psi::ReferenceOriginProjection::Element => None,
-                })
-                .collect::<Option<Vec<_>>>()
         {
             // A sequence of slices followed by selection names one offset in
             // the original backing. Each window and element still owes its
@@ -907,6 +900,22 @@ impl Projection {
             return None;
         }
         self.origin_path_with(|_, _| None)
+    }
+
+    /// Resolve every coordinate of one captured address. A window must select
+    /// an element, and both its start and its selector must have fixed values
+    /// at their capture points. Bounds are judged on the original descriptor.
+    pub fn fixed_storage_path_with(
+        &self,
+        known_unsigned: impl Fn(Position, ValueId) -> Option<u64>,
+    ) -> Option<Vec<StructuralPathSegment>> {
+        self.origin_path_with(known_unsigned)?
+            .into_iter()
+            .map(|segment| match segment {
+                terminal_psi::ReferenceOriginProjection::Exact(step) => Some(step),
+                terminal_psi::ReferenceOriginProjection::Element => None,
+            })
+            .collect()
     }
 
     fn origin_path_with(

@@ -24,14 +24,10 @@ enum ReadCoordinate {
 
 impl ReadCoordinate {
     fn from_term(term: ScalarTerm) -> Self {
-        if let Some((_, literal)) = term.integer_value() {
-            let index = match literal {
-                IntegerValue::Unsigned(value) => u64::try_from(value).ok(),
-                IntegerValue::Signed(value) => u64::try_from(value).ok(),
-            };
-            if let Some(index) = index {
-                return Self::Physical(Segment::FixedIndex(index));
-            }
+        if let Some((_, literal)) = term.integer_value()
+            && let Some(index) = fixed_index(literal)
+        {
+            return Self::Physical(Segment::FixedIndex(index));
         }
         match term {
             ScalarTerm::Value { id, .. } => Self::Physical(Segment::RuntimeIndex { selector: id }),
@@ -122,8 +118,9 @@ impl<'a> Storage<'a> {
 
 /// Bind a contract projection to the receiving machine's checked storage.
 /// Each dynamic step must have a selector captured at the point of use.
-pub(super) fn indexed_place(
-    storage: &Storage<'_>,
+pub(super) fn indexed_place<'a>(
+    storage: &Storage<'a>,
+    references: &mut super::DescriptorAnalysis<'a>,
     tables: &MachineTables,
     mut actual: Lineage,
     path: &[semantic_vocabulary::ScalarReadProjection],
@@ -143,7 +140,22 @@ pub(super) fn indexed_place(
                     "location alignment has no scalar storage cell",
                 ));
             }
-            ScalarReadProjection::Index(term) => index_segment(storage, tables, &actual, term, at)?,
+            ScalarReadProjection::Index(term) => {
+                if let Some(index) = index_literal(storage, tables, term).and_then(fixed_index)
+                    && let Some(cell) = storage
+                        .captured_array_cell(
+                            references,
+                            &actual,
+                            index,
+                            storage.graph.locate(at).map_err(crate::Unbound::Refused)?,
+                        )
+                        .map_err(crate::Unbound::Refused)?
+                {
+                    actual = cell;
+                    continue;
+                }
+                index_segment(storage, tables, &actual, term, at)?
+            }
         };
         actual.segments.push(segment);
     }
@@ -168,7 +180,7 @@ pub(super) fn index_literal(
         })
 }
 
-fn selector_literal(
+pub(super) fn selector_literal(
     storage: &Storage<'_>,
     tables: &MachineTables,
     selector: ValueId,
@@ -184,6 +196,13 @@ fn selector_literal(
     Some(literal)
 }
 
+pub(super) fn fixed_index(value: IntegerValue) -> Option<u64> {
+    match value {
+        IntegerValue::Unsigned(value) => u64::try_from(value).ok(),
+        IntegerValue::Signed(value) => u64::try_from(value).ok(),
+    }
+}
+
 pub(super) fn index_segment(
     storage: &Storage<'_>,
     tables: &MachineTables,
@@ -192,18 +211,13 @@ pub(super) fn index_segment(
     at: ProgramPoint,
 ) -> Result<Segment, crate::Unbound> {
     use crate::Unbound;
-    use semantic_vocabulary::IntegerValue;
     let value = match term {
         ScalarTerm::Value { id, .. } => Some(*id),
         _ => None,
     };
     let literal = index_literal(storage, tables, term);
     Ok(if let Some(literal) = literal {
-        let position = match literal {
-            IntegerValue::Unsigned(value) => u64::try_from(value).ok(),
-            IntegerValue::Signed(value) => u64::try_from(value).ok(),
-        }
-        .ok_or(Unbound::Unproved(
+        let position = fixed_index(literal).ok_or(Unbound::Unproved(
             "contract selector is outside the collection index range",
         ))?;
         let extent = match storage.projection_type(parent, Construct::Machine) {
