@@ -322,22 +322,22 @@ impl ReplayScope<'_> {
     /// A contract can change the scalar facts of a borrowed slice, even across
     /// several calls. A copied loop head can also acquire a new invariant after
     /// its call became a jump. Recheck both against the new module.
-    fn discard_contract_facts(&mut self) {
-        if let Some(structures) = &mut self.structures {
-            for (_, row) in structures.iter_mut() {
-                if let Ok(machine) = row {
-                    machine.inputs.take();
-                    machine.structure.join_plan.discard_checked();
-                }
-            }
-        }
-    }
-
     fn discard_contract_facts_for(&mut self, machine: MachineId) {
         if let Some(structures) = &mut self.structures {
             for &id in
                 std::iter::once(&machine).chain(self.callers.get(machine).into_iter().flatten())
             {
+                if let Some(Ok(row)) = structures.get_mut(id) {
+                    row.inputs.take();
+                    row.structure.join_plan.discard_checked();
+                }
+            }
+        }
+    }
+
+    fn discard_contract_facts_for_callers(&mut self, machine: MachineId) {
+        if let Some(structures) = &mut self.structures {
+            for &id in self.callers.get(machine).into_iter().flatten() {
                 if let Some(Ok(row)) = structures.get_mut(id) {
                     row.inputs.take();
                     row.structure.join_plan.discard_checked();
@@ -422,8 +422,10 @@ impl ReplayScope<'_> {
         proposal: crate::result_summaries::ResultProposal,
     ) -> Checked<()> {
         // This publisher also forms the complete replacement before use.
+        // A machine's new result summary is observed only by its callers
+        // (including itself if it is directly recursive).
         let machine = proposal.machine;
-        self.discard_contract_facts_for(machine);
+        self.discard_contract_facts_for_callers(machine);
         crate::result_summaries::publish(self.elaboration, proposal)?;
         if self
             .elaboration
@@ -470,16 +472,19 @@ impl ReplayScope<'_> {
         &mut self,
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
-        if !self
+        // `finalize_callable_refinements` only attaches certificates to
+        // callable descriptors; `finalize_citations` only updates erased proof
+        // arguments on the machines that own theorem citations.
+        let cited_machines: Vec<MachineId> = self
             .elaboration
             .module
-            .execution
-            .callables
-            .descriptors
-            .is_empty()
-            || !self.elaboration.module.proofs.theorem_citations.is_empty()
-        {
-            self.discard_contract_facts();
+            .proofs
+            .theorem_citations
+            .iter()
+            .map(|row| row.machine)
+            .collect();
+        for machine in cited_machines {
+            self.discard_contract_facts_for(machine);
         }
         crate::finalize_callable_refinements(&mut self.elaboration.module, activity)?;
         crate::theorems::finalize_citations(&mut self.elaboration.module, activity)
