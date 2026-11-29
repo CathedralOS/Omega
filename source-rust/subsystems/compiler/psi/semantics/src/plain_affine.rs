@@ -3141,7 +3141,9 @@ impl<'a> Analysis<'a> {
                 cases,
             } => {
                 if self.root(*source)?.is_some() {
-                    let (mut selected, exact) = self.observed(*source, path)?;
+                    let (mut selected, exact) = self
+                        .observed(*source, path)
+                        .map_err(|error| error.at(site))?;
                     if exact {
                         // Moving a payload field leaves its sum's tag intact. Each arm
                         // still needs the scalar fields it passes to its successor.
