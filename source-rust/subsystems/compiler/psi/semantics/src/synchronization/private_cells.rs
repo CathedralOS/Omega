@@ -33,7 +33,11 @@ fn may_wait_locally(module: &TerminalModule) -> bool {
                 .fields()
                 .any(|field| field.field_type.atomic_cell_type().is_some())
     });
-    has_atomic_storage && module.machines.iter().any(may_spin)
+    has_atomic_storage
+        && module
+            .machines
+            .iter()
+            .any(|machine| may_spin(module, machine))
 }
 
 pub fn private_wait_failure(

@@ -6,6 +6,7 @@ mod cases;
 mod condition;
 mod observations;
 mod orbit;
+mod returned;
 pub(super) use orbit::{Orbit, Trip};
 mod subject;
 use subject::Subjects;
@@ -261,6 +262,7 @@ struct Read {
 
 #[derive(Default)]
 struct Trace {
+    follow_scalar_observations: bool,
     cases: Facts<PlaceId, CaseValue>,
     vacant: Facts<PlaceId, ()>,
     subjects: Subjects,
@@ -322,6 +324,33 @@ impl Trace {
         })
     }
 
+    fn call_arguments(
+        &self,
+        module: &TerminalModule,
+        machine: &TerminalMachine,
+        call: &terminal_psi::ModuleInvocationInputs<'_, TargetMachineCallable>,
+    ) -> Option<ForwardedWait> {
+        let borrowed = call
+            .structural_arguments
+            .iter()
+            .map(|actual| {
+                if !matches!(actual.access, terminal_psi::reading_borrow_pair_pattern!()) {
+                    return None;
+                }
+                self.subject(module, machine, actual.place, &actual.path)
+            })
+            .collect::<Option<_>>()?;
+        Some(ForwardedWait {
+            callee: call.callee,
+            borrowed,
+            scalars: call
+                .arguments
+                .iter()
+                .map(|id| self.scalar(*id).and_then(Word::operand))
+                .collect(),
+        })
+    }
+
     fn operation(
         &mut self,
         module: &TerminalModule,
@@ -330,11 +359,23 @@ impl Trace {
         outcome: Attempt,
     ) -> Option<bool> {
         if let Some(call) = operation.declared_invocation() {
-            if !matches!(operation.result, OperationResult::Unit)
-                || !call.claim_transfers.is_empty()
+            if !call.claim_transfers.is_empty()
                 || !call.completion_receipts.is_empty()
                 || !call.crash_continuations.is_empty()
             {
+                return None;
+            }
+            if let Some(result) = operation.result.scalar() {
+                if !self.follow_scalar_observations {
+                    return None;
+                }
+                let args = self.call_arguments(module, machine, &call)?;
+                let read = returned::observation(module, args, outcome)?;
+                self.observe(operation.id, read.cell, read.update, read.single_attempt)?;
+                bind(&mut self.values, result.id, Word::Observed)?;
+                return Some(true);
+            }
+            if !matches!(operation.result, OperationResult::Unit) {
                 return None;
             }
             if inert_unit_call(module, operation) {
@@ -343,25 +384,7 @@ impl Trace {
             if self.forwarded.is_some() {
                 return None;
             }
-            let borrowed = call
-                .structural_arguments
-                .iter()
-                .map(|actual| {
-                    if !matches!(actual.access, terminal_psi::reading_borrow_pair_pattern!()) {
-                        return None;
-                    }
-                    self.subject(module, machine, actual.place, &actual.path)
-                })
-                .collect::<Option<_>>()?;
-            self.forwarded = Some(ForwardedWait {
-                callee: call.callee,
-                borrowed,
-                scalars: call
-                    .arguments
-                    .iter()
-                    .map(|id| self.scalar(*id).and_then(Word::operand))
-                    .collect(),
-            });
+            self.forwarded = Some(self.call_arguments(module, machine, &call)?);
             return Some(false);
         }
         match &operation.kind {
@@ -584,8 +607,10 @@ fn trace(
     module: &TerminalModule,
     machine: &TerminalMachine,
     outcome: Attempt,
+    follow_scalar_observations: bool,
 ) -> Option<(Trace, Completion)> {
     let mut state = Trace {
+        follow_scalar_observations,
         subjects: Subjects::at_entry(machine),
         values: Operand::formals(machine, Word::Argument),
         ..Trace::default()
@@ -683,7 +708,7 @@ pub fn spin_wait(module: &TerminalModule, machine: &TerminalMachine) -> Option<S
 /// A local atomic retry both observes a cell and traverses a control cycle.
 /// Every cycle contains an edge to an equal or lower block ID, regardless of
 /// allocation order. A backwards edge alone does not establish a wait.
-pub(super) fn may_spin(machine: &TerminalMachine) -> bool {
+pub(super) fn may_spin(module: &TerminalModule, machine: &TerminalMachine) -> bool {
     machine.blocks.iter().any(|block| {
         block
             .terminator
@@ -693,6 +718,11 @@ pub(super) fn may_spin(machine: &TerminalMachine) -> bool {
     }) && machine.operations().any(|op| {
         matches!(op.kind, OperationKind::AtomicAccess { event, .. }
             if !matches!(event, AtomicAccessEvent::Store { .. }))
+            || (op.result.scalar().is_some()
+                && op.declared_invocation().is_some_and(|call| {
+                    !call.structural_arguments.is_empty()
+                        && returned::may_observe(module, call.callee)
+                }))
     })
 }
 
@@ -702,7 +732,7 @@ pub(super) fn spin_observation(
     module: &TerminalModule,
     machine: &TerminalMachine,
 ) -> Option<(OperationId, SpinWait)> {
-    if !may_spin(machine) {
+    if !may_spin(module, machine) {
         return None;
     }
     single_cell_wait(module, machine)
@@ -719,7 +749,7 @@ pub(super) fn leading_retry(
     module: &TerminalModule,
     machine: &TerminalMachine,
 ) -> Option<(OperationId, SpinWait)> {
-    if !may_spin(machine) {
+    if !may_spin(module, machine) {
         return None;
     }
     observations::leading_retry(module, machine)
@@ -730,8 +760,8 @@ fn single_cell_wait(
     module: &TerminalModule,
     machine: &TerminalMachine,
 ) -> Option<(OperationId, WaitRule)> {
-    let (equal_trace, equal) = trace(module, machine, Attempt::Exchanged)?;
-    let (different_trace, different) = trace(module, machine, Attempt::Mismatched)?;
+    let (equal_trace, equal) = trace(module, machine, Attempt::Exchanged, true)?;
+    let (different_trace, different) = trace(module, machine, Attempt::Mismatched, true)?;
     if equal_trace.forwarded.is_some()
         || different_trace.forwarded.is_some()
         || equal_trace.read != different_trace.read
@@ -745,7 +775,7 @@ fn single_cell_wait(
         // Failure to commit may retry without another participant. It cannot
         // change the private resident, and a matching cell still permits a
         // commit. Only the mismatching resident can permanently block this loop.
-        let (without_commit, completion) = trace(module, machine, Attempt::Uncommitted)?;
+        let (without_commit, completion) = trace(module, machine, Attempt::Uncommitted, true)?;
         if equal != Completion::Returns
             || completion != Completion::Retries
             || without_commit.read.as_ref() != Some(&read)
@@ -782,7 +812,7 @@ pub(super) fn forwarded_wait(
     module: &TerminalModule,
     machine: &TerminalMachine,
 ) -> Option<ForwardedWait> {
-    let (state, completion) = trace(module, machine, Attempt::Exchanged)?;
+    let (state, completion) = trace(module, machine, Attempt::Exchanged, false)?;
     if completion != Completion::Returns || state.read.is_some() {
         return None;
     }

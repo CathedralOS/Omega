@@ -336,3 +336,69 @@ fn the_returned_case_refines_the_resident_until_another_write() {
         }
     }
 }
+
+#[test]
+fn retry_uses_the_atomic_word_returned_by_a_helper() {
+    let subject = RELEASED.replace(
+        "let prior: u32 = flag.held.swap(1, ReceivePublish);",
+        "let prior: u32 = attempt(flag, 1);",
+    );
+    let subject = format!(
+        "{subject}
+        machine attempt(flag: @Flag, next: u32) -> u32 {{ exchange(flag, next) }}
+        machine exchange(flag: @Flag, next: u32) -> u32 {{
+            let observed: u32 = flag.held.swap(next, ReceivePublish);
+            observed
+        }}"
+    );
+    program::assert_silent_return(&subject);
+    let held = subject.replace("flag.held.store(0, Publish);", "");
+    for options in [&["--check"][..], &["--check", "--floor-only"][..]] {
+        let (outcome, diagnostic) = program::invoke(&held, options);
+        assert!(
+            !outcome.status.success() && diagnostic.contains("synchronization deadlock"),
+            "{diagnostic}"
+        );
+    }
+
+    // This call performs the same exchange but the retry tests a different value.
+    let independent_result = held.replace("            observed\n", "            0\n");
+    assert_ne!(held, independent_result);
+    program::assert_silent_return(&independent_result);
+}
+
+#[test]
+fn an_exchange_through_a_reordered_borrow_updates_only_the_selected_flag() {
+    let source = r#"
+        data Flag { held: AtomicU32; }
+        data Pair { left: Flag; right: Flag; }
+        machine exchange(target: @Flag, other: @Flag, next: u32) -> u32 {
+            let observed: u32 = target.held.swap(next, ReceivePublish);
+            observed
+        }
+        machine attempt(other: @Flag, target: @Flag) -> u32 { exchange(target, other, 1) }
+        machine acquire(pair: @Pair) {
+            let prior: u32 = attempt(@pair.left, @pair.right);
+            transition prior == 1 { true -> acquire(pair), _ -> done() }
+            machine done() {}
+        }
+        machine main() crashes Trap {
+            let mutable pair: Pair;
+            pair.left.held.store(73, Publish);
+            pair.right.held.store(0, Publish);
+            acquire(@pair);
+            let left: u32 = pair.left.held.load(Receive);
+            let right: u32 = pair.right.held.load(Receive);
+            transition left == 73 && right == 1 { true -> done(), _ -> wrong() }
+            machine done() {}
+            machine wrong() { crash Trap; }
+        }
+    "#;
+    program::assert_silent_return(source);
+    let blocked = source.replace("pair.right.held.store(0,", "pair.right.held.store(1,");
+    let (outcome, diagnostic) = program::invoke(&blocked, &["--check"]);
+    assert!(
+        !outcome.status.success() && diagnostic.contains("synchronization deadlock"),
+        "{diagnostic}"
+    );
+}
