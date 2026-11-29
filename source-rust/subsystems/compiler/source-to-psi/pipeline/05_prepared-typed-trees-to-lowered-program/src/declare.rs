@@ -320,24 +320,27 @@ pub(crate) fn declare(
                     .execution
                     .callables
                     .machine_envelope(machine.id);
-                let generic = if envelope.is_none()
-                    && program.is_generic_check_form()
-                    && typed
-                        .machine_by_symbol(*symbol)
-                        .is_some_and(|source| crate::is_generic_template(typed, source))
-                {
-                    Some(
-                        static_reach_summaries
-                            .binary_search_by_key(&machine.id, |row| row.machine)
-                            .ok()
-                            .map(|position| &static_reach_summaries[position].term)
-                            .ok_or("generic template has no retained reach dependency")?,
-                    )
+                // A machine reached while checking an open callable can depend
+                // on a static callback through its owner or a sibling. The
+                // inferred envelope records whether only service reach is open.
+                let generic = if envelope.is_none() && program.is_generic_check_form() {
+                    checking_envelopes
+                        .get(machine.id)
+                        .and_then(Option::as_ref)
+                        .map(|checking| {
+                            let term = static_reach_summaries
+                                .binary_search_by_key(&machine.id, |row| row.machine)
+                                .ok()
+                                .map(|position| &static_reach_summaries[position].term)
+                                .ok_or("generic template has no retained reach dependency")?;
+                            Ok::<_, &'static str>((term, checking))
+                        })
+                        .transpose()?
                 } else {
                     None
                 };
                 let reach = identities_of(
-                    generic.map_or(machine.published_service_ceiling.as_slice(), |term| {
+                    generic.map_or(machine.published_service_ceiling.as_slice(), |(term, _)| {
                         term.concrete.as_slice()
                     }),
                 )?;
@@ -384,7 +387,7 @@ pub(crate) fn declare(
                         .ok_or("a machine has no prepared binder reach row")?,
                     identities,
                 )?;
-                let Some(term) = generic else {
+                let Some((term, checking)) = generic else {
                     if let Some(application) = &mut application
                         && machine
                             .module_invocations()
@@ -446,10 +449,6 @@ pub(crate) fn declare(
                         },
                     );
                 }
-                let checking = checking_envelopes
-                    .get(machine.id)
-                    .and_then(Option::as_ref)
-                    .ok_or("generic template lost its known invocation and operational limits")?;
                 let base_contract = declaration.contract;
                 declaration.contract = terminal_semantics::static_reach::template_commitment(
                     base_contract,
