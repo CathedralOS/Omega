@@ -409,7 +409,7 @@ impl ReplayScope<'_> {
         &mut self,
         machine: MachineId,
         summary: Proposition,
-        exits: &[(semantic_vocabulary::EdgeId, ValueId)],
+        exits: &[semantic_vocabulary::EdgeId],
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
         // This publisher also forms the complete replacement before use.

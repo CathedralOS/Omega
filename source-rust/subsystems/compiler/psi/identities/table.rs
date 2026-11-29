@@ -129,7 +129,7 @@ impl TerminalIdentityTable {
     }
 
     /// The invocation checker established this inferred guarantee at the actual
-    /// scalar returns of this machine. Portable identity tables carry no such rows.
+    /// normal exits of this machine. Portable programs replay their own evidence.
     pub fn proved_private_result(&self, machine: &crate::TerminalMachine, ordinal: usize) -> bool {
         let Ok(index) = u32::try_from(ordinal) else {
             return false;
