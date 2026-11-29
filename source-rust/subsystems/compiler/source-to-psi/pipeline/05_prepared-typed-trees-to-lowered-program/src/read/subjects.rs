@@ -1268,8 +1268,7 @@ pub(super) fn served_trait_header(
     Ok(())
 }
 
-/// The binder telescope of a trait: unbounded types and implementation
-/// binders with exactly one closed bound each, and nothing else.
+/// Check each trait binder before a conformance, parent, or requirement uses it.
 fn served_trait_parameters(
     typed: &crate::source_state::TypedTrees,
     declared: &crate::source_state::trait_definition::TraitDefinition,
@@ -1288,7 +1287,10 @@ fn served_trait_parameters(
             return Err("trait with a bounded type parameter");
         }
         match parameter.kind {
-            TypeParameterKind::Type => {}
+            TypeParameterKind::Type
+            | TypeParameterKind::Machine {
+                contract: crate::source_state::data::MachineParameterContract::RequirementIdentity,
+            } => {}
             TypeParameterKind::Const { type_reference }
                 if crate::source_state::canonical_const_carrier_is_supported(
                     typed,
@@ -1313,7 +1315,7 @@ fn served_trait_parameters(
                     return Err("implementation parameter bounded by an applied trait");
                 }
             }
-            _ => return Err("trait with a value, machine or proposition parameter"),
+            _ => return Err("trait with an unsupported static parameter"),
         }
     }
     if declared.conformance_bounds.len() != implementations {

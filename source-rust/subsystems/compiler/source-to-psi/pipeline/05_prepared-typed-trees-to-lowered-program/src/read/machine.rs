@@ -2740,27 +2740,6 @@ impl<'t> Program<'t> {
                 "declared requirement needs its complete trait application",
             ));
         }
-        // The trait header has checked the constant carrier. Both a static
-        // value and an unconstrained type have already been substituted in
-        // the requirement above; an implementation binder owes separate proof.
-        if span(
-            |span| typed.data_type_parameters.span(span),
-            definition.type_parameters,
-            id,
-            "trait type parameter span",
-        )?
-        .iter()
-        .any(|parameter| {
-            !matches!(
-                parameter.kind,
-                crate::source_state::data::TypeParameterKind::Type
-                    | crate::source_state::data::TypeParameterKind::Const { .. }
-                    | crate::source_state::data::TypeParameterKind::Value { .. }
-                    | crate::source_state::data::TypeParameterKind::Proposition { .. }
-            ) || parameter.bounds != crate::source_state::data::DataProperties::default()
-        }) {
-            return Err(unserved("applied trait parameter eligibility"));
-        }
         if machine.is_public && !definition.is_public {
             return Err(unserved("conformer is more visible than its requirement"));
         }

@@ -8347,6 +8347,26 @@ pub(crate) mod substitution {
         {
             return None;
         }
+        if let Some((owner, requirement)) = program.trait_machine_signature(argument.symbol) {
+            if argument.application.is_some() || argument.evidence_projection.is_some() {
+                return Some(rejected(context));
+            }
+            // This declaration has no executable state. The signature
+            // distinguishes overloads and retains a closed row's application.
+            let name = context.qualify_non_binder_name(
+                program,
+                requirement.symbol,
+                program.symbols.display_path(requirement.symbol, "::"),
+            );
+            let signature = program.trait_requirement_callable_identity_text(owner, requirement);
+            return Some(compound(
+                IndexForm::StaticApplication,
+                [
+                    atom(IndexForm::ConstName, &name),
+                    atom(IndexForm::ConstName, &signature),
+                ],
+            ));
+        }
         let machine = match program.symbols.get(argument.symbol).kind {
             symbols::SymbolKind::Machine => program.machine_by_symbol(argument.symbol),
             symbols::SymbolKind::State => program.machine_holding_state(argument.symbol),
