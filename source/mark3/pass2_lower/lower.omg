@@ -435,31 +435,150 @@ machine tok_len(ts: @|lex|::TokenStream, i: u64) -> u64 {
     }
 }
 
-// --- Decimal integer parser (pure digits, fail-closed on non-digit or overflow) ---
+// --- Integer suffix mapper (delegates parsing to lexer's shared parse_int_span) ---
 
-data ParsedInt [copy] {
-    val: u64;
+machine suffix_to_type(suf_kind: u8) -> u16 {
+    transition {
+        suf_kind == |lex|::INT_SUF_U8  -> |fir|::TY_U8,
+        suf_kind == |lex|::INT_SUF_U16 -> |fir|::TY_U16,
+        suf_kind == |lex|::INT_SUF_U32 -> |fir|::TY_U32,
+        suf_kind == |lex|::INT_SUF_U64 -> |fir|::TY_U64,
+        _ -> |fir|::TY_NONE
+    }
+}
+
+// --- Quoted-byte string escape decoder (\", \\, \n, \r, \t, \0, \xHH) ---
+
+data DecodedBytes {
+    bytes: [u8; 32];
+    len: u64;
     ok: bool;
 }
 
-machine parse_dec_u64(src: @[u8], start: u64, len: u64) -> ParsedInt {
-    transition len > 0 && start <= src.length && len <= src.length - start {
-        true -> step(src, start, len, 0, 0),
-        _ -> ParsedInt { val: 0, ok: false }
+data DecodedStep [copy] {
+    byte: u8;
+    next_i: u64;
+    ok: bool;
+}
+
+machine decode_one_byte(src: @[u8], i: u64, end: u64) -> DecodedStep
+requires i < end, end <= src.length, end <= 1000000000 {
+    let b: u8 = src[i];
+    transition {
+        b == 10 || b == 0 -> DecodedStep { byte: 0, next_i: i, ok: false },
+        b != 92           -> DecodedStep { byte: b, next_i: i + 1, ok: true },
+        i + 1 < end       -> decode_esc(src, i, end),
+        _                 -> DecodedStep { byte: 0, next_i: i, ok: false }
     }
-    machine step(src: @[u8], start: u64, len: u64, i: u64, acc: u64) -> ParsedInt
-    requires start <= src.length, len <= src.length - start {
-        transition i < len {
-            true -> digit(src, start, len, i, acc),
-            _ -> ParsedInt { val: acc, ok: true }
+    machine decode_esc(src: @[u8], i: u64, end: u64) -> DecodedStep
+    requires i < end, i + 1 < end, end <= src.length, end <= 1000000000 {
+        let e: u8 = src[i + 1];
+        transition {
+            e == 34  -> DecodedStep { byte: 34, next_i: i + 2, ok: true }, // \"
+            e == 92  -> DecodedStep { byte: 92, next_i: i + 2, ok: true }, // \\
+            e == 110 -> DecodedStep { byte: 10, next_i: i + 2, ok: true }, // \n
+            e == 114 -> DecodedStep { byte: 13, next_i: i + 2, ok: true }, // \r
+            e == 116 -> DecodedStep { byte: 9,  next_i: i + 2, ok: true }, // \t
+            e == 48  -> DecodedStep { byte: 0,  next_i: i + 2, ok: true }, // \0
+            e == 120 && i + 3 < end -> decode_hex(src, i, end),            // \xHH
+            _        -> DecodedStep { byte: 0, next_i: i, ok: false }
         }
     }
-    machine digit(src: @[u8], start: u64, len: u64, i: u64, acc: u64) -> ParsedInt
-    requires start <= src.length, len <= src.length - start, i < len {
-        let b: u8 = src[start + i];
-        transition b >= 48 && b <= 57 && acc <= 1000000000000000 {
-            true -> step(src, start, len, i + 1, acc * 10 + (b - 48) as u64),
-            _ -> ParsedInt { val: 0, ok: false }
+    machine decode_hex(src: @[u8], i: u64, end: u64) -> DecodedStep
+    requires i < end, i + 3 < end, end <= src.length, end <= 1000000000 {
+        let hi: u64 = |lex|::hex_digit_val(src[i + 2]);
+        let lo: u64 = |lex|::hex_digit_val(src[i + 3]);
+        transition hi < 16 && lo < 16 {
+            true -> DecodedStep { byte: (hi * 16 + lo) as u8, next_i: i + 4, ok: true },
+            _ -> DecodedStep { byte: 0, next_i: i, ok: false }
+        }
+    }
+}
+
+machine push_decoded_byte(out: @mutable DecodedBytes, bv: u8) -> bool {
+    let k: u64 = out.len;
+    transition k < 32 {
+        true -> write_b(out, k, bv),
+        _ -> false
+    }
+    machine write_b(out: @mutable DecodedBytes, k: u64, bv: u8) -> bool
+    requires k < 32 {
+        out.bytes[k] = bv;
+        out.len = k + 1;
+        true
+    }
+}
+
+machine decode_string_lit(src: @[u8], tok_start: u64, tok_len: u64, out: @mutable DecodedBytes) -> bool {
+    out.len = 0;
+    out.ok = false;
+    transition tok_len >= 2 && tok_start <= 500000000 && tok_len <= 500000000 && tok_start <= src.length && tok_len <= src.length - tok_start {
+        true -> check_quotes(src, tok_start, tok_start + tok_len, out),
+        _ -> false
+    }
+    machine check_quotes(src: @[u8], start: u64, end: u64, out: @mutable DecodedBytes) -> bool
+    requires start < end, end <= src.length, end <= 1000000000 {
+        transition start + 1 < end && src[start] == 34 && src[end - 1] == 34 {
+            true -> walk(src, start + 1, end - 1, out),
+            _ -> false
+        }
+    }
+    machine walk(src: @[u8], i: u64, end: u64, out: @mutable DecodedBytes) -> bool
+    requires i <= end, end <= src.length, end <= 1000000000 {
+        transition i < end {
+            true -> step(src, i, end, out),
+            _ -> finish(out)
+        }
+    }
+    machine step(src: @[u8], i: u64, end: u64, out: @mutable DecodedBytes) -> bool
+    requires i < end, end <= src.length, end <= 1000000000 {
+        let st: DecodedStep = decode_one_byte(src, i, end);
+        transition st.ok && st.next_i > i && st.next_i <= end && push_decoded_byte(out, st.byte) {
+            true -> walk(src, st.next_i, end, out),
+            _ -> false
+        }
+    }
+    machine finish(out: @mutable DecodedBytes) -> bool {
+        out.ok = true;
+        true
+    }
+}
+
+// Standalone acyclic helper for emitting one decoded u8 element into a [u8; N] place.
+machine emit_one_u8_field(bv: u64, k: u64, pid: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool {
+    let cur_ic: u64 = ir.inst_count;
+    transition cur_ic < 126 {
+        true -> push_one(bv, k, pid, pos, cur_ic + 1, ir),
+        _ -> |fir|::fail_ir(ir, pos)
+    }
+    machine push_one(bv: u64, k: u64, pid: u64, pos: u64, next_inst_id: u64, ir: @mutable |fir|::FlatIR) -> bool {
+        let vid: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: next_inst_id, src_tok: pos }, pos);
+        let iid1: u64 = match vid > 0 {
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: vid, arg0: 0, arg1: 0, imm: bv, src_tok: pos }, pos),
+            _ -> 0
+        };
+        let iid2: u64 = match iid1 > 0 {
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FIELD_WRITE, type_id: |fir|::TY_U8, dst: pid, arg0: vid, arg1: 0, imm: k, src_tok: pos }, pos),
+            _ -> 0
+        };
+        iid2 > 0
+    }
+}
+
+// Emit all decoded bytes of `dec` into array place `pid` (2-state loop).
+machine emit_decoded_bytes(dec: @DecodedBytes, pid: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool {
+    walk(dec, 0, pid, pos, ir)
+    machine walk(dec: @DecodedBytes, k: u64, pid: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool {
+        transition k < dec.len && k < 32 {
+            true -> step(dec, k, pid, pos, ir),
+            _ -> true
+        }
+    }
+    machine step(dec: @DecodedBytes, k: u64, pid: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> bool
+    requires k < 32 {
+        transition emit_one_u8_field(dec.bytes[k] as u64, k, pid, pos, ir) {
+            true -> walk(dec, k + 1, pid, pos, ir),
+            _ -> false
         }
     }
 }
@@ -498,10 +617,22 @@ machine lower_leaf(src: @[u8], ts: @|lex|::TokenStream, i: u64, base: u64, expec
     }
 
     machine lower_int_lit(src: @[u8], i: u64, pos: u64, len: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
-        let parsed: ParsedInt = parse_dec_u64(src, pos, len);
-        let ty: u16 = match expected_ty == |fir|::TY_NONE { true -> |fir|::TY_U64, _ -> expected_ty };
-        transition parsed.ok && is_int_type(ty) && i < 511 {
-            true -> emit_const(i + 1, pos, parsed.val, ty, ir),
+        let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, pos, len);
+        let sty: u16 = suffix_to_type(parsed.suf_kind);
+        transition parsed.ok && i < 511 {
+            true -> pick_int_ty(i + 1, pos, parsed.val, sty, expected_ty, ir),
+            _ -> err_expr(ir, pos)
+        }
+    }
+
+    machine pick_int_ty(next_i: u64, pos: u64, val: u64, sty: u16, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        transition {
+            sty != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || expected_ty == sty)
+                -> emit_const(next_i, pos, val, sty, ir),
+            sty == |fir|::TY_NONE && expected_ty == |fir|::TY_NONE
+                -> emit_const(next_i, pos, val, |fir|::TY_U64, ir),
+            sty == |fir|::TY_NONE && is_int_type(expected_ty)
+                -> emit_const(next_i, pos, val, expected_ty, ir),
             _ -> err_expr(ir, pos)
         }
     }
@@ -662,7 +793,7 @@ machine lower_borrow_arg(src: @[u8], ts: @|lex|::TokenStream, i: u64, want_mut: 
     }
 }
 
-// Lower a slice call argument `@arr[..]` (OP_MAKE_SLICE) or pass-through `s` (OP_READ).
+// Lower a slice call argument `@arr[..]`, quoted bytes `"..."` (for `@[u8]`), or pass-through `s`.
 machine lower_slice_arg(src: @[u8], ts: @|lex|::TokenStream, i: u64, want_elem: u16, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult {
     let pos: u64 = tok_abs_start(ts, i, base);
     transition {
@@ -670,7 +801,28 @@ machine lower_slice_arg(src: @[u8], ts: @|lex|::TokenStream, i: u64, want_elem: 
             && tok_kind(ts, i + 2) == |lex|::TOK_LBRACKET && tok_kind(ts, i + 3) == |lex|::TOK_DOT2
             && tok_kind(ts, i + 4) == |lex|::TOK_RBRACKET
             -> make_from_arr(src, ts, i, want_elem, pos, base, ir),
+        i < 511 && want_elem == |fir|::TY_U8 && tok_kind(ts, i) == |lex|::TOK_STRING
+            -> make_from_str(src, ts, i, pos, ir),
         _ -> lower_leaf(src, ts, i, base, |fir|::TY_SLICE, ir)
+    }
+    machine make_from_str(src: @[u8], ts: @|lex|::TokenStream, i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires i < 511 {
+        let mutable dec: DecodedBytes;
+        let dec_ok: bool = decode_string_lit(src, pos, tok_len(ts, i), @mutable dec);
+        let arr_pid: u64 = match dec_ok {
+            true -> |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, type_id: |fir|::TY_ARRAY, elem_type: |fir|::TY_U8, name_start: 0, name_len: 0, slot_offset: 0, field_count: dec.len }, pos),
+            _ -> 0
+        };
+        let fill_ok: bool = arr_pid > 0 && emit_decoded_bytes(@dec, arr_pid, pos, ir);
+        let hdr_pid: u64 = match fill_ok {
+            true -> |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 0, type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 0, slot_offset: 0, field_count: 2 }, pos),
+            _ -> 0
+        };
+        let cur_ic: u64 = ir.inst_count;
+        transition hdr_pid > 0 && cur_ic < 127 {
+            true -> emit_ms(i + 1, arr_pid, hdr_pid, dec.len, cur_ic + 1, pos, ir),
+            _ -> err_expr(ir, pos)
+        }
     }
     machine make_from_arr(src: @[u8], ts: @|lex|::TokenStream, i: u64, want_elem: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
     requires i < 506 {
@@ -1138,8 +1290,7 @@ requires i < 505 {
 machine lower_match_expr(src: @[u8], ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
 requires i < 504 {
     let pos: u64 = tok_abs_start(ts, i, base);
-    let lhs_exp: u16 = match tok_kind(ts, i + 1) == |lex|::TOK_INT { true -> |fir|::TY_U64, _ -> |fir|::TY_NONE };
-    let lhs: ExprResult = lower_leaf(src, ts, i + 1, base, lhs_exp, ir);
+    let lhs: ExprResult = lower_leaf(src, ts, i + 1, base, |fir|::TY_NONE, ir);
     transition lhs.val_id > 0 && lhs.next_tok < 506 {
         true -> parse_cmp(src, ts, lhs, pos, base, expected_ty, ir),
         _ -> err_expr(ir, pos)
@@ -1758,7 +1909,7 @@ machine lower_record_init(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
     }
 }
 
-// Lower `let [mutable] a: [T; N];` or `let a: [u8; N] = "ascii";` -> next_tok (0 = fail).
+// Lower `let [mutable] a: [T; N];` or `let a: [u8; N] = "ascii\n\x41";` -> next_tok (0 = fail).
 machine lower_let_array(src: @[u8], ts: @|lex|::TokenStream, lb_i: u64, n_pos: u64, n_len: u64, mut_flag: u8, base: u64, ir: @mutable |fir|::FlatIR) -> u64
 requires lb_i < 503 {
     let et_pos: u64 = tok_abs_start(ts, lb_i + 1, base);
@@ -1766,13 +1917,15 @@ requires lb_i < 503 {
     let ety: u16 = resolve_builtin_type(src, et_pos, et_len);
     let len_pos: u64 = tok_abs_start(ts, lb_i + 3, base);
     let len_len: u64 = tok_len(ts, lb_i + 3);
-    let n_parsed: ParsedInt = parse_dec_u64(src, len_pos, len_len);
+    let n_parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, len_pos, len_len);
     let hdr_ok: bool = tok_kind(ts, lb_i + 1) == |lex|::TOK_IDENT
         && tok_kind(ts, lb_i + 2) == |lex|::TOK_SEMI
         && tok_kind(ts, lb_i + 3) == |lex|::TOK_INT
         && tok_kind(ts, lb_i + 4) == |lex|::TOK_RBRACKET
         && ety != |fir|::TY_NONE
-        && n_parsed.ok && n_parsed.val > 0 && n_parsed.val <= 32;
+        && n_parsed.ok
+        && (n_parsed.suf_kind == |lex|::INT_SUF_NONE || n_parsed.suf_kind == |lex|::INT_SUF_U64)
+        && n_parsed.val > 0 && n_parsed.val <= 32;
     transition {
         hdr_ok && tok_kind(ts, lb_i + 5) == |lex|::TOK_SEMI
             -> alloc_arr(lb_i + 6, n_pos, n_len, mut_flag, ety, n_parsed.val, ir),
@@ -1791,45 +1944,15 @@ requires lb_i < 503 {
     requires arr_len <= 32 {
         let s_pos: u64 = tok_abs_start(ts, str_i, base);
         let s_len: u64 = tok_len(ts, str_i);
-        let pid: u64 = match s_len == arr_len + 2 && s_pos <= 1000000000 && s_pos < src.length && s_len <= src.length - s_pos {
+        let mutable dec: DecodedBytes;
+        let dec_ok: bool = decode_string_lit(src, s_pos, s_len, @mutable dec);
+        let pid: u64 = match dec_ok && dec.len == arr_len {
             true -> |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: mut_flag, type_id: |fir|::TY_ARRAY, elem_type: |fir|::TY_U8, name_start: n_pos, name_len: n_len, slot_offset: 0, field_count: arr_len }, n_pos),
             _ -> 0
         };
-        transition pid > 0 && s_pos <= 1000000000 && s_pos + 1 <= src.length && arr_len <= src.length - (s_pos + 1) {
-            true -> fill_bytes(src, s_pos + 1, arr_len, 0, pid, next_i, n_pos, ir),
+        transition pid > 0 && emit_decoded_bytes(@dec, pid, n_pos, ir) {
+            true -> next_i,
             _ -> fail_zero(ir, n_pos)
-        }
-    }
-    machine fill_bytes(src: @[u8], base_b: u64, arr_len: u64, k: u64, pid: u64, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
-    requires base_b <= src.length, arr_len <= src.length - base_b, arr_len <= 32 {
-        transition k < arr_len {
-            true -> emit_byte(src, base_b, arr_len, k, pid, next_i, pos, ir),
-            _ -> next_i
-        }
-    }
-    machine emit_byte(src: @[u8], base_b: u64, arr_len: u64, k: u64, pid: u64, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
-    requires base_b <= src.length, arr_len <= src.length - base_b, arr_len <= 32, k < arr_len {
-        let bv: u64 = src[base_b + k] as u64;
-        let cur_ic: u64 = ir.inst_count;
-        transition cur_ic < 126 {
-            true -> push_b(src, base_b, arr_len, k, pid, next_i, pos, bv, cur_ic + 1, ir),
-            _ -> fail_zero(ir, pos)
-        }
-    }
-    machine push_b(src: @[u8], base_b: u64, arr_len: u64, k: u64, pid: u64, next_i: u64, pos: u64, bv: u64, next_inst_id: u64, ir: @mutable |fir|::FlatIR) -> u64
-    requires base_b <= src.length, arr_len <= src.length - base_b, arr_len <= 32, k < arr_len {
-        let vid: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: next_inst_id, src_tok: pos }, pos);
-        let iid1: u64 = match vid > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: vid, arg0: 0, arg1: 0, imm: bv, src_tok: pos }, pos),
-            _ -> 0
-        };
-        let iid2: u64 = match iid1 > 0 {
-            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_FIELD_WRITE, type_id: |fir|::TY_U8, dst: pid, arg0: vid, arg1: 0, imm: k, src_tok: pos }, pos),
-            _ -> 0
-        };
-        transition iid2 > 0 {
-            true -> fill_bytes(src, base_b, arr_len, k + 1, pid, next_i, pos, ir),
-            _ -> 0
         }
     }
 }

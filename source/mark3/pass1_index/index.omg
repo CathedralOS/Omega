@@ -326,30 +326,39 @@ machine find_param_index(src: @[u8], prog: @|arena|::ProgramArena, first_p: u64,
     }
 }
 
-data ParsedBound [copy] {
-    val: u64;
-    ok: bool;
+machine span_eq_lit(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool {
+    transition len == lit.length && start <= src.length && len <= src.length - start {
+        true -> cmp(src, start, lit, 0),
+        _ -> false
+    }
+    machine cmp(src: @[u8], start: u64, lit: @[u8], i: u64) -> bool
+    requires start <= src.length, lit.length <= src.length - start {
+        transition i < lit.length {
+            true -> step(src, start, lit, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], start: u64, lit: @[u8], i: u64) -> bool
+    requires start <= src.length, lit.length <= src.length - start, i < lit.length {
+        transition src[start + i] == lit[i] {
+            true -> cmp(src, start, lit, i + 1),
+            _ -> false
+        }
+    }
 }
 
-machine parse_u64_span(src: @[u8], start: u64, len: u64) -> ParsedBound {
-    transition len > 0 && start <= src.length && len <= src.length - start {
-        true -> step(src, start, len, 0, 0),
-        _ -> ParsedBound { val: 0, ok: false }
-    }
-    machine step(src: @[u8], start: u64, len: u64, i: u64, acc: u64) -> ParsedBound
-    requires start <= src.length, len <= src.length - start {
-        transition i < len {
-            true -> digit(src, start, len, i, acc),
-            _ -> ParsedBound { val: acc, ok: true }
-        }
-    }
-    machine digit(src: @[u8], start: u64, len: u64, i: u64, acc: u64) -> ParsedBound
-    requires start <= src.length, len <= src.length - start, i < len {
-        let b: u8 = src[start + i];
-        transition b >= 48 && b <= 57 && acc <= 1000000000000000 {
-            true -> step(src, start, len, i + 1, acc * 10 + (b - 48) as u64),
-            _ -> ParsedBound { val: 0, ok: false }
-        }
+machine const_suffix_ok(src: @[u8], t_s: u64, t_l: u64, suf_kind: u8) -> bool {
+    let t_u8: [u8; 2] = "u8";
+    let t_u16: [u8; 3] = "u16";
+    let t_u32: [u8; 3] = "u32";
+    let t_u64: [u8; 3] = "u64";
+    transition {
+        suf_kind == |lex|::INT_SUF_NONE -> true,
+        suf_kind == |lex|::INT_SUF_U8   -> span_eq_lit(src, t_s, t_l, @t_u8[..]),
+        suf_kind == |lex|::INT_SUF_U16  -> span_eq_lit(src, t_s, t_l, @t_u16[..]),
+        suf_kind == |lex|::INT_SUF_U32  -> span_eq_lit(src, t_s, t_l, @t_u32[..]),
+        suf_kind == |lex|::INT_SUF_U64  -> span_eq_lit(src, t_s, t_l, @t_u64[..]),
+        _ -> false
     }
 }
 
@@ -390,7 +399,7 @@ machine scan_one_req(src: @[u8], ts: @|lex|::TokenStream, i: u64, first_p: u64, 
 
     machine resolve_and_push(src: @[u8], next_i: u64, req_op: u8, p_s: u64, p_l: u64, v_s: u64, v_l: u64, first_p: u64, p_cnt: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let pidx: u64 = find_param_index(src, prog, first_p, p_cnt, p_s, p_l);
-        let bnd: ParsedBound = parse_u64_span(src, v_s, v_l);
+        let bnd: |lex|::ParsedInt = |lex|::parse_int_span(src, v_s, v_l);
         transition pidx > 0 && bnd.ok {
             true -> push_it(next_i, req_op, pidx, bnd.val, p_s, prog),
             _ -> fail_zero(prog, p_s)
@@ -598,14 +607,15 @@ requires idx < 505 {
     let t_l: u64 = ts.tokens[idx + 3].len;
     let v_s: u64 = tok_start(ts, idx + 5);
     let v_l: u64 = ts.tokens[idx + 5].len;
-    let parsed: ParsedBound = parse_u64_span(src, v_s, v_l);
+    let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, v_s, v_l);
+    let suf_ok: bool = const_suffix_ok(src, t_s, t_l, parsed.suf_kind);
     transition tok_kind(ts, idx + 1) == |lex|::TOK_IDENT
         && tok_kind(ts, idx + 2) == |lex|::TOK_COLON
         && tok_kind(ts, idx + 3) == |lex|::TOK_IDENT
         && tok_kind(ts, idx + 4) == |lex|::TOK_EQ
         && tok_kind(ts, idx + 5) == |lex|::TOK_INT
         && tok_kind(ts, idx + 6) == |lex|::TOK_SEMI
-        && parsed.ok
+        && parsed.ok && suf_ok
     {
         true -> push_c(idx + 7, flags, n_s, n_l, t_s, t_l, parsed.val, prog),
         _ -> fail_zero(prog, n_s)

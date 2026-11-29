@@ -339,7 +339,8 @@ public machine compile_indexed_to_pe64(
     img: @mutable Pe64Image
 ) -> bool {
     |emit|::reset_output(out);
-    reset_pe64(img);
+    img.len = 0;
+    img.ok = false;
     transition prog.ok {
         true -> emit_all(src, ts, prog, 1, 0, ir, cs, out, img),
         _ -> false
@@ -396,7 +397,8 @@ public machine compile_program_to_pe64(
     }
     machine fail_clean(out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
         |emit|::reset_output(out);
-        reset_pe64(img);
+        img.len = 0;
+        img.ok = false;
         false
     }
 }

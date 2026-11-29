@@ -209,6 +209,160 @@ machine span_eq(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool {
     }
 }
 
+public const INT_SUF_NONE: u8 = 0;
+public const INT_SUF_U8: u8 = 1;
+public const INT_SUF_U16: u8 = 2;
+public const INT_SUF_U32: u8 = 3;
+public const INT_SUF_U64: u8 = 4;
+
+public data ParsedInt [copy] {
+    val: u64;
+    suf_kind: u8; // INT_SUF_* constant
+    ok: bool;
+}
+
+machine is_radix_digit(b: u8, radix: u64) -> bool {
+    transition {
+        radix == 2  -> (b == 48 || b == 49),
+        radix == 8  -> (b >= 48 && b <= 55),
+        radix == 16 -> is_hex_digit(b),
+        _           -> is_digit(b)
+    }
+}
+
+public machine hex_digit_val(b: u8) -> u64 {
+    transition {
+        b >= 48 && b <= 57  -> (b - 48) as u64,
+        b >= 65 && b <= 70  -> (b - 55) as u64,
+        b >= 97 && b <= 102 -> (b - 87) as u64,
+        _ -> 16
+    }
+}
+
+machine parse_suffix_kind(src: @[u8], start: u64, len: u64) -> u8 {
+    let s_u8: [u8; 2] = "u8";
+    let s_u16: [u8; 3] = "u16";
+    let s_u32: [u8; 3] = "u32";
+    let s_u64: [u8; 3] = "u64";
+    transition {
+        span_eq(src, start, len, @s_u8[..])  -> INT_SUF_U8,
+        span_eq(src, start, len, @s_u16[..]) -> INT_SUF_U16,
+        span_eq(src, start, len, @s_u32[..]) -> INT_SUF_U32,
+        span_eq(src, start, len, @s_u64[..]) -> INT_SUF_U64,
+        _ -> INT_SUF_NONE
+    }
+}
+
+// Validate decimal, 0x, 0b, 0o integer spellings with `_` separators and optional u8/u16/u32/u64 suffix.
+machine validate_int_token(src: @[u8], start: u64, len: u64) -> bool {
+    transition len > 0 && start <= src.length && len <= src.length - start {
+        true -> check_prefix(src, start, start + len),
+        _ -> false
+    }
+    machine check_prefix(src: @[u8], start: u64, end: u64) -> bool
+    requires start < end, end <= src.length {
+        transition start + 1 < end && src[start] == 48 {
+            true -> pick_radix(src, start, end),
+            _ -> walk(src, start, end, 10, false)
+        }
+    }
+    machine pick_radix(src: @[u8], start: u64, end: u64) -> bool
+    requires start < end, start + 1 < end, end <= src.length {
+        let p: u8 = src[start + 1];
+        transition {
+            p == 120 -> walk(src, start + 2, end, 16, false), // '0x'
+            p == 98  -> walk(src, start + 2, end, 2, false),  // '0b'
+            p == 111 -> walk(src, start + 2, end, 8, false),  // '0o'
+            _        -> walk(src, start, end, 10, false)
+        }
+    }
+    machine walk(src: @[u8], i: u64, end: u64, radix: u64, has_digit: bool) -> bool
+    requires i <= end, end <= src.length {
+        transition i < end {
+            true -> step(src, i, end, radix, has_digit),
+            _ -> has_digit
+        }
+    }
+    machine step(src: @[u8], i: u64, end: u64, radix: u64, has_digit: bool) -> bool
+    requires i < end, end <= src.length {
+        let b: u8 = src[i];
+        transition {
+            b == 95 -> walk(src, i + 1, end, radix, has_digit),
+            is_radix_digit(b, radix) -> walk(src, i + 1, end, radix, true),
+            b == 117 -> (has_digit && parse_suffix_kind(src, i, end - i) != INT_SUF_NONE),
+            _ -> false
+        }
+    }
+}
+
+machine acc_radix_byte(acc: u64, radix: u64, b: u8) -> ParsedInt {
+    let d: u64 = hex_digit_val(b);
+    transition {
+        radix == 16 && d < 16 && acc <= 1152921504606846975
+            -> ParsedInt { val: acc * 16 + d, suf_kind: INT_SUF_NONE, ok: true },
+        radix == 10 && d < 10 && acc < 1844674407370955161
+            -> ParsedInt { val: acc * 10 + d, suf_kind: INT_SUF_NONE, ok: true },
+        radix == 10 && acc == 1844674407370955161 && d <= 5
+            -> ParsedInt { val: acc * 10 + d, suf_kind: INT_SUF_NONE, ok: true },
+        radix == 8 && d < 8 && acc <= 2305843009213693951
+            -> ParsedInt { val: acc * 8 + d, suf_kind: INT_SUF_NONE, ok: true },
+        radix == 2 && d < 2 && acc <= 9223372036854775807
+            -> ParsedInt { val: acc * 2 + d, suf_kind: INT_SUF_NONE, ok: true },
+        _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
+    }
+}
+
+// Parse decimal, 0x, 0b, 0o integer literal with `_` separators, exact u64 overflow check, and optional suffix.
+public machine parse_int_span(src: @[u8], start: u64, len: u64) -> ParsedInt {
+    transition len > 0 && start <= src.length && len <= src.length - start {
+        true -> check_prefix(src, start, start + len),
+        _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
+    }
+    machine check_prefix(src: @[u8], start: u64, end: u64) -> ParsedInt
+    requires start < end, end <= src.length {
+        transition start + 1 < end && src[start] == 48 {
+            true -> pick_radix(src, start, end),
+            _ -> walk(src, start, end, 10, 0, false)
+        }
+    }
+    machine pick_radix(src: @[u8], start: u64, end: u64) -> ParsedInt
+    requires start < end, start + 1 < end, end <= src.length {
+        let p: u8 = src[start + 1];
+        transition {
+            p == 120 -> walk(src, start + 2, end, 16, 0, false),
+            p == 98  -> walk(src, start + 2, end, 2, 0, false),
+            p == 111 -> walk(src, start + 2, end, 8, 0, false),
+            _        -> walk(src, start, end, 10, 0, false)
+        }
+    }
+    machine walk(src: @[u8], i: u64, end: u64, radix: u64, acc: u64, has_digit: bool) -> ParsedInt
+    requires i <= end, end <= src.length {
+        transition i < end {
+            true -> step(src, i, end, radix, acc, has_digit),
+            _ -> ParsedInt { val: acc, suf_kind: INT_SUF_NONE, ok: has_digit }
+        }
+    }
+    machine step(src: @[u8], i: u64, end: u64, radix: u64, acc: u64, has_digit: bool) -> ParsedInt
+    requires i < end, end <= src.length {
+        let b: u8 = src[i];
+        let next_p: ParsedInt = acc_radix_byte(acc, radix, b);
+        transition {
+            b == 95   -> walk(src, i + 1, end, radix, acc, has_digit),
+            next_p.ok -> walk(src, i + 1, end, radix, next_p.val, true),
+            b == 117  -> finish_suffix(src, i, end, acc, has_digit),
+            _         -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
+        }
+    }
+    machine finish_suffix(src: @[u8], i: u64, end: u64, acc: u64, has_digit: bool) -> ParsedInt
+    requires i < end, end <= src.length {
+        let sk: u8 = parse_suffix_kind(src, i, end - i);
+        transition has_digit && sk != INT_SUF_NONE {
+            true -> ParsedInt { val: acc, suf_kind: sk, ok: true },
+            _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
+        }
+    }
+}
+
 // @Speed[2026-11-28]: Linear check over 20 keywords compares length first inside
 // span_eq, so most mismatches reject in one integer compare. Only switch to a
 // length-bucketed dispatch if /perfaware profiling flags keyword classification.
@@ -345,9 +499,10 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
     }
     machine emit_int(src: @[u8], start: u64, end: u64, ts: @mutable TokenStream) -> bool
     requires start <= end, end <= src.length {
-        transition push_token(ts, TOK_INT, start, end - start) {
+        let len: u64 = end - start;
+        transition validate_int_token(src, start, len) && push_token(ts, TOK_INT, start, len) {
             true -> next_tok(src, end, ts),
-            _ -> false
+            _ -> fail_at(ts, start)
         }
     }
 

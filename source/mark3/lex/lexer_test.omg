@@ -99,6 +99,32 @@ machine test_lex_neg_unterminated(ts: @mutable |lex|::TokenStream) -> bool {
     r1 && r2
 }
 
+machine test_lex_int_radix_and_suffixes(ts: @mutable |lex|::TokenStream) -> bool {
+    let src: [u8; 48] = "0xFF 0x1_0000u32 0b1010_0101u8 0o755u16 1_000u64";
+    let ok: bool = |lex|::lex_slice(@src[..], ts);
+    ok
+        && ts.count == 5
+        && ts.tokens[1].kind == |lex|::TOK_INT
+        && ts.tokens[2].kind == |lex|::TOK_INT
+        && ts.tokens[3].kind == |lex|::TOK_INT
+        && ts.tokens[4].kind == |lex|::TOK_INT
+        && ts.tokens[5].kind == |lex|::TOK_INT
+}
+
+machine test_lex_neg_bad_int_literals(ts: @mutable |lex|::TokenStream) -> bool {
+    let s1: [u8; 2] = "0x";
+    let s2: [u8; 3] = "0b2";
+    let s3: [u8; 3] = "0o8";
+    let s4: [u8; 5] = "42u12";
+    let s5: [u8; 5] = "0x_u8";
+    let r1: bool = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 0;
+    let r2: bool = !|lex|::lex_slice(@s2[..], ts) && !ts.ok && ts.err_pos == 0;
+    let r3: bool = !|lex|::lex_slice(@s3[..], ts) && !ts.ok && ts.err_pos == 0;
+    let r4: bool = !|lex|::lex_slice(@s4[..], ts) && !ts.ok && ts.err_pos == 0;
+    let r5: bool = !|lex|::lex_slice(@s5[..], ts) && !ts.ok && ts.err_pos == 0;
+    r1 && r2 && r3 && r4 && r5
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream) -> bool {
     |lex|::lifecycle_example()
         && test_lex_empty(ts)
@@ -110,4 +136,6 @@ public machine run_all(ts: @mutable |lex|::TokenStream) -> bool {
         && test_lex_neg_bad_escapes(ts)
         && test_lex_neg_whitespace_and_illegal(ts)
         && test_lex_neg_unterminated(ts)
+        && test_lex_int_radix_and_suffixes(ts)
+        && test_lex_neg_bad_int_literals(ts)
 }
