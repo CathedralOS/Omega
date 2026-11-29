@@ -3484,17 +3484,34 @@ fn decide_identity(
 
 pub(crate) struct CachedArrivalEvidence {
     goal: Proposition,
-    assumptions: Vec<Proposition>,
-    axioms: Vec<Proposition>,
+    used_assumptions: Vec<Proposition>,
+    used_axioms: Vec<Proposition>,
     certificate: CertificateEnvelope,
     fact: AcceptedFact,
 }
 
 impl CachedArrivalEvidence {
-    fn matches(&self, goal: &Proposition, hypotheses: &Hypotheses) -> bool {
-        self.goal == *goal
-            && self.assumptions == hypotheses.assumptions
-            && self.axioms == hypotheses.axioms
+    fn resolve(&self, goal: &Proposition, hypotheses: &Hypotheses) -> Option<Evidence> {
+        if self.goal != *goal {
+            return None;
+        }
+        let mut assumption_rows = Vec::with_capacity(self.used_assumptions.len());
+        for needed in &self.used_assumptions {
+            let pos = hypotheses.assumptions.iter().position(|p| p == needed)?;
+            assumption_rows.push(hypotheses.assumption_rows[pos]);
+        }
+        let mut axiom_rows = Vec::with_capacity(self.used_axioms.len());
+        for needed in &self.used_axioms {
+            let pos = hypotheses.axioms.iter().position(|p| p == needed)?;
+            axiom_rows.push(hypotheses.axiom_rows[pos]);
+        }
+        Some(Evidence {
+            goal: goal.clone(),
+            assumptions: assumption_rows,
+            axioms: axiom_rows,
+            certificate: self.certificate.clone(),
+            fact: self.fact.clone(),
+        })
     }
 }
 
@@ -3523,22 +3540,29 @@ pub(crate) fn decide_indexed_cached(
         guard
             .get(slot)
             .and_then(|entry| entry.as_ref())
-            .filter(|entry| entry.matches(goal, hypotheses))
-            .map(|entry| Evidence {
-                goal: goal.clone(),
-                assumptions: hypotheses.assumption_rows.clone(),
-                axioms: hypotheses.axiom_rows.clone(),
-                certificate: entry.certificate.clone(),
-                fact: entry.fact.clone(),
-            })
+            .and_then(|entry| entry.resolve(goal, hypotheses))
     };
     let store = |goal: &Proposition, hypotheses: &Hypotheses, evidence: &Evidence| {
+        let mut used_assumptions = Vec::with_capacity(evidence.assumptions.len());
+        for row in &evidence.assumptions {
+            let Some(pos) = hypotheses.assumption_rows.iter().position(|r| r == row) else {
+                return;
+            };
+            used_assumptions.push(hypotheses.assumptions[pos].clone());
+        }
+        let mut used_axioms = Vec::with_capacity(evidence.axioms.len());
+        for row in &evidence.axioms {
+            let Some(pos) = hypotheses.axiom_rows.iter().position(|r| r == row) else {
+                return;
+            };
+            used_axioms.push(hypotheses.axioms[pos].clone());
+        }
         let mut guard = cache.lock().expect("verified arrivals cache");
         if let Some(cell) = guard.get_mut(slot) {
             *cell = Some(CachedArrivalEvidence {
                 goal: goal.clone(),
-                assumptions: hypotheses.assumptions.clone(),
-                axioms: hypotheses.axioms.clone(),
+                used_assumptions,
+                used_axioms,
                 certificate: evidence.certificate.clone(),
                 fact: evidence.fact.clone(),
             });
@@ -4779,6 +4803,563 @@ pub(crate) fn hypotheses(
     })
 }
 
+/// Collect every ambient assumption index (`< ambient_count`) and graph axiom
+/// index (`< graph_axiom_count`) referenced by `node`. Returns `false` if a
+/// rule with non-standard indexing is present so the caller keeps the full
+/// hypotheses intact.
+fn collect_referenced_indices(
+    node: &terminal_psi::ProofNode,
+    ambient_count: usize,
+    graph_axiom_count: usize,
+    assumptions: &mut Vec<usize>,
+    axioms: &mut Vec<usize>,
+) -> bool {
+    use terminal_psi::ProofRule;
+    match &node.rule {
+        ProofRule::IntegerFloatExact
+        | ProofRule::StructuralCaseExhaustion
+        | ProofRule::Primitive(_) => true,
+        ProofRule::Assumption { index } => {
+            if *index < ambient_count {
+                assumptions.push(*index);
+            }
+            true
+        }
+        ProofRule::SemanticAxiom { index } => {
+            if *index < graph_axiom_count {
+                axioms.push(*index);
+            }
+            true
+        }
+        ProofRule::FloatIntegerConversion { premise, computed } => {
+            collect_referenced_indices(
+                premise,
+                ambient_count,
+                graph_axiom_count,
+                assumptions,
+                axioms,
+            ) && computed.as_deref().is_none_or(|c| {
+                collect_referenced_indices(c, ambient_count, graph_axiom_count, assumptions, axioms)
+            })
+        }
+        ProofRule::ValueEqualityTransport {
+            premise,
+            equalities,
+        } => {
+            collect_referenced_indices(
+                premise,
+                ambient_count,
+                graph_axiom_count,
+                assumptions,
+                axioms,
+            ) && equalities.iter().all(|e| {
+                collect_referenced_indices(e, ambient_count, graph_axiom_count, assumptions, axioms)
+            })
+        }
+        ProofRule::PredicateDenotation { premise }
+        | ProofRule::DisjunctionIntroduction {
+            disjunct: premise, ..
+        }
+        | ProofRule::ImplicationIntroduction { body: premise }
+        | ProofRule::EqualitySymmetry { equality: premise }
+        | ProofRule::IntegerOrderWeakening { relation: premise }
+        | ProofRule::IntegerOrderDiscreteness { relation: premise }
+        | ProofRule::IntegerMathOrderTranslation {
+            relation: premise, ..
+        }
+        | ProofRule::IntegerPowerOfTwoOrder { order: premise } => collect_referenced_indices(
+            premise,
+            ambient_count,
+            graph_axiom_count,
+            assumptions,
+            axioms,
+        ),
+        ProofRule::ConjunctionElimination { conjunction, .. } => collect_referenced_indices(
+            conjunction,
+            ambient_count,
+            graph_axiom_count,
+            assumptions,
+            axioms,
+        ),
+        ProofRule::ConjunctionIntroduction(nodes)
+        | ProofRule::IeeeFloatOrderChain(nodes)
+        | ProofRule::FloatMeaningNormalization(nodes) => nodes.iter().all(|n| {
+            collect_referenced_indices(n, ambient_count, graph_axiom_count, assumptions, axioms)
+        }),
+        ProofRule::DisjunctionElimination {
+            disjunction,
+            branches,
+        } => {
+            collect_referenced_indices(
+                disjunction,
+                ambient_count,
+                graph_axiom_count,
+                assumptions,
+                axioms,
+            ) && branches.iter().all(|b| {
+                collect_referenced_indices(b, ambient_count, graph_axiom_count, assumptions, axioms)
+            })
+        }
+        ProofRule::ImplicationElimination {
+            implication: a,
+            premise: b,
+        }
+        | ProofRule::EqualityTransitivity {
+            left_equals_middle: a,
+            middle_equals_right: b,
+        }
+        | ProofRule::IntegerOrderAntisymmetry {
+            forward: a,
+            backward: b,
+        }
+        | ProofRule::IntegerSubtractOrder {
+            difference: a,
+            positive: b,
+        }
+        | ProofRule::IntegerAddOrder {
+            sum: a,
+            positive: b,
+        }
+        | ProofRule::IntegerLessOrEqualTransitivity {
+            left_less_or_equal_middle: a,
+            middle_less_or_equal_right: b,
+        }
+        | ProofRule::IntegerStrictOrderTransitivity {
+            left_to_middle: a,
+            middle_to_right: b,
+        }
+        | ProofRule::IntegerOrderSubstitution {
+            relation: a,
+            equality: b,
+            ..
+        } => {
+            collect_referenced_indices(a, ambient_count, graph_axiom_count, assumptions, axioms)
+                && collect_referenced_indices(
+                    b,
+                    ambient_count,
+                    graph_axiom_count,
+                    assumptions,
+                    axioms,
+                )
+        }
+        ProofRule::IntegerSubtractAntitone {
+            smaller,
+            larger,
+            order,
+        } => {
+            collect_referenced_indices(
+                smaller,
+                ambient_count,
+                graph_axiom_count,
+                assumptions,
+                axioms,
+            ) && collect_referenced_indices(
+                larger,
+                ambient_count,
+                graph_axiom_count,
+                assumptions,
+                axioms,
+            ) && collect_referenced_indices(
+                order,
+                ambient_count,
+                graph_axiom_count,
+                assumptions,
+                axioms,
+            )
+        }
+        ProofRule::IntegerAffineBound {
+            root_bound,
+            witness,
+        } => {
+            for &idx in &witness.definition_axioms {
+                if idx < graph_axiom_count {
+                    axioms.push(idx);
+                }
+            }
+            for idx in witness.literal_axioms.iter().flatten().copied() {
+                if idx < graph_axiom_count {
+                    axioms.push(idx);
+                }
+            }
+            collect_referenced_indices(
+                root_bound,
+                ambient_count,
+                graph_axiom_count,
+                assumptions,
+                axioms,
+            )
+        }
+        ProofRule::IntegerExactAddDefinitionBound {
+            left_bound,
+            right_bound,
+            definition_axiom,
+        }
+        | ProofRule::IntegerExactSubtractDefinitionBound {
+            left_bound,
+            right_bound,
+            definition_axiom,
+        } => {
+            if *definition_axiom < graph_axiom_count {
+                axioms.push(*definition_axiom);
+            }
+            collect_referenced_indices(
+                left_bound,
+                ambient_count,
+                graph_axiom_count,
+                assumptions,
+                axioms,
+            ) && collect_referenced_indices(
+                right_bound,
+                ambient_count,
+                graph_axiom_count,
+                assumptions,
+                axioms,
+            )
+        }
+        ProofRule::IntegerCastBound {
+            root_bound,
+            witness,
+        } => {
+            for &idx in &witness.definition_axioms {
+                if idx < graph_axiom_count {
+                    axioms.push(idx);
+                }
+            }
+            collect_referenced_indices(
+                root_bound,
+                ambient_count,
+                graph_axiom_count,
+                assumptions,
+                axioms,
+            )
+        }
+        ProofRule::IntegerCorrelatedForbiddenRoots { .. } => false,
+    }
+}
+
+fn remap_proof_indices(
+    node: &mut terminal_psi::ProofNode,
+    old_ambient: usize,
+    old_graph_axioms: usize,
+    kept_assumptions: &[usize],
+    kept_axioms: &[usize],
+) {
+    use terminal_psi::ProofRule;
+    let map_assumption = |index: &mut usize| {
+        if *index < old_ambient {
+            *index = kept_assumptions
+                .binary_search(index)
+                .expect("collected ambient assumption index");
+        } else {
+            *index = kept_assumptions.len() + (*index - old_ambient);
+        }
+    };
+    let map_axiom = |index: &mut usize| {
+        if *index < old_graph_axioms {
+            *index = kept_axioms
+                .binary_search(index)
+                .expect("collected graph axiom index");
+        } else {
+            *index = kept_axioms.len() + (*index - old_graph_axioms);
+        }
+    };
+    match &mut node.rule {
+        ProofRule::IntegerFloatExact
+        | ProofRule::StructuralCaseExhaustion
+        | ProofRule::Primitive(_)
+        | ProofRule::IntegerCorrelatedForbiddenRoots { .. } => {}
+        ProofRule::Assumption { index } => map_assumption(index),
+        ProofRule::SemanticAxiom { index } => map_axiom(index),
+        ProofRule::FloatIntegerConversion { premise, computed } => {
+            remap_proof_indices(
+                premise,
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+            if let Some(c) = computed {
+                remap_proof_indices(
+                    c,
+                    old_ambient,
+                    old_graph_axioms,
+                    kept_assumptions,
+                    kept_axioms,
+                );
+            }
+        }
+        ProofRule::ValueEqualityTransport {
+            premise,
+            equalities,
+        } => {
+            remap_proof_indices(
+                premise,
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+            for e in equalities {
+                remap_proof_indices(
+                    e,
+                    old_ambient,
+                    old_graph_axioms,
+                    kept_assumptions,
+                    kept_axioms,
+                );
+            }
+        }
+        ProofRule::PredicateDenotation { premise }
+        | ProofRule::DisjunctionIntroduction {
+            disjunct: premise, ..
+        }
+        | ProofRule::ImplicationIntroduction { body: premise }
+        | ProofRule::EqualitySymmetry { equality: premise }
+        | ProofRule::IntegerOrderWeakening { relation: premise }
+        | ProofRule::IntegerOrderDiscreteness { relation: premise }
+        | ProofRule::IntegerMathOrderTranslation {
+            relation: premise, ..
+        }
+        | ProofRule::IntegerPowerOfTwoOrder { order: premise } => {
+            remap_proof_indices(
+                premise,
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+        }
+        ProofRule::ConjunctionElimination { conjunction, .. } => {
+            remap_proof_indices(
+                std::sync::Arc::make_mut(conjunction),
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+        }
+        ProofRule::ConjunctionIntroduction(nodes)
+        | ProofRule::IeeeFloatOrderChain(nodes)
+        | ProofRule::FloatMeaningNormalization(nodes) => {
+            for n in nodes {
+                remap_proof_indices(
+                    n,
+                    old_ambient,
+                    old_graph_axioms,
+                    kept_assumptions,
+                    kept_axioms,
+                );
+            }
+        }
+        ProofRule::DisjunctionElimination {
+            disjunction,
+            branches,
+        } => {
+            remap_proof_indices(
+                disjunction,
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+            for b in branches {
+                remap_proof_indices(
+                    b,
+                    old_ambient,
+                    old_graph_axioms,
+                    kept_assumptions,
+                    kept_axioms,
+                );
+            }
+        }
+        ProofRule::ImplicationElimination {
+            implication: a,
+            premise: b,
+        }
+        | ProofRule::EqualityTransitivity {
+            left_equals_middle: a,
+            middle_equals_right: b,
+        }
+        | ProofRule::IntegerOrderAntisymmetry {
+            forward: a,
+            backward: b,
+        }
+        | ProofRule::IntegerSubtractOrder {
+            difference: a,
+            positive: b,
+        }
+        | ProofRule::IntegerAddOrder {
+            sum: a,
+            positive: b,
+        }
+        | ProofRule::IntegerLessOrEqualTransitivity {
+            left_less_or_equal_middle: a,
+            middle_less_or_equal_right: b,
+        }
+        | ProofRule::IntegerStrictOrderTransitivity {
+            left_to_middle: a,
+            middle_to_right: b,
+        }
+        | ProofRule::IntegerOrderSubstitution {
+            relation: a,
+            equality: b,
+            ..
+        } => {
+            remap_proof_indices(
+                a,
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+            remap_proof_indices(
+                b,
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+        }
+        ProofRule::IntegerSubtractAntitone {
+            smaller,
+            larger,
+            order,
+        } => {
+            remap_proof_indices(
+                smaller,
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+            remap_proof_indices(
+                larger,
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+            remap_proof_indices(
+                order,
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+        }
+        ProofRule::IntegerAffineBound {
+            root_bound,
+            witness,
+        } => {
+            for idx in &mut witness.definition_axioms {
+                map_axiom(idx);
+            }
+            for idx in witness.literal_axioms.iter_mut().flatten() {
+                map_axiom(idx);
+            }
+            remap_proof_indices(
+                root_bound,
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+        }
+        ProofRule::IntegerExactAddDefinitionBound {
+            left_bound,
+            right_bound,
+            definition_axiom,
+        }
+        | ProofRule::IntegerExactSubtractDefinitionBound {
+            left_bound,
+            right_bound,
+            definition_axiom,
+        } => {
+            map_axiom(definition_axiom);
+            remap_proof_indices(
+                left_bound,
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+            remap_proof_indices(
+                right_bound,
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+        }
+        ProofRule::IntegerCastBound {
+            root_bound,
+            witness,
+        } => {
+            for idx in &mut witness.definition_axioms {
+                map_axiom(idx);
+            }
+            remap_proof_indices(
+                root_bound,
+                old_ambient,
+                old_graph_axioms,
+                kept_assumptions,
+                kept_axioms,
+            );
+        }
+    }
+}
+
+/// Prune unreferenced ambient assumptions and graph axioms before passing a
+/// certificate to the proof kernel, remapping the proof's indices to match.
+fn compact_for_verification(hypotheses: &mut Hypotheses, certificate: &mut CertificateEnvelope) {
+    let old_ambient = hypotheses.assumptions.len();
+    let old_graph_axioms = hypotheses.axioms.len();
+    if old_ambient == 0 && old_graph_axioms == 0 {
+        return;
+    }
+    let mut kept_assumptions = Vec::new();
+    let mut kept_axioms = Vec::new();
+    if !collect_referenced_indices(
+        &certificate.proof,
+        old_ambient,
+        old_graph_axioms,
+        &mut kept_assumptions,
+        &mut kept_axioms,
+    ) {
+        return;
+    }
+    kept_assumptions.sort_unstable();
+    kept_assumptions.dedup();
+    kept_axioms.sort_unstable();
+    kept_axioms.dedup();
+    if kept_assumptions.len() == old_ambient && kept_axioms.len() == old_graph_axioms {
+        return;
+    }
+    remap_proof_indices(
+        &mut certificate.proof,
+        old_ambient,
+        old_graph_axioms,
+        &kept_assumptions,
+        &kept_axioms,
+    );
+    hypotheses.assumption_rows = kept_assumptions
+        .iter()
+        .map(|&i| hypotheses.assumption_rows[i])
+        .collect();
+    hypotheses.assumptions = kept_assumptions
+        .iter()
+        .map(|&i| hypotheses.assumptions[i].clone())
+        .collect();
+    hypotheses.axiom_rows = kept_axioms
+        .iter()
+        .map(|&i| hypotheses.axiom_rows[i])
+        .collect();
+    hypotheses.axioms = kept_axioms
+        .iter()
+        .map(|&i| hypotheses.axioms[i].clone())
+        .collect();
+}
+
 /// Keep the actual program-point dependencies beside the kernel's accepted
 /// certificate so a later consumer can reconstruct the same judgment.
 pub(crate) fn verify(
@@ -4786,9 +5367,10 @@ pub(crate) fn verify(
     id: MachineId,
     obligation: ObligationId,
     goal: Proposition,
-    hypotheses: Hypotheses,
-    certificate: CertificateEnvelope,
+    mut hypotheses: Hypotheses,
+    mut certificate: CertificateEnvelope,
 ) -> Checked<Evidence> {
+    compact_for_verification(&mut hypotheses, &mut certificate);
     let fact = verify_certificate(
         context,
         id,
