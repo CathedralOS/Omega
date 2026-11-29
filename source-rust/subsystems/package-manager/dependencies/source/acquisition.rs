@@ -532,6 +532,15 @@ impl AcquiredBuildSource {
         Ok(())
     }
 
+    /// Carry the caller's request and workspace selection evidence onto a reused
+    /// member execution after verifying that both describe the same immutable capture.
+    pub(crate) fn adopt_selection(&mut self, acquired: &Self) -> Result<(), String> {
+        acquired.verify_reused_capture(self)?;
+        self.root_request = acquired.root_request.clone();
+        self.selection = acquired.selection.clone();
+        Ok(())
+    }
+
     pub(crate) fn require_compilation_source(
         &self,
         relative: &Path,

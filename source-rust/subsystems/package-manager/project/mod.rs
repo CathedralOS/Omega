@@ -292,37 +292,11 @@ impl SourceHost<'_, '_> {
     ) -> Result<ResolvedProject, PackageCommandError> {
         let declaration = acquired.declare_build(root.returned())?;
         let root_identity = declaration.identity();
-        let mut returns = Vec::<(
-            AcquiredBuildSource,
-            DeclaredBuildSource,
-            ReturnedPlanningStage,
-            Vec<package_compilation::DelegatedProgram>,
-        )>::new();
         let mut reused = Vec::<usize>::new();
         let mut next = declaration.clone().resolve()?;
         loop {
             let pending = match next {
                 ExecutedSourceResolution::Complete(graph) => {
-                    for (acquired, declaration, mut stage, required_programs) in returns {
-                        let inputs = graph.join_source_result(
-                            declaration.identity(),
-                            &mut stage.source_result()?,
-                        )?;
-                        let settled = stage.settle_dependency(inputs)?;
-                        self.session.record_source_completion(
-                            settled.evaluated().source_completion_accounting.clone(),
-                        );
-                        self.remember_settled(SettledSource {
-                            source: acquired,
-                            registrations: vec![SettledRegistration {
-                                network: None,
-                                required_programs,
-                            }],
-                            declaration,
-                            build: settled,
-                            graph: graph.clone(),
-                        })?;
-                    }
                     for i in reused {
                         let settled = &self.settled[i];
                         let current = graph.compilation_inputs(settled.declaration.identity())?;
@@ -343,7 +317,6 @@ impl SourceHost<'_, '_> {
                 ExecutedSourceResolution::Request(pending) => pending,
             };
             let requester = std::iter::once(&declaration)
-                .chain(returns.iter().map(|(_, declared, _, _)| declared))
                 .chain(self.settled.iter().map(|settled| &settled.declaration))
                 .find(|declared| declared.identity() == pending.requester())
                 .ok_or_else(|| {
@@ -364,15 +337,12 @@ impl SourceHost<'_, '_> {
             next = loop {
                 match acquisition {
                     BuildSourceAcquisition::Reused(source, next) => {
-                        if backing.network.is_none()
-                            && let Some((_, _, _, used)) = returns
-                                .iter()
-                                .find(|(acquired, _, _, _)| acquired.same_source(&source))
-                        {
-                            require_programs(used, &backing.programs)?;
-                        } else {
-                            self.settle_dependency(&source, purpose, &backing, alias.as_deref())?;
-                        }
+                        self.settle_dependency_command(
+                            &source,
+                            purpose,
+                            &backing,
+                            alias.as_deref(),
+                        )?;
                         break next;
                     }
                     BuildSourceAcquisition::Workspace { pending, workspace } => {
@@ -381,32 +351,15 @@ impl SourceHost<'_, '_> {
                     }
                     BuildSourceAcquisition::Execute(dependency) => {
                         let acquired = dependency.acquired_source();
-                        if backing.network.is_some()
-                            || self
-                                .settled
-                                .iter()
-                                .any(|settled| settled.source.same_source(acquired))
-                        {
-                            let i = self.settle_dependency(
-                                acquired,
-                                purpose,
-                                &backing,
-                                alias.as_deref(),
-                            )?;
-                            let (_, next) =
-                                dependency.complete_declared(&self.settled[i].declaration)?;
-                            reused.push(i);
-                            break next;
-                        }
-                        let acquired = acquired.clone();
-                        let executed =
-                            self.member_or_execute(&acquired, purpose, &backing, alias.as_deref())?;
-                        let acquired = executed.receiving;
-                        let stage = executed.stage;
-                        let required_programs = stage.used_programs();
-                        let declaration = acquired.declare_build(stage.returned())?;
-                        let (_, next) = dependency.complete_declared(&declaration)?;
-                        returns.push((acquired, declaration, stage, required_programs));
+                        let i = self.settle_dependency_command(
+                            acquired,
+                            purpose,
+                            &backing,
+                            alias.as_deref(),
+                        )?;
+                        let (_, next) =
+                            dependency.complete_declared(&self.settled[i].declaration)?;
+                        reused.push(i);
                         break next;
                     }
                 }
@@ -428,8 +381,9 @@ impl SourceHost<'_, '_> {
                 .iter()
                 .position(|(source, _)| source.same_source(acquired))
         {
-            let (source, stage) = self.observed.swap_remove(i);
+            let (source, mut stage) = self.observed.swap_remove(i);
             acquired.verify_reused_capture(&source)?;
+            stage.receiving.adopt_selection(acquired)?;
             Ok(stage)
         } else {
             self.execute(
