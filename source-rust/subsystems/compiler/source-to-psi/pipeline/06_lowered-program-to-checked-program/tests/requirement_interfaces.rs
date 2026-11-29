@@ -203,26 +203,28 @@ fn each_entry_argument_is_its_own_entry_and_brings_no_parent() {
 #[test]
 fn a_member_inherited_from_a_parent_trait_calls_the_row_that_supplies_it() {
     for supplied in ["same", "twice"] {
-        let program = Program::of(&format!(
-            "trait Q<T> {{ machine id(x: T) -> T; }} trait C<U>: Q<U> {{}}
+        for binder in ["const Record: C<u8>", "Record satisfies C<u8>"] {
+            let program = Program::of(&format!(
+                "trait Q<T> {{ machine id(x: T) -> T; }} trait C<U>: Q<U> {{}}
 machine same(x: u8) -> u8 {{ x }} machine twice(x: u8) -> u8 {{ x }}
 Selected satisfies C<u8> {{ Q::id = {supplied}; }}
 machine call(x: u8) -> u8 {{ Selected::id(x) }}
-machine via<const Record: C<u8>>(x: u8) -> u8 {{ Record::id(x) }}
+machine via<{binder}>(x: u8) -> u8 {{ Record::id(x) }}
 machine indirect(x: u8) -> u8 {{ via::<Selected>(x) }}"
-        ));
-        let callee = |caller: &str| {
-            let call = program::the_operation(program.machine(caller), |kind| {
-                matches!(kind, OperationKind::Call { .. })
-            });
-            let OperationKind::Call { callee, .. } = call.kind else {
-                unreachable!()
+            ));
+            let callee = |caller: &str| {
+                let call = program::the_operation(program.machine(caller), |kind| {
+                    matches!(kind, OperationKind::Call { .. })
+                });
+                let OperationKind::Call { callee, .. } = call.kind else {
+                    unreachable!()
+                };
+                program.machine_named(callee)
             };
-            program.machine_named(callee)
-        };
-        assert_eq!(callee("call"), supplied);
-        assert_eq!(callee(&callee("indirect")), supplied);
-        program.judged(|_| {}).accepted();
+            assert_eq!(callee("call"), supplied);
+            assert_eq!(callee(&callee("indirect")), supplied);
+            program.judged(|_| {}).accepted();
+        }
     }
 }
 
