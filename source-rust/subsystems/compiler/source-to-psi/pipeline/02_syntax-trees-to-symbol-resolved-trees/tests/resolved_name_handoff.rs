@@ -347,3 +347,59 @@ fn machine_identity_arguments_require_callable_declarations() {
         );
     }
 }
+
+#[test]
+fn a_copied_trait_default_reads_its_static_binder_even_beside_a_matching_constant() {
+    let trees = resolved(&[(
+        "main.omg",
+        "const Count: u64 = 37u64;
+         trait Stamp<const Count: u64> {
+             machine value() -> u64 { Count }
+         }
+         Selected satisfies Stamp<7u64> {}",
+    )]);
+    let definition = trees
+        .traits
+        .iter()
+        .find(|declaration| declaration.name.as_str() == "Stamp")
+        .unwrap();
+    let parameter = &trees.trait_type_parameters(definition)[0];
+    let expected = selection(&trees, parameter.symbol);
+    let reads = uses(&trees, "Count");
+    assert!(!reads.is_empty());
+    assert!(
+        reads.iter().all(|(_, selected)| *selected == expected),
+        "{reads:?}"
+    );
+}
+
+#[test]
+fn a_computed_parent_trait_argument_selects_its_written_machine() {
+    let trees = resolved(&[(
+        "main.omg",
+        "machine size() -> u64 { 7u64 }
+         trait Parent<const Count: u64> {}
+         trait Child: Parent<size()> {}",
+    )]);
+    let expressions = &trees.tables.bodies.expressions;
+    let calls = expressions
+        .iter_expressions()
+        .filter_map(|(_, expression)| match expression {
+            ExpressionNode::Call(call) if call.target.as_str() == "size" => {
+                Some(call.target_symbol)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let size = trees
+        .machines
+        .iter()
+        .find(|machine| machine.name.as_str() == "size")
+        .unwrap();
+    let [target] = calls.as_slice() else {
+        panic!("expected one call to size: {calls:?}");
+    };
+    let entry = trees.symbols.get(*target);
+    assert_eq!(entry.kind, symbols::SymbolKind::State);
+    assert_eq!(entry.parent, size.symbol);
+}

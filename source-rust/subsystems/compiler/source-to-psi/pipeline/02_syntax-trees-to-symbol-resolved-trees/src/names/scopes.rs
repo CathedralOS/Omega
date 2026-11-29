@@ -2,6 +2,7 @@ use super::lookup::child_symbol_by_kinds;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::data::{DataDefinition, DataMember, TypeParameter};
 use crate::source_resolved::lookup_indexes::ResolvedIndexes;
+use crate::source_resolved::trait_definition::ConformanceRowSource;
 use crate::source_resolved::type_aliases::TypeAliasDefinition;
 use crate::source_resolved::types::TypeReference;
 use crate::source_symbols::{SymbolLookup, SymbolTable};
@@ -193,12 +194,19 @@ impl DeclarationTypeScopes {
                     ));
                     continue;
                 }
-                owned.push((
-                    machine,
-                    program
-                        .data_type_parameters(conformance.type_parameters)
-                        .to_vec(),
-                ));
+                let implementation_parameters =
+                    program.data_type_parameters(conformance.type_parameters);
+                let parameters = if row.source == ConformanceRowSource::TraitDefault
+                    && let Some(declaring) = program.trait_definition(row.declaring_trait)
+                {
+                    declaration_type_scope(
+                        program.trait_type_parameters(declaring),
+                        implementation_parameters,
+                    )
+                } else {
+                    implementation_parameters.to_vec()
+                };
+                owned.push((machine, parameters));
             }
         }
         for machine in program
