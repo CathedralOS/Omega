@@ -899,15 +899,8 @@ impl Lowering<'_> {
                     let value = if subjects.len() == 1
                         && let ExpressionKind::ShortCircuit { conjunction, .. } =
                             &operand.value.kind
-                        && let [(Selector::Value(pattern), first)] = arms
-                        && let ExpressionKind::Boolean(expected) = pattern.kind
-                        && let Some(other) = default
+                        && let Some(arms) = conditions::decision_arms(arms, default, *conjunction)
                     {
-                        let arms = if expected == *conjunction {
-                            (first, other)
-                        } else {
-                            (other, first)
-                        };
                         match continuing!(self.match_condition(
                             operand,
                             *conjunction,

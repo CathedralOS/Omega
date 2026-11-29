@@ -14,6 +14,33 @@ pub(super) enum ConditionMatch {
     RemainingSubject(ValueId),
 }
 
+/// Resolve the two Boolean destinations in authored order. A wildcard
+/// after one literal covers exactly the same values as its complement.
+pub(super) fn decision_arms<'a>(
+    arms: &'a [(Selector, Expression)],
+    default: Option<&'a Expression>,
+    required: bool,
+) -> Option<(&'a Expression, &'a Expression)> {
+    let ((Selector::Value(first), selected), rest) = arms.split_first()? else {
+        return None;
+    };
+    let ExpressionKind::Boolean(expected) = first.kind else {
+        return None;
+    };
+    let remaining = match (rest, default) {
+        ([], Some(value)) => value,
+        ([(Selector::Value(last), value)], None) if matches!(last.kind, ExpressionKind::Boolean(other) if other != expected) => {
+            value
+        }
+        _ => return None,
+    };
+    Some(if required == expected {
+        (selected, remaining)
+    } else {
+        (remaining, selected)
+    })
+}
+
 impl Lowering<'_> {
     pub(super) fn match_condition(
         &mut self,
