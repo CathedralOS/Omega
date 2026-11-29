@@ -164,6 +164,92 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
     ) -> Result<bool, Error>,
 ) -> Result<(), Error> {
     let count = module.machines.len();
+    // When every machine has an advance plan with a known read set, apply in
+    // callees-first topological waves: a machine waits until all of its callees
+    // are finalized, then is re-planned at most once (in parallel with its
+    // wave) against those final callees instead of triggering one sequential
+    // `ModuleWalks` rebuild per mutated helper.
+    let can_wave = count >= 2
+        && worker_budget::current_workers() > 1
+        && advance
+            .iter()
+            .all(|item| item.as_ref().is_some_and(|plan| reads(plan).is_some()));
+    if can_wave {
+        let mut unapplied = arena::IdSet::new();
+        for machine in &module.machines {
+            unapplied.insert(machine.id);
+        }
+        let mut mutated = arena::IdSet::new();
+        let mut remaining: Vec<usize> = (0..count).collect();
+        while !remaining.is_empty() {
+            let mut wave = Vec::new();
+            let mut next = Vec::new();
+            for index in remaining {
+                let id = module.machines[index].id;
+                let ready = advance[index]
+                    .as_ref()
+                    .and_then(&reads)
+                    .is_some_and(|read| {
+                        read.iter()
+                            .all(|dep| *dep == id || !unapplied.contains(*dep))
+                    });
+                if ready {
+                    wave.push(index);
+                } else {
+                    next.push(index);
+                }
+            }
+            if wave.is_empty() {
+                wave.push(next.remove(0));
+            }
+            let stale: Vec<usize> = wave
+                .iter()
+                .copied()
+                .filter(|&index| {
+                    advance[index]
+                        .as_ref()
+                        .and_then(&reads)
+                        .is_none_or(|read| read.iter().any(|dep| mutated.contains(*dep)))
+                })
+                .collect();
+            if !stale.is_empty() {
+                let refreshed: Vec<(usize, Plan)> = {
+                    let module = &*module;
+                    let walks = ModuleWalks::new(module, nominal_calls);
+                    if stale.len() >= 2 {
+                        use rayon::prelude::*;
+                        stale
+                            .into_par_iter()
+                            .with_max_len(1)
+                            .map(|index| (index, plan(&walks, &module.machines[index])))
+                            .collect()
+                    } else {
+                        stale
+                            .into_iter()
+                            .map(|index| (index, plan(&walks, &module.machines[index])))
+                            .collect()
+                    }
+                };
+                for (index, planned) in refreshed {
+                    advance[index] = Some(planned);
+                }
+            }
+            for &index in &wave {
+                let id = module.machines[index].id;
+                let planned = advance[index].take().expect("wave entry is present");
+                if apply(
+                    &mut module.machines[index],
+                    &module.types.structural_types,
+                    planned,
+                )? {
+                    mutated.insert(id);
+                }
+                unapplied.remove(id);
+            }
+            remaining = next;
+        }
+        return Ok(());
+    }
     // The machines an application changed so far, sorted.
     let mut changed: Vec<MachineId> = Vec::new();
     let mut ordinal = 0;

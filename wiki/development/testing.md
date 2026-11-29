@@ -348,7 +348,10 @@ Package review of a sample using std takes minutes with an unoptimized binary:
 31 projects took 66 s with the optimized CLI and 436 s unoptimized, with the
 same results. The dev profile is opt-level 1, so compatible gate builds and a
 plain `mbx build -p omega` reuse existing build outputs. The gate runs the
-authenticated Cargo executable directly. Source identity must stay unchanged
+authenticated Cargo executable directly. Both `sample-gate` and `qualify` set
+`OMEGA_LIBRARY_ROOT` to the verified checkout’s `source/library` for each compiler
+invocation. A cached development binary can otherwise read the library from the
+worktree where Cargo first built it. Source identity must stay unchanged
 during producer preparation, and the gate rechecks recorded binary digests
 after the samples finish.
 

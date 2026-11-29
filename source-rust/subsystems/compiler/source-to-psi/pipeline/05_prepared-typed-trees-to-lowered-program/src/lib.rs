@@ -2600,7 +2600,7 @@ fn finish_storage(
         further.append(&mut unsupported);
         return Err(first);
     }
-    lower::publish_write_frames(module)?;
+    lower::publish_write_frames(module, tables)?;
     publication::claims::publish(diagnostic, module, &elaboration.nominal_calls, parallel)?;
     // This is the emitted behavior before proving or publication. Keeping its
     // inventory here lets product consumers retain the exact judged module.
@@ -2716,7 +2716,9 @@ fn storage_plan(
 }
 
 /// Install the store dispositions and cleanup `plan` reconstructed.
-/// Returns `Ok(true)` iff `machine` was mutated.
+/// Returns `Ok(true)` iff any edge cleanup roster was mutated; store
+/// dispositions (`StoreStructuralField::disposition`) are never read by
+/// descriptor replay and cannot change another machine's plan.
 fn install_storage_plan(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
@@ -2731,7 +2733,7 @@ fn install_storage_plan(
     // independently reconstructs these modes and the disposal schedule.
     let update_stores = !plan.stores.is_empty();
     let update_rosters = has_scheduled_roots || !plan.cleanup.is_empty();
-    let mut changed = false;
+    let mut rosters_changed = false;
     for block in &mut machine.blocks {
         if update_stores {
             for operation in &mut block.operations {
@@ -2743,7 +2745,6 @@ fn install_storage_plan(
                     && *disposition != plan.stores[position].1
                 {
                     *disposition = plan.stores[position].1;
-                    changed = true;
                 }
             }
         }
@@ -2753,19 +2754,19 @@ fn install_storage_plan(
                     let before = actions.len();
                     actions.retain(|action| !plan.scheduled_roots.contains(action.place()));
                     if actions.len() != before {
-                        changed = true;
+                        rosters_changed = true;
                     }
                 }
                 if let Ok(position) = plan.cleanup.binary_search_by_key(&edge, |(edge, _)| *edge)
                     && !plan.cleanup[position].1.is_empty()
                 {
                     actions.extend(plan.cleanup[position].1.iter().cloned());
-                    changed = true;
+                    rosters_changed = true;
                 }
             }
         }
     }
-    Ok(changed)
+    Ok(rosters_changed)
 }
 
 #[cfg(test)]
