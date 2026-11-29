@@ -273,6 +273,77 @@ impl Rewriter<'_> {
     }
 }
 
+fn parameter_bindings(
+    declarations: &[Declaration],
+    selected: &[u32],
+) -> Result<Vec<Binding>, CertificateAbstractionError> {
+    let mut bindings = (0..u32::try_from(declarations.len())
+        .map_err(|_| CertificateAbstractionError::DepthOverflow)?)
+        .map(Binding::Global)
+        .collect::<Vec<_>>();
+    for (ordinal, &index) in selected.iter().enumerate() {
+        let declaration = declarations
+            .get(index as usize)
+            .ok_or(CertificateAbstractionError::UnknownAssumption(index))?;
+        if declaration.body.is_some() {
+            return Err(CertificateAbstractionError::NotAnAssumption(index));
+        }
+        if declaration.level_arity != 0 {
+            return Err(CertificateAbstractionError::PolymorphicAssumption(index));
+        }
+        let binding = &mut bindings[index as usize];
+        if matches!(binding, Binding::Bound(_)) {
+            return Err(CertificateAbstractionError::DuplicateAssumption(index));
+        }
+        *binding = Binding::Bound(
+            u32::try_from(ordinal).map_err(|_| CertificateAbstractionError::DepthOverflow)?,
+        );
+    }
+    Ok(bindings)
+}
+
+/// Form a dependent function type in the original signature. The listed
+/// declarations become parameters in order. Other constants keep their
+/// identities. This constructs a type only and supplies no inhabitant.
+pub fn quantify_declaration_parameters(
+    arena: &mut TermArena,
+    declarations: &[Declaration],
+    selected: &[u32],
+    conclusion: TermHandle,
+    budget: &mut Budget,
+) -> Result<TermHandle, CertificateAbstractionError> {
+    let count =
+        u32::try_from(selected.len()).map_err(|_| CertificateAbstractionError::DepthOverflow)?;
+    let bindings = parameter_bindings(declarations, selected)?;
+    let mut rewrite = Rewriter {
+        by_slot: vec![None; arena.len() + 1],
+        rewritten: Vec::new(),
+        arena,
+        bindings: &bindings,
+        budget,
+    };
+    let empty = Scope {
+        available: count,
+        context: 0,
+        depth: 0,
+    };
+    let mut ty = rewrite.term(conclusion, empty)?;
+    for (ordinal, &index) in selected.iter().enumerate().rev() {
+        let domain = rewrite.term(
+            declarations[index as usize].ty,
+            Scope {
+                available: ordinal as u32,
+                ..empty
+            },
+        )?;
+        ty = rewrite.arena.insert(Term::Pi {
+            domain,
+            codomain: ty,
+        });
+    }
+    Ok(ty)
+}
+
 /// Select assumptions in the caller's intended binder order. A retained global
 /// assumption cannot depend on a new local input: the caller must explicitly
 /// include that premise too. Definitions may follow their subjects by inlining.
@@ -289,36 +360,19 @@ pub fn abstract_certificate_assumptions(
         .checked_add(1)
         .ok_or(CertificateAbstractionError::DepthOverflow)?;
     verify_mathematical_certificate(arena, certificate, budget)?;
-    let mut selection = vec![None; certificate.signature.len()];
-    for (ordinal, index) in selected.iter().copied().enumerate() {
-        let declaration = certificate
-            .signature
-            .get(index as usize)
-            .ok_or(CertificateAbstractionError::UnknownAssumption(index))?;
-        if declaration.body.is_some() {
-            return Err(CertificateAbstractionError::NotAnAssumption(index));
-        }
-        if declaration.level_arity != 0 {
-            return Err(CertificateAbstractionError::PolymorphicAssumption(index));
-        }
-        if selection[index as usize].is_some() {
-            return Err(CertificateAbstractionError::DuplicateAssumption(index));
-        }
-        selection[index as usize] =
-            Some(u32::try_from(ordinal).map_err(|_| CertificateAbstractionError::DepthOverflow)?);
-    }
+    let selection = parameter_bindings(&certificate.signature, selected)?;
     let mut dependent = Vec::with_capacity(certificate.signature.len());
     let mut bindings = Vec::with_capacity(certificate.signature.len());
     let mut retained_declarations = Vec::with_capacity(certificate.signature.len());
     let mut global_count = 0u32;
     let mut dependencies = vec![None; source_slots];
     for (index, declaration) in certificate.signature.iter().enumerate() {
-        let mut depends = selection[index].is_some();
+        let mut depends = matches!(selection[index], Binding::Bound(_));
         for root in std::iter::once(declaration.ty).chain(declaration.body) {
             depends |= depends_on_selected(arena, root, &dependent, &mut dependencies, budget)?;
         }
         dependent.push(depends);
-        if let Some(ordinal) = selection[index] {
+        if let Binding::Bound(ordinal) = selection[index] {
             bindings.push(Binding::Bound(ordinal));
             retained_declarations.push(None);
         } else if depends {
