@@ -27,3 +27,21 @@ fn an_unbounded_successor_still_requires_an_overflow_proof() {
         "{report}"
     );
 }
+
+#[test]
+fn a_local_width_supplies_the_carrier_for_inferred_operands() {
+    program::assert_silent_return(
+        r"
+machine local<const A: u64, const B: u64>() -> bool
+requires A > 0u64 && B > 1u64 crashes none {
+    let x: u<A> = 0;
+    let y: i<B> = 0;
+    x + 1 == 1 && y < 1
+}
+machine main() crashes Trap {
+    match local::<8u64, 32u64>() && local::<32u64, 8u64>() {
+        true -> {}, false -> { crash Trap; },
+    }
+}",
+    );
+}

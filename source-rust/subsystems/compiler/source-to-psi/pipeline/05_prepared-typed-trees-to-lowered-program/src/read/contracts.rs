@@ -992,10 +992,7 @@ impl Program<'_> {
                 .scalar(id)?;
             (left, right)
         };
-        *operands =
-            [(binary.left, left_type), (binary.right, right_type)].map(|(expression, operand)| {
-                self.scalar_operator_source_reference(id, scope.owner, expression, operand)
-            });
+        *operands = [left_type, right_type].map(|operand| self.operator_operand_reference(operand));
         // Core policy comparisons have the same exact declared signatures
         // as executable comparisons. Plain cross-carrier comparisons keep
         // their separately specified mathematical-value relation below.

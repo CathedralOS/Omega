@@ -138,6 +138,12 @@ impl Program<'_> {
             ScalarType::Boolean => BuiltinTypeAtom::Bool,
             ScalarType::Integer(integer) if integer.is_address() => BuiltinTypeAtom::Address,
             ScalarType::Integer(integer) => {
+                if qualification.policy.is_none()
+                    && let Some(semantic_vocabulary::IntegerWidth::Parameter(parameter)) =
+                        integer.width()
+                {
+                    return self.width_parameter_reference(integer.sign(), parameter);
+                }
                 BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::new(
                     integer.sign(),
                     integer.bits()?.into(),
@@ -165,62 +171,42 @@ impl Program<'_> {
             )
     }
 
-    /// A rigid width has no concrete builtin atom. Use a source reference
-    /// whose integer family and const binder denote the value the reader formed.
-    pub(super) fn scalar_operator_source_reference(
+    /// A plain open integer is identified by its sign and the declaration of
+    /// its width. Translate the machine-local Psi binder through this reading's
+    /// const scope before looking up a spelling in the frozen source.
+    fn width_parameter_reference(
         &self,
-        machine: MachineId,
-        owner: SymbolHandle,
-        expression: ExpressionHandle,
-        operand: ValueType,
+        sign: semantic_vocabulary::IntegerSign,
+        parameter: semantic_vocabulary::WidthParameter,
     ) -> Option<TypeReferenceHandle> {
-        let ValueType::Scalar(ScalarType::Integer(integer), Qualification::NONE) = operand else {
-            return self.operator_operand_reference(operand);
-        };
-        if !matches!(
-            integer.width(),
-            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
-        ) {
-            return self.operator_operand_reference(operand);
-        }
-        let typed = self.typed;
-        let table = &typed.expression_table;
-        let represents_operand = |reference: &TypeReferenceHandle| {
-            typed
-                .type_reference_table
-                .contains_type_reference(*reference)
-                && matches!(typed.type_reference_table.type_reference(*reference),
-                    crate::source_state::types::TypeReferenceNode::Generic { base_symbol, .. }
-                    if typed.symbols.integer_family(*base_symbol).is_some())
-                && self.scalar_type(machine, *reference).ok() == Some(ScalarType::Integer(integer))
-        };
-        let retained = table.constructed_value_type_reference(expression);
-        if retained.is_valid() {
-            return Some(retained).filter(represents_operand);
-        }
-        let state = typed.state_by_symbol(owner).or_else(|| {
-            typed
-                .machine_by_symbol(owner)
-                .and_then(|machine| typed.machine_states(machine).first())
+        use crate::source_state::types::TypeReferenceNode;
+        let binder = self.const_scope.iter().find(|binding| {
+            binding.owner == parameter.owner
+                && binding.value == parameter.value
+                && binding.scalar_type
+                    == ScalarType::Integer(semantic_vocabulary::IntegerType::width_binder())
         })?;
-        if let ExpressionNode::Name(name) = table.expression(expression) {
-            let reference = if name.reserved_result_of.is_valid() {
-                state.return_type
-            } else {
-                typed.declared_binding_type(state, expression)?
-            };
-            return Some(reference).filter(represents_operand);
-        }
-        // A literal or a nested value can inherit its carrier. Reuse a
-        // checked spelling from this signature only when its full binder agrees.
-        std::iter::once(state.return_type)
-            .chain(
-                typed
-                    .state_parameters(state)
-                    .iter()
-                    .map(|parameter| parameter.type_reference),
-            )
-            .find(represents_operand)
+        let table = &self.typed.type_reference_table;
+        let references = self.shared.width_parameter_types.get_or_init(|| {
+            let mut references = crate::WidthParameterTypes::new();
+            for (reference, node) in table.type_reference_rows() {
+                if let TypeReferenceNode::Generic {
+                    base_symbol,
+                    lifetime_arguments,
+                    arguments,
+                    ..
+                } = node
+                    && lifetime_arguments.is_empty()
+                    && let Some(sign) = self.typed.symbols.integer_family(*base_symbol)
+                    && let [width] = table.type_reference_handles(*arguments)
+                    && let TypeReferenceNode::Named { symbol, .. } = table.type_reference(*width)
+                {
+                    references.entry((sign, *symbol)).or_insert(reference);
+                }
+            }
+            references
+        });
+        references.get(&(sign, binder.symbol)).copied()
     }
 
     /// A structural operator keeps the exact source operand type, including
@@ -425,14 +411,13 @@ impl Program<'_> {
                     .iter_mut()
                     .zip([(binary.left, left.result), (binary.right, right.result)])
                 {
-                    *target =
-                        match operand {
-                            Some(operand @ ValueType::Record(..)) => self
-                                .structural_operator_operand_reference(machine, source, operand)?,
-                            Some(operand) => self
-                                .scalar_operator_source_reference(machine, owner, source, operand),
-                            None => None,
-                        };
+                    *target = match operand {
+                        Some(operand @ ValueType::Record(..)) => {
+                            self.structural_operator_operand_reference(machine, source, operand)?
+                        }
+                        Some(operand) => self.operator_operand_reference(operand),
+                        None => None,
+                    };
                 }
                 self.complete_builtin_operator(machine, owner, expression, &operands)
             }
