@@ -107,42 +107,6 @@ pub(super) fn is_level_type_reference(
     )
 }
 
-/// Only the imported foundation sorts can bind a mathematical type.
-pub(super) fn sort_argument(
-    typed: &crate::source_state::TypedTrees,
-    reference: TypeReferenceHandle,
-) -> Option<(FixedCoreDeclaration, &TypeReferenceNode)> {
-    let types = &typed.type_reference_table;
-    if !types.contains_type_reference(reference) {
-        return None;
-    }
-    let TypeReferenceNode::Generic {
-        base_symbol,
-        arguments,
-        lifetime_arguments,
-        ..
-    } = types.type_reference(reference)
-    else {
-        return None;
-    };
-    let sort = typed
-        .symbols
-        .fixed_core_declaration_for_symbol(*base_symbol)?;
-    if !matches!(
-        sort,
-        FixedCoreDeclaration::Strict | FixedCoreDeclaration::Type
-    ) || !lifetime_arguments.is_empty()
-    {
-        return None;
-    }
-    let [argument] = types.type_reference_handles(*arguments) else {
-        return None;
-    };
-    types
-        .contains_type_reference(*argument)
-        .then(|| (sort, types.type_reference(*argument)))
-}
-
 pub(super) fn closed_level(
     typed: &crate::source_state::TypedTrees,
     argument: &TypeReferenceNode,
@@ -163,7 +127,8 @@ pub(super) fn universe(
     typed: &crate::source_state::TypedTrees,
     reference: TypeReferenceHandle,
 ) -> Option<u32> {
-    let (FixedCoreDeclaration::Type, argument) = sort_argument(typed, reference)? else {
+    let (FixedCoreDeclaration::Type, argument) = typed.mathematical_sort_argument(reference)?
+    else {
         return None;
     };
     closed_level(typed, argument)
@@ -174,7 +139,7 @@ pub(super) fn type_reference_sort_with_levels(
     reference: TypeReferenceHandle,
     level_binders: &[SymbolHandle],
 ) -> Option<FixedCoreDeclaration> {
-    let (sort, argument) = sort_argument(typed, reference)?;
+    let (sort, argument) = typed.mathematical_sort_argument(reference)?;
     let valid = match argument {
         TypeReferenceNode::Named { symbol, .. } => level_binders.contains(symbol),
         _ => closed_level(typed, argument) == Some(0),

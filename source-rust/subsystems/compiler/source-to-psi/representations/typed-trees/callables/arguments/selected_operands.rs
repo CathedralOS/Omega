@@ -114,11 +114,12 @@ impl TypedTrees {
         match self.symbols.get(symbol).kind {
             SymbolKind::TypeParameter => {
                 self.data_type_parameter_by_symbol(symbol)
-                    .is_some_and(|parameter| {
-                        matches!(
-                            parameter.kind,
-                            TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
-                        )
+                    .is_some_and(|parameter| match parameter.kind {
+                        TypeParameterKind::Const { .. } => true,
+                        TypeParameterKind::Value { type_reference } => {
+                            self.mathematical_sort_argument(type_reference).is_none()
+                        }
+                        _ => false,
                     })
             }
             SymbolKind::Const
