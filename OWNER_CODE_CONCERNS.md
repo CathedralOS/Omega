@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### A selected machine can read a finite record indexed by a machine
+- Category: 6. A verdict with nothing behind it.
+- Where: [Subject declaration selection](source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read/subjects.rs#L392) and [storage application arguments](source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read/source_records.rs#L399).
+- Saw: With an empty subject roster, selecting `observe(x: Owner<identity>) -> u8 { x.value }` published `data Owner<const F: Worker> { value: u8; }` as a packed record with one relevant `u8` field on `dcb3624a425`. Including the declaring package as a Product subject refused the same kind of field read.
+- Cost: An invocation can acquire executable storage for a machine-indexed finite record even though [the generic binder rules](wiki/spec/language/generics.md#invocation-lifetime-families) limit those indices to proof families for data with declared fields. The storage reader checks the worker's signature but does not require the record to have an executable layout.
+- Reported: 2026-11-28, Codex, while checking the worker selected by the core activation owner.
+
 ### Locked package review reconstructs a different source set for a supplied Build library
 - Category: 4. Re-deriving
 - Where: [Build dependency sources](source-rust/subsystems/compiler/build/planning/source.rs#L628), [candidate package review](source-rust/subsystems/package-manager/review/candidate/passes_occurrences.rs#L356) and [library handoff validation](source-rust/subsystems/compiler/build/inputs/source/source_imports/supplied_library.rs#L140).
