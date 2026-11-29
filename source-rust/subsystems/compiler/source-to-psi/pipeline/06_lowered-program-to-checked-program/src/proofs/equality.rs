@@ -1876,7 +1876,7 @@ pub(crate) fn prove_licensed(
         }
     }
     match arena.get(head) {
-        Term::Pi { .. } => {
+        Term::Pi { domain, codomain } => {
             // A hypothesis about every index of a particular sequence is
             // already evidence for that entire statement. Keep the checked
             // term, including its bound indices and the actual sequence.
@@ -1887,7 +1887,24 @@ pub(crate) fn prove_licensed(
                     return Ok(citation);
                 }
             }
-            return Err(SearchError::NoProof);
+            let remaining = search_steps
+                .checked_sub(1)
+                .ok_or(SearchError::Budget(BudgetLimit::SearchSteps))?;
+            let lifted = citations
+                .iter()
+                .map(|&term| shift(arena, term, 0, 1))
+                .collect::<Vec<_>>();
+            let body = prove_licensed(
+                arena,
+                &context.extend(domain),
+                definitions,
+                codomain,
+                &lifted,
+                licenses,
+                remaining,
+                conversion,
+            )?;
+            return Ok(arena.insert(Term::Lambda { domain, body }));
         }
         Term::Box { ty } => {
             let value = prove_licensed(
@@ -1935,16 +1952,26 @@ pub(crate) fn prove_licensed(
             found => return found,
         }
     }
-    prove_as(
+    let result = prove_as(
         arena,
         context,
         definitions,
-        goal,
+        head,
         citations,
         licenses,
         search_steps,
         conversion,
-    )
+    );
+    // A named mathematical function is transparent to the kernel even
+    // when the rewrite search retains its application. Reflexivity is
+    // enough whenever the kernel computes both endpoints to the same term.
+    if matches!(result, Err(SearchError::NoProof))
+        && let Term::Id { ty, left, right } = arena.get(head)
+        && proof_admission::convertible(arena, context, left, right, ty, conversion)?
+    {
+        return Ok(arena.insert(Term::Refl { ty, value: left }));
+    }
+    result
 }
 
 /*
