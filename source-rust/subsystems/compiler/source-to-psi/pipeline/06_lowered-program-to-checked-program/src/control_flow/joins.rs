@@ -71,7 +71,7 @@ use crate::arrivals::{self, block};
 use crate::graph::Graph;
 use crate::{Discharged, goal, push_knowledge, refusal};
 
-/// Lowering fixes these rows before inference can strengthen a contract.
+/// Lowering fixes the candidate headers, incoming edges and obligations.
 pub(crate) struct JoinPlan {
     checked: std::sync::Mutex<Option<CheckedJoinFacts>>,
     candidates: Vec<Candidate>,
@@ -79,8 +79,8 @@ pub(crate) struct JoinPlan {
     obligations: Vec<(usize, ObligationId, EdgeId, ProgramPoint)>,
 }
 
-// These rows belong to a single machine of a single formed module. Publishing
-// a contract discards the rows of its owner and the machines that call it.
+// A copied loop head can depend on another machine's entry contract. The
+// checker discards all saved join facts when it publishes a contract.
 struct CheckedJoinFacts {
     unreached: Vec<ValueId>,
     premises: Vec<(terminal_check_tables::values::KnowledgeRow, Proposition)>,
