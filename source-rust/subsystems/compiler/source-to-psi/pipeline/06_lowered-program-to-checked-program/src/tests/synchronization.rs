@@ -12,6 +12,7 @@ mod suspending_calls;
 mod threshold_waits;
 
 mod callbacks;
+mod worker_capacity;
 
 use super::build_purpose::{execute_unit, judge_build};
 use crate::RouteVerdict;
