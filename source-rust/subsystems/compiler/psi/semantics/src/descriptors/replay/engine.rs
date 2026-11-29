@@ -572,6 +572,9 @@ pub(crate) struct Replay<'a> {
     /// a storage frame later copies the summary first if anything else
     /// still holds it (`Arc::make_mut`).
     pub(crate) summaries: BTreeMap<MachineId, Option<Arc<Summary>>>,
+    /// Completed summaries (with write frames attached) from earlier
+    /// bottom-up waves in `derive_write_frames`, indexed by `MachineId::get()`.
+    pub(crate) precomputed: Option<&'a [Option<Option<Arc<Summary>>>]>,
     pub(crate) snapshots: BTreeMap<MachineId, PreparedStateCache>,
     /// Completed summaries this module's other analyses may already hold.
     pub(crate) shared: Option<&'a super::module_summaries::ModuleSummaries<'a>>,
@@ -701,6 +704,7 @@ impl<'a> Replay<'a> {
             slice_rows: machines.as_slice().map(SliceRowsById::new),
             machines,
             summaries: BTreeMap::new(),
+            precomputed: None,
             snapshots: BTreeMap::new(),
             shared: None,
             requested: Vec::new(),
@@ -1041,15 +1045,20 @@ impl<'a> Replay<'a> {
         if self.summary(identity, 0).is_none() {
             return Ok(());
         }
+        if self
+            .summaries
+            .get(&identity)
+            .and_then(Option::as_ref)
+            .is_some_and(|summary| summary.storage_frame.writes.is_some())
+        {
+            return Ok(());
+        }
         let summary = self
             .summaries
             .get_mut(&identity)
             .and_then(Option::as_mut)
             .map(Arc::make_mut)
             .ok_or("write frame has no prepared body summary")?;
-        if summary.storage_frame.writes.is_some() {
-            return Ok(());
-        }
         // A recursive dependency sees an unknown frame. It cannot turn
         // incomplete inference into an empty set of writes.
         summary.storage_frame.writes = Some(Arc::new(None));
@@ -4977,6 +4986,14 @@ impl<'a> Replay<'a> {
             requests.push(identity);
         }
         if let Some(cached) = self.summaries.get(&identity) {
+            return cached.clone();
+        }
+        if let Some(cached) = self
+            .precomputed
+            .and_then(|table| table.get(identity.get() as usize))
+            .and_then(Option::as_ref)
+        {
+            self.summaries.insert(identity, cached.clone());
             return cached.clone();
         }
         if let Some(summary) = self.adopted_summary(identity, depth) {
