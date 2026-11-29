@@ -58,6 +58,10 @@ pub(crate) fn conjunction(conjuncts: Vec<Proposition>, id: MachineId) -> Checked
     terminal_codec::contract_forms::conjunction(conjuncts).map_err(|detail| refusal(id, detail))
 }
 
+pub(crate) fn disjunction(alternatives: Vec<Proposition>, id: MachineId) -> Checked<Proposition> {
+    terminal_codec::contract_forms::disjunction(alternatives).map_err(|detail| refusal(id, detail))
+}
+
 pub(crate) fn routes(
     alternatives: impl IntoIterator<Item = (CrashCause, CrashRouteGuard)>,
 ) -> Vec<CrashRouteBucket> {

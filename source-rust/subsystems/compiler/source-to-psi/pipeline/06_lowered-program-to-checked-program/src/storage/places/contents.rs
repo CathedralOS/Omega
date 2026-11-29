@@ -283,12 +283,14 @@ impl<'a> Storage<'a> {
         concerns: Construct,
     ) -> Checked<Option<BlockId>> {
         match tables.values.get(value).map(|row| row.origin) {
-            Some(ValueOrigin::Operation(operation))
-                if self
-                    .read_leaf(self.operation(operation, concerns)?)?
-                    .is_some() =>
-            {
-                let (owner, _) = self.graph.locate(ProgramPoint::AfterOperation(operation))?;
+            Some(ValueOrigin::Operation(id)) => {
+                let operation = self.operation(id, concerns)?;
+                if self.read_leaf(operation)?.is_none()
+                    && self.indexed_view_read(operation)?.is_none()
+                {
+                    return Ok(None);
+                }
+                let (owner, _) = self.graph.locate(ProgramPoint::AfterOperation(id))?;
                 Ok(Some(owner))
             }
             Some(ValueOrigin::StorageContent { place, after: None }) => {

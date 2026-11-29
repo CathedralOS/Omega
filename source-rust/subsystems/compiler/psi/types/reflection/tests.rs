@@ -28,7 +28,37 @@ fn graph(declaration: DeclarationDescription) -> Result<SemanticSchemaGraph, Str
         SchemaQueryAuthority::ForeignScope {
             requester_identity: "schema-test".into(),
         },
+        Vec::new(),
     )
+}
+
+#[test]
+fn schema_images_bind_the_owning_source_revision_and_read_older_graphs() {
+    let original = graph(declaration(BuiltinTypeAtom::U8)).unwrap();
+    let old_image = original.runtime_image();
+    assert!(
+        SemanticSchemaGraph::from_runtime_image(&old_image)
+            .unwrap()
+            .source_revision()
+            .is_empty()
+    );
+    let bound = SemanticSchemaGraph::from_nodes(
+        original.nodes().to_vec(),
+        original.root(),
+        original.authority().clone(),
+        b"source revision".to_vec(),
+    )
+    .unwrap();
+    assert_ne!(original.revision(), bound.revision());
+    let mut image = bound.runtime_image();
+    assert_eq!(
+        SemanticSchemaGraph::from_runtime_image(&image).unwrap(),
+        bound
+    );
+    *image.last_mut().unwrap() ^= 1;
+    assert!(SemanticSchemaGraph::from_runtime_image(&image).is_err());
+    image[56..64].copy_from_slice(&u64::MAX.to_le_bytes());
+    assert!(SemanticSchemaGraph::from_runtime_image(&image).is_err());
 }
 
 #[test]

@@ -12,7 +12,9 @@ use super::activation::Bindings;
 use super::storage::{Storage, Stored};
 use crate::entry_values::TerminalScalarValue as Scalar;
 use crate::synchronization::progress::{ProgressFailure, ProgressScope, ScalarFact};
-use crate::synchronization::spin::{AtomicWordUpdate, CellUpdate, Operand, SpinCondition, Subject};
+use crate::synchronization::spin::{
+    AtomicWordUpdate, CellUpdate, Operand, SpinCondition, SpinWait, Subject,
+};
 pub(in crate::synchronization) use calls::normal_effects;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,8 +38,15 @@ enum Effect {
         scalar_type: semantic_vocabulary::ScalarType,
         update: AtomicWordUpdate<Operand>,
     },
+    Wait(Box<SpinWait>),
     Acquire(Acquisition),
     Write(AtomicWrite),
+}
+
+impl Effect {
+    fn requires_progress(&self) -> bool {
+        matches!(self, Self::Wait(_) | Self::Acquire(_))
+    }
 }
 
 /// Every retained alternative is a complete normal return. Its conditions
@@ -112,7 +121,7 @@ impl NormalReturn {
                 .subject
                 .fixed_path()
                 .is_none_or(|path| later.insert((write.subject.parameter, path))),
-            Effect::Acquire(_) | Effect::Observe { .. } => {
+            Effect::Wait(_) | Effect::Acquire(_) | Effect::Observe { .. } => {
                 later.clear();
                 true
             }
@@ -327,12 +336,12 @@ impl NormalEffects {
         self.paths
             .iter()
             .flat_map(|p| &p.events)
-            .any(|e| matches!(e, Effect::Acquire(_)))
+            .any(Effect::requires_progress)
     }
 
     pub(in crate::synchronization) fn map_operands(
         &mut self,
-        mut apply: impl FnMut(Operand) -> Option<Operand>,
+        mut apply: impl Copy + Fn(Operand) -> Option<Operand>,
     ) -> Option<()> {
         for path in &mut self.paths {
             if let Some(ReturnedScalar::Operand(value)) = &mut path.scalar_result {
@@ -345,7 +354,8 @@ impl NormalEffects {
             for event in &mut path.events {
                 match event {
                     Effect::Write(write) => write.value = apply(write.value)?,
-                    Effect::Observe { update, .. } => *update = update.try_map(&mut apply)?,
+                    Effect::Observe { update, .. } => *update = update.try_map(apply)?,
+                    Effect::Wait(wait) => wait.map_predicate_operands(apply)?,
                     Effect::Acquire(_) => {}
                 }
             }
@@ -359,11 +369,12 @@ impl NormalEffects {
     ) -> Option<()> {
         for path in &mut self.paths {
             for event in &mut path.events {
-                apply(match event {
-                    Effect::Observe { subject, .. } => subject,
-                    Effect::Acquire(acquisition) => &mut acquisition.subject,
-                    Effect::Write(write) => &mut write.subject,
-                })?;
+                match event {
+                    Effect::Observe { subject, .. } => apply(subject)?,
+                    Effect::Acquire(acquisition) => apply(&mut acquisition.subject)?,
+                    Effect::Write(write) => apply(&mut write.subject)?,
+                    Effect::Wait(wait) => wait.map_subjects(&mut apply)?,
+                }
             }
         }
         Some(())

@@ -210,7 +210,10 @@ pub fn prepare_replay<'source>(
     let tables = &elaboration.tables.machines;
     let form = |id, tables: &terminal_check_tables::MachineTables| {
         let machine = crate::terminal_machine(&elaboration.module.machines, id, id)?;
-        crate::MachineStructure::new(machine, tables).map(std::sync::Arc::new)
+        crate::MachineStructure::new(machine, tables).map(|structure| crate::FormedMachine {
+            structure: std::sync::Arc::new(structure),
+            inputs: Default::default(),
+        })
     };
     let structures = if worker_budget::current_workers() > 1 && tables.len() > 1 {
         use rayon::prelude::*;
@@ -231,10 +234,18 @@ pub fn prepare_replay<'source>(
             if let terminal_check_tables::edges::Callee::Declared(
                 semantic_vocabulary::TargetMachineCallable::Machine(callee),
             ) = invocation.callee
-                && let Some(row) = callers.get_mut(callee)
-                && row.last() != Some(&id)
             {
-                row.push(id);
+                let row = callers.get_mut(callee).ok_or_else(|| {
+                    crate::refusal(
+                        RefusalReason::ForeignIdentity,
+                        id,
+                        Construct::Machine,
+                        "a call names a machine past the module",
+                    )
+                })?;
+                if row.last() != Some(&id) {
+                    row.push(id);
+                }
             }
         }
     }
@@ -308,22 +319,16 @@ impl ReplayScope<'_> {
         self.callers.get(machine).map_or(&[], Vec::as_slice)
     }
 
-    fn discard_joins(&self, machine: MachineId) {
-        if let Some(structures) = &self.structures {
-            for id in
-                std::iter::once(&machine).chain(self.callers.get(machine).into_iter().flatten())
-            {
-                if let Some(Ok(structure)) = structures.get(*id) {
-                    structure.join_plan.discard_checked();
+    /// A contract can change the scalar facts of a borrowed slice, even across
+    /// several calls. A copied loop head can also acquire a new invariant after
+    /// its call became a jump. Recheck both against the new module.
+    fn discard_contract_facts(&mut self) {
+        if let Some(structures) = &mut self.structures {
+            for (_, row) in structures.iter_mut() {
+                if let Ok(machine) = row {
+                    machine.inputs.take();
+                    machine.structure.join_plan.discard_checked();
                 }
-            }
-        }
-    }
-
-    fn discard_all_joins(&self) {
-        if let Some(structures) = &self.structures {
-            for structure in structures.values().flatten() {
-                structure.join_plan.discard_checked();
             }
         }
     }
@@ -375,7 +380,7 @@ impl ReplayScope<'_> {
         incoming: &crate::crashes::IncomingCalls,
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
-        self.discard_all_joins();
+        self.discard_contract_facts();
         crate::crashes::publish(self.elaboration, machine, routes, incoming, activity)
     }
 
@@ -387,7 +392,7 @@ impl ReplayScope<'_> {
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
         // This publisher forms the proposed contract before changing it.
-        self.discard_joins(callee);
+        self.discard_contract_facts();
         crate::entry_inputs::require(
             self.elaboration,
             &mut self.inferred_calls,
@@ -407,7 +412,7 @@ impl ReplayScope<'_> {
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
         // This publisher also forms the complete replacement before use.
-        self.discard_joins(machine);
+        self.discard_contract_facts();
         crate::result_summaries::publish(self.elaboration, machine, summary, exits, activity)?;
         if self
             .elaboration
@@ -463,7 +468,7 @@ impl ReplayScope<'_> {
             .is_empty()
             || !self.elaboration.module.proofs.theorem_citations.is_empty()
         {
-            self.discard_all_joins();
+            self.discard_contract_facts();
         }
         crate::finalize_callable_refinements(&mut self.elaboration.module, activity)?;
         crate::theorems::finalize_citations(&mut self.elaboration.module, activity)

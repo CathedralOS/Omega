@@ -1421,15 +1421,18 @@ impl<'t> Program<'t> {
                         SourceOrigin::of(arm.source_span),
                     )?)))
                 }
-                MatchPattern::Destructure(pattern) if full_cases.is_empty() => self
-                    .record_arm(
+                MatchPattern::Destructure(pattern)
+                    if full_cases.is_empty() || self.names_domain(pattern) =>
+                {
+                    self.record_arm(
                         id,
                         slots,
                         record,
                         pattern,
                         SourceOrigin::of(arm.source_span),
                     )?
-                    .map(Selector::Guard),
+                    .map(Selector::Guard)
+                }
                 MatchPattern::Destructure(pattern) => Some(Selector::Case(self.case_selector(
                     id,
                     slots,
@@ -1606,13 +1609,9 @@ impl<'t> Program<'t> {
     /// one value against a literal of the subject's carrier, and the
     /// wildcard, which must be last, is the default.
     ///
-    /// Coverage ("Missing runtime coverage is a compile error"): a wildcard
-    /// closes it, and so do Boolean arms naming both `true` and `false`
-    /// ("Boolean coverage includes true/false"). In that case the last arm
-    /// becomes the default: when every earlier test failed, the subject is
-    /// the one value the earlier arms left, which is the last arm's. Any
-    /// other ladder without a wildcard is rejected ("Other value/comparison
-    /// ladders ... require a wildcard").
+    /// Without a wildcard the written final equality must hold on every
+    /// remaining arrival. The lowered-form checker can use the subject's
+    /// contract and facts from earlier tests to discharge that obligation.
     ///
     /// A pattern that is not a literal (a named constant, a range, a
     /// destructure) and a subject that is not a plain integer or Boolean are
@@ -1694,29 +1693,13 @@ impl<'t> Program<'t> {
                 None => default = Some(Box::new(value)),
             }
         }
-        if default.is_none() {
-            let named = |truth: bool| {
-                arms.iter().any(|(selector, _)| {
-                    matches!(selector, Selector::Value(Expression {
-                        kind: ExpressionKind::Boolean(value), ..
-                    }) if *value == truth)
-                })
-            };
-            if carrier != ScalarType::Boolean || !named(true) || !named(false) {
-                return Err(reject(
-                    id,
-                    source,
-                    String::from(
-                        "this match does not cover every value of its scalar subject: \
-                         add a `_` arm (only `true` and `false` together cover a `bool`)",
-                    ),
-                ));
-            }
-            default = arms.pop().map(|(_, value)| Box::new(value));
-        }
-        let result = result
-            .result()
-            .ok_or_else(|| unserved("match without an arm"))?;
+        let result = result.result().ok_or_else(|| {
+            reject(
+                id,
+                source,
+                "this match has no arms and does not cover every value of its scalar subject",
+            )
+        })?;
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::Match {
@@ -2282,7 +2265,35 @@ pub(super) fn binary_selection(
 /// equal slots, literal values, operators and callee identities, ignoring
 /// only where each came from. Nothing here is text.
 pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
-    let both = |a: &Expression, b: &Expression| same_computation(a, b);
+    same_under_captures(left, right, None)
+}
+
+type Capture = arena::Handle<crate::source_state::expression::CompletedValueCapture>;
+
+/// Two reads of a predicate allocate separate names for the value it saves.
+/// Only the arms of the corresponding match can equate those bound names.
+struct CapturePair<'a> {
+    left: Capture,
+    right: Capture,
+    outer: Option<&'a CapturePair<'a>>,
+}
+
+fn same_capture(left: Capture, right: Capture, mut scope: Option<&CapturePair<'_>>) -> bool {
+    while let Some(pair) = scope {
+        if left == pair.left || right == pair.right {
+            return left == pair.left && right == pair.right;
+        }
+        scope = pair.outer;
+    }
+    left == right
+}
+
+fn same_under_captures(
+    left: &Expression,
+    right: &Expression,
+    scope: Option<&CapturePair<'_>>,
+) -> bool {
+    let both = |a: &Expression, b: &Expression| same_under_captures(a, b, scope);
     left.result == right.result
         && match (&left.kind, &right.kind) {
             (ExpressionKind::TheoremApplication { .. } | ExpressionKind::Applied { .. }, _) => false,
@@ -2305,8 +2316,8 @@ pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
             (
                 ExpressionKind::TestMembership { subject: a, domain: ad, predicate: ap },
                 ExpressionKind::TestMembership { subject: b, domain: bd, predicate: bp },
-            ) => ad == bd && same_computation(a, b) && same_computation(ap, bp),
-            (ExpressionKind::SavedSubject(a), ExpressionKind::SavedSubject(b)) => a == b,
+            ) => ad == bd && both(a, b) && both(ap, bp),
+            (ExpressionKind::SavedSubject(a), ExpressionKind::SavedSubject(b)) => same_capture(*a, *b, scope),
             (
                 ExpressionKind::Strict {
                     operation: a,
@@ -2444,8 +2455,18 @@ pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
                     default: b_default,
                 },
             ) => {
-                a_capture == b_capture && both(a, b)
-                    && a_arms.len() == b_arms.len()
+                if !both(a, b) {
+                    return false;
+                }
+                let pair = match (*a_capture, *b_capture) {
+                    (Some(left), Some(right)) => Some(CapturePair { left, right, outer: scope }),
+                    (None, None) => None,
+                    _ => return false,
+                };
+                let both = |a: &Expression, b: &Expression| {
+                    same_under_captures(a, b, pair.as_ref().or(scope))
+                };
+                a_arms.len() == b_arms.len()
                     && a_arms
                         .iter()
                         .zip(b_arms)
@@ -2711,6 +2732,27 @@ mod tests {
 
     fn carrier() -> ScalarType {
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap())
+    }
+
+    #[test]
+    fn match_captures_only_correspond_in_their_binding_scope() {
+        let local = |index| super::Capture::from_parts(index, 1);
+        let outer = super::CapturePair {
+            left: local(1),
+            right: local(2),
+            outer: None,
+        };
+        let inner = super::CapturePair {
+            left: local(3),
+            right: local(4),
+            outer: Some(&outer),
+        };
+        assert!(super::same_capture(local(1), local(2), Some(&inner)));
+        assert!(super::same_capture(local(3), local(4), Some(&inner)));
+        assert!(!super::same_capture(local(3), local(2), Some(&inner)));
+        assert!(!super::same_capture(local(1), local(1), Some(&inner)));
+        assert!(!super::same_capture(local(3), local(4), Some(&outer)));
+        assert!(super::same_capture(local(5), local(5), Some(&inner)));
     }
 
     #[test]

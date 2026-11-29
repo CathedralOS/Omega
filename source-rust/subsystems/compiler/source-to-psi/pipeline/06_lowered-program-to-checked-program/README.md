@@ -18,7 +18,9 @@ the compilation verdict, including every demanded generic and conformance form.
 A selected entry also has obligations that depend on which machines it calls
 and which storage they receive. For an atomic wait on a private cell, the
 checker follows the initial value and the callee’s retry condition. An entry
-requirement can prove that the wait returns. When progress remains unproved,
+requirement can prove that the wait returns. When a runtime callback can select
+several known handlers, the checker follows each handler on the caller’s actual
+storage and checks waits that follow its return. When progress remains unproved,
 the diagnostic points to the call. A known permanently blocked call receives
 a deadlock diagnostic. [Synchronization checking](../../../psi/semantics/src/synchronization.rs)
 

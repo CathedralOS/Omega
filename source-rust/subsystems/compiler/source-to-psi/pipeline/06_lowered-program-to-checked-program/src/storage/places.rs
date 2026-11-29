@@ -107,6 +107,10 @@ mod goal_observations;
 mod leaves;
 mod loans;
 mod log;
+mod read_observations;
+mod read_selectors;
+use read_selectors::{index_literal, index_segment, indexed_place};
+mod view_payloads;
 mod view_writes;
 
 #[cfg(test)]
@@ -707,10 +711,11 @@ impl Reached {
 #[derive(Default)]
 struct BlockObservations {
     at_entry: BTreeMap<Lineage, ValueId>,
-    reads: BTreeMap<Lineage, Vec<ObservedRead>>,
+    reads: BTreeMap<read_selectors::ReadCell, Vec<ObservedRead>>,
 }
 
 struct ObservedRead {
+    payloads: Vec<Backing>,
     operation: OperationId,
     position: usize,
     value: ValueId,
@@ -1080,6 +1085,16 @@ impl<'q> Asked<'q> {
     /// store; any other store beneath the place only changes the contents
     /// of a window that stays open.
     fn ended_by(self, watched: &Backing, row: &Logged, crossed: &[bool]) -> bool {
+        if matches!(row.stored, Stored::ViewPayload) {
+            let view = &row.backing.place;
+            return watched.possible_regions().any(|place| {
+                overlap(view, place)
+                    && matches!(
+                        place.segments.get(view.segments.len()),
+                        Some(Segment::FixedIndex(_) | Segment::RuntimeIndex { .. })
+                    )
+            });
+        }
         if let Stored::UnknownPayloadWrite {
             receiving,
             contents,
@@ -1247,6 +1262,8 @@ pub(crate) struct Storage<'a> {
     machine: MachineId,
     lowered: &'a TerminalMachine,
     module: &'a terminal_psi::TerminalModule,
+    read_selectors:
+        std::cell::OnceCell<terminal_semantics::descriptor_results::TerminalScalarExpressions<'a>>,
     native_write_services: std::cell::OnceCell<[Option<semantic_vocabulary::ServiceId>; 2]>,
     float_meanings: std::cell::OnceCell<
         Result<terminal_semantics::float_meaning_sources::Sources, &'static str>,
@@ -1319,6 +1336,7 @@ impl<'a> Storage<'a> {
             type_index,
             plan,
             types: &module.types.structural_types,
+            read_selectors: Default::default(),
             native_write_services: Default::default(),
             float_meanings: Default::default(),
             arrivals: lowered
@@ -1547,40 +1565,7 @@ impl<'a> Storage<'a> {
             .collect();
         storage.record_view_writes(references, tables)?;
         storage.index_reaching_writes();
-        for block in &lowered.blocks {
-            for (before, operation) in block.operations.iter().enumerate() {
-                let Some(leaf) = storage.read_leaf(operation)? else {
-                    continue;
-                };
-                let concerns = Construct::Operation(operation.id);
-                // A read through a provider reference yields a fresh scalar.
-                // Its public permission identifies no address for a later read to observe.
-                if let Some(at) = storage.descriptor_position((block.id, before))
-                    && storage
-                        .provider_referent(references, &leaf, at, concerns)?
-                        .is_some()
-                {
-                    continue;
-                }
-                let leaf = storage.backing(references, &leaf, block.id, before, concerns)?;
-                let value = operation
-                    .result
-                    .scalar_ref()
-                    .ok_or_else(|| {
-                        storage.foreign(concerns, "a storage observation has no scalar result")
-                    })?
-                    .id;
-                storage.forming().observations[index(block.id.get())]
-                    .reads
-                    .entry(leaf.place)
-                    .or_default()
-                    .push(ObservedRead {
-                        operation: operation.id,
-                        position: before + 1,
-                        value,
-                    });
-            }
-        }
+        storage.record_reads(references, tables)?;
         storage.forming().fixed_write_indices =
             storage.resolve_write_indices(references, tables, value_types)?;
         Ok(storage)
@@ -1931,24 +1916,17 @@ impl<'a> Storage<'a> {
         })
     }
 
-    /// A `@mutable` view lent where a shared one is expected reads the same
-    /// elements and length: the two descriptors differ only in access.
+    /// A readable reborrow observes the same cells through the descriptor's
+    /// canonical or access-qualified presentation. The invocation establishes
+    /// its permission separately from this comparison of read projections.
     fn reads_as_lent_view(&self, actual: StructuralTypeId, formal: StructuralTypeId) -> bool {
-        let shape = |id| {
-            terminal_psi::find_structural_type(self.types, id).map(|declaration| &declaration.shape)
-        };
-        matches!(
-            (shape(actual), shape(formal)),
-            (
-                Some(terminal_psi::StructuralTypeShape::ElementView {
-                    element: lent,
-                    access: Some(StructuralAccess::MutableBorrow) | None,
-                }),
-                Some(terminal_psi::StructuralTypeShape::ElementView {
-                    element: read,
-                    access: Some(StructuralAccess::SharedBorrow),
-                }),
-            ) if lent == read
+        terminal_semantics::descriptor_reborrow_matches(
+            self.types.iter(),
+            actual,
+            StructuralAccess::SharedBorrow,
+            Some(StructuralAccess::SharedBorrow),
+            formal,
+            StructuralAccess::SharedBorrow,
         )
     }
 
@@ -3512,7 +3490,10 @@ impl<'a> Storage<'a> {
                     return Ok(Supply::Direct(Reached::Unestablished));
                 }
             }
-            if matches!(row.stored, Stored::UnknownPayloadWrite { .. }) {
+            if matches!(
+                row.stored,
+                Stored::ViewPayload | Stored::UnknownPayloadWrite { .. }
+            ) {
                 return Ok(Supply::Direct(Reached::Unknown));
             }
             // A window asks only which store a path met last: the one that
@@ -3670,9 +3651,12 @@ impl<'a> Storage<'a> {
                     .without_identity());
             };
             let reached = match (&row.stored, asked) {
-                (Stored::MayChange { .. } | Stored::UnknownPayloadWrite { .. }, _) => {
-                    Reached::Unknown
-                }
+                (
+                    Stored::MayChange { .. }
+                    | Stored::ViewPayload
+                    | Stored::UnknownPayloadWrite { .. },
+                    _,
+                ) => Reached::Unknown,
                 (Stored::Vacated, Asked::Contents(_)) => Reached::Unestablished,
                 (Stored::Vacated, Asked::Case(..)) => Reached::Unknown,
                 (Stored::Vacated, Asked::Window { .. }) => {
@@ -4628,13 +4612,7 @@ impl<'a> Storage<'a> {
                 .checked_sub(1)
                 .ok_or_else(|| self.unsupported(concerns, "a chain of copies does not end"))?;
             if budget.used.is_none() {
-                let operations = &self.block(block)?.operations;
-                let count = up_to.min(operations.len());
-                budget.used = Some(if count == 0 {
-                    ProgramPoint::BlockEntry(block)
-                } else {
-                    ProgramPoint::AfterOperation(operations[count - 1].id)
-                });
+                budget.used = Some(self.block_point(block, up_to)?);
             }
             // Each block is walked whole at most once, so a cycle ends the walk.
             // Allocate `walked` and `pending` only when the query leaves its
@@ -4669,20 +4647,14 @@ impl<'a> Storage<'a> {
                 if budget.initialization == Initialization::NotAsked
                     && budget.observations == Observations::All
                     && let Asked::Contents(leaf) = asked
-                    && let Some(observations) =
-                        self.observations[index(block.get())].reads.get(leaf)
+                    && let Some(observations) = self.observations_of(block, tables, leaf)
                 {
                     let end =
                         observations.partition_point(|observation| observation.position <= up_to);
                     if let Some(observation) = end.checked_sub(1).map(|last| &observations[last])
                         && last.is_none_or(|(_, row)| row.position < observation.position)
                         && !budget.crossed_entries[index(block.get())]
-                        && self.graph.dominates(
-                            ProgramPoint::AfterOperation(observation.operation),
-                            budget.used.ok_or_else(|| {
-                                self.foreign(concerns, "a storage trace has no use point")
-                            })?,
-                        )?
+                        && self.read_is_current(observation, block, budget.used, concerns)?
                     {
                         budget.add_supply(
                             destination,
@@ -7400,6 +7372,14 @@ impl<'a> Storage<'a> {
         }
     }
 
+    fn block_point(&self, block: BlockId, up_to: usize) -> Checked<ProgramPoint> {
+        let operations = &self.block(block)?.operations;
+        Ok(match operations[..up_to.min(operations.len())].last() {
+            Some(operation) => ProgramPoint::AfterOperation(operation.id),
+            None => ProgramPoint::BlockEntry(block),
+        })
+    }
+
     /// The point a clause is proved at for a consumption: on the edge of a
     /// terminator that has one, and otherwise just before the operation or
     /// at the end of the block.
@@ -7413,18 +7393,7 @@ impl<'a> Storage<'a> {
         if let Construct::Edge(edge) = touch.at {
             return Ok(ProgramPoint::Edge(edge));
         }
-        let operations = &self.block(touch.block)?.operations;
-        Ok(
-            match touch
-                .up_to
-                .min(operations.len())
-                .checked_sub(1)
-                .and_then(|before| operations.get(before))
-            {
-                Some(before) => ProgramPoint::AfterOperation(before.id),
-                None => ProgramPoint::BlockEntry(touch.block),
-            },
-        )
+        self.block_point(touch.block, touch.up_to)
     }
 
     /// Every consumption point each window reaches open, in block and
@@ -7517,122 +7486,6 @@ fn extended(
     Ok(place)
 }
 
-/// Select a scalar in the receiving machine's storage. A runtime selector
-/// keeps its own SSA identity. An unevaluated logical expression cannot stand
-/// in for the selector captured by a storage operation.
-fn indexed_place(
-    storage: &Storage<'_>,
-    tables: &MachineTables,
-    mut actual: Lineage,
-    path: &[semantic_vocabulary::ScalarReadProjection],
-) -> Result<Lineage, crate::Unbound> {
-    use semantic_vocabulary::ScalarReadProjection;
-    for step in path {
-        let segment = match step {
-            ScalarReadProjection::Static(segment) => {
-                actual = extended(actual, std::slice::from_ref(segment))?;
-                continue;
-            }
-            ScalarReadProjection::Referent => Segment::Referent,
-            ScalarReadProjection::Extent => Segment::Extent,
-            ScalarReadProjection::Alignment => {
-                return Err(crate::Unbound::Unsupported(
-                    "location alignment has no scalar storage cell",
-                ));
-            }
-            ScalarReadProjection::Index(term) => index_segment(storage, tables, &actual, term)?,
-        };
-        actual.segments.push(segment);
-    }
-    Ok(actual)
-}
-
-/// Resolve both a literal selector in a clause and a literal produced by
-/// an operation so that they name the same storage position.
-fn index_literal(
-    storage: &Storage<'_>,
-    tables: &MachineTables,
-    index: &ScalarTerm,
-) -> Option<semantic_vocabulary::IntegerValue> {
-    index
-        .integer_value()
-        .map(|(_, literal)| literal)
-        .or_else(|| {
-            let ScalarTerm::Value { id, .. } = index else {
-                return None;
-            };
-            let ValueOrigin::Operation(producer) = tables.values.get(*id)?.origin else {
-                return None;
-            };
-            let (ty, literal) = terminal_semantics::scalar_operation_literal(
-                storage.lowered.operation(producer)?,
-                *id,
-            )?;
-            ty.as_integer()?;
-            Some(literal)
-        })
-}
-
-fn index_segment(
-    storage: &Storage<'_>,
-    tables: &MachineTables,
-    parent: &Lineage,
-    term: &ScalarTerm,
-) -> Result<Segment, crate::Unbound> {
-    use crate::Unbound;
-    use semantic_vocabulary::IntegerValue;
-    let value = match term {
-        ScalarTerm::Value { id, .. } => Some(*id),
-        _ => None,
-    };
-    let literal = index_literal(storage, tables, term);
-    Ok(if let Some(literal) = literal {
-        let position = match literal {
-            IntegerValue::Unsigned(value) => u64::try_from(value).ok(),
-            IntegerValue::Signed(value) => u64::try_from(value).ok(),
-        }
-        .ok_or(Unbound::Unproved(
-            "contract selector is outside the collection index range",
-        ))?;
-        let extent = match storage.projection_type(parent, Construct::Machine) {
-            Some(owner) => match storage
-                .declaration(owner, Construct::Machine)
-                .map_err(Unbound::Refused)?
-                .shape
-            {
-                StructuralTypeShape::FixedArray {
-                    length: terminal_psi::ArrayExtent::Literal(length),
-                    ..
-                } => Some(length),
-                StructuralTypeShape::ByteSequence(
-                    terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. },
-                ) => Some(capacity),
-                _ => None,
-            },
-            None => None,
-        };
-        match extent {
-            Some(length) if position < length => Segment::FixedIndex(position),
-            Some(_) => {
-                return Err(Unbound::Unproved(
-                    "contract selector is outside the actual collection extent",
-                ));
-            }
-            None => Segment::RuntimeIndex {
-                selector: value.ok_or(Unbound::Unproved(
-                    "the view has no captured selector for the contract index",
-                ))?,
-            },
-        }
-    } else if let Some(selector) = value {
-        Segment::RuntimeIndex { selector }
-    } else {
-        return Err(Unbound::Unproved(
-            "no captured storage selector names the indexed contract expression",
-        ));
-    })
-}
-
 impl<'a> Held<'_, 'a> {
     fn at_place<'p>(&'p mut self, place: &'p Lineage) -> Held<'p, 'a> {
         Held {
@@ -7702,12 +7555,15 @@ impl<'s, 'a, Inputs: InputPlaces<'a>> Returned<'s, 'a, Inputs> {
             ))
     }
 
+    fn result_place(&self, root: PlaceId) -> Option<&Lineage> {
+        let (declared, actual) = self.structural.as_ref()?;
+        (*declared == root || (actual.segments.is_empty() && actual.root == root)).then_some(actual)
+    }
+
     /// The data subject a clause of the result names when `root` is the
     /// declared structural result, and `None` for any other storage.
     fn result_subject(&self, root: PlaceId) -> Result<Option<PlaceId>, crate::Unbound> {
-        if !self.structural.as_ref().is_some_and(|(declared, actual)| {
-            *declared == root || (actual.segments.is_empty() && actual.root == root)
-        }) {
+        if self.result_place(root).is_none() {
             return Ok(None);
         }
         terminal_check_tables::program::self_place()
@@ -7883,7 +7739,33 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
             // accepts the correspondence only if the selected address is stable.
             return self.inputs.structural_read(root, path, ty);
         }
-        terminal_semantics::substitution::clauses::bind_fixed_read(self, root, path, ty)
+        // The selectors have already been substituted into this activation.
+        // Resolve the returned storage or the actual borrowed input at completion.
+        let (actual, shared_input) = if let Some(result) = self.result_place(root) {
+            (result.clone(), false)
+        } else {
+            let access = self.formal_access(root)?;
+            if access == StructuralAccess::Owned {
+                return self.inputs.structural_read(root, path, ty);
+            }
+            if !terminal_psi::structural_access_covers(access, StructuralAccess::SharedBorrow) {
+                return Err(crate::Unbound::Unsupported(
+                    "a clause reads a write-only input",
+                ));
+            }
+            (
+                self.inputs.input_place(root, &[])?,
+                access == StructuralAccess::SharedBorrow,
+            )
+        };
+        let observed = indexed_place(self.storage, self.tables, actual, path, self.point)
+            .and_then(|leaf| self.held_at(&leaf)?.observation(&leaf, ty));
+        match observed {
+            Err(crate::Unbound::Unproved(_)) if shared_input => {
+                self.inputs.structural_read(root, path, ty)
+            }
+            other => other,
+        }
     }
 
     fn field_alternatives(
@@ -8063,7 +7945,13 @@ impl crate::Bindings for AtEntry<'_, '_> {
                 .storage
                 .bind_alignment(self.tables, &input, location, ty);
         }
-        let actual = indexed_place(self.storage, self.tables, input.clone(), path)?;
+        let actual = indexed_place(
+            self.storage,
+            self.tables,
+            input.clone(),
+            path,
+            ProgramPoint::BlockEntry(self.storage.lowered.entry),
+        )?;
         let captured = self
             .storage
             .interned(self.tables, &actual, Construct::Machine)
@@ -9258,7 +9146,11 @@ impl crate::Bindings for AtCall<'_, '_> {
                 "indexed contract formal and actual need corresponding element projections",
             ));
         }
-        let observed = indexed_place(self.storage, self.tables, actual.clone(), path)
+        let at = self
+            .storage
+            .block_point(self.block, self.up_to)
+            .map_err(crate::Unbound::Refused)?;
+        let observed = indexed_place(self.storage, self.tables, actual.clone(), path, at)
             .and_then(|leaf| self.held_at(&leaf).observation(&leaf, ty));
         match observed {
             Err(error @ crate::Unbound::Unproved(_)) => {
@@ -9355,6 +9247,10 @@ impl<'a> AtJoin<'_, 'a> {
                         self.inputs.tables,
                         &leaf,
                         &ScalarTerm::value(actual, row.scalar_type),
+                        self.inputs
+                            .storage
+                            .block_point(self.inputs.block, self.inputs.up_to)
+                            .map_err(crate::Unbound::Refused)?,
                     )?
                 } else {
                     step

@@ -147,6 +147,26 @@ fn collect_callee_summaries(
     if prepared.has_type_alternative {
         return;
     }
+    // Scalar facts inferred from a private helper's returns are available
+    // to exact calls in the same package. The operational summary carries
+    // only effects and termination, so a witness must read that helper's
+    // body to obtain and check the same result facts.
+    for &id in &prepared.program.local_results {
+        if prepared
+            .outcomes
+            .get(id)
+            .is_some_and(|outcome| outcome.completes_normally)
+            && module.machine(id).is_some_and(|machine| {
+                matches!(
+                    machine.result,
+                    terminal_psi::TerminalMachineResult::Scalar(_)
+                )
+            })
+            && let Some(&symbol) = prepared.program.machines.get(id)
+        {
+            summaries.0.insert(symbol, None);
+        }
+    }
     let mut requirements = prepared.program.requirements.clone();
     requirements.sort_unstable();
     for (id, outcome) in prepared.outcomes.iter() {

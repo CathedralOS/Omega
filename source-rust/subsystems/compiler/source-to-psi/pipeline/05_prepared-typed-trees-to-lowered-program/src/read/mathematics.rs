@@ -108,7 +108,7 @@ pub(super) fn is_level_type_reference(
 }
 
 /// Only the imported foundation sorts can bind a mathematical type.
-fn sort_argument(
+pub(super) fn sort_argument(
     typed: &crate::source_state::TypedTrees,
     reference: TypeReferenceHandle,
 ) -> Option<(FixedCoreDeclaration, &TypeReferenceNode)> {
@@ -143,7 +143,7 @@ fn sort_argument(
         .then(|| (sort, types.type_reference(*argument)))
 }
 
-fn closed_level(
+pub(super) fn closed_level(
     typed: &crate::source_state::TypedTrees,
     argument: &TypeReferenceNode,
 ) -> Option<u32> {
@@ -197,7 +197,7 @@ pub(super) fn mathematical_sort_with_levels(
 }
 
 impl<'t> Program<'t> {
-    fn mathematical_definition(
+    pub(super) fn mathematical_definition(
         &self,
         symbol: SymbolHandle,
     ) -> Option<(usize, &'t MathematicalDefinition)> {
@@ -865,7 +865,7 @@ impl<'t> Program<'t> {
         Ok(binders)
     }
 
-    fn predicate_result(
+    pub(crate) fn predicate_result(
         &self,
         definition: &MathematicalDefinition,
     ) -> Option<FixedCoreDeclaration> {

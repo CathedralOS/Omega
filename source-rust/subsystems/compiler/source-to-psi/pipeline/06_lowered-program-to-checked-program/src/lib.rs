@@ -2094,19 +2094,23 @@ pub(crate) struct MachineStructure {
     pub(crate) types: IdTable<ValueId, ScalarType>,
     pub(crate) graph: Graph,
     pub(crate) context: PropositionContext,
-    inputs: std::sync::OnceLock<MachineProofInputs>,
     storage_boundaries: Checked<std::sync::Arc<places::StorageBoundaries>>,
 }
 
-/// These facts depend on operation semantics, declared data types and exact
-/// reaching writes. Inferred machine contracts can change between judgments.
+/// Storage and scalar facts can depend on the current contracts of other
+/// machines. Reuse them only while the module has the same contracts.
 struct MachineProofInputs {
     storage: std::sync::Arc<places::StoragePlan>,
     facts: terminal_check_tables::MachineKnowledge,
     propositions: terminal_check_tables::MachinePropositions,
 }
 
-type MachineStructures = IdTable<MachineId, Checked<std::sync::Arc<MachineStructure>>>;
+struct FormedMachine {
+    structure: std::sync::Arc<MachineStructure>,
+    inputs: std::sync::OnceLock<MachineProofInputs>,
+}
+
+type MachineStructures = IdTable<MachineId, Checked<FormedMachine>>;
 
 impl MachineStructure {
     fn new(lowered: &TerminalMachine, tables: &MachineTables) -> Checked<Self> {
@@ -2143,7 +2147,6 @@ impl MachineStructure {
         Ok(Self {
             rankings: rankings::form(lowered, tables, &graph),
             join_plan: joins::JoinPlan::form(lowered, tables, &graph)?,
-            inputs: Default::default(),
             storage_boundaries: places::StorageBoundaries::form(id, lowered, tables, &graph),
             types,
             graph,
@@ -2329,9 +2332,18 @@ fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     let machines = &module.machines;
     let lowered = terminal_machine(machines, id, id)?;
     let fill = tables.knowledge.is_empty();
-    let structure = match formed.structures {
-        Some(rows) => terminal_check_tables::row(rows, id, id, Construct::Machine)?.clone()?,
-        None => std::sync::Arc::new(MachineStructure::new(lowered, tables)?),
+    let local_inputs = std::sync::OnceLock::new();
+    let (structure, inputs) = match formed.structures {
+        Some(rows) => {
+            let machine = terminal_check_tables::row(rows, id, id, Construct::Machine)?
+                .as_ref()
+                .map_err(Clone::clone)?;
+            (machine.structure.clone(), &machine.inputs)
+        }
+        None => (
+            std::sync::Arc::new(MachineStructure::new(lowered, tables)?),
+            &local_inputs,
+        ),
     };
     let MachineStructure {
         rankings,
@@ -2340,7 +2352,6 @@ fn with_prepared_machine<'r, 'module: 'r, Outcome>(
         graph,
         context,
         storage_boundaries,
-        inputs,
     } = structure.as_ref();
     // Before anything is decided: the rows must be the ones the lowered form
     // owes, at its points, or deciding every row proves nothing (`minted`).
@@ -4255,6 +4266,14 @@ fn search_certificate(
                 obligation,
                 UnprovedCause::NoDerivation,
                 "an input allowed by the stated premises violates this obligation".to_owned(),
+            );
+        } else if prover.proves_modular_offset(goal) {
+            return unproved(
+                id,
+                obligation,
+                UnprovedCause::NoDerivation,
+                "the two sides differ by a proved nonzero offset at the declared integer width"
+                    .to_owned(),
             );
         } else {
             UnprovedCause::NoRuleForGoalForm

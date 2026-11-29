@@ -999,7 +999,7 @@ impl Normalize<'_> {
                             }
                             self.descriptors.push(DescriptorInterval {
                                 source: source.clone(),
-                                block: block,
+                                block,
                                 from: before.1,
                                 until: end,
                                 refusal: "successor descriptor changed after its rank observation",

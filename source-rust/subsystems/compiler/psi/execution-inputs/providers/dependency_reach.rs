@@ -235,7 +235,7 @@ pub fn check_provider_reach(
         }
     }
     let derived =
-        terminal_semantics::body_services::body_service_reaches_in(&analyses, implementations)
+        terminal_semantics::body_services::body_service_reaches_in(analyses, implementations)
             .map_err(error)?;
     let scope = &module.scalars.scalar_applications.proof_scope;
     let declarations = scope

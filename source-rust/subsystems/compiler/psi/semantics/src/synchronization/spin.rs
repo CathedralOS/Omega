@@ -186,9 +186,9 @@ impl SpinWait {
     /// Restate every observed place in the consumer's coordinates. A partial
     /// translation cannot establish the original retry condition.
     pub(super) fn map_subjects(
-        mut self,
+        &mut self,
         mut map: impl FnMut(&mut Subject) -> Option<()>,
-    ) -> Option<Self> {
+    ) -> Option<()> {
         match &mut self.0 {
             WaitRule::Cell(cell) => map(&mut cell.subject)?,
             WaitRule::Periodic(cell) => map(&mut cell.subject)?,
@@ -198,15 +198,14 @@ impl SpinWait {
                 }
             }
         }
-        Some(self)
+        Some(())
     }
-}
 
-impl ForwardedWait {
-    /// Substitute the actual borrowed argument for each formal in the predicate.
-    pub(super) fn apply(&self, mut spin: SpinWait) -> Option<SpinWait> {
-        let remap = |operand| self.scalar(operand);
-        match &mut spin.0 {
+    pub(super) fn map_predicate_operands(
+        &mut self,
+        remap: impl Copy + Fn(Operand) -> Option<Operand>,
+    ) -> Option<()> {
+        match &mut self.0 {
             WaitRule::Cell(cell) => {
                 cell.while_value.comparison.substitute(remap)?;
                 cell.update = cell.update.try_map(remap)?;
@@ -219,7 +218,16 @@ impl ForwardedWait {
                 predicate.substitute(remap)?;
             }
         }
-        spin.map_subjects(|subject| self.apply_subject(subject))
+        Some(())
+    }
+}
+
+impl ForwardedWait {
+    /// Substitute the actual borrowed argument for each formal in the predicate.
+    pub(super) fn apply(&self, mut spin: SpinWait) -> Option<SpinWait> {
+        spin.map_predicate_operands(|operand| self.scalar(operand))?;
+        spin.map_subjects(|subject| self.apply_subject(subject))?;
+        Some(spin)
     }
 
     pub(super) fn apply_subject(&self, subject: &mut Subject) -> Option<()> {

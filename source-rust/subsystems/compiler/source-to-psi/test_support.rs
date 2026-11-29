@@ -25,7 +25,7 @@ pub fn type_authored_source_for_test(
 pub fn prepare_source_for_test(
     request: SourcePreparationRequest<'_>,
 ) -> Result<FrozenSource, crate::driver::prepare_typed_source::SourcePreparationFailure> {
-    request.prepare()
+    request.prepare_with_timings(&mut Default::default())
 }
 
 #[cfg(test)]

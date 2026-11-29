@@ -336,35 +336,45 @@ impl Program<'_> {
         call: &TableCallExpression,
         expected: Option<ValueType>,
         source: SourceOrigin,
+        result_declaration: ReflectionDeclaration,
     ) -> Checked<Expression> {
         let fail = |detail| invalid(machine, detail);
-        if !self
+        let application = StaticArgumentCall::Expression(ExpressionHandle::invalid(), call);
+        let operands = self
             .typed
             .expression_table
-            .expression_handles(call.arguments)
-            .is_empty()
-        {
-            return Err(fail(
-                "a schema query takes one type argument and no runtime values",
-            ));
-        }
-        let application = StaticArgumentCall::Expression(ExpressionHandle::invalid(), call);
-        let [selected] = application.arguments(self.typed) else {
-            return Err(fail(
-                "a schema query requires its one complete type argument",
-            ));
+            .expression_handles(call.arguments);
+        let reference = match (
+            result_declaration,
+            operands,
+            application.arguments(self.typed),
+        ) {
+            (ReflectionDeclaration::TypeSchema, [], [selected])
+                if selected.const_literal.is_none()
+                    && selected.evidence_projection.is_none()
+                    && !selected
+                        .application
+                        .as_ref()
+                        .is_some_and(|application| application.member.is_valid()) =>
+            {
+                selected.type_reference
+            }
+            (ReflectionDeclaration::FieldCollection, [operand], []) => {
+                let crate::source_state::expression::ExpressionNode::TypeExpression(reference) =
+                    self.typed.expression_table.expression(*operand)
+                else {
+                    return Err(fail(
+                        "a fields query requires its selected type as its operand",
+                    ));
+                };
+                *reference
+            }
+            _ => return Err(fail("schema reflection requires exactly one selected type")),
         };
-        let reference = selected.type_reference;
         if !self
             .typed
             .type_reference_table
             .contains_type_reference(reference)
-            || selected.const_literal.is_some()
-            || selected.evidence_projection.is_some()
-            || selected
-                .application
-                .as_ref()
-                .is_some_and(|application| application.member.is_valid())
         {
             return Err(fail(
                 "a schema query lost its exact selected type application",
@@ -417,9 +427,7 @@ impl Program<'_> {
             .closed_data_definition(result_type)
             .ok_or_else(|| fail("a schema query lost its result declaration"))?;
         if self.typed.core_vocabulary(result.symbol)
-            != Some(CoreVocabulary::Reflection(
-                ReflectionDeclaration::TypeSchema,
-            ))
+            != Some(CoreVocabulary::Reflection(result_declaration))
         {
             return Err(fail("a schema query lost its toolchain result type"));
         }
@@ -459,19 +467,11 @@ impl Program<'_> {
         expected: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
-        let declaration = self
-            .typed
-            .machine_by_symbol(call.target_symbol)
-            .or_else(|| self.typed.machine_holding_state(call.target_symbol));
-        let Some(declaration) = declaration else {
-            return Ok(None);
-        };
-        let Some(CoreVocabulary::Reflection(
-            query @ (ReflectionDeclaration::Callable
-            | ReflectionDeclaration::Schema
-            | ReflectionDeclaration::Field
-            | ReflectionDeclaration::Parameter),
-        )) = self.typed.core_vocabulary(declaration.symbol)
+        let Some((declaration, query)) =
+            crate::source_state::reflection::construction::selected_declaration_query(
+                self.typed,
+                call.target_symbol,
+            )
         else {
             return Ok(None);
         };
@@ -501,20 +501,28 @@ impl Program<'_> {
             call.authored_call_selection,
             call.authored_call_binding,
         )?;
-        self.visible_to(machine, declaration.symbol)?;
-        if query == ReflectionDeclaration::Schema {
+        self.visible_to(machine, declaration)?;
+        if matches!(
+            query,
+            ReflectionDeclaration::Schema | ReflectionDeclaration::Fields
+        ) {
+            let result = if query == ReflectionDeclaration::Schema {
+                ReflectionDeclaration::TypeSchema
+            } else {
+                ReflectionDeclaration::FieldCollection
+            };
             return self
-                .schema_description(machine, declaration.symbol, call, expected, source)
+                .schema_description(machine, declaration, call, expected, source, result)
                 .map(Some);
         }
         if query == ReflectionDeclaration::Field {
             return self
-                .field_description(machine, declaration.symbol, call, expected, source)
+                .field_description(machine, declaration, call, expected, source)
                 .map(Some);
         }
         if query == ReflectionDeclaration::Parameter {
             return self
-                .parameter_description(machine, declaration.symbol, call, expected, source)
+                .parameter_description(machine, declaration, call, expected, source)
                 .map(Some);
         }
         if !call.machine_arguments.is_empty() {
@@ -557,7 +565,7 @@ impl Program<'_> {
                 self.typed, &selected, author,
             )
             .map_err(|reason| invalid(machine, reason))?;
-        let (_, entry) = self.declaration(machine, declaration.symbol)?;
+        let (_, entry) = self.declaration(machine, declaration)?;
         let result_type = entry.return_type;
         let data = self
             .typed

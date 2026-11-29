@@ -98,10 +98,10 @@ pub(crate) fn infer(
         return Ok(());
     }
     let mut machines = callees_first(elaboration)?;
-    let called = directly_called_machines(elaboration)?;
-    machines.retain(|&machine| called.contains(machine));
+    // A private result summary can flow only through a direct call.
+    machines.retain(|&machine| !scope.callers_of(machine).is_empty());
     if only_changed {
-        let affected = affected_callers(scope, unreached)?;
+        let affected = affected_callers(scope, unreached);
         machines.retain(|&machine| affected.contains(machine));
     }
     let workers = worker_budget::current_workers();
@@ -213,38 +213,17 @@ pub(crate) fn infer(
     Ok(())
 }
 
-/// Only a direct call inside this verification unit can consume a private
-/// helper's inferred result summary. An uncalled helper (such as a loop member
-/// reached only by internal jumps) has no consumer for a summary.
-fn directly_called_machines(elaboration: &Elaboration) -> Checked<arena::IdSet<MachineId>> {
-    let mut called = arena::IdSet::new();
-    for (id, tables) in elaboration.tables.machines.iter() {
-        for call in tables.invocations.values() {
-            if let Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) =
-                call.callee
-            {
-                if elaboration.tables.machines.get(callee).is_none() {
-                    return Err(foreign(id, "a call names a machine past the module"));
-                }
-                called.insert(callee);
-            }
-        }
-    }
-    Ok(called)
-}
-
 /// Inputs and results can strengthen a caller through any chain of direct
 /// calls. Bodies outside that chain have exactly the premises seen on the
 /// first pass. A selected call reads the callable type's written contract.
 fn affected_callers(
     scope: &crate::ReplayScope<'_>,
     unreached: &crate::Unreached,
-) -> Checked<arena::IdSet<MachineId>> {
+) -> arena::IdSet<MachineId> {
     let machines = &scope.source().tables.machines;
-    let mut callers = machines.map(|_, _| Vec::new());
     let mut affected = arena::IdSet::new();
     let mut pending = Vec::new();
-    for (id, tables) in machines.iter() {
+    for (id, _) in machines.iter() {
         if scope.changed_contracts.contains(id)
             || unreached.results.get(id) == Some(&true)
             || unreached
@@ -255,25 +234,15 @@ fn affected_callers(
             affected.insert(id);
             pending.push(id);
         }
-        for call in tables.invocations.values() {
-            if let Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) =
-                call.callee
-            {
-                callers
-                    .get_mut(callee)
-                    .ok_or_else(|| foreign(id, "a call names a machine past the module"))?
-                    .push(id);
-            }
-        }
     }
     while let Some(machine) = pending.pop() {
-        for &caller in callers.get(machine).expect("affected machines have tables") {
+        for &caller in scope.callers_of(machine) {
             if affected.insert(caller) {
                 pending.push(caller);
             }
         }
     }
-    Ok(affected)
+    affected
 }
 
 fn foreign(id: MachineId, detail: &str) -> terminal_check_tables::Refusal {

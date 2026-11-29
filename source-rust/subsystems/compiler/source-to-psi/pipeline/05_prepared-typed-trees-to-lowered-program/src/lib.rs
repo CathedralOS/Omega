@@ -1229,7 +1229,7 @@ fn finish_logical_witness<'source>(
             theorems: &program.theorem_parameters,
             machines: &program.signatures,
             boundaries: &program.boundaries,
-            declarations: &program.declaration_signatures,
+            declarations: &program.declarations,
             declaration_aliases: None,
         },
         &program.records,
@@ -1496,7 +1496,7 @@ fn finish_reading_into<'source>(
             theorems: &program.theorem_parameters,
             machines: &program.signatures,
             boundaries: &program.boundaries,
-            declarations: &program.declaration_signatures,
+            declarations: &program.declarations,
             declaration_aliases: Some(&program.declaration_aliases),
         },
         &program.records,
@@ -1974,7 +1974,12 @@ fn lower_program_with_parallel<'source>(
         signatures
             .machines
             .values()
-            .chain(signatures.declarations.values())
+            .chain(
+                signatures
+                    .declarations
+                    .values()
+                    .map(|contract| &contract.signature),
+            )
             .chain(
                 callables
                     .contracts
@@ -2088,40 +2093,24 @@ fn lower_program_with_parallel<'source>(
     let mut declaration_envelopes = Vec::new();
     if let Some(source) = declarations {
         for (id, original) in source.declaration_representatives.iter() {
-            let envelope = source.declaration_envelopes.get(*original).ok_or_else(|| {
-                refuse(
-                    diagnostic,
-                    Construct::Machine,
-                    Unserved::Declaration(
-                        "public contract lost its completed declaration envelope",
-                    ),
-                )
-            })?;
+            let contract = terminal_check_tables::row(
+                &source.declarations,
+                *original,
+                diagnostic,
+                Construct::Machine,
+            )?;
             declaration_envelopes.push(terminal_psi::TerminalDeclarationEnvelope {
                 contract: id,
-                envelope: services.envelope(diagnostic, envelope)?,
+                envelope: services.envelope(diagnostic, &contract.envelope)?,
             });
-            let signature = source
-                .declaration_signatures
-                .get(*original)
-                .ok_or_else(|| {
-                    refuse(
-                        diagnostic,
-                        Construct::Machine,
-                        Unserved::Declaration("public contract lost its representative signature"),
-                    )
-                })?;
             module
                 .execution
                 .declaration_contracts
                 .push(lower::declaration_contract(
                     diagnostic,
                     id,
-                    signature,
-                    source
-                        .declaration_selections
-                        .get(*original)
-                        .and_then(|selected| selected.as_ref().map(|(_, body, _, _, _)| *body)),
+                    &contract.signature,
+                    contract.selection.as_ref().map(|selection| selection.body),
                     signatures,
                     &outcomes,
                     &declared.records,

@@ -290,7 +290,7 @@ fn attached_machine_list(program: &SymbolResolvedTrees) -> Vec<AttachedMachine> 
         .enumerate()
         .filter_map(|(ordinal, machine)| {
             let closed_realization =
-                closed_ordinals[ordinal] || closed_symbols.get(&machine.symbol).is_some();
+                closed_ordinals[ordinal] || closed_symbols.contains_key(&machine.symbol);
             (!closed_realization
                 && machine.symbol.is_valid()
                 && machine.attached_data_symbol.is_valid()

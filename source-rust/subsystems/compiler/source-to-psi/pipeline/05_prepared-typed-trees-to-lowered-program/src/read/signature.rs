@@ -1,3 +1,5 @@
+mod named_definitions;
+
 use crate::read::refuse_at;
 /*
 Turns the mathematical declarations this reader has read into one kernel
@@ -171,6 +173,7 @@ impl Program<'_> {
         &self,
         bodies: &IdTable<MachineId, Body>,
         satisfactions: &[Satisfaction],
+        definitions: &[SymbolHandle],
     ) -> Result<MathematicalSignature, Vec<Refusal>> {
         let mut machines = IdTable::default();
         let mut functions = IdTable::default();
@@ -182,6 +185,7 @@ impl Program<'_> {
             program: self,
             bodies,
             satisfactions,
+            named_definitions: vec![Read::Unread; self.typed.mathematical_definitions().len()],
             signature: MathematicalSignature::default(),
             type_parameters: vec![None; self.mathematical_type_binders.len()],
             data: Vec::new(),
@@ -250,6 +254,11 @@ impl Program<'_> {
                     declaration,
                     "the mathematical declaration",
                 ));
+            }
+        }
+        for &symbol in definitions {
+            if let Err(refusal) = converter.named_definition(diagnostic, symbol) {
+                refused.push(self.read_failure_at(refusal, symbol, "the mathematical definition"));
             }
         }
         // A law whose requirement states associativity or commutativity of
@@ -739,6 +748,7 @@ struct Converter<'p, 't> {
     bodies: &'p IdTable<MachineId, Body>,
     satisfactions: &'p [Satisfaction],
     signature: MathematicalSignature,
+    named_definitions: Vec<Read>,
     /// Each data record with its entry, in the order they were declared.
     data: Vec<(StructuralTypeId, u32)>,
     /// The entry of `bool`, once a machine has a Boolean formal or result.
