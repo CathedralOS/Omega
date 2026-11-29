@@ -123,6 +123,7 @@ fn expand(syntax: &mut SyntaxTrees, dispatch: TableDispatch, body: &mut Vec<Stat
                 target: arm.target,
                 proof_selectors: arm.proof_selectors(),
                 source_span: arm.source_span,
+                subject_count: dispatch.subjects.count(),
                 ends_dispatch: last,
                 ..Default::default()
             }));
@@ -323,6 +324,7 @@ mod tests {
             };
             assert_eq!(!arm.patterns.is_empty(), tested);
             assert_eq!(arm.ends_dispatch, ends);
+            assert_eq!(arm.subject_count, 1);
         }
     }
 
@@ -345,7 +347,10 @@ mod tests {
         let branches: Vec<_> = statements
             .iter()
             .filter_map(|handle| match syntax.statements.statement(*handle) {
-                StatementNode::Transition(arm) => Some((arm.patterns.len(), arm.ends_dispatch)),
+                StatementNode::Transition(arm) => {
+                    assert_eq!(arm.subject_count, 2);
+                    Some((arm.patterns.len(), arm.ends_dispatch))
+                }
                 _ => None,
             })
             .collect();

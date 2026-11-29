@@ -498,6 +498,8 @@ pub struct TableTransition {
     pub guard: TransitionGuardNode,
     pub proof_selectors: HandleSpan<TableOutcomeProofSelector>,
     pub exit: TransitionExit,
+    /// Number of subjects in the authored dispatch, including wildcard components.
+    pub subject_count: u32,
     pub ends_dispatch: bool,
     pub source_span: SourceSpan,
 }
@@ -519,6 +521,7 @@ impl Default for TableTransition {
             guard: TransitionGuardNode::Always,
             proof_selectors: HandleSpan::empty(),
             exit: Default::default(),
+            subject_count: 0,
             ends_dispatch: true,
             source_span: SourceSpan::default(),
         }
