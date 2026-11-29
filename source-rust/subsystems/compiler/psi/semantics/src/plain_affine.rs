@@ -3100,25 +3100,22 @@ impl<'a> Analysis<'a> {
         for unknown in inventory.unknown_contents {
             let mut carrier = path.to_vec();
             carrier.extend(unknown.path);
-            // Reading a selected opaque value requires its containing array
-            // to be intact. This check cannot move or restore an element.
-            let carrier = crate::canonical_inline_region(self.types.iter(), root_type, &carrier)
-                .or_else(|| runtime_array_region(self.types, root_type, &carrier))
-                .ok_or(Error::unsupported(
-                    "opaque value has no inline restoration region",
-                ))?;
-            // Hidden references cannot be opened through this carrier. Keep
-            // the entire value established when handing it on; a whole move
-            // does not claim that its referents were individually released.
-            if !state.regions[index(source.get())?]
-                .as_ref()
-                .is_some_and(|region| region.available(&carrier))
-            {
-                self.unavailable.push(Unavailable {
-                    site,
-                    place: source,
-                    reason: UnavailableReason::Unrestored,
-                });
+            // A call borrows hidden contents as a whole. Check each possible
+            // lender before handing it on, including a lender reached through
+            // a field that holds a reference.
+            let backing = self.backings(state, source, &carrier, site, None)?;
+            for (root, path) in backing.targets() {
+                let (region, _) = self.observed(*root, path)?;
+                if !state.regions[index(root.get())?]
+                    .as_ref()
+                    .is_some_and(|stored| stored.available(&region))
+                {
+                    self.unavailable.push(Unavailable {
+                        site,
+                        place: *root,
+                        reason: UnavailableReason::Unrestored,
+                    });
+                }
             }
         }
         for leaf in inventory.references {

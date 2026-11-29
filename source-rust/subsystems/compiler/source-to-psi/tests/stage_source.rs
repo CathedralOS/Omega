@@ -156,6 +156,22 @@ fn a_mutably_borrowed_generic_value_can_cross_an_unchanged_call() {
 }
 
 #[test]
+fn a_generic_call_can_lend_an_endpoint_through_a_stored_reference() {
+    let package = PackageKeyIdentity::from_digest([0x74; 32]).unwrap();
+    let source = "
+        data Holder<'slot, T> { endpoint: @'slot T; }
+        machine inspect<T>(endpoint: @T) {}
+        machine relay<'slot, T>(holder: Holder<'slot, T>) { inspect::<T>(holder.endpoint); }
+        public machine observed() -> u32 {
+            let value: u32 = 73;
+            relay::<u32>(Holder { endpoint: @value });
+            value
+        }";
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+}
+
+#[test]
 fn a_recursive_view_must_reborrow_its_last_live_carrier() {
     let package = PackageKeyIdentity::from_digest([0x78; 32]).unwrap();
     let narrowing = r#"
