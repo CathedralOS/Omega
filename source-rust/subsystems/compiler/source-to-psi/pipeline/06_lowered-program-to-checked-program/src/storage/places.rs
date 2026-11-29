@@ -96,6 +96,7 @@ use crate::graph::Graph;
 use crate::{CaseAnswer, StorageUse, refusal};
 
 mod alignment;
+mod array_extents;
 mod arrivals;
 mod backing;
 use backing::Backing;
@@ -5002,6 +5003,11 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         operation: &Operation,
     ) -> Checked<Option<Proposition>> {
+        if matches!(operation.kind, OperationKind::FixedArrayLength { .. }) {
+            return self
+                .fixed_array_length_equation(tables, operation)
+                .map(Some);
+        }
         if let OperationKind::StorageAlignment { source } = &operation.kind {
             let concerns = Construct::Operation(operation.id);
             let result = operation
@@ -5728,7 +5734,8 @@ impl<'a> Storage<'a> {
             OperationKind::StructuralLeafCopy { source, path } => {
                 Ok(vec![self.observed(*source, path, concerns)?])
             }
-            OperationKind::DecomposeStructuralValue { subject } => {
+            OperationKind::DecomposeStructuralValue { subject }
+            | OperationKind::FixedArrayLength { source: subject } => {
                 Ok(vec![self.observed_argument(subject, concerns)?])
             }
             OperationKind::UpgradeMutability { source }

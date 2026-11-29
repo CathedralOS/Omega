@@ -2116,7 +2116,11 @@ struct FormedMachine {
 type MachineStructures = IdTable<MachineId, Checked<FormedMachine>>;
 
 impl MachineStructure {
-    fn new(lowered: &TerminalMachine, tables: &MachineTables) -> Checked<Self> {
+    fn new(
+        lowered: &TerminalMachine,
+        tables: &MachineTables,
+        declarations: &[terminal_psi::StructuralTypeDeclaration],
+    ) -> Checked<Self> {
         let id = lowered.id;
         let types = tables.values.map(|_, row| row.scalar_type);
         let graph = Graph::new(id, lowered, tables)?;
@@ -2148,7 +2152,7 @@ impl MachineStructure {
             )
         })?;
         Ok(Self {
-            rankings: rankings::form(lowered, tables, &graph),
+            rankings: rankings::form(lowered, tables, &graph, declarations),
             join_plan: joins::JoinPlan::form(lowered, tables, &graph)?,
             storage_boundaries: places::StorageBoundaries::form(id, lowered, tables, &graph),
             types,
@@ -2344,7 +2348,11 @@ fn with_prepared_machine<'r, 'module: 'r, Outcome>(
             (machine.structure.clone(), &machine.inputs)
         }
         None => (
-            std::sync::Arc::new(MachineStructure::new(lowered, tables)?),
+            std::sync::Arc::new(MachineStructure::new(
+                lowered,
+                tables,
+                &module.types.structural_types,
+            )?),
             &local_inputs,
         ),
     };

@@ -212,10 +212,11 @@ pub fn prepare_replay<'source>(
     let tables = &elaboration.tables.machines;
     let form = |id, tables: &terminal_check_tables::MachineTables| {
         let machine = crate::terminal_machine(&elaboration.module.machines, id, id)?;
-        crate::MachineStructure::new(machine, tables).map(|structure| crate::FormedMachine {
-            structure: std::sync::Arc::new(structure),
-            inputs: Default::default(),
-        })
+        crate::MachineStructure::new(machine, tables, &elaboration.module.types.structural_types)
+            .map(|structure| crate::FormedMachine {
+                structure: std::sync::Arc::new(structure),
+                inputs: Default::default(),
+            })
     };
     let structures = if worker_budget::current_workers() > 1 && tables.len() > 1 {
         use rayon::prelude::*;

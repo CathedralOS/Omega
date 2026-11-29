@@ -161,7 +161,7 @@ pub enum StructuralEffectObservation {
         destination: PlaceId,
         region: terminal_psi::ElementViewRegion,
     },
-    ElementViewLengthRead {
+    ElementCountRead {
         source: terminal_psi::StructuralArgument,
         result: ValueId,
     },
@@ -482,7 +482,11 @@ pub(crate) fn structural_effect_leaf_observation_in(
         (
             StructuralEffectAction::ReadElementViewLength,
             OperationKind::ElementViewLength { source },
-        ) => StructuralEffectObservation::ElementViewLengthRead {
+        )
+        | (
+            StructuralEffectAction::ReadFixedArrayLength,
+            OperationKind::FixedArrayLength { source },
+        ) => StructuralEffectObservation::ElementCountRead {
             source: source.clone(),
             result: operation.result.expect_scalar().id,
         },
