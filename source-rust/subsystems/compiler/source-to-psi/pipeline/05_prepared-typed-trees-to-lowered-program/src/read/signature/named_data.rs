@@ -5,8 +5,8 @@ use super::named_definitions::NamedBinder;
 use super::*;
 use crate::source_state::data::{DataMember, DataProperties, DataVariant, TypeParameterKind};
 use crate::source_state::expression::{
-    BinaryOperator, ExpressionNode, MatchFieldAction, MatchPattern, TableDestructurePattern,
-    TableMatchExpression, TableStructLiteral,
+    BinaryOperator, CompletedValueCapture, ExpressionHandle, ExpressionNode, MatchFieldAction,
+    MatchPattern, TableDestructurePattern, TableMatchExpression, TableStructLiteral,
 };
 
 pub(super) struct AppliedSum {
@@ -239,7 +239,7 @@ impl Converter<'_, '_> {
     /// eliminator implements that test, and cannot skip a field test or guard.
     fn unconditional_case(
         &self,
-        matched: &TableMatchExpression,
+        capture: arena::Handle<CompletedValueCapture>,
         pattern: &TableDestructurePattern,
     ) -> bool {
         let table = &self.program.typed.expression_table;
@@ -256,8 +256,8 @@ impl Converter<'_, '_> {
             && matches!(table.expression(b.left), ExpressionNode::Binary(tag)
                 if tag.operator == BinaryOperator::CaseMembership && !tag.negation && tag.right == pattern.head
                 && matches!(table.expression(tag.left), ExpressionNode::SavedSubject(saved)
-                    if saved.capture == matched.capture && saved.pattern_head == pattern.head
-                    && self.program.typed.saved_value_source(saved) == Some(matched.subject))))
+                    if saved.capture == capture && saved.pattern_head == pattern.head
+                    && self.program.typed.saved_value_source(saved) == Some(table.value_capture(capture).subject))))
     }
 
     pub(super) fn named_match(
@@ -265,6 +265,7 @@ impl Converter<'_, '_> {
         id: MachineId,
         scope: &[NamedBinder],
         levels: &[SymbolHandle],
+        expression: ExpressionHandle,
         matched: TableMatchExpression,
         expected: Option<TermHandle>,
     ) -> Checked<TermHandle> {
@@ -272,17 +273,29 @@ impl Converter<'_, '_> {
             expected.ok_or_else(|| unserved(id, "mathematical match needs its result type"))?;
         let typed = self.program.typed;
         let table = &typed.expression_table;
-        if !table.contains_value_capture(matched.capture)
-            || table.value_capture(matched.capture).owner
+        let &[capture] = table.match_captures(matched) else {
+            return Err(unserved(
+                id,
+                "mathematical match needs one inductive subject",
+            ));
+        };
+        if !table.contains_value_capture(capture)
+            || table.value_capture(capture).owner
                 != crate::source_state::expression::ValueCaptureOwner::Match
-            || table.value_capture(matched.capture).subject != matched.subject
+            || table.value_capture(capture).definition != expression
         {
             return Err(unserved(
                 id,
                 "match without its exact completed subject capture",
             ));
         }
-        let subject = self.named_term(id, scope, levels, matched.subject, None)?;
+        let subject = self.named_term(
+            id,
+            scope,
+            levels,
+            table.value_capture(capture).subject,
+            None,
+        )?;
         let context = self.term_context(
             index(id, levels.len())?,
             scope.iter().map(|binder| binder.ty),
@@ -298,10 +311,22 @@ impl Converter<'_, '_> {
         let count = self.generic[sum.shape].2.cases();
         let mut branches = vec![None; count];
         for arm in table.match_arms(matched.arms) {
-            let (pattern_head, listed, has_rest) = match arm.pattern {
+            let &[pattern] = table.match_patterns(arm.patterns) else {
+                return Err(unserved(
+                    id,
+                    "mathematical match needs one constructor pattern per arm",
+                ));
+            };
+            if arm.guard.is_valid() {
+                return Err(unserved(
+                    id,
+                    "mathematical match needs unguarded constructor arms",
+                ));
+            }
+            let (pattern_head, listed, has_rest) = match pattern {
                 MatchPattern::Value(head) => (head, &[][..], false),
                 MatchPattern::Destructure(pattern)
-                    if self.unconditional_case(&matched, &pattern)
+                    if self.unconditional_case(capture, &pattern)
                         && table.match_fields(pattern.fields).iter().all(|f| {
                             matches!(
                                 f.action,
@@ -369,7 +394,7 @@ impl Converter<'_, '_> {
                         ));
                     }
                 };
-                let field_of = bound.then_some((matched.capture, pattern_head));
+                let field_of = bound.then_some((capture, pattern_head));
                 let ty = shift(&mut self.signature.arena, domain, 0, index(id, i)?);
                 under_case.push(NamedBinder {
                     symbol: if field_of.is_some() {

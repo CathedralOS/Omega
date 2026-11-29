@@ -7,6 +7,7 @@ use crate::record::PackagePolicyOperatorShape;
 use crate::record::PackagePolicyPublicApi;
 use crate::record::PackagePolicyTraitShape;
 use crate::record::PackageReviewDomainEstablishmentRoute;
+use crate::record::PackageReviewDomainRequirements;
 use crate::record::PackageReviewEvidenceInterface;
 use crate::record::PackageReviewPropositionBinderKind;
 use crate::record::PackageReviewPropositionShape;
@@ -154,14 +155,49 @@ pub(super) fn domain(value: &PackagePolicyDomainShape) -> Result {
     {
         return Err("bodyless public domain retains predicate facts");
     }
-    if let Some(atoms) = &value.alias_expansion {
-        ordered(atoms)?;
-        for domain in atoms {
-            domain.validate_resolved()?;
+    match &value.requirements {
+        PackageReviewDomainRequirements::Legacy(legacy) => {
+            if let Some(atoms) = legacy {
+                ordered(atoms)?;
+                for atom in atoms {
+                    atom.validate_resolved()?;
+                }
+            }
+        }
+        PackageReviewDomainRequirements::Inherited(atoms)
+        | PackageReviewDomainRequirements::Alias(atoms) => {
+            if matches!(
+                value.requirements,
+                PackageReviewDomainRequirements::Alias(_)
+            ) && (atoms.is_empty()
+                || value.issuance.is_some()
+                || value.classification.is_some()
+                || !value.semantic_roles.is_empty()
+                || value.predicate_presence.is_present()
+                || !value.predicate_facts.is_empty())
+            {
+                return Err(
+                    "a transparent domain alias needs constituents and cannot declare predicates, roles or issuance",
+                );
+            }
+            super::ordered_by(atoms, |left, right| {
+                (&left.declaration, &left.arguments).cmp(&(&right.declaration, &right.arguments))
+            })?;
+            for atom in atoms {
+                atom.declaration.validate_resolved()?;
+                for argument in &atom.arguments {
+                    value_type(argument)?;
+                }
+                domain_issuance(atom.issuance.as_deref())?;
+            }
         }
     }
     ordered(&value.semantic_roles)?;
-    let routes = value.issuance.as_deref().unwrap_or_default();
+    domain_issuance(value.issuance.as_deref())
+}
+
+fn domain_issuance(routes: Option<&[PackageReviewDomainEstablishmentRoute]>) -> Result {
+    let routes = routes.unwrap_or_default();
     ordered(routes)?;
     for route in routes {
         match route {

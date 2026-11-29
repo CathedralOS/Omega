@@ -387,7 +387,9 @@ impl Program<'_> {
             if machine.purpose.is_active_case_visitor()
                 || !self.proof_machine(machine)
                 || (instantiation.is_some() && !type_instance)
-                || (self.type_template(machine) && !self.open_type_template(machine))
+                || (self.type_template(machine)
+                    && !self.open_type_template(machine)
+                    && self.named_law_clause(machine).is_none())
                 || self.conformance_template_row(machine)
                 || (!type_instance
                     && self.owner(entry, machine.symbol, subjects, purpose)? != Owner::Subject)
@@ -650,6 +652,7 @@ impl Program<'_> {
                 // (`families::evidence_definition`).
                 if self.returns_indexed_data(definition)
                     || self.predicate_result(definition).is_none()
+                    || self.kernel_term_proposition(definition)
                 {
                     return Ok(());
                 }

@@ -1481,12 +1481,13 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             }
         }
         E::Match {
-            subject,
+            subjects,
             arms,
             default,
-            ..
         } => {
-            collect_expression(subject, calls);
+            for subject in subjects {
+                collect_expression(&subject.value, calls);
+            }
             for (selector, arm) in arms {
                 if let Some(pattern) = selector.test() {
                     collect_expression(pattern, calls);
@@ -1793,15 +1794,28 @@ impl<'t> Program<'t> {
         }) {
             return Ok(false);
         }
-        // A caller keeps facts about the fields a `@mutable` callee leaves
-        // untouched only through the write frame inferred from its body, and
-        // a bodyless header cannot publish one (`validate_write_frames`). A
-        // stub would make the call overwrite the whole referent, so the
-        // witness reads that body instead.
-        if signature
+        // A bodyless requirement invalidates all mutable arguments. The root
+        // must check this callee under its declared inputs. Keep any narrower
+        // write frame on the root body. A witness needing its field precision
+        // can still be judged with the concrete callee.
+        let mutable = signature
             .borrowed
             .iter()
-            .any(|borrowed| borrowed.access == language_core::ReferenceAccess::Mutable)
+            .any(|borrowed| borrowed.access == language_core::ReferenceAccess::Mutable);
+        if mutable
+            && (summaries.mutable_stubs.is_none()
+                || summary.fixed_root_body.is_none()
+                || self.rigid
+                || crate::is_generic_template(self.typed, machine)
+                || signature.borrowed.iter().any(|formal| {
+                    formal.access != language_core::ReferenceAccess::Shared
+                        && !signature
+                            .parameters
+                            .get(formal.position)
+                            .is_some_and(|value| {
+                                self.writable_referent_is_loan_free(*value, formal.referent)
+                            })
+                }))
         {
             return Ok(false);
         }
@@ -1824,6 +1838,15 @@ impl<'t> Program<'t> {
             return Ok(false);
         }
 
+        if mutable && let Some(used) = &summaries.mutable_stubs {
+            used.store(true, std::sync::atomic::Ordering::Relaxed);
+            if !summary.fixed_inputs_and_full_write_ceiling
+                && let Some(body) = summary.fixed_root_body
+            {
+                self.root_witness_callees
+                    .push((id, body, signature.clone()));
+            }
+        }
         let summary_reaches = if matches!(signature.reaches, crate::Ceiling::Inferred) {
             let mut reaches = summary
                 .envelope
@@ -1955,6 +1978,31 @@ impl<'t> Program<'t> {
             self.requirements.push(id);
         }
         Ok(true)
+    }
+
+    /// A bodyless mutable call must not hide a loan stored into its caller.
+    /// A slice loan allows writes to the elements rather than the descriptor.
+    fn writable_referent_is_loan_free(
+        &self,
+        value: ValueType,
+        referent: crate::body::BorrowedReferent,
+    ) -> bool {
+        if referent == crate::body::BorrowedReferent::Slice {
+            let ValueType::Record(record, ..) = value else {
+                return false;
+            };
+            return self
+                .records
+                .get(record)
+                .is_some_and(|row| match &row.shape {
+                    StorageShape::ByteSequence(_) => true,
+                    StorageShape::ElementView { element, .. } => {
+                        !self.record_has_borrowed_leaf(*element)
+                    }
+                    _ => false,
+                });
+        }
+        !self.value_has_borrowed_leaf(value)
     }
 
     fn value_has_borrowed_leaf(&self, value: ValueType) -> bool {

@@ -2254,13 +2254,14 @@ pub mod signatures {
         use semantic_vocabulary::{CallingGenericFormal, CallingOperandKind, CallingSignatureId};
         use symbols::SymbolHandle;
 
-        #[derive(Clone)]
+        #[derive(Clone, PartialEq, Eq)]
         pub struct PreparedAbiStorage {
             pub parameters: Vec<TypeReferenceHandle>,
             pub result: TypeReferenceHandle,
             pub substitutions: Vec<(SymbolHandle, TypeReferenceHandle)>,
         }
 
+        #[derive(PartialEq, Eq)]
         pub struct PreparedAbiSource {
             pub source: SymbolHandle,
             pub formals: Vec<CallingGenericFormal>,
@@ -2684,7 +2685,12 @@ pub mod signatures {
                     && row.declaring_application == declaring_application
                     && row.operands == operands
             }) {
-                row.projections.push(projection);
+                // Independent application walks can reach the same declaration
+                // and storage operands. Distinct sources or projections must
+                // still agree when the ABI is materialized in a module.
+                if !row.projections.contains(&projection) {
+                    row.projections.push(projection);
+                }
                 return id;
             }
             rows.push(PreparedBoundaryAbiSignature {

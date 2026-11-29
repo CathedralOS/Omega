@@ -1916,6 +1916,25 @@ fn judge_compilation_with_activity_and_policy(
     let mut verdicts = Vec::with_capacity(1 + forms.len() + examined_witnesses.len());
     verdicts.push(closure_verdict.map_err(CompilationRefusal::Elaboration));
     append_form_and_witness_verdicts(forms, examined_witnesses, &mut verdicts, &mut further);
+    // A proof-only helper requirement grants no field-write precision. It
+    // nevertheless needs the concrete, independently judged root declaration.
+    // Join the verdicts only after every adapter and the root have been judged.
+    if let Some((Ok(RouteVerdict::Accepted(root)), others)) = verdicts.split_first() {
+        if !root.elaboration().root_witness_callees.is_empty() {
+            return vec![Err(CompilationRefusal::Elaboration(Refusal::at(
+                RefusalReason::ForeignIdentity,
+                terminal_check_tables::RefusalSite::Program,
+                "the root cannot import its own witness helpers",
+            )))];
+        }
+        for verdict in others {
+            if let Ok(RouteVerdict::Accepted(witness)) = verdict
+                && let Err(refused) = check_root_callees(root.elaboration(), witness.elaboration())
+            {
+                return vec![Err(CompilationRefusal::Elaboration(refused))];
+            }
+        }
+    }
     // Report additional lowering refusals in the order lowering found them.
     // Classify each the same way as the closure's own refusal.
     verdicts.extend(
@@ -1937,6 +1956,56 @@ fn judge_compilation_with_activity_and_policy(
         }));
     }
     verdicts
+}
+
+fn check_root_callees(root: &Elaboration, witness: &Elaboration) -> Checked<()> {
+    for link in &witness.root_witness_callees {
+        let (requirement, body) = (link.requirement, link.body);
+        let matches = witness
+            .module
+            .machine(requirement)
+            .zip(root.module.machine(body))
+            .is_some_and(|(header, concrete)| {
+                header.blocks.is_empty()
+                    && header.contract.published_writes.is_none()
+                    && header.contract.requires == concrete.contract.requires
+                    && header.contract.ensures.iter().all(|claimed| {
+                        concrete
+                            .contract
+                            .ensures
+                            .iter()
+                            .any(|proved| claimed.proposition == proved.proposition)
+                    })
+                    && witness.requirements.contains(&requirement)
+                    && !concrete.blocks.is_empty()
+                    && !root.requirements.contains(&body)
+                    && !root.private_inputs.contains(&body)
+                    && witness
+                        .machines
+                        .get(requirement)
+                        .zip(root.machines.get(body))
+                        .is_some_and(|(a, b)| a == b && a.is_valid())
+                    && link
+                        .declaration
+                        .as_ref()
+                        .zip(concrete.declaration.as_ref())
+                        .is_some_and(|(a, b)| {
+                            a.same_identity_as(
+                                &witness.module.identities,
+                                b,
+                                &root.module.identities,
+                            )
+                        })
+            });
+        if !matches {
+            return Err(Refusal::at(
+                RefusalReason::ForeignIdentity,
+                terminal_check_tables::RefusalSite::Program,
+                "witness helper does not match a checked root body with fixed inputs",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn reject_formations(

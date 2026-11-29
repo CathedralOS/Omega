@@ -2330,6 +2330,24 @@ impl<'t> Program<'t> {
             // Only the generic source check calls this rigid header. Closed
             // applications still dispatch through their selected boundary.
             self.applied_requirement(id, requirement, arguments.types, arguments.type_sources)?
+        } else if self
+            .typed
+            .sealed_callable(target)
+            .is_some_and(|intrinsic| intrinsic.specializes_bodyless_header())
+        {
+            // The generic caller proves the primitive's declared contract at
+            // its own type arguments. The closed call names the checked boundary.
+            let (_, header) = self
+                .typed
+                .bodyless_machine_signature(target)
+                .map_err(|reason| crate::read::unavailable(id, reason))?
+                .ok_or_else(|| {
+                    refuse_at(
+                        id,
+                        Unserved::Call("compiler operation lost its declared header"),
+                    )
+                })?;
+            self.applied_requirement(id, &header, arguments.types, arguments.type_sources)?
         } else if matches!(
             self.typed
                 .compiler_primitive_schema(target)
@@ -3516,6 +3534,11 @@ impl<'t> Program<'t> {
                         .any(|actual| actual == parameter)
             })
         {
+            return Ok(None);
+        }
+        // The theorem and this lexical step share the very same mathematical
+        // binders. Its open declaration checks the step at those binders.
+        if self.open_type_template(machine) && self.in_named_law(machine) {
             return Ok(None);
         }
         self.application_arguments(
@@ -5053,17 +5076,21 @@ impl Touches<'_> {
             }
             ExpressionKind::Block { .. } => Ok(!self.lent.is_empty()),
             ExpressionKind::Match {
-                capture,
-                subject,
+                subjects,
                 arms,
                 default,
             } => {
-                if self.expression(subject, changes, captures)? {
-                    return Ok(true);
+                for operand in subjects {
+                    if self.expression(&operand.value, changes, captures)? {
+                        return Ok(true);
+                    }
                 }
-                if let Some(capture) = capture {
-                    captures.push((*capture, subject));
-                }
+                let outer = captures.len();
+                captures.extend(
+                    subjects
+                        .iter()
+                        .map(|operand| (operand.capture, &operand.value)),
+                );
                 let result = (|| {
                     for (selector, arm) in arms {
                         if let Some(pattern) = selector.test()
@@ -5080,9 +5107,7 @@ impl Touches<'_> {
                         None => Ok(false),
                     }
                 })();
-                if capture.is_some() {
-                    captures.pop();
-                }
+                captures.truncate(outer);
                 result
             }
             ExpressionKind::TestMembership {

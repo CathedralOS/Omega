@@ -39,8 +39,8 @@ use crate::{SourceOrigin, Unserved, refuse};
 /// contract. The checker derives each call's writes from these frames and
 /// the call's own operands; it never reads lowering's write log.
 pub(crate) fn publish_write_frames(module: &mut terminal_psi::TerminalModule) -> Checked<()> {
-    let frames =
-        terminal_semantics::borrowed_storage::inferred_write_frames(module).map_err(|error| {
+    let frames = terminal_semantics::borrowed_storage::inferred_published_write_frames(module)
+        .map_err(|error| {
             Refusal::at(
                 RefusalReason::ForeignIdentity,
                 error

@@ -1215,12 +1215,14 @@ fn expression_homes<'b>(
             }
         }
         ExpressionKind::Match {
-            subject,
+            subjects,
             arms,
             default,
             ..
         } => {
-            expression_homes(subject, slots, homes);
+            for subject in subjects {
+                expression_homes(&subject.value, slots, homes);
+            }
             for (selector, arm) in arms {
                 if let Some(condition) = selector.test() {
                     expression_homes(condition, slots, homes);
@@ -3240,8 +3242,7 @@ impl<'a> Lowering<'a> {
                 }
             }
             ExpressionKind::Match {
-                capture,
-                subject,
+                subjects,
                 arms,
                 default,
             } => {
@@ -3249,12 +3250,11 @@ impl<'a> Lowering<'a> {
                     .result
                     .ok_or_else(|| self.internal("a data match has no complete result type"))?;
                 let Value::Record(root) = continuing!(self.match_value(
-                    subject,
+                    subjects,
                     arms,
                     default.as_deref(),
                     Some(result_type),
                     expression.source,
-                    *capture,
                 )) else {
                     return Err(
                         self.internal("a data match did not produce its structural parameter")
@@ -4655,6 +4655,22 @@ impl<'a> Lowering<'a> {
     ) -> Evaluation<CaseSelection> {
         let at = continuing!(self.located(subject));
         self.select_at(at, arms, wildcard, source, capture)
+    }
+
+    pub(super) fn capture_match_place(
+        &mut self,
+        operand: &crate::body::MatchOperand,
+    ) -> Evaluation<Option<PlaceId>> {
+        let at = continuing!(self.located(&operand.value));
+        let temporary = at.fresh.then_some(at.root);
+        let place = at.place;
+        self.selected.push(Chosen {
+            capture: Some((operand.capture, at)),
+            place,
+            case: None,
+            parameters: Vec::new(),
+        });
+        Ok(Reached::Value(temporary))
     }
 
     fn select_at(

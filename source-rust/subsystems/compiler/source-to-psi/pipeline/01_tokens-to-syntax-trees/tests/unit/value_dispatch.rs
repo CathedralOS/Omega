@@ -20,15 +20,26 @@ fn value_match_retains_subject_once_ordered_duplicate_arms_and_spans() {
         let ExpressionNode::Match(dispatch) = trees.expressions.expression(expression) else {
             panic!("match must remain dispatch, not arithmetic");
         };
+        let &[capture] = trees.expressions.match_captures(*dispatch) else {
+            panic!("one subject")
+        };
         assert!(matches!(
-            trees.expressions.expression(dispatch.subject),
+            trees
+                .expressions
+                .expression(trees.expressions.match_subject(capture).subject),
             ExpressionNode::Call(_)
         ));
         let arms = trees.expressions.match_arms(dispatch.arms);
         assert_eq!(arms.len(), 3);
-        assert!(matches!(arms[0].pattern, MatchPattern::Value(_)));
-        assert!(matches!(arms[1].pattern, MatchPattern::Value(_)));
-        assert!(matches!(arms[2].pattern, MatchPattern::Wildcard));
+        assert!(matches!(
+            trees.expressions.match_patterns(arms[0].patterns),
+            [MatchPattern::Value(_)]
+        ));
+        assert!(matches!(
+            trees.expressions.match_patterns(arms[1].patterns),
+            [MatchPattern::Value(_)]
+        ));
+        assert!(arms[2].patterns.is_empty());
         for (arm, target) in arms.iter().zip(["first", "second", "last"]) {
             let ExpressionNode::Call(call) = trees.expressions.expression(arm.value) else {
                 panic!("arm call");
@@ -177,5 +188,65 @@ fn dispatch_rejects_missing_or_doubled_arm_commas_at_the_offending_token() {
                 "{source}"
             );
         }
+    }
+}
+
+#[test]
+fn tuple_value_rows_keep_ordered_subjects_and_a_separate_guard() {
+    let source = "match (first(), second()) { (0, _) if ready() -> selected(), _ -> fallback() }";
+    let source_id = SourceId::default();
+    let tokens = Lexer::new(source).tokenize().expect("tokens");
+    let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut trees);
+    let (expression, rest) = parse_expression_handle(&mut trees, input).expect("tuple match");
+    assert!(rest.tokens.is_empty());
+    let table = &trees.expressions;
+    let ExpressionNode::Match(dispatch) = table.expression(expression) else {
+        panic!("match")
+    };
+    let calls: Vec<_> = table
+        .match_subject_values(*dispatch)
+        .map(|value| {
+            let ExpressionNode::Call(call) = table.expression(value) else {
+                panic!("subject call")
+            };
+            call.target.as_str(&trees)
+        })
+        .collect();
+    assert_eq!(calls, ["first", "second"]);
+    let [row, fallback] = table.match_arms(dispatch.arms) else {
+        panic!("two rows")
+    };
+    assert!(matches!(
+        table.match_patterns(row.patterns),
+        [MatchPattern::Value(_), MatchPattern::Wildcard]
+    ));
+    let ExpressionNode::Call(guard) = table.expression(row.guard) else {
+        panic!("row guard")
+    };
+    assert_eq!(guard.target.as_str(&trees), "ready");
+    assert!(fallback.patterns.is_empty() && !fallback.guard.is_valid());
+    assert!(row.source_span.span.end <= fallback.source_span.span.start);
+}
+
+#[test]
+fn a_value_row_must_pair_each_pattern_with_one_subject() {
+    for (row, diagnostic) in [
+        ("(1)", "pattern arity 1 does not match subject arity 2"),
+        ("(1, 2, 3)", "more than the 2 components"),
+        (
+            "(First { value }, Second { value })",
+            "introduced by more than one subject",
+        ),
+    ] {
+        let source = format!("match (a, b) {{ {row} -> 1, _ -> 0 }}");
+        let source_id = SourceId::default();
+        let tokens = Lexer::new(&source).tokenize().expect("tokens");
+        let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut trees);
+        let error = parse_expression_handle(&mut trees, input)
+            .err()
+            .expect("invalid row");
+        crate::tests::expect_error(&error, diagnostic);
     }
 }

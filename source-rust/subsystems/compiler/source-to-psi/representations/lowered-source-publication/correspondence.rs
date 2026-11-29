@@ -9,6 +9,8 @@ use semantic_vocabulary::{MachineId, OperationId, ScalarType};
 /// keeps an absent row and cannot produce an accepted publication.
 #[derive(Debug, Clone, Default)]
 pub struct SourceCorrespondence {
+    /// The source driver can recover body-derived precision if a witness refuses.
+    pub used_mutable_stubs: bool,
     /// Callers requested as independent interfaces when lowering this compilation.
     pub entries: Vec<symbols::SymbolHandle>,
     pub forms: Vec<Option<SourceFormCorrespondence>>,

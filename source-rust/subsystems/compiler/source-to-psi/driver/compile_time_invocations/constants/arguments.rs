@@ -72,7 +72,7 @@ fn pending_argument(
     application: Option<(SymbolHandle, &str)>,
 ) {
     let types = &program.type_reference_table;
-    let TypeReferenceNode::ConstExpression(expression) = *types.type_reference(argument) else {
+    let Some(expression) = program.unevaluated_const_argument(argument) else {
         return;
     };
     let builtin = types
@@ -84,13 +84,7 @@ fn pending_argument(
     };
     if !(matches!(carrier_atom, Some(symbols::BuiltinTypeAtom::Integer(_)))
         || (application.is_some() && carrier_atom == Some(symbols::BuiltinTypeAtom::Bool)))
-        || matches!(
-            program.expression_table.expression(expression),
-            crate::source_state::expression::ExpressionNode::Integer(_)
-                | crate::source_state::expression::ExpressionNode::Boolean(_)
-        )
         || program.pending_const_range_endpoints.contains(&expression)
-        || !crate::source_state::domain::index_argument_is_closed(program, argument)
         || jobs.iter().any(|known| known.argument == argument)
     {
         return;
@@ -199,8 +193,7 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
     }
     // A conformance or an inherited requirement owns its argument list
     // directly. Those applications need the same values as a generic type.
-    let mut trait_arguments = |symbol, span| {
-        let arguments = program.type_reference_table.type_reference_handles(span);
+    let mut trait_arguments = |symbol, arguments: &[TypeReferenceHandle]| {
         if has_expression(arguments)
             && let Some(declaration) = program.trait_definition_by_symbol(symbol)
         {
@@ -212,7 +205,12 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
         }
     };
     for implementation in program.conformances() {
-        trait_arguments(implementation.trait_symbol, implementation.arguments);
+        trait_arguments(
+            implementation.trait_symbol,
+            program
+                .type_reference_table
+                .type_reference_handles(implementation.arguments),
+        );
     }
     for declaration in program.traits() {
         for parent in declaration
@@ -220,12 +218,38 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
             .iter()
             .chain(program.trait_requirements(declaration))
         {
-            trait_arguments(parent.symbol, parent.arguments);
+            trait_arguments(
+                parent.symbol,
+                program
+                    .type_reference_table
+                    .type_reference_handles(parent.arguments),
+            );
         }
     }
     for machine in program.machines() {
         for edge in program.machine_trait_conformances(machine) {
-            trait_arguments(edge.symbol, edge.arguments);
+            trait_arguments(
+                edge.symbol,
+                program
+                    .type_reference_table
+                    .type_reference_handles(edge.arguments),
+            );
+        }
+    }
+    for (_, parameter) in program.data_type_parameters.iter() {
+        if let TypeParameterKind::Machine {
+            contract:
+                crate::source_state::data::MachineParameterContract::Nominal {
+                    receiving_trait,
+                    receiving_arguments,
+                    trait_definition,
+                    trait_arguments: declaring_arguments,
+                    ..
+                },
+        } = &parameter.kind
+        {
+            trait_arguments(*receiving_trait, receiving_arguments);
+            trait_arguments(*trait_definition, declaring_arguments);
         }
     }
     // Array extents derived from a generic argument keep that parameter's

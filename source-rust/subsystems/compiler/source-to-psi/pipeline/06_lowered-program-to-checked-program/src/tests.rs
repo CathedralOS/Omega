@@ -92,6 +92,7 @@ mod proof_scope;
 mod provider_supplies;
 mod published_no_return;
 mod qualified_terms;
+mod quantified_laws;
 mod quotient;
 mod ranges;
 pub(crate) mod rankings;
@@ -3556,8 +3557,10 @@ fn matching(
 ) -> Expression {
     of_type(
         ExpressionKind::Match {
-            capture: None,
-            subject: Box::new(subject),
+            subjects: vec![crate::lowering::MatchOperand {
+                capture: arena::Handle::from_arena_index(1),
+                value: subject,
+            }],
             arms: arms
                 .into_iter()
                 .map(|(case, arm)| (Selector::Case(CaseSelector::tag(case)), arm))

@@ -29,7 +29,7 @@ public data Extent [linear] {
 // the routes alone supply neither actual backing nor a Stable access profile.
 public domain Extent::Vacant
 established by VacantContentTransfer::transfer, |layout|::AccessLifecycle::move_out,
-    |access|::extract_resident, |run|::Run::extract_from_profile, |run|::Run::retire_empty,
+    |access|::extract_resident, |run|::Run::extract_from_profile, |run|::retire_empty,
     |run|::Run::relocate_from_profiles;
 public domain<P, T> Extent::Resident<P, T>
 established by ResidentContentTransfer::transfer, |layout|::AccessLifecycle::initialize,

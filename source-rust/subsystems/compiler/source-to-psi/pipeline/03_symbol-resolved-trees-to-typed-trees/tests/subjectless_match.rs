@@ -12,9 +12,7 @@
 #[path = "../../05_prepared-typed-trees-to-lowered-program/tests/support/dispatch_arms.rs"]
 mod program;
 
-use source_compiler::representations::source_state::expression::{
-    BinaryOperator, ExpressionNode, MatchPattern,
-};
+use source_compiler::representations::source_state::expression::{BinaryOperator, ExpressionNode};
 
 #[test]
 fn a_match_without_a_subject_has_condition_arms_over_the_parameters() {
@@ -22,16 +20,15 @@ fn a_match_without_a_subject_has_condition_arms_over_the_parameters() {
     let matches = program::subjectless_matches(&trees);
     assert_eq!(matches.len(), 2, "`larger` and `gap` each hold one");
     let (_, larger) = matches[0];
-    assert!(!larger.capture.is_valid(), "nothing captures a subject");
+    assert!(trees.expression_table.match_captures(larger).is_empty());
 
     let arms = trees.expression_table.match_arms(larger.arms);
     let [first, last] = arms else {
         panic!("two arms: {arms:?}")
     };
-    assert!(matches!(last.pattern, MatchPattern::Wildcard));
-    let MatchPattern::Guard(condition) = first.pattern else {
-        panic!("the first arm is a condition: {:?}", first.pattern)
-    };
+    assert!(last.patterns.is_empty() && !last.guard.is_valid());
+    assert!(first.patterns.is_empty());
+    let condition = first.guard;
 
     // The condition is `a > b` over the machine's own parameters.
     let ExpressionNode::Binary(condition) = trees.expression_table.expression(condition) else {

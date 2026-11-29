@@ -342,11 +342,7 @@ pub(crate) fn parse_static_argument_reference<'tokens, 'source>(
                 .insert(TypeReferenceNode::ConstExpression(expression)),
             rest,
         ))
-    } else if input
-        .tokens
-        .first()
-        .is_some_and(crate::token_input::cursor::is_identifier_token_for_parser)
-    {
+    } else if input.at_path_head() {
         let checkpoint = syntax_trees.append_checkpoint();
         let const_expression = parse_static_argument_expression(syntax_trees, input)?;
         if let Some((expression, expression_rest)) = const_expression

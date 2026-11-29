@@ -143,3 +143,67 @@ machine main() -> u8 {{ 1u8 }}
         assert_eq!(has_trap, expects_trap);
     }
 }
+
+#[test]
+fn mutable_witness_callees_keep_narrow_write_frames() {
+    for (assignment, summary) in [
+        ("$pair = Pair { first: 1u8, second: 2u8 };", true),
+        ("pair.first = 1u8;", false),
+    ] {
+        let program = Program::of(&format!(
+            "public data Pair {{ first: u8; second: u8; }}
+             trait Fill {{ machine fill(pair: @mutable Pair); }}
+             public machine update(pair: @mutable Pair) {{ {assignment} }}
+             Impl satisfies Fill {{
+                 machine fill(pair: @mutable Pair) {{ update(@mutable $pair); }}
+             }}
+             machine main() {{}}"
+        ));
+        let closure = lower_roster_closure(roster(&program), &program.prepared).unwrap();
+        let lowered = closure.complete_with_mutable_stubs();
+        let TerminalCompilation::Prepared(prepared) = lowered.program() else {
+            panic!("the mutable witness must form")
+        };
+        let witness = prepared.witnesses[0].as_ref().unwrap();
+        let callee = witness
+            .machines
+            .iter()
+            .find_map(|(id, &symbol)| (symbol == program.machine_symbol("update")).then_some(id))
+            .expect("the witness calls update");
+        let header = witness.module.machine(callee).unwrap();
+        assert!(witness.requirements.contains(&callee));
+        assert!(header.blocks.is_empty());
+        assert!(header.contract.published_writes.is_none());
+        let link = witness
+            .root_witness_callees
+            .iter()
+            .find(|link| link.requirement == callee);
+        assert_eq!(link.is_none(), summary, "{assignment}");
+        if let Some(link) = link {
+            let root = prepared.closure.as_ref().unwrap();
+            assert_eq!(
+                root.machines.get(link.body),
+                Some(&program.machine_symbol("update"))
+            );
+            assert!(!root.module.machine(link.body).unwrap().blocks.is_empty());
+            assert!(link.declaration.is_some());
+            let main = root
+                .machines
+                .iter()
+                .find_map(|(id, &symbol)| (symbol == program.machine_symbol("main")).then_some(id))
+                .unwrap();
+            let mut mismatched = prepared.clone();
+            mismatched.witnesses[0]
+                .as_mut()
+                .unwrap()
+                .root_witness_callees[0]
+                .body = main;
+            use source_compiler::test_support::checking::{CompilationRefusal, judge_compilation};
+            let verdicts = judge_compilation(TerminalCompilation::Prepared(mismatched));
+            assert!(verdicts.iter().any(|verdict| matches!(verdict,
+                Err(CompilationRefusal::Elaboration(refusal))
+                    if refusal.detail.contains("witness helper does not match a checked root body")
+            )));
+        }
+    }
+}

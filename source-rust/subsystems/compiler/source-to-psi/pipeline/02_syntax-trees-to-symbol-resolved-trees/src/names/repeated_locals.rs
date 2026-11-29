@@ -320,26 +320,29 @@ impl ArmBindings<'_> {
                 self.opened_scope.truncate(types);
             }
             ExpressionNode::Match(dispatch) => {
-                self.expression(dispatch.subject);
+                for subject in expressions.match_subject_values(*dispatch) {
+                    self.expression(subject);
+                }
                 for arm in expressions.match_arms(dispatch.arms) {
                     let scope = self.declared.len();
-                    match arm.pattern {
-                        MatchPattern::Value(value) | MatchPattern::Guard(value) => {
-                            self.expression(value)
+                    for &component in expressions.match_patterns(arm.patterns) {
+                        match component {
+                            MatchPattern::Value(value) => self.expression(value),
+                            MatchPattern::Destructure(pattern) => {
+                                let mut names = self.field_bindings(&pattern);
+                                names.extend(
+                                    expressions
+                                        .match_proof_selectors(pattern.proof_selectors)
+                                        .iter()
+                                        .map(|selector| selector.binding.clone()),
+                                );
+                                self.bind(names);
+                                self.expression(pattern.condition);
+                            }
+                            MatchPattern::Wildcard => {}
                         }
-                        MatchPattern::Destructure(pattern) => {
-                            let mut names = self.field_bindings(&pattern);
-                            names.extend(
-                                expressions
-                                    .match_proof_selectors(pattern.proof_selectors)
-                                    .iter()
-                                    .map(|selector| selector.binding.clone()),
-                            );
-                            self.bind(names);
-                            self.expression(pattern.condition);
-                        }
-                        MatchPattern::Wildcard => {}
                     }
+                    self.expression(arm.guard);
                     self.expression(arm.value);
                     self.declared.truncate(scope);
                 }

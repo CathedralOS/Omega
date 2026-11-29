@@ -70,6 +70,13 @@ invocations, progress profiles, subject projections and establishment
 requirements keep exact source owners, so equal names from different packages
 never make policy equal.
 
+Version 71 records each public domain’s inherited requirements and each
+transparent alias’s expanded constituents. Each entry binds one declaration,
+its checked carrier and index arguments, and that declaration’s issuer routes.
+Every declaration in the set must be satisfied. A permitted route for one
+constituent supplies no permission for another. Versions 61 through 70 retain
+the names and direct routes they recorded. Their inherited issuance is unknown.
+
 Domain establishment routes tell checked and boundary
 requirements apart from exact machines. Each machine route keeps its package
 owner and full normalized callable declaration identity. Public routes can be

@@ -229,6 +229,7 @@ pub fn reverify_at_call(
             .map(|(value, row)| (value, row.scalar_type)),
     )
     .map_err(|_| unsupported("value types do not form a proposition context"))?;
+    artifacts::compile_timings::counters::record_kernel_verification();
     verify_obligation(
         &context,
         &Obligation {

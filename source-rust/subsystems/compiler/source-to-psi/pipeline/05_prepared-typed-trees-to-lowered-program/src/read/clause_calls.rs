@@ -29,7 +29,7 @@ unfolding the body. Recursion through unfolding is refused.
 */
 
 use crate::source_state::expression::TableCallExpression;
-use semantic_vocabulary::{MachineId, ScalarTerm, ScalarType, ValueId};
+use semantic_vocabulary::{MachineId, ScalarTerm, ValueId};
 use symbols::{SymbolHandle, SymbolKind};
 use terminal_check_tables::Checked;
 
@@ -59,7 +59,7 @@ pub(super) struct UnfoldedCall {
     pub(super) formal_fields: bool,
     pub(super) requires: Vec<crate::source_state::expression::ExpressionHandle>,
     pub(super) body: crate::source_state::expression::ExpressionHandle,
-    pub(super) result: ScalarType,
+    pub(super) result: ValueType,
 }
 
 /// A scalar term forms all its operands. Track substitutions during its
@@ -167,9 +167,8 @@ impl Program<'_> {
         let Some(result) = self
             .result_type(id, state.return_type)?
             .filter(|result| result.qualification() == Qualification::NONE)
-            .and_then(|result| result.scalar())
         else {
-            return unserved("called machine in a clause has no plain scalar result");
+            return unserved("called machine in a clause has no unqualified result");
         };
         let Some(body) = state.returned_expression(typed) else {
             return unserved("called machine in a clause is not one value expression");

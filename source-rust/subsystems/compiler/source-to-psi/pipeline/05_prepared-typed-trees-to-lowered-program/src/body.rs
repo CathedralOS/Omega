@@ -1506,21 +1506,13 @@ pub enum ExpressionKind {
         subject: Box<Expression>,
         case: usize,
     },
-    /// Value-position `match`: evaluate the subject once and transfer the
-    /// selected scalar or owned result to its continuation or normal return
-    /// (`wiki/spec/language/expressions.md`: "Value-position `match` |
-    /// Subject once; first matching arm only.").
-    ///
-    /// Over a sum every arm is a `Selector::Case`, `subject` names storage
-    /// (a slot or a path beneath one, so observing it evaluates nothing),
-    /// and arms and `default` are as in `Statement::Dispatch`. Over a scalar
-    /// every arm is a `Selector::Value` tested in authored order against the
-    /// captured subject. A subjectless match retains each guard. In either
-    /// form only a written wildcard supplies a default. Without one the final
-    /// test owes coverage on every remaining arrival.
+    /// Evaluate the captured operands from left to right before testing any
+    /// row. A single scalar or sum may dispatch directly by its value or tag.
+    /// Other rows carry short-circuit predicates over the completed captures.
+    /// A written wildcard supplies the default. Otherwise the checker must
+    /// prove the final test for every remaining arrival.
     Match {
-        capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
-        subject: Box<Expression>,
+        subjects: Vec<MatchOperand>,
         arms: Vec<(Selector, Expression)>,
         default: Option<Box<Expression>>,
     },
@@ -1684,6 +1676,13 @@ impl From<MachineId> for CallTarget {
 }
 
 pub use crate::publication::DesignatedOperands;
+
+/// The operand's completed identity is in scope in every row of this match.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchOperand {
+    pub capture: arena::Handle<crate::source_state::expression::CompletedValueCapture>,
+    pub value: Expression,
+}
 
 /// What one arm of a value-position `match` selects.
 #[derive(Debug, Clone, PartialEq)]

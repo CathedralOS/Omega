@@ -1289,3 +1289,30 @@ machine build_entry() {
         "{reason}"
     );
 }
+
+#[test]
+fn a_record_requirement_reads_the_bytes_stored_in_its_selected_field() {
+    let source = r#"
+domain [u8]::Filled requires |byte_observation|::non_empty(@self[..]);
+data Message<'view> requires text in Filled, {
+    other: @'view [u8];
+    text: @'view [u8];
+}
+machine build_entry() {
+    let message: Message = Message { other: "sibling", text: "omega" };
+}
+"#;
+    assert_eq!(verdict(source), "accepted");
+    let empty = source.replace("text: \"omega\"", "text: \"\"");
+    let Ok(RouteVerdict::Rejected { unproved, .. }) = judge_build(&empty) else {
+        panic!("an empty text field must fail the record requirement");
+    };
+    let [failure] = unproved.as_slice() else {
+        panic!("expected one failed requirement: {unproved:?}");
+    };
+    assert!(matches!(
+        failure.kind,
+        crate::ObligationKind::DataDomain { clause: 0, .. }
+    ));
+    assert!(matches!(failure.cause, crate::UnprovedCause::NoDerivation));
+}
