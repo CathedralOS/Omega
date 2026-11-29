@@ -1652,25 +1652,8 @@ fn finish_reading_into<'source>(
         )
         .map_err(declaration_error)?;
     } else {
-        if !elaboration.check_form_envelopes.is_empty() {
-            return Err(declaration_error(
-                "check-form envelopes were already retained",
-            ));
-        }
-        elaboration
-            .undeclared
-            .sort_unstable_by_key(|(machine, _)| *machine);
-        for slot in &mut elaboration.module.execution.callables.machine_envelopes {
-            if slot.as_ref().is_some_and(|row| {
-                elaboration
-                    .undeclared
-                    .binary_search_by_key(&row.machine, |(machine, _)| *machine)
-                    .is_ok()
-            }) && let Some(row) = slot.take()
-            {
-                elaboration.check_form_envelopes.push(row);
-            }
-        }
+        publication::reach::retain_check_form_envelopes(&mut elaboration, &checking_envelopes)
+            .map_err(declaration_error)?;
     }
     qualifications::publish_access_plans(diagnostic, &program, &mut elaboration.module)?;
     elaboration.nominal_types = program.nominal_type_inputs();
