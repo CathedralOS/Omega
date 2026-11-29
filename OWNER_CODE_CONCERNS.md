@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Ownership liveness drops the arguments forwarded by a case arm
+- Category: 1. One idea, several implementations.
+- Where: [The ownership walk’s terminator inputs](source-rust/subsystems/compiler/psi/semantics/src/plain_affine.rs#L748) and [Psi terminator storage uses](source-rust/subsystems/compiler/psi/machines/terminator.rs#L93).
+- Saw: In `terminator_roots`, a `StructuralCase` contributes only its selected place. The same walk later passes each arm’s `structural_arguments` to its successor. Psi’s shared terminator reader includes these arguments, and also includes scheduled cleanup.
+- Cost: A backwards ownership walk can miss the last use of a value that an arm forwards. Using the shared input list requires keeping cleanup separate so its actions cannot keep their own operands alive.
+- Reported: 2026-11-28, Codex, while tracing the cleanup after a worker moves out of a preparation result. The failing cleanup itself forwarded no arguments.
+
 ### A selected machine can read a finite record indexed by a machine
 - Category: 6. A verdict with nothing behind it.
 - Where: [Subject declaration selection](source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read/subjects.rs#L392) and [storage application arguments](source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read/source_records.rs#L399).

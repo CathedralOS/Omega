@@ -186,6 +186,7 @@ pub(crate) struct Storage {
     // Size this table by the declared places, including for sparse input identities.
     roots: Vec<(PlaceId, bool)>,
     case_types: BTreeSet<StructuralTypeId>,
+    typed_callees: Vec<MachineId>,
     pub(crate) limit: usize,
 }
 
@@ -228,12 +229,67 @@ impl Storage {
         roots.sort_unstable_by_key(|(place, _)| *place);
         Self {
             roots,
+            typed_callees: Self::typed_callees(replay, machine),
             case_types: case_types
                 .into_iter()
                 .filter_map(|(identity, tagged)| tagged.then_some(identity))
                 .collect(),
             limit: machine.flow.len().saturating_mul(4096).max(4096),
         }
+    }
+
+    // Untyped native writes and unknown callees can reach beyond an argument's
+    // declared value. Preserve private tags only across fully known Omega calls.
+    fn typed_callees(replay: &Replay<'_>, machine: &DescriptorMachine) -> Vec<MachineId> {
+        if machine.private_storage.case_tags.is_empty() {
+            return Vec::new();
+        }
+        let mut callees: Vec<_> = machine
+            .calls
+            .keys()
+            .filter_map(|at| {
+                let call = machine.direct_call(*at)?;
+                match call.target {
+                    DescriptorInvocationTarget::Machine(callee) => Some(callee),
+                    _ => None,
+                }
+            })
+            .collect();
+        callees.sort_unstable();
+        callees.dedup();
+        callees.retain(|&callee| {
+            let mut pending = vec![callee];
+            let mut seen = Vec::new();
+            while let Some(next) = pending.pop() {
+                let Err(index) = seen.binary_search(&next) else {
+                    continue;
+                };
+                seen.insert(index, next);
+                let Some(body) = replay.machine(next) else {
+                    return false;
+                };
+                if !body.private_storage.typed_memory || !body.unresolved_contents_writes.is_empty()
+                {
+                    return false;
+                }
+                for calls in body.calls.values() {
+                    let Some(calls) = calls else { return false };
+                    for call in calls {
+                        let DescriptorInvocationTarget::Machine(target) = call.target else {
+                            return false;
+                        };
+                        pending.push(target);
+                    }
+                }
+            }
+            true
+        });
+        callees
+    }
+
+    pub(crate) fn keeps_private_tags_through(&self, call: &DescriptorInvocation) -> bool {
+        matches!(call.target, DescriptorInvocationTarget::Machine(callee)
+            if self.typed_callees.binary_search(&callee).is_ok())
     }
 
     fn ordinary_owned_root(&self, place: PlaceId) -> Option<bool> {
