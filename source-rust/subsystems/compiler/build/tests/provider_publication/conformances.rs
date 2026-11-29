@@ -149,3 +149,58 @@ public machine combine(left: Meter, right: Meter) -> u32 reaches Ops {
         None
     );
 }
+
+#[test]
+fn generic_boundary_requirement_retains_method_lifetimes_in_review() {
+    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-generic-boundary-method-lifetimes",
+        false,
+    )
+    .unwrap();
+    let root = temporary.path();
+    let build = root.join("build.omg");
+    std::fs::write(
+        &build,
+        r#"use main.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "generic_boundary_lifetimes" };
+    Build::select_provider::<|main|::Probe<u64>, |main|::Reader>(builder, linux_x86_64);
+}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.omg"),
+        r#"
+public data Cell { value: u64; }
+public boundary trait Probe<Role> {
+    machine value<'call>(cell: @'call Cell) -> u64 reaches none crashes none;
+    machine read<'call>(cell: @'call Cell) -> @'call u64 reaches none crashes none;
+}
+public Reader satisfies Probe<u64> {
+    machine value<'call>(cell: @'call Cell) -> u64 { cell.value }
+    machine read<'call>(cell: @'call Cell) -> @'call u64 { @cell.value }
+}
+public machine observe(cell: @Cell) -> u64 reaches Probe<u64> {
+    let direct: u64 = Probe::<u64>::value(cell);
+    let borrowed: @u64 = Probe::<u64>::read(cell);
+    direct +% $borrowed
+}
+"#,
+    )
+    .unwrap();
+    let policy = reviewed_policy(&build, TargetProfile::LinuxX64).policy;
+    let bytes = policy.canonical_bytes().unwrap();
+    let saved = PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).unwrap();
+    let [plan] = saved.selected_providers.plans.as_slice() else {
+        panic!("expected one selected provider plan")
+    };
+    assert_eq!(plan.methods.len(), 2);
+    for name in ["value", "read"] {
+        let method = plan
+            .methods
+            .iter()
+            .find(|row| row.requirement.path == format!("main.omg::Probe::{name}"))
+            .unwrap();
+        assert_eq!(method.signature.requirement_lifetime_parameter_count, 1);
+    }
+}

@@ -520,13 +520,17 @@ pub(crate) mod callable_identity {
                     .iter()
                     .cloned(),
             );
+            let requirement_lifetime_owner = self.lifetime_declaration_owner(requirement.symbol);
             scope.with_identity_scopes(self, |application_scopes| {
                 self.signature_definition_types(
                     super::callable_type_binders(owner.symbol, (&type_parameters).into()),
                     (requirement.symbol, requirement.symbol),
                     &[
                         (owner.symbol, owner.lifetime_parameters.len()),
-                        (requirement.symbol, requirement.lifetime_parameters.len()),
+                        (
+                            requirement_lifetime_owner,
+                            requirement.lifetime_parameters.len(),
+                        ),
                     ],
                     self.state_signature_parameters(requirement),
                     requirement.return_type,
