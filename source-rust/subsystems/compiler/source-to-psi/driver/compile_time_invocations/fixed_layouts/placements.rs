@@ -1,11 +1,11 @@
 //! A layout policy returns its public fields as ordinary data. Its sealed
 //! placement calls record the actual second argument and the exact slot selected
 //! at that call. Only executed calls contribute a private field.
-use checked_program_to_psi as production;
 use super::PrivateLayoutPlacementReceipt;
 use crate::compile_time_invocations::BuildTimeValue;
 use crate::source_state::expression::{ExpressionHandle, StaticMachineArgument};
 use crate::source_state::{PlanLaidGeometry, PlanLaidSchemaField, PrivateCallbackSlotApplication};
+use checked_program_to_psi as production;
 use language_core::sealed_intrinsics::SealedIntrinsic;
 use layout_plans::{LayoutPlacementReport, PrivateCallbackLayoutDemandReport};
 use semantic_vocabulary::{CanonicalStructuralPathSegment as Path, StructuralTypeId};

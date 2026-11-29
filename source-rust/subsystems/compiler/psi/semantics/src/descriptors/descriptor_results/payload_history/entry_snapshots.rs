@@ -17,8 +17,7 @@ pub(crate) fn collect(
             if parameter.access != StructuralAccess::Owned {
                 return None;
             }
-            let snapshots =
-                for_parameter(types, parameter.place, parameter.structural_type)?;
+            let snapshots = for_parameter(types, parameter.place, parameter.structural_type)?;
             Some((parameter.place, snapshots))
         })
         .collect()

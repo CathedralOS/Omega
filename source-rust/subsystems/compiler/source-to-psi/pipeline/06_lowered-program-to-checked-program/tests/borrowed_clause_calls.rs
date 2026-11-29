@@ -434,3 +434,40 @@ fn a_clause_call_cannot_rely_on_a_later_conjunct_or_a_disjunct() {
         );
     }
 }
+
+#[test]
+fn a_predicate_call_preserves_its_formals_exact_scalar_domain() {
+    const BOUNDED: &str = "domain i32::Nonnegative requires self >= 0;
+        machine bounded(value: i32 in Nonnegative) -> bool { (value as -Nonnegative) <= 60 }";
+    let qualified = format!(
+        "{BOUNDED}
+        data Counter [copy] requires bounded(self.value) == true {{ value: i32 in Nonnegative; }}
+        machine make() -> Counter {{ Counter {{ value: 1i32 as +Nonnegative }} }}"
+    );
+    accepted(&qualified);
+    let stronger = qualified.replace(
+        "-> bool {",
+        "-> bool requires (value as -Nonnegative) <= 50 {",
+    );
+    let refused = Program::try_of(&[("product/main.omg", &stronger)])
+        .err()
+        .expect("the formal's domain alone does not prove its other precondition");
+    assert!(
+        refused.message.contains("unproved precondition"),
+        "{refused:?}"
+    );
+    let plain = format!(
+        "{BOUNDED}
+        data Counter [copy] requires bounded(self.value) == true {{ value: i32; }}
+        machine make() -> Counter {{ Counter {{ value: 1i32 }} }}"
+    );
+    let refused = Program::try_of(&[("product/main.omg", &plain)])
+        .err()
+        .expect("plain scalar");
+    assert!(
+        refused
+            .message
+            .contains("the parameter it is passed for declares"),
+        "{refused:?}"
+    );
+}

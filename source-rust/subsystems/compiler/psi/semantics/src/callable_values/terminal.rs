@@ -221,12 +221,7 @@ pub(crate) fn terminal_callable_values_in<'m>(
 ) -> Result<CallableValueProgram<'m>, CallableValuePreparationError> {
     let module = analyses.module();
     let graph = analyses
-        .closure_rows(
-            crate::descriptor_results::DescriptorSlotKind::References,
-            module.machines.iter().map(|machine| machine.id),
-            &[],
-            crate::descriptors::descriptor_results::GenericCallInputs::default(),
-        )
+        .callable_reference_rows()
         .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .map_err(CallableValuePreparationError::StorageFlow)?;

@@ -34,8 +34,9 @@ use crate::expressions::primary::{
     spanned, starts_fixed_array_type, starts_lifetime_reference_type, try_applied_requirement_head,
     try_generic_type_operand, try_uninvoked_application,
 };
-use crate::patterns::bindings::{DestructureBinding, rewrite_destructure_guard_expression};
+use crate::patterns::bindings::rewrite_row_bindings;
 use crate::patterns::fields::DestructureFields;
+use crate::patterns::rows::{ParsedRow, parse_dispatch_row};
 use crate::token_input::cursor::{Input, ParseResult, parse_path_handle_span};
 use crate::types::references::parse_type_reference_handle;
 use arena::{Handle, HandleSpan};
@@ -44,10 +45,10 @@ use numerics::arithmetic::ArithmeticDomain;
 use source_text::{SourceSpan, Span};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{
-    BinaryOperator, ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern,
-    MatchSubjectCapture, StaticMachineArgument, TableCallExpression, TableDestructurePattern,
-    TableIndexedExpression, TableMatchArm, TableMatchExpression, TableMatchField,
-    TableRangeExpression, TableSavedSubject, TableStructLiteral, TableStructLiteralField,
+    BinaryOperator, ExpressionHandle, ExpressionNode, MatchFieldAction, MatchSubjectCapture,
+    StaticMachineArgument, TableCallExpression, TableIndexedExpression, TableMatchArm,
+    TableMatchExpression, TableMatchField, TableRangeExpression, TableStructLiteral,
+    TableStructLiteralField,
 };
 use syntax_trees::identifier::{Identifier, JoinedSyntaxPath};
 use syntax_trees::statement::TableOutcomeProofSelector;
@@ -147,10 +148,7 @@ pub(crate) fn run<'tokens, 'source>(
             },
             Step::Fields(fields, input) => match machine.frames.pop() {
                 None => return Ok((Parsed::DestructureFields(fields), input)),
-                Some(Frame::Match(state)) => {
-                    machine.match_after_fields(syntax_trees, state, fields, input)?
-                }
-                Some(_) => unreachable!("destructure fields return to a match arm or the caller"),
+                Some(_) => unreachable!("a field-list parse returns to its caller"),
             },
         };
     }
@@ -317,29 +315,17 @@ struct StructLiteralFrame<'tokens, 'source> {
 
 struct MatchFrame<'tokens, 'source> {
     start: Input<'tokens, 'source>,
-    subject: ExpressionHandle,
-    capture: Handle<MatchSubjectCapture>,
+    subjects: Vec<Handle<MatchSubjectCapture>>,
+    tuple: bool,
     arms: Vec<TableMatchArm>,
     arm_start: Input<'tokens, 'source>,
     phase: MatchPhase,
-    /// `match { ... }`: every arm but `_` is a condition.
-    subjectless: bool,
 }
 
 enum MatchPhase {
     Subject,
-    PatternHead,
-    /// The condition of an arm of a match without a subject.
     Condition,
-    PatternFields {
-        head: ExpressionHandle,
-    },
-    Guard {
-        pattern: TableDestructurePattern,
-    },
-    Value {
-        pattern: MatchPattern,
-    },
+    Value(ParsedRow),
 }
 
 #[derive(Default)]
@@ -1056,14 +1042,15 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             let start = input;
             let input = input.take_keyword(KeywordKind::Match, "match")?;
             let subjectless = input.at_punctuation(PunctuationKind::LeftBrace);
+            let tuple = input.leading_paren_group_has_top_level_comma()
+                && input.at_punctuation(PunctuationKind::LeftParen);
             let state = Box::new(MatchFrame {
                 start,
-                subject: ExpressionHandle::invalid(),
-                capture: Handle::invalid(),
+                subjects: Vec::new(),
+                tuple,
                 arms: Vec::new(),
                 arm_start: start,
                 phase: MatchPhase::Subject,
-                subjectless,
             });
             // `match { a > b -> a, _ -> b }`: no subject; each arm tests a
             // condition over existing values (patterns.md, "Bare names in
@@ -1072,6 +1059,11 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 let input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
                 return self.match_arms(syntax_trees, state, input);
             }
+            let input = if tuple {
+                input.take_punctuation(PunctuationKind::LeftParen, "(")?
+            } else {
+                input
+            };
             self.frames.push(Frame::Match(state));
             return Ok(Step::Descend(
                 Descent::Expression(ExpressionContext::NoStructLiteral),
@@ -1414,79 +1406,33 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     ) -> StepResult<'tokens, 'source> {
         match std::mem::replace(&mut state.phase, MatchPhase::Subject) {
             MatchPhase::Subject => {
-                state.subject = value;
-                let input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
-                self.match_arms(syntax_trees, state, input)
-            }
-            MatchPhase::PatternHead => {
-                let head = value;
-                if !input.at_punctuation(PunctuationKind::LeftBrace)
-                    || !matches!(
-                        syntax_trees.expressions.expression(head),
-                        ExpressionNode::Name { .. }
-                    )
-                {
-                    if crate::patterns::bindings::bare_binding(syntax_trees, head).is_some()
-                        && state
-                            .arm_start
-                            .tokens
-                            .first()
-                            .is_some_and(|token| token.kind == tokens::TokenKind::Identifier)
-                    {
-                        let pattern = TableDestructurePattern {
-                            subject_binding: head,
-                            has_rest: true,
-                            ..Default::default()
-                        };
-                        if input.at_keyword(KeywordKind::If) {
-                            let input = input.take_keyword(KeywordKind::If, "if")?;
-                            state.phase = MatchPhase::Guard { pattern };
+                state
+                    .subjects
+                    .push(syntax_trees.expressions.insert_match_subject(value));
+                let mut input = input;
+                if state.tuple {
+                    if input.at_punctuation(PunctuationKind::Comma) {
+                        input = input.take_punctuation(PunctuationKind::Comma, ",")?;
+                        if !input.at_punctuation(PunctuationKind::RightParen) {
                             self.frames.push(Frame::Match(state));
                             return Ok(Step::Descend(
                                 Descent::Expression(ExpressionContext::NoStructLiteral),
                                 input,
                             ));
                         }
-                        return self.match_after_pattern(
-                            syntax_trees,
-                            state,
-                            MatchPattern::Destructure(pattern),
-                            input,
-                        );
                     }
-                    return self.match_after_pattern(
-                        syntax_trees,
-                        state,
-                        MatchPattern::Value(head),
-                        input,
-                    );
+                    input = input.take_punctuation(PunctuationKind::RightParen, ")")?;
                 }
-                state.phase = MatchPhase::PatternFields { head };
-                self.frames.push(Frame::Match(state));
-                Ok(Step::Descend(Descent::DestructureFields, input))
-            }
-            MatchPhase::Guard { mut pattern } => {
-                pattern.guard = value;
-                self.match_after_pattern(
-                    syntax_trees,
-                    state,
-                    MatchPattern::Destructure(pattern),
-                    input,
-                )
-            }
-            MatchPhase::Value { pattern } => {
-                self.match_arm(syntax_trees, state, pattern, value, input)
+                let input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
+                self.match_arms(syntax_trees, state, input)
             }
             MatchPhase::Condition => {
-                self.match_after_pattern(syntax_trees, state, MatchPattern::Guard(value), input)
+                self.match_after_pattern(syntax_trees, state, ParsedRow::guard(Some(value)), input)
             }
-            MatchPhase::PatternFields { .. } => {
-                unreachable!("a match pattern's fields return through `match_after_fields`")
-            }
+            MatchPhase::Value(row) => self.match_arm(syntax_trees, state, row, value, input),
         }
     }
 
-    /// The next arm of a match, or its closing `}`.
     fn match_arms(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
@@ -1495,11 +1441,15 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     ) -> StepResult<'tokens, 'source> {
         if !input.at_punctuation(PunctuationKind::RightBrace) {
             state.arm_start = input;
-            if input.at_contextual("_") {
-                let rest = input.take_contextual("_")?;
-                return self.match_after_pattern(syntax_trees, state, MatchPattern::Wildcard, rest);
-            }
-            if state.subjectless {
+            if state.subjects.is_empty() {
+                if input.at_contextual("_") {
+                    return self.match_after_pattern(
+                        syntax_trees,
+                        state,
+                        ParsedRow::guard(None),
+                        input.take_contextual("_")?,
+                    );
+                }
                 state.phase = MatchPhase::Condition;
                 self.frames.push(Frame::Match(state));
                 return Ok(Step::Descend(
@@ -1507,127 +1457,43 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     input,
                 ));
             }
-            if crate::patterns::positional::starts_positional_arm(input) {
-                let (positional, rest) =
-                    crate::patterns::positional::parse_positional_pattern(syntax_trees, input)?;
-                state.phase = MatchPhase::PatternFields {
-                    head: ExpressionHandle::invalid(),
-                };
-                return self.match_after_fields(
-                    syntax_trees,
-                    state,
-                    DestructureFields {
-                        fields: positional.rows,
-                        has_rest: positional.has_rest,
-                        proof_selectors: Vec::new(),
-                    },
-                    rest,
-                );
-            }
-            state.phase = MatchPhase::PatternHead;
-            self.frames.push(Frame::Match(state));
-            return Ok(Step::Descend(
-                Descent::Expression(ExpressionContext::NoStructLiteral),
-                input,
-            ));
+            let (row, rest) = parse_dispatch_row(syntax_trees, input, &state.subjects)?;
+            return self.match_after_pattern(syntax_trees, state, row, rest);
         }
-        let MatchFrame {
-            start,
-            subject,
-            capture,
-            arms,
-            ..
-        } = *state;
         let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
-        if arms.is_empty() {
+        if state.arms.is_empty() {
             return Err(input.error_here("match expression must have at least one arm"));
         }
-        let arms = syntax_trees.expressions.insert_match_arms(arms);
+        let subjects = syntax_trees
+            .expressions
+            .insert_match_captures(state.subjects);
+        let arms = syntax_trees.expressions.insert_match_arms(state.arms);
         let expression =
             syntax_trees
                 .expressions
                 .insert(ExpressionNode::Match(TableMatchExpression {
-                    subject,
-                    capture,
+                    subjects,
                     arms,
                 }));
         syntax_trees
             .expressions
-            .set_source_span(expression, start.source_span_until(input));
+            .set_source_span(expression, state.start.source_span_until(input));
         Ok(Step::Value(expression, input))
-    }
-
-    fn match_after_fields(
-        &mut self,
-        syntax_trees: &mut SyntaxTrees,
-        mut state: Box<MatchFrame<'tokens, 'source>>,
-        fields: DestructureFields,
-        rest: Input<'tokens, 'source>,
-    ) -> StepResult<'tokens, 'source> {
-        let MatchPhase::PatternFields { head } =
-            std::mem::replace(&mut state.phase, MatchPhase::Subject)
-        else {
-            unreachable!("destructure fields return to a pattern head");
-        };
-        let application_type = if let Some(path) = syntax_trees.expressions.applied_name(head) {
-            let (members, carrier) =
-                crate::patterns::bindings::retain_applied_head(syntax_trees, path);
-            syntax_trees.expressions.replace_expression(
-                head,
-                ExpressionNode::Name {
-                    members,
-                    application: None,
-                },
-            );
-            carrier
-        } else {
-            Default::default()
-        };
-        let fields_span = syntax_trees.expressions.insert_match_fields(fields.fields);
-        let proof_selectors = syntax_trees
-            .statements
-            .insert_outcome_proof_selectors(fields.proof_selectors);
-        let pattern = TableDestructurePattern {
-            subject_binding: Default::default(),
-            application_type,
-            head,
-            fields: fields_span,
-            has_rest: fields.has_rest,
-            guard: ExpressionHandle::invalid(),
-            proof_selectors,
-        };
-        if rest.at_keyword(KeywordKind::If) {
-            let rest = rest.take_keyword(KeywordKind::If, "if")?;
-            state.phase = MatchPhase::Guard { pattern };
-            self.frames.push(Frame::Match(state));
-            return Ok(Step::Descend(
-                Descent::Expression(ExpressionContext::NoStructLiteral),
-                rest,
-            ));
-        }
-        self.match_after_pattern(
-            syntax_trees,
-            state,
-            MatchPattern::Destructure(pattern),
-            rest,
-        )
     }
 
     fn match_after_pattern(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         mut state: Box<MatchFrame<'tokens, 'source>>,
-        pattern: MatchPattern,
+        row: ParsedRow,
         rest: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
         let rest = rest.take_punctuation(PunctuationKind::Arrow, "->")?;
-        // A `{` after the arrow opens a block value; no expression starts
-        // with `{`, since a record literal starts with its type's name.
         if rest.at_punctuation(PunctuationKind::LeftBrace) {
             let (block, rest) = crate::statements::sequence::parse_block_value(syntax_trees, rest)?;
-            return self.match_arm(syntax_trees, state, pattern, block, rest);
+            return self.match_arm(syntax_trees, state, row, block, rest);
         }
-        state.phase = MatchPhase::Value { pattern };
+        state.phase = MatchPhase::Value(row);
         self.frames.push(Frame::Match(state));
         Ok(Step::Descend(
             Descent::Expression(ExpressionContext::Default),
@@ -1639,89 +1505,20 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         &mut self,
         syntax_trees: &mut SyntaxTrees,
         mut state: Box<MatchFrame<'tokens, 'source>>,
-        mut pattern: MatchPattern,
-        mut value: ExpressionHandle,
+        row: ParsedRow,
+        value: ExpressionHandle,
         rest: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
-        let arm_start = state.arm_start;
-        let subject = state.subject;
-        if let MatchPattern::Destructure(destructure) = &mut pattern {
-            if !state.capture.is_valid() {
-                state.capture = syntax_trees.expressions.insert_match_subject(subject);
-            }
-            let capture = state.capture;
-            let mut bindings = syntax_trees
-                .expressions
-                .match_fields(destructure.fields)
-                .iter()
-                .filter_map(|field| {
-                    let MatchFieldAction::Bind(binding) = &field.action else {
-                        return None;
-                    };
-                    Some(DestructureBinding {
-                        component: field.component,
-                        binding: binding.clone(),
-                        member: Some(field.member.clone()),
-                        position: match field.selector {
-                            language_core::PatternSelector::Position(position) => Some(position),
-                            _ => None,
-                        },
-                        case_variant: None,
-                    })
-                })
-                .collect::<Vec<_>>();
-            if let Some(binding) =
-                crate::patterns::bindings::bare_binding(syntax_trees, destructure.subject_binding)
-            {
-                bindings.push(DestructureBinding {
-                    binding,
-                    member: None,
-                    position: None,
-                    component: Default::default(),
-                    case_variant: None,
-                });
-            }
-            for (position, binding) in bindings.iter().enumerate() {
-                if bindings[..position].iter().any(|prior| {
-                    prior.binding.as_str(syntax_trees) == binding.binding.as_str(syntax_trees)
-                }) || syntax_trees
-                    .statements
-                    .outcome_proof_selectors(destructure.proof_selectors)
-                    .iter()
-                    .any(|selector| {
-                        selector.binding.as_str(syntax_trees)
-                            == binding.binding.as_str(syntax_trees)
-                    })
-                {
-                    return Err(arm_start.error_here(format!(
-                        "pattern binding `{}` is introduced more than once in this arm",
-                        binding.binding.as_str(syntax_trees)
-                    )));
-                }
-            }
-            let saved = syntax_trees
-                .expressions
-                .insert(ExpressionNode::SavedSubject(TableSavedSubject {
-                    component: Default::default(),
-                    capture,
-                    pattern_head: destructure.head,
-                }));
-            let source_span = syntax_trees.expressions.source_span(subject);
-            syntax_trees.expressions.set_source_span(saved, source_span);
-            value = rewrite_destructure_guard_expression(syntax_trees, value, saved, &bindings);
-            if destructure.guard.is_valid() {
-                destructure.guard = rewrite_destructure_guard_expression(
-                    syntax_trees,
-                    destructure.guard,
-                    saved,
-                    &bindings,
-                );
-            }
-        }
+        let value = rewrite_row_bindings(syntax_trees, value, &row.bindings);
+        let guard = row.guard.unwrap_or_default();
+        let patterns = syntax_trees
+            .expressions
+            .insert_match_patterns(row.patterns.into_vec().into_iter().map(|slot| slot.pattern));
         state.arms.push(TableMatchArm {
-            pattern,
+            patterns,
+            guard,
             value,
-            source_span: arm_start.source_span_until(rest),
+            source_span: state.arm_start.source_span_until(rest),
         });
         self.match_arms(syntax_trees, state, rest.after_dispatch_arm()?)
     }

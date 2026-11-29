@@ -727,7 +727,8 @@ machine entry() crashes none {
 }
 "#;
     let typed =
-        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(text), &[], &[]).unwrap();
+        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(text), &[], &[])
+            .unwrap();
     let entry = super::boundary_calls::entry(typed.trees());
     let prepare = || {
         crate::lowering::prepare_compilation(
@@ -750,9 +751,7 @@ machine entry() crashes none {
     };
     // The product closure is accepted and runs. Its generic check form is
     // `a_rigid_requirement_call_borrows_its_declared_input_region`.
-    let RouteVerdict::Accepted(accepted) = crate::judge_compilation(prepare())
-        .remove(0)
-        .unwrap()
+    let RouteVerdict::Accepted(accepted) = crate::judge_compilation(prepare()).remove(0).unwrap()
     else {
         panic!("the selected call must read its public requirement contract");
     };
@@ -824,7 +823,8 @@ machine entry() crashes none {
         terminal_semantics::selected_reference_result(module, caller, callee, required).is_ok()
     );
     let header = module
-        .execution.declaration_contracts
+        .execution
+        .declaration_contracts
         .iter_mut()
         .find(|contract| contract.id == required)
         .expect("the selected call has its public header");
@@ -1020,8 +1020,7 @@ fn an_original_returned_reference_keeps_its_backing_and_excludes_its_parent() {
             .unwrap(),
         TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit)
     );
-    let negative =
-        crate::judge(prepared(&root.join("invalid_call_result/main.omg"))).unwrap();
+    let negative = crate::judge(prepared(&root.join("invalid_call_result/main.omg"))).unwrap();
     let RouteVerdict::Rejected {
         formations,
         violations,
@@ -1094,7 +1093,8 @@ fn a_shared_reference_formation_owns_its_fresh_permission_carrier() {
         accepted
             .elaboration
             .module
-            .types.structural_types
+            .types
+            .structural_types
             .iter()
             .find(|declaration| declaration.id == result.structural_type)
             .unwrap()
@@ -1469,7 +1469,11 @@ machine pair_left(left: u32) {{ }}"
         "both(@mutable pair, @other)",
         "both(@mutable pair, @mutable other)",
     ] {
-        assert_eq!(verdict(&program("mutable pair", call)), "accepted", "{call}");
+        assert_eq!(
+            verdict(&program("mutable pair", call)),
+            "accepted",
+            "{call}"
+        );
     }
     // The place does not admit an exclusive loan.
     assert_eq!(
@@ -1611,8 +1615,8 @@ fn rigid_relay_with(
     let mut form = crate::lowering::elaborate_generic(&typed, symbol).unwrap();
     edit(&mut form);
     let mut activity = crate::ProofSearchActivity::default();
-    let discharged = crate::discharge(&mut form, &mut activity)
-        .map_err(|refusal| format!("{refusal:?}"));
+    let discharged =
+        crate::discharge(&mut form, &mut activity).map_err(|refusal| format!("{refusal:?}"));
     (form, discharged)
 }
 
@@ -1646,7 +1650,8 @@ fn a_rigid_requirement_call_borrows_its_declared_input_region() {
     // selected call reads from its public header, and no body-origin row.
     // `relay`'s generic form keeps `source` exclusively lent while `child`
     // is live.
-    const ASSIGN: &str = "machine relay<Chosen satisfies Handoff>(source: @mutable i64) crashes none {
+    const ASSIGN: &str =
+        "machine relay<Chosen satisfies Handoff>(source: @mutable i64) crashes none {
     let child: @mutable i64 = Chosen::hand(source);
     $child = 41;
 }";
@@ -1736,7 +1741,8 @@ fn returned_relay(entry: &str) -> crate::RouteVerdict {
 {entry}"
     );
     let typed =
-        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(&text), &[], &[]).unwrap();
+        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(&text), &[], &[])
+            .unwrap();
     let entry = super::boundary_calls::entry(typed.trees());
     let prepared = crate::lowering::prepare_compilation(
         &typed,
@@ -1755,9 +1761,7 @@ fn returned_relay(entry: &str) -> crate::RouteVerdict {
     )
     .expect("fixture must lower to checker input")
     .program;
-    crate::judge_compilation(prepared)
-        .remove(0)
-        .unwrap()
+    crate::judge_compilation(prepared).remove(0).unwrap()
 }
 
 #[test]

@@ -16,6 +16,8 @@ paged_roster! {
         arena identifier_path_members: Identifier,
         arena struct_fields: TableStructLiteralField,
         arena match_arms: TableMatchArm,
+        arena match_patterns: MatchPattern,
+        arena match_capture_handles: Handle<MatchSubjectCapture>,
         arena match_fields: TableMatchField,
         arena match_subjects: MatchSubjectCapture,
         arena static_members: StaticMachineArgument,
@@ -61,6 +63,28 @@ impl ExpressionTable {
         self.match_arms.span_or_empty(arms)
     }
 
+    pub fn insert_match_patterns(
+        &mut self,
+        patterns: impl IntoIterator<Item = MatchPattern>,
+    ) -> HandleSpan<MatchPattern> {
+        self.match_patterns.insert_many(patterns)
+    }
+
+    pub fn match_patterns(&self, patterns: HandleSpan<MatchPattern>) -> &[MatchPattern] {
+        self.match_patterns.span_or_empty(patterns)
+    }
+
+    pub fn insert_match_captures(
+        &mut self,
+        captures: impl IntoIterator<Item = Handle<MatchSubjectCapture>>,
+    ) -> HandleSpan<Handle<MatchSubjectCapture>> {
+        self.match_capture_handles.insert_many(captures)
+    }
+
+    pub fn match_captures(&self, dispatch: TableMatchExpression) -> &[Handle<MatchSubjectCapture>] {
+        self.match_capture_handles.span_or_empty(dispatch.subjects)
+    }
+
     pub fn insert_match_fields(
         &mut self,
         fields: impl IntoIterator<Item = TableMatchField>,
@@ -72,15 +96,31 @@ impl ExpressionTable {
         self.match_fields.span_or_empty(fields)
     }
 
+    pub fn match_subject_values(
+        &self,
+        dispatch: TableMatchExpression,
+    ) -> impl Iterator<Item = ExpressionHandle> + '_ {
+        self.match_captures(dispatch)
+            .iter()
+            .map(|&capture| self.match_subject(capture).subject)
+    }
+
+    pub fn match_row_dependencies(
+        &self,
+        arm: &TableMatchArm,
+    ) -> impl Iterator<Item = ExpressionHandle> + '_ {
+        self.match_patterns(arm.patterns)
+            .iter()
+            .flat_map(|&pattern| self.match_pattern_dependencies(pattern))
+            .chain(arm.guard.is_valid().then_some(arm.guard))
+    }
+
     pub fn match_pattern_dependencies(
         &self,
         pattern: MatchPattern,
     ) -> impl Iterator<Item = ExpressionHandle> + '_ {
         let (head, fields, guard) = match pattern {
             MatchPattern::Value(value) => (value, HandleSpan::empty(), ExpressionHandle::invalid()),
-            MatchPattern::Guard(condition) => {
-                (ExpressionHandle::invalid(), HandleSpan::empty(), condition)
-            }
             MatchPattern::Destructure(pattern) => (pattern.head, pattern.fields, pattern.guard),
             MatchPattern::Wildcard => (
                 ExpressionHandle::invalid(),
@@ -685,8 +725,8 @@ pub enum UnaryOperator {
     record_storage::Record,
 )]
 pub struct TableMatchExpression {
-    pub subject: ExpressionHandle,
-    pub capture: Handle<MatchSubjectCapture>,
+    /// One capture per subject, in the order its expression is evaluated.
+    pub subjects: HandleSpan<Handle<MatchSubjectCapture>>,
     pub arms: HandleSpan<TableMatchArm>,
 }
 
@@ -775,7 +815,10 @@ pub struct TableSavedSubject {
     record_storage::Record,
 )]
 pub struct TableMatchArm {
-    pub pattern: MatchPattern,
+    /// Component patterns follow subject order. A whole-row wildcard and a
+    /// subjectless arm have no component patterns.
+    pub patterns: HandleSpan<MatchPattern>,
+    pub guard: ExpressionHandle,
     pub value: ExpressionHandle,
     pub source_span: SourceSpan,
 }
@@ -789,15 +832,12 @@ pub struct TableMatchArm {
     Eq,
     record_storage::Record,
     syntax_trees_derive::SyntaxRelocate,
+    syntax_trees_derive::PlainSyntaxEquivalent,
 )]
-/// What an arm tests. `Guard` is the arm of a `match` without a subject: its
-/// condition reads existing values, and the arm is taken when it is true
-/// (`wiki/spec/language/patterns.md`, "In a dispatch without a subject, an
-/// arm condition such as `ready -> 1` reads the existing value of `ready`").
+/// A component tests one captured subject. The row owns its guard.
 pub enum MatchPattern {
     Value(ExpressionHandle),
     Destructure(TableDestructurePattern),
-    Guard(ExpressionHandle),
     #[default]
     Wildcard,
 }

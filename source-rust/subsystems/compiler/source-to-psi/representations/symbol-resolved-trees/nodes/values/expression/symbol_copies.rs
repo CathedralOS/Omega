@@ -392,47 +392,62 @@ impl SymbolCopy<'_, '_> {
         let mut node = self.program.expression_table().expression(copied).clone();
         match &mut node {
             ExpressionNode::Match(dispatch) => {
-                self.expression_payloads(dispatch.subject);
+                let subjects = self
+                    .program
+                    .expression_table()
+                    .match_subject_values(*dispatch)
+                    .collect::<Vec<_>>();
+                for subject in subjects {
+                    self.expression_payloads(subject);
+                }
                 let arms = self
                     .program
                     .expression_table()
                     .match_arms(dispatch.arms)
                     .to_vec();
                 for (ordinal, mut arm) in arms.into_iter().enumerate() {
-                    match arm.pattern {
-                        MatchPattern::Value(pattern) | MatchPattern::Guard(pattern) => {
-                            self.expression_payloads(pattern)
-                        }
-                        MatchPattern::Wildcard => {}
-                        MatchPattern::Destructure(mut pattern) => {
-                            pattern.application_type =
-                                self.type_reference(pattern.application_type);
-                            arm.pattern = MatchPattern::Destructure(pattern);
-                            self.expression_payloads(pattern.head);
-                            self.expression_payloads(pattern.guard);
-                            let fields = self
-                                .program
-                                .expression_table()
-                                .match_fields(pattern.fields)
-                                .to_vec();
-                            for (ordinal, mut field) in fields.into_iter().enumerate() {
-                                field.field_symbol = self.symbol(field.field_symbol);
-                                if let super::MatchFieldAction::Equal(value) = field.action {
-                                    self.expression_payloads(value);
-                                }
-                                *self
+                    let mut patterns = self
+                        .program
+                        .expression_table()
+                        .match_patterns(arm.patterns)
+                        .to_vec();
+                    for component in &mut patterns {
+                        match *component {
+                            MatchPattern::Value(pattern) => self.expression_payloads(pattern),
+                            MatchPattern::Wildcard => {}
+                            MatchPattern::Destructure(mut pattern) => {
+                                pattern.application_type =
+                                    self.type_reference(pattern.application_type);
+                                *component = MatchPattern::Destructure(pattern);
+                                self.expression_payloads(pattern.head);
+                                self.expression_payloads(pattern.guard);
+                                let fields = self
                                     .program
-                                    .expression_table_mut()
-                                    .match_field_mut(pattern.fields.handle_at(ordinal as u32)) =
-                                    field;
+                                    .expression_table()
+                                    .match_fields(pattern.fields)
+                                    .to_vec();
+                                for (ordinal, mut field) in fields.into_iter().enumerate() {
+                                    field.field_symbol = self.symbol(field.field_symbol);
+                                    if let super::MatchFieldAction::Equal(value) = field.action {
+                                        self.expression_payloads(value);
+                                    }
+                                    *self.program.expression_table_mut().match_field_mut(
+                                        pattern.fields.handle_at(ordinal as u32),
+                                    ) = field;
+                                }
                             }
                         }
                     }
+                    arm.patterns = self
+                        .program
+                        .expression_table_mut()
+                        .insert_match_patterns(patterns);
+                    self.expression_payloads(arm.guard);
                     self.expression_payloads(arm.value);
                     self.program
                         .expression_table_mut()
                         .match_arm_mut(dispatch.arms.handle_at(ordinal as u32))
-                        .pattern = arm.pattern;
+                        .patterns = arm.patterns;
                 }
             }
             // A block's statements stay with their body; only executable

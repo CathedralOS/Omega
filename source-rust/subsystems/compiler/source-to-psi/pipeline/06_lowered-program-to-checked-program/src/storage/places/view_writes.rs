@@ -65,8 +65,7 @@ impl<'a> Storage<'a> {
                             })
                     {
                         let actual = self.argument(argument, concerns)?;
-                        let actual =
-                            self.payload_descriptors(&actual, may_upgrade, concerns)?;
+                        let actual = self.payload_descriptors(&actual, may_upgrade, concerns)?;
                         inventory.descriptors.extend(actual.descriptors);
                         inventory.unknown_contents.extend(actual.unknown_contents);
                     }
@@ -238,9 +237,11 @@ impl<'a> Storage<'a> {
         if writes.is_empty() {
             return Ok(());
         }
-        self.log.extend(writes);
+        self.forming().log.extend(writes);
         // Reaching walks choose the latest write in reverse operation order.
-        self.log.sort_by_key(|row| (row.block, row.position));
+        self.forming()
+            .log
+            .sort_by_key(|row| (row.block, row.position));
         Ok(())
     }
 
@@ -347,7 +348,9 @@ impl<'a> Storage<'a> {
                     .zip(call.contract.structural_parameters)
                 {
                     let scoped_address = actual.path.is_empty()
-                        && step.invocation_addresses.contains(&DescriptorLocation::whole(actual.place));
+                        && step
+                            .invocation_addresses
+                            .contains(&DescriptorLocation::whole(actual.place));
                     if !scoped_address
                         && formal.access != StructuralAccess::Owned
                         && matches!(

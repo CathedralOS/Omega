@@ -2056,7 +2056,7 @@ impl Program<'_> {
     }
 
     /// Whether a mathematical definition's result is indexed data.
-    pub(super) fn returns_indexed_data(
+    pub(crate) fn returns_indexed_data(
         &self,
         definition: &crate::source_state::mathematical::MathematicalDefinition,
     ) -> bool {

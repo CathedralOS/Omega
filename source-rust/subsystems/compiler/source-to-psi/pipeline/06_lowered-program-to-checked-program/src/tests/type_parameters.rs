@@ -67,7 +67,8 @@ fn parameter_storage_cannot_drop_or_change_its_source_bound() {
             0 => form.generic_storage.clear(),
             1 => {
                 form.module
-                    .types.structural_types
+                    .types
+                    .structural_types
                     .iter_mut()
                     .find(|row| row.id == storage)
                     .unwrap()
@@ -75,7 +76,8 @@ fn parameter_storage_cannot_drop_or_change_its_source_bound() {
             }
             2 => {
                 form.module
-                    .types.structural_types
+                    .types
+                    .structural_types
                     .iter_mut()
                     .find(|row| row.id == storage)
                     .unwrap()
@@ -672,11 +674,7 @@ fn a_call_result_keeps_its_rigid_identity_without_placeholder_facts() {
         .unwrap()
         .1;
     assert_eq!(result.rigid, Some(RigidType(0)));
-    let found = discharge(
-        &mut form,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .unwrap();
+    let found = discharge(&mut form, &mut crate::ProofSearchActivity::default()).unwrap();
     let (_, verdict) = verdicts(&form, &found, 1, guarantee)[0];
     assert_eq!(
         verdict.as_ref().unwrap_err().reason,
@@ -1462,9 +1460,7 @@ fn an_unused_closed_callback_still_proves_its_type_requirement() {
             terminal_codec::TerminalPublication::Portable,
         )
         .expect("fixture must lower to Psi");
-        super::entryless::whole_subject_result(crate::judge_compilation(
-            compilation.program,
-        ))
+        super::entryless::whole_subject_result(crate::judge_compilation(compilation.program))
     });
     for (name, result) in ["matching callback type", "false callback type requirement"]
         .into_iter()
@@ -2390,11 +2386,10 @@ fn nested_helpers_keep_mixed_inherited_static_parameters() {
     }
 }
 
-fn judge_prepared_source(
-    source: &str,
-) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
+fn judge_prepared_source(source: &str) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
     let typed =
-        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(source), &[], &[]).unwrap();
+        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(source), &[], &[])
+            .unwrap();
     let entry = super::build_purpose::symbol(typed.trees(), "main");
     let prepared = crate::lowering::prepare_compilation(
         &typed,
@@ -2442,17 +2437,24 @@ fn a_callback_retains_its_supplied_slice_type_and_access() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../../../../../source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/tests/fixtures/calls/fail/constructed_slice_callback/main.omg"
     ));
-    let errors = crate::preparation::prepare_typed_trees(super::boundary_calls::typed(invalid), &[], &[])
-        .expect_err("a callback cannot require mutable access to a shared input");
-    assert!(errors.iter().any(|error| {
-        error.message.contains("does not satisfy the callback binder of `apply::Read`")
-            && error.message.contains("passing mode")
-            && error.source_span.is_some_and(|site| {
-                invalid.get(site.span.start..site.span.end)
-                    .is_some_and(|text| text.contains("apply"))
-            })
-            && !error.message.contains("no product route")
-    }), "{errors:?}");
+    let errors =
+        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(invalid), &[], &[])
+            .expect_err("a callback cannot require mutable access to a shared input");
+    assert!(
+        errors.iter().any(|error| {
+            error
+                .message
+                .contains("does not satisfy the callback binder of `apply::Read`")
+                && error.message.contains("passing mode")
+                && error.source_span.is_some_and(|site| {
+                    invalid
+                        .get(site.span.start..site.span.end)
+                        .is_some_and(|text| text.contains("apply"))
+                })
+                && !error.message.contains("no product route")
+        }),
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -2473,8 +2475,13 @@ fn a_callable_alias_checks_its_clauses_and_closes_at_a_storage_use() {
 
         let storage = format!("{alias} data Slot {{ callback: Callback; }} machine main() {{}}");
         let verdicts = judge_prepared_source(&storage);
-        assert!(verdicts.iter().any(|v| matches!(v, Ok(RouteVerdict::Rejected { violations, .. })
-            if violations.iter().any(|row| row.statement.contains(missing)))), "storage must reject the missing clause");
+        assert!(
+            verdicts.iter().any(
+                |v| matches!(v, Ok(RouteVerdict::Rejected { violations, .. })
+            if violations.iter().any(|row| row.statement.contains(missing)))
+            ),
+            "storage must reject the missing clause"
+        );
     }
     for signature in [
         "data Callback = machine(value: u32) -> u32 requires value;",
@@ -2744,7 +2751,8 @@ machine entry(pair: Pair<u32>) -> u32 {
 }
 "#;
     let prepared =
-        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(source), &[], &[]).unwrap();
+        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(source), &[], &[])
+            .unwrap();
     fn read_prepared(prepared: &crate::preparation::PreparedTypedTrees) {
         let trees = prepared.trees();
         let entry = trees

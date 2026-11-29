@@ -46,6 +46,7 @@ mod constant_values;
 mod content_contracts;
 mod content_projections;
 mod contracts;
+mod dispatch;
 pub(crate) mod domain_predicate_forms;
 mod expressions;
 mod families;
@@ -2726,12 +2727,12 @@ mod tests {
         let (mut typed, [caller, _]) = unit_machines();
         let truth = typed.expression_table.insert(ExpressionNode::Boolean(true));
         let capture = typed.expression_table.insert_match_subject(truth);
+        let subjects = typed.expression_table.insert_match_captures([capture]);
         let scalar_match =
             typed
                 .expression_table
                 .insert(ExpressionNode::Match(TableMatchExpression {
-                    subject: truth,
-                    capture,
+                    subjects,
                     ..Default::default()
                 }));
         let mut program = Program::new(&typed, false);

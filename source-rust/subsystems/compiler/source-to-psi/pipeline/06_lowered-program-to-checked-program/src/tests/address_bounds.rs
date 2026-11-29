@@ -446,7 +446,10 @@ ensures embed(a) + (embed(x) + embed(y)) <= address::Bound
         ))
         .unwrap()
     };
-    for equality in ["embed(a) + embed(x) == embed(b)", "embed(b) == embed(a) + embed(x)"] {
+    for equality in [
+        "embed(a) + embed(x) == embed(b)",
+        "embed(b) == embed(a) + embed(x)",
+    ] {
         let RouteVerdict::Accepted(accepted) = check(&format!(", {equality}")) else {
             panic!("the original bound should follow through {equality}");
         };

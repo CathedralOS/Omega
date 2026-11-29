@@ -240,6 +240,29 @@ impl Program<'_> {
             (Some(from), Some(to)) if from == to
         ) {
             operand
+        } else if let (Some(ScalarType::Boolean), Some(ScalarType::Integer(to))) =
+            (source_type.scalar(), target.scalar())
+        {
+            if to.is_address() {
+                return unserved("cast to or from an address");
+            }
+            let result = Some(ValueType::plain(ScalarType::Integer(to)));
+            let integer = |value| Expression {
+                call_context: None,
+                kind: ExpressionKind::Integer(value),
+                result,
+                source,
+            };
+            Expression {
+                call_context: None,
+                kind: ExpressionKind::Match {
+                    subjects: Vec::new(),
+                    arms: vec![(crate::body::Selector::Guard(operand), integer(to.one()))],
+                    default: Some(Box::new(integer(to.zero()))),
+                },
+                result,
+                source,
+            }
         } else if let (Some(ScalarType::IeeeFloat(from)), Some(ScalarType::IeeeFloat(to))) =
             (source_type.scalar(), target.scalar())
         {

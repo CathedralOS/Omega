@@ -339,7 +339,8 @@ fn parameter_inputs(
         ));
     }
     let mut referents = module
-        .types.structural_referents
+        .types
+        .structural_referents
         .iter()
         .map(|row| row.id)
         .collect::<Vec<_>>();

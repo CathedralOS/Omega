@@ -78,9 +78,7 @@ fn sequence_capture_module() -> TerminalModule {
     module.types.structural_types = vec![
         declaration(
             bytes,
-            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-                access: None,
-            }),
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access: None }),
         ),
         declaration(
             sequence,
@@ -158,8 +156,7 @@ fn sequence_capture_module() -> TerminalModule {
             OperationId::new(4).unwrap(),
             OperationResult::Unit,
             OperationKind::StoreStructuralField {
-                disposition:
-                    terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
+                disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
                 destination: PlaceId::new(3).unwrap(),
                 path: Vec::new(),
                 field: None,
@@ -171,12 +168,7 @@ fn sequence_capture_module() -> TerminalModule {
     module
 }
 
-fn sequence_result(
-    id: u64,
-    place: u64,
-    ty: StructuralTypeId,
-    kind: OperationKind,
-) -> Operation {
+fn sequence_result(id: u64, place: u64, ty: StructuralTypeId, kind: OperationKind) -> Operation {
     Operation::unsuspended(
         OperationId::new(id).unwrap(),
         OperationResult::Structural(terminal_psi::StructuralOperationResult {
@@ -288,9 +280,7 @@ fn reference_flow_module(record: bool) -> TerminalModule {
 
 #[test]
 fn successor_diagnostics_keep_actual_operands_and_target_parameters() {
-    use crate::descriptor_results::{
-        DescriptorGraphError, terminal_reference_graph_from,
-    };
+    use crate::descriptor_results::{DescriptorGraphError, terminal_reference_graph_from};
     use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, ValueId};
 
     let mut module = TerminalModule::declarations();
@@ -326,9 +316,7 @@ fn successor_diagnostics_keep_actual_operands_and_target_parameters() {
     );
     arrival.parameters.push(ValueDeclaration {
         id: ValueId::new(2).unwrap(),
-        scalar_type: ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
-        ),
+        scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
         qualifications: ScalarQualificationSetId::ZERO,
     });
     body.blocks.push(arrival);
@@ -354,9 +342,7 @@ fn successor_diagnostics_keep_actual_operands_and_target_parameters() {
         "{detail}"
     );
 
-    let Terminator::Jump { arguments, .. } =
-        &mut module.machines[0].blocks[0].terminator
-    else {
+    let Terminator::Jump { arguments, .. } = &mut module.machines[0].blocks[0].terminator else {
         unreachable!()
     };
     arguments.clear();
@@ -367,16 +353,12 @@ fn successor_diagnostics_keep_actual_operands_and_target_parameters() {
         failure.detail(),
         Some("descriptor arrival scalar arity differs from target parameters")
     );
-    let Terminator::Jump { arguments, .. } =
-        &mut module.machines[0].blocks[0].terminator
-    else {
+    let Terminator::Jump { arguments, .. } = &mut module.machines[0].blocks[0].terminator else {
         unreachable!()
     };
     arguments.push(actual);
     module.machines[0].blocks[1].parameters[0].scalar_type = ScalarType::Boolean;
-    assert!(
-        terminal_reference_graph_from(&module, [MachineId::new(1).unwrap()]).is_ok()
-    );
+    assert!(terminal_reference_graph_from(&module, [MachineId::new(1).unwrap()]).is_ok());
 }
 
 #[test]
@@ -468,8 +450,7 @@ fn nonreturning_local_calls_retain_write_effects_and_actual_backing() {
         caller.structural_parameters[0].multiplicity = StructuralMultiplicity::Affine;
         if !indirect {
             caller.structural_parameters[0].structural_type = scalar;
-            caller.structural_parameters[0].multiplicity =
-                StructuralMultiplicity::Unrestricted;
+            caller.structural_parameters[0].multiplicity = StructuralMultiplicity::Unrestricted;
         }
         let mut helper = machine(u64::MAX);
         helper.contract.id = ContractId::new(2).unwrap();
@@ -533,12 +514,9 @@ fn nonreturning_local_calls_retain_write_effects_and_actual_backing() {
         let caller = module.machines[0].id;
         let helper = module.machines[1].id;
         module.machines.reverse();
-        let graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(
-            &module,
-            [caller],
-            &[],
-        )
-        .unwrap();
+        let graph =
+            crate::descriptor_results::terminal_borrowed_storage_graph_from(&module, [caller], &[])
+                .unwrap();
         assert_eq!(
             graph.iter().map(|row| row.id).collect::<Vec<_>>(),
             [helper, caller],
@@ -555,10 +533,8 @@ fn nonreturning_local_calls_retain_write_effects_and_actual_backing() {
         );
         assert_eq!(call.callee(), Some(helper));
         assert!(!body.unresolved_contents_writes.contains(&cut));
-        let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(
-            &module.types.structural_types,
-            &graph,
-        );
+        let mut analysis =
+            DescriptorAnalysis::with_borrowed_storage_slots(&module.types.structural_types, &graph);
         assert_eq!(
             analysis.storage_access_frame(caller).unwrap(),
             Some([].as_slice())
@@ -618,13 +594,12 @@ fn nonreturning_local_calls_retain_write_effects_and_actual_backing() {
         assert!(terminal_borrowed_storage_graph(&duplicate).is_empty());
         let mut missing = module.clone();
         missing.machines.retain(|row| row.id != helper);
-        let missing_graph =
-            crate::descriptor_results::terminal_borrowed_storage_graph_from(
-                &missing,
-                [caller],
-                &[],
-            )
-            .unwrap();
+        let missing_graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(
+            &missing,
+            [caller],
+            &[],
+        )
+        .unwrap();
         let mut unknown = DescriptorAnalysis::with_borrowed_storage_slots(
             &missing.types.structural_types,
             &missing_graph,
@@ -636,9 +611,7 @@ fn nonreturning_local_calls_retain_write_effects_and_actual_backing() {
 
 #[test]
 fn borrowing_a_carrier_slot_does_not_copy_its_existing_permission() {
-    use crate::descriptor_lifetimes::{
-        descriptor_entry_lifetime, descriptor_location_lifetime,
-    };
+    use crate::descriptor_lifetimes::{descriptor_entry_lifetime, descriptor_location_lifetime};
     let mut module = reference_flow_module(false);
     let reference = StructuralTypeId::new(2).unwrap();
     let child_type = StructuralTypeId::new(3).unwrap();
@@ -661,10 +634,7 @@ fn borrowing_a_carrier_slot_does_not_copy_its_existing_permission() {
         2,
         child_type,
         OperationKind::EstablishReference {
-            source: terminal_psi::StructuralArgument::whole(
-                source,
-                StructuralAccess::SharedBorrow,
-            ),
+            source: terminal_psi::StructuralArgument::whole(source, StructuralAccess::SharedBorrow),
             storage: None,
         },
     );
@@ -675,20 +645,13 @@ fn borrowing_a_carrier_slot_does_not_copy_its_existing_permission() {
     body.blocks[0].operations = vec![formation];
     let identity = body.id;
     let graph =
-        crate::descriptor_results::terminal_reference_graph_from(&module, [identity])
-            .unwrap();
+        crate::descriptor_results::terminal_reference_graph_from(&module, [identity]).unwrap();
     let row = &graph[0];
     let after = (row.entry.0, 1);
-    let parent = descriptor_entry_lifetime(
-        &row.flow,
-        row.entry,
-        &DescriptorLocation::whole(source),
-    );
-    let child_life = descriptor_location_lifetime(
-        &row.flow,
-        row.entry,
-        &DescriptorLocation::whole(child),
-    );
+    let parent =
+        descriptor_entry_lifetime(&row.flow, row.entry, &DescriptorLocation::whole(source));
+    let child_life =
+        descriptor_location_lifetime(&row.flow, row.entry, &DescriptorLocation::whole(child));
     assert_eq!(
         parent.surviving[&after],
         BTreeSet::from([DescriptorLocation::whole(source)])
@@ -717,10 +680,7 @@ fn projected_release_retires_only_its_reference_leaf() {
         2,
         ty,
         OperationKind::MoveStructuralValue {
-            source: terminal_psi::StructuralArgument::whole(
-                source,
-                StructuralAccess::Owned,
-            ),
+            source: terminal_psi::StructuralArgument::whole(source, StructuralAccess::Owned),
         },
     );
     let OperationResult::Structural(result) = &mut moved.result else {
@@ -740,8 +700,7 @@ fn projected_release_retires_only_its_reference_leaf() {
         ),
     ];
     let id = body.id;
-    let graph = crate::descriptor_results::terminal_reference_graph_from(&module, [id])
-        .unwrap();
+    let graph = crate::descriptor_results::terminal_reference_graph_from(&module, [id]).unwrap();
     let row = &graph[0];
     let birth = (row.entry.0, 0);
     let release = (row.entry.0, 1);
@@ -778,10 +737,7 @@ fn moving_a_carrier_retires_its_old_name_while_copying_keeps_the_source() {
             2,
             ty,
             OperationKind::MoveStructuralValue {
-                source: terminal_psi::StructuralArgument::whole(
-                    source,
-                    StructuralAccess::Owned,
-                ),
+                source: terminal_psi::StructuralArgument::whole(source, StructuralAccess::Owned),
             },
         ),
         sequence_result(
@@ -795,8 +751,7 @@ fn moving_a_carrier_retires_its_old_name_while_copying_keeps_the_source() {
         ),
     ];
     let id = body.id;
-    let graph = crate::descriptor_results::terminal_reference_graph_from(&module, [id])
-        .unwrap();
+    let graph = crate::descriptor_results::terminal_reference_graph_from(&module, [id]).unwrap();
     let row = &graph[0];
     let moving = (row.entry.0, 0);
     let copying = (row.entry.0, 1);
@@ -811,11 +766,8 @@ fn moving_a_carrier_retires_its_old_name_while_copying_keeps_the_source() {
             .definitions
             .contains(&DescriptorLocation::whole(moved))
     );
-    let lifetime = descriptor_location_lifetime(
-        &row.flow,
-        moving,
-        &DescriptorLocation::whole(moved),
-    );
+    let lifetime =
+        descriptor_location_lifetime(&row.flow, moving, &DescriptorLocation::whole(moved));
     assert!(lifetime.authorized[&after].contains(&DescriptorLocation::whole(moved)));
     assert!(lifetime.authorized[&after].contains(&DescriptorLocation::whole(copied)));
     let names = crate::descriptors::descriptor_lifetimes::value_locations(
@@ -892,8 +844,7 @@ fn constructing_with_fresh_permission_uses_its_retained_custody() {
         result.multiplicity = StructuralMultiplicity::Affine;
     }
     let id = body.id;
-    let graph = crate::descriptor_results::terminal_reference_graph_from(&module, [id])
-        .unwrap();
+    let graph = crate::descriptor_results::terminal_reference_graph_from(&module, [id]).unwrap();
     let row = &graph[0];
     let constructor = (row.entry.0, 1);
     let after = (row.entry.0, 2);
@@ -904,11 +855,10 @@ fn constructing_with_fresh_permission_uses_its_retained_custody() {
             .definitions
             .contains(&DescriptorLocation::whole(sibling))
     );
-    let mut analysis =
-        crate::descriptor_results::DescriptorAnalysis::with_reference_slots(
-            &module.types.structural_types,
-            &graph,
-        );
+    let mut analysis = crate::descriptor_results::DescriptorAnalysis::with_reference_slots(
+        &module.types.structural_types,
+        &graph,
+    );
     let original = analysis.symbolic_source_origins(id, constructor, &source);
     assert!(original.is_some());
     let stored = DescriptorLocation {
@@ -942,12 +892,8 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
     let module = sequence_capture_module();
     let id = module.machines[0].id;
     let block = module.machines[0].entry;
-    let graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(
-        &module,
-        [id],
-        &[],
-    )
-    .unwrap();
+    let graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(&module, [id], &[])
+        .unwrap();
     let row = &graph[0];
     let mut replay = Replay::with_slot_kind(
         &module.types.structural_types,
@@ -1043,12 +989,8 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
     };
     elements.swap(0, 1);
     let foreign_graph =
-        crate::descriptor_results::terminal_borrowed_storage_graph_from(
-            &foreign,
-            [id],
-            &[],
-        )
-        .unwrap();
+        crate::descriptor_results::terminal_borrowed_storage_graph_from(&foreign, [id], &[])
+            .unwrap();
     let mut other = Replay::with_slot_kind(
         &foreign.types.structural_types,
         &foreign_graph,
@@ -1117,8 +1059,7 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
             OperationId::new(2).unwrap(),
             OperationResult::Unit,
             OperationKind::StoreStructuralField {
-                disposition:
-                    terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
+                disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
                 destination: PlaceId::new(1).unwrap(),
                 path: vec![StructuralPathSegment::Referent],
                 field: None,
@@ -1131,12 +1072,8 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
     ];
     let id = body.id;
     let block = body.entry;
-    let graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(
-        &module,
-        [id],
-        &[],
-    )
-    .unwrap();
+    let graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(&module, [id], &[])
+        .unwrap();
     let mut replay = Replay::with_slot_kind(
         &module.types.structural_types,
         &graph,
@@ -1170,11 +1107,8 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
     });
     let direct = replay.read_contents(&graph[0], current, &direct_query);
     let through_sequence = replay.read_contents(&graph[0], current, &pointee);
-    let constructor = replay.read_contents(
-        &graph[0],
-        states.get(&(block, 1)).unwrap(),
-        &direct_query,
-    );
+    let constructor =
+        replay.read_contents(&graph[0], states.get(&(block, 1)).unwrap(), &direct_query);
     assert_eq!(
         direct,
         Some(BTreeSet::from([replacement.clone()])),
@@ -1235,8 +1169,7 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
             OperationId::new(operation).unwrap(),
             OperationResult::Unit,
             OperationKind::StoreStructuralField {
-                disposition:
-                    terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
+                disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
                 destination: PlaceId::new(1).unwrap(),
                 path,
                 field: None,
@@ -1247,12 +1180,9 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
             },
         ));
     }
-    let graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(
-        &redirected,
-        [id],
-        &[],
-    )
-    .unwrap();
+    let graph =
+        crate::descriptor_results::terminal_borrowed_storage_graph_from(&redirected, [id], &[])
+            .unwrap();
     let mut replay = Replay::with_slot_kind(
         &redirected.types.structural_types,
         &graph,
@@ -1292,15 +1222,15 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
     let bytes = StructuralTypeId::new(1).unwrap();
     let sequence = StructuralTypeId::new(2).unwrap();
     let reader_id = MachineId::new(2).unwrap();
-    module.machines[0].structural_places.push(
-        terminal_psi::StructuralPlaceDeclaration {
+    module.machines[0]
+        .structural_places
+        .push(terminal_psi::StructuralPlaceDeclaration {
             id: PlaceId::new(6).unwrap(),
             kind: StructuralPlaceKind::OperationResult {
                 producer: OperationId::new(5).unwrap(),
                 structural_type: bytes,
             },
-        },
-    );
+        });
     module.machines[0].blocks[0]
         .operations
         .push(sequence_result(
@@ -1345,11 +1275,9 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
             },
         },
     ];
-    let integer = semantic_vocabulary::IntegerType::new(
-        semantic_vocabulary::IntegerSign::Unsigned,
-        64,
-    )
-    .unwrap();
+    let integer =
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .unwrap();
     let scalar = |id, value| {
         Operation::unsuspended(
             OperationId::new(id).unwrap(),
@@ -1382,15 +1310,14 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
             },
         ),
     ];
-    reader.result =
-        TerminalMachineResult::Structural(terminal_psi::StructuralResultDeclaration {
-            place: PlaceId::new(3).unwrap(),
-            structural_type: bytes,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
-        });
+    reader.result = TerminalMachineResult::Structural(terminal_psi::StructuralResultDeclaration {
+        place: PlaceId::new(3).unwrap(),
+        structural_type: bytes,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        reference_sources: Vec::new(),
+    });
     reader.blocks[0].terminator = Terminator::ReturnStructural {
         edge: EdgeId::new(1).unwrap(),
         source: PlaceId::new(3).unwrap(),
@@ -1400,12 +1327,9 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
     module.machines.push(reader);
     let caller = module.machines[0].id;
     let block = module.machines[0].entry;
-    let graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(
-        &module,
-        [caller],
-        &[],
-    )
-    .unwrap();
+    let graph =
+        crate::descriptor_results::terminal_borrowed_storage_graph_from(&module, [caller], &[])
+            .unwrap();
     let mut duplicate_module = module.clone();
     let duplicate = &mut duplicate_module.machines[0];
     let duplicate_block = &mut duplicate.blocks[0];
@@ -1420,8 +1344,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
             )
         })
         .unwrap();
-    let OperationKind::EstablishStructuralArray { elements } = &mut constructor.kind
-    else {
+    let OperationKind::EstablishStructuralArray { elements } = &mut constructor.kind else {
         unreachable!()
     };
     elements.push(elements[0].clone());
@@ -1468,27 +1391,23 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
     // public owned-result contract or an escaping borrowed source.
     let mut escaping = sequence_capture_module();
     let body = &mut escaping.machines[0];
-    body.result =
-        TerminalMachineResult::Structural(terminal_psi::StructuralResultDeclaration {
-            place: PlaceId::new(4).unwrap(),
-            structural_type: sequence,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
-        });
+    body.result = TerminalMachineResult::Structural(terminal_psi::StructuralResultDeclaration {
+        place: PlaceId::new(4).unwrap(),
+        structural_type: sequence,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        reference_sources: Vec::new(),
+    });
     body.blocks[0].terminator = Terminator::ReturnStructural {
         edge: EdgeId::new(1).unwrap(),
         source: PlaceId::new(4).unwrap(),
         returned_claims: Vec::new(),
         cleanup_actions: Vec::new(),
     };
-    let graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(
-        &escaping,
-        [caller],
-        &[],
-    )
-    .unwrap();
+    let graph =
+        crate::descriptor_results::terminal_borrowed_storage_graph_from(&escaping, [caller], &[])
+            .unwrap();
     let mut replay = Replay::with_slot_kind(
         &escaping.types.structural_types,
         &graph,
@@ -1499,32 +1418,27 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
     // Moving the roster carries its own storage, while each
     // ordinal must retain the distinct caller view it contains.
     let mut moved = sequence_capture_module();
-    moved.types.structural_types[1].multiplicity =
-        terminal_psi::StructuralMultiplicity::Affine;
+    moved.types.structural_types[1].multiplicity = terminal_psi::StructuralMultiplicity::Affine;
     let body = &mut moved.machines[0];
     body.blocks[0].operations.truncate(1);
     body.structural_places.retain(|place| place.id.get() <= 3);
-    body.result =
-        TerminalMachineResult::Structural(terminal_psi::StructuralResultDeclaration {
-            place: PlaceId::new(3).unwrap(),
-            structural_type: sequence,
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            qualifications: Vec::new(),
-            projected_qualifications: Vec::new(),
-            reference_sources: Vec::new(),
-        });
+    body.result = TerminalMachineResult::Structural(terminal_psi::StructuralResultDeclaration {
+        place: PlaceId::new(3).unwrap(),
+        structural_type: sequence,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        reference_sources: Vec::new(),
+    });
     body.blocks[0].terminator = Terminator::ReturnStructural {
         edge: EdgeId::new(1).unwrap(),
         source: PlaceId::new(3).unwrap(),
         returned_claims: Vec::new(),
         cleanup_actions: Vec::new(),
     };
-    let graph = crate::descriptor_results::terminal_borrowed_storage_graph_from(
-        &moved,
-        [caller],
-        &[],
-    )
-    .unwrap();
+    let graph =
+        crate::descriptor_results::terminal_borrowed_storage_graph_from(&moved, [caller], &[])
+            .unwrap();
     let mut replay = Replay::with_slot_kind(
         &moved.types.structural_types,
         &graph,
@@ -1535,9 +1449,8 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         .and_then(|summary| summary.result.slots_without_contents().cloned())
         .unwrap();
     assert_eq!(result.len(), 1);
-    let [
-        crate::descriptors::replay::DescriptorStoredOrigin::Carried { element, elements },
-    ] = result[0].origins.as_slice()
+    let [crate::descriptors::replay::DescriptorStoredOrigin::Carried { element, elements }] =
+        result[0].origins.as_slice()
     else {
         panic!("the returned roster needs its complete element account");
     };
@@ -1702,8 +1615,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
     };
     result.place = PlaceId::new(5).unwrap();
     result.structural_type = outer;
-    let Terminator::ReturnStructural { source, .. } = &mut body.blocks[0].terminator
-    else {
+    let Terminator::ReturnStructural { source, .. } = &mut body.blocks[0].terminator else {
         unreachable!()
     };
     *source = PlaceId::new(5).unwrap();
@@ -1858,10 +1770,8 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         .origins
         .iter()
         .map(|origin| {
-            let crate::descriptors::replay::DescriptorStoredOrigin::Carried {
-                elements,
-                ..
-            } = origin
+            let crate::descriptors::replay::DescriptorStoredOrigin::Carried { elements, .. } =
+                origin
             else {
                 panic!("each alternative must retain its actual roster");
             };
@@ -2019,9 +1929,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         unreachable!()
     };
     *structural_type = outer;
-    let OperationResult::Structural(result) =
-        &mut receiver.blocks[0].operations[0].result
-    else {
+    let OperationResult::Structural(result) = &mut receiver.blocks[0].operations[0].result else {
         unreachable!()
     };
     result.structural_type = outer;
@@ -2058,8 +1966,7 @@ fn stored_sequence_call_inputs_keep_the_callers_capture() {
         ),
         "nested enumeration follows each alternative's actual element contents",
     );
-    query.steps[0] =
-        DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(1));
+    query.steps[0] = DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(1));
     assert!(
         replay.read_contents(receiver, current, &query).is_none(),
         "nested traversal cannot make ordinal one exist in the shorter return"
@@ -2160,10 +2067,7 @@ fn decomposition_observes_contained_descriptors_without_consuming_them() {
         OperationId::new(1).unwrap(),
         OperationResult::Unit,
         OperationKind::DecomposeStructuralValue {
-            subject: terminal_psi::StructuralArgument::whole(
-                source,
-                StructuralAccess::Owned,
-            ),
+            subject: terminal_psi::StructuralArgument::whole(source, StructuralAccess::Owned),
         },
     ));
     let declaration = |id, shape| StructuralTypeDeclaration {
@@ -2255,9 +2159,7 @@ fn moving_sequence_values_does_not_write_their_backing() {
             element,
             access: None,
         },
-        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
-            access: None,
-        }),
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access: None }),
     ] {
         let mut module = TerminalModule::declarations();
         module.types.structural_types = vec![
@@ -2295,10 +2197,7 @@ fn moving_sequence_values_does_not_write_their_backing() {
         ];
         for kind in [
             OperationKind::MoveStructuralValue {
-                source: terminal_psi::StructuralArgument::whole(
-                    source,
-                    StructuralAccess::Owned,
-                ),
+                source: terminal_psi::StructuralArgument::whole(source, StructuralAccess::Owned),
             },
             OperationKind::MoveStructuralField {
                 source,
@@ -2358,9 +2257,11 @@ fn moving_sequence_values_does_not_write_their_backing() {
                     &DescriptorLocation::whole(source)
                 ))]
             );
-            let mut analysis = crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
-                &module.types.structural_types, &graph,
-            );
+            let mut analysis =
+                crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+                    &module.types.structural_types,
+                    &graph,
+                );
             assert_eq!(
                 analysis.storage_writes(body.id, position).unwrap(),
                 Some(vec![
@@ -2368,8 +2269,7 @@ fn moving_sequence_values_does_not_write_their_backing() {
                     DescriptorLocation::whole(destination),
                 ])
             );
-            let frames =
-                crate::borrowed_storage::inferred_write_frames(&module).unwrap();
+            let frames = crate::borrowed_storage::inferred_write_frames(&module).unwrap();
             assert_eq!(frames.get(body.id), Some(&Some(Vec::new())));
         }
 
@@ -2379,16 +2279,15 @@ fn moving_sequence_values_does_not_write_their_backing() {
         let record = StructuralTypeId::new(3).unwrap();
         let moved = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
         let sibling = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
-        let field =
-            |id, identity, field_type| terminal_psi::StructuralFieldDeclaration {
-                declaration_identity: Default::default(),
-                id,
-                identity: TerminalIdentityIndex(identity),
-                inline_carrier: None,
-                relevance: terminal_psi::BindingRelevance::Relevant,
-                field_type,
-                storage: None,
-            };
+        let field = |id, identity, field_type| terminal_psi::StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            id,
+            identity: TerminalIdentityIndex(identity),
+            inline_carrier: None,
+            relevance: terminal_psi::BindingRelevance::Relevant,
+            field_type,
+            storage: None,
+        };
         module.types.structural_types.push(declaration(
             record,
             StructuralTypeShape::Record {
@@ -2423,8 +2322,7 @@ fn moving_sequence_values_does_not_write_their_backing() {
             .filter(|(_, access)| access.is_some())
             .collect();
         assert_eq!(accesses.len(), 1);
-        let (location, Some((access_vocabulary::AccessOperation::Take, access))) =
-            accesses[0]
+        let (location, Some((access_vocabulary::AccessOperation::Take, access))) = accesses[0]
         else {
             panic!("the projected move retains its take operation");
         };
@@ -2474,26 +2372,21 @@ fn moving_sequence_values_does_not_write_their_backing() {
             Some(vec![
                 DescriptorLocation {
                     root: source,
-                    path: vec![
-                        crate::descriptor_lifetimes::DescriptorPathSegment::Field(
-                            moved
-                        )
-                    ]
+                    path: vec![crate::descriptor_lifetimes::DescriptorPathSegment::Field(
+                        moved
+                    )]
                 },
                 DescriptorLocation::whole(destination),
             ])
         );
         for (field, survives) in [(sibling, true), (moved, false)] {
-            let payload = crate::descriptor_results::DescriptorPayloadTarget::current(
-                DescriptorLocation {
+            let payload =
+                crate::descriptor_results::DescriptorPayloadTarget::current(DescriptorLocation {
                     root: source,
-                    path: vec![
-                        crate::descriptor_lifetimes::DescriptorPathSegment::Field(
-                            field,
-                        ),
-                    ],
-                },
-            );
+                    path: vec![crate::descriptor_lifetimes::DescriptorPathSegment::Field(
+                        field,
+                    )],
+                });
             assert_eq!(
                 crate::descriptor_results::require_unchanged_entry_storage(
                     &module.types.structural_types,
@@ -2520,11 +2413,8 @@ fn moving_sequence_values_does_not_write_their_backing() {
         let value = ValueId::new(2).unwrap();
         let length = ValueId::new(3).unwrap();
         let integer = ScalarType::Integer(
-            semantic_vocabulary::IntegerType::new(
-                semantic_vocabulary::IntegerSign::Unsigned,
-                64,
-            )
-            .unwrap(),
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
         );
         body.parameters = vec![
             ValueDeclaration {
@@ -2632,20 +2522,23 @@ fn moving_sequence_values_does_not_write_their_backing() {
 fn stored_and_forwarded_scalars_keep_evaluated_binders_and_both_edge_cuts() {
     let mut module = TerminalModule::declarations();
     let carrier = StructuralTypeId::new(1).unwrap();
-    module.types.structural_types.push(StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        id: carrier,
-        identity: TerminalIdentityIndex(1),
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: true,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
-        scalar_restriction: None,
-    });
+    module
+        .types
+        .structural_types
+        .push(StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: carrier,
+            identity: TerminalIdentityIndex(1),
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: true,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            scalar_restriction: None,
+        });
     let scalar = |id| ValueDeclaration {
         id: ValueId::new(id).unwrap(),
         scalar_type: ScalarType::Boolean,

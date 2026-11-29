@@ -814,6 +814,10 @@ pub struct ProofSearchActivity {
 }
 
 impl ProofSearchActivity {
+    pub(crate) fn has_full_search_allowance(&self) -> bool {
+        self.exhausted_steps == 0
+    }
+
     /// Each result search in an immutable inference batch starts with the
     /// same spent allowance as the serial search it may replace.
     pub(crate) fn continuation(&self) -> Self {
@@ -2025,6 +2029,9 @@ impl<'a> Prover<'a> {
                     // `n == 1 or n == 2` proves `n == 1 or n == 2 or
                     // n == 3`, although no one alternative holds alone.
                     | Proposition::Disjunction(_)
+                    // A premise may establish an identity in one arm and
+                    // contradict the available facts in every other arm.
+                    | Proposition::DeclarationIdentity(_)
                     // Owed where nothing may happen: a crash site whose
                     // machine publishes no route for its cause. It holds
                     // only where what is known is contradictory.
@@ -2374,6 +2381,8 @@ impl<'a> Prover<'a> {
             (direct, closure)
         });
         let mut through_definitions = None;
+        let mut through_cut = None;
+        let mut cut_subjects = None;
         for index in 0..self.facts.len() {
             let fact = &self.facts[index];
             let Proposition::Disjunction(parts) = fact.proposition() else {
@@ -2420,16 +2429,29 @@ impl<'a> Prover<'a> {
             if atoms.iter().any(|subject| direct.contains(subject)) {
                 return Some(index);
             }
-            if through_definitions.is_none()
-                && self
-                    .definition_closure(atoms)
-                    .iter()
-                    .any(|subject| closure.contains(subject))
-            {
-                through_definitions = Some(index);
+            if through_definitions.is_none() {
+                let related = self.definition_closure(atoms);
+                if related.iter().any(|subject| closure.contains(subject)) {
+                    through_definitions = Some(index);
+                } else if through_cut.is_none() && !self.active_cuts.is_empty() {
+                    // A selected alternative can be impossible because of
+                    // another value in the enclosing disjunction. A split on
+                    // that value can refute this branch without naming the goal.
+                    let enclosing = cut_subjects.get_or_insert_with(|| {
+                        self.definition_closure(
+                            self.active_cuts
+                                .iter()
+                                .flat_map(|cut| proposition_subjects(&cut.proposition))
+                                .collect(),
+                        )
+                    });
+                    if related.iter().any(|subject| enclosing.contains(subject)) {
+                        through_cut = Some(index);
+                    }
+                }
             }
         }
-        through_definitions
+        through_definitions.or(through_cut)
     }
 
     /// `subjects` and, transitively, the subjects of each value's exact

@@ -4,6 +4,56 @@ use crate::source_state::domain::ProofFact;
 use crate::source_state::expression::ExpressionNode;
 
 #[test]
+fn an_inherited_header_keeps_the_qualified_argument_of_its_record() {
+    let program = super::qualified_operator_home_tests::checked(&[(
+        "record.omg",
+        r#"
+domain u32::Measure;
+trait Identity<T> { machine id(x: T) -> T; }
+trait Parent<U>: Identity<U> {}
+Plain satisfies Parent<u32> { machine id(x: u32) -> u32 { x } }
+Measured satisfies Parent<u32 in Measure> {
+    machine id(x: u32 in Measure) -> u32 in Measure { x }
+}
+"#,
+    )])
+    .unwrap();
+    let argument = |name: &str| {
+        let record = program
+            .conformances()
+            .iter()
+            .find(|record| program.symbols.name(record.symbol) == name)
+            .unwrap();
+        let [row] = record.rows.as_slice() else {
+            panic!("expected one inherited member");
+        };
+        let (_, _, header) = program
+            .named_conformance_member(record.symbol, row.requirement)
+            .unwrap()
+            .unwrap();
+        let [argument] = program
+            .type_reference_table
+            .type_reference_handles(record.arguments)
+        else {
+            panic!("expected one schema argument");
+        };
+        let parameters = program.state_parameters.span(header.parameters).unwrap();
+        let [parameter] = parameters.as_array().unwrap();
+        let expected = program.normalized_type_identity(*argument);
+        assert_eq!(
+            program.normalized_type_identity(parameter.type_reference),
+            expected
+        );
+        assert_eq!(
+            program.normalized_type_identity(header.return_type),
+            expected
+        );
+        expected
+    };
+    assert_ne!(argument("Plain"), argument("Measured"));
+}
+
+#[test]
 fn a_bodyless_boundary_keeps_its_qualified_formal_in_the_complete_header() {
     let program = super::qualified_operator_home_tests::checked(&[(
         "header.omg",

@@ -66,11 +66,7 @@ fn compare_conditions(
         .into_iter()
         .map(|terms| canonical::conjunction(terms.into(), id))
         .collect::<Checked<Vec<_>>>()?;
-    Ok(Proposition::Disjunction(canonical::clauses(
-        alternatives,
-        Repeated::Merge,
-        id,
-    )?))
+    canonical::disjunction(alternatives, id)
 }
 
 /// Names a clause is being read through, each standing for an expression.
@@ -465,7 +461,7 @@ impl Program<'_> {
                 other => disjuncts.push(other),
             }
         }
-        canonical::clauses(disjuncts, Repeated::Refuse, id).map(Proposition::Disjunction)
+        canonical::disjunction(disjuncts, id)
     }
 
     /// Read one authored callable predicate at the observation its contract
@@ -1105,15 +1101,13 @@ impl Program<'_> {
             // disjunction the kernel denotes a false integer equality by
             // (`predicate_denotation`: `a < b or b < a`), so a requirement
             // and a guard of the same disequality state the same fact.
-            BinaryOperator::NotEqual => canonical::clauses(
+            BinaryOperator::NotEqual => canonical::disjunction(
                 vec![
                     Proposition::LessThan(left.clone(), right.clone()),
                     Proposition::LessThan(right, left),
                 ],
-                Repeated::Refuse,
                 id,
-            )
-            .map(Proposition::Disjunction),
+            ),
             _ => unserved("comparison"),
         }
     }
@@ -2998,15 +2992,13 @@ fn mathematical_relation(
         BinaryOperator::LessOrEqual => Ok(Proposition::IntegerMathLessOrEqual(left, right)),
         BinaryOperator::Greater => Ok(Proposition::IntegerMathLessThan(right, left)),
         BinaryOperator::GreaterOrEqual => Ok(Proposition::IntegerMathLessOrEqual(right, left)),
-        BinaryOperator::NotEqual => canonical::clauses(
+        BinaryOperator::NotEqual => canonical::disjunction(
             vec![
                 Proposition::IntegerMathLessThan(left.clone(), right.clone()),
                 Proposition::IntegerMathLessThan(right, left),
             ],
-            Repeated::Refuse,
             id,
-        )
-        .map(Proposition::Disjunction),
+        ),
         _ => Err(refuse_at(id, Unserved::Contract("comparison"))),
     }
 }

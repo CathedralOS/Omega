@@ -119,7 +119,7 @@ impl build_model::admission::InvocationSourceSelection for InvocationSelection<'
                 self.entry.source_consent.as_ref().is_some_and(|consent| {
                     consent.allows_selection(&self.sources, from, to, self.entry.purpose)
                 })
-        })
+            })
     }
 
     fn allows_supplied_library(

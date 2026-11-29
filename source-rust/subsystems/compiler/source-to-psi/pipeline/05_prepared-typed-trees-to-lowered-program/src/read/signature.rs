@@ -1,3 +1,7 @@
+mod named_data;
+mod named_definitions;
+mod named_laws;
+
 use crate::read::refuse_at;
 /*
 Turns the mathematical declarations this reader has read into one kernel
@@ -171,6 +175,7 @@ impl Program<'_> {
         &self,
         bodies: &IdTable<MachineId, Body>,
         satisfactions: &[Satisfaction],
+        definitions: &[SymbolHandle],
     ) -> Result<MathematicalSignature, Vec<Refusal>> {
         let mut machines = IdTable::default();
         let mut functions = IdTable::default();
@@ -182,6 +187,7 @@ impl Program<'_> {
             program: self,
             bodies,
             satisfactions,
+            named_definitions: vec![Read::Unread; self.typed.mathematical_definitions().len()],
             signature: MathematicalSignature::default(),
             type_parameters: vec![None; self.mathematical_type_binders.len()],
             data: Vec::new(),
@@ -250,6 +256,11 @@ impl Program<'_> {
                     declaration,
                     "the mathematical declaration",
                 ));
+            }
+        }
+        for &symbol in definitions {
+            if let Err(refusal) = converter.named_definition(diagnostic, symbol) {
+                refused.push(self.read_failure_at(refusal, symbol, "the mathematical definition"));
             }
         }
         // A law whose requirement states associativity or commutativity of
@@ -739,6 +750,7 @@ struct Converter<'p, 't> {
     bodies: &'p IdTable<MachineId, Body>,
     satisfactions: &'p [Satisfaction],
     signature: MathematicalSignature,
+    named_definitions: Vec<Read>,
     /// Each data record with its entry, in the order they were declared.
     data: Vec<(StructuralTypeId, u32)>,
     /// The entry of `bool`, once a machine has a Boolean formal or result.
@@ -958,7 +970,14 @@ impl<'p> Converter<'p, '_> {
         {
             return self.quotient(id, quotient);
         }
-        if program.self_containing.binary_search(&record).is_err() {
+        let source = program.record_source(id, record)?;
+        // An erased finite sum may already have a checked mathematical
+        // declaration. Read its nominal body at this same application.
+        let named_sum = self
+            .generic
+            .iter()
+            .any(|(symbol, _, _)| *symbol == source.declaration);
+        if program.self_containing.binary_search(&record).is_err() && !named_sum {
             if self.declaring.contains(&record) {
                 return Err(unserved(
                     id,
@@ -971,7 +990,6 @@ impl<'p> Converter<'p, '_> {
             return entry;
         }
         let declared = program.record_type(id, record)?;
-        let source = program.record_source(id, record)?;
         // A payload that is itself data being declared further up is a
         // recursion through another declaration: a mutual block, which this
         // reader does not declare.
@@ -1405,53 +1423,13 @@ impl<'p> Converter<'p, '_> {
                         "generic mathematical data with a parameter no field holds",
                     )
                 })?;
-        let generic = match self
-            .generic
-            .iter()
-            .find(|(symbol, ..)| *symbol == source.declaration)
-        {
-            Some((_, entry, generic)) => {
-                // A closed field names no parameter, so every application
-                // reads it at the same type.
-                let same =
-                    GenericPlainData::new(parameters, closed).is_some_and(|read| &read == generic);
-                if !same {
-                    return Err(unserved(
-                        id,
-                        "application of generic data whose closed fields differ from the template's",
-                    ));
-                }
-                (*entry, generic.clone())
-            }
-            None => {
-                let generic = GenericPlainData::new(parameters, closed).ok_or_else(|| {
-                    unserved(id, "generic data that contains itself without a case")
-                })?;
-                let first = index(id, self.signature.declarations.len())?;
-                index(
-                    id,
-                    self.signature.declarations.len() + generic.width() as usize,
-                )?;
-                let declarations = generic.declarations(&mut self.signature.arena, first);
-                let name = self.name(source.declaration);
-                for (offset, declaration) in declarations.into_iter().enumerate() {
-                    let kind = if offset == 0 {
-                        SignatureEntryKind::GenericData {
-                            declaration: source.declaration,
-                        }
-                    } else {
-                        SignatureEntryKind::Encoding { data: first }
-                    };
-                    self.push(declaration, kind, name.clone());
-                }
-                self.generic
-                    .push((source.declaration, first, generic.clone()));
-                (first, generic)
-            }
-        };
-        let (entry, generic) = generic;
+        let (entry, generic) = self.generic_block(id, source.declaration, parameters, closed)?;
         let recursor_type = self.signature.declarations[(entry + generic.width() - 1) as usize].ty;
         let first = index(id, self.signature.declarations.len())?;
+        let levels = arguments
+            .iter()
+            .map(|&argument| self.domain_level(id, 0, &[], argument))
+            .collect::<Checked<Vec<_>>>()?;
         generic
             .instance(
                 &mut self.signature.arena,
@@ -1459,8 +1437,50 @@ impl<'p> Converter<'p, '_> {
                 recursor_type,
                 first,
                 &arguments,
+                &levels,
             )
             .ok_or_else(|| unserved(id, "application of generic data the kernel cannot state"))
+    }
+
+    /// The kernel declares a generic sum once, whether a caller supplies closed
+    /// element types or variables bound in a mathematical definition.
+    fn generic_block(
+        &mut self,
+        id: MachineId,
+        symbol: SymbolHandle,
+        parameters: u32,
+        cases: Vec<Vec<GenericPlainField>>,
+    ) -> Checked<(u32, GenericPlainData)> {
+        let shape = GenericPlainData::new(parameters, cases)
+            .ok_or_else(|| unserved(id, "generic mathematical data without a well-formed case"))?;
+        if let Some((_, entry, known)) = self.generic.iter().find(|(name, ..)| *name == symbol) {
+            if *known != shape {
+                return Err(unserved(
+                    id,
+                    "application of generic data whose closed fields differ from the template's",
+                ));
+            }
+            return Ok((*entry, shape));
+        }
+        let first = index(id, self.signature.declarations.len())?;
+        index(
+            id,
+            self.signature.declarations.len() + shape.width() as usize,
+        )?;
+        let name = self.name(symbol);
+        let declarations = shape.declarations(&mut self.signature.arena, first);
+        for (offset, declaration) in declarations.into_iter().enumerate() {
+            let kind = if offset == 0 {
+                SignatureEntryKind::GenericData {
+                    declaration: symbol,
+                }
+            } else {
+                SignatureEntryKind::Encoding { data: first }
+            };
+            self.push(declaration, kind, name.clone());
+        }
+        self.generic.push((symbol, first, shape.clone()));
+        Ok((first, shape))
     }
 
     /// The universe in which a closed carrier was declared.
@@ -1474,18 +1494,29 @@ impl<'p> Converter<'p, '_> {
 
     /// Form a dependent type in exactly the context of its free variables.
     /// The inferred level also accounts for outer universes in stored evidence.
+    fn term_context(
+        &self,
+        level_arity: u32,
+        binders: impl IntoIterator<Item = TermHandle>,
+    ) -> mathematical_kernel::Context {
+        let mut context = mathematical_kernel::Context::with_level_arity(level_arity)
+            .with_signature(mathematical_kernel::Signature::from_declarations(
+                self.signature.declarations.clone(),
+            ));
+        for binder in binders {
+            context = context.extend(binder);
+        }
+        context
+    }
+
     fn domain_level(
         &mut self,
         id: MachineId,
+        level_arity: u32,
         binders: &[TermHandle],
         domain: TermHandle,
     ) -> Checked<Level> {
-        let mut context = mathematical_kernel::Context::empty().with_signature(
-            mathematical_kernel::Signature::from_declarations(self.signature.declarations.clone()),
-        );
-        for &binder in binders {
-            context = context.extend(binder);
-        }
+        let context = self.term_context(level_arity, binders.iter().copied());
         match mathematical_kernel::infer_sort(
             &mut self.signature.arena,
             &context,
@@ -1534,7 +1565,7 @@ impl<'p> Converter<'p, '_> {
         let level = self
             .type_level(carrier)
             .ok_or_else(|| unserved(id, "quotient carrier has no type universe"))?;
-        let relation_level = self.domain_level(id, &[ty, ty], formula)?;
+        let relation_level = self.domain_level(id, 0, &[ty, ty], formula)?;
         let arena = &mut self.signature.arena;
         let universe = arena.insert(Term::Sort(Sort::Type(
             level.maximum(relation_level.clone()),
@@ -3934,7 +3965,7 @@ impl<'p> Converter<'p, '_> {
             read?;
         }
         if let Some(codomain) = self.signature.arena.product_type(&constraints) {
-            record_level = record_level.maximum(self.domain_level(id, &[ty], codomain)?);
+            record_level = record_level.maximum(self.domain_level(id, 0, &[ty], codomain)?);
             ty = self.signature.arena.insert(Term::Sigma {
                 domain: ty,
                 codomain,
@@ -4278,7 +4309,13 @@ impl<'p> Converter<'p, '_> {
                 "mathematical use needs a checked argument witness for a routed input membership",
             ));
         }
-        if !signature.erased.is_empty() || !signature.borrowed.is_empty() {
+        let named = self
+            .program
+            .symbols
+            .get(id)
+            .and_then(|symbol| self.program.typed.machine_by_symbol(*symbol))
+            .is_some_and(|machine| self.program.named_law_clause(machine).is_some());
+        if (!signature.erased.is_empty() && !named) || !signature.borrowed.is_empty() {
             return Err(unserved(
                 id,
                 "mathematical machine with an erased or borrowed formal",
@@ -7886,6 +7923,11 @@ impl<'p> Converter<'p, '_> {
 
     fn read_laws(&mut self, id: MachineId) -> Checked<Vec<u32>> {
         let program = self.program;
+        if let Some(machine) = program.typed.machine_by_symbol(program.machine_symbol(id)?)
+            && let Some(expression) = program.named_law_clause(machine)
+        {
+            return self.named_law(id, machine, expression);
+        }
         let signature = program.machine_signature(id)?;
         let names = program.machine_names(id)?;
         let formals = self.formals(id)?;

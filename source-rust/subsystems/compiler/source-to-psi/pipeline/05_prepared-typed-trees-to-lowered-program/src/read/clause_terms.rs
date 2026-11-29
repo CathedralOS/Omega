@@ -638,9 +638,10 @@ impl Program<'_> {
                             .find(|(_, (symbol, _))| *symbol == path.symbol)
                             .map(|(position, (_, literal))| (position, literal.clone()))
                             .ok_or_else(|| unavailable("value parameter binding"))?;
-                        self.use_unfolded_argument(id, scope.owner, position)?;
+                        let qualification =
+                            self.use_unfolded_argument(id, scope.owner, position)?;
                         let scalar_type = literal.scalar_type();
-                        (literal, ValueType::plain(scalar_type))
+                        (literal, ValueType::Scalar(scalar_type, qualification))
                     }
                     ExpressionNode::Member(member)
                         if matches!(
@@ -2549,8 +2550,14 @@ impl Program<'_> {
             return Err(unavailable("clause application lost its selected call"));
         };
         let unfolded = self.unfold(id, scope, call)?;
-        let (term, used) =
-            self.within_unfolding(id, unfolded.machine, unfolded.bound.len(), |program| {
+        let (term, used) = self.within_unfolding(
+            id,
+            super::clause_calls::Unfolding::new(
+                unfolded.machine,
+                unfolded.bound.len(),
+                unfolded.qualifications,
+            ),
+            |program| {
                 let callee = ClauseScope {
                     slots: &unfolded.callee_slots,
                     values: &[],
@@ -2602,7 +2609,8 @@ impl Program<'_> {
                         Ok(ClauseTerm::Scalar(value, ValueType::plain(unfolded.result)))
                     }
                 }
-            })?;
+            },
+        )?;
         // A scalar term still contains each used argument. Reading a
         // predicate may discard a branch, so all its arguments must form.
         self.retain_call_arguments(
@@ -2902,8 +2910,8 @@ impl Program<'_> {
 
     /// Record, for the machine `id` whose clause names a selected row's
     /// operation, what a call of the row's member returns: the operation
-    /// applied to the member's own formals. A member whose formals are not
-    /// all shared loans records nothing, so its calls stay opaque.
+    /// applied to the member's own formals. Use the member's entry values
+    /// for scalar inputs and its places for shared loans.
     fn record_applied_operation(
         &mut self,
         id: MachineId,
@@ -2914,7 +2922,7 @@ impl Program<'_> {
     ) -> Checked<()> {
         let unavailable = |what| refuse_at(id, Unserved::Contract(what));
         let typed = self.typed;
-        let Some(ScalarType::Boolean) = result.scalar() else {
+        let Some(result_type) = result.scalar() else {
             return Ok(());
         };
         let entry = typed
@@ -2928,44 +2936,55 @@ impl Program<'_> {
             ));
         }
         let mut values = Vec::with_capacity(carriers.len() + 2);
-        for (position, (parameter, &carrier)) in parameters.iter().zip(carriers).enumerate() {
-            let (_, erased, borrowed) = self.formal(id, parameter)?;
-            if erased
-                || parameter.is_mutable
-                || borrowed.is_none_or(|borrowed| {
-                    borrowed.access != language_core::ReferenceAccess::Shared
-                })
-            {
+        let mut scalar_count = 0;
+        let mut place_count = 0;
+        for (parameter, &carrier) in parameters.iter().zip(carriers) {
+            let (value_type, erased, borrowed) = self.formal(id, parameter)?;
+            if erased || parameter.is_mutable {
                 return Ok(());
             }
-            // Every formal is a shared loan, so the member's places are
-            // its formals in order (`contracts::formal_place`).
-            let place = semantic_vocabulary::PlaceId::new(position as u64 + 1)
-                .ok_or_else(|| unavailable("formal place identity"))?;
-            values.push(ClauseValue {
-                carrier,
-                operand: ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
-                    place,
-                    Vec::new(),
-                )),
-            });
+            let operand = match (borrowed, value_type.scalar()) {
+                (Some(reference), _)
+                    if reference.access == language_core::ReferenceAccess::Shared =>
+                {
+                    place_count += 1;
+                    let place = semantic_vocabulary::PlaceId::new(place_count)
+                        .ok_or_else(|| unavailable("formal place identity"))?;
+                    ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
+                        place,
+                        Vec::new(),
+                    ))
+                }
+                (None, Some(ty)) => {
+                    if carrier != ClauseCarrier::Scalar(ty) {
+                        return Err(unavailable(
+                            "clause application differs from its member's input type",
+                        ));
+                    }
+                    scalar_count += 1;
+                    let value = semantic_vocabulary::ValueId::new(scalar_count)
+                        .ok_or_else(|| unavailable("formal value identity"))?;
+                    ClauseOperand::Scalar(ScalarTerm::value(value, ty))
+                }
+                _ => return Ok(()),
+            };
+            values.push(ClauseValue { carrier, operand });
         }
         let applied =
             u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
         values.push(ClauseValue {
-            carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+            carrier: ClauseCarrier::Scalar(result_type),
             operand: ClauseOperand::Application {
                 declaration,
                 arguments: (0..applied).collect(),
             },
         });
-        // With no scalar formal, the result is the member's first value
-        // (`machine::signature`'s `result_value`).
-        let result_value =
-            semantic_vocabulary::ValueId::new(1).ok_or_else(|| unavailable("result identity"))?;
+        // The member's result follows its scalar inputs.
+        let result_value = semantic_vocabulary::ValueId::new(scalar_count + 1)
+            .ok_or_else(|| unavailable("result identity"))?;
         values.push(ClauseValue {
-            carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
-            operand: ClauseOperand::Scalar(ScalarTerm::value(result_value, ScalarType::Boolean)),
+            carrier: ClauseCarrier::Scalar(result_type),
+            operand: ClauseOperand::Scalar(ScalarTerm::value(result_value, result_type)),
         });
         let statement = Proposition::DeclarationIdentity(semantic_vocabulary::ClauseIdentity {
             values,

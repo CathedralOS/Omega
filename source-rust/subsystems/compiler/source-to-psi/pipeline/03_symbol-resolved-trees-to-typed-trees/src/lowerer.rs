@@ -2110,15 +2110,6 @@ pub(crate) fn close_typed_cohort(
         .typed_trees
         .instantiate_nominal_machine_parameter_contracts(cohort.typed_type_parameters)
         .map_err(|message| Diagnostic::error(message.to_owned()))?;
-    let applied_signatures_walk_program =
-        crate::expressions::operand_owners::cohort_may_need_applied_callable_signatures(
-            &lowerer.typed_trees,
-            cohort,
-        );
-    if applied_signatures_walk_program {
-        crate::declarations::applied_callable_signatures::prepare(&mut lowerer.typed_trees)
-            .map_err(|message| Diagnostic::error(message.to_owned()))?;
-    }
     // Infer unannotated constants whose initializer type is already known
     // (calls, chained constants, typed operands, literals) before const
     // argument carriers, constructors and qualification casts read them.
@@ -2152,6 +2143,17 @@ pub(crate) fn close_typed_cohort(
         &mut lowerer.typed_trees,
         cohort.typed_type_references,
     )?;
+    // An applied header is indexed by its normalized arguments. Resolve the
+    // domains on those arguments before retaining the header under that key.
+    let applied_signatures_walk_program =
+        crate::expressions::operand_owners::cohort_may_need_applied_callable_signatures(
+            &lowerer.typed_trees,
+            cohort,
+        );
+    if applied_signatures_walk_program {
+        crate::declarations::applied_callable_signatures::prepare(&mut lowerer.typed_trees)
+            .map_err(|message| Diagnostic::error(message.to_owned()))?;
+    }
     crate::declarations::package_fields::validate_in_cohort(
         &lowerer.typed_trees,
         cohort.data_definitions,
@@ -2180,6 +2182,7 @@ pub(crate) fn close_typed_cohort(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         cohort,
+        false,
     )?;
     crate::expressions::qualification_casts::normalize_qualification_casts_in_cohort(
         lowerer.source_trees,
@@ -2202,6 +2205,7 @@ pub(crate) fn close_typed_cohort(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         cohort,
+        true,
     )?;
     if !(cohort.generic_application_origins > 0
         && cohort.generic_application_origins

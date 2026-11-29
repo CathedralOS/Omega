@@ -903,3 +903,22 @@ fn casts_and_refinements_share_their_familys_typed_index() {
         }
     }
 }
+
+#[test]
+fn an_indexed_assignment_uses_the_element_type_after_its_reference_cast_settles() {
+    let (_, typed) = source(
+        r#"
+domain [u8; 2]::Pair requires true;
+data Buffer { values: [u8; 2] in Pair; }
+machine put(buffer: @mutable Buffer, byte: u8 in Wrapping) {
+    (@mutable buffer.values as -Pair)[1] = byte as -Wrapping;
+}
+"#,
+    );
+    let put = typed.realized_machine_named("put").unwrap();
+    assert!(
+        typed.deferred_refusals_of(put.symbol).next().is_none(),
+        "{:?}",
+        typed.deferred_refusals
+    );
+}

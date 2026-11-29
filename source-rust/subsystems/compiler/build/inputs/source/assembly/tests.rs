@@ -38,7 +38,7 @@ fn collection_catalog_keeps_its_build_product_and_query_source_cohorts() {
         );
         file.source_id
     };
-    let mut catalogue = source_compiler::representations::source_inputs::SourceCatalogue::default();
+    let mut catalogue = source_compiler::CompilationSources::default();
     let mut timings = CompileTimings::default();
     // This case opens an authored Build with no retained entry bindings.
     // Selecting main.omg here would request the implicit executable instead.
@@ -123,7 +123,7 @@ fn original_build_bindings_retain_their_real_toolchain_requirement_calls() {
     // provider, invocation verdict or host activation ticket.
     let root = fixture_repository::root()
         .join("tests/fixtures/generics/run/implementation_parameter_contract/build.omg");
-    let mut catalogue = source_compiler::representations::source_inputs::SourceCatalogue::default();
+    let mut catalogue = source_compiler::CompilationSources::default();
     let mut timings = CompileTimings::default();
     let checkpoint = ImmutableSourceParseCheckpoint::prepare_from_sources(
         &root,
@@ -243,7 +243,7 @@ machine build(builder: @mutable Build) {
 "#,
     )
     .unwrap();
-    let mut catalogue = source_compiler::representations::source_inputs::SourceCatalogue::default();
+    let mut catalogue = source_compiler::CompilationSources::default();
     let mut timings = CompileTimings::default();
     let capture = crate::capture_anonymous_compilation_source(&root).unwrap();
     let checkpoint = ImmutableSourceParseCheckpoint::prepare_from_sources(
@@ -325,8 +325,7 @@ machine build(builder: @mutable BuildPlan) {
         (product_only, false),
     ] {
         std::fs::write(&root, build).unwrap();
-        let mut catalogue =
-            source_compiler::representations::source_inputs::SourceCatalogue::default();
+        let mut catalogue = source_compiler::CompilationSources::default();
         let mut timings = CompileTimings::default();
         let capture = crate::capture_anonymous_compilation_source(&root).unwrap();
         let checkpoint = ImmutableSourceParseCheckpoint::prepare_from_sources(
@@ -457,13 +456,21 @@ fn successor_selects_only_the_requested_build_from_its_frozen_package() {
     assert!(subject.contains(&main));
     assert!(subject.contains(&ordinary));
     assert!(prepare(&next, None).is_err());
+    // Joining a verbatim Windows path normalizes dot components before the
+    // compiler sees them. Pass the actual spelling the refusal must diagnose.
+    let spelled = |parent: &Path, suffix: &str| {
+        let mut path = parent.as_os_str().to_owned();
+        path.push(std::path::MAIN_SEPARATOR_STR);
+        path.push(suffix.replace('/', std::path::MAIN_SEPARATOR_STR));
+        std::path::PathBuf::from(path)
+    };
     for invalid in [
         main,
         stages.clone(),
         stages.join("later.omg"),
-        stages.join("../build.omg"),
-        root.join("./prepare.omg"),
-        root.join("prepare.omg/"),
+        spelled(&stages, "../build.omg"),
+        spelled(&root, "./prepare.omg"),
+        spelled(&root, "prepare.omg/"),
         stages.join("alias.omg"),
     ] {
         assert!(

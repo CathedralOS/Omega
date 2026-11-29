@@ -1201,10 +1201,12 @@ fn collect_expression_subtree(
         // Contract clauses hold no block; typing refuses one there.
         ExpressionNode::Block(block) => collect_expression_subtree(program, block.tail, handles),
         ExpressionNode::Match(dispatch) => {
-            collect_expression_subtree(program, dispatch.subject, handles);
+            for subject in expressions.match_subject_values(*dispatch) {
+                collect_expression_subtree(program, subject, handles);
+            }
             for arm in expressions.match_arms(dispatch.arms) {
                 collect_expression_subtree(program, arm.value, handles);
-                for pattern in expressions.match_pattern_dependencies(arm.pattern) {
+                for pattern in expressions.match_row_dependencies(arm) {
                     collect_expression_subtree(program, pattern, handles);
                 }
             }

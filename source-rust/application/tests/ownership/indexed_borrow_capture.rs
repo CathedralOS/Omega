@@ -23,3 +23,31 @@ fn a_shared_indexed_borrow_cannot_become_mutable() {
         "{report}"
     );
 }
+
+#[test]
+fn a_computed_store_in_a_match_arm_keeps_its_checked_selector() {
+    const SOURCE: &str = "machine overwrite(view: @mutable [u32], i: u64) -> u32 {
+        match i +% 1u64 < view.length {
+            true -> match view[i +% 1u64] == 0u32 {
+                true -> { view[i +% 1u64] = 47u32; 47u32 }, false -> 0u32,
+            }, false -> 0u32,
+        }
+    }
+    machine main() crashes Trap {
+        let mutable row: [u32; 3] = [0u32,0u32,0u32];
+        let changed: u32 = overwrite(@mutable row[..], 0u64);
+        match changed == 47u32 && row[1u64] == 47u32 {
+            true -> {}, false -> { crash Trap; },
+        }
+    }";
+    program::assert_silent_return(SOURCE);
+    let (output, report) = program::invoke(
+        &SOURCE.replace("view[i +% 1u64] = ", "view[i +% 2u64] = "),
+        &["--check"],
+    );
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("bound") || report.contains("extent"),
+        "{report}"
+    );
+}

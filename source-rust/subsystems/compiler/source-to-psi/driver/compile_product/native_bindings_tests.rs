@@ -171,7 +171,9 @@ fn capture(typed: &TypedTrees) -> (Vec<CapturedNativeDeclaration>, Vec<CapturedN
             .find(|occurrence| occurrence.request.operation == BuildOperation::NativeBinding)
             .unwrap()
             .request;
-    let formation = native_binding_formation(typed, author, Some(author), request.clone()).unwrap();
+    let formation = NativeBindingFormations::new(typed)
+        .form(author, Some(author), request.clone())
+        .unwrap();
     let event = ExecutedNativeBinding {
         request,
         target: ProductTarget::LinuxX86_64,

@@ -2008,8 +2008,26 @@ pub(crate) mod declaration_tables {
             if self.product_operand_applications.is_empty() {
                 return Vec::new();
             }
-            let occurrences =
-                crate::source_state::product_operand::collect_product_selection_occurrences(self);
+            let mut authors = self
+                .product_operand_applications
+                .iter()
+                .filter_map(|(_, row)| {
+                    row.role?;
+                    let symbol = self.symbols.authored_origin(row.owner);
+                    Some((symbol.arena_index(), symbol.generation()))
+                })
+                .collect::<Vec<_>>();
+            authors.sort_unstable();
+            authors.dedup();
+            let occurrences = crate::source_state::product_operand::selections_in_machines(
+                self,
+                self.machines().iter().filter(|machine| {
+                    let author = self.symbols.authored_origin(machine.symbol);
+                    authors
+                        .binary_search(&(author.arena_index(), author.generation()))
+                        .is_ok()
+                }),
+            );
             let mut live = self
                 .product_operand_applications
                 .iter()

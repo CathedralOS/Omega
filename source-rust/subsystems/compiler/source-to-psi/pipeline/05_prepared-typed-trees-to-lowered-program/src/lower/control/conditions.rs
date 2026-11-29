@@ -17,26 +17,21 @@ pub(super) enum ConditionMatch {
 impl Lowering<'_> {
     pub(super) fn match_condition(
         &mut self,
-        subject: &Expression,
+        operand: &crate::body::MatchOperand,
         required: bool,
         (selected, remaining): (&Expression, &Expression),
-        capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
-        mut finish: impl FnMut(&mut Self, &Expression, Option<PlaceId>) -> Checked<()>,
+        mut finish: impl FnMut(&mut Self, &Expression, &[PlaceId]) -> Checked<()>,
     ) -> Evaluation<ConditionMatch> {
         let path_len = self.path.len();
         let mut finish_arm = |this: &mut Self, arm: &Expression, value| {
-            if let Some(subject) = capture {
-                this.scalar_subjects.push((subject, value));
-            }
-            let result = finish(this, arm, None);
-            if capture.is_some() {
-                this.scalar_subjects.pop();
-            }
+            this.scalar_subjects.push((operand.capture, value));
+            let result = finish(this, arm, &[]);
+            this.scalar_subjects.pop();
             result
         };
         let mut selected_emitted = false;
         let exit = continuing!(self.branch_condition_chain(
-            subject,
+            &operand.value,
             required,
             selected.source,
             |this, value| {
@@ -52,7 +47,7 @@ impl Lowering<'_> {
             exit.branch.block,
             exit.branch.decided_in,
             remaining.source,
-            subject.source,
+            operand.value.source,
         );
         let bound = self.slots.clone();
         let result = finish_arm(self, remaining, exit.value);
@@ -110,7 +105,6 @@ impl Lowering<'_> {
             arm: source.into(),
             condition: guard.source.into(),
         };
-        self.fallthrough = None;
         loop {
             let proceed = (destination, Vec::new());
             let stop = continuation(condition);

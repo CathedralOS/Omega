@@ -665,6 +665,14 @@ mod type_identity_vocabulary {
         reads_owners(&dispatch(&destructure), &[7, 8, 1, 2, 3, 4, 5, 6, 9]);
         reads_owners(&dispatch(&unguarded), &[7, 8, 1, 9]);
         reads_owners(&dispatch(&constant(1, "Wanted")), &[7, 8, 1, 9]);
+        let subjects = compound("subjects", &[&constant(1, "left"), &constant(2, "right")]);
+        let row = compound("components", &["wildcard", &constant(3, "wanted")]);
+        let guarded = compound("guarded", &[&row, &constant(4, "enabled")]);
+        let arm = compound("arm", &[&guarded, &constant(5, "result")]);
+        reads_owners(
+            &index(&compound("match", &[&subjects, &arm])),
+            &[1, 2, 3, 4, 5],
+        );
     }
 
     #[test]
