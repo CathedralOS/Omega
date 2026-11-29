@@ -1275,6 +1275,7 @@ mod assignment {
     ) -> SymbolHandle {
         local_type_parameters
             .iter()
+            .rev()
             .find(|parameter| {
                 parameter.name.as_str() == name.as_str()
                     && (!introduces_value(&parameter.kind)

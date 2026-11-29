@@ -11,6 +11,8 @@ what it supports is refused. To check a source program without running its
 Build, see
 [Running the checker on a source program](../06_lowered-program-to-checked-program/README.md#running-the-checker-on-a-source-program).
 
+A mathematical proof parameter may take dependent arguments. Lowering binds the resolved arrow symbol while reading the codomain and applies a relation to the authored terms in order. The kernel checks each premise against that relation at those exact arguments.
+
 A conformance witness can call a mutable helper whose body also belongs to the
 Product root. When the helper has fixed entry conditions and ordinary
 loan-free writable storage, lowering can keep its body in the root alone.
