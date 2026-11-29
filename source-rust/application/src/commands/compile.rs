@@ -312,9 +312,16 @@ fn compile_subject(
         ..
     } = *targets;
     // Announce every selected target's test plan before starting any of its guests.
-    let prepared = timeline.borrow_mut().record("prepare_targets", || {
-        preparation::prepare_targets(arguments, plans.as_ref(), targets, declaration_usage)
-    });
+    // Target preparation now contains the timed projection of each shared source
+    // publication. Leave the timeline available to record those nested intervals.
+    let preparation_start = started.elapsed().as_micros();
+    let prepared =
+        preparation::prepare_targets(arguments, plans.as_ref(), targets, declaration_usage);
+    timeline.borrow_mut().push(
+        "prepare_targets",
+        preparation_start,
+        started.elapsed().as_micros(),
+    );
     for target in prepared
         .iter()
         .filter_map(|(_, result)| result.as_ref().ok())
@@ -544,7 +551,7 @@ fn compile_target(
             print_phases(&format!("Product ({})", profile.target_name()), timings);
         }
     };
-    match product.as_ref() {
+    match product {
         PreparedProduct::BuildOutputs(_) => {
             kind = "build outputs";
             if completed.is_none() || arguments.emit_psi.is_some() {
@@ -606,33 +613,30 @@ fn compile_target(
             advisories = checked?;
             test_roster = tests.execute()?;
         }
-        PreparedProduct::Native(publication) => {
+        PreparedProduct::Native(deployment) => {
             kind = "native artifact";
-            let program = timeline.borrow_mut().record("prepare_native_program", || {
-                publication.program(
-                    profile,
-                    arguments
-                        .installation_assumptions
-                        .iter()
-                        .filter(|row| row.profile() == profile)
-                        .cloned()
-                        .collect(),
-                )
-            })?;
+            let assumptions = arguments
+                .installation_assumptions
+                .iter()
+                .filter(|row| row.profile() == profile)
+                .cloned()
+                .collect();
             let compiled = timeline.borrow_mut().record("compile_native", || {
-                compiler::compile_with_timings(
-                    CompileRequest::Native {
-                        program,
-                        entry_memory: &[],
-                    },
-                    compiler::CompileOptions {
-                        validators: Some(&arguments.stage_validators),
-                        advisories: Some(&mut advisories),
-                        declaration_usage: Some(declaration_usage),
-                    },
-                    &mut timings,
-                )
-            });
+                deployment.with_program(assumptions, |program| {
+                    compiler::compile_with_timings(
+                        CompileRequest::Native {
+                            program,
+                            entry_memory: &[],
+                        },
+                        compiler::CompileOptions {
+                            validators: Some(&arguments.stage_validators),
+                            advisories: Some(&mut advisories),
+                            declaration_usage: Some(declaration_usage),
+                        },
+                        &mut timings,
+                    )
+                })
+            })?;
             print_product_timings(&timings);
             let compiled = compiled?;
             rows = compiled.validations;

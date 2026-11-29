@@ -1,6 +1,6 @@
 //! Prepare each distinct opened Product once, then plan its exact requested outputs.
 use super::{
-    CompilationTargets, OpenedProduct, attribute_error, output_error, print_advisories,
+    CompilationTargets, OpenedProduct, Timeline, attribute_error, output_error, print_advisories,
     print_phases,
 };
 use crate::arguments::CompileArguments;
@@ -9,17 +9,17 @@ use compiler::stage_validators::NativeValidationError;
 use diagnostics::Diagnostic;
 use optimization_requests::OptimizationRollbackReceipt;
 use project_build::{
-    PlannedProduct, ProductStage, PublishedProduct, RegisteredTestPlan, TestExecution,
+    PlannedProduct, ProductStage, PublishedDeployment, RegisteredTestPlan, TestExecution,
 };
 use std::path::Path;
 use std::rc::Rc;
 use target::TargetProfile;
 
 pub(super) enum PreparedProduct<'a> {
-    BuildOutputs(ProductStage<'a>),
-    Psi(ProductStage<'a>),
-    Check(ProductStage<'a>),
-    Native(Box<PublishedProduct<'a>>),
+    BuildOutputs(Rc<ProductStage<'a>>),
+    Psi(Rc<ProductStage<'a>>),
+    Check(Rc<ProductStage<'a>>),
+    Native(Box<PublishedDeployment<'a>>),
 }
 
 // Checking and registered-test planning for an artifact-only product currently
@@ -44,20 +44,30 @@ impl<'a> PreparedProduct<'a> {
         planned: &'a PlannedProduct,
         deployments: &[TargetProfile],
         usage: &mut project_build::DeclarationUsageAdvisories,
-    ) -> Result<(Rc<Self>, Option<OptimizationRollbackReceipt>), Vec<Diagnostic>> {
+        timeline: &std::cell::RefCell<Timeline>,
+    ) -> Result<(Vec<Self>, Option<OptimizationRollbackReceipt>), Vec<Diagnostic>> {
         let mut stage = planned.product_stage(deployments)?;
         let rollback = stage.apply_rollback(&arguments.optimization_rollback);
-        let mode = if stage.artifact_only() {
-            Self::BuildOutputs(stage)
+        let shared = if stage.artifact_only() {
+            Some(Self::BuildOutputs as fn(_) -> _)
         } else if arguments.emit_psi.is_some() {
-            Self::Psi(stage)
+            Some(Self::Psi as fn(_) -> _)
         } else if arguments.check_only
             || matches!(
                 planned.evaluated().configuration.project_declaration,
                 Some(build_declarations::BuildDeclaration::Package(_))
             )
         {
-            Self::Check(stage)
+            Some(Self::Check as fn(_) -> _)
+        } else {
+            None
+        };
+        let products = if let Some(shared) = shared {
+            let stage = Rc::new(stage);
+            deployments
+                .iter()
+                .map(|_| shared(Rc::clone(&stage)))
+                .collect()
         } else {
             let mut advisories = Vec::new();
             let mut timings = if arguments.timings {
@@ -71,22 +81,29 @@ impl<'a> PreparedProduct<'a> {
             }
             let publication = publication?;
             print_advisories(planned, &mut advisories);
-            Self::Native(Box::new(publication))
+            timeline
+                .borrow_mut()
+                .record("prepare_native_program", || {
+                    publication.into_deployments(deployments)
+                })
+                .into_iter()
+                .map(|target| Self::Native(Box::new(target)))
+                .collect()
         };
-        Ok((Rc::new(mode), rollback))
+        Ok((products, rollback))
     }
 
     fn stage(&self) -> &ProductStage<'a> {
         match self {
             Self::BuildOutputs(stage) | Self::Psi(stage) | Self::Check(stage) => stage,
-            Self::Native(publication) => publication.stage(),
+            Self::Native(deployment) => deployment.stage(),
         }
     }
 }
 
 pub(super) struct PreparedTarget<'a> {
     pub planned: &'a PlannedProduct,
-    pub product: Rc<PreparedProduct<'a>>,
+    pub product: PreparedProduct<'a>,
     pub profile: TargetProfile,
     pub directory: &'a Path,
     pub rollback: Option<OptimizationRollbackReceipt>,
@@ -153,10 +170,21 @@ pub(super) fn prepare_targets<'a>(
         } else {
             &deployments
         };
-        let product = PreparedProduct::new(arguments, planned, deployments, usage);
-        for (index, profile, directory) in outputs {
+        let (products, rollback) =
+            match PreparedProduct::new(arguments, planned, deployments, usage, targets.timeline) {
+                Ok(prepared) => prepared,
+                Err(errors) => {
+                    for (index, profile, _) in outputs {
+                        prepared[index] = Some((
+                            profile,
+                            Err(attribute_error(planned, errors.clone().into())),
+                        ));
+                    }
+                    continue;
+                }
+            };
+        for ((index, profile, directory), product) in outputs.into_iter().zip(products) {
             let target = (|| {
-                let (product, rollback) = product.as_ref().map_err(Clone::clone)?;
                 let tests = if arguments.check_only || arguments.emit_psi.is_some() {
                     RegisteredTestPlan::default()
                 } else {
@@ -173,7 +201,7 @@ pub(super) fn prepare_targets<'a>(
                 };
                 Ok(PreparedTarget {
                     planned,
-                    product: Rc::clone(product),
+                    product,
                     profile,
                     directory,
                     rollback: rollback.clone(),
