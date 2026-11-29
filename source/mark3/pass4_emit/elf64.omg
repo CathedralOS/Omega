@@ -42,42 +42,54 @@ use pass2_lower/lower.omg as lower;
 use pass3_check/check.omg as chk;
 use pass4_emit/emit.omg as emit;
 
+public const ELF64_MAX_IMAGE: u64 = 65792;
+
 public data Elf64Image {
-    bytes: [u8; 768]; // ELF64 header (64) + Phdr (56) + _start (14) + code (<= 512).
-    len: u64;         // Exact file length (134 + out.len) when ok == true, 0 otherwise.
+    bytes: [u8; 65792]; // ELF64 header (64) + Phdr (56) + _start (14) + code (<= 65536).
+    len: u64;           // Exact file length (134 + out.len) when ok == true, 0 otherwise.
+    dirty_end: u64;     // High-water mark of written bytes for O(active) reset_elf64.
     ok: bool;
 }
 
 public machine reset_elf64(img: @mutable Elf64Image) {
+    let lim: u64 = img.dirty_end;
     img.len = 0;
     img.ok = false;
-    zero(img, 0);
-    machine zero(img: @mutable Elf64Image, i: u64) {
-        transition i < 768 {
-            true -> step(img, i),
+    img.dirty_end = 0;
+    zero(img, 0, lim);
+    machine zero(img: @mutable Elf64Image, i: u64, lim: u64) {
+        transition i < lim && i <= 65784 {
+            true -> step8(img, i, lim),
             _ -> {}
         }
     }
-    machine step(img: @mutable Elf64Image, i: u64)
-    requires i < 768 {
+    machine step8(img: @mutable Elf64Image, i: u64, lim: u64)
+    requires i <= 65784 {
         img.bytes[i] = 0;
-        transition { _ -> zero(img, i + 1) }
+        img.bytes[i + 1] = 0;
+        img.bytes[i + 2] = 0;
+        img.bytes[i + 3] = 0;
+        img.bytes[i + 4] = 0;
+        img.bytes[i + 5] = 0;
+        img.bytes[i + 6] = 0;
+        img.bytes[i + 7] = 0;
+        transition { _ -> zero(img, i + 8, lim) }
     }
 }
 
 machine put_u8(img: @mutable Elf64Image, pos: u64, v: u8)
-requires pos < 768 {
+requires pos < 65792 {
     img.bytes[pos] = v;
 }
 
 machine put_u16(img: @mutable Elf64Image, pos: u64, v: u16)
-requires pos < 767 {
+requires pos < 65791 {
     img.bytes[pos]     = (v & 255) as u8;
     img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
 }
 
 machine put_u32(img: @mutable Elf64Image, pos: u64, v: u32)
-requires pos < 765 {
+requires pos < 65789 {
     img.bytes[pos]     = (v & 255) as u8;
     img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
     img.bytes[pos + 2] = ((v >> 16) & 255) as u8;
@@ -85,7 +97,7 @@ requires pos < 765 {
 }
 
 machine put_u64(img: @mutable Elf64Image, pos: u64, v: u64)
-requires pos < 761 {
+requires pos < 65785 {
     put_u32(img, pos, (v & 4294967295) as u32);
     put_u32(img, pos + 4, ((v >> 32) & 4294967295) as u32);
 }
@@ -121,12 +133,12 @@ machine write_elf_headers(img: @mutable Elf64Image, total_len: u64) {
 }
 
 machine write_start_and_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, main_off: u64) -> bool {
-    transition out.ok && out.len <= 512 && main_off < out.len {
+    transition out.ok && out.len <= 65536 && main_off < out.len {
         true -> do_write(img, out, main_off),
         _ -> false
     }
     machine do_write(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, main_off: u64) -> bool
-    requires out.len <= 512, main_off < out.len {
+    requires out.len <= 65536, main_off < out.len {
         // 14-byte `_start` at offset 120 (0x78):
         //   0..5:   E8 <rel32>        call main (target = 14 + main_off, next_pc = 5 => rel = 9 + main_off)
         //   5..7:   89 C7             mov edi, eax
@@ -141,14 +153,14 @@ machine write_start_and_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffe
         true
     }
     machine copy_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 512 {
-        transition i < out.len && i < 512 {
+    requires out.len <= 65536 {
+        transition i < out.len && i < 65536 {
             true -> step(img, out, i),
             _ -> {}
         }
     }
     machine step(img: @mutable Elf64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 512, i < 512 {
+    requires out.len <= 65536, i < 65536 {
         img.bytes[134 + i] = out.bytes[i];
         transition { _ -> copy_code(img, out, i + 1) }
     }
@@ -156,20 +168,21 @@ machine write_start_and_code(img: @mutable Elf64Image, out: @|emit|::OutputBuffe
 
 public machine emit_elf64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Elf64Image) -> bool {
     reset_elf64(img);
-    transition out.ok && out.len <= 512 && main_decl_id > 0 && main_decl_id < 64 {
+    transition out.ok && out.len <= 65536 && main_decl_id > 0 && main_decl_id < 512 {
         true -> check_main(out, main_decl_id, img),
         _ -> false
     }
     machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable Elf64Image) -> bool
-    requires out.len <= 512, did < 64 {
+    requires out.len <= 65536, did < 512 {
         transition out.decl_emitted[did] == 1 {
             true -> build_img(out, out.decl_offsets[did], img),
             _ -> false
         }
     }
     machine build_img(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable Elf64Image) -> bool
-    requires out.len <= 512 {
+    requires out.len <= 65536 {
         let total: u64 = 134 + out.len;
+        img.dirty_end = total;
         write_elf_headers(img, total);
         transition write_start_and_code(img, out, main_off) {
             true -> mark_ok(img, total),
@@ -180,6 +193,77 @@ public machine emit_elf64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @m
         img.len = total;
         img.ok = true;
         true
+    }
+}
+
+machine is_main_name_elf(src: @[u8], s: u64, l: u64) -> bool {
+    let want: [u8; 4] = "main";
+    transition l == 4 && s <= 1000000000 && s <= src.length && 4 <= src.length - s {
+        true -> cmp(src, @want[..], s, 0),
+        _ -> false
+    }
+    machine cmp(src: @[u8], want: @[u8], s: u64, i: u64) -> bool
+    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4 {
+        transition i < 4 {
+            true -> step(src, want, s, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], want: @[u8], s: u64, i: u64) -> bool
+    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4, i < 4 {
+        transition src[s + i] == want[i] {
+            true -> cmp(src, want, s, i + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine compile_program_to_elf64(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable Elf64Image
+) -> bool {
+    |emit|::reset_output(out);
+    img.len = 0;
+    img.ok = false;
+    transition |index|::scan_file(src, ts, prog) {
+        true -> emit_all(src, ts, prog, 1, 0, ir, cs, out, img),
+        _ -> false
+    }
+    machine emit_all(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @|arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step_decl(src, ts, prog, did, main_id, ir, cs, out, img),
+            _ -> finish(main_id, out, img)
+        }
+    }
+    machine step_decl(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @|arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool
+    requires did < 512 {
+        let d: |arena|::Decl = prog.decls[did];
+        transition d.kind == |arena|::DECL_MACHINE {
+            true -> compile_one(src, ts, prog, did, d, main_id, ir, cs, out, img),
+            _ -> emit_all(src, ts, prog, did + 1, main_id, ir, cs, out, img)
+        }
+    }
+    machine compile_one(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @|arena|::ProgramArena, did: u64, d: |arena|::Decl, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool
+    requires did < 512 {
+        let next_main: u64 = match is_main_name_elf(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
+        let ok: bool = |lower|::lower_machine(src, prog, did, ts, ir)
+            && |chk|::check_machine(prog, ir, cs)
+            && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out);
+        transition ok {
+            true -> emit_all(src, ts, prog, did + 1, next_main, ir, cs, out, img),
+            _ -> false
+        }
+    }
+    machine finish(main_id: u64, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool {
+        transition main_id > 0 && |emit|::patch_call_fixups(out) {
+            true -> emit_elf64(out, main_id, img),
+            _ -> false
+        }
     }
 }
 
@@ -194,7 +278,7 @@ public machine lifecycle_example() -> bool {
     let ok: bool = |index|::scan_file(@src[..], @mutable ts, @mutable prog)
         && |lower|::lower_machine(@src[..], @prog, 1, @mutable ts, @mutable ir)
         && |chk|::check_machine(@prog, @ir, @mutable cs)
-        && |emit|::emit_x64(@ir, @cs, @mutable out)
+        && |emit|::emit_x64(@prog, @ir, @cs, |emit|::ABI_SYSV64, @mutable out)
         && emit_elf64(@out, 1, @mutable img);
     ok && img.ok && img.len == 212 && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[132] == 15 && img.bytes[133] == 5
 }

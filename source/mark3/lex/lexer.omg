@@ -109,6 +109,8 @@ public const TOK_SHR: u16 = 81;       // >>
 
 // --- Primary data structures ---
 
+public const MAX_TOKENS: u64 = 4096;
+
 public data Token [copy] {
     kind: u16;  // TOK_* constant; 0 = TOK_EOF (ZII sentinel).
     start: u64; // Byte offset into the source slice passed to lex_slice.
@@ -117,8 +119,8 @@ public data Token [copy] {
 
 public data TokenStream {
     // Caller-read output (valid only when ok == true):
-    tokens: [Token; 512]; // :SentinelSlotZero — slot 0 is TOK_EOF; live tokens are 1..=count.
-    count: u64;           // Always <= 511; reset to 0 between files/machines.
+    tokens: [Token; 4096]; // :SentinelSlotZero — slot 0 is TOK_EOF; live tokens are 1..=count.
+    count: u64;            // Always <= 4095; reset to 0 between files/machines.
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of the first lexical failure when ok == false.
@@ -147,16 +149,13 @@ public machine reset_tokens(ts: @mutable TokenStream) {
 
 // --- Internal helpers ---
 
-// @Incomplete[2026-11-28]: Fixed capacity of 511 tokens per slice is fine for
-// single-machine bodies and small test files; Pass 1 scanning a large file
-// will eventually need either a larger ScratchArena slice or streaming.
 machine push_token(ts: @mutable TokenStream, kind: u16, start: u64, len: u64) -> bool {
-    transition ts.count < 511 {
+    transition ts.count < 4095 {
         true -> write_tok(ts, kind, start, len),
         _ -> fail_cap(ts, start)
     }
     machine write_tok(ts: @mutable TokenStream, kind: u16, start: u64, len: u64) -> bool
-    requires ts.count < 511 {
+    requires ts.count < 4095 {
         let next: u64 = ts.count + 1;
         ts.tokens[next] = Token { kind: kind, start: start, len: len };
         ts.count = next;

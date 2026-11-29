@@ -163,30 +163,187 @@ public data Decl [copy] {
     const_val: u64;     // Constant integer value (for DECL_CONST).
 }
 
+// --- Scaled arena capacities (slot 0 = ZII sentinel) ---
+
+public const MAX_FILES: u64 = 32;
+public const MAX_IMPORTS: u64 = 128;
+public const MAX_DECLS: u64 = 512;
+public const MAX_PARAMS: u64 = 1024;
+public const MAX_MEMBERS: u64 = 512;
+public const MAX_VARIANTS: u64 = 128;
+public const MAX_REQS: u64 = 256;
+public const MAX_CONTRACTS: u64 = 128;
+public const MAX_TYPES: u64 = 128;
+public const DECL_BUCKET_CAP: u64 = 1024;
+
 public data ProgramArena {
     // Populated by Pass 1, read-only afterward:
-    files: [SourceFile; 8];   // :ProgramSentinelZero — live entries 1..=file_count.
-    file_count: u64;          // Always <= 7.
-    imports: [Import; 32];    // :ProgramSentinelZero — live entries 1..=import_count.
-    import_count: u64;        // Always <= 31.
-    decls: [Decl; 128];       // :ProgramSentinelZero — live entries 1..=decl_count.
-    decl_count: u64;          // Always <= 127.
-    params: [Param; 256];     // :ProgramSentinelZero — live entries 1..=param_count.
-    param_count: u64;         // Always <= 255.
-    members: [Member; 128];   // :ProgramSentinelZero — live entries 1..=member_count.
-    member_count: u64;        // Always <= 127.
-    variants: [Variant; 128]; // :ProgramSentinelZero — live entries 1..=variant_count.
-    variant_count: u64;       // Always <= 127.
-    reqs: [ReqClause; 64];    // :ProgramSentinelZero — live entries 1..=req_count.
-    req_count: u64;           // Always <= 63.
+    files: [SourceFile; 32];   // :ProgramSentinelZero — live entries 1..=file_count.
+    file_count: u64;           // Always <= 31.
+    imports: [Import; 128];    // :ProgramSentinelZero — live entries 1..=import_count.
+    import_count: u64;         // Always <= 127.
+    decls: [Decl; 512];        // :ProgramSentinelZero — live entries 1..=decl_count.
+    decl_count: u64;           // Always <= 511.
+    decl_buckets: [u16; 1024]; // Open-addressed FNV-1a hash table keyed by (name, parent_decl); 0 = empty.
+    params: [Param; 1024];     // :ProgramSentinelZero — live entries 1..=param_count.
+    param_count: u64;          // Always <= 1023.
+    members: [Member; 512];    // :ProgramSentinelZero — live entries 1..=member_count.
+    member_count: u64;         // Always <= 511.
+    variants: [Variant; 128];  // :ProgramSentinelZero — live entries 1..=variant_count.
+    variant_count: u64;        // Always <= 127.
+    reqs: [ReqClause; 256];    // :ProgramSentinelZero — live entries 1..=req_count.
+    req_count: u64;            // Always <= 255.
     contracts: [ContractSpan; 128]; // :ProgramSentinelZero — live entries 1..=contract_count.
-    contract_count: u64;      // Always <= 127.
-    types: [TypeEntry; 128];  // :ProgramSentinelZero — 1..=17 builtin, 18..=type_count interned.
-    type_count: u64;          // Always <= 127.
+    contract_count: u64;       // Always <= 127.
+    types: [TypeEntry; 128];   // :ProgramSentinelZero — 1..=17 builtin, 18..=type_count interned.
+    type_count: u64;           // Always <= 127.
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
     ok: bool;     // True only when Pass 1 completed cleanly.
+}
+
+// --- FNV-1a 64-bit span hashing & open-addressed lookup helpers (D13) ---
+
+public machine fnv1a_span(src: @[u8], start: u64, len: u64) -> u64 {
+    transition start <= src.length && len <= src.length - start {
+        true -> walk(src, start, len, 0, 14695981039346656037),
+        _ -> 14695981039346656037
+    }
+    machine walk(src: @[u8], start: u64, len: u64, i: u64, h: u64) -> u64
+    requires start <= src.length, len <= src.length - start {
+        transition i < len {
+            true -> step(src, start, len, i, h),
+            _ -> h
+        }
+    }
+    machine step(src: @[u8], start: u64, len: u64, i: u64, h: u64) -> u64
+    requires start <= src.length, len <= src.length - start, i < len {
+        let x: u64 in Wrapping = (h ^ (src[start + i] as u64)) as +Wrapping;
+        let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
+        walk(src, start, len, i + 1, (x * p) as u64)
+    }
+}
+
+public machine fnv1a_mix_u64(h: u64, v: u64) -> u64 {
+    let x: u64 in Wrapping = (h ^ v) as +Wrapping;
+    let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
+    (x * p) as u64
+}
+
+machine spans_equal_arena(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bool {
+    transition a_l == b_l && a_s <= src.length && a_l <= src.length - a_s && b_s <= src.length && b_l <= src.length - b_s {
+        true -> walk(src, a_s, b_s, a_l, 0),
+        _ -> false
+    }
+    machine walk(src: @[u8], a_s: u64, b_s: u64, len: u64, i: u64) -> bool
+    requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s {
+        transition i < len {
+            true -> step(src, a_s, b_s, len, i),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], a_s: u64, b_s: u64, len: u64, i: u64) -> bool
+    requires a_s <= src.length, len <= src.length - a_s, b_s <= src.length, len <= src.length - b_s, i < len {
+        transition src[a_s + i] == src[b_s + i] {
+            true -> walk(src, a_s, b_s, len, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine decl_is_dup(src: @[u8], prog: @ProgramArena, d: Decl, cur: u64) -> bool {
+    transition cur > 0 && cur < 512 {
+        true -> do_chk(src, prog, d, cur),
+        _ -> false
+    }
+    machine do_chk(src: @[u8], prog: @ProgramArena, d: Decl, cur: u64) -> bool
+    requires cur < 512 {
+        let ex: Decl = prog.decls[cur];
+        ex.parent_decl == d.parent_decl && ex.file_id == d.file_id && ex.kind == d.kind
+            && spans_equal_arena(src, ex.name_start, ex.name_len, d.name_start, d.name_len)
+    }
+}
+
+machine decl_matches_query(src: @[u8], prog: @ProgramArena, cur: u64, parent_decl: u64, file_id: u64, want_kind: u8, require_pub: bool, name_s: u64, name_l: u64) -> bool {
+    transition cur > 0 && cur <= prog.decl_count && cur < 512 {
+        true -> do_m(src, prog, cur, parent_decl, file_id, want_kind, require_pub, name_s, name_l),
+        _ -> false
+    }
+    machine do_m(src: @[u8], prog: @ProgramArena, cur: u64, parent_decl: u64, file_id: u64, want_kind: u8, require_pub: bool, name_s: u64, name_l: u64) -> bool
+    requires cur < 512 {
+        let d: Decl = prog.decls[cur];
+        let pub_ok: bool = !require_pub || (d.flags & FLAG_PUBLIC) != 0;
+        let fid_ok: bool = file_id == 0 || d.file_id == file_id;
+        d.parent_decl == parent_decl && d.kind == want_kind && fid_ok && pub_ok
+            && spans_equal_arena(src, d.name_start, d.name_len, name_s, name_l)
+    }
+}
+
+public machine index_decl(src: @[u8], prog: @mutable ProgramArena, did: u64) -> bool {
+    transition did > 0 && did <= prog.decl_count && did < 512 {
+        true -> start_ins(src, prog, did),
+        _ -> false
+    }
+    machine start_ins(src: @[u8], prog: @mutable ProgramArena, did: u64) -> bool
+    requires did < 512 {
+        let d: Decl = prog.decls[did];
+        let h: u64 = fnv1a_mix_u64(fnv1a_span(src, d.name_start, d.name_len), d.parent_decl);
+        walk(src, prog, did, d, h & 1023, 0)
+    }
+    machine walk(src: @[u8], prog: @mutable ProgramArena, did: u64, d: Decl, slot: u64, steps: u64) -> bool
+    requires did < 512, slot < 1024 {
+        transition steps < 1024 {
+            true -> step(src, prog, did, d, slot, steps),
+            _ -> fail_program(prog, d.name_start)
+        }
+    }
+    machine step(src: @[u8], prog: @mutable ProgramArena, did: u64, d: Decl, slot: u64, steps: u64) -> bool
+    requires did < 512, slot < 1024, steps < 1024 {
+        let cur: u64 = prog.decl_buckets[slot] as u64;
+        transition {
+            cur == 0 -> write_b(prog, did, slot),
+            cur < 512 && decl_is_dup(src, prog, d, cur) -> fail_program(prog, d.name_start),
+            cur < 512 -> walk(src, prog, did, d, (slot + 1) & 1023, steps + 1),
+            _ -> fail_program(prog, d.name_start)
+        }
+    }
+    machine write_b(prog: @mutable ProgramArena, did: u64, slot: u64) -> bool
+    requires did < 512, slot < 1024 {
+        prog.decl_buckets[slot] = did as u16;
+        true
+    }
+}
+
+public machine lookup_decl_scoped(
+    src: @[u8],
+    prog: @ProgramArena,
+    parent_decl: u64,
+    file_id: u64,
+    want_kind: u8,
+    require_pub: bool,
+    name_s: u64,
+    name_l: u64
+) -> u64 {
+    let h: u64 = fnv1a_mix_u64(fnv1a_span(src, name_s, name_l), parent_decl);
+    walk(src, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, h & 1023, 0)
+    machine walk(src: @[u8], prog: @ProgramArena, parent_decl: u64, file_id: u64, want_kind: u8, require_pub: bool, name_s: u64, name_l: u64, slot: u64, steps: u64) -> u64
+    requires slot < 1024 {
+        transition steps < 1024 {
+            true -> step(src, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, slot, steps),
+            _ -> 0
+        }
+    }
+    machine step(src: @[u8], prog: @ProgramArena, parent_decl: u64, file_id: u64, want_kind: u8, require_pub: bool, name_s: u64, name_l: u64, slot: u64, steps: u64) -> u64
+    requires slot < 1024, steps < 1024 {
+        let cur: u64 = prog.decl_buckets[slot] as u64;
+        transition {
+            cur == 0 -> 0,
+            decl_matches_query(src, prog, cur, parent_decl, file_id, want_kind, require_pub, name_s, name_l) -> cur,
+            cur < 512 -> walk(src, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, (slot + 1) & 1023, steps + 1),
+            _ -> 0
+        }
+    }
 }
 
 public machine align_up(offset: u64, align: u64) -> u64 {
@@ -266,6 +423,7 @@ public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16
 }
 
 public machine reset_program(prog: @mutable ProgramArena) {
+    let had_decls: bool = prog.decl_count > 0;
     prog.file_count = 0;
     prog.import_count = 0;
     prog.decl_count = 0;
@@ -277,6 +435,28 @@ public machine reset_program(prog: @mutable ProgramArena) {
     seed_builtin_types(prog);
     prog.err_pos = 0;
     prog.ok = false;
+    transition had_decls {
+        true -> zero_buckets(prog, 0),
+        _ -> {}
+    }
+    machine zero_buckets(prog: @mutable ProgramArena, i: u64) {
+        transition i <= 1016 {
+            true -> step8(prog, i),
+            _ -> {}
+        }
+    }
+    machine step8(prog: @mutable ProgramArena, i: u64)
+    requires i <= 1016 {
+        prog.decl_buckets[i] = 0;
+        prog.decl_buckets[i + 1] = 0;
+        prog.decl_buckets[i + 2] = 0;
+        prog.decl_buckets[i + 3] = 0;
+        prog.decl_buckets[i + 4] = 0;
+        prog.decl_buckets[i + 5] = 0;
+        prog.decl_buckets[i + 6] = 0;
+        prog.decl_buckets[i + 7] = 0;
+        transition { _ -> zero_buckets(prog, i + 8) }
+    }
 }
 
 public machine fail_program(prog: @mutable ProgramArena, pos: u64) -> bool {
@@ -286,12 +466,12 @@ public machine fail_program(prog: @mutable ProgramArena, pos: u64) -> bool {
 }
 
 public machine push_file(prog: @mutable ProgramArena, f: SourceFile, err_pos: u64) -> u64 {
-    transition prog.file_count < 7 {
+    transition prog.file_count < 31 {
         true -> write_f(prog, f),
         _ -> fail_f(prog, err_pos)
     }
     machine write_f(prog: @mutable ProgramArena, f: SourceFile) -> u64
-    requires prog.file_count < 7 {
+    requires prog.file_count < 31 {
         let next: u64 = prog.file_count + 1;
         prog.files[next] = f;
         prog.file_count = next;
@@ -304,12 +484,12 @@ public machine push_file(prog: @mutable ProgramArena, f: SourceFile, err_pos: u6
 }
 
 public machine push_import(prog: @mutable ProgramArena, imp: Import, err_pos: u64) -> bool {
-    transition prog.import_count < 31 {
+    transition prog.import_count < 127 {
         true -> write_imp(prog, imp),
         _ -> fail_program(prog, err_pos)
     }
     machine write_imp(prog: @mutable ProgramArena, imp: Import) -> bool
-    requires prog.import_count < 31 {
+    requires prog.import_count < 127 {
         let next: u64 = prog.import_count + 1;
         prog.imports[next] = imp;
         prog.import_count = next;
@@ -318,12 +498,12 @@ public machine push_import(prog: @mutable ProgramArena, imp: Import, err_pos: u6
 }
 
 public machine push_param(prog: @mutable ProgramArena, p: Param, err_pos: u64) -> bool {
-    transition prog.param_count < 255 {
+    transition prog.param_count < 1023 {
         true -> write_param(prog, p),
         _ -> fail_program(prog, err_pos)
     }
     machine write_param(prog: @mutable ProgramArena, p: Param) -> bool
-    requires prog.param_count < 255 {
+    requires prog.param_count < 1023 {
         let next: u64 = prog.param_count + 1;
         prog.params[next] = p;
         prog.param_count = next;
@@ -332,12 +512,12 @@ public machine push_param(prog: @mutable ProgramArena, p: Param, err_pos: u64) -
 }
 
 public machine push_member(prog: @mutable ProgramArena, m: Member, err_pos: u64) -> bool {
-    transition prog.member_count < 127 {
+    transition prog.member_count < 511 {
         true -> write_member(prog, m),
         _ -> fail_program(prog, err_pos)
     }
     machine write_member(prog: @mutable ProgramArena, m: Member) -> bool
-    requires prog.member_count < 127 {
+    requires prog.member_count < 511 {
         let next: u64 = prog.member_count + 1;
         prog.members[next] = m;
         prog.member_count = next;
@@ -346,12 +526,12 @@ public machine push_member(prog: @mutable ProgramArena, m: Member, err_pos: u64)
 }
 
 public machine push_decl(prog: @mutable ProgramArena, d: Decl, err_pos: u64) -> bool {
-    transition prog.decl_count < 127 {
+    transition prog.decl_count < 511 {
         true -> write_decl(prog, d),
         _ -> fail_program(prog, err_pos)
     }
     machine write_decl(prog: @mutable ProgramArena, d: Decl) -> bool
-    requires prog.decl_count < 127 {
+    requires prog.decl_count < 511 {
         let next: u64 = prog.decl_count + 1;
         prog.decls[next] = d;
         prog.decl_count = next;
@@ -360,12 +540,12 @@ public machine push_decl(prog: @mutable ProgramArena, d: Decl, err_pos: u64) -> 
 }
 
 public machine push_req(prog: @mutable ProgramArena, r: ReqClause, err_pos: u64) -> bool {
-    transition prog.req_count < 63 {
+    transition prog.req_count < 255 {
         true -> write_req(prog, r),
         _ -> fail_program(prog, err_pos)
     }
     machine write_req(prog: @mutable ProgramArena, r: ReqClause) -> bool
-    requires prog.req_count < 63 {
+    requires prog.req_count < 255 {
         let next: u64 = prog.req_count + 1;
         prog.reqs[next] = r;
         prog.req_count = next;

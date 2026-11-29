@@ -13,7 +13,7 @@ machine compile_full(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable
     let ok1: bool = |index|::scan_file(src, ts, prog);
     let ok2: bool = ok1 && |lower|::lower_machine(src, prog, 1, ts, ir);
     let ok3: bool = ok2 && |chk|::check_machine(prog, ir, cs);
-    ok3 && |emit|::emit_x64(ir, cs, out)
+    ok3 && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
 }
 
 machine test_emit_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
@@ -53,7 +53,7 @@ machine test_emit_neg_refuses_unchecked(ts: @mutable |lex|::TokenStream, prog: @
     let good_src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let ok_l: bool = |index|::scan_file(@good_src[..], ts, prog) && |lower|::lower_machine(@good_src[..], prog, 1, ts, ir);
     |chk|::reset_check_state(cs); // cs.ok = false!
-    let r2: bool = ok_l && !|emit|::emit_x64(ir, cs, out) && !out.ok && out.len == 0;
+    let r2: bool = ok_l && !|emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && !out.ok && out.len == 0;
 
     r1 && r2
 }
@@ -79,11 +79,11 @@ machine test_emit_multi_machine_call(ts: @mutable |lex|::TokenStream, prog: @mut
     let ok1: bool = ok0
         && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append(ir, cs, out);
+        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
     let ok2: bool = ok1
         && |lower|::lower_machine(@src[..], prog, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append(ir, cs, out);
+        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
     let ok3: bool = ok2 && |emit|::patch_call_fixups(out);
     ok3
         && out.ok
@@ -101,7 +101,7 @@ machine test_emit_data_record(ts: @mutable |lex|::TokenStream, prog: @mutable |a
     let ok: bool = |index|::scan_file(@src[..], ts, prog)
         && |lower|::lower_machine(@src[..], prog, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64(ir, cs, out);
+        && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
     ok && out.ok && out.len > 100 && out.len < 512 && out.bytes[0] == 85
 }
 
@@ -118,7 +118,7 @@ machine test_emit_const_ops_and_casts(ts: @mutable |lex|::TokenStream, prog: @mu
     let ok: bool = |index|::scan_file(@src[..], ts, prog)
         && |lower|::lower_machine(@src[..], prog, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64(ir, cs, out);
+        && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
     ok && out.ok && out.len > 80 && out.bytes[0] == 85
 }
 
@@ -128,6 +128,41 @@ machine test_emit_shifts_and_logic(ts: @mutable |lex|::TokenStream, prog: @mutab
     let s2: [u8; 44] = "machine lg(a: bool) -> bool { !a || true }  ";
     let ok2: bool = compile_full(@s2[..], ts, prog, ir, cs, out) && out.ok && out.len > 40;
     ok1 && ok2
+}
+
+machine test_emit_win64_and_sysv64_stack_args(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
+    // 1. Positive SysV64 8-arg call (>6 stack args: rdi..r9 + [rbp+16], [rbp+24]):
+    let s8: [u8; 252] = "machine sum8(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> u64 requires a <= 10, b <= 10, c <= 10, d <= 10, e <= 10, f <= 10, g <= 10, h <= 10 { a + b + c + d + e + f + g + h } machine main() -> u64 { sum8(1, 2, 3, 4, 5, 6, 7, 8) }";
+    |emit|::reset_output(out);
+    let ok_s8: bool = |index|::scan_file(@s8[..], ts, prog)
+        && |lower|::lower_machine(@s8[..], prog, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out)
+        && |lower|::lower_machine(@s8[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out)
+        && |emit|::patch_call_fixups(out)
+        && out.ok && out.fixup_count == 1;
+
+    // 2. Positive Win64 6-arg call (>4 stack args: rcx..r9 + [rsp+32], [rsp+40]):
+    let s6: [u8; 204] = "machine sum6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 requires a <= 10, b <= 10, c <= 10, d <= 10, e <= 10, f <= 10 { a + b + c + d + e + f } machine main() -> u64 { sum6(1, 2, 3, 4, 5, 6) }";
+    |emit|::reset_output(out);
+    let ok_w6: bool = |index|::scan_file(@s6[..], ts, prog)
+        && |lower|::lower_machine(@s6[..], prog, 1, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
+        && |lower|::lower_machine(@s6[..], prog, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
+        && |emit|::patch_call_fixups(out)
+        && out.ok && out.fixup_count == 1;
+
+    // 3. Negative twin: wrong arg count (5 args to 6-arg sum6) -> MUST REJECT!
+    let bad6: [u8; 201] = "machine sum6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 requires a <= 10, b <= 10, c <= 10, d <= 10, e <= 10, f <= 10 { a + b + c + d + e + f } machine main() -> u64 { sum6(1, 2, 3, 4, 5) }";
+    let ok_neg: bool = |index|::scan_file(@bad6[..], ts, prog)
+        && !|lower|::lower_machine(@bad6[..], prog, 2, ts, ir);
+
+    ok_s8 && ok_w6 && ok_neg
 }
 
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool {
@@ -142,4 +177,5 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::
         && test_emit_array_and_borrow(ts, prog, ir, cs, out)
         && test_emit_const_ops_and_casts(ts, prog, ir, cs, out)
         && test_emit_shifts_and_logic(ts, prog, ir, cs, out)
+        && test_emit_win64_and_sysv64_stack_args(ts, prog, ir, cs, out)
 }
