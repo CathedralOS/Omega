@@ -15,7 +15,7 @@ use semantic_vocabulary::{IntegerMathTerm, Proposition, PropositionContext, Scal
 use std::cmp::Ordering;
 pub use terminal_psi::PrimitiveJudgment;
 
-mod bitwise_equality;
+mod bitwise_relation;
 
 pub fn decide_primitive(
     context: &PropositionContext,
@@ -64,16 +64,16 @@ pub fn decide_primitive(
                     _ => !ordering.is_gt(),
                 }
             });
-            if exact {
-                true
-            } else if let Some((left, right)) = proposition.as_equal() {
-                crate::integer_rules::wrapping_equality::equal(left, right)
+            exact
+                || match proposition.as_equal() {
+                    Some((left, right)) => {
+                        crate::integer_rules::wrapping_equality::equal(left, right)
+                            .map_err(KernelError::ClosedIntegerEvaluation)?
+                    }
+                    None => false,
+                }
+                || bitwise_relation::establishes(proposition)
                     .map_err(KernelError::ClosedIntegerEvaluation)?
-                    || bitwise_equality::equal(left, right)
-                        .map_err(KernelError::ClosedIntegerEvaluation)?
-            } else {
-                false
-            }
         }
         (
             PrimitiveJudgment::ClosedIntegerRelation,
