@@ -4303,19 +4303,12 @@ impl<'a> KnowledgeIndex<'a> {
         }
     }
 
-    /// The dominating hypotheses connected to `values` (plus value-free facts).
-    /// Used by `joins::argument_bounds` so large machines do not build a
-    /// `Prover` over hundreds of unrelated facts on every join arrival.
-    pub(crate) fn narrowed_for_values(
+    fn collect_narrowed_for_values(
         &mut self,
         graph: &Graph,
-        tables: &MachineTables,
-        id: MachineId,
-        concerns: Construct,
         point: ProgramPoint,
         values: &[ValueId],
-    ) -> Checked<Hypotheses> {
-        self.check_bad_rows(graph, tables, id, concerns, point)?;
+    ) -> Checked<()> {
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
         let used_start = used_dom.traversal_start();
         if self.stamp == u32::MAX {
@@ -4371,7 +4364,126 @@ impl<'a> KnowledgeIndex<'a> {
             }
         }
         self.kept_rows.sort_unstable();
+        Ok(())
+    }
+
+    /// The dominating hypotheses connected to `values` (plus value-free facts).
+    /// Used by `joins::argument_bounds` and `result_summaries` so large
+    /// machines do not build a `Prover` over hundreds of unrelated facts.
+    pub(crate) fn narrowed_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<Hypotheses> {
+        self.check_bad_rows(graph, tables, id, concerns, point)?;
+        self.collect_narrowed_for_values(graph, point, values)?;
         Ok(self.materialize(&self.kept_rows))
+    }
+
+    /// Dominating `(assumptions, axioms)` connected to `values` without
+    /// rejecting rigid-value rows, used by `entry_inputs::derived`.
+    pub(crate) fn narrowed_raw_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
+        self.collect_narrowed_for_values(graph, point, values)?;
+        let mut assumptions = Vec::new();
+        let mut axioms = Vec::new();
+        for &row_idx in &self.kept_rows {
+            let idx = row_idx as usize;
+            let row = tables
+                .knowledge
+                .get(self.row_ids[idx])
+                .expect("indexed knowledge row");
+            let proposition =
+                tables
+                    .propositions
+                    .checked(row.proposition, id, Construct::Machine)?;
+            if self.row_is_axiom[idx] {
+                axioms.push(proposition);
+            } else {
+                assumptions.push(proposition);
+            }
+        }
+        for &(row_id, available_from) in &self.bad_rows {
+            if !graph.dominates(available_from, point)? {
+                continue;
+            }
+            let row = tables.knowledge.get(row_id).expect("indexed bad row");
+            let proposition =
+                tables
+                    .propositions
+                    .checked(row.proposition, id, Construct::Machine)?;
+            if matches!(row.justification, Justification::OperationSemantics(_)) {
+                axioms.push(proposition);
+            } else {
+                assumptions.push(proposition);
+            }
+        }
+        Ok((assumptions, axioms))
+    }
+
+    /// Dominating leaf conjuncts `(assumptions, axioms)` connected to `values`
+    /// for `entry_inputs::known_at_indexed`.
+    pub(crate) fn narrowed_leaves_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
+        self.collect_narrowed_for_values(graph, point, values)?;
+        let mut assumptions = Vec::new();
+        let mut axioms = Vec::new();
+        for &row_idx in &self.kept_rows {
+            let idx = row_idx as usize;
+            let row = tables
+                .knowledge
+                .get(self.row_ids[idx])
+                .expect("indexed knowledge row");
+            let premises = if self.row_is_axiom[idx] {
+                &mut axioms
+            } else {
+                &mut assumptions
+            };
+            if !tables.propositions.conjuncts(row.proposition, premises) {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Machine,
+                    "identity is past the end of this machine's table",
+                ));
+            }
+        }
+        for &(row_id, available_from) in &self.bad_rows {
+            if !graph.dominates(available_from, point)? {
+                continue;
+            }
+            let row = tables.knowledge.get(row_id).expect("indexed bad row");
+            let premises = if matches!(row.justification, Justification::OperationSemantics(_)) {
+                &mut axioms
+            } else {
+                &mut assumptions
+            };
+            if !tables.propositions.conjuncts(row.proposition, premises) {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Machine,
+                    "identity is past the end of this machine's table",
+                ));
+            }
+        }
+        Ok((assumptions, axioms))
     }
 }
 
