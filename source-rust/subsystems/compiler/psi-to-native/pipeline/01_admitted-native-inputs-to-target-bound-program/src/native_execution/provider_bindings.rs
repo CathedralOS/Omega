@@ -86,7 +86,7 @@ pub(super) fn bind(
     let module = artifact.semantic_module();
     provider_admission::validate_task_activations(
         artifact.view(),
-        scope.reach(),
+        &scope,
         &proposal.providers().selection,
         proposal.scope_source().root().target(),
     )?;
