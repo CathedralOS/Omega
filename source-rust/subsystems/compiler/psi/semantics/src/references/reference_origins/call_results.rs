@@ -67,17 +67,11 @@ impl ReferenceCallSource {
             crate::structural_declaration(types.clone(), identity)
                 .filter(|declaration| declaration.scalar_restriction.is_none())
                 .and_then(|declaration| match declaration.shape {
-                    terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar) => {
-                        Some(scalar)
-                    }
+                    terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar) => Some(scalar),
                     _ => None,
                 })
         };
-        if !crate::scalar_reference_view_admits(
-            access,
-            scalar(endpoint)?,
-            scalar(expected)?,
-        ) {
+        if !crate::scalar_reference_view_admits(access, scalar(endpoint)?, scalar(expected)?) {
             return None;
         }
         let mut suffix = self.suffix.clone();
@@ -137,11 +131,9 @@ pub fn bind_reference_call_results<'types>(
                             continue;
                         }
                     };
-                    let argument_index = terminal_psi::structural_parameter_position(
-                        parameters,
-                        origin.place,
-                    )
-                    .ok_or("returned origin names no formal input")?;
+                    let argument_index =
+                        terminal_psi::structural_parameter_position(parameters, origin.place)
+                            .ok_or("returned origin names no formal input")?;
                     let parameter = &parameters[argument_index];
                     let binding = super::bind_reference_origin(
                         types.clone(),
@@ -194,14 +186,12 @@ pub(crate) fn bind_public_reference_call_results<'types>(
     let mut results: Vec<ReferenceCallResult> = Vec::new();
     let declared_result = slot.result();
     let leaves = match declared_result.as_ref() {
-        terminal_psi::BoundaryMachineResult::Structural(result) => {
-            super::borrowed_result_leaves(
-                types.clone(),
-                result.structural_type,
-                result.multiplicity,
-                slot.maximum_reference_leaves(),
-            )?
-        }
+        terminal_psi::BoundaryMachineResult::Structural(result) => super::borrowed_result_leaves(
+            types.clone(),
+            result.structural_type,
+            result.multiplicity,
+            slot.maximum_reference_leaves(),
+        )?,
         _ => Vec::new(),
     };
     for leaf in leaves
@@ -211,9 +201,7 @@ pub(crate) fn bind_public_reference_call_results<'types>(
         for region in slot.reference_regions(&leaf.path) {
             let region = region?;
             let index = match region.origin {
-                TerminalDynamicReferenceOrigin::Parameter { argument_index } => {
-                    argument_index
-                }
+                TerminalDynamicReferenceOrigin::Parameter { argument_index } => argument_index,
                 TerminalDynamicReferenceOrigin::Invocation { carrier_type } => {
                     let path = region
                         .source_path
@@ -221,10 +209,8 @@ pub(crate) fn bind_public_reference_call_results<'types>(
                         .cloned()
                         .map(ReferenceOriginProjection::Exact)
                         .collect::<Vec<_>>();
-                    let endpoint =
-                        reference_origin_type(types.clone(), carrier_type, &path).ok_or(
-                            "dynamic invocation reference origin has no typed endpoint",
-                        )?;
+                    let endpoint = reference_origin_type(types.clone(), carrier_type, &path)
+                        .ok_or("dynamic invocation reference origin has no typed endpoint")?;
                     let candidate = ReferenceCallSource {
                         origin: ReferenceCallOrigin::Invocation {
                             carrier_type,
@@ -259,9 +245,8 @@ pub(crate) fn bind_public_reference_call_results<'types>(
                 .cloned()
                 .map(ReferenceOriginProjection::Exact)
                 .collect::<Vec<_>>();
-            let endpoint =
-                reference_origin_type(types.clone(), parameter_type, &origin_path)
-                    .ok_or("dynamic returned region has no typed input endpoint")?;
+            let endpoint = reference_origin_type(types.clone(), parameter_type, &origin_path)
+                .ok_or("dynamic returned region has no typed input endpoint")?;
             let source_path = crate::reference_source_storage_path(
                 types.clone(),
                 parameter_type,
@@ -283,9 +268,7 @@ pub(crate) fn bind_public_reference_call_results<'types>(
                 endpoint,
                 extent: ReferenceOriginExtent::WithinRegion,
             };
-            if let Some(result) =
-                results.iter_mut().find(|result| result.path == region.path)
-            {
+            if let Some(result) = results.iter_mut().find(|result| result.path == region.path) {
                 result.sources.push(candidate);
             } else {
                 results.push(ReferenceCallResult {

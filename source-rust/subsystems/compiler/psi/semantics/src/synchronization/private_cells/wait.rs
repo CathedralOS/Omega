@@ -1,8 +1,8 @@
 //! Apply the selected machine's retry condition to this call's borrowed storage.
 
+use super::super::progress::comparison::Evidence;
 use super::super::progress::{ProgressFailure, ProgressScope, ScalarFact};
 use super::super::spin::Subject;
-use super::super::progress::comparison::Evidence;
 use super::super::spin::{
     CellUpdate, Observation, Operand, SpinCondition, SpinWait, Trip, WaitRule,
 };
@@ -130,9 +130,13 @@ pub(super) fn apply(
                     {
                         return Ok(literal);
                     }
-                    Err(classify_entries(memory, &location, ty, requirements, |_, _| {
-                        Some(ProgressFailure::Unproved)
-                    }))
+                    Err(classify_entries(
+                        memory,
+                        &location,
+                        ty,
+                        requirements,
+                        |_, _| Some(ProgressFailure::Unproved),
+                    ))
                 },
                 |operand| resolve(operand)?.literal(),
             );
@@ -171,7 +175,11 @@ pub(super) fn classify(
     );
     if observation == Observation::Unproved
         && (pivot_input.is_some_and(ScalarFact::awaits_provider)
-            || update.is_some_and(|update| update.try_map(|word| (!word.awaits_provider()).then_some(word)).is_none()))
+            || update.is_some_and(|update| {
+                update
+                    .try_map(|word| (!word.awaits_provider()).then_some(word))
+                    .is_none()
+            }))
     {
         Observation::PendingProvider
     } else {

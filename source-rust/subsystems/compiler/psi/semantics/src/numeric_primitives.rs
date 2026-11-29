@@ -97,10 +97,7 @@ pub fn declaration_path(meaning: NumericIntrinsic) -> Result<String, &'static st
                 domain,
                 ArithmeticDomain::Saturating | ArithmeticDomain::Trapping
             ) && source.is_float()
-                && matches!(
-                    target,
-                    numerics::intrinsics::NumericType::Integer(_)
-                )) =>
+                && matches!(target, numerics::intrinsics::NumericType::Integer(_))) =>
         {
             Ok(format!(
                 "{}::from_{}",
@@ -170,11 +167,11 @@ pub fn ensures(meaning: NumericIntrinsic) -> Result<Vec<Proposition>, &'static s
             relation,
         ))]);
     }
-    use numerics::intrinsics::NumericType;
     use numerics::float_semantics::{
         FloatSemanticOperation,
         FloatSemanticValueKind::{Format, Integer, Meaning},
     };
+    use numerics::intrinsics::NumericType;
     let semantic = match meaning {
         NumericIntrinsic::Conversion {
             source,
@@ -276,8 +273,8 @@ fn integer_conversion(
     numerics::integer_carrier::FixedInteger,
     numerics::arithmetic::ArithmeticDomain,
 )> {
-    use numerics::intrinsics::NumericType;
     use numerics::arithmetic::ArithmeticDomain;
+    use numerics::intrinsics::NumericType;
     match meaning {
         NumericIntrinsic::Conversion {
             source: NumericType::F32 | NumericType::F64,
@@ -385,8 +382,9 @@ pub fn result_scalar_type(meaning: NumericIntrinsic) -> Result<ScalarType, &'sta
         .ok_or("numeric primitive has no scalar signature")?;
     match signature.result {
         NumericResult::Boolean => Ok(ScalarType::Boolean),
-        NumericResult::Primitive(carrier) => ScalarType::from_numeric_type(carrier)
-            .ok_or("numeric primitive has no scalar result"),
+        NumericResult::Primitive(carrier) => {
+            ScalarType::from_numeric_type(carrier).ok_or("numeric primitive has no scalar result")
+        }
         NumericResult::FloatClass => Err("numeric primitive has a structural result"),
     }
 }

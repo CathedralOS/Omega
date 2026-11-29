@@ -26,8 +26,7 @@ pub fn byte_predicate_equation(
             )?;
             if !matches!(declaration.shape, StructuralTypeShape::ByteSequence(_))
                 && !(matches!(declaration.shape, StructuralTypeShape::FixedArray { .. })
-                    && crate::fixed_byte_extent(structural_types.iter(), declaration.id)
-                        .is_some())
+                    && crate::fixed_byte_extent(structural_types.iter(), declaration.id).is_some())
             {
                 return None;
             }

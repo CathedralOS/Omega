@@ -234,6 +234,18 @@ impl DescriptorRowFamily {
     fn adapted(&self, slot: usize) -> Option<&DescriptorMachine> {
         self.by_slot.get(slot)?.get()?.as_ref().ok()
     }
+
+    fn invalidate_slots(&mut self, slots: &[usize]) {
+        if slots.is_empty() {
+            return;
+        }
+        self.identity = RowFamilyIdentity::next();
+        for &slot in slots {
+            if let Some(entry) = self.by_slot.get_mut(slot) {
+                *entry = OnceLock::new();
+            }
+        }
+    }
 }
 
 /// The descriptor rows of one closure.
@@ -475,6 +487,19 @@ pub struct ModuleAnalyses<'m> {
     package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
 }
 
+/// Owned, lifetime-free caches detached from a `ModuleAnalyses` so a caller
+/// editing a few machine bodies in place can rebind them to the updated module
+/// and invalidate only the edited machines' adapted descriptor rows.
+pub struct ReusableModuleAnalyses {
+    tracks_native_addresses: bool,
+    machine_slots: MachineSlots,
+    rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
+    type_permissions: crate::plain_affine::TypePermissions,
+    clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
+    callable_values: OnceLock<Result<CallableValueRows, CallableValuePreparationError>>,
+    package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
+}
+
 impl<'m> ModuleAnalyses<'m> {
     /// Refuses a module that declares one machine identity twice.
     pub fn new(module: &'m TerminalModule) -> Result<Self, DescriptorGraphError> {
@@ -500,6 +525,58 @@ impl<'m> ModuleAnalyses<'m> {
             type_permissions: crate::plain_affine::TypePermissions::new(),
             callable_values: OnceLock::new(),
             package_sites: OnceLock::new(),
+        })
+    }
+
+    /// Detach the lifetime-free caches before mutating specific machine bodies.
+    pub fn into_reusable(self) -> ReusableModuleAnalyses {
+        ReusableModuleAnalyses {
+            tracks_native_addresses: self.tracks_native_addresses,
+            machine_slots: self.machine_slots,
+            rows: self.rows,
+            type_permissions: self.type_permissions,
+            clause_operations: self.clause_operations,
+            callable_values: self.callable_values,
+            package_sites: self.package_sites,
+        }
+    }
+
+    /// Rebind detached caches to `module` after editing only `mutated_slots`
+    /// (indices into `module.machines`). Unedited machines keep their adapted
+    /// descriptor rows; edited slots are cleared and given a fresh family ID.
+    pub fn from_reusable(
+        module: &'m TerminalModule,
+        mut carried: ReusableModuleAnalyses,
+        mutated_slots: &[usize],
+    ) -> Result<Self, DescriptorGraphError> {
+        if module.machines.len() != carried.machine_slots.by_id.len() {
+            return Self::new(module);
+        }
+        for family in &mut carried.rows {
+            if let Some(family) = family.get_mut() {
+                family.invalidate_slots(mutated_slots);
+            }
+        }
+        let roster = carried
+            .machine_slots
+            .by_id
+            .iter()
+            .map(|(_, slot)| &module.machines[*slot])
+            .collect();
+        Ok(Self {
+            tracks_native_addresses: carried.tracks_native_addresses,
+            module,
+            machine_slots: carried.machine_slots,
+            roster,
+            zeroed_cases: ZeroedCases::new(&module.types.structural_types),
+            dynamic_slots: OnceLock::new(),
+            clause_operations: carried.clause_operations,
+            rows: carried.rows,
+            replays: OnceLock::new(),
+            fences: crate::plain_affine::CallFences::new(module),
+            type_permissions: carried.type_permissions,
+            callable_values: carried.callable_values,
+            package_sites: carried.package_sites,
         })
     }
 

@@ -102,9 +102,7 @@ fn inline_byte_field_capacity<'types>(
             });
     }
     let field = runtime_structural_field(types, root_type, &argument.path)?;
-    if access != StructuralAccess::SharedBorrow
-        && !field.field_type.byte_predicates().is_empty()
-    {
+    if access != StructuralAccess::SharedBorrow && !field.field_type.byte_predicates().is_empty() {
         return None;
     }
     match field.field_type.byte_sequence_carrier()? {

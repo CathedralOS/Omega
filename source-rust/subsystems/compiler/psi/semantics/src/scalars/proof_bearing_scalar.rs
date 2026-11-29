@@ -12,14 +12,14 @@ use terminal_psi::{Operation, OperationKind};
 
 use crate::{
     OperationSemanticError, ScalarLeafCrashPolicy, ScalarLeafDenotation, ScalarLeafFactShape,
-    ScalarLeafFrontierPolicy, ScalarLeafGoalShape, ScalarLeafOperandShape,
-    ScalarLeafResultShape, ScalarLeafSchema, ScalarLeafWorkPolicy, ValueTypes,
+    ScalarLeafFrontierPolicy, ScalarLeafGoalShape, ScalarLeafOperandShape, ScalarLeafResultShape,
+    ScalarLeafSchema, ScalarLeafWorkPolicy, ValueTypes,
 };
 
 pub(crate) mod canonical_goal;
+use crate::operations::OperationSemanticTag;
 use crate::scalars::scalar_leaf_semantics::integer_type;
 use crate::scalars::scalar_leaf_semantics::value_term;
-use crate::operations::OperationSemanticTag;
 pub use canonical_goal::CanonicalScalarGoal;
 
 pub(crate) type ProofBearingScalarLeafSchema = ScalarLeafSchema;
@@ -80,9 +80,7 @@ pub(crate) const fn proof_bearing_integer_policy_binding(
     Some(ProofBearingIntegerPolicyBinding { primitive, policy })
 }
 
-fn catalog_goal_shape(
-    binding: ProofBearingIntegerPolicyBinding,
-) -> Option<ScalarLeafGoalShape> {
+fn catalog_goal_shape(binding: ProofBearingIntegerPolicyBinding) -> Option<ScalarLeafGoalShape> {
     let bridge = binding.bridge();
     match (binding.primitive, bridge.formation_conditions) {
         (
@@ -281,9 +279,7 @@ enum ProofBearingInputs {
     Binary(ValueId, ValueId),
 }
 
-fn proof_bearing_inputs(
-    operation: &OperationKind,
-) -> Option<(ProofBearingInputs, ObligationId)> {
+fn proof_bearing_inputs(operation: &OperationKind) -> Option<(ProofBearingInputs, ObligationId)> {
     match operation {
         OperationKind::IntegerExactCast {
             operand,

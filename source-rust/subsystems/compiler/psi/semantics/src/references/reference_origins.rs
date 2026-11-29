@@ -45,9 +45,9 @@ impl ReferenceOriginBinding<'_> {
             )
             && self.source.path.split_last().is_some_and(|(last, prefix)| {
                 *last == StructuralPathSegment::Referent
-                    && crate::runtime_structural_path_tip(types, root, prefix).is_some_and(
-                        |row| matches!(row.shape, StructuralTypeShape::Reference { .. }),
-                    )
+                    && crate::runtime_structural_path_tip(types, root, prefix).is_some_and(|row| {
+                        matches!(row.shape, StructuralTypeShape::Reference { .. })
+                    })
             })
     }
 }
@@ -125,22 +125,17 @@ fn reference_origin_refines<'types>(
     match allowed.extent {
         Projected => actual.extent == Projected && actual.path.len() == allowed.path.len(),
         WithinRegion => {
-            for (position, projection) in
-                actual.path.iter().enumerate().skip(allowed.path.len())
-            {
+            for (position, projection) in actual.path.iter().enumerate().skip(allowed.path.len()) {
                 if !matches!(
                     projection,
-                    Exact(
-                        StructuralPathSegment::Referent | StructuralPathSegment::FixedIndex(_)
-                    ) | Element
+                    Exact(StructuralPathSegment::Referent | StructuralPathSegment::FixedIndex(_))
+                        | Element
                 ) {
                     continue;
                 }
-                let Some(endpoint) = captured_reference_origin_type(
-                    types.clone(),
-                    root,
-                    &actual.path[..position],
-                ) else {
+                let Some(endpoint) =
+                    captured_reference_origin_type(types.clone(), root, &actual.path[..position])
+                else {
                     return false;
                 };
                 let Some(declaration) = types.clone().find(|row| row.id == endpoint) else {
@@ -149,10 +144,7 @@ fn reference_origin_refines<'types>(
                 match projection {
                     Exact(StructuralPathSegment::Referent) => {
                         if position + 1 != actual.path.len()
-                            || matches!(
-                                declaration.shape,
-                                StructuralTypeShape::Reference { .. }
-                            )
+                            || matches!(declaration.shape, StructuralTypeShape::Reference { .. })
                         {
                             return false;
                         }
@@ -310,9 +302,9 @@ pub(crate) fn captured_reference_origin_type<'types>(
     let geometry = path
         .iter()
         .map(|projection| match projection {
-            ReferenceOriginProjection::Exact(StructuralPathSegment::RuntimeIndex {
-                ..
-            }) => ReferenceOriginProjection::Element,
+            ReferenceOriginProjection::Exact(StructuralPathSegment::RuntimeIndex { .. }) => {
+                ReferenceOriginProjection::Element
+            }
             _ => projection.clone(),
         })
         .collect::<Vec<_>>();

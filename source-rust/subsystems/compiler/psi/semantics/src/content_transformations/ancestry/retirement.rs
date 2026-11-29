@@ -1,4 +1,3 @@
-
 use super::{OriginTraversal, call_input_origins};
 use semantic_vocabulary::{BlockId, ClaimId, ContentProjectionIdentity, PlaceId};
 use terminal_psi::{
@@ -98,10 +97,7 @@ fn retain_claim(
     Ok(())
 }
 
-fn produced_claim(
-    operation: &Operation,
-    identity: ClaimId,
-) -> Result<ClaimLocation, &'static str> {
+fn produced_claim(operation: &Operation, identity: ClaimId) -> Result<ClaimLocation, &'static str> {
     let result = operation
         .result
         .as_structural()
@@ -145,22 +141,16 @@ fn advance_owned_frontier(
             }
             for input in &derived.inputs {
                 traversal.visit()?;
-                if let Some(claim) =
-                    frontier.iter().find(|claim| claim.identity == input.claim)
-                {
+                if let Some(claim) = frontier.iter().find(|claim| claim.identity == input.claim) {
                     let root = super::super::place_type(machine, input.subject.root)
-                        .ok_or(
-                            "nominal retirement transformation lacks its current carrier",
-                        )?;
+                        .ok_or("nominal retirement transformation lacks its current carrier")?;
                     let path = super::super::structural_path(
                         module.types.structural_types.iter(),
                         &module.identities,
                         root,
                         &input.subject.segments,
                     )
-                    .ok_or(
-                        "nominal retirement transformation lacks its exact typed path",
-                    )?;
+                    .ok_or("nominal retirement transformation lacks its exact typed path")?;
                     if claim.place != input.subject.root || claim.path != path {
                         return Err(
                             "nominal retirement transformation names another current subject",
@@ -200,13 +190,8 @@ fn advance_owned_frontier(
             let mut returned = Vec::new();
             if let Some(result) = operation.result.as_structural() {
                 for output in &result.claims {
-                    let inputs = call_input_origins(
-                        module,
-                        operation,
-                        output.claim,
-                        projection,
-                        traversal,
-                    )?;
+                    let inputs =
+                        call_input_origins(module, operation, output.claim, projection, traversal)?;
                     returned.push((output.claim, inputs));
                 }
             }
@@ -225,9 +210,7 @@ fn advance_owned_frontier(
                     .kind
                     .structural_arguments()
                     .get(transfer.argument_index as usize)
-                    .ok_or(
-                        "nominal retirement transfer has no actual structural operand",
-                    )?;
+                    .ok_or("nominal retirement transfer has no actual structural operand")?;
                 let mut actual_path = argument.path.clone();
                 actual_path.extend_from_slice(&transfer.path);
                 if argument.access != StructuralAccess::Owned
@@ -272,9 +255,9 @@ fn advance_owned_frontier(
         }
         if let OperationKind::StoreStructuralField { value, .. } = &operation.kind
             && value.access == StructuralAccess::Owned
-            && frontier.iter().any(|claim| {
-                claim.place == value.place && claim.path.starts_with(&value.path)
-            })
+            && frontier
+                .iter()
+                .any(|claim| claim.place == value.place && claim.path.starts_with(&value.path))
         {
             return Err(
                 "borrowed-storage custody exit needs its own exact restoration evidence, not a nominal-disposal inference",
@@ -341,16 +324,12 @@ fn apply_nominal_disposals(
                         .next()
                         .ok_or("owned cleanup omits a live independent claim")?;
                     if transfers.next().is_some() || transfer.argument_index != 0 {
-                        return Err(
-                            "owned cleanup duplicates or misroutes its input claim",
-                        );
+                        return Err("owned cleanup duplicates or misroutes its input claim");
                     }
                     let mut path = cleanup.subject.path.clone();
                     path.extend_from_slice(&transfer.path);
                     if path != claim.path {
-                        return Err(
-                            "owned cleanup transfers a different current claim subject",
-                        );
+                        return Err("owned cleanup transfers a different current claim subject");
                     }
                     if !entry_claim_is_retired(
                         module,
@@ -377,9 +356,7 @@ fn apply_nominal_disposals(
                     claim.place == discard.place
                         && crate::structural_paths_may_overlap(&claim.path, &discard.path)
                 }) {
-                    return Err(
-                        "claim-free residual disposal cannot discharge a nominal claim",
-                    );
+                    return Err("claim-free residual disposal cannot discharge a nominal claim");
                 }
             }
         }
@@ -448,12 +425,8 @@ fn entry_claim_is_retired(
     {
         return Ok(*result);
     }
-    if traversal.retirement_active.contains(&key)
-        || traversal.retirement_active.len() >= 128
-    {
-        return Err(
-            "nominal retirement call graph is circular or exceeds its receiving depth",
-        );
+    if traversal.retirement_active.contains(&key) || traversal.retirement_active.len() >= 128 {
+        return Err("nominal retirement call graph is circular or exceeds its receiving depth");
     }
     let declaration = machine
         .entry_claims
@@ -475,13 +448,9 @@ fn entry_claim_is_retired(
         while let Some((block, mut frontier)) = pending.pop() {
             traversal.visit()?;
             frontier.sort_by_key(|claim| claim.identity);
-            if let Some((_, previous)) =
-                entered.iter().find(|(candidate, _)| *candidate == block)
-            {
+            if let Some((_, previous)) = entered.iter().find(|(candidate, _)| *candidate == block) {
                 if previous != &frontier {
-                    return Err(
-                        "nominal retirement frontier differs across incoming paths",
-                    );
+                    return Err("nominal retirement frontier differs across incoming paths");
                 }
                 continue;
             }
@@ -550,12 +519,7 @@ fn entry_claim_is_retired(
                         projection,
                         traversal,
                     )?;
-                    bind_successor_claims(
-                        machine,
-                        *target,
-                        structural_arguments,
-                        &mut frontier,
-                    )?;
+                    bind_successor_claims(machine, *target, structural_arguments, &mut frontier)?;
                     pending.push((*target, frontier));
                 }
                 Terminator::Conditional {
