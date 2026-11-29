@@ -228,8 +228,6 @@ pub(crate) fn declare(
 ) -> Result<Vec<(MachineId, PreparedApplication)>, DeclarationError> {
     let machines = &program.symbols;
     let signatures = &program.signatures;
-    let requirement_sources = &program.declaration_sources;
-    let requirement_signatures = &program.declaration_signatures;
     let sources = program.exact_toolchain_sources();
     // A service is committed to by its portable identity, never by its
     // module-local number.
@@ -598,12 +596,12 @@ pub(crate) fn declare(
                 .declaration_representatives
                 .get(contract.id)
                 .ok_or("public contract lost its source representative")?;
-            let requirement = *requirement_sources
+            let row = program
+                .declarations
                 .get(original)
                 .ok_or("public contract lost its source declaration coordinate")?;
-            let signature = requirement_signatures
-                .get(original)
-                .ok_or("public contract lost its exact source signature")?;
+            let requirement = row.source;
+            let signature = &row.signature;
             let reach = identities_of(&contract.published_service_ceiling)?;
             let entries = identities_of(&contract.published_synchronous_entries)?;
             let (_, declaration, _) = trait_requirement(
