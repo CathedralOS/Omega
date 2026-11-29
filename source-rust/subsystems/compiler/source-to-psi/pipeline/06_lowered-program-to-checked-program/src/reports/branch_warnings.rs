@@ -249,6 +249,7 @@ fn refutation(
         activity,
     );
     let proof = prover.prove(&Proposition::Falsehood).ok()?;
+    artifacts::compile_timings::counters::record_kernel_verification();
     let accepted = verify_obligation(
         context,
         &Obligation {

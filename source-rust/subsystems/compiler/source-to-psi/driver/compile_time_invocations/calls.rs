@@ -215,6 +215,7 @@ impl PreparedBuildMachineProgram {
                 )
             },
             |program, entries| {
+                artifacts::compile_timings::counters::record_compile_time_judgment();
                 let accepted = judge_lowered_source::FrozenSource {
                     program,
                     accounting: Default::default(),
@@ -281,6 +282,7 @@ impl PreparedBuildMachineProgram {
             )
         });
         callers.judge_policies(|program, entries, publication| {
+            artifacts::compile_timings::counters::record_compile_time_judgment();
             let accepted = judge_lowered_source::FrozenSource {
                 program,
                 accounting: Default::default(),
@@ -505,22 +507,25 @@ impl PreparedBuildMachineProgram {
             round_callers::CallerProgram::Checked(layout) => {
                 (layout.accepted, Some(layout.produced))
             }
-            round_callers::CallerProgram::Frozen(program) => (
-                Arc::new(
-                    judge_lowered_source::FrozenSource {
-                        program,
-                        accounting: Default::default(),
-                    }
-                    .judge(
-                        self.caller_compilation(&[typed.caller], &[]),
-                        self.publication,
-                        Default::default(),
-                    )
-                    .ok()?
-                    .accepted,
-                ),
-                None,
-            ),
+            round_callers::CallerProgram::Frozen(program) => {
+                artifacts::compile_timings::counters::record_compile_time_judgment();
+                (
+                    Arc::new(
+                        judge_lowered_source::FrozenSource {
+                            program,
+                            accounting: Default::default(),
+                        }
+                        .judge(
+                            self.caller_compilation(&[typed.caller], &[]),
+                            self.publication,
+                            Default::default(),
+                        )
+                        .ok()?
+                        .accepted,
+                    ),
+                    None,
+                )
+            }
         };
         self.accepted_entry(
             plan.requester,

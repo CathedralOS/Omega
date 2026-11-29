@@ -652,6 +652,9 @@ pub(crate) fn prepare_closure<'source>(
     });
     if let Ok(elaboration) = &mut closure {
         retain_installation_reach(&mut elaboration.module)?;
+        artifacts::compile_timings::counters::record_lowered_machines(
+            elaboration.module.machines.len(),
+        );
     }
     Ok(PreparedClosure {
         typed,

@@ -243,6 +243,7 @@ impl JoinPlan {
     }
 
     pub(crate) fn discard_checked(&self) {
+        artifacts::compile_timings::counters::record_join_plan_discard();
         self.checked.lock().expect("join facts").take();
     }
 
@@ -1348,6 +1349,7 @@ pub(crate) fn check<'a>(
         // Final discharge must issue each arrival's verdict in its final law scope.
         declared
     } else {
+        artifacts::compile_timings::counters::record_join_prepare();
         prepare(
             machine.plan,
             machine.lowered,
