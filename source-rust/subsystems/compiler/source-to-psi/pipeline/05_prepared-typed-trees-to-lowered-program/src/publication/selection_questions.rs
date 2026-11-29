@@ -1035,14 +1035,19 @@ impl TypedReferences for Capture<'_> {
             // also exposes the template, whose clauses are a separate read.
             // So are a template requirement's, which its own check form reads.
             None => {
-                // Walking a trait can encounter closed requirements formed for a
-                // different check form. Their operators belong to the exact
-                // signature view admitted when that form reads the requirement.
-                if !self.admitted.contains(signature.symbol)
-                    && self
-                        .typed
-                        .closed_requirement_application(signature.symbol)
-                        .is_some()
+                // Walking a trait also visits signatures formed for its other
+                // applications. Only an admitted view reads those substituted
+                // parameters. The declaration reads its original signature.
+                let substituted = self
+                    .typed
+                    .trait_machine_signature(signature.symbol)
+                    .is_some_and(|(_, declared)| declared != signature);
+                if substituted
+                    || (!self.admitted.contains(signature.symbol)
+                        && self
+                            .typed
+                            .closed_requirement_application(signature.symbol)
+                            .is_some())
                 {
                     return false;
                 }
