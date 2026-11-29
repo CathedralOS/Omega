@@ -170,14 +170,40 @@ fn mutable_witness_callees_keep_narrow_write_frames() {
             .iter()
             .find_map(|(id, &symbol)| (symbol == program.machine_symbol("update")).then_some(id))
             .expect("the witness calls update");
-        assert_eq!(
-            witness.requirements.contains(&callee),
-            summary,
-            "{assignment}"
-        );
-        assert_eq!(
-            witness.module.machine(callee).unwrap().blocks.is_empty(),
-            summary
-        );
+        let header = witness.module.machine(callee).unwrap();
+        assert!(witness.requirements.contains(&callee));
+        assert!(header.blocks.is_empty());
+        assert!(header.contract.published_writes.is_none());
+        let link = witness
+            .root_witness_callees
+            .iter()
+            .find(|link| link.requirement == callee);
+        assert_eq!(link.is_none(), summary, "{assignment}");
+        if let Some(link) = link {
+            let root = prepared.closure.as_ref().unwrap();
+            assert_eq!(
+                root.machines.get(link.body),
+                Some(&program.machine_symbol("update"))
+            );
+            assert!(!root.module.machine(link.body).unwrap().blocks.is_empty());
+            assert!(link.declaration.is_some());
+            let main = root
+                .machines
+                .iter()
+                .find_map(|(id, &symbol)| (symbol == program.machine_symbol("main")).then_some(id))
+                .unwrap();
+            let mut mismatched = prepared.clone();
+            mismatched.witnesses[0]
+                .as_mut()
+                .unwrap()
+                .root_witness_callees[0]
+                .body = main;
+            use source_compiler::test_support::checking::{CompilationRefusal, judge_compilation};
+            let verdicts = judge_compilation(TerminalCompilation::Prepared(mismatched));
+            assert!(verdicts.iter().any(|verdict| matches!(verdict,
+                Err(CompilationRefusal::Elaboration(refusal))
+                    if refusal.detail.contains("witness helper does not match a checked root body")
+            )));
+        }
     }
 }

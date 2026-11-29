@@ -99,6 +99,43 @@ fn a_mutable_callee_must_establish_the_result_promised_by_its_witness() {
 }
 
 #[test]
+fn a_witness_reuses_only_a_helper_that_establishes_its_field_write() {
+    let package = PackageKeyIdentity::from_digest([0x62; 32]).unwrap();
+    let source = "public data Pair { first: u8; second: u8; }
+        trait Fill { machine fill(pair: @mutable Pair) -> u8 ensures result == PROMISE; }
+        public machine update(pair: @mutable Pair) -> u8 ensures result == 7u8 {
+            ASSIGNMENT
+            pair.first
+        }
+        Impl satisfies Fill {
+            machine fill(pair: @mutable Pair) -> u8 { update(@mutable $pair) }
+        }
+        machine main() {}";
+    for (assignment, promise, establishes) in [
+        ("pair.first = 7u8;", "7u8", true),
+        ("pair.second = 7u8;", "7u8", false),
+        ("", "7u8", false),
+        ("pair.first = 7u8;", "8u8", false),
+    ] {
+        let source = source.replace("ASSIGNMENT", assignment).replace("PROMISE", promise);
+        let (files, root) = captured(package, &source);
+        let result = compile(product(files, root, package, &[]).unwrap(), None);
+        if establishes {
+            result.expect("the helper writes the field it returns");
+        } else {
+            let errors = result.expect_err("the helper must establish its postcondition");
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.message.contains("guarantee")
+                        || error.message.contains("ensures")),
+                "{errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn importing_a_constrained_trait_only_needs_the_clients_dependency_edge() {
     let client = PackageKeyIdentity::from_digest([0x66; 32]).unwrap();
     let library = PackageKeyIdentity::from_digest([0x67; 32]).unwrap();

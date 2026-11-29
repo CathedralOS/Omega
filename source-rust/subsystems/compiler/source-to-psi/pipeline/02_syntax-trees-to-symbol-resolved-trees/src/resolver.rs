@@ -93,6 +93,16 @@ impl ResolutionRequest {
 pub fn resolve_deferred(
     request: ResolutionRequest,
 ) -> Result<DeferredResolvedFrontier, Vec<Diagnostic>> {
+    resolve_deferred_with_entry_files(request, &[])
+}
+
+/// Resolve declarations and the bodies whose authors are already known to
+/// the handoff. Both enter the first resolved frontier, before any consumer
+/// can retain it as a predecessor.
+pub fn resolve_deferred_with_entry_files(
+    request: ResolutionRequest,
+    entry_files: &[source_text::SourceId],
+) -> Result<DeferredResolvedFrontier, Vec<Diagnostic>> {
     if let Some(sources) = request.sources.as_deref() {
         sources
             .validate_logical_filenames()
@@ -123,6 +133,13 @@ pub fn resolve_deferred(
     };
     let run = |lowerer: &mut Lowerer, syntax: &SyntaxTrees| -> Result<(), Vec<Diagnostic>> {
         index_declarations(lowerer, syntax)?;
+        if !entry_files.is_empty() {
+            lowerer.sources.clone_from(&sources);
+            lowerer
+                .source_scoped_top_level_bindings
+                .clone_from(&bindings);
+            deferred_bodies::complete_entry_files(lowerer, syntax, entry_files)?;
+        }
         finish_resolution(lowerer, syntax, &[])
     };
     let lowerer = if completes_equations {

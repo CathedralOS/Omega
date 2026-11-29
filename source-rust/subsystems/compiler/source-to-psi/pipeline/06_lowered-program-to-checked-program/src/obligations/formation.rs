@@ -411,7 +411,6 @@ impl ReplayScope<'_> {
         // This publisher also forms the complete replacement before use.
         self.discard_contract_facts();
         let machine = proposal.machine;
-        self.discard_joins(machine);
         crate::result_summaries::publish(self.elaboration, proposal)?;
         if self
             .elaboration

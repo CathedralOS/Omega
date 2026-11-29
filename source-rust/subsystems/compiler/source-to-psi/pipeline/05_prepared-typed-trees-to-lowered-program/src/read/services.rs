@@ -1795,15 +1795,16 @@ impl<'t> Program<'t> {
             return Ok(false);
         }
         // A bodyless requirement invalidates all mutable arguments. The root
-        // must check this callee under its own declared inputs and without a
-        // narrower write frame. The witness still proves its adapter's call.
+        // must check this callee under its declared inputs. Keep any narrower
+        // write frame on the root body. A witness needing its field precision
+        // can still be judged with the concrete callee.
         let mutable = signature
             .borrowed
             .iter()
             .any(|borrowed| borrowed.access == language_core::ReferenceAccess::Mutable);
         if mutable
             && (summaries.mutable_stubs.is_none()
-                || !summary.fixed_inputs_and_full_write_ceiling
+                || summary.fixed_root_body.is_none()
                 || self.rigid
                 || crate::is_generic_template(self.typed, machine)
                 || signature.borrowed.iter().any(|formal| {
@@ -1839,6 +1840,11 @@ impl<'t> Program<'t> {
 
         if mutable && let Some(used) = &summaries.mutable_stubs {
             used.store(true, std::sync::atomic::Ordering::Relaxed);
+            if !summary.fixed_inputs_and_full_write_ceiling
+                && let Some(body) = summary.fixed_root_body
+            {
+                self.root_witness_callees.push((id, body, signature.clone()));
+            }
         }
         let summary_reaches = if matches!(signature.reaches, crate::Ceiling::Inferred) {
             let mut reaches = summary

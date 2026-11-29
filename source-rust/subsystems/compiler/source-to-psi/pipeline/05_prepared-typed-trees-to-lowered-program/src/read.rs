@@ -364,6 +364,7 @@ pub(crate) struct Program<'t> {
     rigid: bool,
     /// The machines that are a requirement's contract with no body.
     pub requirements: Vec<MachineId>,
+    pub(crate) root_witness_callees: Vec<(MachineId, MachineId, crate::body::Signature)>,
     /// Stubbed requirement callees whose original body does not return normally.
     pub(crate) non_returning_requirements: Vec<MachineId>,
     /// Only the ordinary/callable header reader allocates this family. Record
@@ -454,6 +455,13 @@ pub(crate) struct Program<'t> {
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     /// The symbols each record type was resolved from, by the same identity.
     record_sources: IdTable<StructuralTypeId, places::RecordSource>,
+    record_applications: std::collections::BTreeMap<
+        (
+            usize,
+            Option<crate::source_state::type_identity::NormalizedTypeIdentity>,
+        ),
+        Vec<StructuralTypeId>,
+    >,
     package_witnesses: Vec<(SymbolHandle, StructuralTypeId)>,
     pub(crate) package_schemas: Vec<terminal_psi::TerminalPackageSchema>,
     /// The data declarations being resolved, outermost first: a declaration
@@ -684,6 +692,7 @@ impl<'t> Program<'t> {
             readiness: Vec::new(),
             rigid,
             requirements: Vec::new(),
+            root_witness_callees: Vec::new(),
             requirement_headers: Vec::new(),
             fixed_contracts: Vec::new(),
             subject_machines: Vec::new(),
@@ -714,6 +723,7 @@ impl<'t> Program<'t> {
             declared_domains: Vec::new(),
             inhabitation: Default::default(),
             record_sources: IdTable::default(),
+            record_applications: Default::default(),
             package_witnesses: Default::default(),
             package_schemas: Vec::new(),
             resolving: Vec::new(),

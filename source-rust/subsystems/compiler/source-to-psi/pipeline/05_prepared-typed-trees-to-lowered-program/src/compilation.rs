@@ -165,7 +165,7 @@ fn collect_callee_summaries(
             })
             && let Some(&symbol) = prepared.program.machines.get(id)
         {
-            summaries.0.insert(symbol, None);
+            summaries.block(symbol);
         }
     }
     let mut requirements = prepared.program.requirements.clone();
@@ -207,6 +207,12 @@ fn collect_callee_summaries(
                                 })
                         })
                     }),
+                fixed_root_body: (root
+                    && inferred_inputs.binary_search(&id).is_err()
+                    && module
+                        .machine(id)
+                        .is_some_and(|body| !body.blocks.is_empty()))
+                .then_some(id),
                 envelope: envelope.clone(),
                 crash_routes: outcome.crash_routes.clone(),
                 completes_normally: outcome.completes_normally,

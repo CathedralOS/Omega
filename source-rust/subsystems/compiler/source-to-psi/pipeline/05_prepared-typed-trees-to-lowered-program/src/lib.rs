@@ -872,6 +872,7 @@ pub(crate) struct CalleeSummary {
     pub crash_routes: Vec<terminal_psi::CrashRouteBucket>,
     pub completes_normally: bool,
     pub fixed_inputs_and_full_write_ceiling: bool,
+    pub fixed_root_body: Option<MachineId>,
 }
 
 #[derive(Default)]
@@ -890,6 +891,10 @@ impl CalleeSummaries {
                     summary.fixed_inputs_and_full_write_ceiling;
                 summary.fixed_inputs_and_full_write_ceiling =
                     known.fixed_inputs_and_full_write_ceiling;
+                if known.fixed_root_body != summary.fixed_root_body {
+                    known.fixed_root_body = None;
+                    summary.fixed_root_body = None;
+                }
                 if *known != summary {
                     *slot = None;
                 }
@@ -899,6 +904,10 @@ impl CalleeSummaries {
                 self.rows.insert(symbol, Some(summary));
             }
         }
+    }
+
+    pub(crate) fn block(&mut self, symbol: SymbolHandle) {
+        self.rows.insert(symbol, None);
     }
 
     pub(crate) fn merge(&mut self, other: Self) {
@@ -2500,6 +2509,7 @@ fn lower_program_with_parallel<'source>(
             private_inputs: Vec::new(),
             local_results: local_summaries.map_or_else(Vec::new, |local| local.result_contracts),
             requirements: requirements.to_vec(),
+            root_witness_callees: Vec::new(),
             requirement_ceilings,
             selections: Vec::new(),
             applications: Vec::new(),
