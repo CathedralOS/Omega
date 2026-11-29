@@ -87,8 +87,7 @@ pub(crate) fn infer(
         } else {
             1
         };
-        for index in 0..wave_len {
-            let id = ready[index];
+        for &id in ready.iter().take(wave_len) {
             if let Some(predicate) = input_requirement(&sites, &mut incoming, id)? {
                 scope.require(id, predicate, &sites, activity)?;
             }
