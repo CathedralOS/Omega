@@ -223,7 +223,12 @@ fn describe_calls<'module>(
                 .expect("unpoisoned")
                 .take()
                 .unwrap_or((None, Vec::new()));
-            crate::ReplayScope::build_analyses(&elaboration.module, reusable, &invalidated)
+            crate::ReplayScope::build_analyses(
+                &elaboration.module,
+                &elaboration.nominal_calls,
+                reusable,
+                &invalidated,
+            )
         })),
         id,
         &mut tables,

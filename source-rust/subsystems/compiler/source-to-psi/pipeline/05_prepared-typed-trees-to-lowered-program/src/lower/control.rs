@@ -207,8 +207,21 @@ impl Lowering<'_> {
             structural_arguments,
             cleanup_actions,
         })?;
-        if let Some((owner, node)) = source.node() {
-            self.source_folded_calls.push((self.id, edge, owner, node));
+        if let SourceOrigin::AuthoredNode {
+            source_member,
+            owner,
+            node,
+            ..
+        } = source
+        {
+            self.source_folded_calls
+                .push(crate::source_state::SourceCallCorrespondence {
+                    machine: self.id,
+                    source_member,
+                    site: edge,
+                    owner,
+                    source: node,
+                });
         }
         // The edge's `ArrivalInvariant` is minted with every other arrival's
         // (`Lowering::arrivals`), which also lists it on the head's

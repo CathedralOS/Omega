@@ -76,12 +76,12 @@ pub(crate) fn retain_callee_spans(
             lowered.sources.call_targets.push((site, span));
         }
     }
-    for &(_, edge, _, node) in &lowered.source_folded_calls {
-        if let Some(span) = callee_span(node) {
+    for call in &lowered.source_folded_calls {
+        if let Some(span) = callee_span(call.source) {
             lowered
                 .sources
                 .call_targets
-                .push((CallSite::Edge(edge), span));
+                .push((CallSite::Edge(call.site), span));
         }
     }
 }

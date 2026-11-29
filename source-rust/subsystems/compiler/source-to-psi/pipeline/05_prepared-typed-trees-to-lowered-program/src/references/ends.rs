@@ -82,6 +82,7 @@ fn plan_machine_reference_ends(
 /// and each later one is put in `further`.
 pub(crate) fn install(
     module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     tables: &mut CheckTables,
     sources: &mut IdTable<MachineId, MachineSources>,
     further: &mut Vec<terminal_check_tables::Refusal>,
@@ -95,7 +96,7 @@ pub(crate) fn install(
     let mut unsupported: Vec<terminal_check_tables::Refusal> = Vec::new();
     let (candidates, advance, carried) = {
         let module = &*module;
-        let walks = ModuleWalks::from_reusable(module, carried, dirty);
+        let walks = ModuleWalks::from_reusable(module, nominal_calls, carried, dirty);
         let candidates = walks
             .reference_end_candidates()
             .map_err(|error| candidates_refusal(error, sources))?;
@@ -148,6 +149,7 @@ pub(crate) fn install(
     // unchanged for existing operations, so `sources_ref` stays exact during `plan`.
     let (carried, dirty) = crate::lower::machine_order::plan_then_apply_from_advance(
         module,
+        nominal_calls,
         advance,
         carried,
         |walks, machine| plan_machine_reference_ends(walks, machine, &candidates, sources_ref),

@@ -33,6 +33,7 @@ fn build_defaults<'a>(
 
 pub(crate) fn install(
     module: &TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     tables: &mut CheckTables,
     sources: &mut IdTable<MachineId, MachineSources>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
@@ -76,7 +77,8 @@ pub(crate) fn install(
         Some(reusable) => ModuleAnalyses::from_reusable(module, reusable, dirty),
         None => ModuleAnalyses::new(module),
     }
-    .map_err(no_graph)?;
+    .map_err(no_graph)?
+    .with_nominal_calls(nominal_calls);
     let graph = analyses
         .descriptor_closure(DescriptorSlotKind::BorrowedStorage, roots)
         .map_err(no_graph)?;

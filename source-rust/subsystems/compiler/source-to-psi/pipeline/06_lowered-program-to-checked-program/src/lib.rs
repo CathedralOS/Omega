@@ -877,17 +877,18 @@ pub(crate) fn discharge_inner(
     let invalidated = std::mem::take(&mut prepared.invalidated_analyses);
     let module = &elaboration.module;
     let analyses =
-        ReplayScope::build_analyses(module, reusable, &invalidated).map_err(|error| {
-        refusal(
-            RefusalReason::Unsupported,
-            error.machine(),
-            error
-                .operation(module)
-                .map(Construct::Operation)
-                .unwrap_or(Construct::Machine),
-            &error.in_module(module),
-        )
-    })?;
+        ReplayScope::build_analyses(module, &elaboration.nominal_calls, reusable, &invalidated)
+            .map_err(|error| {
+                refusal(
+                    RefusalReason::Unsupported,
+                    error.machine(),
+                    error
+                        .operation(module)
+                        .map(Construct::Operation)
+                        .unwrap_or(Construct::Machine),
+                    &error.in_module(module),
+                )
+            })?;
     let discharged = finish_discharge(
         ElaborationView {
             module: &elaboration.module,
@@ -2374,7 +2375,7 @@ fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     // A consumer re-checking a saved proof decides rows too, so it checks
     // them the same way.
     let normal_guarantees =
-        minted::follow_the_lowered_form(id, module, lowered, tables, types, inhabitation, rows)?;
+        minted::follow_the_lowered_form(id, formed, lowered, tables, types, inhabitation, rows)?;
     theorems::validate(module, lowered, tables, graph)?;
     // A machine check of the module the replays were built from reads the
     // module's analyses. Inference checks a module it is still editing, so
@@ -2415,7 +2416,7 @@ fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 let result = match inference_analyses {
                     Some(batch) => batch,
                     None => {
-                        independent = terminal_semantics::ModuleAnalyses::new(module);
+                        independent = formed.analyses();
                         &independent
                     }
                 };
@@ -2435,6 +2436,7 @@ fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 id,
                 lowered,
                 module,
+                formed.nominal_calls(),
                 graph,
                 type_index,
                 input.storage.clone(),
@@ -2443,6 +2445,7 @@ fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 id,
                 lowered,
                 module,
+                formed.nominal_calls(),
                 graph,
                 tables,
                 types,

@@ -1031,6 +1031,7 @@ fn examine(
         Ok(prepared) => prepared,
         Err(refused) => {
             let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
+                .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
                 .map_err(|error| no_shared_analyses(&elaboration, error))?;
             let _ = check_affine(&elaboration, &analyses, further)?;
             return Err(fall_back_or_defect(
@@ -1042,6 +1043,7 @@ fn examine(
     // rankings are published. Build the shared analyses once here, and let
     // the affine check and every machine check read them.
     let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
+        .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
         .map_err(|error| no_shared_analyses(&elaboration, error))?;
     let (affine_unestablished, verified) = check_affine(&elaboration, &analyses, further)?;
     let finished = crate::finish_discharge(
@@ -1695,7 +1697,9 @@ fn conclude(
     // analyses no longer describe it. One bundle over the edited module
     // serves every machine here. Without one (a machine declared twice),
     // each machine asks alone, as before.
-    let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module).ok();
+    let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
+        .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
+        .ok();
     for machine in &elaboration.module.machines {
         let conditions = match &analyses {
             Some(analyses) => {

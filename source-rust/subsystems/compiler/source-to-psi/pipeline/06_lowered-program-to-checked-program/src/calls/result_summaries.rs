@@ -166,8 +166,12 @@ pub(crate) fn infer(
                 visited.insert(id);
             }
             let (reusable, invalidated) = scope.take_reusable_analyses();
-            let analyses =
-                crate::ReplayScope::build_analyses(&scope.source().module, reusable, &invalidated);
+            let analyses = crate::ReplayScope::build_analyses(
+                &scope.source().module,
+                &scope.source().nominal_calls,
+                reusable,
+                &invalidated,
+            );
             let evaluated: Vec<_> = if wave.len() >= 2 && activity.has_full_search_allowance() {
                 let scope_ref: &crate::ReplayScope<'_> = scope;
                 let unreached_ref: &crate::Unreached = unreached;
@@ -241,8 +245,12 @@ pub(crate) fn infer(
             // One immutable revision serves the whole wave, until the next machine
             // can observe a proposed contract via a direct or indirect call.
             let (reusable, invalidated) = scope.take_reusable_analyses();
-            let analyses =
-                crate::ReplayScope::build_analyses(&scope.source().module, reusable, &invalidated);
+            let analyses = crate::ReplayScope::build_analyses(
+                &scope.source().module,
+                &scope.source().nominal_calls,
+                reusable,
+                &invalidated,
+            );
             let mut dependent = arena::IdSet::new();
             let mut publications = Vec::new();
             while let Some(&id) = remaining.peek() {

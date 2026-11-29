@@ -49,7 +49,7 @@ use crate::body::{CallTarget, Expression, ExpressionKind};
 use crate::source_state::types::{FixedArrayLength, TypeConstraintNode, TypeReferenceNode};
 use crate::{SourceOrigin, Unserved, refuse};
 use semantic_vocabulary::{MachineId, ScalarTerm, StructuralTypeId, ValueId};
-use terminal_check_tables::{Checked, Construct};
+use terminal_check_tables::Checked;
 
 pub(super) struct NominalTypeSource {
     callee: MachineId,
@@ -396,12 +396,10 @@ impl Program<'_> {
     pub(crate) fn publish_nominal_calls(
         &self,
         calls: &[crate::source_state::SourceCallCorrespondence],
-        folded_calls: &[(
-            MachineId,
+        folded_calls: &[crate::source_state::SourceCallCorrespondence<
             semantic_vocabulary::EdgeId,
-            SymbolHandle,
-            crate::source_state::SourceNode,
-        )],
+        >],
+        forwarded: &crate::components::ForwardedConsts,
         module: &mut terminal_psi::TerminalModule,
     ) -> Checked<Vec<terminal_psi::generic_calls::NominalCallType>> {
         use terminal_psi::generic_calls::{NominalCallType, NominalConstArgument};
@@ -422,50 +420,63 @@ impl Program<'_> {
                 })
                 .collect::<Vec<_>>();
             sources.sort_unstable_by_key(|(key, _)| *key);
-            let mut operations = module
+            use terminal_psi::CallSite;
+
+            let targets = module
                 .machines
                 .iter()
                 .flat_map(|machine| {
-                    machine
-                        .operations()
-                        .map(move |operation| ((machine.id, operation.id), operation))
+                    let operations = machine.operations().filter_map(|operation| {
+                        let invocation = operation.declared_invocation()?;
+                        let semantic_vocabulary::TargetMachineCallable::Machine(callee) =
+                            invocation.callee
+                        else {
+                            return None;
+                        };
+                        Some(((machine.id, CallSite::Operation(operation.id)), callee))
+                    });
+                    let tails = machine
+                        .call_formations
+                        .iter()
+                        .filter_map(|call| Some(((machine.id, call.site), call.tail_callee?)));
+                    operations.chain(tails)
                 })
-                .collect::<Vec<_>>();
-            operations.sort_unstable_by_key(|(key, _)| *key);
+                .collect::<std::collections::BTreeMap<_, _>>();
+            let operations = calls.iter().map(|call| {
+                let site = match call.site {
+                    semantic_vocabulary::InvocationSite::Operation(id) => {
+                        Some(CallSite::Operation(id))
+                    }
+                    _ => None,
+                };
+                (call.machine, call.source_member, call.source, site)
+            });
+            let tails = folded_calls.iter().map(|call| {
+                (
+                    call.machine,
+                    call.source_member,
+                    call.source,
+                    Some(CallSite::Edge(call.site)),
+                )
+            });
             let mut result = Vec::new();
-            for call in calls {
-                let key = source_key(call.source_member, call.source);
+            for (machine, member, node, site) in operations.chain(tails) {
+                let key = source_key(member, node);
                 let first = sources.partition_point(|(candidate, _)| *candidate < key);
                 let last = sources.partition_point(|(candidate, _)| *candidate <= key);
                 if first == last {
                     continue;
                 }
-                let semantic_vocabulary::InvocationSite::Operation(operation) = call.site else {
-                    return Err(refuse_at(
-                        call.machine,
-                        Unserved::Call("nominal const call lost its operation coordinate"),
-                    ));
-                };
-                let fault = |detail| {
-                    refuse(
-                        call.machine,
-                        Construct::Operation(operation),
-                        Unserved::Call(detail),
+                let site = site.ok_or_else(|| {
+                    refuse_at(
+                        machine,
+                        Unserved::Call("nominal const call lost its emitted coordinate"),
                     )
-                };
-                let operation = operations
-                    .binary_search_by_key(&(call.machine, operation), |(key, _)| *key)
-                    .ok()
-                    .and_then(|position| operations.get(position))
-                    .map(|(_, operation)| *operation)
-                    .ok_or_else(|| fault("nominal call lost its emitted operation"))?;
-                let invocation = operation
-                    .declared_invocation()
+                })?;
+                let fault = |detail| refuse(machine, site.into(), Unserved::Call(detail));
+                let &callee = targets
+                    .get(&(machine, site))
                     .ok_or_else(|| fault("nominal call lost its declared invocation"))?;
-                let semantic_vocabulary::TargetMachineCallable::Machine(callee) = invocation.callee
-                else {
-                    return Err(fault("nominal call changed its callee kind"));
-                };
                 for (_, (position, source)) in &sources[first..last] {
                     if source.types.iter().all(|input| input.callee == callee) {
                         consumed[*position] = true;
@@ -475,12 +486,7 @@ impl Program<'_> {
                             continue;
                         }
                         let callee = module
-                            .machines
-                            .get(
-                                usize::try_from(callee.get() - 1)
-                                    .map_err(|_| fault("nominal callee index overflow"))?,
-                            )
-                            .filter(|machine| machine.id == callee)
+                            .machine(callee)
                             .ok_or_else(|| fault("nominal call lost its exact callee"))?;
                         let actual_constructor =
                             module
@@ -509,13 +515,14 @@ impl Program<'_> {
                                     })?;
                                 Ok(NominalConstArgument {
                                     parameter: position,
-                                    actual: actual.clone(),
+                                    actual: forwarded.term_in_frame(actual, member, machine, &self.signatures)
+                                        .ok_or_else(|| fault("nominal index changes across the folded call cycle"))?,
                                 })
                             })
                             .collect::<Checked<Vec<_>>>()?;
                         result.push(NominalCallType {
-                            caller: call.machine,
-                            operation: operation.id,
+                            caller: machine,
+                            site,
                             callee: callee.id,
                             position: input.position,
                             actual: input.actual,
@@ -544,18 +551,6 @@ impl Program<'_> {
                     }
                 }
             }
-            for (position, source) in self.nominal_calls.iter().enumerate() {
-                if !consumed[position]
-                    && let Some((owner, node)) = source.source.node()
-                    && folded_calls
-                        .iter()
-                        .any(|&(_, _, folded_owner, folded_node)| {
-                            folded_owner == owner && folded_node == node
-                        })
-                {
-                    consumed[position] = true;
-                }
-            }
             if let Some(position) = consumed.iter().position(|consumed| !consumed) {
                 let source = &self.nominal_calls[position];
                 return Err(refuse_at(
@@ -564,15 +559,15 @@ impl Program<'_> {
                 )
                 .with_source_span(source.source.span()));
             }
-            result.sort_unstable_by_key(|row| (row.caller, row.operation, row.position));
-            if result.windows(2).any(|pair| {
-                (pair[0].caller, pair[0].operation, pair[0].position)
-                    == (pair[1].caller, pair[1].operation, pair[1].position)
-            }) {
-                let row = &result[0];
+            result.sort_unstable_by_key(NominalCallType::key);
+            if let Some(pair) = result
+                .windows(2)
+                .find(|pair| pair[0].key() == pair[1].key())
+            {
+                let row = &pair[0];
                 return Err(refuse(
                     row.caller,
-                    Construct::Operation(row.operation),
+                    row.site.into(),
                     Unserved::Call("nominal call repeats its source correspondence"),
                 ));
             }

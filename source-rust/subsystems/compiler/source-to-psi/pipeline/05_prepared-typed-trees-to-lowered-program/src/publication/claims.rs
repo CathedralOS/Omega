@@ -395,6 +395,7 @@ fn preparation_error(
 pub(crate) fn publish(
     diagnostic: MachineId,
     module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     parallel: bool,
 ) -> Checked<()> {
     // Complete every public header before deriving call rows. The body and a
@@ -452,6 +453,7 @@ pub(crate) fn publish(
     }
     crate::lower::machine_order::plan_then_apply_with(
         module,
+        nominal_calls,
         parallel,
         |walks, machine| {
             let reads = machine_ordinals

@@ -309,6 +309,10 @@ impl<'a> FormedModule<'a> {
         }
     }
 
+    pub(crate) fn analyses(self) -> crate::InferenceAnalyses<'a> {
+        ReplayScope::build_analyses(self.module, self.nominal_calls, None, &[])
+    }
+
     pub(crate) fn nominal_calls(self) -> &'a [terminal_psi::generic_calls::NominalCallType] {
         self.nominal_calls
     }
@@ -411,6 +415,7 @@ impl ReplayScope<'_> {
 
     pub(crate) fn build_analyses<'m>(
         module: &'m TerminalModule,
+        nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
         reusable: Option<terminal_semantics::ReusableModuleAnalyses>,
         invalidated: &[usize],
     ) -> crate::InferenceAnalyses<'m> {
@@ -420,6 +425,7 @@ impl ReplayScope<'_> {
             }
             None => terminal_semantics::ModuleAnalyses::new(module),
         }
+        .map(|analyses| analyses.with_nominal_calls(nominal_calls))
     }
 
     pub(crate) fn source(&self) -> &terminal_check_tables::program::Elaboration {

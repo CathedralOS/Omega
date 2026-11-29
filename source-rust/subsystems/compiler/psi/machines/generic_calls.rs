@@ -1,8 +1,8 @@
 //! Source-checking correspondence for an open nominal call. These rows are
 //! adjunct checking inputs, never members of a published Terminal module.
 
-use crate::TerminalIdentityIndex;
-use semantic_vocabulary::{MachineId, OperationId, ScalarTerm, StructuralTypeId};
+use crate::{CallSite, TerminalIdentityIndex};
+use semantic_vocabulary::{MachineId, ScalarTerm, StructuralTypeId};
 
 #[derive(Debug, Clone)]
 pub struct NominalConstArgument {
@@ -21,7 +21,7 @@ pub enum CallTypePosition {
 #[derive(Debug, Clone)]
 pub struct NominalCallType {
     pub caller: MachineId,
-    pub operation: OperationId,
+    pub site: CallSite,
     pub callee: MachineId,
     pub position: CallTypePosition,
     pub actual: StructuralTypeId,
@@ -32,4 +32,10 @@ pub struct NominalCallType {
     pub actual_application: TerminalIdentityIndex,
     pub expected_application: TerminalIdentityIndex,
     pub const_arguments: Vec<NominalConstArgument>,
+}
+
+impl NominalCallType {
+    pub fn key(&self) -> (MachineId, CallSite, CallTypePosition) {
+        (self.caller, self.site, self.position)
+    }
 }

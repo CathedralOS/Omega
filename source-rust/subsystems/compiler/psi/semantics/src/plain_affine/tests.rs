@@ -122,7 +122,7 @@ fn a_successor_can_reborrow_a_stored_view_into_a_canonical_header() {
             ..base.clone()
         };
         let types = [source, target, base.clone(), other_element];
-        validate_successor(&machine, &types, &[root], id(2), &[argument]).is_ok()
+        validate_successor(&machine, &types, &[root], id(2), &[argument], None).is_ok()
     };
     assert!(accepts(view(1, 3, Some(MutableBorrow)), view(2, 3, None)));
     assert!(!accepts(view(1, 3, Some(SharedBorrow)), view(2, 3, None)));
@@ -1328,11 +1328,11 @@ fn a_byte_element_successor_keeps_its_actual_scalar_and_access() {
         StructuralAccess::SharedBorrow,
         None,
     ))];
-    validate_successor(&machine, &types, &contracts, id(2), &arguments)
+    validate_successor(&machine, &types, &contracts, id(2), &arguments, None)
         .expect("the byte projection is the actual unqualified u8 scalar");
     machine.blocks[1].structural_parameters[0].structural_type = id(3);
     assert!(
-        validate_successor(&machine, &types, &contracts, id(2), &arguments).is_err(),
+        validate_successor(&machine, &types, &contracts, id(2), &arguments, None).is_err(),
         "a byte address cannot become a u16 address from the destination header"
     );
     machine.blocks[1].structural_parameters[0].structural_type = id(2);
@@ -1340,7 +1340,7 @@ fn a_byte_element_successor_keeps_its_actual_scalar_and_access() {
     let mut exclusive = arguments;
     exclusive[0].access = StructuralAccess::MutableBorrow;
     assert!(
-        validate_successor(&machine, &types, &contracts, id(2), &exclusive).is_err(),
+        validate_successor(&machine, &types, &contracts, id(2), &exclusive, None).is_err(),
         "a matching scalar type cannot strengthen the source view's permission"
     );
 }

@@ -28,6 +28,7 @@ use terminal_semantics::{ModuleAnalyses, ReusableModuleAnalyses};
 /// module it leaves.
 pub(crate) struct ModuleWalks<'m> {
     module: &'m TerminalModule,
+    nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
     /// `None` when the module repeats a machine identity, which the bundle
     /// refuses. Each walk then builds its own closure, which refuses that
     /// module with the same error whenever the walk needs the closure, so
@@ -36,11 +37,11 @@ pub(crate) struct ModuleWalks<'m> {
 }
 
 impl<'m> ModuleWalks<'m> {
-    pub(crate) fn new(module: &'m TerminalModule) -> Self {
-        Self {
-            module,
-            analyses: ModuleAnalyses::new(module).ok(),
-        }
+    pub(crate) fn new(
+        module: &'m TerminalModule,
+        nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
+    ) -> Self {
+        Self::from_reusable(module, nominal_calls, None, &[])
     }
 
     pub(crate) fn into_reusable(self) -> Option<ReusableModuleAnalyses> {
@@ -49,14 +50,21 @@ impl<'m> ModuleWalks<'m> {
 
     pub(crate) fn from_reusable(
         module: &'m TerminalModule,
+        nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
         carried: Option<ReusableModuleAnalyses>,
         mutated_slots: &[usize],
     ) -> Self {
         let analyses = match carried {
-            Some(carried) => ModuleAnalyses::from_reusable(module, carried, mutated_slots).ok(),
-            None => ModuleAnalyses::new(module).ok(),
-        };
-        Self { module, analyses }
+            Some(carried) => ModuleAnalyses::from_reusable(module, carried, mutated_slots),
+            None => ModuleAnalyses::new(module),
+        }
+        .map(|analyses| analyses.with_nominal_calls(nominal_calls))
+        .ok();
+        Self {
+            module,
+            nominal_calls,
+            analyses,
+        }
     }
 
     pub(crate) fn module(&self) -> &'m TerminalModule {
@@ -76,7 +84,8 @@ impl<'m> ModuleWalks<'m> {
     ) -> Result<MachineAffine<'_>, plain_affine::Error> {
         match &self.analyses {
             Some(analyses) => analyses.affine(machine),
-            None => MachineAffine::new(self.module, machine),
+            None => MachineAffine::new(self.module, machine)
+                .map(|walks| walks.with_nominal_calls(self.nominal_calls)),
         }
     }
 
@@ -119,6 +128,7 @@ pub(crate) fn plan_then_apply<Plan: Send, Error>(
 ) -> Result<(), Error> {
     plan_then_apply_with(
         module,
+        &[],
         worker_budget::current_workers() > 1,
         plan,
         reads,
@@ -128,17 +138,28 @@ pub(crate) fn plan_then_apply<Plan: Send, Error>(
 
 pub(crate) fn plan_then_apply_with<Plan: Send, Error>(
     module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     parallel: bool,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<bool, Error>,
 ) -> Result<(), Error> {
-    plan_then_apply_with_reusable(module, parallel, None, &[], plan, reads, apply)?;
+    plan_then_apply_with_reusable(
+        module,
+        nominal_calls,
+        parallel,
+        None,
+        &[],
+        plan,
+        reads,
+        apply,
+    )?;
     Ok(())
 }
 
 pub(crate) fn plan_then_apply_with_reusable<Plan: Send, Error>(
     module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     parallel: bool,
     carried: Option<ReusableModuleAnalyses>,
     dirty: &[usize],
@@ -151,7 +172,7 @@ pub(crate) fn plan_then_apply_with_reusable<Plan: Send, Error>(
         if parallel && count >= 2 {
             use rayon::prelude::*;
             let module = &*module;
-            let walks = ModuleWalks::from_reusable(module, carried, dirty);
+            let walks = ModuleWalks::from_reusable(module, nominal_calls, carried, dirty);
             let advance = module
                 .machines
                 .par_iter()
@@ -164,6 +185,7 @@ pub(crate) fn plan_then_apply_with_reusable<Plan: Send, Error>(
         };
     plan_then_apply_from_advance(
         module,
+        nominal_calls,
         advance,
         carried,
         plan,
@@ -174,6 +196,7 @@ pub(crate) fn plan_then_apply_with_reusable<Plan: Send, Error>(
 
 pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
     module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     mut advance: Vec<Option<Plan>>,
     mut carried: Option<ReusableModuleAnalyses>,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
@@ -240,7 +263,12 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
                     Option<ReusableModuleAnalyses>,
                 ) = {
                     let module = &*module;
-                    let walks = ModuleWalks::from_reusable(module, carried.take(), &dirty_slots);
+                    let walks = ModuleWalks::from_reusable(
+                        module,
+                        nominal_calls,
+                        carried.take(),
+                        &dirty_slots,
+                    );
                     let refreshed = if stale.len() >= 2 {
                         use rayon::prelude::*;
                         stale
@@ -318,7 +346,7 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
         // here, so the walks planned again share one `ModuleWalks` round.
         let edit = {
             let module = &*module;
-            let walks = ModuleWalks::new(module);
+            let walks = ModuleWalks::new(module, nominal_calls);
             loop {
                 let Some(machine) = module.machines.get(ordinal) else {
                     break None;

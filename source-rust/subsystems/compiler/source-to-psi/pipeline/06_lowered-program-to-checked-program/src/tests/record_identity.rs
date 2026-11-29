@@ -489,6 +489,7 @@ fn records_with_reference_view_atomic_or_erased_fields_refuse_at_the_unproved_fi
             machine_id,
             lowered,
             &elaboration.module,
+            &[],
             &prepared_machine.graph,
             tables,
             &prepared_machine.types,

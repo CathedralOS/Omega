@@ -115,12 +115,7 @@ pub(crate) struct Lowered {
         symbols::SymbolHandle,
         crate::source_state::expression::ExpressionHandle,
     )>,
-    pub source_folded_calls: Vec<(
-        MachineId,
-        EdgeId,
-        symbols::SymbolHandle,
-        crate::source_state::SourceNode,
-    )>,
+    pub source_folded_calls: Vec<crate::source_state::SourceCallCorrespondence<EdgeId>>,
     /// The block invariant of each loop head whose member has a `requires`,
     /// in head order: rows of the module's `scalar_block_invariants`.
     pub invariants: Vec<ScalarBlockInvariant>,
@@ -166,7 +161,7 @@ pub(crate) fn machine(
         bodies,
         component,
         separate_entry,
-        &[],
+        &Default::default(),
         signatures,
         outcomes,
         records,
@@ -187,7 +182,7 @@ pub(crate) fn machine_with_read_only_qualifications(
     bodies: &IdTable<MachineId, Body>,
     component: &[MachineId],
     separate_entry: bool,
-    forwarded_consts: &[(MachineId, usize)],
+    forwarded_consts: &crate::components::ForwardedConsts,
     signatures: Signatures<'_>,
     outcomes: &IdTable<MachineId, Outcome>,
     records: &Records<'_>,
@@ -948,12 +943,7 @@ struct Lowering<'a> {
         symbols::SymbolHandle,
         crate::source_state::expression::ExpressionHandle,
     )>,
-    source_folded_calls: Vec<(
-        MachineId,
-        EdgeId,
-        symbols::SymbolHandle,
-        crate::source_state::SourceNode,
-    )>,
+    source_folded_calls: Vec<crate::source_state::SourceCallCorrespondence<EdgeId>>,
     call_formations: Vec<terminal_psi::CallFormation>,
     blocks: IdTable<BlockId, Draft>,
     /// Coordinates of emitted operations in this in-progress machine. A call
@@ -1276,7 +1266,7 @@ impl<'a> Lowering<'a> {
         component: &[MachineId],
         formals: &Formals,
         separate_entry: bool,
-        forwarded_consts: &[(MachineId, usize)],
+        forwarded_consts: &crate::components::ForwardedConsts,
     ) -> Checked<()> {
         let entered_bindings = self.slots.clone();
         for member in component {
@@ -1325,8 +1315,12 @@ impl<'a> Lowering<'a> {
             // An unchanged const still denotes the invocation's input. Its
             // nominal storage and every ordinary call in the loop use that
             // same SSA value. The head and its arrivals retain every formal.
-            for &(_, slot) in forwarded_consts {
-                self.slots[slot] = entered_bindings[slot];
+            for (&slot, &entry_slot) in forwarded_consts
+                .slots(*member)
+                .iter()
+                .zip(forwarded_consts.slots(id))
+            {
+                self.slots[slot] = entered_bindings[entry_slot];
             }
             self.heads.push(Head {
                 member: *member,

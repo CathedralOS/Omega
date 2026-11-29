@@ -121,6 +121,15 @@ pub enum Construct {
     Invocation(InvocationId),
 }
 
+impl From<terminal_psi::CallSite> for Construct {
+    fn from(site: terminal_psi::CallSite) -> Self {
+        match site {
+            terminal_psi::CallSite::Operation(id) => Self::Operation(id),
+            terminal_psi::CallSite::Edge(id) => Self::Edge(id),
+        }
+    }
+}
+
 /// Why a requested borrow conflicts with existing access.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoanConflict {
