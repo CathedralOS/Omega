@@ -45,3 +45,29 @@ machine main() {}"#,
         "{report}"
     );
 }
+
+#[test]
+fn two_array_views_can_share_the_lifetime_of_their_record() {
+    let source = r"data Buffers<'a> { first: @'a [u8]; second: @'a [u8]; }
+machine main() crashes Trap {
+    let first: [u8; 2] = [23u8, 47u8];
+    let second: [u8; 2] = [13u8, 19u8];
+    let both: Buffers = Buffers { first: @first[..], second: @second[1u64..] };
+    match both.first[1u64] == 47u8 && both.second[0u64] == 19u8 {
+        true -> {}, false -> { crash Trap; },
+    }
+}";
+    program::assert_silent_return(source);
+
+    let escaping = r"data Buffers<'a> { first: @'a [u8]; second: @'a [u8]; }
+machine leak<'a>(input: @'a [u8]) -> Buffers<'a> {
+    let local: [u8; 1] = [19u8];
+    Buffers { first: input, second: @local[..] }
+}
+machine main() {}";
+    let (output, report) = program::invoke(escaping, &["--check"]);
+    assert!(
+        !output.status.success() && report.contains("local storage cannot establish that promise"),
+        "{report}"
+    );
+}
