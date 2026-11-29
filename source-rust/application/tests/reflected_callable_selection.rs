@@ -1,6 +1,5 @@
 #[path = "support/program.rs"]
 mod program;
-mod support;
 
 #[test]
 fn a_reflected_requirement_selects_one_inherited_declaration() {
@@ -14,8 +13,7 @@ fn a_reflected_requirement_selects_one_inherited_declaration() {
             let selected: |reflect|::CallableInfo = |reflect|::callable(Timer::tick);
         }
     "#;
-    let (output, report) = program::invoke(source, &["--check"]);
-    assert!(output.status.success(), "{report}");
+    program::assert_silent_return(source);
 
     let overloaded = source.replace(
         "machine tick()",
