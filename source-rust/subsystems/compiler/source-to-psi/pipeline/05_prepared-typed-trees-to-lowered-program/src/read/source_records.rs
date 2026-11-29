@@ -19,6 +19,22 @@ use super::{Program, places::RecordSource};
 use crate::Unserved;
 use crate::body::RecordType;
 
+/// Scalar domains are part of the referenced primitive storage. A record
+/// reference instead records its domains on the path to the referent.
+pub(super) fn reference_storage_identity(
+    typed: &crate::source_state::TypedTrees,
+    scope: &crate::source_state::SourceTypeScope,
+    reference: TypeReferenceHandle,
+    scalar_referent: bool,
+) -> Option<String> {
+    let identity = if scalar_referent {
+        scope.type_identity(typed, reference)
+    } else {
+        scope.declared_carrier_identity(typed, reference)?
+    };
+    typed.type_identity_text(identity)
+}
+
 /// A selected layout changes storage, while the record's fields and ownership
 /// still come from its semantic argument. Keep the original storage occurrence
 /// separately so different policies cannot reuse one record identity.
@@ -1298,10 +1314,11 @@ impl Program<'_> {
                         terminal_psi::StructuralAccess::WriteOnlyBorrow
                     }
                 };
+                let scalar = self.records.get(referent).is_some_and(|record| {
+                    matches!(record.shape, crate::StorageShape::PrimitiveScalar { .. })
+                });
                 let identity = |scope: &crate::source_state::SourceTypeScope, reference| {
-                    scope
-                        .declared_carrier_identity(self.typed, reference)
-                        .and_then(|identity| self.typed.type_identity_text(identity))
+                    reference_storage_identity(self.typed, scope, reference, scalar)
                 };
                 if expected_access != access
                     || source.declaration.is_valid()
