@@ -76,8 +76,8 @@ semantic-vocabulary = { path = "../foundation/semantic-records" }
 
 [dev-dependencies]
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
-isa-aarch64 = { path = "pipeline/11_bound-framed-machine-to-selected-form-encoding/isa-aarch64" }
-isa-x86_64 = { path = "pipeline/11_bound-framed-machine-to-selected-form-encoding/isa-x86_64" }
+isa-aarch64 = { path = "targets/isa-aarch64" }
+isa-x86_64 = { path = "targets/isa-x86_64" }
 encoding-admission = { path = "representations/machine-code/encoding-admission" }
 instruction-selection = { package = "target-operations-to-selected-instructions", path = "pipeline/05_target-operations-to-selected-instructions", features = ["test-support"] }
 native-compiler = { path = ".", features = ["test-support"] }

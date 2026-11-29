@@ -321,7 +321,11 @@ fn encode_memory(
             4 => Some(0xf3),
             8 => Some(0xf2),
             16 => None,
-            _ => return Err(X86_64FrameProtocolError::UnsupportedTransferWidth(byte_size)),
+            _ => {
+                return Err(X86_64FrameProtocolError::UnsupportedTransferWidth(
+                    byte_size,
+                ));
+            }
         };
         if let Some(prefix) = prefix {
             bytes.push(prefix);
@@ -340,7 +344,9 @@ fn encode_memory(
         return Ok(bytes);
     }
     if !matches!(byte_size, 1 | 2 | 4 | 8) {
-        return Err(X86_64FrameProtocolError::UnsupportedTransferWidth(byte_size));
+        return Err(X86_64FrameProtocolError::UnsupportedTransferWidth(
+            byte_size,
+        ));
     }
     if byte_size == 2 && !load {
         bytes.push(0x66);
@@ -355,7 +361,11 @@ fn encode_memory(
         (true, 4 | 8) => bytes.push(0x8b),
         (false, 1) => bytes.push(0x88),
         (false, _) => bytes.push(0x89),
-        _ => return Err(X86_64FrameProtocolError::UnsupportedTransferWidth(byte_size)),
+        _ => {
+            return Err(X86_64FrameProtocolError::UnsupportedTransferWidth(
+                byte_size,
+            ));
+        }
     }
     append_memory_operand(&mut bytes, register, base, offset_bytes)?;
     Ok(bytes)

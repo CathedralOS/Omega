@@ -65,33 +65,9 @@ pub(super) const PSI_STAGES: [&str; 8] = [
 /// A representation is the record one stage hands the next, so it may not link
 /// a numbered stage, directly or through a helper: every reader of the record
 /// would then compile that stage's code, and the pipeline order would no longer
-/// say which stage made a decision. Move the type the representation needs into
-/// `representations/` instead.
+/// say which stage made a decision. Move the type or target definition the
+/// representation needs into `representations/` or `targets/` instead.
 ///
-/// Each row is a link that existed when this check landed. Never add a row.
-/// The PR that removes a link deletes its row; `stale_allowance_violations`
-/// refuses a row whose link is gone, so the list only shrinks.
-pub(super) const LEGACY_REPRESENTATION_STAGE_LINKS: [(&str, &str); 2] = [
-    // Encoding admission calls each target encoder's selected-form validators.
-    (
-        "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission",
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding/isa-aarch64",
-    ),
-    (
-        "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission",
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding/isa-x86_64",
-    ),
-];
-
-/// The legacy links whose stage lies under `stages`, as rule allowances.
-pub(super) fn legacy_representation_links_into(
-    stages: &[&str],
-) -> impl Iterator<Item = (&'static str, &'static str)> {
-    LEGACY_REPRESENTATION_STAGE_LINKS
-        .into_iter()
-        .filter(move |(_, stage)| under(stage, stages))
-}
-
 /// Whether `dependency` belongs to a numbered source or native stage.
 fn numbered_stage(dependency: &str) -> bool {
     under(dependency, &PSI_STAGES) || under(dependency, &NATIVE_STAGES)
@@ -358,16 +334,11 @@ pub(super) fn violations(metadata: &Metadata) -> Result<Vec<String>, String> {
                     .ok_or_else(|| format!("undeclared workspace dependency: {next}"))?;
                 let chain = format!("{chain} -> {name}");
                 // A representation's walk ends at the first numbered stage it
-                // reaches. Only the representation's own legacy link may name one.
+                // reaches; no representation may link a numbered stage.
                 if representation && numbered_stage(next) {
-                    let legacy = here == start
-                        && LEGACY_REPRESENTATION_STAGE_LINKS
-                            .contains(&(start.as_str(), next.as_str()));
-                    if !legacy {
-                        errors.push(format!(
-                            "representation links a numbered stage: {chain} ({next}); move the type it needs into representations/"
-                        ));
-                    }
+                    errors.push(format!(
+                        "representation links a numbered stage: {chain} ({next}); move the type it needs into representations/"
+                    ));
                     continue;
                 }
                 let dependency_phase = stage(next);
@@ -460,16 +431,16 @@ mod tests {
         assert!(!errors.iter().any(|row| row.starts_with("forbidden production dependency: image-host -> image ")));
     }
 
-    /// A new representation-to-stage link is refused, directly or through a
-    /// helper or another representation's legacy link, while stages may still
-    /// read representations. A legacy row whose link is gone is refused too.
+    /// Any representation-to-stage link is refused, directly or through a helper
+    /// or another representation, while stages may still read representations.
     #[test]
     fn a_representation_cannot_link_a_numbered_stage() {
         const RECORDS: &str =
             "source-rust/subsystems/compiler/psi-to-native/representations/new-records";
         const SOURCE_RECORDS: &str =
             "source-rust/subsystems/compiler/source-to-psi/representations/new-records";
-        let [(encoding, aarch64), (_, x86)] = LEGACY_REPRESENTATION_STAGE_LINKS;
+        const ENCODING: &str = "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission";
+        let stage11 = NATIVE_STAGES[9];
         let publication = PSI_STAGES[7];
         let receipts =
             "source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts";
@@ -482,7 +453,7 @@ mod tests {
                     &[
                         ("allocation", NATIVE_STAGES[7], None),
                         ("helper", "helper", None),
-                        ("encoding", encoding, None),
+                        ("encoding", ENCODING, None),
                     ],
                 ),
                 pkg(
@@ -491,11 +462,7 @@ mod tests {
                     &[("typing", PSI_STAGES[3], None)],
                 ),
                 pkg("helper", "helper", &[("selection", NATIVE_STAGES[5], None)]),
-                pkg(
-                    "encoding",
-                    encoding,
-                    &[("aarch64", aarch64, None), ("x86", x86, None)],
-                ),
+                pkg("encoding", ENCODING, &[("stage11", stage11, None)]),
                 pkg("receipts", receipts, &[("publication", publication, None)]),
                 pkg(
                     "build-result",
@@ -513,8 +480,7 @@ mod tests {
                     PSI_STAGES[3],
                     &[("source-records", SOURCE_RECORDS, None)],
                 ),
-                pkg("aarch64", aarch64, &[]),
-                pkg("x86", x86, &[]),
+                pkg("stage11", stage11, &[]),
                 pkg("publication", publication, &[]),
             ],
         };
@@ -526,8 +492,8 @@ mod tests {
         for chain in [
             ": records -> allocation (",
             ": records -> helper -> selection (",
-            ": records -> encoding -> aarch64 (",
-            ": records -> encoding -> x86 (",
+            ": records -> encoding -> stage11 (",
+            ": encoding -> stage11 (",
             ": source-records -> typing (",
             ": receipts -> publication (",
         ] {
@@ -547,29 +513,10 @@ mod tests {
                 "{direct:?}"
             );
         }
-
-        // Dropping a legacy link leaves its row behind, which the shared
-        // allowance check refuses so the row is deleted with the link.
-        let mut without_x86 = metadata;
-        let encoders = without_x86
-            .packages
-            .iter_mut()
-            .find(|package| package.name == "encoding")
-            .unwrap();
-        encoders
-            .dependencies
-            .retain(|dependency| dependency.name != "x86");
-        let stale = crate::boundary::stale_allowance_violations(&without_x86, &rules).unwrap();
         assert!(
-            stale.iter().any(|error| error
-                == &format!("{encoding} -> {x86}: edge removed; remove the obsolete allowance")),
-            "{stale:?}"
-        );
-        assert!(
-            !stale
-                .iter()
-                .any(|error| error.starts_with(&format!("{encoding} -> {aarch64}:"))),
-            "{stale:?}"
+            direct.iter().any(|row| row
+                .starts_with("encoding -> 11_bound-framed-machine-to-selected-form-encoding:")),
+            "{direct:?}"
         );
     }
 
@@ -624,7 +571,7 @@ mod tests {
     fn a_shared_helper_cannot_reenter_a_driver_or_borrow_another_readers_permission() {
         let allowed = native_stages::scoped_readers()
             .into_iter()
-            .find(|edge| edge.owner.ends_with("/encoding-admission"))
+            .find(|edge| edge.owner.ends_with("/native-sponsor"))
             .unwrap();
         let driver = native_stages::DRIVER;
         let replay = native_stages::OBJECT_REPLAY;
@@ -634,23 +581,23 @@ mod tests {
                 pkg(
                     "lowering",
                     NATIVE_STAGES[3],
-                    &[("encoding", allowed.owner, None), ("helper", "other", None)],
+                    &[("sponsor", allowed.owner, None), ("helper", "other", None)],
                 ),
                 pkg(
-                    "encoding",
+                    "sponsor",
                     allowed.owner,
-                    &[("encoder", allowed.dependency, None)],
+                    &[("image", allowed.dependency, None)],
                 ),
                 pkg(
                     "helper",
                     "other",
                     &[
-                        ("encoder", allowed.dependency, None),
+                        ("image", allowed.dependency, None),
                         ("driver", driver, None),
                         ("replay", replay, None),
                     ],
                 ),
-                pkg("encoder", allowed.dependency, &[]),
+                pkg("image", allowed.dependency, &[]),
                 pkg("driver", driver, &[]),
                 pkg("replay", replay, &[]),
             ],
@@ -659,14 +606,12 @@ mod tests {
         assert!(
             !errors
                 .iter()
-                .any(|message| message.contains("lowering -> encoding -> encoder"))
+                .any(|message| message.contains("lowering -> sponsor -> image"))
         );
-        for destination in ["encoder", "driver", "replay"] {
-            assert!(
-                errors.iter().any(
-                    |message| message.contains(&format!("lowering -> helper -> {destination}"))
-                )
-            );
+        for destination in ["image", "driver", "replay"] {
+            assert!(errors.iter().any(|message| {
+                message.contains(&format!("lowering -> helper -> {destination}"))
+            }));
         }
     }
 

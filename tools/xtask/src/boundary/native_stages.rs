@@ -66,9 +66,6 @@ pub(super) fn scoped_readers() -> Vec<Allowance> {
     ] {
         readers.push((OBJECT_REPLAY, dependency));
     }
-    readers.extend(super::linear_pipeline::legacy_representation_links_into(
-        stages,
-    ));
     readers
         .into_iter()
         .map(|(owner, dependency)| Allowance { owner, dependency })
