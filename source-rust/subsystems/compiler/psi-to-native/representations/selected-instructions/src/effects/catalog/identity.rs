@@ -417,6 +417,7 @@ macro_rules! effect_tag_arms {
             $enum::ZeroExtendU8 => 15,
             $enum::ZeroExtendU32 => 20,
             $enum::ZeroExtendU16 => 37,
+            $enum::ExtendIntegerWord => 310,
             $enum::SignExtendI8 => 38,
             $enum::SignExtendI16 => 39,
             $enum::SignExtendI32 => 40,
@@ -1412,7 +1413,7 @@ mod tests {
         };
     }
 
-    const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 188] = [
+    const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 189] = [
         (MachineAlternativeFamily::InterruptControl, 256),
         (MachineAlternativeFamily::MemoryFence, 257),
         (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1536,6 +1537,7 @@ mod tests {
         (MachineAlternativeFamily::ZeroExtendU8, 15),
         (MachineAlternativeFamily::ZeroExtendU32, 20),
         (MachineAlternativeFamily::ZeroExtendU16, 37),
+        (MachineAlternativeFamily::ExtendIntegerWord, 310),
         (MachineAlternativeFamily::SignExtendI8, 38),
         (MachineAlternativeFamily::SignExtendI16, 39),
         (MachineAlternativeFamily::SignExtendI32, 40),

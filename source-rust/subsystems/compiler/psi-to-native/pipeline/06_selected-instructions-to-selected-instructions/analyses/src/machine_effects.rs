@@ -497,6 +497,9 @@ mod facts {
                 SelectedInstructionKind::ZeroExtendU8 => MachineSemanticKind::ZeroExtendU8,
                 SelectedInstructionKind::ZeroExtendU32 => MachineSemanticKind::ZeroExtendU32,
                 SelectedInstructionKind::ZeroExtendU16 => MachineSemanticKind::ZeroExtendU16,
+                SelectedInstructionKind::ExtendIntegerWord(_) => {
+                    MachineSemanticKind::ExtendIntegerWord
+                }
                 SelectedInstructionKind::SignExtendI8 => MachineSemanticKind::SignExtendI8,
                 SelectedInstructionKind::SignExtendI16 => MachineSemanticKind::SignExtendI16,
                 SelectedInstructionKind::SignExtendI32 => MachineSemanticKind::SignExtendI32,

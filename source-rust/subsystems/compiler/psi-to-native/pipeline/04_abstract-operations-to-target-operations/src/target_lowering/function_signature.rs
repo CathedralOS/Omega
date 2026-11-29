@@ -82,7 +82,7 @@ pub(crate) fn prepare_function_signature(
             let closed = structural_types
                 .closed_scalar(parameter.scalar_type)
                 .ok_or(LoweringError::ValueTypeMismatch(parameter.value))?;
-            ValueShape::for_closed_scalar(closed).ok_or(
+            ValueShape::for_internal_scalar(closed.as_checking()).ok_or(
                 LoweringError::UnitFunctionHasScalarParameters(function.machine),
             )
         })
@@ -189,7 +189,7 @@ pub(crate) mod scalar_abi {
         let Some(result) = function.result.scalar() else {
             return Ok(None);
         };
-        if fixed_native_scalar_shape(result.scalar_type).is_none() {
+        if ValueShape::for_internal_scalar(result.scalar_type).is_none() {
             return Ok(None);
         }
         let Ok(prepared) = crate::target_lowering::function_signature::prepare_function_signature(
@@ -226,7 +226,7 @@ pub(crate) mod scalar_abi {
         let result_shape = match function.result {
             AbstractFunctionResult::Unit => None,
             AbstractFunctionResult::Scalar(result) => {
-                let Some(shape) = fixed_native_scalar_shape(result.scalar_type) else {
+                let Some(shape) = ValueShape::for_internal_scalar(result.scalar_type) else {
                     return Ok(None);
                 };
                 Some(shape)
@@ -239,7 +239,7 @@ pub(crate) mod scalar_abi {
             .iter()
             .map(|parameter| {
                 let scalar_type = parameter.scalar_type;
-                Some((scalar_type, fixed_native_scalar_shape(scalar_type)?))
+                Some((scalar_type, ValueShape::for_internal_scalar(scalar_type)?))
             })
             .collect::<Option<Vec<_>>>();
         let Some(parameter_types_and_shapes) = parameter_types_and_shapes else {

@@ -358,6 +358,7 @@ pub(crate) mod request_validation {
             }
             Kind::ZeroExtendU8 => (Family::ZeroExtendU8, 2, 0),
             Kind::ZeroExtendU16 => (Family::ZeroExtendU16, 2, 0),
+            Kind::ExtendIntegerWord(_) => (Family::ExtendIntegerWord, 2, 0),
             Kind::SignExtendI8 => (Family::SignExtendI8, 2, 0),
             Kind::SignExtendI16 => (Family::SignExtendI16, 2, 0),
             Kind::SignExtendI32 => (Family::SignExtendI32, 2, 0),
@@ -989,6 +990,20 @@ mod scalar_forms {
                 }
                 bytes.extend([op2, modrm(3, reg, rm)]);
             }
+            Kind::ExtendIntegerWord(extension) => {
+                let result = regs[1];
+                let count = 64 - extension.bits();
+                rr64(&mut bytes, 0x89, regs[0], result);
+                // Shift out the padding, then restore the low bits with the declared sign.
+                for operation in [4, if extension.is_signed() { 7 } else { 5 }] {
+                    bytes.extend([
+                        rex64(0, 0, result),
+                        0xc1,
+                        modrm(3, operation, result),
+                        count,
+                    ]);
+                }
+            }
             // A copy whose source and destination got the same register is
             // already complete; `mov r, r` would only spend a slot.
             Kind::CopyI64 if regs[0] == regs[1] => {}
@@ -1228,6 +1243,7 @@ mod scalar_forms {
             | Kind::ZeroExtendU32
             | Kind::BitwiseNotI64
             | exact_add_or_sub_pair_pattern!(..) => (vec![0], vec![1], false),
+            Kind::ExtendIntegerWord(_) => (vec![0], vec![1], true),
             Kind::CompareI64Zero | Kind::CompareI64Immediate { .. } => (vec![0], vec![], true),
             Kind::CompareI64 => (vec![0, 1], vec![], true),
             Kind::ExactDivideU64 { .. } => (vec![0, 1, 3], vec![2], true),
@@ -2392,6 +2408,14 @@ mod tests {
         let place = PlaceId::new(2).unwrap();
         let ob = ObligationId::new(1).unwrap();
         let fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
+        let extend_thirteen = |sign| {
+            let integer = semantic_vocabulary::ClosedIntegerType::new(sign, 13).unwrap();
+            Kind::ExtendIntegerWord(
+                selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
+            )
+        };
+        use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
+
         let svc = ServiceId::new(1).unwrap();
         let cases: &[(Kind, Family, u32, &[&str], &[u8])] = &[
             (
@@ -2502,6 +2526,20 @@ mod tests {
                 0,
                 &["rax", "rcx"],
                 &[0x40, 0x89, 0xc1],
+            ),
+            (
+                extend_thirteen(Unsigned),
+                Family::ExtendIntegerWord,
+                0,
+                &["rax", "rcx"],
+                &[0x48, 0x89, 0xc1, 0x48, 0xc1, 0xe1, 51, 0x48, 0xc1, 0xe9, 51],
+            ),
+            (
+                extend_thirteen(Signed),
+                Family::ExtendIntegerWord,
+                0,
+                &["r8", "r8"],
+                &[0x4d, 0x89, 0xc0, 0x49, 0xc1, 0xe0, 51, 0x49, 0xc1, 0xf8, 51],
             ),
             (
                 Kind::SignExtendI8,

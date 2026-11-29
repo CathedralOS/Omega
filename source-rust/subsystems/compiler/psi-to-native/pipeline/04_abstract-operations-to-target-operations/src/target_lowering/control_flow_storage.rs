@@ -3009,7 +3009,8 @@ pub(crate) mod primitive_storage {
             defining_operation: operation,
             source_value: result.value,
             scalar_type: result.scalar_type,
-            shape: shape(result)?,
+            shape: ValueShape::for_internal_scalar(result.scalar_type)
+                .ok_or(LoweringError::ValueTypeMismatch(result.value))?,
         };
         insert_scalar_home(&mut live.integers, &mut live.scalar_homes, home)?;
         Ok(home)

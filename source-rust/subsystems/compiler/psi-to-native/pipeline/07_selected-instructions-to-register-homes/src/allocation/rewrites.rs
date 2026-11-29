@@ -1084,6 +1084,7 @@ pub(crate) mod fixed_occurrences {
                 | SelectedInstructionKind::ZeroExtendU8
                 | SelectedInstructionKind::ZeroExtendU16
                 | SelectedInstructionKind::ZeroExtendU32
+                | SelectedInstructionKind::ExtendIntegerWord(_)
                 | SelectedInstructionKind::SignExtendI8
                 | SelectedInstructionKind::SignExtendI16
                 | SelectedInstructionKind::SignExtendI32

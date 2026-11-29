@@ -2027,7 +2027,7 @@ pub(crate) mod call_arguments {
     ) -> Result<Option<VirtualRegisterId>, SelectedInstructionError> {
         let invalid = SelectedInstructionError::custody;
         let (_, input, site, scalar_type) = builder.resolve(value).ok_or_else(invalid)?;
-        if crate::instruction_selection::selection::scalar_call_abi::scalar_shape(scalar_type)
+        if calling_conventions::ValueShape::for_internal_scalar(scalar_type)
             != Some(placement.shape)
         {
             return Err(invalid());
@@ -6146,7 +6146,7 @@ pub(crate) mod scalar_call {
     use crate::instruction_selection::SelectedInstructionError;
     use crate::instruction_selection::selection::construction::scalar_graph::row;
     use crate::instruction_selection::selection::scalar_call_abi::{
-        incoming_float_transfer, integer_carrier_normalization, scalar_shape,
+        incoming_float_transfer, integer_carrier_normalization,
     };
     use legalized_operations::LegalizedScalarInstruction;
 
@@ -6163,7 +6163,8 @@ pub(crate) mod scalar_call {
         };
         let result = operation.result.ok_or_else(invalid)?;
         let scalar_type = result.scalar_type;
-        let result_shape = scalar_shape(scalar_type).ok_or_else(invalid)?;
+        let result_shape = calling_conventions::ValueShape::for_internal_scalar(scalar_type)
+            .ok_or_else(invalid)?;
         if call
             .result_placement
             .as_ref()
@@ -6248,7 +6249,7 @@ pub(crate) mod scalar_stack {
     };
     use crate::instruction_selection::SelectedInstructionError;
     use crate::instruction_selection::selection::scalar_call_abi::{
-        load_transfer, scalar_shape, scalar_stack_placement,
+        load_transfer, scalar_stack_placement,
     };
     use calling_conventions::ValuePlacement;
     use selected_instructions::{
@@ -6300,7 +6301,8 @@ pub(crate) mod scalar_stack {
                 continue;
             };
             if !accepts_stack_parameters
-                || scalar_shape(parameter.scalar_type) != Some(parameter.placement.shape)
+                || calling_conventions::ValueShape::for_internal_scalar(parameter.scalar_type)
+                    != Some(parameter.placement.shape)
                 || source.call_plan.parameters.get(parameter_index) != Some(&parameter.placement)
             {
                 return Err(SelectedInstructionError::custody());
@@ -6375,7 +6377,9 @@ pub(crate) mod scalar_stack {
         let (_, input, site, scalar_type) = builder
             .resolve(value)
             .ok_or_else(|| SelectedInstructionError::custody())?;
-        if scalar_shape(scalar_type) != Some(placement.shape) {
+        if calling_conventions::ValueShape::for_internal_scalar(scalar_type)
+            != Some(placement.shape)
+        {
             return Err(SelectedInstructionError::custody());
         }
         let slot = OutgoingArgumentSlotId {

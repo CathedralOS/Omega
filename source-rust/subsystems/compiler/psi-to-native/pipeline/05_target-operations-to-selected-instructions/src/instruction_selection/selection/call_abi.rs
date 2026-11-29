@@ -1745,7 +1745,8 @@ pub(crate) fn accepts_stack_parameter_entry(
                 .zip(&source.call_plan.parameters)
                 .all(|(parameter, placement)| {
                     parameter.placement == *placement
-                        && scalar_shape(parameter.scalar_type) == Some(placement.shape)
+                        && ValueShape::for_internal_scalar(parameter.scalar_type)
+                            == Some(placement.shape)
                 }))
         || source.structural.as_ref().is_some_and(|signature| {
             let parameters = parameter_views(signature);
@@ -2306,7 +2307,10 @@ pub(crate) fn integer_carrier_normalization(
                 (IntegerSign::Signed, 8) => SelectedInstructionKind::SignExtendI8,
                 (IntegerSign::Signed, 16) => SelectedInstructionKind::SignExtendI16,
                 (IntegerSign::Signed, 32) => SelectedInstructionKind::SignExtendI32,
-                _ => SelectedInstructionKind::CopyI64,
+                _ => selected_instructions::IntegerWordExtension::for_integer(integer).map_or(
+                    SelectedInstructionKind::CopyI64,
+                    SelectedInstructionKind::ExtendIntegerWord,
+                ),
             }
         }
         _ => SelectedInstructionKind::CopyI64,
