@@ -12,8 +12,8 @@ machine consume(cell: @Cell) -> u64 {
         Cell::Ready -> cell.value,
         _ -> 73u64
     };
-    let held: Selected = Selected { value: selected };
-    held.value - 73u64
+    let held: Selected = Selected { value: selected as +AtLeast73 };
+    (held.value as -AtLeast73) - 73u64
 }
 machine main() crashes Trap {
     let ready: Cell = Cell { value: 90u64 };

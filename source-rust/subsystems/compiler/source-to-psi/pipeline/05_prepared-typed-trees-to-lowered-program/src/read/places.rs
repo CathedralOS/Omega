@@ -1604,7 +1604,10 @@ impl Program<'_> {
                 ExpressionNode::Name(path) if !path.static_application.is_valid() => path.symbol,
                 _ => return Err(unserved("record pattern head that is not a name")),
             };
-            if named != source.declaration {
+            // Name resolution builds the same membership test as `value in D`.
+            // Its checked carrier and predicate decide this arm even when the
+            // domain declaration and the subject record have different names.
+            if named != source.declaration && !self.names_domain(pattern) {
                 return Err(crate::reject(
                     id,
                     at,
@@ -2298,10 +2301,22 @@ impl Program<'_> {
         })
     }
 
+    pub(super) fn names_domain(&self, pattern: &TableDestructurePattern) -> bool {
+        let expressions = &self.typed.expression_table;
+        expressions.expression_is_valid(pattern.head)
+            && expressions
+                .name_path_node(pattern.head)
+                .is_some_and(|name| {
+                    !name.static_application.is_valid()
+                        && self.typed.domain_definition(name.symbol).is_some()
+                })
+    }
+
     /// Field tests and the optional guard can reject an otherwise matching
     /// shape. Resolution already assembled their ordered Boolean condition.
     fn has_pattern_predicate(&self, pattern: &TableDestructurePattern) -> bool {
-        pattern.guard.is_valid()
+        self.names_domain(pattern)
+            || pattern.guard.is_valid()
             || self
                 .typed
                 .expression_table

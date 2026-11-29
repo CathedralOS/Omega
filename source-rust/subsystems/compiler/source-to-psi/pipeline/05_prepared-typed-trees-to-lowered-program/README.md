@@ -1147,7 +1147,9 @@ serves:
   shape, so the arm takes every value as `_` does and the dispatch has no
   case terminator: lowering jumps to the arm's block with the subject saved
   for the field reads its bindings became. The pattern must name each field
-  at most once, and all of them unless it ends in `..`;
+  at most once, and all of them unless it ends in `..`. A domain head such as
+  `Header::Selected` tests the resolved membership predicate on that saved
+  subject. The wildcard receives values for which the predicate is false;
 - a `requires` on the declaration, over `self` and its fields
   ([Data `requires`](#data-requires)).
 
