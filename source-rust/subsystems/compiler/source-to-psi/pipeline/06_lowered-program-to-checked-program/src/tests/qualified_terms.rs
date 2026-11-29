@@ -235,7 +235,13 @@ fn a_boundary_formal_keeps_its_domain_and_independent_requirement() {
     let [boundary] = elaboration.module.interfaces.boundary_machines.as_slice() else {
         panic!("the source calls one qualified scalar boundary");
     };
-    let [domain] = elaboration.module.types.scalar_qualifications.domains.as_slice() else {
+    let [domain] = elaboration
+        .module
+        .types
+        .scalar_qualifications
+        .domains
+        .as_slice()
+    else {
         panic!("the source retains its one routed scalar domain");
     };
     let [required] = boundary.scalar_domain_requirements.as_slice() else {

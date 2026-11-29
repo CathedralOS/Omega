@@ -183,7 +183,7 @@ mod proposal {
         pub optimizations: optimization_selections::PostTerminalOptimizationSelectionProjection,
         pub external_bindings: &'input [calling_conventions::ExternalBindingRow],
         pub behavior_exclusions:
-            &'input [build_model::behavior_exclusions::AuthoredBehaviorExclusion],
+            &'input [build_model::behavior_exclusions::PublishedBehaviorExclusion],
         pub package_terminal_authority_permissions:
             Vec<build_providers::acceptance::ServiceTerminalAuthorityPermission>,
         pub package_terminal_authority_permission_identities: terminal_psi::TerminalIdentityTable,

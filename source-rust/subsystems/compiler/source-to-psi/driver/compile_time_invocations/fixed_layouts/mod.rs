@@ -18,7 +18,9 @@ use symbols::SymbolHandle;
 
 use super::demanded_values::{DemandedValues, JudgedCall, RoundDemand, RoundProgram};
 use super::{FixedLayoutTargetScope, PlannedCall, PreparedBuildMachineProgram};
-use crate::compile_time_invocations::{BuildTimeValue, InvocationTarget, SourceCompletionAccounting};
+use crate::compile_time_invocations::{
+    BuildTimeValue, InvocationTarget, SourceCompletionAccounting,
+};
 
 mod placements;
 mod recasts;
@@ -75,7 +77,7 @@ impl super::PreparedBuildMachineEntry {
 
 /// One storage application whose policy plans its layout for one target.
 struct Demand {
-    argument: Option<schema::Materialized>,
+    planned: Option<LayoutCall>,
     /// The deployment, as its position in the request's scopes.
     scope: usize,
     /// The first demanded declaration that writes the application. The
@@ -236,7 +238,7 @@ impl<'scope> Layouts<'scope> {
         demanded.demands = requests
             .into_iter()
             .map(|(scope, identity, requester, storage)| Demand {
-                argument: None,
+                planned: None,
                 scope,
                 requester,
                 storage,
@@ -301,7 +303,7 @@ impl DemandedValues for Layouts<'_> {
     /// earlier round installed needs no call.
     fn plan_round(&mut self, values: &mut [RoundDemand], round: &RoundProgram, typed: &TypedTrees) {
         for ready in values {
-            let demand = &self.demands[ready.value];
+            let demand = &mut self.demands[ready.value];
             let scope = &self.scopes[demand.scope];
             if let Some(plan) = typed.plan_laid_layout_for_type(demand.storage.application)
                 && plan
@@ -313,17 +315,15 @@ impl DemandedValues for Layouts<'_> {
             let Some(facts) = scope.facts.as_ref() else {
                 continue;
             };
-            if let Ok(call) = layout_call(
+            demand.planned = layout_call(
                 typed,
-                self.call_program(round),
+                round.layout_policies(),
                 demand.requester,
                 demand.storage,
                 facts,
-                None,
-            ) {
-                ready.call = Some(call.plan);
-                self.demands[ready.value].argument = Some(call.argument);
-            }
+            )
+            .ok();
+            ready.call = demand.planned.as_ref().map(|call| call.plan.clone());
         }
     }
 
@@ -335,7 +335,7 @@ impl DemandedValues for Layouts<'_> {
         typed: &mut TypedTrees,
         accounting: &mut SourceCompletionAccounting,
     ) -> Result<(), Vec<Diagnostic>> {
-        let argument = self.demands[value].argument.take();
+        let planned = self.demands[value].planned.take();
         let demand = &self.demands[value];
         let scope = &self.scopes[demand.scope];
         if let Some(plan) = typed.plan_laid_layout_for_type(demand.storage.application)
@@ -353,11 +353,11 @@ impl DemandedValues for Layouts<'_> {
         evaluate_application(
             typed,
             self.call_program(round),
+            planned,
             judged,
             demand.requester,
             demand.storage,
             scope,
-            argument,
             accounting,
         )
         .map_err(|reason| {
@@ -375,24 +375,23 @@ impl DemandedValues for Layouts<'_> {
 
 /// The policy call that plans one storage application's layout on one
 /// target, with the schema it is given.
-struct LayoutCall<'typed> {
+struct LayoutCall {
     plan: PlannedCall,
     policy: crate::source_state::expression::StaticMachineArgument,
-    data: &'typed crate::source_state::data::DataDefinition,
-    argument: schema::Materialized,
+    fields: Vec<crate::source_state::PlanLaidSchemaField>,
+    retired: Vec<u64>,
 }
 
 /// Names the call of `storage`'s policy for `scope`'s target. The call
 /// carries that target's facts, so it is frozen only with calls for the
 /// same target.
-fn layout_call<'typed>(
-    typed: &'typed TypedTrees,
+fn layout_call(
+    typed: &TypedTrees,
     program: &PreparedBuildMachineProgram,
     requester: SymbolHandle,
     storage: crate::source_state::layout_storage::LayoutStorageArguments,
     facts: &layout_plans::LayoutTargetFacts,
-    previous: Option<schema::Materialized>,
-) -> Result<LayoutCall<'typed>, String> {
+) -> Result<LayoutCall, String> {
     let policy = typed.static_operand_from_type_reference(storage.policy)?;
     let requirement_symbol = storage
         .plan_requirement(typed, requester)
@@ -406,7 +405,7 @@ fn layout_call<'typed>(
     if retired.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err("layout schema repeats a retired identity".into());
     }
-    let argument = schema::Materialized::for_record(fields, retired, facts, previous)?;
+    let argument = schema::record_argument(&fields, &retired)?;
     // The public call entrance checks the selected plan and its body using
     // this exact policy application.
     let plan = program
@@ -415,25 +414,25 @@ fn layout_call<'typed>(
             requester,
             &policy,
             requirement_symbol,
-            argument.arguments.clone(),
+            [argument, BuildTimeValue::LayoutTarget(facts.clone())],
         )?
         .for_target(facts);
     Ok(LayoutCall {
         plan,
         policy,
-        data,
-        argument,
+        fields,
+        retired,
     })
 }
 
 fn evaluate_application(
     typed: &mut TypedTrees,
     program: &PreparedBuildMachineProgram,
+    planned: Option<LayoutCall>,
     judged: Option<JudgedCall<'_>>,
     requester: SymbolHandle,
     storage: crate::source_state::layout_storage::LayoutStorageArguments,
     scope: &FixedLayoutTargetScope,
-    previous: Option<schema::Materialized>,
     accounting: &mut SourceCompletionAccounting,
 ) -> Result<(), String> {
     let facts = scope
@@ -443,11 +442,15 @@ fn evaluate_application(
     let LayoutCall {
         plan,
         policy,
-        data,
-        argument: schema::Materialized {
-            fields, retired, ..
-        },
-    } = layout_call(typed, program, requester, storage, facts, previous)?;
+        fields,
+        retired,
+    } = match planned {
+        Some(call) => call,
+        None => layout_call(typed, program, requester, storage, facts)?,
+    };
+    let data = typed
+        .closed_data_definition(storage.semantic_type)
+        .ok_or("layout application lost its closed semantic type")?;
     let entry = program
         .demand_entry(&plan, judged)
         .map_err(|errors| diagnostics::join_messages(&errors))?;
@@ -467,7 +470,7 @@ fn evaluate_application(
         return Err("layout policy result lost its original source declaration".into());
     }
     let result = entry.invoke_layout_policy(
-        Arc::new(entry.produce_invocation()?),
+        entry.produce_invocation()?,
         InvocationTarget {
             name: Some(&scope.target),
             layout_target: Some(facts),

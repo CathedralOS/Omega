@@ -67,8 +67,7 @@ machine entry() -> Applied {{
     let tokens = crate::frontend_fixture::Lexer::new(&text)
         .tokenize()
         .unwrap();
-    let mut syntax =
-        crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+    let mut syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
     if let Some(core) = core {
         let tokens = crate::frontend_fixture::Lexer::new(optional)
             .tokenize()

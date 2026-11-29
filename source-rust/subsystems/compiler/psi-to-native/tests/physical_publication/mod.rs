@@ -1135,6 +1135,7 @@ fn fixed_activation_sizes_a_staged_worker_and_does_not_substitute_a_windows_stac
             admitted,
             profile,
             false,
+            &optimization_core::PostTerminalOptimizationSelections::default(),
             |_| {},
             |physical| {
                 let frame = &physical.stage.program().frame;

@@ -543,6 +543,83 @@ fn a_selected_access_plan_returns_its_declared_route_element_lifetimes() {
     }
 }
 
+#[test]
+fn three_domains_share_policy_code_and_keep_their_own_issuance_receipts() {
+    let source = format!(
+        "{}\ndomain Ticket::Second access StampAccess;\ndomain Ticket::Third access StampAccess;",
+        include_str!("selected_access_plan_family.omg")
+    );
+    let typed = typed_source(&source);
+    let issuer = typed.realized_machine_named("stamp").unwrap().symbol;
+    let policy = typed
+        .domain_definitions
+        .iter()
+        .find_map(|(_, domain)| {
+            let policy = domain.access_policy.as_ref()?;
+            let implementation = typed.conformance_by_symbol(policy.implementation())?;
+            (typed.symbols.name(implementation.symbol) == "StampAccess")
+                .then(|| implementation.rows[0].realization_machine)
+        })
+        .unwrap();
+    let dependencies = crate::source_state::references::ComputationDependencyRows::of(&typed);
+    let full = dependencies
+        .rows()
+        .iter()
+        .find(|row| row.0 == policy)
+        .unwrap();
+    assert!(full.1.contains(&issuer));
+    assert!(
+        dependencies
+            .described_dependencies(policy)
+            .contains(&issuer)
+    );
+    let mut program = PreparedBuildMachineProgram::prepare(&typed, None).unwrap();
+    let calls: Vec<_> = typed
+        .domain_definitions
+        .iter()
+        .filter_map(|(_, domain)| {
+            let name = typed.symbols.name(domain.symbol);
+            ["Stamped", "Second", "Third"]
+                .iter()
+                .any(|suffix| name.rsplit("::").next() == Some(*suffix))
+                .then(|| {
+                    super::domain_call(&typed, &program, domain.symbol)
+                        .unwrap()
+                        .plan
+                })
+        })
+        .collect();
+    assert_eq!(calls.len(), 3);
+    program.share_round_calls(calls.clone());
+    let mut accounting = SourceCompletionAccounting::default();
+    let mut product = None;
+    for plan in &calls {
+        let caller = program.prepare_planned(plan).unwrap();
+        let produced = caller.produce_invocation().unwrap();
+        if let Some(first) = &product {
+            assert!(std::sync::Arc::ptr_eq(first, &produced));
+        } else {
+            product = Some(produced);
+        }
+        caller
+            .invoke_recorded(
+                InvocationTarget {
+                    name: None,
+                    layout_target: None,
+                    carrier_layout: None,
+                    address_model: None,
+                },
+                &mut accounting,
+            )
+            .unwrap();
+        assert_eq!(
+            last_receipt(&accounting).requester(),
+            caller.source_invocation_inputs().site.requester
+        );
+    }
+    assert_eq!(accounting.receipts().len(), 3);
+}
+
 // The original selected-plan program names its actual issuer and then uses
 // the governed value. Its returned description must remain linked to that
 // declaration after source-free transport; a different owner cannot replace it.

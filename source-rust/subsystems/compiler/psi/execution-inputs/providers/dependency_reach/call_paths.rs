@@ -8,13 +8,13 @@ use semantic_vocabulary::{
 use std::collections::{BTreeMap, VecDeque};
 use terminal_psi::{ProofCallableHeader, TerminalModule};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct AdmittedUnsafeCall {
     pub dependency: Option<AdmittingDependency>,
     pub calls: Vec<Callable>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct AdmittingDependency {
     pub requester: Option<PackageKeyIdentity>,
     pub target: PackageKeyIdentity,

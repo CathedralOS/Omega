@@ -171,8 +171,9 @@ impl TerminalInstance<'_, '_> {
         for component in self.components.values_mut() {
             if let Some(TerminalDiscardStatus::Outstanding(nested)) = component.discard_pending() {
                 outstanding.provider_operations += nested.provider_operations;
-                outstanding.retained_bytes =
-                    outstanding.retained_bytes.saturating_add(nested.retained_bytes);
+                outstanding.retained_bytes = outstanding
+                    .retained_bytes
+                    .saturating_add(nested.retained_bytes);
                 outstanding.charge_refusal = outstanding.charge_refusal.or(nested.charge_refusal);
                 outstanding.provider_refusal =
                     outstanding.provider_refusal.or(nested.provider_refusal);

@@ -1050,7 +1050,10 @@ impl<'a> Storage<'a> {
                     let owner = projection.enclosing_storage().ok_or_else(|| {
                         self.unsupported(concerns, "a captured window has no enclosing storage")
                     })?;
-                    (self.stored_beneath(*source, &owner.path, &[], concerns)?, false)
+                    (
+                        self.stored_beneath(*source, &owner.path, &[], concerns)?,
+                        false,
+                    )
                 }
             };
             let mut index_can_change_on_reentry = false;

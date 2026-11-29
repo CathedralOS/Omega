@@ -78,15 +78,16 @@ impl AcceptedAdvisories {
                 }),
                 (None, None) => None,
             };
-            let parts: Vec<_> = first
-                .into_iter()
-                .chain(pending.additional.iter().map(|(elaboration, discharge)| {
-                    AcceptedProgram {
-                        elaboration,
-                        discharge,
-                    }
-                }))
-                .collect();
+            let parts: Vec<_> =
+                first
+                    .into_iter()
+                    .chain(pending.additional.iter().map(|(elaboration, discharge)| {
+                        AcceptedProgram {
+                            elaboration,
+                            discharge,
+                        }
+                    }))
+                    .collect();
             let result = aggregate(part_advisories(&parts).into_iter());
             *pending = AdvisoryParts::default();
             result

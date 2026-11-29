@@ -338,7 +338,11 @@ fn assign_expression_symbols_in_role(
                 call.target_symbol = target_symbol;
                 for argument in &mut call.machine_arguments {
                     assign_static_argument_symbols(
-                        symbols, owner_symbol, local_type_parameters, argument, true,
+                        symbols,
+                        owner_symbol,
+                        local_type_parameters,
+                        argument,
+                        true,
                     );
                 }
             }

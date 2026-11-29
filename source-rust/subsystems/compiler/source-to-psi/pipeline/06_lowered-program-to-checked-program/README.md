@@ -29,6 +29,8 @@ Time the synchronization judgment with
 It reports the median for 8 to 256 independent branches, with and without a
 reachable private wait. Source compilation and publication happen before the timer starts.
 
+Formation builds the control-flow graph and value-type context once for each machine. Return inference, entry inference and final checking share that structure. Each phase judges its obligations against the contracts available in that phase.
+
 ## Find the code
 
 Start at [`judge_compilation`](src/verdict.rs) to follow the checks in order. [Publication](src/publication.rs) issues the checked program after acceptance.

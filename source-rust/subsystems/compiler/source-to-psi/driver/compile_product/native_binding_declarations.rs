@@ -25,7 +25,7 @@ use crate::declaration_selection::ProductDeclarationRequest;
 use crate::declaration_selection::ProductOperandRole;
 use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::{
-    ProductDeclarationLookup, ProductRequestAuthors, native_binding_formation,
+    NativeBindingFormations, ProductDeclarationLookup, ProductRequestAuthors,
 };
 use checked_program_to_psi::provider_choice_inputs;
 use diagnostics::Diagnostic;
@@ -169,6 +169,7 @@ pub fn collect(
             )]
         })?;
     let mut commitments = service_commitments(typed);
+    let mut binding_formations = NativeBindingFormations::new(typed);
     let mut selections: Vec<NativeBindingSelection> = Vec::new();
     for event in executed {
         let span = event.request.source_span;
@@ -198,7 +199,8 @@ pub fn collect(
                 "conflicting native bindings for the same requirement, target and supplier precedence",
             ));
         }
-        let scope = native_binding_formation(typed, author, Some(root), event.request.clone())
+        let scope = binding_formations
+            .form(author, Some(root), event.request.clone())
             .and_then(|formation| formation.seal(supplier_package))
             .map_err(|reason| refuse(&reason))?;
         let (owner, signature) = typed
@@ -209,7 +211,7 @@ pub fn collect(
                 typed,
                 selected,
                 supplier_package,
-                    binding,
+                binding,
             )
             .map_err(|reason| refuse(&reason))?;
         }
@@ -319,12 +321,27 @@ pub fn capture_package_intents(
         })
         .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
     let (requirements, declarations): (Vec<_>, Vec<_>) = declarations.into_iter().unzip();
+    let key = |request: &ProductDeclarationRequest| {
+        let span = request.source_span;
+        (span.source_id.0, span.span.start, span.span.end)
+    };
+    let mut occurrences: Vec<_> = formations
+        .iter()
+        .enumerate()
+        .map(|(index, formation)| (key(&formation.request), index))
+        .collect();
+    occurrences.sort_unstable();
     let intents = executed
         .iter()
         .map(|event| {
-            let index = formations
+            let site = key(&event.request);
+            let first = occurrences.partition_point(|(span, _)| *span < site);
+            let index = occurrences[first..]
                 .iter()
-                .position(|formation| {
+                .take_while(|(span, _)| *span == site)
+                .map(|&(_, index)| index)
+                .find(|&index| {
+                    let formation = &formations[index];
                     formation.request == event.request
                         && formation.author == event.selecting_machine
                 })
@@ -340,7 +357,7 @@ pub fn capture_package_intents(
                     program,
                     requirements[index],
                     package,
-                            binding,
+                    binding,
                 )
                 .map_err(|reason| {
                     vec![Diagnostic::error(reason).with_source_span(event.request.source_span)]
@@ -370,6 +387,7 @@ pub fn collect_captured(
     declarations: &[CapturedNativeDeclaration],
     intents: &[CapturedNativeIntent],
 ) -> Result<Vec<NativeBindingSelection>, Vec<Diagnostic>> {
+    let mut candidates = crate::source_symbols::SourceSpanCandidates::default();
     let mut resolved = Vec::with_capacity(declarations.len());
     for declaration in declarations {
         let program = &*typed;
@@ -394,18 +412,20 @@ pub fn collect_captured(
         let selected = crate::source_symbols::rejoin_declaration(
             &declaration.requirement,
             &program.symbols,
-            program
-                .traits()
-                .iter()
-                .filter(|owner| owner.is_boundary)
-                .flat_map(|owner| {
-                    program
-                        .trait_machine_signatures(owner)
-                        .iter()
-                        .filter(|signature| {
-                            program.symbols.symbol_source_is_selected(signature.symbol)
-                        })
-                        .map(|signature| signature.symbol)
+            candidates
+                .at_span(&program.symbols, declaration.requirement.span())
+                .into_iter()
+                .filter(|&symbol| {
+                    program.symbols.symbol_source_is_selected(symbol)
+                        && program
+                            .trait_machine_signature(symbol)
+                            .is_some_and(|(owner, _)| {
+                                owner.is_boundary
+                                    && program
+                                        .trait_machine_signatures(owner)
+                                        .iter()
+                                        .any(|signature| signature.symbol == symbol)
+                            })
                 }),
         )
         .map_err(refuse)?;
@@ -508,7 +528,7 @@ pub fn collect_captured(
                 program,
                 requirement,
                 declaration.source.producer.package,
-                    binding,
+                binding,
             )
             .map_err(|reason| vec![Diagnostic::error(reason).with_source_span(span)])?;
         }

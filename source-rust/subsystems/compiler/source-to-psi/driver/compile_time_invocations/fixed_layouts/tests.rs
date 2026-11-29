@@ -85,14 +85,14 @@ fn an_empty_layout_scope_preserves_the_unrequested_application() {
     foreign.facts.as_mut().unwrap().profile = "windows_x86_64".into();
     let mut accounting = crate::compile_time_invocations::SourceCompletionAccounting::default();
     let errors = evaluate(&mut source, &[foreign], &mut accounting)
-    .expect_err("empty roots do not authenticate another target's facts");
+        .expect_err("empty roots do not authenticate another target's facts");
     assert!(
         diagnostics::join_messages(&errors)
             .contains("layout scope and immutable target facts disagree")
     );
     assert!(accounting.receipts().is_empty());
     evaluate(&mut source, &[scope], &mut accounting)
-    .expect("an unused layout application needs no policy invocation");
+        .expect("an unused layout application needs no policy invocation");
     assert!(source.plan_laid_layouts.is_empty());
     assert!(source.plan_laid_target_layouts.is_empty());
     assert!(accounting.receipts().is_empty());
@@ -307,8 +307,8 @@ fn repeated_inactive_fields_still_require_established_alignment() {
         case_tag_alignment: 4,
         little_endian: true,
     };
-    let call = layout_call(&source, &program, make.symbol, storage, &facts, None).unwrap();
-    let mut arguments = call.argument.arguments;
+    let call = layout_call(&source, &program, make.symbol, storage, &facts).unwrap();
+    assert!(program.prepare_planned(&call.plan).is_ok());
     fn member<'a>(record: &'a mut BuildTimeValue, name: &str) -> &'a mut BuildTimeValue {
         let BuildTimeValue::Struct { fields, .. } = record else {
             panic!("schema record")
@@ -319,7 +319,8 @@ fn repeated_inactive_fields_still_require_established_alignment() {
             .unwrap()
             .1
     }
-    let schema = &mut Arc::make_mut(&mut arguments)[0];
+    let mut schema_value = schema::record_argument(&call.fields, &call.retired).unwrap();
+    let schema = &mut schema_value;
     let BuildTimeValue::Array(fields) = member(schema, "fields") else {
         panic!("schema fields")
     };
@@ -328,18 +329,18 @@ fn repeated_inactive_fields_still_require_established_alignment() {
     for field in &mut fields[2..] {
         *member(field, "align") = BuildTimeValue::Int(0);
     }
-    let plan = program
+    let invalid = program
         .plan_selected(
             make.symbol,
             make.symbol,
             &call.policy,
             storage.plan_requirement(&source, make.symbol).unwrap(),
-            arguments,
+            [schema_value, BuildTimeValue::LayoutTarget(facts.clone())],
         )
         .unwrap()
         .for_target(&facts);
     let diagnostic = program
-        .prepare_planned(&plan)
+        .prepare_planned(&invalid)
         .err()
         .expect("an invalid inactive constructor must be refused");
     let message = diagnostics::join_messages(&diagnostic);

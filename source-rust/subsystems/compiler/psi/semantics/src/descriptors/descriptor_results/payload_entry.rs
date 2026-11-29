@@ -43,12 +43,14 @@ pub(crate) fn close(
                 continue;
             };
             let Ok(checked) = proof_admission::check_predicate_denotations_with_value_equalities(
-                context, &goal, requirements, &[],
+                context,
+                &goal,
+                requirements,
+                &[],
             ) else {
                 continue;
             };
-            let Some(proof) = prove(context, checked.goal(), checked.requirements(), 0)
-            else {
+            let Some(proof) = prove(context, checked.goal(), checked.requirements(), 0) else {
                 continue;
             };
             if checked.check_certificate(context, &proof).is_err() {
@@ -57,12 +59,12 @@ pub(crate) fn close(
             if storage.is_empty() {
                 contract.qualifications.push(domain.id);
             } else {
-                contract.projected_qualifications.push(
-                    terminal_psi::StructuralPathQualification {
+                contract
+                    .projected_qualifications
+                    .push(terminal_psi::StructuralPathQualification {
                         path: storage.clone(),
                         domain: domain.id,
-                    },
-                );
+                    });
             }
         }
         if depth >= 64 {
@@ -76,9 +78,7 @@ pub(crate) fn close(
                 if pending.len() >= remaining {
                     break;
                 }
-                if let terminal_psi::StructuralFieldType::Structural(child) =
-                    field.field_type
-                {
+                if let terminal_psi::StructuralFieldType::Structural(child) = field.field_type {
                     let mut child_path = path.clone();
                     child_path.push(Segment::Field(field.id));
                     let mut child_storage = storage.clone();
@@ -150,7 +150,9 @@ fn prove_with_budget(
             prove_with_budget(context, &lowered, requirements, depth + 1, remaining)
     {
         return Some(proof_admission::restate_integer_relation(
-            goal.clone(), proof, requirements.len(),
+            goal.clone(),
+            proof,
+            requirements.len(),
         ));
     }
     for (index, requirement) in requirements.iter().enumerate() {
@@ -172,9 +174,7 @@ fn prove_with_budget(
     if let Proposition::Conjunction(children) = goal {
         let proofs = children
             .iter()
-            .map(|child| {
-                prove_with_budget(context, child, requirements, depth + 1, remaining)
-            })
+            .map(|child| prove_with_budget(context, child, requirements, depth + 1, remaining))
             .collect::<Option<Vec<_>>>()?;
         return Some(ProofNode {
             conclusion: goal.clone(),
@@ -214,13 +214,13 @@ fn select(
     if depth > 64 {
         return None;
     }
-    if proof_admission::lift_fixed_integer_relation(&proof.conclusion).as_ref()
-        == Some(goal)
-        || proof_admission::lower_integer_math_relation(&proof.conclusion).as_ref()
-            == Some(goal)
+    if proof_admission::lift_fixed_integer_relation(&proof.conclusion).as_ref() == Some(goal)
+        || proof_admission::lower_integer_math_relation(&proof.conclusion).as_ref() == Some(goal)
     {
         return Some(proof_admission::restate_integer_relation(
-            goal.clone(), proof, assumptions,
+            goal.clone(),
+            proof,
+            assumptions,
         ));
     }
     if let Some(derived) = order::derive(context, goal, &proof, assumptions) {

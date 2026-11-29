@@ -1,15 +1,15 @@
-use typed_trees::TypedTrees;
+use crate::compile_product::provider_declarations::{
+    ProviderPlanningContext, ProviderSelection, collect_product_provider_selections,
+};
 use crate::declaration_selection::BuildOperation;
 use crate::declaration_selection::ExecutedProductSelection;
 use crate::declaration_selection::ProductDeclarationRequest;
 use crate::declaration_selection::product_operands::ProductStaticEnvironment;
-use crate::compile_product::provider_declarations::{
-    ProviderPlanningContext, ProviderSelection, collect_product_provider_selections,
-};
 use crate::source_state::product_operand::ProductApplicationDemand;
 use diagnostics::Diagnostic;
 use std::sync::Arc;
 use symbols::SymbolHandle;
+use typed_trees::TypedTrees;
 
 pub(super) fn admit_product_provider_requests(
     typed: &mut TypedTrees,
@@ -22,10 +22,7 @@ pub(super) fn admit_product_provider_requests(
         operation != BuildOperation::TestGroupRegistration
     })?;
     collect_product_provider_selections(
-        ProviderPlanningContext::new(
-            typed,
-            source_provenance::DependencyScope::Product,
-        ),
+        ProviderPlanningContext::new(typed, source_provenance::DependencyScope::Product),
         activation,
         declared,
         executed,
@@ -42,20 +39,13 @@ pub(super) fn prepare_product_applications(
     let applies = |request: &ProductDeclarationRequest| {
         select(request.operation) && has_product_application(request)
     };
-    if formations
-        .iter()
-        .any(|(request, _)| applies(request))
-        || executed
-            .iter()
-            .any(|event| applies(&event.request))
+    if formations.iter().any(|(request, _)| applies(request))
+        || executed.iter().any(|event| applies(&event.request))
     {
         // Applying an operand mutates the consuming program, not the extracted
         // source declaration and lexical author lookups that authorized this batch.
         let lookups = crate::source_state::product_operand::ProductSourceLookups::new(typed);
-        for (request, author) in formations
-            .iter()
-            .filter(|(request, _)| applies(request))
-        {
+        for (request, author) in formations.iter().filter(|(request, _)| applies(request)) {
             prepare_application_request(
                 typed,
                 &lookups,
@@ -65,10 +55,7 @@ pub(super) fn prepare_product_applications(
                 ProductApplicationDemand::FormationOnly,
             )?;
         }
-        for event in executed
-            .iter()
-            .filter(|event| applies(&event.request))
-        {
+        for event in executed.iter().filter(|event| applies(&event.request)) {
             let author = lookups
                 .resolve_author(
                     &typed.symbols,
@@ -124,7 +111,9 @@ fn prepare_application_request(
             .operation
             .product_operand_role(operand_index)
             .ok_or_else(|| {
-                vec![Diagnostic::error("Product application lost its operand role")]
+                vec![Diagnostic::error(
+                    "Product application lost its operand role",
+                )]
             })?;
         typed_trees::product_operand::formation::prepare_product_operand_application(
             typed,
@@ -223,10 +212,8 @@ mod tests {
             symbols: builder.finish(),
             ..Default::default()
         };
-        let span = source_text::SourceSpan::new(
-            source_text::SourceId(0),
-            source_text::Span::new(4, 9),
-        );
+        let span =
+            source_text::SourceSpan::new(source_text::SourceId(0), source_text::Span::new(4, 9));
         let request = Arc::new(ProductDeclarationRequest {
             operation: BuildOperation::ServiceAudit,
             source_span: span,

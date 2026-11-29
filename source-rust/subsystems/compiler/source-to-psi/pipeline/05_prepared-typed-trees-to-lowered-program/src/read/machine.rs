@@ -266,19 +266,7 @@ impl<'t> Program<'t> {
         // A nested helper can be named only from its declaring machine's
         // scope. An unchecked dependency body can hide a caller there, so
         // mark every lexical scope that still contains a deferred body.
-        let mut incomplete_scopes = arena::HandleKeyMap::<SymbolHandle, _>::default();
-        for machine in self.typed.machines().iter() {
-            if machine.body_status != MachineBodyStatus::Deferred {
-                continue;
-            }
-            let mut scope = self.typed.symbols.get(machine.symbol).parent;
-            while let Some(enclosing) = self.typed.machine_by_symbol(scope) {
-                if incomplete_scopes.insert(scope, ()).is_some() {
-                    break;
-                }
-                scope = self.typed.symbols.get(enclosing.symbol).parent;
-            }
-        }
+        let incomplete_scopes = &self.shared.incomplete_scopes;
         for (id, symbol) in self.symbols.iter() {
             if fixed.get(id) == Some(&true) {
                 continue;

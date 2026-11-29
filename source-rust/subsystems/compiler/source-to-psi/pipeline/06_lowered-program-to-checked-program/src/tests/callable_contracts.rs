@@ -101,7 +101,8 @@ fn refinement_module() -> TerminalModule {
         })
         .collect();
     module
-        .execution.callables
+        .execution
+        .callables
         .descriptors
         .push(TerminalMachineDescriptor {
             id: id(1),
@@ -305,7 +306,8 @@ fn declared_refinement_module() -> TerminalModule {
         });
     let questions = callable_contract_refinement_goals(&module, id(1), id(1)).unwrap();
     module
-        .execution.callables
+        .execution
+        .callables
         .descriptors
         .push(TerminalMachineDescriptor {
             id: id(1),
@@ -383,7 +385,8 @@ fn callable_refinement_proves_input_weakening_and_remaps_result_formals() {
             &CallableRefinementGoalKind::NormalOutput
         ]
     );
-    module.execution.callables.descriptors[0].refinement_evidence = derive_refinements(&module).unwrap();
+    module.execution.callables.descriptors[0].refinement_evidence =
+        derive_refinements(&module).unwrap();
     assert_eq!(
         validate_descriptor_refinement_evidence(&module)
             .unwrap()
@@ -391,7 +394,9 @@ fn callable_refinement_proves_input_weakening_and_remaps_result_formals() {
         goals.len()
     );
     let mut missing = module.clone();
-    missing.execution.callables.descriptors[0].refinement_evidence.pop();
+    missing.execution.callables.descriptors[0]
+        .refinement_evidence
+        .pop();
     assert!(validate_descriptor_refinement_evidence(&missing).is_err());
     let mut aliased = module.clone();
     aliased.execution.callables.descriptors[0].refinement_obligations[1] = id(100);
@@ -411,7 +416,9 @@ fn checker_finalizes_descriptors_and_refuses_mutated_retained_certificates() {
             .refinement_evidence
             .is_empty()
     );
-    let retained = module.execution.callables.descriptors[0].refinement_evidence.clone();
+    let retained = module.execution.callables.descriptors[0]
+        .refinement_evidence
+        .clone();
     crate::finalize_callable_refinements(&mut module, &mut Default::default()).unwrap();
     assert_eq!(
         module.execution.callables.descriptors[0].refinement_evidence,
@@ -420,10 +427,7 @@ fn checker_finalizes_descriptors_and_refuses_mutated_retained_certificates() {
     module.execution.callables.descriptors[0].refinement_evidence[0]
         .proof
         .conclusion = Proposition::Falsehood;
-    assert!(
-        crate::finalize_callable_refinements(&mut module, &mut Default::default(),)
-            .is_err()
-    );
+    assert!(crate::finalize_callable_refinements(&mut module, &mut Default::default(),).is_err());
 }
 
 #[test]
@@ -441,8 +445,7 @@ fn checker_refuses_operational_strengthening_before_publication() {
         .unwrap()
         .published_may_block = true;
     let refusal =
-        crate::finalize_callable_refinements(&mut module, &mut Default::default())
-            .unwrap_err();
+        crate::finalize_callable_refinements(&mut module, &mut Default::default()).unwrap_err();
     assert_eq!(
         refusal.detail,
         "selected machine may block outside the callable contract"
@@ -451,14 +454,14 @@ fn checker_refuses_operational_strengthening_before_publication() {
     let mut abstract_form = refinement_module();
     abstract_form.execution.callables.descriptors.clear();
     assert!(abstract_form.machines[0].declaration.is_none());
-    crate::finalize_callable_refinements(&mut abstract_form, &mut Default::default())
-        .unwrap();
+    crate::finalize_callable_refinements(&mut abstract_form, &mut Default::default()).unwrap();
 }
 
 #[test]
 fn callable_refinement_refuses_weaker_outputs_and_unpermitted_crashes() {
     let mut module = refinement_module();
-    module.execution.callables.descriptors[0].refinement_evidence = derive_refinements(&module).unwrap();
+    module.execution.callables.descriptors[0].refinement_evidence =
+        derive_refinements(&module).unwrap();
     let mut weaker = module.clone();
     weaker.machines[0].contract.ensures[0].proposition = at_most(2, u32::MAX.into());
     assert!(derive_refinements(&weaker).is_err());
@@ -500,7 +503,10 @@ fn install_roster(module: &mut TerminalModule) {
             evidence_type: "proof-witness[u32]".into(),
         },
     };
-    module.proofs.proposition_declarations.push(declaration.clone());
+    module
+        .proofs
+        .proposition_declarations
+        .push(declaration.clone());
     for (position, kind) in [
         EvidenceContractLaneKind::Requires,
         EvidenceContractLaneKind::Ensures,
@@ -544,14 +550,17 @@ fn install_roster(module: &mut TerminalModule) {
             });
         module.proofs.proposition_applications.push(application);
         module.proofs.evidence_terms.push(term.clone());
-        module.proofs.evidence_contract_lanes.push(EvidenceContractLane {
-            owner: EvidenceCallableOwner::Runtime(id(1)),
-            kind,
-            position: 0,
-            term: term.id,
-            output_field: (kind == EvidenceContractLaneKind::Ensures).then(|| "$0".into()),
-            argument_subjects: subjects,
-        });
+        module
+            .proofs
+            .evidence_contract_lanes
+            .push(EvidenceContractLane {
+                owner: EvidenceCallableOwner::Runtime(id(1)),
+                kind,
+                position: 0,
+                term: term.id,
+                output_field: (kind == EvidenceContractLaneKind::Ensures).then(|| "$0".into()),
+                argument_subjects: subjects,
+            });
     }
 }
 
@@ -576,7 +585,8 @@ fn runtime_evidence_roster_rejoins_full_meaning_and_exact_subjects() {
     assert!(!roster_valid(&missing));
     let mut duplicate = module.clone();
     duplicate
-        .proofs.evidence_contract_lanes
+        .proofs
+        .evidence_contract_lanes
         .push(duplicate.proofs.evidence_contract_lanes[0].clone());
     assert!(!roster_valid(&duplicate));
     let mut subject = module.clone();
@@ -646,8 +656,7 @@ pub(super) fn assert_typing_refuses(negative: &str, expected: &str) {
     let tokens = crate::frontend_fixture::Lexer::new(negative)
         .tokenize()
         .unwrap();
-    let syntax =
-        crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).unwrap();
+    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).unwrap();
     let mut request = crate::resolution::ResolutionRequest::new(syntax);
     request.sources = Some(std::sync::Arc::new(sources));
     let resolved = crate::resolution::resolve(request).unwrap();
@@ -698,7 +707,8 @@ machine build_entry(value: u32) -> u32 crashes none { ACK Probe::read(value) }
                 .artifact
                 .view()
                 .module()
-                .execution.callables
+                .execution
+                .callables
                 .machine_envelopes
                 .iter()
                 .flatten()

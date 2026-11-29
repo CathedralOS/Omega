@@ -117,17 +117,20 @@ pub(crate) mod source_occurrences {
                 use crate::source_state::references::{TypedReferences, visit_program};
                 use crate::source_state::statement::StatementNode;
 
-                #[derive(Default)]
-                struct SourceCalls {
+                struct SourceCalls<'a> {
+                    program: &'a TypedTrees,
                     owner: SymbolHandle,
                     outer: Vec<SymbolHandle>,
                     visited: std::collections::HashSet<(SymbolHandle, ExpressionHandle)>,
                     expressions: Vec<(ExpressionHandle, SymbolHandle)>,
                 }
-                impl Extend<SymbolHandle> for SourceCalls {
+                impl Extend<SymbolHandle> for SourceCalls<'_> {
                     fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, _: T) {}
                 }
-                impl TypedReferences for SourceCalls {
+                impl TypedReferences for SourceCalls<'_> {
+                    fn collects_symbols(&self) -> bool {
+                        false
+                    }
                     fn derived_declaration_references(&self) -> bool {
                         false
                     }
@@ -151,11 +154,24 @@ pub(crate) mod source_occurrences {
                         if !self.visited.insert((self.owner, expression)) {
                             return false;
                         }
-                        self.expressions.push((expression, self.owner));
+                        if self
+                            .program
+                            .expression_table
+                            .call_node(expression)
+                            .is_some()
+                        {
+                            self.expressions.push((expression, self.owner));
+                        }
                         true
                     }
                 }
-                let mut roots = SourceCalls::default();
+                let mut roots = SourceCalls {
+                    program: self,
+                    owner: SymbolHandle::invalid(),
+                    outer: Vec::new(),
+                    visited: Default::default(),
+                    expressions: Vec::new(),
+                };
                 visit_program(self, &mut roots);
                 let mut previous_owner = None;
                 for (expression, owner) in roots.expressions {
@@ -4768,35 +4784,33 @@ fn visit_type_parameters(
                 visit_type_reference(program, retained, *type_reference)
             }
             TypeParameterKind::Proof { contract } => visit_signature(program, retained, contract),
-            TypeParameterKind::Machine { contract } => {
-                match contract {
-                    crate::source_state::data::MachineParameterContract::Structural(signature) => {
+            TypeParameterKind::Machine { contract } => match contract {
+                crate::source_state::data::MachineParameterContract::Structural(signature) => {
+                    visit_signature(program, retained, signature);
+                }
+                crate::source_state::data::MachineParameterContract::Nominal {
+                    receiving_trait,
+                    requirement,
+                    receiving_arguments,
+                    trait_definition,
+                    trait_arguments,
+                    instantiated,
+                    ..
+                } => {
+                    visit_symbol(retained, *receiving_trait);
+                    visit_symbol(retained, *trait_definition);
+                    visit_symbol(retained, *requirement);
+                    for argument in receiving_arguments.iter().chain(trait_arguments) {
+                        visit_type_reference(program, retained, *argument);
+                    }
+                    if retained.expands_nominal_callback_binders()
+                        && let Some(signature) = instantiated
+                    {
                         visit_signature(program, retained, signature);
                     }
-                    crate::source_state::data::MachineParameterContract::Nominal {
-                        receiving_trait,
-                        requirement,
-                        receiving_arguments,
-                        trait_definition,
-                        trait_arguments,
-                        instantiated,
-                        ..
-                    } => {
-                        visit_symbol(retained, *receiving_trait);
-                        visit_symbol(retained, *trait_definition);
-                        visit_symbol(retained, *requirement);
-                        for argument in receiving_arguments.iter().chain(trait_arguments) {
-                            visit_type_reference(program, retained, *argument);
-                        }
-                        if retained.expands_nominal_callback_binders()
-                            && let Some(signature) = instantiated
-                        {
-                            visit_signature(program, retained, signature);
-                        }
-                    }
-                    crate::source_state::data::MachineParameterContract::RequirementIdentity => {}
                 }
-            }
+                crate::source_state::data::MachineParameterContract::RequirementIdentity => {}
+            },
             TypeParameterKind::Proposition { contract } => {
                 for parameter in program
                     .tables

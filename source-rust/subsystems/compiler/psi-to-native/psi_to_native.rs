@@ -13,7 +13,8 @@ pub mod stage_validators;
 pub use driver::inputs::components::ComponentSourcePublication;
 pub use driver::inputs::published_application::{
     SavedProgramTarget, SourceNativeTarget, prepare_contained_saved_program, prepare_saved_program,
-    prepare_source_program, review_source_providers,
+    prepare_saved_program_with_timings, prepare_source_program,
+    prepare_source_program_with_timings, review_source_providers,
 };
 pub use host_provider_inputs::{InstalledPackageProviders, TargetProviderInstallation};
 pub use native_artifact::AdmittedRuntimeProgram;
@@ -84,13 +85,25 @@ impl NativeProgram {
         entry_memory: &[PrivateEntryRamInitialization],
         validators: &stage_validators::StageValidatorRequest,
     ) -> Result<NativeEmission, stage_validators::NativeValidationError> {
+        self.emit_with_timings(entry_memory, validators, &mut Default::default())
+    }
+
+    pub fn emit_with_timings(
+        self,
+        entry_memory: &[PrivateEntryRamInitialization],
+        validators: &stage_validators::StageValidatorRequest,
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<NativeEmission, stage_validators::NativeValidationError> {
+        let clock = driver::observations::NativeTimings::for_request(timings);
         let profile = self.native_realization_proposal().target_profile();
-        let (image, originals) = self.finish(
+        let result = self.finish(
             entry_memory,
             &mut Vec::new(),
             !validators.is_empty(),
-            |terminal, request| driver::compile(&terminal, request),
-        )?;
+            |terminal, request| driver::compile(&terminal, request, &clock),
+        );
+        clock.report(timings);
+        let (image, originals) = result?;
         let validations = validators.check(profile, &image, &originals)?;
         Ok(NativeEmission { image, validations })
     }

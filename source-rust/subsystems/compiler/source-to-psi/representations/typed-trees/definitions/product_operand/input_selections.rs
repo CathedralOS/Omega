@@ -59,42 +59,35 @@ impl ProductInputSelection {
                     .get(self.argument_ordinal as usize)
                     .ok_or("static input has a foreign original argument ordinal")?;
                 for step in steps.iter().skip(1) {
-                    let application = argument.application.as_ref().ok_or(
-                        "Product input selection has no retained source application",
-                    )?;
+                    let application = argument
+                        .application
+                        .as_ref()
+                        .ok_or("Product input selection has no retained source application")?;
                     argument = match step {
                         ProductArgumentStep::Invalid => {
                             return Err("static input has an invalid argument path step");
                         }
-                        ProductArgumentStep::Argument(index) => {
-                            application.arguments.get(*index as usize).ok_or(
-                                "Product input selection has a foreign argument ordinal",
-                            )?
-                        }
+                        ProductArgumentStep::Argument(index) => application
+                            .arguments
+                            .get(*index as usize)
+                            .ok_or("Product input selection has a foreign argument ordinal")?,
                         ProductArgumentStep::Member => program
                             .expression_table
                             .static_member(application.member)
-                            .ok_or(
-                                "Product input selection has a foreign member continuation",
-                            )?,
+                            .ok_or("Product input selection has a foreign member continuation")?,
                     };
                 }
                 argument.symbol
             }
             ProductInputSelectionTarget::Type { reference, slot } => {
-                let actual = arguments.get(self.argument_ordinal as usize).ok_or(
-                    "Product type input selection lost its actual argument ordinal",
-                )?;
+                let actual = arguments
+                    .get(self.argument_ordinal as usize)
+                    .ok_or("Product type input selection lost its actual argument ordinal")?;
                 #[derive(Default)]
                 struct Inputs {
-                    types: std::collections::HashSet<
-                        TypeReferenceHandle,
-                        arena::BuildIndexHasher,
-                    >,
-                    expressions: std::collections::HashSet<
-                        ExpressionHandle,
-                        arena::BuildIndexHasher,
-                    >,
+                    types: std::collections::HashSet<TypeReferenceHandle, arena::BuildIndexHasher>,
+                    expressions:
+                        std::collections::HashSet<ExpressionHandle, arena::BuildIndexHasher>,
                 }
                 impl Extend<SymbolHandle> for Inputs {
                     fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, _: T) {}
