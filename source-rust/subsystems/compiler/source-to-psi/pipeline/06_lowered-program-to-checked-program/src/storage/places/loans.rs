@@ -694,24 +694,7 @@ impl<'a> Storage<'a> {
                     if let DescriptorSourceOrigin::IncomingContents { projection, .. } = &origin {
                         exact &= projection.captured_storage_path().is_some();
                     }
-                    // This payload came from a caller borrow. Keep its input
-                    // field as the loan identity, rather than flattening the
-                    // payload into an address of this activation's storage.
-                    let original = terminal_semantics::incoming_view_occurrence(
-                        self.module,
-                        self.lowered,
-                        std::slice::from_ref(&origin),
-                    )
-                    .map_err(|detail| self.unsupported(concerns, detail))?;
-                    let path = terminal_semantics::descriptor_lifetimes::descriptor_path(
-                        self.types,
-                        self.root_type(original.root, concerns)?,
-                        &original.path,
-                    )
-                    .ok_or_else(|| {
-                        self.foreign(concerns, "incoming view lost its exact input field")
-                    })?;
-                    Backing::direct(self.stored_at(original.root, &path, concerns)?)
+                    Backing::direct(self.incoming_view_backing(&origin, concerns)?)
                 }
                 DescriptorSourceOrigin::Backing(
                     DescriptorCallOrigin::Literal { .. } | DescriptorCallOrigin::Empty,

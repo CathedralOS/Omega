@@ -818,6 +818,13 @@ fn a_prepared_execution_owner_cannot_escape_its_backing() {
 }
 
 #[test]
+fn a_helper_can_write_the_storage_returned_by_a_worker() {
+    let source = include_str!("../../../tests/fixtures/access/run/returned_worker_slice/main.omg");
+    judge_activation(source, &["main"])
+        .expect("a helper may write the original backing returned by the worker");
+}
+
+#[test]
 fn stepping_keeps_the_original_backing_live_in_both_outcomes() {
     let source = r"
         use {omega}/language/core/activation.omg;

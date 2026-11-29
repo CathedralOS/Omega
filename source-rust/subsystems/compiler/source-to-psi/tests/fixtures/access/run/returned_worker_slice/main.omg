@@ -1,0 +1,29 @@
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+use {omega}/language/core/never.omg;
+
+machine worker(value: u8) -> u8 reaches none crashes none { value }
+data Ready<'back> = |activation|::ReadyActivation<'back, u8, u8, worker, |task|::ActivationStorage::Fixed>;
+machine fail() -> |never|::Never reaches none crashes Trap { crash Trap; }
+machine start<'back>(bytes: @'back mutable [u8]) -> Ready<'back> crashes Trap {
+    match |activation|::prepare::<u8, u8, worker, |task|::ActivationStorage::Fixed>(0u8, bytes) {
+        |activation|::ActivationPreparation::Ready { owner } -> move owner,
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail()
+    }
+}
+machine write_back(bytes: @mutable [u8]) crashes Trap {
+    match bytes.length == 0u64 {
+        true -> fail(),
+        false -> { bytes[0] = 1u8; }
+    }
+}
+machine finish<'back>(owner: Ready<'back>) blocks crashes Abort crashes Trap {
+    match block |activation|::step_fixed::<u8, u8, worker>(move owner) {
+        |activation|::ActivationStep::Returned { value, retained } -> write_back(retained),
+        |activation|::ActivationStep::Parked { owner as parked } -> fail()
+    }
+}
+machine main<'back>(bytes: @'back mutable [u8]) blocks crashes Abort crashes Trap {
+    let ready: Ready<'back> = start(bytes);
+    block finish(move ready);
+}
