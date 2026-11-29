@@ -216,9 +216,11 @@ pub(crate) fn selection_for_operands(
     else {
         return Ok(None);
     };
-    let Some(arguments) =
-        crate::source_state::operator::operator_call_arguments(program, selected.operator, operands)
-    else {
+    let Some(arguments) = crate::source_state::operator::operator_call_arguments(
+        program,
+        selected.operator,
+        operands,
+    ) else {
         return Ok(None);
     };
     let collection_borrow = if form.indexed {
@@ -364,6 +366,7 @@ fn declared_domains(
 enum SelectedMeaning {
     Declaration((SelectedOperator, OperatorForm)),
     Core(numerics::intrinsics::CoreIntegerOperatorSignature),
+    PolicyOperands([numerics::integer_carrier::FixedInteger; 2]),
 }
 
 fn core_application(
@@ -371,12 +374,9 @@ fn core_application(
     types: &mut crate::types::typing_queries::DeclaredExpressionTypes,
     owner: symbols::SymbolHandle,
     binary: crate::source_state::expression::TableBinaryExpression,
-) -> Option<numerics::intrinsics::CoreIntegerOperatorSignature> {
+) -> Option<SelectedMeaning> {
     use numerics::arithmetic::ArithmeticDomain;
     use numerics::intrinsics::{CoreIntegerOperand, CoreIntegerOperatorSignature};
-    if binary.policy != ArithmeticDomain::Exact {
-        return None;
-    }
     let operation = binary.operator.scalar_operation()?;
     let references = [
         types.get(program, owner, binary.left),
@@ -406,10 +406,28 @@ fn core_application(
         carrier,
         policy: ArithmeticDomain::Exact,
     };
-    let application = CoreIntegerOperatorSignature::select(
-        operation,
-        [left.unwrap_or(plain), right.unwrap_or(plain)],
-    )?;
+    let operands = [left.unwrap_or(plain), right.unwrap_or(plain)];
+    if binary.policy != ArithmeticDomain::Exact {
+        let [left, right] = operands;
+        use numerics::intrinsics::ScalarBinaryOperation as Op;
+        return (matches!(
+            operation,
+            Op::Add
+                | Op::Subtract
+                | Op::Multiply
+                | Op::Divide
+                | Op::Remainder
+                | Op::ShiftLeft
+                | Op::ShiftRight
+        ) && left.policy == ArithmeticDomain::Exact
+            && right.policy == ArithmeticDomain::Exact
+            && (binary.operator.is_shift() || left.carrier == right.carrier))
+            .then_some(SelectedMeaning::PolicyOperands([
+                left.carrier,
+                right.carrier,
+            ]));
+    }
+    let application = CoreIntegerOperatorSignature::select(operation, operands)?;
     let spelling = crate::source_state::operator::binary_operator_spelling(binary.operator)?;
     (!crate::source_state::operator::has_scoped_operator_meaning(
         program,
@@ -417,7 +435,7 @@ fn core_application(
         spelling,
         &references,
     ))
-    .then_some(application)
+    .then_some(SelectedMeaning::Core(application))
 }
 
 fn retain_core_application(
@@ -487,9 +505,7 @@ pub(crate) fn prepare_site(
     for owner in owners.expression_owners(handle) {
         let selected = match selection(program, types, owner, handle)? {
             Some(selected) => Some(SelectedMeaning::Declaration(selected)),
-            None => binary
-                .and_then(|binary| core_application(program, types, owner, binary))
-                .map(SelectedMeaning::Core),
+            None => binary.and_then(|binary| core_application(program, types, owner, binary)),
         };
         if answer
             .as_ref()
@@ -515,6 +531,14 @@ pub(crate) fn prepare_site(
         return Ok(());
     };
     let selected = match selected {
+        SelectedMeaning::PolicyOperands(operands) => {
+            let ExpressionNode::Binary(binary) = program.expression_table.expression_mut(handle)
+            else {
+                unreachable!("a policy operator has a binary expression");
+            };
+            binary.policy_operands = Some(operands);
+            return Ok(());
+        }
         SelectedMeaning::Core(application) => {
             return retain_core_application(program, handle, application);
         }

@@ -65,15 +65,23 @@ argument. Its independently re-decided conclusion uses the existing primitive
 decision bridge into the mathematical core; wrapping operations retain their
 policy-specific denotation.
 
-## Bounded bitwise equality
+## Bounded bitwise comparisons
 
-A primitive equality decision can establish same-width AND, OR, XOR and
-complement equations over a single fixed integer carrier. Each bit of the
+A primitive decision can compare same-width AND, OR, XOR and complement
+expressions for equality or order over a single fixed integer carrier. Each bit of the
 result depends only on the input bits at that position. The receiver checks
 all Boolean assignments to distinct terms, evaluating the whole word on each
 row so every position retains its literal mask. Repeated occurrences of an
 atom must name the same typed term. The decision can prove equality only when
 both results agree at all positions on every row within its work limit.
+
+For order, each bit can take its own input assignment. At a given position
+the greatest possible comparison is greater if any assignment gives a left
+one and a right zero, and less if every assignment gives a left zero and a
+right one. Otherwise the bits can be equal. The highest position with a
+non-equal maximum decides the greatest possible word comparison. Flipping
+both sign bits first gives the same rule for signed order. The receiver admits
+the requested strict or non-strict bound only if this maximum satisfies it.
 
 ## Canonical scalar goals
 

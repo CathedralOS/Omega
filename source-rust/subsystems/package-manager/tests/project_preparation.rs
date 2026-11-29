@@ -62,6 +62,7 @@ machine build(b: @mutable BuildPlan) {
         false,
         &out,
         Default::default(),
+        &|_| Ok(()),
     )
     .unwrap();
     // Both the provider's own subject and the consumer's authored request must keep
@@ -252,6 +253,7 @@ fn open_recheck_case(
             true,
             directory,
             Default::default(),
+            &|_| Ok(()),
         )
         .unwrap();
         let product = subjects

@@ -1,9 +1,9 @@
 //! Each bit of a pointwise operation depends only on the bits at that position.
 //! Give each distinct term one Boolean choice and evaluate all positions in
-//! parallel, retaining every literal's actual bit pattern. Equality on every
-//! row then proves equality for arbitrary words, whose bits may vary freely.
+//! parallel, retaining every literal's actual bit pattern. One input word
+//! may choose different rows at different positions.
 use crate::integer_rules::closed_integer::ClosedIntegerEvaluationError;
-use semantic_vocabulary::{IntegerValue, ScalarTerm};
+use semantic_vocabulary::{IntegerSign, IntegerValue, Proposition, ScalarTerm};
 
 use ClosedIntegerEvaluationError::ResourceLimitExceeded;
 
@@ -21,10 +21,13 @@ const MAXIMUM_DEPTH: usize = 128;
 const MAXIMUM_NODES: usize = 8192;
 const MAXIMUM_EVALUATIONS: usize = 262_144;
 
-pub(super) fn equal(
-    left: &ScalarTerm,
-    right: &ScalarTerm,
-) -> Result<bool, ClosedIntegerEvaluationError> {
+pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvaluationError> {
+    let (left, right) = match goal {
+        Proposition::Equal(left, right)
+        | Proposition::LessThan(left, right)
+        | Proposition::LessOrEqual(left, right) => (left, right),
+        _ => return Ok(false),
+    };
     let Some(carrier) = left.scalar_type().as_integer() else {
         return Ok(false);
     };
@@ -55,6 +58,15 @@ pub(super) fn equal(
         return Err(ResourceLimitExceeded);
     }
     let mask = u128::MAX >> (128 - bits);
+    // Flipping the sign bit makes unsigned comparison agree with signed order.
+    let bias = if carrier.sign() == IntegerSign::Signed {
+        1 << (bits - 1)
+    } else {
+        0
+    };
+    let equality = matches!(goal, Proposition::Equal(..));
+    let mut may_be_greater = 0;
+    let mut must_be_less = mask;
     let mut values: Vec<u128> = Vec::with_capacity(tape.len());
     for row in 0..rows {
         values.clear();
@@ -75,11 +87,25 @@ pub(super) fn equal(
             };
             values.push(value);
         }
-        if values[left] != values[right] {
-            return Ok(false);
+        let (lhs, rhs) = (values[left] ^ bias, values[right] ^ bias);
+        if equality {
+            if lhs != rhs {
+                return Ok(false);
+            }
+            continue;
         }
+        may_be_greater |= lhs & !rhs;
+        must_be_less &= !lhs & rhs;
     }
-    Ok(true)
+    // The highest differing bit decides word order. At each position the
+    // largest possible comparison is greater if any row permits it, less if
+    // every row requires it, and equal otherwise. The two masks are disjoint.
+    Ok(match goal {
+        Proposition::LessThan(..) => may_be_greater < must_be_less,
+        Proposition::LessOrEqual(..) => may_be_greater <= must_be_less,
+        Proposition::Equal(..) => true,
+        _ => false,
+    })
 }
 
 fn pointwise(term: &ScalarTerm) -> bool {
@@ -164,15 +190,27 @@ mod tests {
 
     #[test]
     fn bitwise_decision_agrees_with_every_three_bit_pair() {
-        // Include a nonuniform mask and test every possible equality among
-        // these expressions, so constant bits cannot disappear in replay.
-        let ty = IntegerType::new(IntegerSign::Unsigned, 3).unwrap();
+        for sign in [IntegerSign::Unsigned, IntegerSign::Signed] {
+            check_three_bit_relations(sign);
+        }
+    }
+
+    fn check_three_bit_relations(sign: IntegerSign) {
+        let ty = IntegerType::new(sign, 3).unwrap();
+        let literal = |bits: i128| {
+            let value = if sign == IntegerSign::Signed && bits >= 4 {
+                bits - 8
+            } else {
+                bits
+            };
+            ScalarTerm::integer(ty, IntegerValue::for_sign(sign, value).unwrap()).unwrap()
+        };
         let context = PropositionContext::from_value_types(
             (1..=2).map(|n| (ValueId::new(n).unwrap(), ScalarType::Integer(ty))),
         )
         .unwrap();
         let expressions = |x: ScalarTerm, y: ScalarTerm| {
-            let lit = |n| ScalarTerm::integer(ty, IntegerValue::Unsigned(n)).unwrap();
+            let lit = literal;
             let and = |a, b| ScalarTerm::integer_bitwise_and(ty, a, b).unwrap();
             let or = |a, b| ScalarTerm::integer_bitwise_or(ty, a, b).unwrap();
             let xor = |a, b| ScalarTerm::integer_bitwise_xor(ty, a, b).unwrap();
@@ -182,6 +220,8 @@ mod tests {
                 y.clone(),
                 lit(0),
                 lit(7),
+                lit(4),
+                or(and(x.clone(), lit(3)), lit(4)),
                 and(x.clone(), y.clone()),
                 and(y.clone(), x.clone()),
                 or(x.clone(), y.clone()),
@@ -199,7 +239,6 @@ mod tests {
         let mut truth = vec![Vec::new(); symbolic.len()];
         for x in 0..8 {
             for y in 0..8 {
-                let literal = |n| ScalarTerm::integer(ty, IntegerValue::Unsigned(n)).unwrap();
                 for (column, expr) in truth.iter_mut().zip(expressions(literal(x), literal(y))) {
                     column.push(expr.integer_value().unwrap());
                 }
@@ -207,13 +246,31 @@ mod tests {
         }
         for (i, left) in symbolic.iter().enumerate() {
             for (j, right) in symbolic.iter().enumerate() {
-                let goal = Proposition::Equal(left.clone(), right.clone());
-                assert_eq!(
-                    decide_primitive(&context, &goal, PrimitiveJudgment::ClosedIntegerRelation)
-                        .is_ok(),
-                    truth[i] == truth[j],
-                    "{goal:?}"
-                );
+                if !pointwise(left) && !pointwise(right) {
+                    continue;
+                }
+                let pairs = || truth[i].iter().zip(&truth[j]);
+                for (goal, expected) in [
+                    (
+                        Proposition::Equal(left.clone(), right.clone()),
+                        truth[i] == truth[j],
+                    ),
+                    (
+                        Proposition::LessThan(left.clone(), right.clone()),
+                        pairs().all(|(a, b)| a < b),
+                    ),
+                    (
+                        Proposition::LessOrEqual(left.clone(), right.clone()),
+                        pairs().all(|(a, b)| a <= b),
+                    ),
+                ] {
+                    assert_eq!(
+                        decide_primitive(&context, &goal, PrimitiveJudgment::ClosedIntegerRelation)
+                            .is_ok(),
+                        expected,
+                        "{sign:?} {goal:?}"
+                    );
+                }
             }
         }
     }
@@ -251,25 +308,35 @@ mod tests {
                 (ValueId::new(1).unwrap(), ScalarType::Integer(ty)),
                 (ValueId::new(2).unwrap(), ScalarType::Integer(ty)),
             ];
-            let mut published = crate::verify_bounded_theorem(
-                &subjects,
-                &[],
-                &[],
-                &good,
-                &[],
-                &[],
-                &proof(&good),
-                &mut mathematical_kernel::Budget::default(),
-            )
-            .expect("replay the exact primitive after binding both arbitrary words")
-            .denotation;
-            assert!(published.certificate.context.is_empty());
-            mathematical_kernel::verify_mathematical_certificate(
-                &mut published.arena,
-                &published.certificate,
-                &mut mathematical_kernel::Budget::default(),
-            )
-            .unwrap();
+            let masked = ScalarTerm::integer_bitwise_and(ty, x.clone(), y.clone()).unwrap();
+            let bound = Proposition::LessOrEqual(masked, x.clone());
+            let mut goals = vec![good];
+            if sign == IntegerSign::Unsigned {
+                goals.push(bound);
+            } else {
+                assert_refused(&context, &bound, &[], &[], &proof(&bound));
+            }
+            for goal in goals {
+                let mut published = crate::verify_bounded_theorem(
+                    &subjects,
+                    &[],
+                    &[],
+                    &goal,
+                    &[],
+                    &[],
+                    &proof(&goal),
+                    &mut mathematical_kernel::Budget::default(),
+                )
+                .expect("replay the exact primitive after binding both arbitrary words")
+                .denotation;
+                assert!(published.certificate.context.is_empty());
+                mathematical_kernel::verify_mathematical_certificate(
+                    &mut published.arena,
+                    &published.certificate,
+                    &mut mathematical_kernel::Budget::default(),
+                )
+                .unwrap();
+            }
             let bad = make(sum, x);
             assert_refused(&context, &bad, &[], &[], &proof(&bad));
             let other = IntegerType::new(
@@ -350,6 +417,9 @@ mod tests {
         for n in 2..=20 {
             word = ScalarTerm::integer_bitwise_xor(ty, word, variable(ty, n)).unwrap();
         }
-        assert_eq!(equal(&word, &variable(ty, 1)), Err(ResourceLimitExceeded));
+        assert_eq!(
+            establishes(&Proposition::Equal(word, variable(ty, 1))),
+            Err(ResourceLimitExceeded)
+        );
     }
 }

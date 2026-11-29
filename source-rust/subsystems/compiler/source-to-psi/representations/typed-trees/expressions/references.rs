@@ -1049,6 +1049,7 @@ pub(crate) mod source_occurrences {
                     .expression_table
                     .insert(ExpressionNode::Binary(TableBinaryExpression {
                         policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                        policy_operands: None,
                         negation: false,
                         left: leaf,
                         right: leaf,

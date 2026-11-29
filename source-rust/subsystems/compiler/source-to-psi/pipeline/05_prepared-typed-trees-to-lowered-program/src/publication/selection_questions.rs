@@ -2533,6 +2533,7 @@ mod tests {
             operator: BinaryOperator::Equal,
             right: value,
             policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            policy_operands: None,
             negation: false,
         });
         let expression = typed.expression_table.insert(node.clone());

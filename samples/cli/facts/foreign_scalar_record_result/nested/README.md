@@ -32,7 +32,7 @@ inputs; it does not evaluate a foreign call as a constant initializer.
 
 Each place and the root has an `../invalid_nested/main.omg` that removes only the outer
 `Division`'s `[copy]` property. `Word` remains copyable. The repeated whole-value use
-in `receive` must reject with `holds no value`; the input pairs, nested layout,
+in `receive` must reject because the first argument consumed the record; the input pairs, nested layout,
 operation, comparisons and branch markers are unchanged. Every positive declares
 `Expected exit: 0` and all four hosted `ProgramEntry` bindings. Each package's Build
 activation binds `IntegerDivision::divide` and `IntegerDivision::verify` to the four
