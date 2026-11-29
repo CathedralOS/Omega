@@ -565,6 +565,7 @@ pub(crate) struct ElaborationView<'a> {
 }
 
 pub(crate) struct PreparedDischarge<'l> {
+    private_call_sites: Option<std::sync::Arc<entry_inputs::CallSites>>,
     structures: Option<MachineStructures>,
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     unreached: Unreached,
@@ -687,8 +688,10 @@ pub(crate) fn prepare_discharge<'l>(
         .collect();
     let identities =
         identities.map(|table| equality::check_identity_table(&scope.source().module, table));
+    let private_call_sites = scope.private_call_sites.take();
     let (inferred_calls, inferred_results, structures) = scope.into_inferred();
     Ok(PreparedDischarge {
+        private_call_sites,
         structures,
         inhabitation,
         unreached,
@@ -711,6 +714,7 @@ pub(crate) fn finish_discharge<'m>(
     activity: &mut ProofSearchActivity,
 ) -> Checked<Discharge> {
     let PreparedDischarge {
+        private_call_sites,
         structures,
         inhabitation,
         unreached,
@@ -734,6 +738,7 @@ pub(crate) fn finish_discharge<'m>(
         view.schemas,
         view.domain_sources,
     );
+    formed.private_call_sites = private_call_sites.as_deref();
     formed.structures = structures.as_ref();
     let inputs = machine_inputs::PreparedMachineInputs::new(
         module,
@@ -2405,7 +2410,7 @@ fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 (analyses.analysis(kind, &reference_graph), analyses.types())
             }
         };
-        let storage = match inputs.get() {
+        let mut storage = match inputs.get() {
             Some(input) => places::Storage::for_plan(
                 id,
                 lowered,
@@ -2426,6 +2431,7 @@ fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 storage_boundaries.clone()?,
             )?,
         };
+        storage.formed = Some(formed);
         // Form the body facts during the first real check. The descriptor
         // analysis and storage are already live here, including for a witness.
         // Requirements with no body never request these facts.

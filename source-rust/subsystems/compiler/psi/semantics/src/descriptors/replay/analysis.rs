@@ -987,6 +987,25 @@ impl<'a> DescriptorAnalysis<'a> {
             .map(|origin| self.replay.flatten(machine, origin))
             .collect()
     }
+    /// Read the length of a view sourced from a fixed byte array. Only the
+    /// original machine can resolve live endpoint IDs in its captured window.
+    pub fn fixed_byte_view_extent(
+        &self,
+        identity: MachineId,
+        origin: &DescriptorSourceOrigin,
+    ) -> Option<u64> {
+        let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument { source, projection }) =
+            origin
+        else {
+            return None;
+        };
+        let machine = self.replay.machine(identity)?;
+        let root_type = *machine.place_types.get(source)?;
+        machine
+            .export_input_projection(projection)
+            .fixed_byte_view_extent(self.replay.types, root_type)
+    }
+
     pub fn symbolic_source_origins(
         &mut self,
         identity: MachineId,

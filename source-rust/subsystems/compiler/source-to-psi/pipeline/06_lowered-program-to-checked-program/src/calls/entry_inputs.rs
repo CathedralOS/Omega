@@ -23,6 +23,7 @@ use semantic_vocabulary::{
     Proposition, PropositionContext, ScalarTerm, ScalarType, StructuralCaseId, ValueId,
 };
 use std::collections::VecDeque;
+use terminal_check_tables::contracts::scoped_requirement_addresses;
 use terminal_check_tables::edges::Callee;
 use terminal_check_tables::obligations::{ObligationKind, ObligationRow};
 use terminal_check_tables::program::{Elaboration, MachineSources, SourceOrigin};
@@ -31,6 +32,9 @@ use terminal_check_tables::{
     Checked, Construct, InvocationId, MachineTables, ProgramPoint, RefusalReason,
 };
 use terminal_psi::{OperationKind, TerminalMachine, Terminator};
+use terminal_semantics::descriptor_results::{
+    DescriptorAnalysis, DescriptorMachine, terminal_borrowed_storage_graph_with_generic_calls,
+};
 use terminal_semantics::substitution::clauses::substitute_clause_with_computation_names;
 
 use crate::{
@@ -56,7 +60,8 @@ pub(crate) fn infer(
     if elaboration.private_inputs.is_empty() {
         return Ok(());
     }
-    let sites = CallSites::new(elaboration)?;
+    let sites = std::sync::Arc::new(CallSites::new(elaboration)?);
+    scope.private_call_sites = Some(sites.clone());
     let loop_inputs = recursive::infer(scope, &sites, unreached, inhabitation, activity)?;
     let elaboration = scope.source();
     let mut waiting = sites.incoming.map(|_, callers| callers.len());
@@ -524,6 +529,7 @@ struct LoopHead {
 /// Inference appends clauses and obligations; it never moves a block, an
 /// operation or an invocation, so these positions remain valid throughout.
 pub(crate) struct CallSites {
+    borrowed_storage: IdTable<MachineId, std::sync::OnceLock<Option<Vec<DescriptorMachine>>>>,
     private: IdTable<MachineId, bool>,
     arrivals: Vec<Arrival>,
     incoming: IdTable<MachineId, Vec<usize>>,
@@ -533,6 +539,97 @@ pub(crate) struct CallSites {
 }
 
 impl CallSites {
+    /// The usual loan walk follows callees of the current body. Returning
+    /// a private owner's backing also needs the callers that supplied it.
+    /// Build these shared rows only when a returned view asks for them.
+    pub(crate) fn caller_borrowed_storage<'a>(
+        &'a self,
+        formed: crate::formation::FormedModule<'a>,
+        machine: MachineId,
+    ) -> Option<DescriptorAnalysis<'a>> {
+        let module = formed.source();
+        let rows = self
+            .borrowed_storage
+            .get(machine)?
+            .get_or_init(|| {
+                let mut roots = Vec::new();
+                let mut included = arena::IdSet::new();
+                let mut pending = vec![machine];
+                while let Some(body) = pending.pop() {
+                    if !included.insert(body) {
+                        continue;
+                    }
+                    roots.push(body);
+                    if self.private.get(body) == Some(&true) {
+                        let calls = self.incoming.get(body)?;
+                        pending.extend(calls.iter().map(|index| self.arrivals[*index].caller));
+                    }
+                }
+                let scoped = scoped_requirement_addresses(&module.machines, formed.schemas);
+                terminal_borrowed_storage_graph_with_generic_calls(
+                    module,
+                    roots,
+                    &[],
+                    formed.nominal_calls(),
+                    &scoped,
+                )
+                .ok()
+            })
+            .as_ref()?;
+        Some(DescriptorAnalysis::with_borrowed_storage_slots(
+            &module.types.structural_types,
+            rows,
+        ))
+    }
+
+    /// The actuals at every ordinary arrival may narrow a private input.
+    /// A recursive block arrival has no independent incoming call to substitute.
+    pub(crate) fn for_each_private_arrival(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        machine: MachineId,
+        mut visit: impl FnMut(MachineId, (BlockId, u32), terminal_psi::InvocationOwner) -> Option<()>,
+    ) -> Option<()> {
+        if self.private.get(machine) != Some(&true) || !self.heads.get(machine)?.is_empty() {
+            return None;
+        }
+        let incoming = self.incoming.get(machine)?;
+        if incoming.is_empty() {
+            return None;
+        }
+        for index in incoming {
+            let arrival = self.arrivals.get(*index)?;
+            let caller = module.machine(arrival.caller)?;
+            let (position, owner, callee) = match arrival.position {
+                CallPosition::Operation { block, operation } => {
+                    let block = caller.blocks.get(block)?;
+                    let op = block.operations.get(operation)?;
+                    (
+                        (block.id, u32::try_from(operation).ok()?),
+                        terminal_psi::InvocationOwner::Operation(op.id),
+                        op.declared_invocation()?.callee,
+                    )
+                }
+                CallPosition::NoNormal { block } => {
+                    let block = caller.blocks.get(block)?;
+                    let Terminator::InvokeNoNormal { edge, .. } = &block.terminator else {
+                        return None;
+                    };
+                    (
+                        (block.id, u32::try_from(block.operations.len()).ok()?),
+                        terminal_psi::InvocationOwner::InvokeNoNormal(*edge),
+                        block.terminator.declared_invocation()?.1.callee,
+                    )
+                }
+            };
+            if callee != semantic_vocabulary::TargetMachineCallable::Machine(machine) {
+                return None;
+            }
+            visit(arrival.caller, position, owner)?;
+        }
+        Some(())
+    }
+
     fn new(elaboration: &Elaboration) -> Checked<Self> {
         let mut private = elaboration.tables.machines.map(|_, _| false);
         for id in &elaboration.private_inputs {
@@ -556,6 +653,7 @@ impl CallSites {
             }
         }
         let mut result = Self {
+            borrowed_storage: elaboration.tables.machines.map(|_, _| Default::default()),
             private,
             arrivals: Vec::new(),
             incoming: elaboration.tables.machines.map(|_, _| Vec::new()),
