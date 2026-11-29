@@ -58,6 +58,20 @@ fn mapping_a_finite_sum_checks_the_result_at_the_output_element_type() {
             if laws.iter().any(|law| law.machine == "map" && law.cause == terminal_check_tables::UnprovedCause::KernelRefused))),
         "{verdicts:?}"
     );
+
+    let (declarations, _) = source.split_once("let map").unwrap();
+    let choose = "let choose<A>(x: Option<A>, y: Option<A>): Option<A> = match (x, y) {
+        (Option::Some { value }, Option::None) -> y,
+        (_, _) -> x
+    };";
+    let verdicts = judged(&format!("{declarations}{choose}"), &[]);
+    assert!(
+        verdicts
+            .iter()
+            .any(|verdict| matches!(verdict, RouteVerdict::FallBack(refusal)
+            if refusal.detail.contains("mathematical match needs one inductive subject"))),
+        "{verdicts:?}"
+    );
 }
 
 const LEVELS: &str = "use {omega}/language/core/foundation.omg as proof;
