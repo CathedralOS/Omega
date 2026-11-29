@@ -1102,6 +1102,7 @@ fn indexed_descriptor_lifetime(
                 index.cutoff,
                 at,
                 descriptor,
+                true,
                 |_, _| false,
             )
         }

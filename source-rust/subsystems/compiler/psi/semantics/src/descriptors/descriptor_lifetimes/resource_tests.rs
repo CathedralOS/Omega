@@ -39,11 +39,13 @@ fn only_the_outer_invocation_address_stops_at_a_rigid_call() {
     let escapes = |observed: &DescriptorLocation| {
         location_live_positions(
             &steps,
+            None,
             position(0),
             observed,
             DescriptorStart::AtEntry,
             true,
             None,
+            true,
             |_, _| false,
         )
         .escaped

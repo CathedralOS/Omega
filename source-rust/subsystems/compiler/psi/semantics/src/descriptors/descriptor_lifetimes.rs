@@ -1,8 +1,33 @@
 use semantic_vocabulary::{EdgeId, ObligationId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
 pub use terminal_psi::types::descriptor_locations::{
     DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
 };
+
+#[derive(Default)]
+struct FastU64Hasher(u64);
+
+impl Hasher for FastU64Hasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x517cc1b727220a95);
+        }
+    }
+
+    #[inline]
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517cc1b727220a95);
+    }
+}
+
+type FastU64Map<V> = HashMap<u64, V, BuildHasherDefault<FastU64Hasher>>;
 
 pub(crate) mod arrivals;
 pub use arrivals::{
@@ -341,11 +366,13 @@ pub(crate) fn descriptor_location_live_positions(
 ) -> BTreeSet<DescriptorPosition> {
     location_live_positions(
         steps,
+        None,
         birth,
         descriptor,
         DescriptorStart::AfterDefinition,
         false,
         None,
+        false,
         |_, _| false,
     )
     .live
@@ -402,136 +429,290 @@ impl DeadTailCutoff {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn location_live_positions(
     steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    predecessors: Option<&FlowPredecessors<'_>>,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
     start: DescriptorStart,
     borrowed_authority: bool,
     cutoff: Option<&DeadTailCutoff>,
+    include_demanded: bool,
     needs_contents: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
 ) -> DescriptorDemand {
-    type Occurrence = (DescriptorPosition, DescriptorLocation);
-    let mut pending = Vec::new();
+    let owned_predecessors;
+    let index = match predecessors {
+        Some(predecessors) => predecessors,
+        None => {
+            owned_predecessors = FlowPredecessors::new(steps);
+            &owned_predecessors
+        }
+    };
+    let pos_count = index.positions.len();
+    let mut locs: Vec<DescriptorLocation> = Vec::with_capacity(16);
+    let mut loc_ids: BTreeMap<DescriptorLocation, u32> = BTreeMap::new();
+    let intern_loc = |locs: &mut Vec<DescriptorLocation>,
+                      loc_ids: &mut BTreeMap<DescriptorLocation, u32>,
+                      loc: DescriptorLocation|
+     -> u32 {
+        if let Some(&id) = loc_ids.get(&loc) {
+            return id;
+        }
+        let id = locs.len() as u32;
+        loc_ids.insert(loc.clone(), id);
+        locs.push(loc);
+        id
+    };
+    let mut occ_map: FastU64Map<u32> = FastU64Map::default();
+    let mut occ_pos: Vec<u32> = Vec::new();
+    let mut occ_loc: Vec<u32> = Vec::new();
+    let mut pred_head: Vec<u32> = Vec::new();
+    let mut pred_src: Vec<u32> = Vec::new();
+    let mut pred_next: Vec<u32> = Vec::new();
+    let mut pending: Vec<u32> = Vec::new();
+    let intern_occ = |occ_map: &mut FastU64Map<u32>,
+                      occ_pos: &mut Vec<u32>,
+                      occ_loc: &mut Vec<u32>,
+                      pred_head: &mut Vec<u32>,
+                      pending: &mut Vec<u32>,
+                      pos_idx: u32,
+                      loc_idx: u32|
+     -> u32 {
+        let key = (u64::from(pos_idx) << 32) | u64::from(loc_idx);
+        if let Some(&id) = occ_map.get(&key) {
+            return id;
+        }
+        let id = occ_pos.len() as u32;
+        occ_map.insert(key, id);
+        occ_pos.push(pos_idx);
+        occ_loc.push(loc_idx);
+        pred_head.push(u32::MAX);
+        pending.push(id);
+        id
+    };
+
     match start {
-        DescriptorStart::OnEdgeTo(target) => pending.push((target, descriptor.clone())),
-        DescriptorStart::AtEntry => pending.push((birth, descriptor.clone())),
+        DescriptorStart::OnEdgeTo(target) => {
+            if let Some(target_idx) = index.position_index(target) {
+                let loc_idx = intern_loc(&mut locs, &mut loc_ids, descriptor.clone());
+                intern_occ(
+                    &mut occ_map,
+                    &mut occ_pos,
+                    &mut occ_loc,
+                    &mut pred_head,
+                    &mut pending,
+                    target_idx,
+                    loc_idx,
+                );
+            }
+        }
+        DescriptorStart::AtEntry => {
+            if let Some(birth_idx) = index.position_index(birth) {
+                let loc_idx = intern_loc(&mut locs, &mut loc_ids, descriptor.clone());
+                intern_occ(
+                    &mut occ_map,
+                    &mut occ_pos,
+                    &mut occ_loc,
+                    &mut pred_head,
+                    &mut pending,
+                    birth_idx,
+                    loc_idx,
+                );
+            }
+        }
         DescriptorStart::AfterDefinition => {
-            if let Some(step) = steps.get(&birth) {
-                for edge in &step.successors {
-                    pending.extend(
-                        edge.forward(descriptor)
-                            .into_iter()
-                            .map(|name| (edge.target, name)),
-                    );
+            if let Some(birth_idx) = index.position_index(birth) {
+                let step = index.steps[birth_idx as usize];
+                let targets = &index.edge_targets[birth_idx as usize];
+                for (edge, &target_idx) in step.successors.iter().zip(targets) {
+                    if target_idx == u32::MAX {
+                        continue;
+                    }
+                    for name in edge.forward(descriptor) {
+                        let loc_idx = intern_loc(&mut locs, &mut loc_ids, name);
+                        intern_occ(
+                            &mut occ_map,
+                            &mut occ_pos,
+                            &mut occ_loc,
+                            &mut pred_head,
+                            &mut pending,
+                            target_idx,
+                            loc_idx,
+                        );
+                    }
                 }
             }
         }
     }
-    let mut visited = BTreeSet::new();
-    let mut predecessors = BTreeMap::<Occurrence, Vec<Occurrence>>::new();
-    let mut observations = Vec::new();
-    let mut escaped = Vec::new();
-    while let Some(occurrence) = pending.pop() {
-        let (position, name) = &occurrence;
-        if !visited.insert(occurrence.clone()) {
-            continue;
-        }
-        let Some(step) = steps.get(position) else {
-            continue;
-        };
-        if step
-            .observed_inputs()
-            .any(|input| input.contains(name) || name.contains(input))
+
+    let mut observations: Vec<u32> = Vec::new();
+    let mut escaped: Vec<u32> = Vec::new();
+    let mut outputs: Vec<u32> = Vec::new();
+    while let Some(occ_id) = pending.pop() {
+        let pos_idx = occ_pos[occ_id as usize];
+        let loc_idx = occ_loc[occ_id as usize];
+        let position = index.positions[pos_idx as usize];
+        let step = index.steps[pos_idx as usize];
         {
-            observations.push(occurrence.clone());
-            if step.may_escape && !(borrowed_authority && step.invocation_addresses.contains(name))
+            let name = &locs[loc_idx as usize];
+            if step
+                .observed_inputs()
+                .any(|input| input.contains(name) || name.contains(input))
             {
-                escaped.push(*position);
+                observations.push(occ_id);
+                if step.may_escape
+                    && !(borrowed_authority && step.invocation_addresses.contains(name))
+                {
+                    escaped.push(pos_idx);
+                }
+            } else if needs_contents(position, name) {
+                observations.push(occ_id);
             }
-        } else if needs_contents(*position, name) {
-            observations.push(occurrence.clone());
-        }
-        let mut outputs = Vec::new();
-        if !step
-            .definitions
-            .iter()
-            .any(|definition| definition.contains(name))
-        {
-            outputs.push(name.clone());
-        }
-        outputs.extend(
-            step.derivations
+            outputs.clear();
+            if !step
+                .definitions
                 .iter()
-                .filter_map(|(source, result)| name.transported(source, result)),
-        );
-        for edge in &step.successors {
+                .any(|definition| definition.contains(name))
+            {
+                outputs.push(loc_idx);
+            }
+        }
+        if !step.derivations.is_empty() {
+            let derived: Vec<DescriptorLocation> = {
+                let name = &locs[loc_idx as usize];
+                step.derivations
+                    .iter()
+                    .filter_map(|(source, result)| name.transported(source, result))
+                    .collect()
+            };
+            for derived_loc in derived {
+                outputs.push(intern_loc(&mut locs, &mut loc_ids, derived_loc));
+            }
+        }
+        let targets = &index.edge_targets[pos_idx as usize];
+        for (edge, &target_idx) in step.successors.iter().zip(targets) {
+            if target_idx == u32::MAX {
+                continue;
+            }
             if edge.is_plain_fallthrough() {
-                for output in &outputs {
-                    if cutoff.is_some_and(|c| c.stops_after(output.root, *position)) {
+                for &out_loc in &outputs {
+                    if cutoff.is_some_and(|c| c.stops_after(locs[out_loc as usize].root, position))
+                    {
                         continue;
                     }
-                    let next = (edge.target, output.clone());
-                    predecessors
-                        .entry(next.clone())
-                        .or_default()
-                        .push(occurrence.clone());
-                    pending.push(next);
+                    let next_occ = intern_occ(
+                        &mut occ_map,
+                        &mut occ_pos,
+                        &mut occ_loc,
+                        &mut pred_head,
+                        &mut pending,
+                        target_idx,
+                        out_loc,
+                    );
+                    let edge_idx = pred_src.len() as u32;
+                    pred_src.push(occ_id);
+                    pred_next.push(pred_head[next_occ as usize]);
+                    pred_head[next_occ as usize] = edge_idx;
                 }
                 continue;
             }
-            for output in &outputs {
-                if cutoff.is_some_and(|c| c.stops_after(output.root, *position)) {
+            for &out_loc in &outputs {
+                if cutoff.is_some_and(|c| c.stops_after(locs[out_loc as usize].root, position)) {
                     continue;
                 }
-                let mut destinations = if borrowed_authority {
-                    edge.forward_authority(output)
-                } else {
-                    edge.forward(output)
+                let destinations: Vec<DescriptorLocation> = {
+                    let output = &locs[out_loc as usize];
+                    let mut destinations = if borrowed_authority {
+                        edge.forward_authority(output)
+                    } else {
+                        edge.forward(output)
+                    };
+                    destinations.extend(edge.bindings.iter().filter_map(|binding| {
+                        let source = binding.indexed_borrow_source()?;
+                        source.overlaps(output).then(|| binding.parameter.clone())
+                    }));
+                    destinations
                 };
-                destinations.extend(edge.bindings.iter().filter_map(|binding| {
-                    let source = binding.indexed_borrow_source()?;
-                    source.overlaps(output).then(|| binding.parameter.clone())
-                }));
                 for destination in destinations {
-                    let next = (edge.target, destination);
-                    predecessors
-                        .entry(next.clone())
-                        .or_default()
-                        .push(occurrence.clone());
-                    pending.push(next);
+                    let dest_loc = intern_loc(&mut locs, &mut loc_ids, destination);
+                    let next_occ = intern_occ(
+                        &mut occ_map,
+                        &mut occ_pos,
+                        &mut occ_loc,
+                        &mut pred_head,
+                        &mut pending,
+                        target_idx,
+                        dest_loc,
+                    );
+                    let edge_idx = pred_src.len() as u32;
+                    pred_src.push(occ_id);
+                    pred_next.push(pred_head[next_occ as usize]);
+                    pred_head[next_occ as usize] = edge_idx;
                 }
             }
         }
     }
-    let mut observed = BTreeSet::new();
-    let mut live = BTreeSet::new();
-    while let Some(occurrence) = observations.pop() {
-        let position = occurrence.0;
-        if !observed.insert(occurrence.clone()) {
+
+    let mut observed = vec![false; occ_pos.len()];
+    let mut live_pos = vec![false; pos_count];
+    while let Some(occ_id) = observations.pop() {
+        if observed[occ_id as usize] {
             continue;
         }
-        live.insert(position);
-        observations.extend(predecessors.get(&occurrence).into_iter().flatten().cloned());
+        observed[occ_id as usize] = true;
+        live_pos[occ_pos[occ_id as usize] as usize] = true;
+        let mut edge_idx = pred_head[occ_id as usize];
+        while edge_idx != u32::MAX {
+            let src = pred_src[edge_idx as usize];
+            if !observed[src as usize] {
+                observations.push(src);
+            }
+            edge_idx = pred_next[edge_idx as usize];
+        }
     }
     let has_escape = !escaped.is_empty();
-    let mut escaped_positions = BTreeSet::new();
-    while let Some(position) = escaped.pop() {
-        if !escaped_positions.insert(position) {
+    let mut escaped_pos = vec![false; pos_count];
+    while let Some(pos_idx) = escaped.pop() {
+        if escaped_pos[pos_idx as usize] {
             continue;
         }
-        live.insert(position);
-        if let Some(step) = steps.get(&position) {
-            escaped.extend(step.successors.iter().map(|edge| edge.target));
+        escaped_pos[pos_idx as usize] = true;
+        live_pos[pos_idx as usize] = true;
+        for &target_idx in &index.edge_targets[pos_idx as usize] {
+            if target_idx != u32::MAX && !escaped_pos[target_idx as usize] {
+                escaped.push(target_idx);
+            }
+        }
+    }
+    let mut live = BTreeSet::new();
+    for (pos_idx, &is_live) in live_pos.iter().enumerate() {
+        if is_live {
+            live.insert(index.positions[pos_idx]);
         }
     }
     let mut names = BTreeMap::<DescriptorPosition, BTreeSet<DescriptorLocation>>::new();
-    for (position, name) in observed.into_iter().chain(
-        visited
-            .into_iter()
-            .filter(|(position, _)| escaped_positions.contains(position)),
-    ) {
-        names.entry(position).or_default().insert(name);
+    if include_demanded {
+        for (occ_id, (&pos_idx, &loc_idx)) in occ_pos.iter().zip(&occ_loc).enumerate() {
+            if observed[occ_id] || escaped_pos[pos_idx as usize] {
+                names
+                    .entry(index.positions[pos_idx as usize])
+                    .or_default()
+                    .insert(locs[loc_idx as usize].clone());
+            }
+        }
+    } else if !has_escape
+        && let Some(birth_idx) = index.position_index(birth)
+        && live_pos[birth_idx as usize]
+    {
+        for (occ_id, (&pos_idx, &loc_idx)) in occ_pos.iter().zip(&occ_loc).enumerate() {
+            if pos_idx == birth_idx && observed[occ_id] {
+                names
+                    .entry(birth)
+                    .or_default()
+                    .insert(locs[loc_idx as usize].clone());
+            }
+        }
     }
     DescriptorDemand {
         live,
@@ -676,22 +857,55 @@ fn borrowed_successor(
 
 pub struct FlowPredecessors<'a> {
     predecessors: BTreeMap<DescriptorPosition, Vec<(DescriptorPosition, &'a DescriptorFlowEdge)>>,
+    positions: Vec<DescriptorPosition>,
+    steps: Vec<&'a DescriptorFlowStep>,
+    edge_targets: Vec<Vec<u32>>,
 }
 
 impl<'a> FlowPredecessors<'a> {
-    pub fn new(steps: &'a BTreeMap<DescriptorPosition, DescriptorFlowStep>) -> Self {
+    pub fn new(steps_map: &'a BTreeMap<DescriptorPosition, DescriptorFlowStep>) -> Self {
         let mut predecessors =
             BTreeMap::<DescriptorPosition, Vec<(DescriptorPosition, &'a DescriptorFlowEdge)>>::new(
             );
-        for (position, step) in steps {
+        let mut positions = Vec::with_capacity(steps_map.len());
+        let mut steps = Vec::with_capacity(steps_map.len());
+        for (&position, step) in steps_map {
+            positions.push(position);
+            steps.push(step);
             for edge in &step.successors {
                 predecessors
                     .entry(edge.target)
                     .or_default()
-                    .push((*position, edge));
+                    .push((position, edge));
             }
         }
-        Self { predecessors }
+        let edge_targets = steps
+            .iter()
+            .map(|step| {
+                step.successors
+                    .iter()
+                    .map(|edge| {
+                        positions
+                            .binary_search(&edge.target)
+                            .map_or(u32::MAX, |idx| idx as u32)
+                    })
+                    .collect()
+            })
+            .collect();
+        Self {
+            predecessors,
+            positions,
+            steps,
+            edge_targets,
+        }
+    }
+
+    #[inline]
+    fn position_index(&self, position: DescriptorPosition) -> Option<u32> {
+        self.positions
+            .binary_search(&position)
+            .ok()
+            .map(|idx| idx as u32)
     }
 
     pub(crate) fn count(&self, position: DescriptorPosition) -> usize {
@@ -719,6 +933,7 @@ pub fn descriptor_location_lifetime_indexed(
         DescriptorStart::AfterDefinition,
         true,
         false,
+        true,
         |_, _| false,
     )
 }
@@ -745,6 +960,7 @@ pub fn descriptor_successor_lifetime_indexed(
         DescriptorStart::OnEdgeTo(target),
         true,
         false,
+        true,
         |_, _| false,
     ))
 }
@@ -755,6 +971,7 @@ pub(crate) fn descriptor_entry_lifetime_with_contents_indexed(
     cutoff: Option<&DeadTailCutoff>,
     entry: DescriptorPosition,
     descriptor: &DescriptorLocation,
+    include_demanded: bool,
     needs_contents: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
 ) -> DescriptorLifetime {
     descriptor_lifetime_with_predecessors(
@@ -766,6 +983,7 @@ pub(crate) fn descriptor_entry_lifetime_with_contents_indexed(
         DescriptorStart::AtEntry,
         false,
         false,
+        include_demanded,
         needs_contents,
     )
 }
@@ -776,6 +994,7 @@ pub(crate) fn descriptor_location_lifetime_with_contents_indexed(
     cutoff: Option<&DeadTailCutoff>,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
+    include_demanded: bool,
     needs_contents: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
 ) -> DescriptorLifetime {
     descriptor_lifetime_with_predecessors(
@@ -787,6 +1006,7 @@ pub(crate) fn descriptor_location_lifetime_with_contents_indexed(
         DescriptorStart::AfterDefinition,
         false,
         false,
+        include_demanded,
         needs_contents,
     )
 }
@@ -828,6 +1048,7 @@ fn descriptor_lifetime(
         start,
         true,
         true,
+        true,
         needs_contents,
     )
 }
@@ -842,23 +1063,34 @@ fn descriptor_lifetime_with_predecessors(
     start: DescriptorStart,
     include_surviving: bool,
     pad_empty_positions: bool,
+    include_demanded: bool,
     needs_contents: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
 ) -> DescriptorLifetime {
     let demand = location_live_positions(
         steps,
+        predecessors,
         birth,
         descriptor,
         start,
         true,
         cutoff,
+        include_demanded,
         &needs_contents,
     );
     let recurring_authority = if start == DescriptorStart::AfterDefinition
         && demand.live.contains(&birth)
         && !demand.escaped
     {
-        final_view_reborrow(steps, birth, descriptor, &demand, cutoff, &needs_contents)
-            .map(Box::new)
+        final_view_reborrow(
+            steps,
+            predecessors,
+            birth,
+            descriptor,
+            &demand,
+            cutoff,
+            &needs_contents,
+        )
+        .map(Box::new)
     } else {
         None
     };
@@ -897,6 +1129,7 @@ fn descriptor_lifetime_with_predecessors(
 /// Check its continuation separately, without seeding the new result.
 fn final_view_reborrow(
     steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    predecessors: Option<&FlowPredecessors<'_>>,
     birth: DescriptorPosition,
     result: &DescriptorLocation,
     demand: &DescriptorDemand,
@@ -920,11 +1153,13 @@ fn final_view_reborrow(
     }
     let previous = location_live_positions(
         steps,
+        predecessors,
         birth,
         source,
         DescriptorStart::AfterDefinition,
         true,
         cutoff,
+        false,
         needs_contents,
     );
     // A shared child lets a later argument read the old view before the
@@ -952,6 +1187,9 @@ fn returns_with_previous_authority(
 ) -> Option<LocationsByPosition> {
     let mut returns = FlowPredecessors {
         predecessors: BTreeMap::new(),
+        positions: Vec::new(),
+        steps: Vec::new(),
+        edge_targets: Vec::new(),
     };
     let mut visited = BTreeSet::new();
     let mut pending = vec![birth];
@@ -1267,6 +1505,7 @@ fn transported_locations_with_predecessors(
     // `birth` with non-empty sets can ever become non-empty, since `transport`
     // maps empty sets to empty sets.
     let mut worklist = BTreeSet::from([birth]);
+    let mut must_seeds = Vec::new();
     let mut needs_must_pass = false;
     while let Some(position) = worklist.pop_first() {
         let Some(step) = steps.get(&position) else {
@@ -1275,6 +1514,11 @@ fn transported_locations_with_predecessors(
         let before = established.get(&position).unwrap_or(&empty);
         if step.authority_derivations.len() > 1 {
             needs_must_pass = true;
+            for edge in &step.successors {
+                if edge.target != birth {
+                    must_seeds.push(edge.target);
+                }
+            }
         }
         let needs_birth_insert = start == DescriptorStart::AfterDefinition && position == birth;
         let mut after = if before.is_empty() {
@@ -1323,6 +1567,7 @@ fn transported_locations_with_predecessors(
                         .is_some_and(|rows| rows.len() > 1)
                     {
                         needs_must_pass = true;
+                        must_seeds.push(edge.target);
                     }
                     let target_set = established.entry(edge.target).or_default();
                     let before_len = target_set.len();
@@ -1339,6 +1584,7 @@ fn transported_locations_with_predecessors(
                     .is_some_and(|rows| rows.len() > 1)
                 {
                     needs_must_pass = true;
+                    must_seeds.push(edge.target);
                 }
                 let target_set = established.entry(edge.target).or_default();
                 let before_len = target_set.len();
@@ -1352,6 +1598,7 @@ fn transported_locations_with_predecessors(
             }
             if !edge.effects.is_empty() || edge.bindings.len() > 1 {
                 needs_must_pass = true;
+                must_seeds.push(edge.target);
             }
             let mut transported = if after.is_empty() {
                 BTreeSet::new()
@@ -1380,6 +1627,7 @@ fn transported_locations_with_predecessors(
                 .is_some_and(|rows| rows.len() > 1)
             {
                 needs_must_pass = true;
+                must_seeds.push(edge.target);
             }
             let target_set = established.entry(edge.target).or_default();
             let before_len = target_set.len();
@@ -1401,63 +1649,99 @@ fn transported_locations_with_predecessors(
     // on any arrival. When no reached node has multiple predecessors or
     // multi-source derivations, `must` is identical to `may`.
     if needs_must_pass {
-        let mut shrink_worklist: BTreeSet<DescriptorPosition> = established
-            .keys()
-            .copied()
-            .filter(|&position| position != birth)
+        let mut shrink_worklist: BTreeSet<DescriptorPosition> = must_seeds
+            .into_iter()
+            .filter(|&position| position != birth && established.contains_key(&position))
             .collect();
         while let Some(position) = shrink_worklist.pop_first() {
-            let mut incoming =
-                predecessors
-                    .get(&position)
-                    .into_iter()
-                    .flatten()
-                    .map(|(predecessor, edge)| {
-                        let step = &steps[predecessor];
-                        let before = established.get(predecessor).unwrap_or(&empty);
-                        let mut after = if before.is_empty() {
-                            BTreeSet::new()
-                        } else {
-                            transport_authority(
-                                before,
-                                &step.definitions,
-                                step.authority_derivations
-                                    .iter()
-                                    .map(|(source, destination)| (source, destination)),
-                                invalidate_containers,
-                                false,
-                            )
-                        };
-                        if start == DescriptorStart::AfterDefinition && *predecessor == birth {
-                            after.insert(descriptor.clone());
-                        }
-                        let mut transported = if after.is_empty() {
-                            BTreeSet::new()
-                        } else if let Some(cutoff) = cutoff {
-                            let filtered: BTreeSet<_> = after
+            let preds = predecessors
+                .get(&position)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let any_empty_pred = preds.is_empty()
+                || preds.iter().any(|(predecessor, _)| {
+                    let has_birth = (start == DescriptorStart::AfterDefinition
+                        && *predecessor == birth)
+                        || (start == DescriptorStart::OnEdgeTo(position) && *predecessor == birth);
+                    !has_birth && established.get(predecessor).is_none_or(BTreeSet::is_empty)
+                });
+            let current = if any_empty_pred {
+                BTreeSet::new()
+            } else {
+                let mut current: Option<BTreeSet<DescriptorLocation>> = None;
+                for (predecessor, edge) in preds {
+                    let step = &steps[predecessor];
+                    let before = established.get(predecessor).unwrap_or(&empty);
+                    let mut after = if before.is_empty() {
+                        BTreeSet::new()
+                    } else if step.definitions.is_empty() && step.authority_derivations.is_empty() {
+                        before.clone()
+                    } else {
+                        transport_authority(
+                            before,
+                            &step.definitions,
+                            step.authority_derivations
                                 .iter()
+                                .map(|(source, destination)| (source, destination)),
+                            invalidate_containers,
+                            false,
+                        )
+                    };
+                    if start == DescriptorStart::AfterDefinition && *predecessor == birth {
+                        after.insert(descriptor.clone());
+                    }
+                    let mut transported = if after.is_empty() {
+                        BTreeSet::new()
+                    } else if edge.is_plain_fallthrough() {
+                        if let Some(cutoff) = cutoff {
+                            after
+                                .into_iter()
                                 .filter(|item| !cutoff.stops_after(item.root, *predecessor))
-                                .cloned()
-                                .collect();
-                            if filtered.is_empty() {
-                                BTreeSet::new()
-                            } else {
-                                edge.transport_locations(&filtered, invalidate_containers, false)
-                            }
+                                .collect()
                         } else {
-                            edge.transport_locations(&after, invalidate_containers, false)
-                        };
-                        if start == DescriptorStart::OnEdgeTo(position) && *predecessor == birth {
-                            transported.insert(descriptor.clone());
+                            after
                         }
-                        transported
-                    });
-            let mut current = incoming.next().unwrap_or_default();
-            for other in incoming {
-                current.retain(|location| other.contains(location));
-            }
-            if established.get(&position) != Some(&current) {
-                established.insert(position, current);
+                    } else if let Some(cutoff) = cutoff {
+                        let filtered: BTreeSet<_> = after
+                            .iter()
+                            .filter(|item| !cutoff.stops_after(item.root, *predecessor))
+                            .cloned()
+                            .collect();
+                        if filtered.is_empty() {
+                            BTreeSet::new()
+                        } else {
+                            edge.transport_locations(&filtered, invalidate_containers, false)
+                        }
+                    } else {
+                        edge.transport_locations(&after, invalidate_containers, false)
+                    };
+                    if start == DescriptorStart::OnEdgeTo(position) && *predecessor == birth {
+                        transported.insert(descriptor.clone());
+                    }
+                    match &mut current {
+                        None => current = Some(transported),
+                        Some(existing) => {
+                            existing.retain(|location| transported.contains(location))
+                        }
+                    }
+                    if current.as_ref().is_some_and(BTreeSet::is_empty) {
+                        break;
+                    }
+                }
+                current.unwrap_or_default()
+            };
+            let prev_empty = established.get(&position).is_none_or(BTreeSet::is_empty);
+            let changed = if current.is_empty() {
+                !prev_empty
+            } else {
+                established.get(&position) != Some(&current)
+            };
+            if changed {
+                if current.is_empty() {
+                    established.remove(&position);
+                } else {
+                    established.insert(position, current);
+                }
                 if let Some(step) = steps.get(&position) {
                     for edge in &step.successors {
                         if edge.target != birth && established.contains_key(&edge.target) {
