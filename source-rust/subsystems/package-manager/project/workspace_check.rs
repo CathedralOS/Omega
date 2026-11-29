@@ -43,6 +43,7 @@ pub struct CheckSubject {
 
 /// Open one Product at a time. Each member has its own subject, immutable source and
 /// deployment decisions. The caller can finish checking it before opening the next one.
+/// Each Build emits its captured bytes once when its activation returns.
 pub fn open_check_subjects<'a>(
     root: &Path,
     profiles: &'a [TargetProfile],
@@ -50,6 +51,7 @@ pub fn open_check_subjects<'a>(
     timings: bool,
     directory: &'a Path,
     inputs: super::RootBuildInputs,
+    write_log: &'a dyn Fn(&[u8]) -> std::io::Result<()>,
 ) -> Result<impl Iterator<Item = CheckSubject> + 'a, Vec<Diagnostic>> {
     let selected = inputs
         .snapshot
@@ -66,7 +68,7 @@ pub fn open_check_subjects<'a>(
         timings,
         directory,
         inputs,
-        OpenPurpose::Check,
+        OpenPurpose::Check(write_log),
     )?;
     let (single, workspace) = match opened {
         OpenedRoot::Product(products, _) => (
@@ -125,7 +127,7 @@ pub fn open_check_subjects<'a>(
                 timings,
                 directory,
                 super::RootBuildInputs::default(),
-                OpenPurpose::Member(acquired, &members),
+                OpenPurpose::Member(acquired, &members, write_log),
             )
             .and_then(|opened| match opened {
                 OpenedRoot::Product(product, Some(name)) => {

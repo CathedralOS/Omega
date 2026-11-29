@@ -96,6 +96,12 @@ impl SourceHost<'_, '_> {
             )?;
             self.session
                 .record_source_completion(stage.source_completion_accounting().clone());
+            if let Some(write_log) = self.check_log {
+                let bytes = stage.returned().captured_log();
+                if !bytes.is_empty() {
+                    write_log(bytes).map_err(|error| format!("cannot write Build log: {error}"))?;
+                }
+            }
             let Some(next_entry) = stage.returned().successor_entry().cloned() else {
                 return Ok(ExecutedBuild {
                     receiving,
