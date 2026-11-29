@@ -374,9 +374,8 @@ impl Program<'_> {
             let instantiation = typed
                 .machine_instantiation(machine.symbol)
                 .map_err(|reason| refuse_at(entry, Unserved::Machine(reason)))?;
-            // A closed application of a machine generic over types is the
-            // machine typed preparation generated for it, read like any
-            // other; the template itself is never a declaration.
+            // Typed preparation supplies closed applications. A machine with
+            // only type parameters also has a check in its own binder scope.
             let type_instance = instantiation.is_some_and(|instantiation| {
                 matches!(
                     instantiation,
@@ -388,7 +387,7 @@ impl Program<'_> {
             if machine.purpose.is_active_case_visitor()
                 || !self.proof_machine(machine)
                 || (instantiation.is_some() && !type_instance)
-                || self.type_template(machine)
+                || (self.type_template(machine) && !self.open_type_template(machine))
                 || self.conformance_template_row(machine)
                 || (!type_instance
                     && self.owner(entry, machine.symbol, subjects, purpose)? != Owner::Subject)
@@ -406,6 +405,7 @@ impl Program<'_> {
             }
             if self.is_generic_template(machine)
                 && !self.mathematical_template(machine)
+                && !self.open_type_template(machine)
                 && !self.is_family_theorem(machine)
             {
                 return Err(self.read_failure_at(
@@ -648,7 +648,9 @@ impl Program<'_> {
                 // A definition that returns indexed data hands evidence on
                 // and never runs; the mathematical reader checks it
                 // (`families::evidence_definition`).
-                if self.returns_indexed_data(definition) {
+                if self.returns_indexed_data(definition)
+                    || self.predicate_result(definition).is_none()
+                {
                     return Ok(());
                 }
                 if self.owner(entry, definition.symbol, subjects, purpose)? == Owner::Subject {

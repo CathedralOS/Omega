@@ -372,60 +372,138 @@ pub(crate) fn preserves_entry_rank(
 }
 
 /// An ordinary invocation can execute its first body and pass its result
-/// straight back from a receiver that owns the loop. Keep every such receiver
-/// as a loop entry: no traversal of a cycle can accumulate calling frames.
+/// straight back from a receiver that owns the loop. Acyclic forwarding chains
+/// terminate at retained loop owners, so no traversal of a cycle can accumulate
+/// calling frames. Internal-only members forward first so external entries stay
+/// as the retained loop owners when possible.
 fn share_loop_entries(
     bodies: &IdTable<MachineId, Body>,
     signatures: &IdTable<MachineId, Signature>,
     calls: &CallGraph<'_>,
     components: &mut Components,
 ) -> Checked<()> {
-    for (machine, body) in bodies.iter() {
-        let caller = index(machine);
-        if components.members(machine)?.len() < 2
-            || !components.can_forward(machine)
-            || calls.has_designated[caller]
-        {
-            continue;
-        }
-        let signature =
-            terminal_check_tables::row(signatures, machine, machine, Construct::Machine)?;
-        // Input loans may stay in this outer invocation. Owned storage,
-        // results and guarantees that need the combined bodies' facts
-        // continue in the local loop, along with its ranking evidence.
-        if !can_forward_result(body, signature)
-            || !matches!(signature.result, None | Some(ValueType::Scalar(..)))
-        {
-            continue;
-        }
-        let mut receivers = Vec::new();
-        let inputs = unchanged_inputs(body, signature);
-        for site in calls.calls(caller) {
-            if !components.same_component(caller, index(site.callee)) {
+    let mut pending = Vec::new();
+    let mut visited = Vec::new();
+    let mut loop_receivers = Vec::new();
+    for external_entries in [false, true] {
+        for (machine, body) in bodies.iter() {
+            let caller = index(machine);
+            if components.members(machine)?.len() < 2
+                || !components.can_forward(machine)
+                || calls.has_designated[caller]
+            {
                 continue;
             }
-            let borrows_inputs = site.arguments.iter().all(|argument| match &argument.kind {
-                ExpressionKind::Borrow { place, .. } => {
-                    static_field_slot(place).is_some_and(|slot| {
-                        inputs.get(slot) == Some(&true) && signature.borrowed(slot).is_some()
-                    })
-                }
-                _ => matches!(argument.result, Some(ValueType::Scalar(..))),
-            });
-            if site.callee == machine || components.forwards(site.callee) || !borrows_inputs {
-                receivers.clear();
-                break;
+            let has_external_caller = components
+                .callers(caller)
+                .any(|source| !components.same_component(source, caller));
+            if has_external_caller != external_entries {
+                continue;
             }
-            receivers.push(site.callee);
-        }
-        if !receivers.is_empty() {
-            components.forward_entry(machine);
-            for receiver in receivers {
-                components.retain_loop_entry(receiver);
+            let signature =
+                terminal_check_tables::row(signatures, machine, machine, Construct::Machine)?;
+            // Input loans may stay in this outer invocation. Owned local
+            // region-free records are cleaned up in this forwarding frame and
+            // are never lent to internal callees (checked by `borrows_inputs`).
+            if !can_forward_loop_entry(body, signature)
+                || !matches!(signature.result, None | Some(ValueType::Scalar(..)))
+            {
+                continue;
+            }
+            let mut receivers = Vec::new();
+            let inputs = unchanged_inputs(body, signature);
+            for site in calls.calls(caller) {
+                if !components.same_component(caller, index(site.callee)) {
+                    continue;
+                }
+                let borrows_inputs = site.arguments.iter().all(|argument| match &argument.kind {
+                    ExpressionKind::Borrow { place, .. } => {
+                        static_field_slot(place).is_some_and(|slot| {
+                            inputs.get(slot) == Some(&true) && signature.borrowed(slot).is_some()
+                        })
+                    }
+                    _ => matches!(argument.result, Some(ValueType::Scalar(..))),
+                });
+                if !borrows_inputs
+                    || closes_forwarding_cycle(
+                        machine,
+                        site.callee,
+                        calls,
+                        components,
+                        &mut pending,
+                        &mut visited,
+                    )
+                {
+                    receivers.clear();
+                    break;
+                }
+                receivers.push(site.callee);
+            }
+            if !receivers.is_empty() {
+                components.forward_entry(machine);
+                loop_receivers.extend(receivers);
             }
         }
     }
+    for receiver in loop_receivers {
+        components.retain_loop_entry(receiver);
+    }
     Ok(())
+}
+
+/// A receiver with a full loop executes subsequent transfers as block jumps.
+/// Following only the entries lowered as calls therefore enumerates every way
+/// the proposed forwarding call could re-enter its own frame.
+fn closes_forwarding_cycle(
+    caller: MachineId,
+    callee: MachineId,
+    calls: &CallGraph<'_>,
+    components: &Components,
+    pending: &mut Vec<MachineId>,
+    visited: &mut Vec<MachineId>,
+) -> bool {
+    pending.clear();
+    visited.clear();
+    pending.push(callee);
+    while let Some(next) = pending.pop() {
+        if next == caller {
+            return true;
+        }
+        if !components.forwards(next) || visited.contains(&next) {
+            continue;
+        }
+        visited.push(next);
+        pending.extend(calls.calls(index(next)).iter().filter_map(|site| {
+            components
+                .same_component(index(caller), index(site.callee))
+                .then_some(site.callee)
+        }));
+    }
+    false
+}
+
+fn can_forward_loop_entry(body: &Body, signature: &Signature) -> bool {
+    body.slots
+        .iter()
+        .skip(signature.parameters.len())
+        .all(|value| {
+            matches!(
+                value,
+                ValueType::Scalar(..) | ValueType::Record(_, _, Regions::NONE)
+            )
+        })
+        && signature
+            .parameters
+            .iter()
+            .enumerate()
+            .all(|(slot, value)| {
+                matches!(value, ValueType::Scalar(..)) || signature.borrowed(slot).is_some()
+            })
+        && signature.ensures.is_empty()
+        && signature.membership_requires.is_empty()
+        && !signature.has_structural_guarantees()
+        && signature.ranking.is_none()
+        && signature.termination == Termination::Silent
 }
 
 fn can_forward_result(body: &Body, signature: &Signature) -> bool {

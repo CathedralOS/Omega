@@ -24,8 +24,12 @@ a scan or a map. The crate's own identities exist only where the lowered form
 has no identity for the concept.
 */
 
+mod knowledge;
+pub use knowledge::MachineKnowledge;
 mod machine_values;
+mod propositions;
 pub use machine_values::MachineValues;
+pub use propositions::{FactId, MachinePropositions};
 mod shared_rows;
 pub use shared_rows::{CheckingRows, LoopCheckingRows};
 
@@ -39,8 +43,7 @@ use std::num::NonZeroU64;
 
 pub use arena::{IdTable, NumericId};
 pub use semantic_vocabulary::{
-    BlockId, EdgeId, InvocationSite, MachineId, ObligationId, OperationId, PlaceId, PropositionId,
-    ValueId,
+    BlockId, EdgeId, InvocationSite, MachineId, ObligationId, OperationId, PlaceId, ValueId,
 };
 
 macro_rules! check_id {
@@ -425,18 +428,18 @@ pub struct RealizedGuarantee {
 #[derive(Debug, Clone, Default)]
 pub struct MachineTables {
     pub values: MachineValues,
-    pub knowledge: IdTable<KnowledgeId, values::KnowledgeRow>,
+    pub knowledge: MachineKnowledge,
     /// The propositions knowledge rows state, minted by `push`. Machine-local
     /// like every other identity here: Terminal Psi keeps contract
     /// propositions inline and has no proposition table of its own.
-    pub propositions: IdTable<PropositionId, semantic_vocabulary::Proposition>,
+    pub propositions: MachinePropositions,
     pub places: CheckingRows<ExactPlaceId, bindings::PlaceRow>,
     /// The `ExactPlaceId` of each root `PlaceId`. Elaboration mints root
     /// `PlaceId`s densely too, so interning a root is one index.
-    pub roots: IdTable<PlaceId, ExactPlaceId>,
-    pub obligations: IdTable<ObligationId, obligations::ObligationRow>,
-    pub edges: IdTable<EdgeId, edges::EdgeRow>,
-    pub invocations: IdTable<InvocationId, edges::InvocationRow>,
+    pub roots: CheckingRows<PlaceId, ExactPlaceId>,
+    pub obligations: CheckingRows<ObligationId, obligations::ObligationRow>,
+    pub edges: CheckingRows<EdgeId, edges::EdgeRow>,
+    pub invocations: CheckingRows<InvocationId, edges::InvocationRow>,
     pub erased_field_terms: Vec<ErasedFieldTerm>,
     /// Each Identity of two classes this machine's contracts state over a
     /// quotient of data that has storage, with what relates them.

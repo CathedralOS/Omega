@@ -130,7 +130,9 @@ fn field_geometry(
     match typed.type_reference_table.type_reference(reference) {
         TypeReferenceNode::FixedArray { element_type, .. } => {
             let element = field_geometry(typed, *element_type, target, depth + 1)?;
-            let length = typed.closed_fixed_array_length(reference).ok_or("layout array extent is not a known length")?;
+            let length = typed
+                .closed_fixed_array_length(reference)
+                .ok_or("layout array extent is not a known length")?;
             let count = u64::try_from(length).map_err(|_| "layout array extent exceeds u64")?;
             Ok(StorageGeometry {
                 byte_size: element
@@ -149,9 +151,7 @@ fn field_geometry(
                 .closed_data_definition(reference)
                 .ok_or("layout field has no closed data definition")?;
             if data.quotient.is_some() {
-                return Err(
-                    "nested layout needs its selected quotient representation".into(),
-                );
+                return Err("nested layout needs its selected quotient representation".into());
             }
             let mut common = Vec::new();
             let mut cases = Vec::new();

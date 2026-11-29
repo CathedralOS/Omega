@@ -1,10 +1,10 @@
 data Choice [copy] { case Item(value: u64); case Empty; }
 machine choose(left: @Choice, right: @Choice) -> u64 {
     transition (left, right) {
+        (Choice::Empty, _) -> answer(1u64),
         (Choice::Item { value as a }, Choice::Item { value as b }) if a == b -> answer(8u64),
-        (Choice::Item { value as a }, Choice::Item { value as b }) -> answer(a ^ b),
         (Choice::Item { value }, Choice::Empty) -> answer(value),
-        _ -> answer(1u64),
+        (Choice::Item { value as a }, Choice::Item { value as b }) -> answer(a ^ b),
     }
     machine answer(v: u64) -> u64 { v }
 }
@@ -20,7 +20,7 @@ machine classify(bits: @mutable u64) -> u64 {
         (true, false) if $bits == 0u64 -> answer(1u64),
         (true, false) -> answer(2u64),
         (false, true) -> answer(3u64),
-        _ -> answer(4u64),
+        (false, false) -> answer(4u64),
     }
     machine answer(value: u64) -> u64 { value }
 }

@@ -91,85 +91,158 @@ pub(crate) fn infer(
     unreached: &mut crate::Unreached,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     activity: &mut crate::ProofSearchActivity,
+    only_changed: bool,
 ) -> Checked<()> {
     let elaboration = scope.source();
     if elaboration.local_results.is_empty() {
         return Ok(());
     }
-    let machines = callees_first(elaboration)?;
+    let mut machines = callees_first(elaboration)?;
+    // A private result summary can flow only through a direct call.
+    machines.retain(|&machine| !scope.callers_of(machine).is_empty());
+    if only_changed {
+        let affected = affected_callers(scope, unreached);
+        machines.retain(|&machine| affected.contains(machine));
+    }
     let workers = worker_budget::current_workers();
     let mut remaining = machines.as_slice();
     let mut window = 1;
-    while let Some((&first, rest)) = remaining.split_first() {
-        // A larger body can take longer than all of its predecessors put
-        // together. Start it in a fresh batch so that a cheap helper which
-        // publishes a summary cannot make us prepare that body twice.
-        let values = |id| {
-            scope
-                .source()
-                .tables
-                .machines
-                .get(id)
-                .expect("postorder visits machines with tables")
-                .values
-                .len()
-        };
-        let capacity = values(first)
-            .checked_next_power_of_two()
-            .unwrap_or(usize::MAX);
-        let width = 1 + rest
-            .iter()
-            .take(window - 1)
-            .take_while(|&&id| values(id) <= capacity)
-            .count();
-        let batch = &remaining[..width];
-        let evaluate = |&id: &MachineId| {
-            let mut searched = activity.continuation();
-            let mut beyond = false;
-            let proposal = summarize(
-                scope,
-                id,
-                unreached,
-                inhabitation,
-                &mut beyond,
-                &mut searched,
-            );
-            (proposal, beyond, searched)
-        };
-        let mut proposals = if width == 1 {
-            vec![evaluate(&first)]
-        } else {
-            batch.par_iter().map(evaluate).collect()
-        };
-        for (_, _, searched) in &mut proposals {
-            activity.record_continuation_work(searched);
-        }
-        let mut consumed = 0;
-        for (&id, (proposal, beyond, searched)) in batch.iter().zip(proposals) {
-            consumed += 1;
-            // A search can consume the allowance for later goals even when
-            // it proposes no fact. Keep only the prefix checked under the
-            // same contracts, unreached values and remaining proof budget.
-            let spent = activity.finish_continuation(searched);
-            let newly_unreached = beyond && unreached.mark_result(id);
-            if let Some(proposal) = proposal? {
-                scope.summarize(id, proposal.summary, &proposal.exits, activity)?;
-                break;
+    let mut visited = arena::IdSet::new();
+    let mut stale_callers = arena::IdSet::new();
+    while !remaining.is_empty() {
+        let analyses = scope.formed().analyses();
+        // Unreached results and proof allowance can change without changing
+        // the module. Rebuild its indices only after publishing a contract.
+        let publication = loop {
+            let Some((&first, rest)) = remaining.split_first() else {
+                break None;
+            };
+
+            // A larger body can take longer than all of its predecessors put
+            // together. Start it in a fresh batch so that a cheap helper which
+            // publishes a summary cannot make us prepare that body twice.
+            let values = |id| {
+                scope
+                    .source()
+                    .tables
+                    .machines
+                    .get(id)
+                    .expect("postorder visits machines with tables")
+                    .values
+                    .len()
+            };
+            let capacity = values(first)
+                .checked_next_power_of_two()
+                .unwrap_or(usize::MAX);
+            let width = 1 + rest
+                .iter()
+                .take(window - 1)
+                .take_while(|&&id| values(id) <= capacity)
+                .count();
+            let batch = &remaining[..width];
+            // Every job in this batch sees the same module. A published contract
+            // ends the batch before any later job can consume these indices.
+            let evaluate = |&id: &MachineId| {
+                let mut searched = activity.continuation();
+                let mut beyond = false;
+                let proposal = summarize(
+                    scope,
+                    &analyses,
+                    id,
+                    unreached,
+                    inhabitation,
+                    &mut beyond,
+                    &mut searched,
+                );
+                (proposal, beyond, searched)
+            };
+            let mut proposals = if width == 1 {
+                vec![evaluate(&first)]
+            } else {
+                batch.par_iter().map(evaluate).collect()
+            };
+            for (_, _, searched) in &mut proposals {
+                activity.record_continuation_work(searched);
             }
-            if newly_unreached || spent {
-                break;
+            let mut consumed = 0;
+            let mut publication = None;
+            for (&id, (proposal, beyond, searched)) in batch.iter().zip(proposals) {
+                consumed += 1;
+                visited.insert(id);
+                // A search can consume the allowance for later goals even when
+                // it proposes no fact. Keep only the prefix checked under the
+                // same contracts, unreached values and remaining proof budget.
+                let spent = activity.finish_continuation(searched);
+                let newly_unreached = beyond && unreached.mark_result(id);
+                if let Some(proposal) = proposal? {
+                    publication = Some((id, proposal));
+                    break;
+                }
+                if newly_unreached || spent {
+                    break;
+                }
+            }
+            remaining = &remaining[consumed..];
+            // Grow the read-only batch while inputs stay stable. After a
+            // conflict, limit lookahead to the prefix that actually survived.
+            window = if consumed == width {
+                (window * 2).min(workers)
+            } else {
+                consumed
+            };
+            if publication.is_some() {
+                break publication;
+            }
+        };
+        if let Some((id, proposal)) = publication {
+            scope.summarize(id, proposal.summary, &proposal.exits, activity)?;
+            // Later callers see this guarantee on their first visit. Only an
+            // already visited caller (including recursion) could have missed it.
+            if !only_changed {
+                for &caller in scope.callers_of(id) {
+                    if visited.contains(caller) {
+                        stale_callers.insert(caller);
+                    }
+                }
             }
         }
-        remaining = &remaining[consumed..];
-        // Grow the read-only batch while inputs stay stable. After a
-        // conflict, limit lookahead to the prefix that actually survived.
-        window = if consumed == width {
-            (window * 2).min(workers)
-        } else {
-            consumed
-        };
+    }
+    if !only_changed {
+        scope.changed_contracts.union_with(&stale_callers);
     }
     Ok(())
+}
+
+/// Inputs and results can strengthen a caller through any chain of direct
+/// calls. Bodies outside that chain have exactly the premises seen on the
+/// first pass. A selected call reads the callable type's written contract.
+fn affected_callers(
+    scope: &crate::ReplayScope<'_>,
+    unreached: &crate::Unreached,
+) -> arena::IdSet<MachineId> {
+    let machines = &scope.source().tables.machines;
+    let mut affected = arena::IdSet::new();
+    let mut pending = Vec::new();
+    for (id, _) in machines.iter() {
+        if scope.changed_contracts.contains(id)
+            || unreached.results.get(id) == Some(&true)
+            || unreached
+                .formals
+                .get(id)
+                .is_some_and(|formals| !formals.is_empty())
+        {
+            affected.insert(id);
+            pending.push(id);
+        }
+    }
+    while let Some(machine) = pending.pop() {
+        for &caller in scope.callers_of(machine) {
+            if affected.insert(caller) {
+                pending.push(caller);
+            }
+        }
+    }
+    affected
 }
 
 fn foreign(id: MachineId, detail: &str) -> terminal_check_tables::Refusal {
@@ -471,8 +544,9 @@ struct ResultProposal {
     exits: Vec<(EdgeId, ValueId)>,
 }
 
-fn summarize(
-    scope: &crate::ReplayScope<'_>,
+fn summarize<'module>(
+    scope: &'module crate::ReplayScope<'_>,
+    analyses: &crate::InferenceAnalyses<'module>,
     id: MachineId,
     unreached: &crate::Unreached,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
@@ -509,6 +583,7 @@ fn summarize(
     let mut scratch = original.clone();
     let (prepared, beyond) = crate::with_prepared_machine(
         scope.formed(),
+        Some(analyses),
         id,
         &mut scratch,
         inhabitation,

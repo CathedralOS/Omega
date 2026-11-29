@@ -886,7 +886,8 @@ impl UnsealedRecoveryFacts {
             range_functions: Vec::with_capacity(count),
             legality_functions: Vec::with_capacity(count),
         };
-        for (index, function) in next_plan.functions.iter().enumerate() {
+        let analyze = |index: usize| {
+            let function = &next_plan.functions[index];
             let abi = next_plan.contracts.function_abi(function.machine);
             let function_unchanged = (prev_plan
                 .functions
@@ -941,6 +942,16 @@ impl UnsealedRecoveryFacts {
                     .map_err(RecoveryReanalysisError::Legality)?;
                 Arc::new(legality)
             };
+            Ok::<_, RecoveryReanalysisError>((liveness, materialized, ranges, legality))
+        };
+        let functions: Vec<_> = if count > 1 && worker_budget::current_workers() > 1 {
+            use rayon::prelude::*;
+            (0..count).into_par_iter().map(analyze).collect()
+        } else {
+            (0..count).map(analyze).collect()
+        };
+        for result in functions {
+            let (liveness, materialized, ranges, legality) = result?;
             next.liveness_functions.push(liveness);
             next.liveness_materialized.push(materialized);
             next.range_functions.push(ranges);

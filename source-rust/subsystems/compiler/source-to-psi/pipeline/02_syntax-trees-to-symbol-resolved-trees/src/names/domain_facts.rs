@@ -332,7 +332,8 @@ pub(super) fn assign_domain_fact_symbols(program: &mut SymbolResolvedTrees, symb
                             .iter()
                             .find(|domain| domain.symbol == membership.domain_symbol)
                         {
-                            let binders = data_type_parameters.span_or_empty(family.type_parameters);
+                            let binders =
+                                data_type_parameters.span_or_empty(family.type_parameters);
                             bind_named_value_arguments(
                                 family.index_binders(binders),
                                 child_type_references,
@@ -815,6 +816,7 @@ impl ProofExpressionContext<'_> {
                 // static namespace as an ordinary body or callable clause.
                 let normalized = super::targets::normalize_expression_module_call(
                     self.symbols,
+                    self.local_type_parameters.unwrap_or_default(),
                     self.expression_table,
                     expression,
                 );

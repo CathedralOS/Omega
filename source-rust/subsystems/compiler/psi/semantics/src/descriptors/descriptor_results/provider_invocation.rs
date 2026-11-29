@@ -27,8 +27,7 @@ pub(crate) fn provider_outputs_cover_writable_slots(
                 .reference_outputs
                 .iter()
                 .filter(|output| {
-                    output.destination
-                        == BoundaryReferenceDestination::Parameter(position as u32)
+                    output.destination == BoundaryReferenceDestination::Parameter(position as u32)
                 })
                 .collect::<Vec<_>>();
             slots.len() == outputs.len()
@@ -141,9 +140,8 @@ pub fn provider_invocation(
     } else {
         Vec::new()
     };
-    let result = (!results.is_empty()).then(|| {
-        crate::descriptor_lifetimes::DescriptorLocation::whole(result.unwrap().place)
-    });
+    let result = (!results.is_empty())
+        .then(|| crate::descriptor_lifetimes::DescriptorLocation::whole(result.unwrap().place));
     Some(DescriptorInvocation {
         native_address_arguments: Vec::new(),
         scalar_arguments: Vec::new(),

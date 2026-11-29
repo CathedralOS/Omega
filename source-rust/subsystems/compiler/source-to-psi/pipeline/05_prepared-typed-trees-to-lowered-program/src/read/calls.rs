@@ -1878,21 +1878,18 @@ impl<'t> Program<'t> {
                 premises: Vec::new(),
             };
         }
-        let required_contract = self.declaration_signatures.push(required);
-        if self.declaration_envelopes.push(envelope) != required_contract {
-            return unserved("selected contract lost its complete envelope coordinate");
-        }
-        if self.declaration_sources.push(required_source) != required_contract
-            || self.declaration_selections.push(Some((
-                id,
-                callee,
-                dispatch.clone(),
+        let required_contract = self.declarations.push(super::DeclarationContract {
+            signature: required,
+            source: required_source,
+            envelope,
+            selection: Some(super::DeclarationSelection {
+                caller: id,
+                body: callee,
+                dispatch: dispatch.clone(),
                 operand,
-                operand_owner,
-            ))) != required_contract
-        {
-            return unserved("selected contract lost its declaration coordinate");
-        }
+                owner: operand_owner,
+            }),
+        });
         let read = self.call_of(
             id,
             slots,
@@ -3722,7 +3719,9 @@ impl<'t> Program<'t> {
         required_contract: Option<semantic_vocabulary::ContractId>,
     ) -> Checked<&Signature> {
         if let Some(required) = required_contract {
-            let Some(Some((caller, body, ..))) = self.declaration_selections.get(required) else {
+            let contract =
+                terminal_check_tables::row(&self.declarations, required, id, Construct::Machine)?;
+            let Some(super::DeclarationSelection { caller, body, .. }) = &contract.selection else {
                 return Err(refuse_at(
                     id,
                     Unserved::Call("selected call has no exact public declaration association"),
@@ -3734,12 +3733,7 @@ impl<'t> Program<'t> {
                     Unserved::Call("selected call changes its public contract body or caller"),
                 ));
             }
-            return terminal_check_tables::row(
-                &self.declaration_signatures,
-                required,
-                id,
-                Construct::Machine,
-            );
+            return Ok(&contract.signature);
         }
         match callee {
             CallTarget::Machine(machine) => {
@@ -3856,9 +3850,9 @@ impl<'t> Program<'t> {
     ) -> Checked<Expression> {
         let free = if let Some(required) = required_contract {
             let signature = self
-                .declaration_sources
+                .declarations
                 .get(required)
-                .copied()
+                .map(|contract| contract.source)
                 .ok_or_else(|| {
                     refuse_at(
                         id,

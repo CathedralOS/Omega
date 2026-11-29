@@ -88,6 +88,7 @@ impl SourcePublication {
     ) -> Result<SourceProviderFacts<SourceProviderDemand>, Vec<Diagnostic>> {
         let accepted = self.accepted_owner()?;
         let module = accepted.module();
+        let provider_reach = psi_provider_selections::logical_reach::ProviderReach::new(module);
         let unsafe_services = accepted.unsafe_services()?;
         let imported_calls = if reach_policy.edges.is_empty() {
             Default::default()
@@ -146,8 +147,8 @@ impl SourcePublication {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             for &root in &roots {
-                let _ = psi_provider_selections::dependency_reach::check(
-                    module,
+                let _ = psi_provider_selections::dependency_reach::check_provider_reach(
+                    &provider_reach,
                     semantic_vocabulary::TargetMachineCallable::Machine(root),
                     &[],
                     None,
@@ -161,7 +162,7 @@ impl SourcePublication {
                 SourceProviderDemand::Unscoped { roots },
             ));
         };
-        let closed = accepted.close_logical_provider_reach(deployment, entry, &selected)?;
+        let closed = provider_reach.close(deployment, entry, &selected)?;
         // An installation may export a selected provider with no process entry. Check its
         // executable body as a root even when no ordinary entry calls it.
         let roots = entry
@@ -177,18 +178,20 @@ impl SourcePublication {
         let audit = review_package && !accepted.is_invocation();
         let mut admitted_paths = Vec::new();
         for root in roots {
-            admitted_paths.extend(psi_provider_selections::dependency_reach::check(
-                module,
-                semantic_vocabulary::TargetMachineCallable::Machine(root),
-                closed.bindings(),
-                Some(deployment),
-                source_reach,
-                if audit {
-                    psi_provider_selections::dependency_reach::Findings::PackageAudit
-                } else {
-                    psi_provider_selections::dependency_reach::Findings::Admission
-                },
-            )?);
+            admitted_paths.extend(
+                psi_provider_selections::dependency_reach::check_provider_reach(
+                    &provider_reach,
+                    semantic_vocabulary::TargetMachineCallable::Machine(root),
+                    closed.bindings(),
+                    Some(deployment),
+                    source_reach,
+                    if audit {
+                        psi_provider_selections::dependency_reach::Findings::PackageAudit
+                    } else {
+                        psi_provider_selections::dependency_reach::Findings::Admission
+                    },
+                )?,
+            );
         }
         let bindings =
             accepted.reached_native_bindings(deployment, native_supplies, closed.requirements());

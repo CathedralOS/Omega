@@ -101,6 +101,8 @@ pub(crate) struct SourceConformance {
     pub requirement: SymbolHandle,
     pub application: String,
     pub implementation: SourceImplementation,
+    /// Checking formals supplied by the selected machine application after its ordinary inputs.
+    pub captured_scalars: Vec<semantic_vocabulary::ScalarType>,
     pub signature: Signature,
     pub envelope: StaticSourceEnvelope,
     pub provider: Option<StaticProviderCandidate<SymbolHandle>>,
@@ -356,7 +358,9 @@ impl StaticContracts {
                     }
                     StaticImplementation::Machine(machine)
                 }
-                SourceImplementation::Parameter(parameter) => StaticImplementation::Parameter(parameter),
+                SourceImplementation::Parameter(parameter) => {
+                    StaticImplementation::Parameter(parameter)
+                }
                 SourceImplementation::Native(source) => {
                     let candidate = native
                         .iter()
@@ -378,6 +382,7 @@ impl StaticContracts {
                 requirement: source.requirement,
                 application: source.application.clone(),
                 implementation,
+                captured_scalars: source.captured_scalars.clone(),
                 required,
                 envelope: source.envelope.publish(context, services)?,
                 provider: source

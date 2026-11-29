@@ -13,7 +13,7 @@ use terminal_check_tables::program::Elaboration;
 pub struct AcceptedTerminalSource {
     source: prepared_source::PreparedTypedTrees,
     closure: Arc<CheckedProgram>,
-    correspondence: lowered_source_publication::SourceCorrespondence,
+    pub(super) correspondence: lowered_source_publication::SourceCorrespondence,
     requirement_reviews: Vec<lowered_source_publication::RequirementReview>,
     generic_callables: Vec<GenericCallableForm>,
     publication: terminal_codec::TerminalPublication,
@@ -356,18 +356,46 @@ impl AcceptedTerminalSource {
         &self,
         invocation_sources: Option<&dyn crate::source_inputs::InvocationSourceConsent>,
     ) -> Result<PreparedTerminalPublication, Vec<Diagnostic>> {
-        let module = self.closure.prepare_publication().map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "no product route yet: accepted Terminal publication failed: {error:?}"
-            ))]
-        })?;
+        self.prepare_publication_timed(invocation_sources, &mut Default::default())
+    }
+
+    fn prepare_publication_timed(
+        &self,
+        invocation_sources: Option<&dyn crate::source_inputs::InvocationSourceConsent>,
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<PreparedTerminalPublication, Vec<Diagnostic>> {
+        use artifacts::compile_timings::StageMeta;
+        let module = timings
+            .record_result(
+                StageMeta::new(
+                    "publication / encode checked module",
+                    "CheckedProgram",
+                    "ClosedModule",
+                ),
+                || self.closure.prepare_publication(),
+            )
+            .map_err(|error| {
+                vec![Diagnostic::error(format!(
+                    "no product route yet: accepted Terminal publication failed: {error:?}"
+                ))]
+            })?;
         let elaboration = self.closure.elaboration();
-        let selections = crate::source::selection_publication::prepare(
-            self,
-            module.module(),
-            invocation_sources,
-        )
-        .map_err(|diagnostic| vec![diagnostic])?;
+        let selections = timings
+            .record_result(
+                StageMeta::new(
+                    "publication / capture selections",
+                    "CheckedProgram",
+                    "SelectionQuestions",
+                ),
+                || {
+                    crate::source::selection_publication::prepare(
+                        self,
+                        module.module(),
+                        invocation_sources,
+                    )
+                },
+            )
+            .map_err(|diagnostic| vec![diagnostic])?;
         let mut provenance = psi_publication_records::TerminalMachineProvenance::default();
         for (machine, _) in elaboration.machines.iter() {
             let name = elaboration.names.get(machine).ok_or_else(|| {
@@ -387,7 +415,15 @@ impl AcceptedTerminalSource {
             Some(entry) => provenance.for_root(&elaboration.module, entry, None),
             None => provenance,
         };
-        let companions = crate::build::companions::produce(self, module.module())
+        let companions = timings
+            .record_result(
+                StageMeta::new(
+                    "publication / capture Build inputs",
+                    "CheckedProgram",
+                    "BuildCompanions",
+                ),
+                || crate::build::companions::produce(self, module.module()),
+            )
             .map_err(|diagnostic| vec![diagnostic])?;
         Ok(PreparedTerminalPublication {
             kind: self.publication,
@@ -404,7 +440,7 @@ impl AcceptedTerminalSource {
         custody: crate::TerminalProductionCustody<'_>,
         timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<crate::ProducedTerminalProgram, Vec<Diagnostic>> {
-        self.prepare_publication(custody.invocation_sources)?
+        self.prepare_publication_timed(custody.invocation_sources, timings)?
             .publish(timings)
     }
 
@@ -650,11 +686,19 @@ impl AcceptedTerminalSource {
         }
         semantic_vocabulary::dependency_reach::UnsafeServices::from_rows(
             module.interfaces.services.iter().map(|row| {
-                let atom = module.identities.text(row.identity)
-                    .and_then(|identity| identities.get(identity)).copied();
+                let atom = module
+                    .identities
+                    .text(row.identity)
+                    .and_then(|identity| identities.get(identity))
+                    .copied();
                 (row.id, atom)
-            })
-        ).map_err(|_| vec![Diagnostic::error("published service identities are not dense")])
+            }),
+        )
+        .map_err(|_| {
+            vec![Diagnostic::error(
+                "published service identities are not dense",
+            )]
+        })
     }
 
     pub fn source(&self) -> &Arc<FrozenTypedTrees> {

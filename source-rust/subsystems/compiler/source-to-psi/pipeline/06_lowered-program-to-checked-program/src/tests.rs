@@ -75,6 +75,7 @@ mod machine_lifetimes;
 mod mathematical_clauses;
 mod mutable_formals;
 mod mutual_data;
+mod named_mathematical_definitions;
 mod nat_semiring;
 mod nested_cases;
 mod nested_data;
@@ -402,7 +403,7 @@ fn assert_kernel_accepted(
         rows.iter()
             .map(|row| {
                 let row = tables.knowledge.get(*row).unwrap();
-                tables.propositions.get(row.proposition).unwrap().clone()
+                tables.propositions.get(row.proposition).unwrap()
             })
             .collect::<Vec<_>>()
     };
@@ -2218,7 +2219,7 @@ fn read_equals(tables: &MachineTables, read: (OperationId, ValueId)) -> Option<V
             return None;
         }
         assert_eq!(row.available_from, ProgramPoint::AfterOperation(read.0));
-        match tables.propositions.get(row.proposition).unwrap() {
+        match &tables.propositions.get(row.proposition).unwrap() {
             Proposition::Equal(
                 ScalarTerm::Value { id: result, .. },
                 ScalarTerm::Value { id: held, .. },
@@ -2244,7 +2245,7 @@ fn assert_read_equation(tables: &MachineTables, read: (OperationId, ValueId), he
         tables.knowledge.values().any(|row| row.justification
             == Justification::OperationSemantics(read.0)
             && row.available_from == ProgramPoint::AfterOperation(read.0)
-            && tables.propositions.get(row.proposition) == Some(&expected)),
+            && tables.propositions.get(row.proposition).as_ref() == Some(&expected)),
         "missing read equation: {expected:?}"
     );
 }
@@ -3599,7 +3600,7 @@ fn bound_payloads(tables: &MachineTables) -> Vec<(ValueId, ValueId)> {
                 return None;
             };
             assert_eq!(row.available_from, ProgramPoint::Edge(edge));
-            match tables.propositions.get(row.proposition).unwrap() {
+            match &tables.propositions.get(row.proposition).unwrap() {
                 Proposition::Equal(
                     ScalarTerm::Value { id: bound, .. },
                     ScalarTerm::Value { id: held, .. },
@@ -4748,7 +4749,7 @@ fn read_premises(tables: &MachineTables, read: (OperationId, ValueId)) -> Vec<Pr
         .knowledge
         .iter()
         .filter(|(_, row)| row.justification == Justification::OperationSemantics(read.0))
-        .map(|(_, row)| tables.propositions.get(row.proposition).unwrap().clone())
+        .map(|(_, row)| tables.propositions.get(row.proposition).unwrap())
         .filter(|proposition| {
             !matches!(
                 proposition,
@@ -4834,7 +4835,7 @@ fn dispatch_premises(tables: &MachineTables) -> Vec<(EdgeId, Proposition)> {
                 return None;
             };
             assert_eq!(row.available_from, ProgramPoint::Edge(edge));
-            let proposition = tables.propositions.get(row.proposition).unwrap().clone();
+            let proposition = tables.propositions.get(row.proposition).unwrap();
             // Payload equations and the case an edge selects of a named sum
             // are what the edge binds, not a clause it carries.
             let case_name = |id| {
@@ -5254,7 +5255,7 @@ fn an_entry_clause_over_a_formals_field_is_known_of_its_entry_content() {
         .knowledge
         .iter()
         .filter(|(_, row)| row.justification == Justification::EntryRequirement { clause: 0 })
-        .map(|(_, row)| tables.propositions.get(row.proposition).unwrap().clone())
+        .map(|(_, row)| tables.propositions.get(row.proposition).unwrap())
         .collect();
     assert_eq!(stated, [at_most_value(entry, 7)]);
     let required = verdicts_of(&elaboration, &result);
@@ -6809,7 +6810,7 @@ mod generic_bodies {
                 .iter()
                 .find(|(_, row)| matches!(row.justification, Justification::CalleeGuarantee { .. }))
                 .unwrap();
-            tables.propositions.get(row.proposition).unwrap().clone()
+            tables.propositions.get(row.proposition).unwrap()
         };
         assert_ne!(after_call(double(), double()), after_call(shift(), shift()));
     }
@@ -7743,7 +7744,7 @@ fn a_guarantee_over_an_erased_formal_reaches_the_caller_under_the_supplied_term(
         .unwrap();
     let tables = elaboration.tables.machines.get(id(1)).unwrap();
     assert_eq!(
-        tables.propositions.get(callee_guarantee),
+        tables.propositions.get(callee_guarantee).as_ref(),
         Some(&Proposition::LessThan(
             formal(1, u32_type()),
             bound(u32_type(), IntegerValue::Unsigned(100)),

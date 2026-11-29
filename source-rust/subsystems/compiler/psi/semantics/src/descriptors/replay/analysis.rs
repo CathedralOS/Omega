@@ -190,15 +190,13 @@ impl<'a> DescriptorAnalysis<'a> {
                     };
                     for length in 0..=source.path.len() {
                         let path = &source.path[..length];
-                        if self.replay.type_index.descriptor_location_type(*root, path)
-                            .and_then(|leaf| {
-                                self.replay.type_index.find(leaf)
-                            })
+                        if self
+                            .replay
+                            .type_index
+                            .descriptor_location_type(*root, path)
+                            .and_then(|leaf| self.replay.type_index.find(leaf))
                             .is_some_and(|declaration| {
-                                matches!(
-                                    declaration.shape,
-                                    StructuralTypeShape::Reference { .. }
-                                )
+                                matches!(declaration.shape, StructuralTypeShape::Reference { .. })
                             })
                         {
                             requested.insert(DescriptorLocation {
@@ -215,8 +213,7 @@ impl<'a> DescriptorAnalysis<'a> {
                             slot.clone(),
                             DescriptorSourceObservation {
                                 storage: self.location(identity, *position, slot),
-                                origins: self
-                                    .symbolic_source_origins(identity, *position, slot),
+                                origins: self.symbolic_source_origins(identity, *position, slot),
                             },
                         )
                     })
@@ -358,11 +355,7 @@ impl<'a> DescriptorAnalysis<'a> {
         machines: impl Into<crate::module_analyses::DescriptorRowView<'a>>,
     ) -> Self {
         Self {
-            replay: Replay::with_slot_kind(
-                types,
-                machines,
-                DescriptorSlotKind::BorrowedStorage,
-            ),
+            replay: Replay::with_slot_kind(types, machines, DescriptorSlotKind::BorrowedStorage),
             package_sites: None,
             storage_queries: StorageQueries::default(),
             flows: Vec::new(),
@@ -521,6 +514,36 @@ impl<'a> DescriptorAnalysis<'a> {
                     .then_some((source, path))
             })
             .collect()
+    }
+
+    /// Remove lenders whose captured address and type match this initializer.
+    /// An unresolved initializer supplies no evidence for any pending lender.
+    pub(crate) fn match_reference_initializer(
+        &mut self,
+        machine: MachineId,
+        at: DescriptorPosition,
+        input: &DescriptorLocation,
+        reference: semantic_vocabulary::StructuralTypeId,
+        pending: &mut std::collections::BTreeSet<&(
+            PlaceId,
+            Vec<terminal_psi::StructuralPathSegment>,
+        )>,
+    ) -> Option<bool> {
+        if let Some(captures) = self.local_reference_homes(machine, at, input) {
+            let types = self.replay.types;
+            let flow = self.replay.machine(machine)?;
+            for capture in &captures {
+                if crate::reference_source_projection_compatible(
+                    types.iter(),
+                    *flow.place_types.get(&capture.0)?,
+                    &capture.1,
+                    reference,
+                ) {
+                    pending.remove(capture);
+                }
+            }
+        }
+        Some(pending.is_empty())
     }
 
     /// One complete captured storage address, including indexed backing.
@@ -862,9 +885,7 @@ impl<'a> DescriptorAnalysis<'a> {
                     write
                         .path
                         .iter()
-                        .take_while(|segment| {
-                            matches!(segment, DescriptorPathSegment::Field(_))
-                        })
+                        .take_while(|segment| matches!(segment, DescriptorPathSegment::Field(_)))
                         .count(),
                 );
                 target
@@ -1130,9 +1151,7 @@ impl<'a> DescriptorAnalysis<'a> {
                         {
                             return None;
                         }
-                        DescriptorContentsQuery::from_location(&DescriptorLocation::whole(
-                            *source,
-                        ))
+                        DescriptorContentsQuery::from_location(&DescriptorLocation::whole(*source))
                     }
                     _ => return None,
                 };
@@ -1362,13 +1381,12 @@ impl<'a> DescriptorAnalysis<'a> {
             DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty) => {
                 DescriptorStoredOrigin::Empty
             }
-            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
-                machine,
-                place,
-            }) => DescriptorStoredOrigin::Literal {
-                machine: *machine,
-                place: *place,
-            },
+            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal { machine, place }) => {
+                DescriptorStoredOrigin::Literal {
+                    machine: *machine,
+                    place: *place,
+                }
+            }
         })
     }
 
@@ -1683,14 +1701,15 @@ impl<'a> DescriptorAnalysis<'a> {
             .replay
             .machine(identity)
             .ok_or(DescriptorGraphError::MissingOrAmbiguousMachine(identity))?;
-        let call = machine.invocation(position, owner).ok_or(
-            DescriptorGraphError::IncompleteMachine {
-                machine: identity,
-                position: Some(position),
-                successor: None,
-                detail: None,
-            },
-        )?;
+        let call =
+            machine
+                .invocation(position, owner)
+                .ok_or(DescriptorGraphError::IncompleteMachine {
+                    machine: identity,
+                    position: Some(position),
+                    successor: None,
+                    detail: None,
+                })?;
         let package_homes = self.opened_call_homes(identity, position, Some(owner));
         let before = self
             .replay
@@ -1716,8 +1735,10 @@ impl<'a> DescriptorAnalysis<'a> {
     pub fn flow_arc(
         &mut self,
         identity: MachineId,
-    ) -> Result<std::sync::Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>, DescriptorGraphError>
-    {
+    ) -> Result<
+        std::sync::Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
+        DescriptorGraphError,
+    > {
         if let Ok(index) = self.flows.binary_search_by_key(&identity, |(id, _)| *id) {
             return Ok(std::sync::Arc::clone(&self.flows[index].1));
         }
@@ -1734,8 +1755,7 @@ impl<'a> DescriptorAnalysis<'a> {
     pub fn flow(
         &mut self,
         identity: MachineId,
-    ) -> Result<BTreeMap<DescriptorPosition, DescriptorFlowStep>, DescriptorGraphError>
-    {
+    ) -> Result<BTreeMap<DescriptorPosition, DescriptorFlowStep>, DescriptorGraphError> {
         self.flow_arc(identity).map(|arc| (*arc).clone())
     }
 
@@ -1908,15 +1928,7 @@ impl<'a> DescriptorAnalysis<'a> {
             if !step.definitions.is_empty() {
                 let aliases = before
                     .slots
-                    .keys()
-                    .filter_map(|location| {
-                        let canonical_location = canonical(location).ok()?;
-                        step.definitions
-                            .iter()
-                            .any(|definition| definition.contains(&canonical_location))
-                            .then_some(location.clone())
-                    })
-                    .collect::<Vec<_>>();
+                    .aliases(&step.definitions, |location| canonical(location).ok());
                 step.definitions.extend(aliases);
             }
             step.definitions.sort();
@@ -2342,7 +2354,9 @@ impl<'a> DescriptorAnalysis<'a> {
                             machine: machine.id,
                             position: Some(position),
                             successor: None,
-                            detail: Some("the returned generic value has no matching input contents"),
+                            detail: Some(
+                                "the returned generic value has no matching input contents",
+                            ),
                         })?;
                     step.inputs.push((Some(source.clone()), None));
                     step.derivations.push((source, destination.clone()));
@@ -2378,12 +2392,7 @@ impl<'a> DescriptorAnalysis<'a> {
                             .push((canonical(source)?, destination.clone())),
                         None => {
                             step.inputs.push((
-                                Some(
-                                    contents
-                                        .as_ref()
-                                        .ok_or_else(incomplete_step)?
-                                        .observation(),
-                                ),
+                                Some(contents.as_ref().ok_or_else(incomplete_step)?.observation()),
                                 None,
                             ));
                             step.may_escape = true;
@@ -2392,21 +2401,11 @@ impl<'a> DescriptorAnalysis<'a> {
                 }
             }
         }
+        let mut strong_outputs = Vec::new();
         for (destination, origins, strong) in outputs {
             let destination = canonical(&destination)?;
-            if strong && !step.definitions.contains(&destination) {
-                step.definitions.push(destination.clone());
-            }
-            for location in before.slots.keys() {
-                if strong
-                    && let Some(canonical) = self
-                        .replay
-                        .canonical_storage(machine, before, location, None)
-                    && destination.contains(&canonical)
-                    && !step.definitions.contains(location)
-                {
-                    step.definitions.push(location.clone());
-                }
+            if strong {
+                strong_outputs.push(destination.clone());
             }
             // A provider's inputs constrain the result's lifetime,
             // not its address. Keep those loans alive without making
@@ -2457,9 +2456,9 @@ impl<'a> DescriptorAnalysis<'a> {
                                 .and_then(Option::as_ref)
                                 .ok_or_else(incomplete_step)?
                                 .clone();
-                            query.steps.extend(
-                                path.iter().cloned().map(DescriptorContentsStep::Address),
-                            );
+                            query
+                                .steps
+                                .extend(path.iter().cloned().map(DescriptorContentsStep::Address));
                             step.inputs.push((Some(query.observation()), None));
                             step.may_escape = true;
                             continue;
@@ -2520,17 +2519,23 @@ impl<'a> DescriptorAnalysis<'a> {
                                 // An element of a view lives in its backing storage.
                                 // Keep the lending descriptor live without treating
                                 // its header as the returned element's address.
-                                let segments =
-                                    crate::resolved_structural_path(types.iter(), root_type, &spelling)
-                                        .map_err(|_| incomplete_step())?;
-                                let element = crate::descriptor_lifetimes::view_element_descriptor_prefix(
-                                    types, root_type, &segments,
+                                let segments = crate::resolved_structural_path(
+                                    types.iter(),
+                                    root_type,
+                                    &spelling,
                                 )
-                                .map_err(|_| incomplete_step())?
-                                .ok_or_else(incomplete_step)?;
-                                let descriptor = DescriptorLocation::captured(source.root, &segments[..element])
+                                .map_err(|_| incomplete_step())?;
+                                let element =
+                                    crate::descriptor_lifetimes::view_element_descriptor_prefix(
+                                        types, root_type, &segments,
+                                    )
+                                    .map_err(|_| incomplete_step())?
                                     .ok_or_else(incomplete_step)?;
-                                step.derivations.push((canonical(&descriptor)?, destination.clone()));
+                                let descriptor =
+                                    DescriptorLocation::captured(source.root, &segments[..element])
+                                        .ok_or_else(incomplete_step)?;
+                                step.derivations
+                                    .push((canonical(&descriptor)?, destination.clone()));
                                 continue;
                             }
                         }
@@ -2602,6 +2607,16 @@ impl<'a> DescriptorAnalysis<'a> {
                     step.authority_derivations.push(pair);
                 }
             }
+        }
+        if !strong_outputs.is_empty() {
+            let aliases = before.slots.aliases(&strong_outputs, |location| {
+                self.replay
+                    .canonical_storage(machine, before, location, None)
+            });
+            step.definitions.extend(strong_outputs);
+            step.definitions.extend(aliases);
+            step.definitions.sort_unstable();
+            step.definitions.dedup();
         }
         Ok(())
     }

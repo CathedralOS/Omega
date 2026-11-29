@@ -221,12 +221,7 @@ pub(crate) fn terminal_callable_values_in<'m>(
 ) -> Result<CallableValueProgram<'m>, CallableValuePreparationError> {
     let module = analyses.module();
     let graph = analyses
-        .closure_rows(
-            crate::descriptor_results::DescriptorSlotKind::References,
-            module.machines.iter().map(|machine| machine.id),
-            &[],
-            crate::descriptors::descriptor_results::GenericCallInputs::default(),
-        )
+        .callable_reference_rows()
         .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .map_err(CallableValuePreparationError::StorageFlow)?;
@@ -496,6 +491,30 @@ fn project_callable_values<'m>(
                 _ => {}
             }
         }
+        body.retain_unexposed_call_inputs(flow, &module.execution.callables, |(id, index)| {
+            let block = machine.block(&id)?;
+            if let Some(operation) = block.operations.get(index as usize) {
+                Some(
+                    operation
+                        .kind
+                        .storage_uses()
+                        .into_iter()
+                        .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
+                        .collect(),
+                )
+            } else if index as usize == block.operations.len() {
+                Some(
+                    block
+                        .terminator
+                        .storage_uses()
+                        .into_iter()
+                        .map(|projection| projection.root)
+                        .collect(),
+                )
+            } else {
+                None
+            }
+        });
         let Err(position) = bodies.binary_search_by_key(&machine.id, |(id, _)| *id) else {
             return Err("callable provenance has duplicate Terminal machine identities".into());
         };

@@ -9,6 +9,38 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, atomic::AtomicBool};
 use target::TargetProfile;
 
+use artifacts::compile_timings::{CompileTimings, StageMeta};
+
+#[derive(Clone, Default)]
+pub(crate) struct NativeTimings(Option<std::sync::Arc<std::sync::Mutex<CompileTimings>>>);
+
+impl NativeTimings {
+    pub(crate) fn for_request(timings: &CompileTimings) -> Self {
+        Self(
+            timings
+                .is_enabled()
+                .then(|| std::sync::Arc::new(std::sync::Mutex::new(CompileTimings::enabled()))),
+        )
+    }
+
+    pub(crate) fn measure<T>(&self, stage: StageMeta, run: impl FnOnce() -> T) -> T {
+        let Some(rows) = &self.0 else { return run() };
+        let started = std::time::Instant::now();
+        let result = run();
+        let elapsed = started.elapsed().as_micros();
+        rows.lock()
+            .expect("native stage timings")
+            .add_completed(stage, elapsed);
+        result
+    }
+
+    pub(crate) fn report(&self, timings: &mut CompileTimings) {
+        if let Some(rows) = &self.0 {
+            timings.extend(&rows.lock().expect("native stage timings"));
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativePipelineUnit {
     Application,
@@ -59,6 +91,7 @@ pub struct NativePipelineObservation {
     profile: TargetProfile,
     #[cfg(feature = "test-support")]
     unit: NativePipelineUnit,
+    pub(crate) timings: NativeTimings,
     counts: [AtomicU64; 10],
     #[cfg(feature = "test-support")]
     completed: AtomicBool,
@@ -73,6 +106,7 @@ impl NativePipelineObservation {
             profile,
             #[cfg(feature = "test-support")]
             unit,
+            timings: NativeTimings::default(),
             counts: std::array::from_fn(|_| AtomicU64::new(0)),
             #[cfg(feature = "test-support")]
             completed: AtomicBool::new(false),
@@ -103,8 +137,10 @@ impl Drop for NativePipelineObservation {
             profile: self.profile,
             unit: self.unit,
             stages: std::array::from_fn(|stage| self.counts[stage].load(Ordering::Relaxed)),
-            fragment_emission_attempts: self.counts[NativePipelineStage::FragmentEmission as usize].load(Ordering::Relaxed),
-            image_emission_attempts: self.counts[NativePipelineStage::ImageEmission as usize].load(Ordering::Relaxed),
+            fragment_emission_attempts: self.counts[NativePipelineStage::FragmentEmission as usize]
+                .load(Ordering::Relaxed),
+            image_emission_attempts: self.counts[NativePipelineStage::ImageEmission as usize]
+                .load(Ordering::Relaxed),
             completed: self.completed.load(Ordering::Relaxed),
         };
         INVOCATIONS

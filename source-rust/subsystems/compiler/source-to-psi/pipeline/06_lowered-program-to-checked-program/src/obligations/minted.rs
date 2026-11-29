@@ -679,8 +679,14 @@ impl Minted<'_> {
                 "an invocation row's actuals are not the call's arguments",
             ));
         }
-        let call =
-            call_contracts::invocation(self.module, self.lowered, self.tables, invocation, row)?;
+        let call = call_contracts::invocation_with_inputs(
+            self.module,
+            self.lowered,
+            self.tables,
+            invocation,
+            row,
+            inputs,
+        )?;
         // The receiving walk reconstructs live identities at the exact call
         // cut. A declaration's original root is not its current storage after
         // construction, extraction, stores or an owned block arrival.
@@ -1181,7 +1187,7 @@ pub(crate) fn follow_the_lowered_form(
                 )?;
             }
             let site = InvocationSite::Operation(operation.id);
-            if let Some(inputs) = call_contracts::inputs_at(lowered, site)? {
+            if let Some(inputs) = call_contracts::operation_inputs(operation) {
                 minted.call_owing_crashes(
                     site,
                     inputs,
@@ -1209,12 +1215,10 @@ pub(crate) fn follow_the_lowered_form(
                 }
             }
         }
-        if let Some(site) = call_contracts::terminator_site(&block.terminator)
-            && let Some(inputs) = call_contracts::inputs_at(lowered, site)?
-        {
+        if let Some((site, inputs)) = block.terminator.declared_invocation() {
             minted.call_owing_crashes(
                 site,
-                inputs,
+                call_contracts::Inputs::declared(inputs),
                 before,
                 Construct::Block(block.id),
                 CrashSite::Block(block.id),

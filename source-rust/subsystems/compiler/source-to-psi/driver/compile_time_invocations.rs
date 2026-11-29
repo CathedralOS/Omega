@@ -12,7 +12,9 @@ mod demand_order;
 mod demanded_values;
 #[cfg(test)]
 pub(crate) use demanded_values::EvaluatedValues;
-pub(crate) use demanded_values::{ValueDemand, evaluate_demanded_values};
+#[cfg(test)]
+pub(crate) use demanded_values::evaluate_demanded_values;
+pub(crate) use demanded_values::{ValueDemand, evaluate_demanded_values_with_timings};
 mod domain_access_plans;
 mod fixed_layouts;
 mod frontier;

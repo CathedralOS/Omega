@@ -17,8 +17,6 @@
 
 #[path = "support/program.rs"]
 mod program;
-#[path = "support/project.rs"]
-mod project;
 mod support;
 
 /// The forms, each a directory under `run` and under `fail`.
@@ -63,44 +61,27 @@ const FORMS: [&str; 12] = [
     "inferred_subject",
 ];
 
-fn invoke(arguments: &[&str], tier: &str, form: &str) -> (bool, String) {
-    let project = support::repository_root()
+fn pattern_fixture(tier: &str, form: &str) -> std::path::PathBuf {
+    support::repository_root()
         .join("source-rust/application/tests/fixtures/patterns")
         .join(tier)
-        .join(form);
-    let output = project::observe(&project, &[arguments, &["main.omg"][..]].concat());
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    let _ = std::fs::remove_dir_all(project.join("build"));
-    let _ = std::fs::remove_file(project.join("omega.lock"));
-    (output.status.success(), report)
+        .join(form)
 }
 
 #[test]
 fn each_pattern_form_binds_the_fields_it_selects_when_interpreted_and_built() {
     for form in FORMS {
-        for command in ["run", "build"] {
-            let (success, report) = invoke(&[command], "run", form);
-            assert!(success, "{form}: {report}");
-        }
+        program::assert_fixture_silent_return(&pattern_fixture("run", form));
     }
 }
 
 #[test]
 fn each_twin_is_refused_at_its_pattern() {
     for form in FORMS {
-        let expected = std::fs::read_to_string(
-            support::repository_root()
-                .join("source-rust/application/tests/fixtures/patterns/fail")
-                .join(form)
-                .join("expected.txt"),
-        )
-        .unwrap();
-        let (success, report) = invoke(&["--check"], "fail", form);
-        assert!(!success, "{form}: {report}");
+        let fixture = pattern_fixture("fail", form);
+        let expected = std::fs::read_to_string(fixture.join("expected.txt")).unwrap();
+        let (output, report) = program::check_fixture(&fixture);
+        assert!(!output.status.success(), "{form}: {report}");
         assert!(
             !report.contains("Psi exit"),
             "{form}: a refused program must not run: {report}"
@@ -123,7 +104,7 @@ fn transition_rows_test_captured_subjects_and_pass_only_selected_payloads() {
 
 #[test]
 fn a_case_in_one_column_cannot_cover_the_other_column() {
-    let arm = "_ -> answer(1u64),";
+    let arm = "(Choice::Item { value }, Choice::Empty) -> answer(value),";
     assert_eq!(MULTI_SUBJECT.matches(arm).count(), 1);
     let uncovered = MULTI_SUBJECT.replace(arm, "");
     let (output, report) = program::invoke(&uncovered, &["--check"]);
@@ -148,4 +129,40 @@ fn selecting_one_subject_cannot_establish_another_subjects_payload() {
         report.contains("cannot prove selected case for payload access"),
         "{report}"
     );
+}
+
+#[test]
+fn a_final_value_pattern_still_uses_its_own_subject_type() {
+    let program = |second, argument| {
+        format!(
+            r#"machine choose(flag: bool, other: {second}) {{
+    transition (flag, other) {{
+        (true, _) -> {{}},
+        (false, _) -> {{}},
+        (_, true) -> {{}},
+    }}
+}}
+machine main() {{ choose(true, {argument}); }}
+"#
+        )
+    };
+    let (valid, report) = program::invoke(&program("bool", "false"), &["--check"]);
+    assert!(valid.status.success(), "{report}");
+    let (invalid, report) = program::invoke(&program("u64", "0u64"), &["--check"]);
+    assert!(!invalid.status.success(), "{report}");
+    assert!(
+        report.contains("built-in equality cannot compare u64 with bool")
+            && report.contains("main.omg:5:13"),
+        "{report}"
+    );
+}
+
+#[test]
+fn record_domain_patterns_test_membership_in_both_dispatch_forms() {
+    let source = include_str!("fixtures/patterns/run/record_domain/main.omg");
+    program::assert_silent_return(source);
+    let wrong_carrier = source.replace("Header::Selected ->", "Other::Selected ->");
+    let (output, report) = program::invoke(&wrong_carrier, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(report.contains("requires carrier `Other`"), "{report}");
 }

@@ -34,8 +34,7 @@ pub fn instantiate_payload_scalar_guarantees(
         .into_iter()
         .filter_map(|proposition| {
             let mut bound = true;
-            proposition
-                .visit_value_ids(|value| bound &= substitutions.contains_key(&value));
+            proposition.visit_value_ids(|value| bound &= substitutions.contains_key(&value));
             bound.then(|| substitute_proposition_values(&proposition, &substitutions))
         })
         .collect()
@@ -53,9 +52,7 @@ pub(crate) fn terminal_postconditions(
     scalar_expressions: &super::payload_predicates::TerminalScalarExpressions<'_>,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
 ) -> Option<TerminalPostconditions> {
-    use terminal_psi::{
-        OperationKind, OperationResult, StructuralAccess, TerminalMachineResult,
-    };
+    use terminal_psi::{OperationKind, OperationResult, StructuralAccess, TerminalMachineResult};
     let (callee, arguments, structural_arguments): (_, &[_], &[_]) = match &operation.kind {
         OperationKind::Call {
             callee, arguments, ..
@@ -183,41 +180,36 @@ pub(crate) fn terminal_postconditions(
         if actual.access == StructuralAccess::Owned {
             continue;
         }
-        if let Some(location) =
-            crate::descriptors::descriptor_lifetimes::descriptor_location(
-                &module.types.structural_types,
-                actual.place,
-                root_type,
-                &actual.path,
-                None,
-            )
-        {
+        if let Some(location) = crate::descriptors::descriptor_lifetimes::descriptor_location(
+            &module.types.structural_types,
+            actual.place,
+            root_type,
+            &actual.path,
+            None,
+        ) {
             storage.push((formal.place, formal.structural_type, location));
         }
     }
     match (&callee.result, &operation.result) {
         (TerminalMachineResult::Unit, OperationResult::Unit) => {}
         (TerminalMachineResult::Scalar(signature), OperationResult::Scalar(result))
-            if signature.scalar_type == result.scalar_type
-                && !arguments.contains(&result.id) =>
+            if signature.scalar_type == result.scalar_type && !arguments.contains(&result.id) =>
         {
             bindings.push((
                 signature.id,
                 ScalarTerm::value(result.id, result.scalar_type),
             ));
         }
-        (
-            TerminalMachineResult::Structural(signature),
-            OperationResult::Structural(result),
-        ) if (signature.structural_type == result.structural_type
+        (TerminalMachineResult::Structural(signature), OperationResult::Structural(result))
+            if (signature.structural_type == result.structural_type
                 || nominal_matches(
                     CallTypePosition::Result,
                     result.structural_type,
                     signature.structural_type,
                 ))
                 && !structural_arguments
-                .iter()
-                .any(|actual| actual.place == result.place) =>
+                    .iter()
+                    .any(|actual| actual.place == result.place) =>
         {
             storage.push((
                 signature.place,
@@ -329,7 +321,9 @@ pub fn case_payload_scalar_types(
             if declaration.relevance.is_erased() {
                 return Err("the selected case passes an erased field as a scalar");
             }
-            declaration.field_type.scalar_type()
+            declaration
+                .field_type
+                .scalar_type()
                 .ok_or("the selected case passes a non-scalar field as a scalar")
         })
         .collect()

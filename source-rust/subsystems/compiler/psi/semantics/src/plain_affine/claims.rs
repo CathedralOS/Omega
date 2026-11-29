@@ -84,10 +84,11 @@ impl ClaimsState {
         machine: &TerminalMachine,
         subject: &StructuralArgument,
     ) -> bool {
-        let Some(entry) = crate::exactly_one::exactly_one(
-            machine.content_entry_claims.iter(),
-            |entry| entry.input.root == subject.place,
-        ) else {
+        let Some(entry) =
+            crate::exactly_one::exactly_one(machine.content_entry_claims.iter(), |entry| {
+                entry.input.root == subject.place
+            })
+        else {
             return false;
         };
         entry.input.segments.is_empty()
@@ -96,7 +97,9 @@ impl ClaimsState {
             })
             .is_some_and(|claim| claim.identity == entry.claim)
             && machine.entry_claims.iter().any(|binding| {
-                binding.claim == entry.claim && binding.input == subject.place && binding.path == subject.path
+                binding.claim == entry.claim
+                    && binding.input == subject.place
+                    && binding.path == subject.path
             })
     }
 

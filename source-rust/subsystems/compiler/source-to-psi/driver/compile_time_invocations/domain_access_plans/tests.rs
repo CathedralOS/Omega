@@ -5,7 +5,6 @@ use crate::compile_time_invocations::{
     BuildTimeValue, InvocationTarget, PreparedBuildMachineProgram, SourceCompletionAccounting,
 };
 use crate::driver::judge_lowered_source;
-use crate::source_state::expression::ExpressionNode;
 use checked_program_to_psi as production;
 use typed_trees_to_prepared_typed_trees as preparation;
 
@@ -146,6 +145,65 @@ fn typed_source(source: &str) -> crate::source_state::TypedTrees {
             .expect("retained test package"),
     )
     .expect("type actual candidate core and allocation with matching compiler catalog")
+}
+
+#[test]
+fn access_plans_can_describe_issuers_that_take_each_others_domains() {
+    let source = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+public data First { number: u32; }
+public data Second { number: u32; }
+public domain First::Ready access FirstIssuance;
+public domain Second::Done access SecondIssuance;
+FirstIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none crashes none terminates {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(make_first)] })
+    }
+}
+SecondIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none crashes none terminates {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(make_second)] })
+    }
+}
+public machine make_first(source: Second in Done) -> First in Ready {
+    First { number: source.number } as +First::Ready
+}
+public machine make_second(source: First in Ready) -> Second in Done {
+    Second { number: source.number } as +Second::Done
+}
+machine main() {}
+"#;
+    let mut typed = schema_customer_source::source_with_core(
+        &fixture_repository::root().join("source/library"),
+        source,
+        semantic_vocabulary::PackageKeyIdentity::from_digest([0xA1; 32]).unwrap(),
+        &[],
+    )
+    .unwrap();
+    let entries = [
+        typed.realized_machine_named("make_first").unwrap().symbol,
+        typed.realized_machine_named("make_second").unwrap().symbol,
+    ];
+    evaluate(
+        &mut typed,
+        production::TerminalSourceCompilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("both access policies describe the issuers without running them");
 }
 
 #[test]
@@ -483,6 +541,83 @@ fn a_selected_access_plan_returns_its_declared_route_element_lifetimes() {
             .validate_charges()
             .expect("complete invocation usage");
     }
+}
+
+#[test]
+fn three_domains_share_policy_code_and_keep_their_own_issuance_receipts() {
+    let source = format!(
+        "{}\ndomain Ticket::Second access StampAccess;\ndomain Ticket::Third access StampAccess;",
+        include_str!("selected_access_plan_family.omg")
+    );
+    let typed = typed_source(&source);
+    let issuer = typed.realized_machine_named("stamp").unwrap().symbol;
+    let policy = typed
+        .domain_definitions
+        .iter()
+        .find_map(|(_, domain)| {
+            let policy = domain.access_policy.as_ref()?;
+            let implementation = typed.conformance_by_symbol(policy.implementation())?;
+            (typed.symbols.name(implementation.symbol) == "StampAccess")
+                .then(|| implementation.rows[0].realization_machine)
+        })
+        .unwrap();
+    let dependencies = crate::source_state::references::ComputationDependencyRows::of(&typed);
+    let full = dependencies
+        .rows()
+        .iter()
+        .find(|row| row.0 == policy)
+        .unwrap();
+    assert!(full.1.contains(&issuer));
+    assert!(
+        dependencies
+            .described_dependencies(policy)
+            .contains(&issuer)
+    );
+    let mut program = PreparedBuildMachineProgram::prepare(&typed, None).unwrap();
+    let calls: Vec<_> = typed
+        .domain_definitions
+        .iter()
+        .filter_map(|(_, domain)| {
+            let name = typed.symbols.name(domain.symbol);
+            ["Stamped", "Second", "Third"]
+                .iter()
+                .any(|suffix| name.rsplit("::").next() == Some(*suffix))
+                .then(|| {
+                    super::domain_call(&typed, &program, domain.symbol)
+                        .unwrap()
+                        .plan
+                })
+        })
+        .collect();
+    assert_eq!(calls.len(), 3);
+    program.share_round_calls(calls.clone());
+    let mut accounting = SourceCompletionAccounting::default();
+    let mut product = None;
+    for plan in &calls {
+        let caller = program.prepare_planned(plan).unwrap();
+        let produced = caller.produce_invocation().unwrap();
+        if let Some(first) = &product {
+            assert!(std::sync::Arc::ptr_eq(first, &produced));
+        } else {
+            product = Some(produced);
+        }
+        caller
+            .invoke_recorded(
+                InvocationTarget {
+                    name: None,
+                    layout_target: None,
+                    carrier_layout: None,
+                    address_model: None,
+                },
+                &mut accounting,
+            )
+            .unwrap();
+        assert_eq!(
+            last_receipt(&accounting).requester(),
+            caller.source_invocation_inputs().site.requester
+        );
+    }
+    assert_eq!(accounting.receipts().len(), 3);
 }
 
 // The original selected-plan program names its actual issuer and then uses
@@ -1074,24 +1209,23 @@ fn query_call(
     symbols::SymbolHandle,
     crate::source_state::expression::ExpressionHandle,
 ) {
-    let author = typed.realized_machine_named(name).unwrap().symbol;
-    let mut expressions = typed
-        .expression_table
-        .iter_expressions()
-        .filter_map(|(handle, node)| {
-            let ExpressionNode::Call(call) = node else {
-                return None;
-            };
-            (crate::source_state::references::StaticArgumentCall::Expression(handle, call)
-                .lexical_owner(typed)
-                == author)
-                .then_some(handle)
-        });
-    let call = expressions
-        .next()
-        .expect("the source author owns its query");
-    assert!(expressions.next().is_none(), "one exact declaration query");
-    (author, call)
+    let machine = typed
+        .machines()
+        .iter()
+        .find(|machine| {
+            machine.name.as_str() == name
+                && typed
+                    .symbols
+                    .symbol_provenance_source_span(machine.symbol)
+                    .and_then(|span| typed.symbols.source_file(span))
+                    .is_some_and(|file| file.path.ends_with("query.omg"))
+        })
+        .expect("the query file declares the reflection customer");
+    let [state] = typed.machine_states(machine).as_array().unwrap();
+    let call = state
+        .returned_expression(typed)
+        .expect("the fixture returns its reflection query");
+    (machine.symbol, call)
 }
 
 fn field_mut<'a>(value: &'a mut BuildTimeValue, name: &str) -> &'a mut BuildTimeValue {

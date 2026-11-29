@@ -13,6 +13,10 @@ use terminal_psi::{StructuralAccess, StructuralTypeDeclaration, TerminalCallable
 use crate::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment, DescriptorPosition};
 use crate::descriptor_results::{DescriptorAnalysis, DescriptorDefinition, DescriptorMachine};
 
+mod borrowed_call_frame;
+pub use borrowed_call_frame::PackageReferenceInitializer;
+mod private_inputs;
+pub use private_inputs::UnexposedCallInputs;
 mod packages;
 pub use packages::{PackageCallableSites, opened_stored_callable_definition};
 mod reachable;
@@ -105,6 +109,7 @@ pub struct CallableInvocationRecord {
 #[derive(Default)]
 pub struct CallableValueBody {
     pub package_sites: PackageCallableSites,
+    pub unexposed_inputs: UnexposedCallInputs,
     pub scalar_parameters: Vec<(ValueId, ScalarType)>,
     pub structural_parameters: Vec<(StructuralTypeId, terminal_psi::StructuralAccess)>,
     pub scalar_result: Option<ScalarType>,
@@ -1176,7 +1181,8 @@ impl<'p> CallableValueView<'p> {
                 }
                 let invalidated = flow.unresolved_contents_writes.contains(producer)
                     || step.definitions.iter().any(overlaps)
-                    || flow.payload_invalidations.get(producer).into_iter().flatten().any(|query| {
+                    || !body.unexposed_inputs.preserves(*producer, &arrival)
+                        && flow.payload_invalidations.get(producer).into_iter().flatten().any(|query| {
                         query.as_ref().and_then(|query| analysis.payload_targets(machine, *producer, query))
                             .is_none_or(|targets| targets.iter().any(|target| match target {
                                 crate::descriptor_results::DescriptorPayloadTarget::Storage {

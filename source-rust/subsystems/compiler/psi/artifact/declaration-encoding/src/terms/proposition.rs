@@ -178,6 +178,11 @@ fn write_identity(
                 writer.u8(4);
                 MeaningValue::write(writer, row)?;
             }
+            ClauseOperand::MathematicalApplication { .. } => {
+                return Err(CodecError::NonCanonicalTermTable(
+                    "source mathematical application",
+                ));
+            }
         }
     }
     writer.u32(clause.left);

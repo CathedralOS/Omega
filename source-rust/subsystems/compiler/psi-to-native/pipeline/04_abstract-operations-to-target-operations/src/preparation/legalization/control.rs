@@ -409,6 +409,7 @@ pub(crate) fn project(
             callee,
             call_plan,
             arguments,
+            claim_transfers,
             requirement_obligations,
         } = &operation.kind
         else {
@@ -427,7 +428,7 @@ pub(crate) fn project(
                 arguments: structural_arguments(machine, edge, arguments, facts)?,
                 result_placement: None,
                 structural_result: None,
-                claim_transfers: Vec::new(),
+                claim_transfers: claim_transfers.clone(),
                 requirement_obligations: requirement_obligations.clone(),
                 crash_continuations: Vec::new(),
             },

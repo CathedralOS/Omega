@@ -3085,6 +3085,7 @@ mod value_ids {
                                 crate::ClauseOperand::Input(_)
                                 | crate::ClauseOperand::Formal(_) => complete = false,
                                 crate::ClauseOperand::Application { .. }
+                                | crate::ClauseOperand::MathematicalApplication { .. }
                                 | crate::ClauseOperand::FloatMeaning(_) => {}
                             }
                         }

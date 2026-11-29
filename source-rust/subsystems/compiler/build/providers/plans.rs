@@ -433,6 +433,11 @@ impl ProviderPlan {
                         rendered
                             .push_str(&format!("\ninput-membership:{index}:{path:?}:{domain:?}"));
                     }
+                    service_surface::ServiceMembershipSubject::NormalInput(index) => {
+                        rendered.push_str(&format!(
+                            "\nnormal-input-membership:{index}:{path:?}:{domain:?}"
+                        ));
+                    }
                     service_surface::ServiceMembershipSubject::NormalResult => {
                         // Existing provider reports committed the original record's Debug spelling.
                         rendered.push_str(&format!(

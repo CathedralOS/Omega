@@ -17,6 +17,7 @@ within its body.
 */
 
 use arena::IdTable;
+use rayon::prelude::*;
 use semantic_vocabulary::{
     BlockId, CanonicalStructuralPathSegment, EdgeId, InvocationSite, MachineId, PlaceId,
     Proposition, PropositionContext, ScalarTerm, ScalarType, StructuralCaseId, ValueId,
@@ -74,59 +75,112 @@ pub(crate) fn infer(
     // facts. An ordinary caller alone cannot narrow a recursive helper past
     // the inputs its other incoming edges admit.
     let mut incoming = loop_inputs;
-    while let Some(id) = ready.pop_front() {
-        if sites.private.get(id) == Some(&true) {
-            let arrivals =
-                terminal_check_tables::row(&incoming, id, id, Construct::Machine)?.clone();
-            if !arrivals.is_empty() {
-                let predicate = canonical(joins::connective(arrivals, false), id)?;
-                if predicate != Proposition::Truth {
-                    scope.require(id, predicate, &sites, activity)?;
+    let workers = worker_budget::current_workers().max(1);
+    while let Some(&first) = ready.front() {
+        if let Some(predicate) = input_requirement(&sites, &mut incoming, first)? {
+            scope.require(first, predicate, &sites, activity)?;
+        }
+        let analyses = std::sync::OnceLock::new();
+        loop {
+            // A callee enters the queue only after every caller has contributed.
+            // Ready callers may share a snapshot up to the next private contract edit.
+            let width = 1 + ready
+                .iter()
+                .skip(1)
+                .take(workers - 1)
+                .take_while(|&&id| {
+                    sites.private.get(id) != Some(&true)
+                        || incoming.get(id).is_some_and(Vec::is_empty)
+                })
+                .count();
+            let batch = &ready.make_contiguous()[..width];
+            let describe = |id: &MachineId| {
+                let mut searched = activity.continuation();
+                let result = describe_calls(
+                    scope,
+                    &analyses,
+                    *id,
+                    &sites,
+                    false,
+                    unreached,
+                    inhabitation,
+                    &mut searched,
+                );
+                (result, searched)
+            };
+            let mut results = if width == 1 {
+                vec![describe(&batch[0])]
+            } else {
+                batch.par_iter().map(describe).collect()
+            };
+            for (_, searched) in &mut results {
+                activity.record_continuation_work(searched);
+            }
+            for (description, searched) in results {
+                let id = ready.pop_front().expect("batch follows ready order");
+                let spent = activity.finish_continuation(searched);
+                record_arrivals(description?, &mut incoming, unreached, None)?;
+                for &site in
+                    terminal_check_tables::row(&sites.outgoing, id, id, Construct::Machine)?
+                {
+                    let callee = sites.arrivals[site].callee;
+                    let remaining = machine_row_mut(&mut waiting, callee, id)?;
+                    *remaining -= 1;
+                    if *remaining == 0 && bodies.get(callee) == Some(&true) {
+                        ready.push_back(callee);
+                    }
+                }
+                // Later searches must see the allowance left by an exhausted goal.
+                if spent {
+                    break;
                 }
             }
-        }
-        describe_calls(
-            scope,
-            id,
-            &sites,
-            None,
-            &mut incoming,
-            unreached,
-            inhabitation,
-            activity,
-        )?;
-        for &site in terminal_check_tables::row(&sites.outgoing, id, id, Construct::Machine)? {
-            let callee = sites.arrivals[site].callee;
-            let remaining = machine_row_mut(&mut waiting, callee, id)?;
-            *remaining -= 1;
-            if *remaining == 0 && bodies.get(callee) == Some(&true) {
-                ready.push_back(callee);
+            let Some(&next) = ready.front() else { break };
+            if sites.private.get(next) == Some(&true)
+                && incoming.get(next).is_some_and(|rows| !rows.is_empty())
+            {
+                break;
             }
         }
     }
     Ok(())
 }
 
-fn describe_calls(
-    scope: &crate::ReplayScope<'_>,
+fn input_requirement(
+    sites: &CallSites,
+    incoming: &mut IdTable<MachineId, Vec<Proposition>>,
+    id: MachineId,
+) -> Checked<Option<Proposition>> {
+    if sites.private.get(id) != Some(&true) {
+        return Ok(None);
+    }
+    let arrivals = machine_row_mut(incoming, id, id)?;
+    if arrivals.is_empty() {
+        return Ok(None);
+    }
+    let predicate = canonical(joins::connective(std::mem::take(arrivals), false), id)?;
+    Ok((predicate != Proposition::Truth).then_some(predicate))
+}
+
+fn describe_calls<'module>(
+    scope: &'module crate::ReplayScope<'_>,
+    analyses: &std::sync::OnceLock<crate::InferenceAnalyses<'module>>,
     id: MachineId,
     sites: &CallSites,
-    transfers: Option<&mut recursive::Transfers>,
-    incoming: &mut IdTable<MachineId, Vec<Proposition>>,
-    unreached: &mut crate::Unreached,
+    recursive: bool,
+    unreached: &crate::Unreached,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     activity: &mut crate::ProofSearchActivity,
-) -> Checked<()> {
+) -> Checked<Vec<DescribedArrival>> {
     let elaboration = scope.source();
     let original =
         terminal_check_tables::row(&elaboration.tables.machines, id, id, Construct::Machine)?;
     let outgoing = terminal_check_tables::row(&sites.outgoing, id, id, Construct::Machine)?;
-    let edges = if transfers.is_some() {
+    let edges = if recursive {
         terminal_check_tables::row(&sites.transfers, id, id, Construct::Machine)?.as_slice()
     } else {
         &[][..]
     };
-    let recursive = transfers.is_some();
     let member = sites.heads.get(id).is_some_and(|heads| !heads.is_empty());
     let mut calls = outgoing
         .iter()
@@ -140,13 +194,14 @@ fn describe_calls(
         })
         .peekable();
     if calls.peek().is_none() && edges.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     // Work on this caller's table copy. Its checked storage and loan history
     // serve every arrival described here.
     let mut tables = original.clone();
-    with_prepared_machine(
+    let (_, arrivals) = with_prepared_machine(
         scope.formed(),
+        Some(analyses.get_or_init(|| scope.formed().analyses())),
         id,
         &mut tables,
         inhabitation,
@@ -161,14 +216,13 @@ fn describe_calls(
                 calls,
                 member,
                 edges,
-                transfers,
-                incoming,
+                recursive,
                 unreached,
                 activity,
             )
         },
     )?;
-    Ok(())
+    Ok(arrivals)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -179,11 +233,11 @@ fn describe_arrivals<'calls>(
     calls: impl Iterator<Item = &'calls Arrival>,
     member: bool,
     edges: &[(EdgeId, MachineId)],
-    mut transfers: Option<&mut recursive::Transfers>,
-    incoming: &mut IdTable<MachineId, Vec<Proposition>>,
-    unreached: &mut crate::Unreached,
+    recursive: bool,
+    unreached: &crate::Unreached,
     activity: &mut crate::ProofSearchActivity,
-) -> Checked<()> {
+) -> Checked<Vec<DescribedArrival>> {
+    let mut descriptions = Vec::new();
     let beyond = prepared.replay_joins(tables, unreached, activity)?;
     let PreparedMachine {
         module,
@@ -198,7 +252,7 @@ fn describe_arrivals<'calls>(
     // Identify what each member's inputs hold at its physical head, before
     // inspecting the outgoing transfers in this copy of the component.
     let mut heads = Vec::new();
-    if transfers.is_some() && (member || !edges.is_empty()) {
+    if recursive && (member || !edges.is_empty()) {
         let sources = terminal_check_tables::row(sources, id, id, Construct::Machine)?;
         // A member can enter the component through an ordinary call. Its
         // own entry names the incoming storage before any call or write.
@@ -267,18 +321,20 @@ fn describe_arrivals<'calls>(
             .zip(actuals)
             .map(|(formal, actual)| (ScalarTerm::value(formal.id, formal.scalar_type), *actual))
             .collect();
-        let arrivals = incoming.get_mut(callee).expect("callee was indexed");
-        let preserved = transfers
-            .as_deref_mut()
-            .map(|transfers| (transfers, &heads[..], point, callee, arrivals.len()));
-        let predicate = describe_arrival(
+        let (predicate, preserved) = describe_arrival(
             (&known, context, graph),
             (target, actuals),
             crossing,
             fields.observations(),
-            preserved,
+            &heads,
+            point,
         )?;
-        arrivals.push(predicate);
+        descriptions.push(DescribedArrival {
+            callee,
+            predicate,
+            preserved,
+            unreached: Vec::new(),
+        });
     }
     for site in calls {
         let callee = site.callee;
@@ -305,16 +361,13 @@ fn describe_arrivals<'calls>(
             call.site,
             Construct::Invocation(site.invocation),
         )?;
-        let arrivals = machine_row_mut(incoming, callee, id)?;
-        let preserved = transfers
-            .as_deref_mut()
-            .map(|transfers| (transfers, &heads[..], site.before, callee, arrivals.len()));
-        let predicate = describe_arrival(
+        let (predicate, preserved) = describe_arrival(
             (&known, context, graph),
             (target, &actuals),
             crossing.clone(),
             fields.observations(),
-            preserved,
+            &heads,
+            site.before,
         )?;
         // What the caller derives of an integer actual without holding it
         // as a fact: the interval of a sum of bounded values, of a call's
@@ -333,27 +386,49 @@ fn describe_arrivals<'calls>(
         )?;
         // What the helper learns of such a formal describes an operation
         // the integer rules do not reach, in the caller.
-        for formal in derived.unreached {
-            unreached.mark_formal(callee, formal);
-        }
         let mut parts = derived.bounds;
         parts.push(predicate);
         let predicate = joins::connective(parts, true);
-        arrivals.push(predicate);
+        descriptions.push(DescribedArrival {
+            callee,
+            predicate,
+            preserved,
+            unreached: derived.unreached,
+        });
+    }
+    Ok(descriptions)
+}
+
+type PreservedInputs = (MachineId, Vec<(ScalarTerm, ScalarTerm)>);
+
+struct DescribedArrival {
+    callee: MachineId,
+    predicate: Proposition,
+    preserved: Option<PreservedInputs>,
+    unreached: Vec<ValueId>,
+}
+
+fn record_arrivals(
+    descriptions: Vec<DescribedArrival>,
+    incoming: &mut IdTable<MachineId, Vec<Proposition>>,
+    unreached: &mut crate::Unreached,
+    mut transfers: Option<&mut recursive::Transfers>,
+) -> Checked<()> {
+    for arrival in descriptions {
+        let rows = machine_row_mut(incoming, arrival.callee, arrival.callee)?;
+        if let Some((owner, preserved)) = arrival.preserved {
+            transfers
+                .as_deref_mut()
+                .expect("recursive heads carry transfers")
+                .insert(owner, arrival.callee, rows.len(), preserved);
+        }
+        rows.push(arrival.predicate);
+        for formal in arrival.unreached {
+            unreached.mark_formal(arrival.callee, formal);
+        }
     }
     Ok(())
 }
-
-/// Head names a recursive component's transfers keep for one arrival: the
-/// heads, the arrival's point, its callee and its position among the
-/// callee's arrivals.
-type Preserved<'t, 'h> = (
-    &'t mut recursive::Transfers,
-    &'h [(BlockId, MachineId, Vec<(ScalarTerm, ValueId)>)],
-    ProgramPoint,
-    MachineId,
-    usize,
-);
 
 /// What one arrival's caller knows of the callee's inputs: its scalar
 /// formals (`scalars`) and, like them, the record fields that cross, so a
@@ -364,8 +439,9 @@ fn describe_arrival<'s, 'a>(
     (target, actuals): (&'s TerminalMachine, &'s [ValueId]),
     mut crossing: Vec<(ScalarTerm, ValueId)>,
     mut fields: crate::places::CallObservations<'s, 'a>,
-    preserved: Option<Preserved<'_, '_>>,
-) -> Checked<Proposition> {
+    heads: &[(BlockId, MachineId, Vec<(ScalarTerm, ValueId)>)],
+    point: ProgramPoint,
+) -> Checked<(Proposition, Option<PreservedInputs>)> {
     crossing.extend(fields.field_crossings());
     let mut bindings = InputBindings {
         actuals,
@@ -377,29 +453,16 @@ fn describe_arrival<'s, 'a>(
         equal: None,
     };
     let predicate = describe(known, context, &crossing, &mut bindings);
-    if let Some((transfers, heads, point, callee, arrival)) = preserved {
-        preserve(
-            transfers,
-            graph,
-            heads,
-            point,
-            callee,
-            arrival,
-            &mut bindings,
-        )?;
-    }
-    Ok(predicate)
+    let preserved = preserve(graph, heads, point, &mut bindings)?;
+    Ok((predicate, preserved))
 }
 
 fn preserve(
-    transfers: &mut recursive::Transfers,
     graph: &Graph,
     heads: &[(BlockId, MachineId, Vec<(ScalarTerm, ValueId)>)],
     point: ProgramPoint,
-    callee: MachineId,
-    arrival: usize,
     bindings: &mut InputBindings<'_, '_>,
-) -> Checked<()> {
+) -> Checked<Option<PreservedInputs>> {
     let mut source = None;
     for (head, owner, names) in heads {
         let head = ProgramPoint::BlockEntry(*head);
@@ -419,9 +482,9 @@ fn preserve(
                 preserved.push((name.clone(), next));
             }
         }
-        transfers.insert(owner, callee, arrival, preserved);
+        return Ok(Some((owner, preserved)));
     }
-    Ok(())
+    Ok(None)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -748,16 +811,14 @@ fn derived(
     let mut axioms = Vec::new();
     for (_, row) in tables.knowledge.iter() {
         if graph.dominates(row.available_from, point)? {
-            let proposition = terminal_check_tables::row(
-                &tables.propositions,
-                row.proposition,
-                id,
-                Construct::Machine,
-            )?;
+            let proposition =
+                tables
+                    .propositions
+                    .checked(row.proposition, id, Construct::Machine)?;
             if matches!(row.justification, Justification::OperationSemantics(_)) {
-                axioms.push(proposition.clone());
+                axioms.push(proposition);
             } else {
-                assumptions.push(proposition.clone());
+                assumptions.push(proposition);
             }
         }
     }
@@ -802,24 +863,25 @@ pub(crate) fn known_at<'tables>(
     let mut axioms = Vec::new();
     for (_, row) in tables.knowledge.iter() {
         if graph.dominates(row.available_from, point)? {
-            let proposition = terminal_check_tables::row(
-                &tables.propositions,
-                row.proposition,
-                id,
-                Construct::Machine,
-            )?;
             let premises = if matches!(row.justification, Justification::OperationSemantics(_)) {
                 &mut axioms
             } else {
                 &mut assumptions
             };
-            flatten(proposition, premises);
+            if !tables.propositions.conjuncts(row.proposition, premises) {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Machine,
+                    "identity is past the end of this machine's table",
+                ));
+            }
         }
     }
     // Use the same equality transport as proof search. In particular, a taken
     // result such as `(condition == true) == true` establishes `condition`'s
     // literal value before caller-only Boolean identities are projected away.
-    Ok(crate::known::Known::new(
+    Ok(crate::known::Known::from_leaves(
         context,
         assumptions,
         axioms,
@@ -968,16 +1030,6 @@ impl Bindings for RenamedTerm<'_> {
         case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, Unbound> {
         self.inner.case(root, path, case)
-    }
-}
-
-fn flatten<'a>(proposition: &'a Proposition, available: &mut Vec<&'a Proposition>) {
-    if let Proposition::Conjunction(parts) = proposition {
-        for part in parts {
-            flatten(part, available);
-        }
-    } else {
-        available.push(proposition);
     }
 }
 
@@ -1346,6 +1398,7 @@ fn formed(
 pub(crate) fn require(
     elaboration: &mut Elaboration,
     inferred: &mut InferredCalls,
+    changed_contracts: &mut arena::IdSet<MachineId>,
     callee: MachineId,
     predicate: Proposition,
     sites: &CallSites,
@@ -1401,7 +1454,10 @@ pub(crate) fn require(
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
     keyed.dedup_by(|left, right| left.0 == right.0);
     let clauses: Vec<_> = keyed.into_iter().map(|(_, clause)| clause).collect();
-    target.contract.requires.clone_from(&clauses);
+    if clauses != previous {
+        changed_contracts.insert(callee);
+        target.contract.requires.clone_from(&clauses);
+    }
     // Only a newly inserted clause belongs to this inference. An identical
     // written or type-derived condition keeps its original authority.
     let added = if clauses.len() > previous.len()
@@ -1737,11 +1793,16 @@ pub(crate) fn require(
             .binary_search_by_key(&(head.caller, head.block), |row| (row.machine, row.header))
         {
             let invariant = &mut invariants[index];
-            invariant.predicate = canonical(
+            let combined = canonical(
                 joins::connective(vec![invariant.predicate.clone(), predicate], true),
                 callee,
             )?;
+            if combined != invariant.predicate {
+                changed_contracts.insert(head.caller);
+                invariant.predicate = combined;
+            }
         } else {
+            changed_contracts.insert(head.caller);
             added.push(terminal_psi::ScalarBlockInvariant {
                 machine: head.caller,
                 header: head.block,

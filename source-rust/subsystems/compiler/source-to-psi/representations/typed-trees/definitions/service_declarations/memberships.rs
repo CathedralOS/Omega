@@ -1,6 +1,6 @@
-//! Retain authored input and normal-result memberships in the complete service surface.
-//! Runtime IDs are assigned later; this roster uses the exact domain application
-//! and the result's own named or numbered member identities.
+//! Record which domain each formal must carry on entry or on normal return,
+//! and which domain the result must carry. Each projected field or case keeps
+//! its declared member identity before the compiler assigns runtime IDs.
 
 use std::cell::OnceCell;
 
@@ -94,15 +94,20 @@ impl<'program> ServiceMemberships<'program> {
                     starts,
                 )?;
                 let (subject, path) = self.subject_path(owner, formals, membership.value)?;
-                match (&contract.kind, subject) {
+                let subject = match (&contract.kind, subject) {
                     (SignatureContractKind::Requires, ServiceMembershipSubject::Input(_))
-                    | (SignatureContractKind::Ensures, ServiceMembershipSubject::NormalResult) => {}
+                    | (SignatureContractKind::Ensures, ServiceMembershipSubject::NormalResult) => {
+                        subject
+                    }
+                    (SignatureContractKind::Ensures, ServiceMembershipSubject::Input(index)) => {
+                        ServiceMembershipSubject::NormalInput(index)
+                    }
                     _ => {
                         return Err(
                             "routed membership has no matching method input or normal result",
                         );
                     }
-                }
+                };
                 memberships.push(ServiceDomainMembership {
                     subject,
                     path,

@@ -2118,19 +2118,33 @@ fn examine_witnesses(
             .collect();
     }
     use rayon::prelude::*;
-    let results: Vec<_> = witnesses
+    // Independently lowered witnesses range from a two-block adapter to a
+    // whole filesystem traversal. Start the largest closures first, then
+    // restore their source order for diagnostics and proof accounting.
+    let mut scheduled: Vec<_> = witnesses.into_iter().enumerate().collect();
+    scheduled.sort_by_cached_key(|(_, witness)| {
+        std::cmp::Reverse(witness.as_ref().map_or(0, |e| {
+            e.module
+                .machines
+                .iter()
+                .map(|machine| machine.blocks.len())
+                .sum::<usize>()
+        }))
+    });
+    let mut results: Vec<_> = scheduled
         .into_par_iter()
         .with_max_len(1)
-        .map(|witness| {
+        .map(|(index, witness)| {
             let mut local_activity = crate::ProofSearchActivity::default();
             let mut further = Vec::new();
             let examined = examine(witness, &[], laws, None, &mut local_activity, &mut further);
-            ((examined, further), local_activity)
+            (index, ((examined, further), local_activity))
         })
         .collect();
+    results.sort_unstable_by_key(|(index, _)| *index);
     results
         .into_iter()
-        .map(|(examined, local_activity)| {
+        .map(|(_, (examined, local_activity))| {
             activity.merge(local_activity);
             examined
         })
@@ -2373,8 +2387,11 @@ fn examine_generic_forms(
     further: &mut Vec<Refusal>,
 ) -> Vec<GenericForm> {
     let count = forms.len();
-    let mut examined = Vec::new();
-    for (declaration, form) in forms.into_iter().enumerate() {
+    let examine_one = |declaration: usize,
+                       form: terminal_check_tables::compilation::GenericForms,
+                       activity: &mut crate::ProofSearchActivity,
+                       further: &mut Vec<Refusal>| {
+        let mut examined = Vec::new();
         let template = form.template;
         if form
             .applies
@@ -2391,7 +2408,7 @@ fn examine_generic_forms(
                     form.name
                 ),
             ))));
-            continue;
+            return examined;
         }
         match form.forms {
             Ok(forms) => examined.extend(forms.into_iter().enumerate().map(|(position, form)| {
@@ -2412,6 +2429,52 @@ fn examine_generic_forms(
                 AppliedContracts::Undecided,
                 activity,
             ))),
+        }
+        examined
+    };
+    if count < 2 || worker_budget::current_workers() == 1 {
+        return forms
+            .into_iter()
+            .enumerate()
+            .flat_map(|(declaration, form)| examine_one(declaration, form, activity, further))
+            .collect();
+    }
+    // Keep the original inputs for later declarations until earlier searches
+    // have charged their allowance. Only a stale speculative verdict is rerun.
+    use rayon::prelude::*;
+    let mut examined = Vec::new();
+    let mut forms = forms.into_iter().enumerate();
+    while forms.len() != 0 {
+        let batch: Vec<_> = forms
+            .by_ref()
+            .take(worker_budget::current_workers())
+            .collect();
+        let results: Vec<_> = batch
+            .into_par_iter()
+            .enumerate()
+            .map(|(position, (declaration, form))| {
+                let retry = (position != 0).then(|| form.clone());
+                let mut search = activity.continuation();
+                let mut refusals = Vec::new();
+                let result = examine_one(declaration, form, &mut search, &mut refusals);
+                (declaration, retry, result, search, refusals)
+            })
+            .collect();
+        let mut stale = false;
+        for (declaration, retry, result, mut search, refusals) in results {
+            activity.record_continuation_work(&mut search);
+            if stale {
+                examined.extend(examine_one(
+                    declaration,
+                    retry.expect("later declaration in batch"),
+                    activity,
+                    further,
+                ));
+            } else {
+                stale = activity.finish_continuation(search);
+                further.extend(refusals);
+                examined.extend(result);
+            }
         }
     }
     examined

@@ -733,21 +733,44 @@ impl<'source> Questions<'source> {
             ));
         }
         let selected = if selection.parameter.is_valid() {
-            let dispatch = match call {
-                StaticArgumentCall::Expression(_, call) => {
-                    call.static_requirement_dispatch.as_ref()
-                }
-                StaticArgumentCall::Statement(call) => call.static_requirement_dispatch.as_ref(),
-            }
-            .ok_or_else(|| refused("requirement call lost its actual parameter dispatch"))?;
+            let (dispatch, entered) = match call {
+                StaticArgumentCall::Expression(_, call) => (
+                    call.static_requirement_dispatch.as_ref(),
+                    call.target_symbol,
+                ),
+                StaticArgumentCall::Statement(call) => (
+                    call.static_requirement_dispatch.as_ref(),
+                    call.target_symbol,
+                ),
+            };
+            let dispatch = dispatch
+                .ok_or_else(|| refused("requirement call lost its actual parameter dispatch"))?;
             if dispatch.evidence_parameter != selection.parameter
                 || dispatch.declaring_trait != selection.declaring_trait
                 || dispatch.requirement != selection.requirement
-                || dispatch.realization_machine
-                    != self.source_target(TargetMachineCallable::Machine(body))?
             {
                 return Err(refused(
                     "requirement call changes its retained parameter selection",
+                ));
+            }
+            let target = self.source_target(TargetMachineCallable::Machine(body))?;
+            let entry = typed
+                .machine_by_symbol(target)
+                .and_then(|machine| typed.machine_states(machine).first())
+                .ok_or_else(|| refused("requirement call has no body entry"))?;
+            // A const-generic requirement enters a copy of its realization.
+            // The call names that exact copy and its entry must map back to
+            // the entry selected by the conformance.
+            if (entered != target && entered != entry.symbol)
+                || !typed.instantiated_machine_state_matches(
+                    target,
+                    dispatch.realization_machine,
+                    dispatch.realization_state,
+                    entry.symbol,
+                )
+            {
+                return Err(refused(
+                    "requirement call changed its selected realization or entry",
                 ));
             }
             let (bound, supplying) = typed

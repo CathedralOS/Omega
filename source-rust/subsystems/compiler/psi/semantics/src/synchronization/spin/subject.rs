@@ -76,7 +76,7 @@ impl Subject {
         }
     }
 
-    pub(super) fn forwarded(
+    pub(in super::super) fn forwarded(
         &mut self,
         parent: &Self,
         remap: impl Fn(Operand) -> Option<Operand>,

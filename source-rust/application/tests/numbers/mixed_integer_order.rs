@@ -39,3 +39,23 @@ machine main() { chain(2i8, 2u16, 3i16, 3i32); }";
         "{report}"
     );
 }
+
+#[test]
+fn a_strict_margin_survives_offsets_on_different_carriers() {
+    let source = "machine require_order(low: i8, high: i32) requires low < high {}
+machine chain(low: i8, middle: u16, high: i32)
+requires low <= 100i8
+requires high <= 10000i32
+requires low + 3i8 <= middle && middle <= high + 2i32
+{ require_order(low, high); }
+machine main() { chain(1i8, 4u16, 2i32); }";
+    program::assert_silent_return(source);
+
+    let weaker = source.replace("low + 3i8", "low + 2i8");
+    let (output, report) = program::invoke(&weaker, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove requires contract for call require_order from chain"),
+        "{report}"
+    );
+}

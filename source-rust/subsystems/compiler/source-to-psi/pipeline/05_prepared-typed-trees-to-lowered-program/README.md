@@ -13,9 +13,25 @@ Build, see
 
 An integer `Identity<T>(x, y)` in a contract retains its declared type and both operands in Psi. Naming that proposition with a `let` produces the same clause as writing it directly. The checker can then verify where a proof moves between typed identity and integer comparison.
 
+For a fixed array, lowering names the literal element paths that the machine or its contracts use. Dynamic indices retain the identity of their selector. Zero initialization and restoration still owe the requirements of the element type and any separately qualified index.
+
 Each emitted Psi machine carries the instruction catalog target required by its source body. When recursive transitions share a machine, their bodies must admit a common target.
 
 For a supplier export, this stage records which checked implementation supplies each member of the exported requirement. A target's private provider selection is separate, even when the two records satisfy the same requirement.
+
+A named mathematical function can return a value of the carrier its author
+declared. Stage 05 adds its parameter types, result type and body to the
+mathematical signature. The kernel checks the definition even if no caller
+uses it. Applying the first arguments of a function leaves a term of the
+remaining function type. The reader preserves nested maxima and successors in
+universe sorts. When multiple arguments instantiate the same level, the kernel
+checks each against the level inferred from the first. [Named mathematical definitions](../../../../../../wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)
+
+A mathematical function can construct a generic sum and match its cases.
+Stage 05 uses the same inductive declaration for open type parameters and
+closed types. Each constructor takes those types in declaration order. A
+match supplies one branch per case and binds its declared payload fields.
+The kernel checks the branch results at the function's declared type.
 
 Data that contains itself by value has no storage, so a machine over it never
 runs. Such declarations take a second route: [mathematics.rs](src/mathematics.rs)
@@ -145,7 +161,10 @@ signature declares each such type as a native inductive declaration
 child with an induction hypothesis, and any other field is a payload of its own
 kernel type. A fixed-width payload or formal is the integer it holds, read in
 the integer vocabulary; a definition only passes such a value along, so a
-result of that type is still refused. Generic data is declared once, from its
+result of that type is still refused. When a machine over recursive data takes
+type parameters, the compiler checks its body with a fresh opaque type for each
+source binder. An application in a contract uses the selected machine and its
+exact types, including types supplied by another generic proof. Generic data is declared once, from its
 template, as one block whose former takes a uniform `Type 0` parameter per type
 parameter (`GenericPlainData`). An application such as `Seq<u64>` is that block
 at the argument types: definitions laid out as plain data, so laws over the
@@ -762,6 +781,11 @@ member for those arguments, and its selection records the literals
 from its declaration and those literals; dispatch carries the exact
 requirement and selected realization, not a second prepared signature.
 
+A closed trait requirement owns the operators in its substituted clauses.
+Selection capture visits those clauses when the current check reads that
+signature. Traversing a trait can also encounter requirements instantiated for
+other checks.
+
 **A type parameter** of the generic check form's entry is rigid: a formal
 or result of type `T` has `ValueType::Rigid`, which is neither a scalar nor a
 record, so every operator, comparison, field and literal rule refuses it.
@@ -1105,6 +1129,11 @@ local `Terminates` summary".
 
 ### Records
 
+The `fields` query consumes the prepared type operand and constructs the same
+immutable schema graph as `schema`. Both operations check the lexical
+author's authority for the selected type. The core library reads the graph's
+field descriptions in declaration order. [Reflection lowering](src/read/reflection.rs)
+
 A formal, a local, a result, a field and an argument may also be a
 plain record whose fields are builtin integers, `bool` or other such records.
 A `[copy]` declaration permits copying; ordinary data remains affine. On such values the subset
@@ -1134,7 +1163,9 @@ serves:
   shape, so the arm takes every value as `_` does and the dispatch has no
   case terminator: lowering jumps to the arm's block with the subject saved
   for the field reads its bindings became. The pattern must name each field
-  at most once, and all of them unless it ends in `..`;
+  at most once, and all of them unless it ends in `..`. A domain head such as
+  `Header::Selected` tests the resolved membership predicate on that saved
+  subject. The wildcard receives values for which the predicate is false;
 - a `requires` on the declaration, over `self` and its fields
   ([Data `requires`](#data-requires)).
 
@@ -1387,6 +1418,11 @@ A use of a named constant arrives with the symbol selected in its source scope.
 Lowering reads the materialized initializer on that declaration and keeps the
 use's source location. A target-dependent constant whose evaluation is pending
 retains its target observation.
+
+A scalar reference identifies the complete type of its referent's storage.
+For example, retaining `Small` on a mutable borrow of `u32 in Small` publishes
+the qualifier on the primitive storage row. The reference keeps its own lifetime.
+A domain on a record referent is carried at the path through the reference.
 
 ## How identity is fixed
 

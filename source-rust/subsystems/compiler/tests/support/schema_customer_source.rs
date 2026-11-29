@@ -1,4 +1,4 @@
-//! Load the real core and allocator units into an explicit retained test package.
+//! Load the real core, vector and vector backing into an explicit retained test package.
 //! The compiler catalog and the loader read the same candidate library files.
 //! This supplies no package-lock admission or private policy-selection authority,
 //! and inserts no closed application, checked tree or catalogue row.
@@ -17,12 +17,7 @@ pub(crate) fn actual_library_source(
     query_text: &str,
     package: semantic_vocabulary::PackageKeyIdentity,
 ) -> Result<TypedTrees, String> {
-    source_with_core(
-        library,
-        query_text,
-        package,
-        &["main.omg", "bump/bump.omg", "vec/vec.omg"],
-    )
+    source_with_core(library, query_text, package, &["main.omg", "vec/vec.omg"])
 }
 
 /// Give the subject exactly its authored query and any requested allocator

@@ -228,8 +228,6 @@ pub(crate) fn declare(
 ) -> Result<Vec<(MachineId, PreparedApplication)>, DeclarationError> {
     let machines = &program.symbols;
     let signatures = &program.signatures;
-    let requirement_sources = &program.declaration_sources;
-    let requirement_signatures = &program.declaration_signatures;
     let sources = program.exact_toolchain_sources();
     // A service is committed to by its portable identity, never by its
     // module-local number.
@@ -362,29 +360,40 @@ pub(crate) fn declare(
                     signature,
                     machine,
                     Published {
-                            reach: &reach,
-                            entries: &entries,
-                            operational,
-                        },
-                        binder_reach
-                            .get(machine.id)
-                            .ok_or("a machine has no prepared binder reach row")?,
+                        reach: &reach,
+                        entries: &entries,
+                        operational,
+                    },
+                    binder_reach
+                        .get(machine.id)
+                        .ok_or("a machine has no prepared binder reach row")?,
                     identities,
                 )?;
                 let Some(term) = generic else {
                     if let Some(application) = &mut application
-                        && machine.module_invocations().any(|call| call.static_reach_binding.is_some())
+                        && machine
+                            .module_invocations()
+                            .any(|call| call.static_reach_binding.is_some())
                     {
-                        application.operational = Some(terminal_semantics::calls::operational_dependencies::direct(
-                            &elaboration.module, machine, |binder| match application.telescope.get(binder as usize)? {
-                                PreparedParameter::Machine { upper_bound_may_suspend, upper_bound_may_block, .. } =>
-                                    Some([*upper_bound_may_suspend, *upper_bound_may_block]),
-                                _ => None,
-                            },
-                        )?);
-                        application.fixed = Some(terminal_semantics::static_reach::fixed_specialization_reach(
-                            &elaboration.module, machine,
-                        )?);
+                        application.operational =
+                            Some(terminal_semantics::calls::operational_dependencies::direct(
+                                &elaboration.module,
+                                machine,
+                                |binder| match application.telescope.get(binder as usize)? {
+                                    PreparedParameter::Machine {
+                                        upper_bound_may_suspend,
+                                        upper_bound_may_block,
+                                        ..
+                                    } => Some([*upper_bound_may_suspend, *upper_bound_may_block]),
+                                    _ => None,
+                                },
+                            )?);
+                        application.fixed = Some(
+                            terminal_semantics::static_reach::fixed_specialization_reach(
+                                &elaboration.module,
+                                machine,
+                            )?,
+                        );
                     }
                     return Ok(PreparedDeclaration::Runtime(declaration, application));
                 };
@@ -598,12 +607,12 @@ pub(crate) fn declare(
                 .declaration_representatives
                 .get(contract.id)
                 .ok_or("public contract lost its source representative")?;
-            let requirement = *requirement_sources
+            let row = program
+                .declarations
                 .get(original)
                 .ok_or("public contract lost its source declaration coordinate")?;
-            let signature = requirement_signatures
-                .get(original)
-                .ok_or("public contract lost its exact source signature")?;
+            let requirement = row.source;
+            let signature = &row.signature;
             let reach = identities_of(&contract.published_service_ceiling)?;
             let entries = identities_of(&contract.published_synchronous_entries)?;
             let (_, declaration, _) = trait_requirement(
@@ -1566,9 +1575,13 @@ pub(crate) fn close_specializations_with_bases(
                 // prevents the compilation from reaching publication.
                 return Ok(());
             };
-            let [suspension_dependency, blocking_dependency] = application.operational.unwrap_or_else(|| [
-                machine.published_may_suspend.into(), machine.published_may_block.into(),
-            ]);
+            let [suspension_dependency, blocking_dependency] =
+                application.operational.unwrap_or_else(|| {
+                    [
+                        machine.published_may_suspend.into(),
+                        machine.published_may_block.into(),
+                    ]
+                });
             let has_static_calls = application.fixed.is_some();
             let fixed = application
                 .fixed

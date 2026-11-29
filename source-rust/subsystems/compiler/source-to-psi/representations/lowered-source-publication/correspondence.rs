@@ -9,6 +9,8 @@ use semantic_vocabulary::{MachineId, OperationId, ScalarType};
 /// keeps an absent row and cannot produce an accepted publication.
 #[derive(Debug, Clone, Default)]
 pub struct SourceCorrespondence {
+    /// Callers requested as independent interfaces when lowering this compilation.
+    pub entries: Vec<symbols::SymbolHandle>,
     pub forms: Vec<Option<SourceFormCorrespondence>>,
 }
 

@@ -1,0 +1,211 @@
+//! Replay only the selected comparisons. A shifted path carries the checked
+//! weak order `left + distance <= right`. Translation aligns adjoining
+//! endpoints, and the kernel checks both endpoint equalities.
+use super::super::{ProofRule, chain_math, ex_falso, node};
+use super::offset::{Edge, Relation, Subject, constant};
+use super::{IntegerMathTerm as Term, ProofNode, Proposition, Prover, Step, math_order};
+use bignum::BigInt;
+use semantic_vocabulary::IntegerValue;
+
+fn weak(left: Term, right: Term) -> Proposition {
+    Proposition::IntegerMathLessOrEqual(left, right)
+}
+
+fn bare_order(p: &Proposition) -> bool {
+    matches!(
+        math_order(p),
+        Some((_, Term::MathValue { .. }, Term::MathValue { .. }))
+    )
+}
+
+fn lifted(p: &Proposition) -> Proposition {
+    proof_admission::lift_fixed_integer_relation(p).unwrap_or_else(|| p.clone())
+}
+
+struct Segment {
+    proof: ProofNode,
+    left: Subject,
+    right: Subject,
+    distance: BigInt,
+}
+
+impl Prover<'_> {
+    pub(super) fn order_certificate(
+        &self,
+        goal: &Proposition,
+        selected: &[Step],
+        cycle: bool,
+    ) -> Option<ProofNode> {
+        let math_goal = lifted(goal);
+        let premises = selected
+            .iter()
+            .map(|step| self.order_premise(step))
+            .collect::<Option<Vec<_>>>()?;
+        // Bare comparisons need only transitivity, with one possible
+        // weakening at the end. Preserve that smaller certificate.
+        let count = premises.len();
+        let proof = if !cycle
+            && bare_order(&math_goal)
+            && premises.iter().all(|p| bare_order(&p.conclusion))
+        {
+            let mut proof = balanced(&mut premises.into_iter().map(Some), count, &chain_math)?;
+            if matches!(math_goal, Proposition::IntegerMathLessOrEqual(..))
+                && let Some((true, l, r)) = math_order(&proof.conclusion)
+            {
+                proof = node(
+                    weak(l.clone(), r.clone()),
+                    ProofRule::IntegerOrderWeakening {
+                        relation: Box::new(proof),
+                    },
+                );
+            }
+            proof
+        } else {
+            let mut edges = premises.into_iter().map(|proof| self.normalize_edge(proof));
+            let span = balanced(&mut edges, count, &|a, b| self.join_bounds(a, b))?;
+            if cycle {
+                // The kernel independently cancels the repeated subject to
+                // refute this order by its positive constant difference.
+                let negation = self.closed(Proposition::Implication {
+                    premise: Box::new(span.proof.conclusion.clone()),
+                    conclusion: Box::new(Proposition::Falsehood),
+                })?;
+                let absurd = node(
+                    Proposition::Falsehood,
+                    ProofRule::ImplicationElimination {
+                        implication: Box::new(negation),
+                        premise: Box::new(span.proof),
+                    },
+                );
+                return Some(ex_falso(absurd, goal));
+            }
+            let edge = Edge::of(&math_goal)?;
+            let (strict, l, r) = math_order(&math_goal)?;
+            let middle = span.left.shifted(&span.distance.add(&edge.right.offset));
+            let ending = self.align(
+                span.proof,
+                &edge.right.offset,
+                weak(middle.clone(), r.clone()),
+            )?;
+            if ending.conclusion == math_goal {
+                ending
+            } else {
+                let front = if strict {
+                    Proposition::IntegerMathLessThan(l.clone(), middle)
+                } else {
+                    weak(l.clone(), middle)
+                };
+                chain_math(self.closed(front)?, ending)?
+            }
+        };
+        if proof.conclusion != math_goal {
+            return None;
+        }
+        Some(if &proof.conclusion == goal {
+            proof
+        } else {
+            proof_admission::restate_integer_relation(goal.clone(), proof, self.assumptions.len())
+        })
+    }
+
+    fn order_premise(&self, step: &Step) -> Option<ProofNode> {
+        let fact = &self.facts[step.fact];
+        let p = fact.proposition();
+        let mut proof = fact.proof(&self.facts);
+        if let Some(math) = proof_admission::lift_fixed_integer_relation(p) {
+            proof = proof_admission::restate_integer_relation(math, proof, self.assumptions.len());
+        }
+        if let Proposition::IntegerMathEqual(l, r) = &proof.conclusion {
+            let original = Edge::of(p)?;
+            let source = if step.reverse {
+                &original.right
+            } else {
+                &original.left
+            };
+            let edge = Edge::of(&proof.conclusion)?;
+            let (from, to) =
+                if edge.left.subject.id == source.subject.id && edge.left.offset == source.offset {
+                    (l, r)
+                } else {
+                    (r, l)
+                };
+            let reflexive = self.closed(weak(from.clone(), from.clone()))?;
+            proof = node(
+                weak(from.clone(), to.clone()),
+                ProofRule::IntegerOrderSubstitution {
+                    relation: Box::new(reflexive),
+                    equality: Box::new(proof),
+                    endpoint: 1,
+                },
+            );
+        }
+        Some(proof)
+    }
+
+    fn normalize_edge(&self, mut proof: ProofNode) -> Option<Segment> {
+        let edge = Edge::of(&proof.conclusion)?;
+        let distance = edge.required();
+        if edge.relation == Relation::LessThan {
+            let (_, l, r) = math_order(&proof.conclusion)?;
+            let successor = Term::Add(
+                Box::new(l.clone()),
+                Box::new(Term::literal(IntegerValue::Unsigned(1))),
+            );
+            proof = node(
+                weak(successor, r.clone()),
+                ProofRule::IntegerOrderDiscreteness {
+                    relation: Box::new(proof),
+                },
+            );
+        }
+        let target = weak(
+            edge.left.subject.shifted(&distance),
+            edge.right.subject.shifted(&BigInt::zero()),
+        );
+        let proof = self.align(proof, &edge.right.offset.negate(), target)?;
+        Some(Segment {
+            proof,
+            left: edge.left.subject,
+            right: edge.right.subject,
+            distance,
+        })
+    }
+
+    fn align(&self, proof: ProofNode, by: &BigInt, target: Proposition) -> Option<ProofNode> {
+        if proof.conclusion == target {
+            return Some(proof);
+        }
+        self.translate_mathematical_order(proof, constant(by), &target)
+    }
+
+    fn join_bounds(&self, first: Segment, second: Segment) -> Option<Segment> {
+        let distance = first.distance.add(&second.distance);
+        let target = weak(
+            first.left.shifted(&distance),
+            first.right.shifted(&second.distance),
+        );
+        let first_proof = self.align(first.proof, &second.distance, target)?;
+        Some(Segment {
+            proof: chain_math(first_proof, second.proof)?,
+            left: first.left,
+            right: second.right,
+            distance,
+        })
+    }
+}
+
+/// Balance long paths so transitivity adds only logarithmic proof depth.
+fn balanced<T>(
+    edges: &mut impl Iterator<Item = Option<T>>,
+    count: usize,
+    join: &impl Fn(T, T) -> Option<T>,
+) -> Option<T> {
+    match count {
+        0 => None,
+        1 => edges.next()?,
+        _ => join(
+            balanced(edges, count / 2, join)?,
+            balanced(edges, count - count / 2, join)?,
+        ),
+    }
+}
