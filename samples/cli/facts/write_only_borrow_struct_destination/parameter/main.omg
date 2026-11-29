@@ -10,19 +10,19 @@ data DestinationSlot {
 }
 
 machine initialize_destination(destination: @write DestinationSlot) {
-    destination.written = 35u64;
+    destination.written = 35u64 as +WrittenBound;
 }
 
 machine subtract_parameter(observed: u64 in WrittenBound) -> u64
 ensures
     result <= 95u64 {
-    95u64 - observed
+    95u64 - (observed as -WrittenBound)
 }
 
 machine probe() -> u64
 ensures
     result <= 95u64 {
-    let mutable slot: DestinationSlot = DestinationSlot { written: 0u64 };
+    let mutable slot: DestinationSlot = DestinationSlot { written: 0u64 as +WrittenBound };
     initialize_destination(@write slot);
     subtract_parameter(slot.written)
 }

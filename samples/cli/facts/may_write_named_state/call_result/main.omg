@@ -37,11 +37,11 @@ machine main() crashes Trap {
     let mutable chosen: u64 = 0;
     let mutable other: u64 = 1;
     let items: [u8; 4] = [4, 7, 8, 9];
-    let zero: u64 in Wrapping = 0;
+    let zero: u64 in Wrapping = 0u64 as +Wrapping;
     let marker: u64 in Wrapping = add(overwrite(relay(@mutable chosen, @mutable other, true)), zero);
     let index: u64 = kept_index(other);
     let indexed: u8 = items[index];
-    transition (marker as u64) == 1 && chosen == 9 && indexed == 7 {
+    transition (marker as -Wrapping) == 1 && chosen == 9 && indexed == 7 {
         true -> done(),
         _ -> bad()
     }

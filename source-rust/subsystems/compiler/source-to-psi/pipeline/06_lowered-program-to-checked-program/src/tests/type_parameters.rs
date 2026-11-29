@@ -1771,10 +1771,16 @@ fn a_runtime_callback_remains_finite_beside_an_open_static_requirement() {
             .service_reach
             .is_empty()
     );
+    let generic = form
+        .generic_callable_declarations
+        .iter()
+        .find(|row| !row.reach.parameters.is_empty())
+        .expect("the static requirement contributes open callback reach");
+    let scope = &form.module.scalars.scalar_applications.proof_scope;
+    let callable = terminal_psi::TargetMachineCallable::Machine(generic.machine);
     assert!(
-        form.generic_callable_declarations
-            .iter()
-            .any(|row| !row.reach.parameters.is_empty())
+        scope.callable_declaration(callable).is_none(),
+        "checking the generic body must not publish an executable callable"
     );
     let verdict = judge(Ok(form)).unwrap();
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");

@@ -186,7 +186,7 @@ impl Fields<'_> {
             };
             if !actual.path.is_empty()
                 || borrowed.referent != BorrowedReferent::Value
-                || crate::lower::places::borrowed_access(borrowed.access) != Some(actual.access)
+                || crate::lower::places::borrowed_access(borrowed.access) != actual.access
                 || self
                     .0
                     .get(actual.place)

@@ -11,7 +11,7 @@ data BoxedSlot {
 }
 
 machine initialize_slot(destination: @write BoxedSlot) {
-    destination.value = 99u64;
+    destination.value = 99u64 as +SlotDomain;
 }
 
 boundary trait SelectedBodyCheck {
@@ -44,9 +44,9 @@ X86Probe satisfies SelectedProbe {
         reaches SelectedBodyCheck crashes Trap
     {
         SelectedBodyCheck::require_tag(17u64);
-        let mutable slot: BoxedSlot = BoxedSlot { value: 99u64 };
+        let mutable slot: BoxedSlot = BoxedSlot { value: 99u64 as +SlotDomain };
         initialize_slot(@write slot);
-        slot.value - 100u64
+        (slot.value as -SlotDomain) - 100u64
     }
 }
 
@@ -55,9 +55,9 @@ ArmProbe satisfies SelectedProbe {
         reaches SelectedBodyCheck crashes Trap
     {
         SelectedBodyCheck::require_tag(29u64);
-        let mutable slot: BoxedSlot = BoxedSlot { value: 99u64 };
+        let mutable slot: BoxedSlot = BoxedSlot { value: 99u64 as +SlotDomain };
         initialize_slot(@write slot);
-        slot.value - 100u64
+        (slot.value as -SlotDomain) - 100u64
     }
 }
 

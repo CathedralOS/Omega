@@ -188,37 +188,6 @@ impl Program<'_> {
         match self.node(id, assignment.target)? {
             ExpressionNode::Name(path) => {
                 let slot = self.slot_of(id, slots, path)?;
-                if let Some((referent, _)) = self.reference_referent(id, slots[slot].value_type)? {
-                    let descriptor = crate::Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Slot(slot),
-                        result: Some(slots[slot].value_type),
-                        source,
-                    };
-                    let destination = crate::Expression {
-                        call_context: None,
-                        kind: ExpressionKind::Referent(Box::new(descriptor)),
-                        result: Some(referent),
-                        source,
-                    };
-                    self.reference_place_access(
-                        id,
-                        slots,
-                        &destination,
-                        language_core::ReferenceAccess::Mutable,
-                    )?;
-                    self.authorized(id, referent, Access::Replace)?;
-                    let value = self.expression(id, slots, assignment.value, Some(referent))?;
-                    if !value.diverges() && !self.agrees(value.result, Some(referent)) {
-                        return Err(assigned(self, &value, referent));
-                    }
-                    return Ok(Statement::Store {
-                        slot_home: None,
-                        destination,
-                        value,
-                        source,
-                    });
-                }
                 if !slots[slot].assignable {
                     return Err(write_refusal(
                         &slots[slot],
@@ -348,7 +317,7 @@ impl Program<'_> {
                     id,
                     slots,
                     storage,
-                    language_core::ReferenceAccess::Mutable,
+                    language_core::ReferenceAccess::WriteOnly,
                 )?;
                 if !crossed && !byte_store && !slots[slot].assignable {
                     return Err(write_refusal(
@@ -544,9 +513,11 @@ impl Program<'_> {
             self.zero_established(id, value_type, None, source)?;
             let home = match value_type {
                 ValueType::Rigid(_) => return unserved("local of a rigid type"),
-                // Its home would be declared with the identity of a
-                // primitive type the lowered form has no row for.
-                ValueType::Scalar(_, qualification) if !qualification.is_none() => {
+                // A policy changes arithmetic, but never excludes zero.
+                // Named domains still need their own storage predicates.
+                ValueType::Scalar(_, qualification)
+                    if qualification.domains.members().next().is_some() =>
+                {
                     return unserved("uninitialized local of a qualified type");
                 }
                 ValueType::Record(_, _, _) => None,

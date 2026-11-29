@@ -23,7 +23,7 @@ pub(crate) struct PositionalPattern {
 }
 
 /// Whether the tokens at `input` open a positional pattern that an arm's
-/// `->` or `if` follows, or that ends the tokens of an arm already cut at its
+/// end, guard or tuple component delimiter follows, or that ends an arm already cut at its
 /// `->`. `(value)` and `(low..high)` stay parenthesized expressions: only a
 /// comma between components, a lone `..` or an empty group makes the
 /// parentheses a pattern.
@@ -64,8 +64,10 @@ pub(crate) fn starts_positional_arm(input: Input<'_, '_>) -> bool {
     let only_rest = semantic == 2 && rest_markers == 1;
     (separated || empty || only_rest)
         && remaining.next().is_none_or(|token| {
-            token.punctuation() == Some(PunctuationKind::Arrow)
-                || token.keyword() == Some(tokens::KeywordKind::If)
+            matches!(
+                token.punctuation(),
+                Some(PunctuationKind::Arrow | PunctuationKind::Comma | PunctuationKind::RightParen)
+            ) || token.keyword() == Some(tokens::KeywordKind::If)
         })
 }
 

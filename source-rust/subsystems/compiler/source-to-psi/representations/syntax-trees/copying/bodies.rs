@@ -523,6 +523,7 @@ impl SyntaxCopy<'_> {
                             .cloned(),
                     ),
                     exit: transition.exit,
+                    subject_count: transition.subject_count,
                     ends_dispatch: transition.ends_dispatch,
                     source_span: transition.source_span,
                 })

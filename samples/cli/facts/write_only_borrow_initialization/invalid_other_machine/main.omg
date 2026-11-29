@@ -11,11 +11,11 @@ data BoxedSlot {
 }
 
 machine initialize_slot(destination: @write BoxedSlot) {
-    destination.value = 99u64;
+    destination.value = 99u64 as +SlotDomain;
 }
 
 machine evaluate_slot(forwarded: u64 in SlotDomain) -> u64 {
-    forwarded - 100u64
+    (forwarded as -SlotDomain) - 100u64
 }
 
 machine forward_slot(slot: @BoxedSlot) -> u64 {
@@ -23,7 +23,7 @@ machine forward_slot(slot: @BoxedSlot) -> u64 {
 }
 
 machine probe() -> u64 {
-    let mutable slot: BoxedSlot = BoxedSlot { value: 99u64 };
+    let mutable slot: BoxedSlot = BoxedSlot { value: 99u64 as +SlotDomain };
     initialize_slot(@write slot);
     forward_slot(@slot)
 }

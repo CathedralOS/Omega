@@ -10,6 +10,7 @@ use tokens::{PunctuationKind, TokenKind};
 pub(crate) fn try_uninvoked_application<'tokens, 'source>(
     syntax: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
+    followed_by: Option<PunctuationKind>,
 ) -> Option<(StaticMachineArgument, Input<'tokens, 'source>)> {
     let (_, after_name) = input.take_path_head().ok()?;
     if !after_name.at_path_member() && !after_name.at_expression_arguments() {
@@ -19,7 +20,10 @@ pub(crate) fn try_uninvoked_application<'tokens, 'source>(
     let accepted = (|| {
         let (selection, rest) =
             parse_name_selection(syntax, input, SelectionPosition::Expression).ok()??;
-        if selection.application.is_none() || rest.at_punctuation(PunctuationKind::LeftParen) {
+        if selection.application.is_none()
+            || rest.at_punctuation(PunctuationKind::LeftParen)
+            || followed_by.is_some_and(|token| !rest.at_punctuation(token))
+        {
             return None;
         }
         Some((selection, rest))

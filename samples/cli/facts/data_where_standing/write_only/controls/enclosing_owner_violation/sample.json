@@ -2,7 +2,7 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "data `Envelope`",
-    "unproved; restore them first"
+    "cannot prove requires clause 1 of a data type in machine `corrupt` state `entry` inside an open default-domain invariant window",
+    "a prior write left the clause unproved"
   ]
 }

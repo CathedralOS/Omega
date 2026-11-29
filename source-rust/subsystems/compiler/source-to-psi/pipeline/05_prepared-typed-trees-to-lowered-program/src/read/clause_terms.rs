@@ -2724,7 +2724,7 @@ impl Program<'_> {
     }
 
     /// `X == true`, `X == false`, `X != true` or `X != false` (either side)
-    /// where `X` calls a row of a closed named implementation: the
+    /// where `X` calls a checked predicate or a closed implementation: the
     /// proposition that `X`'s result is that Boolean. Stage 03 expands
     /// `a != b` over data with a user comparison to `equals(@a, @b) ==
     /// false`, and an applied comparison over records has no scalar term to
@@ -2761,7 +2761,20 @@ impl Program<'_> {
             .map(|name| name.symbol)
             .filter(|&receiver| typed.conformance_by_symbol(receiver).is_some());
         if !call.receiver.is_valid() || implementation.is_none() {
-            return Ok(None);
+            let Ok(literal) = other else {
+                return Ok(None);
+            };
+            // Keep the predicate over the helper's typed operands when the
+            // caller compares its result with a Boolean literal.
+            let predicate = self.clause(id, scope, applied)?;
+            return Ok(Some(if literal == (comparison == BinaryOperator::Equal) {
+                predicate
+            } else {
+                Proposition::Implication {
+                    premise: Box::new(predicate),
+                    conclusion: Box::new(Proposition::Falsehood),
+                }
+            }));
         }
         let ClauseTerm::Proposition(Proposition::DeclarationIdentity(mut identity)) =
             self.clause_term(id, scope, applied, ClauseUse::Proposition)?

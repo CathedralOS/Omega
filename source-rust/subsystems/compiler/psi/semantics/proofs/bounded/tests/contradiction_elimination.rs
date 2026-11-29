@@ -129,7 +129,7 @@ fn a_cited_premise_must_be_the_supplied_one() {
     let proof = eliminate(goal(), 3, 0, 1);
     assert!(matches!(
         check_certificate(&context(), &goal(), &premises, &[], &proof),
-        Err(ProofError::AssumptionConclusionMismatch(_))
+        Err(ProofError::AssumptionConclusionMismatch(..))
     ));
 }
 
