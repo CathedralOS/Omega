@@ -848,7 +848,10 @@ pub(crate) mod aggregate_result_input {
             }
             terminal_psi::StructuralTypeShape::ByteSequence(
                 terminal_psi::ByteSequenceCarrier::BoundedOwned { .. },
-            ) => owned_storage_shape(result.structural_type, source.geometry())?,
+            )
+            | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. } => {
+                owned_storage_shape(result.structural_type, source.geometry())?
+            }
             _ if terminal_semantics::descriptor_results::is_descriptor(
                 source.structural.as_ref()?.structural_types.iter(),
                 result.structural_type,
@@ -872,6 +875,92 @@ pub(crate) mod aggregate_result_input {
             return None;
         }
         Some((result, placement))
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_private_call_returns_a_worker_only_with_its_declared_home() {
+        use calling_conventions::terminal_layout::StorageLayoutInputs;
+        use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
+        use legalized_operations::native_geometry::{NativeFunction, NativeGeometry};
+        use legalized_operations::{
+            LegalizedScalarCall, LegalizedScalarFunction, LegalizedStructuralContract,
+        };
+        use target_lowering::test_support::{
+            HOST, block_id, machine, place, structural_result, sum_type, ty,
+        };
+        use target_vocabulary::{NativeCallOrigin, NativeCallTarget};
+        use terminal_psi::{
+            StructuralMultiplicity, StructuralTypeShape, TerminalIdentityTableBuilder,
+        };
+
+        let mut names = TerminalIdentityTableBuilder::default();
+        let mut owner = sum_type(1, names.intern("Ready"), &mut names, &[]);
+        owner.shape = StructuralTypeShape::BorrowingOpaque {
+            lifetime_count: std::num::NonZeroU32::MIN,
+        };
+        owner.multiplicity = StructuralMultiplicity::Linear;
+        owner.owns_linear_claim = true;
+        let types = [owner];
+        let homes = [runtime_abi::ExecutionOwnerHome::for_target(ty(1), HOST()).unwrap()];
+        let shape = ValueShape::integer(8, 8);
+        let plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(HOST()),
+            &CallSignature {
+                parameters: vec![],
+                result: Some(shape),
+            },
+        )
+        .unwrap();
+        let function = LegalizedScalarFunction {
+            machine: machine(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: plan.clone(),
+            parameters: vec![],
+            entry_block: block_id(1),
+            blocks: vec![],
+            structural: Some(LegalizedStructuralContract {
+                result: None,
+                structural_types: types.to_vec().into(),
+                parameters: vec![],
+                structural_places: vec![],
+                entry_claims: vec![],
+                published_service_ceiling: vec![],
+            }),
+        };
+        let mut result = structural_result(place(1), ty(1));
+        result.multiplicity = StructuralMultiplicity::Linear;
+        let mut call = LegalizedScalarCall {
+            suspension_crossing: None,
+            arguments: vec![],
+            source: NativeCallOrigin::Authored,
+            target: NativeCallTarget::Machine(machine()),
+            result_placement: plan.result.clone(),
+            call_plan: plan,
+            structural_result: Some(result),
+            claim_transfers: vec![],
+            requirement_obligations: vec![],
+            crash_continuations: vec![],
+            descriptor_origins: vec![],
+            access_bindings: vec![],
+        };
+        let accepts = |homes: &[runtime_abi::ExecutionOwnerHome], call: &LegalizedScalarCall| {
+            let geometry = NativeGeometry::with_storage_inputs(
+                &types,
+                StorageLayoutInputs {
+                    execution_owners: homes,
+                    ..Default::default()
+                },
+                HOST(),
+            )
+            .unwrap();
+            call_result(&NativeFunction::new(&function, &geometry), call).is_some()
+        };
+        assert!(accepts(&homes, &call));
+        assert!(!accepts(&[], &call));
+        call.result_placement.as_mut().unwrap().shape = ValueShape::integer(4, 4);
+        assert!(!accepts(&homes, &call));
     }
 
     pub(crate) fn returned_descriptor<'a>(
