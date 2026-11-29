@@ -27,10 +27,12 @@ will need. A stored condition can be the only reference to one of those
 bodies. For a quotient the resolver follows its relation and selected
 equivalence conformance. [Declaration dependencies](src/constants/initializer_dependencies.rs)
 
-A mathematical binder such as `A: |proof|::Type<u>` names a type in the
-rest of its telescope and in the definition body. Resolution determines this
-from the selected core universe sort. A scalar value binder still occupies
-only the value role.
+A binder such as `A: |proof|::Type<u>` names a type in the rest of a
+mathematical definition or machine signature. The resolver records the
+selected core universe sort in the local scope before resolving later
+parameters. Their type references select the local binder even when a
+package type has the same name. A scalar value binder occupies only the
+value role.
 
 A mathematical match binds each payload to the field selected by its case.
 References in the arm carry that field symbol and the captured subject, just

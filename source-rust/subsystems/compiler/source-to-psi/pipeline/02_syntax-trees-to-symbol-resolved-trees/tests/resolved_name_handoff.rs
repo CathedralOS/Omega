@@ -20,7 +20,13 @@ use symbols::SymbolHandle;
 
 /// Resolve `files`, each `(path, text)` under the package directory `app`.
 fn resolved(files: &[(&str, &str)]) -> SymbolResolvedTrees {
-    let mut sources = crate::source_inputs::SourceMap::default();
+    resolved_in(crate::source_inputs::SourceMap::default(), files)
+}
+
+fn resolved_in(
+    mut sources: crate::source_inputs::SourceMap,
+    files: &[(&str, &str)],
+) -> SymbolResolvedTrees {
     let mut syntax = syntax_trees::SyntaxTrees::default();
     for (path, text) in files {
         let source = sources
@@ -95,6 +101,45 @@ fn uses(trees: &SymbolResolvedTrees, text: &str) -> Vec<((usize, usize), Selecti
 
 fn declared(kind: &str, path: &str, file: usize, offset: usize) -> Selection {
     Some((kind.to_owned(), path.to_owned(), (file, offset)))
+}
+
+#[test]
+fn a_machine_parameter_uses_the_type_bound_at_an_explicit_universe() {
+    use crate::source_resolved::types::TypeReference;
+
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let core =
+        bundled_declarations::bytes(language_core::bundled_files::BundledFile::CoreFoundation);
+    sources.add_with_metadata(
+        "core/foundation.omg".into(),
+        std::str::from_utf8(core).unwrap().into(),
+        "core".into(),
+        None,
+        source_admission::SourceOrigin::Toolchain,
+    );
+    let trees = resolved_in(
+        sources,
+        &[(
+            "main.omg",
+            r#"use {omega}/language/core/foundation.omg as logic;
+           data A {}
+           public machine pick<u: |logic|::Level, A: |logic|::Type<u>>(x [erased]: A) {}"#,
+        )],
+    );
+    let machine = trees
+        .machines
+        .iter()
+        .find(|row| row.name.as_str() == "pick")
+        .unwrap();
+    let selected_binder = trees.data_type_parameters(machine.type_parameters)[1].symbol;
+    let state = trees.machine_state(trees.machine_state_handles(machine.states)[0]);
+    let TypeReference::Named { symbol, .. } =
+        &trees.state_parameters(state.parameters)[0].type_reference
+    else {
+        panic!("the parameter has a named type");
+    };
+    assert!(selected_binder.is_valid());
+    assert_eq!(*symbol, selected_binder);
 }
 
 #[test]
