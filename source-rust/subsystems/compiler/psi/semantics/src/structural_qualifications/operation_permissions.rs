@@ -305,6 +305,7 @@ impl<'a> Permissions<'a> {
                 &self.module.types.structural_types,
                 root,
                 projection,
+                matches!(origin, DescriptorSourceOrigin::IncomingContents { .. }),
                 |at| record.flow.contains_key(&at),
             )
             .ok_or_else(|| failure(machine, "memory access backing path is unresolved"))

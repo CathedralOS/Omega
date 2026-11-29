@@ -1700,6 +1700,71 @@ fn a_selected_external_observation_survives_evaluation_before_supply() {
     accounting.validate_charges().unwrap();
 }
 
+fn with_selected_access_module(
+    source: &str,
+    entry: &str,
+    inspect: impl FnOnce(&terminal_psi::TerminalModule),
+) {
+    let mut typed = typed_source(source);
+    let entries = [typed.realized_machine_named(entry).unwrap().symbol];
+    let request = production::TerminalSourceCompilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &entries,
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &[],
+        supplies: &[],
+    };
+    evaluate(
+        &mut typed,
+        request,
+        &mut SourceCompletionAccounting::default(),
+    )
+    .unwrap();
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let lowered = prepared_typed_trees_to_lowered_program::lower_for_publication(
+        prepared,
+        request,
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .unwrap();
+    let terminal_check_tables::TerminalCompilation::Prepared(compilation) = lowered.program()
+    else {
+        panic!("the selected entry has a concrete implementation")
+    };
+    let module = &compilation
+        .closure
+        .as_ref()
+        .expect("the selected entry closure")
+        .module;
+    inspect(module);
+}
+
+#[test]
+fn a_selected_writer_obeys_the_policy_of_the_referenced_field() {
+    let open =
+        include_str!("../../../tests/fixtures/access/run/retained_reference_field_writer/main.omg");
+    let denied = open.replace("cell.open.store", "cell.protected.store");
+    for (source, permitted) in [(open, true), (denied.as_str(), false)] {
+        with_selected_access_module(source, "send", |module| {
+            let check = terminal_semantics::structural_qualifications::validate_shape(module);
+            if permitted {
+                check.expect("writing the ungoverned sibling of the protected field");
+            } else {
+                let diagnostic =
+                    check.expect_err("the stored reference still points to governed storage");
+                assert_eq!(
+                    diagnostic.detail,
+                    "this function is not allowed to write this value"
+                );
+            }
+        });
+    }
+}
+
 #[test]
 fn a_selected_trait_reader_uses_only_its_authorized_ticket() {
     let original = include_str!("selected_access_plan_family.omg");
@@ -1722,67 +1787,35 @@ fn a_selected_trait_reader_uses_only_its_authorized_ticket() {
     );
     for reader in ["number", "Inspect::field", "complete"] {
         let source = selected.replace("READERS", &format!("[|reflect|::callable({reader})]"));
-        let mut typed = typed_source(&source);
-        let entries = [typed.realized_machine_named("main").unwrap().symbol];
-        let request = production::TerminalSourceCompilation {
-            calling: None,
-            providers: None,
-            declaration_metadata: &[],
-            entries: &entries,
-            subjects: &[],
-            purpose: source_provenance::DependencyScope::Product,
-            selected: &[],
-            bindings: &[],
-            supplies: &[],
-        };
-        evaluate(
-            &mut typed,
-            request,
-            &mut SourceCompletionAccounting::default(),
-        )
-        .unwrap();
-        let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
-        let lowered = prepared_typed_trees_to_lowered_program::lower_for_publication(
-            prepared,
-            request,
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .unwrap();
-        let terminal_check_tables::TerminalCompilation::Prepared(compilation) = lowered.program()
-        else {
-            panic!("the selected Ticket reader has a concrete implementation")
-        };
-        let module = &compilation
-            .closure
-            .as_ref()
-            .expect("the selected main closure")
-            .module;
-        let check = terminal_semantics::structural_qualifications::validate_shape;
-        let denial = "this function is not allowed to read this value";
-        if reader == "complete" {
-            let denied = check(module).expect_err("an unrelated caller cannot read this Ticket");
-            assert_eq!(denied.detail, denial);
-        } else {
-            check(module).expect("the listed caller may delegate its own Ticket");
-            if reader == "Inspect::field" {
-                let mut direct = module.clone();
-                let mut calls = direct
-                    .machines
-                    .iter_mut()
-                    .flat_map(|machine| &mut machine.blocks)
-                    .flat_map(|block| &mut block.operations)
-                    .filter(|op| op.required_contract.is_some());
-                let call = calls.next().expect("the selected public call");
-                assert!(
-                    calls.next().is_none(),
-                    "this fixture makes one selected call"
-                );
-                call.required_contract = None;
-                let refused = check(&direct)
-                    .expect_err("calling the same body directly has no public authority");
-                assert_eq!(refused.detail, denial);
+        with_selected_access_module(&source, "main", |module| {
+            let check = terminal_semantics::structural_qualifications::validate_shape;
+            let denial = "this function is not allowed to read this value";
+            if reader == "complete" {
+                let denied =
+                    check(module).expect_err("an unrelated caller cannot read this Ticket");
+                assert_eq!(denied.detail, denial);
+            } else {
+                check(module).expect("the listed caller may delegate its own Ticket");
+                if reader == "Inspect::field" {
+                    let mut direct = module.clone();
+                    let mut calls = direct
+                        .machines
+                        .iter_mut()
+                        .flat_map(|machine| &mut machine.blocks)
+                        .flat_map(|block| &mut block.operations)
+                        .filter(|op| op.required_contract.is_some());
+                    let call = calls.next().expect("the selected public call");
+                    assert!(
+                        calls.next().is_none(),
+                        "this fixture makes one selected call"
+                    );
+                    call.required_contract = None;
+                    let refused = check(&direct)
+                        .expect_err("calling the same body directly has no public authority");
+                    assert_eq!(refused.detail, denial);
+                }
             }
-        }
+        });
     }
 }
 
