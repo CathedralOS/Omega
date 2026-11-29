@@ -839,6 +839,7 @@ enum Observations {
 enum Initialization {
     NotAsked,
     Leaf,
+    Discriminant,
     WholeArray,
 }
 
@@ -1041,6 +1042,14 @@ impl<'q> Asked<'q> {
                 by,
                 restored,
             },
+        }
+    }
+
+    /// A write beneath the sum changes its payload without replacing its tag.
+    fn observed_storage(self, initialization: Initialization) -> Self {
+        match (self, initialization) {
+            (Self::Contents(sum), Initialization::Discriminant) => Self::Case(sum, None),
+            _ => self,
         }
     }
 
@@ -3566,7 +3575,11 @@ impl<'a> Storage<'a> {
                         previous.block == row.block && previous.position == row.position
                     })
                     .find(|(_, previous)| {
-                        asked.ended_by(watched, previous, &budget.crossed_entries)
+                        asked.observed_storage(budget.initialization).ended_by(
+                            watched,
+                            previous,
+                            &budget.crossed_entries,
+                        )
                     });
                 if let Some((index, _)) = earlier {
                     row_index = index;
@@ -4546,7 +4559,12 @@ impl<'a> Storage<'a> {
         // copy traces and initialization still use the ordinary solver.
         if up_to >= self.block(block)?.operations.len()
             && let Some(point) = budget.used
-            && let Some(changed) = self.cleanup_at_point(asked, resolved, block, point)?
+            && let Some(changed) = self.cleanup_at_point(
+                asked.observed_storage(budget.initialization),
+                resolved,
+                block,
+                point,
+            )?
         {
             budget.add_supply(address, Supply::Direct(changed));
             return Ok(Supply::transfer(address).within(projection));
@@ -4585,12 +4603,15 @@ impl<'a> Storage<'a> {
                     {
                         budget.scanned_rows += 1;
                     }
-                    if !asked.ended_by(resolved, row, &budget.crossed_entries)
-                        || budget.initialization == Initialization::WholeArray
-                            && !row.backing.definitely_contains(resolved)
-                            && self.partial_write_preserves_initialization(
-                                references, tables, row, concerns,
-                            )?
+                    if !asked.observed_storage(budget.initialization).ended_by(
+                        resolved,
+                        row,
+                        &budget.crossed_entries,
+                    ) || budget.initialization == Initialization::WholeArray
+                        && !row.backing.definitely_contains(resolved)
+                        && self.partial_write_preserves_initialization(
+                            references, tables, row, concerns,
+                        )?
                         || self.call_preserves_extent(references, asked, row, concerns)?
                     {
                         continue;
@@ -4782,9 +4803,12 @@ impl<'a> Storage<'a> {
                     if predecessors[..position].contains(predecessor) {
                         continue;
                     }
-                    if let Some(changed) =
-                        self.cleanup_arrival(asked, resolved, *predecessor, block)?
-                    {
+                    if let Some(changed) = self.cleanup_arrival(
+                        asked.observed_storage(budget.initialization),
+                        resolved,
+                        *predecessor,
+                        block,
+                    )? {
                         budget.add_supply(destination, Supply::Direct(changed));
                         continue;
                     }
@@ -6020,7 +6044,8 @@ impl<'a> Storage<'a> {
     /// order: initialization, then payload access.
     ///
     /// Initialization: every leaf at or beneath each place in `used` is
-    /// supplied on every path to the point `up_to` of `block`.
+    /// supplied on every path to the point `up_to` of `block`. A dispatch
+    /// reads the tag and the payload fields its successors receive.
     ///
     /// Payload access: for every `Case` step on the path of a place in
     /// `named`, the sum the step is applied to is established as that case
@@ -6044,6 +6069,7 @@ impl<'a> Storage<'a> {
         used: &[Lineage],
         named: &[Lineage],
         (block, up_to): (BlockId, usize),
+        how: Touching<'_>,
         point: ProgramPoint,
         concerns: Construct,
     ) -> Checked<Checked<Vec<ValueId>>> {
@@ -6101,43 +6127,36 @@ impl<'a> Storage<'a> {
             }
         }
         let used = if captured.is_empty() { used } else { &captured };
-        for place in used {
-            let missing = self.any_leaf(
-                place,
-                concerns,
+        let initialized = |references: &mut DescriptorAnalysis<'a>, leaf: &Lineage, mode| {
+            let mut budget = self.initialization_budget();
+            budget.initialization = mode;
+            budget.used = Some(point);
+            self.reaching(
                 references,
-                |references, array| {
-                    // Cleanup can vacate a projected region independently of the
-                    // operation log. Its precise per-cell judgment remains valid.
-                    if !self.cleanup_writes.is_empty() {
-                        return false;
-                    }
-                    let mut budget = self.initialization_budget();
-                    budget.initialization = Initialization::WholeArray;
-                    budget.used = Some(point);
-                    self.reaching(
-                        references,
-                        tables,
-                        Asked::Contents(array),
-                        (block, up_to),
-                        &mut budget,
-                        concerns,
-                    )
-                    .is_ok_and(|reached| reached != Reached::Unestablished)
-                },
-                |references, leaf| {
-                    let mut budget = self.initialization_budget();
-                    budget.used = Some(point);
-                    Ok(self.reaching(
-                        references,
-                        tables,
-                        Asked::Contents(leaf),
-                        (block, up_to),
-                        &mut budget,
-                        concerns,
-                    )? == Reached::Unestablished)
-                },
-            )?;
+                tables,
+                Asked::Contents(leaf),
+                (block, up_to),
+                &mut budget,
+                concerns,
+            )
+            .map(|reached| reached != Reached::Unestablished)
+        };
+        for (index, place) in used.iter().enumerate() {
+            let missing = if index == 0 && matches!(how, Touching::Dispatch(_)) {
+                !initialized(references, place, Initialization::Discriminant)?
+            } else {
+                self.any_leaf(
+                    place,
+                    concerns,
+                    references,
+                    |references, array| {
+                        self.cleanup_writes.is_empty()
+                            && initialized(references, array, Initialization::WholeArray)
+                                .unwrap_or(false)
+                    },
+                    |references, leaf| Ok(!initialized(references, leaf, Initialization::Leaf)?),
+                )?
+            };
             if missing {
                 return Ok(Err(refusal(
                     RefusalReason::Unestablished,
@@ -6952,6 +6971,12 @@ impl<'a> Storage<'a> {
                 } => {
                     let at = Construct::Block(block.id);
                     let subject = vec![self.observed(*source, path, at)?];
+                    let mut used = subject.clone();
+                    used.extend(
+                        self.bound_payloads(block)?
+                            .into_iter()
+                            .map(|bound| bound.leaf),
+                    );
                     let mut relied = Vec::new();
                     for (_, leaf, _) in self.payload_premises(references, tables, block)? {
                         if !relied.contains(&leaf) {
@@ -6963,8 +6988,8 @@ impl<'a> Storage<'a> {
                         at,
                         block: block.id,
                         up_to: usize::MAX,
-                        named: subject.clone(),
-                        used: subject,
+                        named: subject,
+                        used,
                         relied,
                         how: Touching::Dispatch(cases),
                         judged: true,
@@ -7091,6 +7116,7 @@ impl<'a> Storage<'a> {
                     &touch.used,
                     &touch.named,
                     (touch.block, touch.up_to),
+                    touch.how,
                     point,
                     touch.at,
                 )
@@ -10364,6 +10390,7 @@ mod observation_tests {
                     std::slice::from_ref(array),
                     &[],
                     at,
+                    Touching::Whole,
                     point,
                     Construct::Machine,
                 )
