@@ -124,7 +124,17 @@ fn signature(
                     scalars.next().and_then(|s| ValueShape::for_scalar(*s))
                 }
                 BoundaryParameterKind::Structural => structures.next().and_then(|s| {
-                    legalized_operations::structural_inputs::parameter_shape(s, geometry)
+                    let declaration = geometry.declaration(s.structural_type).ok()?;
+                    if declaration.shape.is_borrowed_byte_carrier()
+                        && s.access != terminal_psi::StructuralAccess::Owned
+                        && s.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted
+                    {
+                        // The foreign adapter receives the view itself: a pointer and
+                        // the declared length, or just the address for bounded views.
+                        geometry.shape(s.structural_type).ok()
+                    } else {
+                        legalized_operations::structural_inputs::parameter_shape(s, geometry)
+                    }
                 }),
             }
             .ok_or("activation parameter has no physical carrier")?,
