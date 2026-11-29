@@ -1,7 +1,5 @@
 //! A constant has one checked provider identity across its realized targets.
-#[path = "../support/project.rs"]
-mod project;
-
+use super::program::project;
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::process::Command;
 
