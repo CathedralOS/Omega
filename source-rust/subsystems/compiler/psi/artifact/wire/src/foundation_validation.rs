@@ -3626,10 +3626,19 @@ mod case_path_foundations {
                     ],
                 },
             );
+            // The empty arm retires the carrier immediately; the other arm
+            // keeps it until its descriptor has been released.
+            let retire = terminal_psi::TerminalAffineCleanupAction::RetireHome(source);
+            let Terminator::StructuralCase { cases, .. } =
+                &mut module.machines[0].blocks[0].terminator
+            else {
+                unreachable!()
+            };
+            cases[0].cleanup_actions.push(retire.clone());
             let block = &mut module.machines[0].blocks[2];
             block.terminator = Terminator::ReturnUnit {
                 edge: EdgeId::new(4).unwrap(),
-                cleanup_actions: Vec::new(),
+                cleanup_actions: vec![retire],
             };
             block.operations.push(release.clone());
             storage_foundations::validate_release_reference(&module, &module.machines[0], &release)
