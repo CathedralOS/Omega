@@ -348,15 +348,26 @@ pub fn bind_published_application<Publisher>(
         Arc<component_description::VerifiedComponent>,
     >,
     behavior_exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
-) -> Result<(RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy), Vec<Diagnostic>> {
-    let refuse = |reason: String| vec![Diagnostic::error(reason)];
+) -> Result<
+    (RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy),
+    crate::TargetPreparationError,
+> {
+    let refuse =
+        |reason: String| crate::TargetPreparationError::from(vec![Diagnostic::error(reason)]);
     let provider_demand::ProviderDemandInputs::Target { origins, .. } = admitted.inputs() else {
         return Err(refuse(
             "native application preparation requires a target-scoped provider demand".into(),
         ));
     };
     let package_permissions = origins.inputs().package_permissions.clone();
-    let mut execution = select_published_providers(admitted, components)?;
+    let mut execution = match select_published_providers(admitted, components) {
+        Ok(execution) => execution,
+        Err(crate::TargetPreparationError::IncompleteSupply(row)) => {
+            row.validate_declared_row(&settings)?;
+            return Err(crate::TargetPreparationError::IncompleteSupply(row));
+        }
+        Err(error) => return Err(error),
+    };
     let artifact = Arc::clone(execution.published_authorization().shared_artifact());
     execution
         .bind_folded_entry(&artifact, artifact.published_evidence().map(Arc::as_ref))
@@ -369,4 +380,5 @@ pub fn bind_published_application<Publisher>(
         behavior_exclusions,
         x86_scalar_fma_provider: settings.x86_scalar_fma_provider,
     })
+    .map_err(Into::into)
 }

@@ -1,7 +1,31 @@
 //! Select the native providers for one published program and target.
+use crate::target_supply::MissingTargetSupplies;
 use crate::{SelectedExecution, SelectedProviderResult};
-use provider_demand::ProviderDemandInputs;
 use diagnostics::Diagnostic;
+use provider_demand::ProviderDemandInputs;
+
+/// Why an exact target could not be prepared. Only a checked row whose remaining
+/// requirements lack a provider can be retained as an incomplete deployment.
+#[derive(Debug)]
+pub enum TargetPreparationError {
+    IncompleteSupply(MissingTargetSupplies),
+    Invalid(Vec<Diagnostic>),
+}
+
+impl From<Vec<Diagnostic>> for TargetPreparationError {
+    fn from(diagnostics: Vec<Diagnostic>) -> Self {
+        Self::Invalid(diagnostics)
+    }
+}
+
+impl From<TargetPreparationError> for Vec<Diagnostic> {
+    fn from(error: TargetPreparationError) -> Self {
+        match error {
+            TargetPreparationError::IncompleteSupply(missing) => missing.into(),
+            TargetPreparationError::Invalid(diagnostics) => diagnostics,
+        }
+    }
+}
 
 /// The publisher type survives planning and folding. Independent calculations
 /// can be inspected without acquiring the portable compiler's issuance.
@@ -46,7 +70,7 @@ pub fn select_published_providers<Publisher>(
         semantic_vocabulary::PackageKeyIdentity,
         std::sync::Arc<component_description::VerifiedComponent>,
     >,
-) -> Result<PublishedSelection<Publisher, SelectedExecution>, Vec<Diagnostic>> {
+) -> Result<PublishedSelection<Publisher, SelectedExecution>, TargetPreparationError> {
     let (issued, authorization) = demand.into_parts();
     let (facts, publisher) = issued.into_parts();
     Ok(PublishedSelection {
@@ -91,11 +115,11 @@ fn plan_provider_inputs(
         semantic_vocabulary::PackageKeyIdentity,
         std::sync::Arc<component_description::VerifiedComponent>,
     >,
-) -> Result<SelectedExecution, Vec<Diagnostic>> {
-    use crate::{NativeProgramPlanningError, target_supply::TargetSupplyRealizationError};
+) -> Result<SelectedExecution, TargetPreparationError> {
+    use crate::{NativeProgramPlanningError, execution::TargetPlanningRefusal};
     let (profile, logical, bodies, labels, origins, review, has_bound_applications) = match demand {
         ProviderDemandInputs::Unscoped { artifact, roots } => {
-            return crate::plan_unscoped_execution(artifact.view(), &roots);
+            return Ok(crate::plan_unscoped_execution(artifact.view(), &roots)?);
         }
         ProviderDemandInputs::Target {
             profile,
@@ -117,24 +141,43 @@ fn plan_provider_inputs(
     };
     let artifact = std::sync::Arc::clone(origins.artifact());
     let module = artifact.semantic_module();
-    crate::execution::plan_published_target_execution(origins, profile, &logical, &bodies, review, has_bound_applications, components)
-        .map_err(|error| match error {
-            NativeProgramPlanningError::Supply(TargetSupplyRealizationError::MissingSupplies { target, boundaries }) => {
-                boundaries.iter().map(|boundary| {
-                    let message = match labels.binary_search_by_key(boundary, |(key, _)| *key) {
-                        Ok(position) => format!(
-                            "boundary requirement `{}` has no provider on target `{target}`: the Build selects none and the target package declares no default",
-                            labels[position].1,
-                        ),
-                        Err(_) => format!(
-                            "reached boundary {} has no normalized chosen provider or exact native leaf on target `{target}`",
-                            boundary.get(),
-                        ),
-                    };
-                    Diagnostic::error(message)
-                }).collect()
-            }
-            NativeProgramPlanningError::Supply(error) => vec![Diagnostic::error(error.diagnostic(module))],
-            NativeProgramPlanningError::Admission(diagnostics) => diagnostics,
-        })
+    crate::execution::plan_published_target_execution(
+        origins,
+        profile,
+        &logical,
+        &bodies,
+        review,
+        has_bound_applications,
+        components,
+    )
+    .map_err(|error| match error {
+        TargetPlanningRefusal::Invalid(NativeProgramPlanningError::Supply(error)) => {
+            vec![Diagnostic::error(error.diagnostic(module))].into()
+        }
+        TargetPlanningRefusal::Invalid(NativeProgramPlanningError::Admission(diagnostics)) => {
+            diagnostics.into()
+        }
+        TargetPlanningRefusal::Incomplete {
+            target,
+            missing,
+            rows,
+        } => {
+            let requirements = missing
+                .into_iter()
+                .map(|boundary| {
+                    let label = labels
+                        .binary_search_by_key(&boundary, |(key, _)| *key)
+                        .ok()
+                        .map(|position| labels[position].1.clone());
+                    (boundary, label)
+                })
+                .collect();
+            TargetPreparationError::IncompleteSupply(MissingTargetSupplies {
+                target,
+                requirements,
+                rows,
+                artifact: std::sync::Arc::clone(&artifact),
+            })
+        }
+    })
 }

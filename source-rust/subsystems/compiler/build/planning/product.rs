@@ -275,7 +275,8 @@ impl<'a> ProductStage<'a> {
         if checked.len() == 1 {
             return self
                 .program(profile, Vec::new())?
-                .check_target_with_declaration_usage(declaration_usage, timings);
+                .check_target(declaration_usage, timings)?
+                .require_complete();
         }
         let stage = ProductStage {
             rollback: self.rollback.clone(),
@@ -343,18 +344,27 @@ impl<'a> ProductStage<'a> {
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
         let program = self.published_program(target, publication, Vec::new())?;
-        program.check_target(timings).map_err(|mut diagnostics| {
-            if target != profile {
-                for diagnostic in &mut diagnostics {
-                    diagnostic.message = format!(
-                        "the `{}` Build row: {}",
-                        target.target_name(),
-                        diagnostic.message
-                    );
+        program
+            .check_target(None, timings)
+            .and_then(|row| {
+                if target == profile {
+                    row.require_complete()
+                } else {
+                    Ok(row.advisories)
                 }
-            }
-            diagnostics
-        })
+            })
+            .map_err(|mut diagnostics| {
+                if target != profile {
+                    for diagnostic in &mut diagnostics {
+                        diagnostic.message = format!(
+                            "the `{}` Build row: {}",
+                            target.target_name(),
+                            diagnostic.message
+                        );
+                    }
+                }
+                diagnostics
+            })
     }
 
     /// Whether the Build binds a program entry for `profile`.

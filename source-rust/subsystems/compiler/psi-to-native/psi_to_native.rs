@@ -19,7 +19,8 @@ pub use driver::inputs::published_application::{
 pub use host_provider_inputs::{InstalledPackageProviders, TargetProviderInstallation};
 pub use native_artifact::AdmittedRuntimeProgram;
 pub use provider_realization::{
-    SelectedProviderResult, published_application::NativeApplicationSettings,
+    MissingTargetSupplies, SelectedProviderResult, TargetPreparationError,
+    published_application::NativeApplicationSettings,
 };
 
 use diagnostics::Diagnostic;

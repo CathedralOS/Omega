@@ -1,0 +1,72 @@
+//! Verify the supplied entries and providers in a target with open requirements.
+use diagnostics::Diagnostic;
+
+/// Missing requirements and the selected providers joined to this publication.
+/// Diagnostic names come from the source that declared each requirement.
+#[derive(Debug)]
+pub struct MissingTargetSupplies {
+    pub(crate) target: target::TargetProfile,
+    pub(crate) artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+    pub(crate) rows: Box<crate::SelectedProviderRealization>,
+    pub(crate) requirements: Vec<(semantic_vocabulary::BoundaryMachineId, Option<String>)>,
+}
+
+impl MissingTargetSupplies {
+    /// Check the supplied providers and entry on their target before Build decides
+    /// whether this deployment must fill the remaining requirements.
+    pub(crate) fn validate_declared_row(
+        &self,
+        settings: &crate::published_application::NativeApplicationSettings<'_>,
+    ) -> Result<(), Vec<Diagnostic>> {
+        let artifact = self.artifact.view();
+        let module = artifact.module();
+        let target = self.target.target_name();
+        let refuse = |reason: String| vec![Diagnostic::error(reason)];
+        let mut proposal = self
+            .rows
+            .provider_proposal(artifact, settings.optimizations.identity())
+            .ok_or_else(|| {
+                refuse("an incomplete deployment lost its target provider rows".to_owned())
+            })?;
+        let scalar = &module.scalars.scalar_applications;
+        if scalar.conditions.is_empty() {
+            return proposal
+                .selection
+                .as_ref()
+                .map_err(|reasons| refuse(reasons.join("; ")))?
+                .admit(artifact, target)
+                .map(|_| ())
+                .map_err(refuse);
+        }
+        let entry = module.program_entry_contract(target).map_err(refuse)?.entry;
+        let root = scalar
+            .proof_scope
+            .callable_declaration(terminal_psi::TargetMachineCallable::Machine(entry))
+            .ok_or_else(|| refuse("the Build row's entry has no checked declaration".to_owned()))?;
+        // Scalar completion adds the admitted providers to this entry's proof scope.
+        proposal.application_roots = Some(vec![root]);
+        native_scalar_inputs::complete(
+            &self.artifact,
+            target,
+            &[],
+            &[proposal],
+            settings.x86_scalar_fma_provider,
+            &mut Vec::new(),
+        )
+        .map(|_| ())
+        .map_err(|reason| refuse(format!("constant checking: {reason}")))
+    }
+}
+
+impl From<MissingTargetSupplies> for Vec<Diagnostic> {
+    fn from(missing: MissingTargetSupplies) -> Self {
+        let target = missing.target.target_name();
+        missing.requirements.into_iter().map(|(boundary, label)| {
+            let message = match label {
+                Some(label) => format!("boundary requirement `{label}` has no provider on target `{target}`: the Build selects none and the target package declares no default"),
+                None => format!("reached boundary {} has no normalized chosen provider or exact native leaf on target `{target}`", boundary.get()),
+            };
+            Diagnostic::error(message)
+        }).collect()
+    }
+}

@@ -5,8 +5,12 @@
 //! proved candidate rows and actual native execution inputs. Retained code and
 //! schemas are not invocation roots; the caller supplies the reached boundaries.
 
+mod incomplete;
 mod plan_realization;
 mod realized_supply;
+
+pub use incomplete::MissingTargetSupplies;
+pub(crate) use plan_realization::{TargetSupplyCoverage, assess_target_supply};
 
 pub use plan_realization::{
     PublishedComponentSuppliers, TargetSupplyExecutionInputs, TargetSupplyRealizationError,

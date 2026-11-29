@@ -99,6 +99,7 @@ pub fn prepare_source_program(
         &mut Default::default(),
         receive,
     )
+    .map_err(Into::into)
 }
 
 pub fn prepare_source_program_with_timings(
@@ -112,7 +113,7 @@ pub fn prepare_source_program_with_timings(
     target: SourceNativeTarget<'_>,
     timings: &mut CompileTimings,
     receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
-) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
+) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
     let packages = publication
         .independent_packages()
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
@@ -266,6 +267,7 @@ fn prepare_admitted_saved_program(
         None,
         timings,
     )
+    .map_err(Into::into)
 }
 
 /// Admit an issued target demand against its authorized Psi, then use its selected
@@ -280,7 +282,7 @@ fn prepare_issued_program<Publisher>(
     installation_assumptions: Vec<installation_conditions::InstallationEnvironmentAssumption>,
     isolated_execution_grant: Option<provider_admission::IsolatedExecutionGrant>,
     timings: &mut CompileTimings,
-) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
+) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
     let admitted = timings
         .record_result(
             StageMeta::new(

@@ -28,7 +28,7 @@ struct PlanRealization {
     executions: Vec<Option<CompilerIntrinsicExecutionIdentity>>,
 }
 
-/// Stage 03 owns this value while it resolves a target's complete supply.
+/// Every reached boundary has a selected provider or an exact native leaf.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RealizedTargetSupply(SelectedProviderRealization);
 
@@ -258,6 +258,12 @@ impl RealizedTargetSupply {
         }))
     }
 
+    pub(super) fn from_complete_rows(rows: SelectedProviderRealization) -> Self {
+        Self(rows)
+    }
+}
+
+impl SelectedProviderRealization {
     /// `program` is the identity of `module` that `realize_target_supply`
     /// already checked against the closed logical providers.
     pub(super) fn from_checked(
@@ -409,7 +415,7 @@ impl RealizedTargetSupply {
         }
         let plans =
             build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(plans)?;
-        Ok(Self(SelectedProviderRealization {
+        Ok(Self {
             program,
             target: Some(target.to_owned()),
             plans: Arc::new(plans),
@@ -422,9 +428,11 @@ impl RealizedTargetSupply {
             terminal_authority_permissions: input.terminal_authority_permissions,
             terminal_authority_permission_identities: input
                 .terminal_authority_permission_identities,
-        }))
+        })
     }
+}
 
+impl RealizedTargetSupply {
     /// `program` is the identity of `module`, which must be the program this
     /// supply was realized for. `analyses` are the module's call analyses or
     /// the refusal that building them produced.

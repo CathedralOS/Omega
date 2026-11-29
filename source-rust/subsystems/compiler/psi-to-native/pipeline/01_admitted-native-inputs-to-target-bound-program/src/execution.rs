@@ -2,7 +2,7 @@
 use crate::SelectedExecution;
 use crate::target_supply::{
     RealizedTargetSupply, TargetSupplyExecutionInputs, TargetSupplyRealizationError,
-    TargetSupplyRealizationRequest, realize_target_supply,
+    TargetSupplyRealizationRequest, assess_target_supply,
 };
 use diagnostics::Diagnostic;
 use semantic_vocabulary::MachineId;
@@ -16,6 +16,22 @@ use terminal_semantics::{
 pub enum NativeProgramPlanningError {
     Supply(TargetSupplyRealizationError),
     Admission(Vec<Diagnostic>),
+}
+
+/// An incomplete selection retains its checked providers for Build-row obligations.
+pub(super) enum TargetPlanningRefusal {
+    Invalid(NativeProgramPlanningError),
+    Incomplete {
+        target: target::TargetProfile,
+        missing: Vec<semantic_vocabulary::BoundaryMachineId>,
+        rows: Box<crate::SelectedProviderRealization>,
+    },
+}
+
+impl From<NativeProgramPlanningError> for TargetPlanningRefusal {
+    fn from(error: NativeProgramPlanningError) -> Self {
+        Self::Invalid(error)
+    }
 }
 
 /// Unscoped programs must close without any boundary supply.
@@ -41,7 +57,7 @@ pub(super) fn plan_published_target_execution(
         semantic_vocabulary::PackageKeyIdentity,
         std::sync::Arc<component_description::VerifiedComponent>,
     >,
-) -> Result<SelectedExecution, NativeProgramPlanningError> {
+) -> Result<SelectedExecution, TargetPlanningRefusal> {
     let artifact = std::sync::Arc::clone(origins.artifact());
     // The folded scalar entry and installation reach read one set of call
     // analyses. A refusal to build them stays with each reader, so it
@@ -113,6 +129,15 @@ pub fn plan_target_execution(
         bindings,
         inputs,
     )
+    .map_err(|error| match error {
+        TargetPlanningRefusal::Invalid(error) => error,
+        TargetPlanningRefusal::Incomplete { missing, .. } => {
+            NativeProgramPlanningError::Supply(TargetSupplyRealizationError::MissingSupplies {
+                target: target.target_name().to_owned(),
+                boundaries: missing,
+            })
+        }
+    })
 }
 
 /// `program` is the identity of `module`, and `analyses` are its call
@@ -125,26 +150,38 @@ fn plan_identified_target_execution(
     logical: &ClosedLogicalProviders,
     bindings: &[CallableBoundaryImplementation],
     inputs: TargetSupplyExecutionInputs,
-) -> Result<SelectedExecution, NativeProgramPlanningError> {
+) -> Result<SelectedExecution, TargetPlanningRefusal> {
     use NativeProgramPlanningError::{Admission, Supply};
-    let realization = realize_target_supply(TargetSupplyRealizationRequest::for_identified_module(
+    let coverage = assess_target_supply(TargetSupplyRealizationRequest::for_identified_module(
         module, program, logical, inputs,
     ))
     .map_err(Supply)?;
-    let selected = selected_boundary_implementations(module, &realization).map_err(Admission)?;
+    let selected = selected_boundary_implementations(module, coverage.rows()).map_err(Admission)?;
     if selected
         .windows(2)
         .any(|pair| pair[0].boundary == pair[1].boundary)
     {
         return Err(Admission(vec![Diagnostic::error(
             "chosen provider has competing exact bodies for one boundary application",
-        )]));
+        )])
+        .into());
     }
     if selected != bindings {
         return Err(Admission(vec![Diagnostic::error(
             "native planning changed a closed logical provider body",
-        )]));
+        )])
+        .into());
     }
+    let realization = match coverage {
+        crate::target_supply::TargetSupplyCoverage::Complete(realized) => realized,
+        crate::target_supply::TargetSupplyCoverage::Incomplete { rows, missing } => {
+            return Err(TargetPlanningRefusal::Incomplete {
+                target,
+                missing,
+                rows: Box::new(rows),
+            });
+        }
+    };
     let realization = realization
         .resolve_installation_reach(
             module,
@@ -153,7 +190,8 @@ fn plan_identified_target_execution(
             &module.installation_reach_requirements(),
         )
         .map_err(|reason| Admission(vec![Diagnostic::error(reason)]))?;
-    SelectedExecution::from_realization(module, Some(target), realization).map_err(Admission)
+    SelectedExecution::from_realization(module, Some(target), realization)
+        .map_err(|errors| Admission(errors).into())
 }
 
 /// Resolve executable checked bodies supplied by this compilation. Independent calls
@@ -179,15 +217,20 @@ pub(super) fn selected_boundary_implementations(
         }) {
             continue;
         }
-        let selected = target_provider_admission::selected_provider_candidate_rows(declaration, module)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        let selected =
+            target_provider_admission::selected_provider_candidate_rows(declaration, module)
+                .map_err(|reason| vec![Diagnostic::error(reason)])?;
         for row in selected {
             for position in row.candidate_positions {
-                let candidate = module.interfaces.provider_candidates.get(position).ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "chosen provider lost its authenticated candidate coordinate",
-                    )]
-                })?;
+                let candidate = module
+                    .interfaces
+                    .provider_candidates
+                    .get(position)
+                    .ok_or_else(|| {
+                        vec![Diagnostic::error(
+                            "chosen provider lost its authenticated candidate coordinate",
+                        )]
+                    })?;
                 bindings.push(CallableBoundaryImplementation {
                     boundary: candidate.boundary,
                     machine: candidate.candidate,

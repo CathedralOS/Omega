@@ -222,7 +222,8 @@ pub fn compile_with_timings(
                 |_| "runtime admission stops before target lowering",
             )?;
             let admitted = program
-                .prepare(options.advisories, options.declaration_usage, timings)?
+                .prepare(options.advisories, options.declaration_usage, timings)
+                .map_err(Vec::from)?
                 .admit_runtime(entry_memory, &mut Vec::new())?;
             Ok(CompileOutput {
                 artifact: Artifact::Runtime(product_publication::CompletedProduct::from_runtime(
@@ -243,9 +244,11 @@ pub fn compile_with_timings(
             }
             let application = program.application().clone();
             use artifacts::compile_timings::source as stages;
-            let prepared = timings.record_scope(stages::PREPARE_TARGET, |timings| {
-                program.prepare(options.advisories, options.declaration_usage, timings)
-            })?;
+            let prepared = timings
+                .record_scope(stages::PREPARE_TARGET, |timings| {
+                    program.prepare(options.advisories, options.declaration_usage, timings)
+                })
+                .map_err(Vec::from)?;
             let emitted = timings.record_scope(stages::EMIT_TARGET, |timings| {
                 prepared.emit_with_timings(entry_memory, validators, timings)
             })?;
@@ -260,24 +263,46 @@ pub fn compile_with_timings(
     }
 }
 
-impl Program<'_> {
-    /// Check the providers and scalar obligations demanded by this target's entry.
-    pub fn check_target(
-        self,
-        timings: &mut source_compiler::CompileTimings,
-    ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-        self.check_target_with_declaration_usage(None, timings)
-    }
+/// A checked Build row carries its advisories and the providers it would need
+/// for deployment.
+pub struct CheckedTargetRow {
+    pub advisories: Vec<Diagnostic>,
+    missing_supplies: Option<native_compiler::MissingTargetSupplies>,
+}
 
-    pub fn check_target_with_declaration_usage(
+impl CheckedTargetRow {
+    pub fn require_complete(self) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
+        match self.missing_supplies {
+            Some(missing) => Err(missing.into()),
+            None => Ok(self.advisories),
+        }
+    }
+}
+
+impl Program<'_> {
+    pub fn check_target(
         self,
         declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
-    ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
+    ) -> Result<CheckedTargetRow, Vec<Diagnostic>> {
         let mut advisories = Vec::new();
-        self.prepare(Some(&mut advisories), declaration_usage, timings)?
-            .check_target()?;
-        Ok(advisories)
+        let missing_supplies = match self.prepare(Some(&mut advisories), declaration_usage, timings)
+        {
+            Ok(program) => {
+                program.check_target()?;
+                None
+            }
+            Err(native_compiler::TargetPreparationError::IncompleteSupply(missing)) => {
+                Some(missing)
+            }
+            Err(native_compiler::TargetPreparationError::Invalid(diagnostics)) => {
+                return Err(diagnostics);
+            }
+        };
+        Ok(CheckedTargetRow {
+            advisories,
+            missing_supplies,
+        })
     }
 
     fn profile(&self) -> target::TargetProfile {
@@ -301,13 +326,15 @@ impl Program<'_> {
         advisories: Option<&mut Vec<Diagnostic>>,
         declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
-    ) -> Result<native_compiler::NativeProgram, Vec<Diagnostic>> {
+    ) -> Result<native_compiler::NativeProgram, native_compiler::TargetPreparationError> {
         match self {
             Self::Psi { program, target } => {
                 native_compiler::prepare_saved_program_with_timings(program, target, timings)
+                    .map_err(Into::into)
             }
             Self::ContainedPsi { program, target } => {
                 native_compiler::prepare_contained_saved_program(program, target)
+                    .map_err(Into::into)
             }
             Self::Source {
                 source,
