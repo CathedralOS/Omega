@@ -388,6 +388,24 @@ fn a_returned_worker_slice_keeps_the_length_its_caller_supplied() {
 }
 
 #[test]
+fn a_trait_requirement_keeps_the_record_that_supplied_its_type_arguments() {
+    let source = r"
+        data Optional<Item> { case None; case Some(value: Item); }
+        trait Transport<Endpoint, Item> {
+            machine take(endpoint: @Endpoint) -> Optional<Item> reaches none crashes none;
+        }
+        data Emitter<Endpoint, Item, const Ops: Transport<Endpoint, Item>> { tag: u8; }
+        machine main() reaches none crashes none { }
+    ";
+    let judged = judge_authored_product(source, "main")
+        .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
+    let published = judged
+        .produce(Default::default(), &mut CompileTimings::default())
+        .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
+    assert!(published.source_selections().is_some());
+}
+
+#[test]
 fn a_cast_of_an_integer_field_publishes_its_exact_core_conversion() {
     let source = r"
 use {omega}/language/core/float_operations.omg;
