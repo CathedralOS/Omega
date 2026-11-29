@@ -83,6 +83,7 @@ public const OP_MOD_TRAP: u8 = 21;    // dst = ValId, arg0 = lhs ValId, arg1 = r
 public const OP_BIT_AND: u8 = 22;     // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
 public const OP_BIT_OR: u8 = 23;      // dst = ValId, arg0 = lhs ValId, arg1 = rhs ValId
 public const OP_CAST: u8 = 24;        // dst = ValId, arg0 = src ValId, type_id = target TypeId
+public const OP_SELECT: u8 = 25;      // dst = ValId, arg0 = cond ValId, arg1 = true ValId, imm = false ValId
 
 // --- Flat POD records ---
 

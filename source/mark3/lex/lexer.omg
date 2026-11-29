@@ -67,6 +67,7 @@ public const TOK_TRAIT: u16 = 26;
 public const TOK_SATISFIES: u16 = 27;
 public const TOK_CONST: u16 = 28;
 public const TOK_BOUNDARY: u16 = 29;
+public const TOK_MATCH: u16 = 30;
 
 public const TOK_LBRACE: u16 = 40;    // {
 public const TOK_RBRACE: u16 = 41;    // }
@@ -230,6 +231,7 @@ machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16 {
     let k_satisfies: [u8; 9] = "satisfies";
     let k_const: [u8; 5] = "const";
     let k_boundary: [u8; 8] = "boundary";
+    let k_match: [u8; 5] = "match";
 
     transition {
         span_eq(src, start, len, @k_machine[..]) -> TOK_MACHINE,
@@ -252,6 +254,7 @@ machine classify_keyword(src: @[u8], start: u64, len: u64) -> u16 {
         span_eq(src, start, len, @k_satisfies[..]) -> TOK_SATISFIES,
         span_eq(src, start, len, @k_const[..]) -> TOK_CONST,
         span_eq(src, start, len, @k_boundary[..]) -> TOK_BOUNDARY,
+        span_eq(src, start, len, @k_match[..]) -> TOK_MATCH,
         _ -> TOK_IDENT
     }
 }

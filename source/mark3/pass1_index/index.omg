@@ -226,7 +226,7 @@ requires data_idx < 509 {
     machine push_d(next_i: u64, flags: u8, n_s: u64, n_l: u64, first_m: u64, m_cnt: u64, prog: @mutable |arena|::ProgramArena) -> u64
     requires m_cnt <= 128 {
         let d: |arena|::Decl = |arena|::Decl {
-            kind: |arena|::DECL_DATA, flags: flags, file_id: 0,
+            kind: |arena|::DECL_DATA, flags: flags, file_id: 0, parent_decl: 0,
             name_start: n_s, name_len: n_l,
             body_start: 0, body_len: 0,
             first_param: 0, param_count: 0,
@@ -554,7 +554,7 @@ requires m_idx < 509 {
 
     machine push_m(next_i: u64, flags: u8, n_s: u64, n_l: u64, b_s: u64, b_l: u64, first_p: u64, p_cnt: u64, r_s: u64, r_l: u64, fr: u64, rc: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let d: |arena|::Decl = |arena|::Decl {
-            kind: |arena|::DECL_MACHINE, flags: flags, file_id: 0,
+            kind: |arena|::DECL_MACHINE, flags: flags, file_id: 0, parent_decl: 0,
             name_start: n_s, name_len: n_l,
             body_start: b_s, body_len: b_l,
             first_param: first_p, param_count: p_cnt,
@@ -595,7 +595,7 @@ requires idx < 505 {
     }
     machine push_c(next_i: u64, flags: u8, n_s: u64, n_l: u64, t_s: u64, t_l: u64, cv: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
         let d: |arena|::Decl = |arena|::Decl {
-            kind: |arena|::DECL_CONST, flags: flags, file_id: 0,
+            kind: |arena|::DECL_CONST, flags: flags, file_id: 0, parent_decl: 0,
             name_start: n_s, name_len: n_l,
             body_start: 0, body_len: 0,
             first_param: 0, param_count: 0,
@@ -606,6 +606,57 @@ requires idx < 505 {
             const_val: cv
         };
         transition |arena|::push_decl(prog, d, n_s) {
+            true -> next_i,
+            _ -> 0
+        }
+    }
+}
+
+// Scan nested `machine ... { ... }` declarations directly inside an outer machine body (acyclic).
+machine scan_nested_machines(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, end_i: u64, parent_did: u64, prog: @mutable |arena|::ProgramArena) -> bool {
+    walk(src, ts, start_i, end_i, 0, parent_did, prog)
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, depth: u64, parent_did: u64, prog: @mutable |arena|::ProgramArena) -> bool {
+        transition i < end_i && i < 509 {
+            true -> step(src, ts, i, end_i, depth, parent_did, prog),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, depth: u64, parent_did: u64, prog: @mutable |arena|::ProgramArena) -> bool
+    requires i < 509 {
+        let k: u16 = ts.tokens[i].kind;
+        transition {
+            k == |lex|::TOK_LBRACE && depth < 64 -> walk(src, ts, i + 1, end_i, depth + 1, parent_did, prog),
+            k == |lex|::TOK_RBRACE && depth > 0  -> walk(src, ts, i + 1, end_i, depth - 1, parent_did, prog),
+            depth == 1 && k == |lex|::TOK_MACHINE -> scan_one(src, ts, i, end_i, parent_did, prog),
+            _ -> walk(src, ts, i + 1, end_i, depth, parent_did, prog)
+        }
+    }
+    machine scan_one(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, parent_did: u64, prog: @mutable |arena|::ProgramArena) -> bool
+    requires i < 509 {
+        let next_i: u64 = scan_machine(src, ts, i, 0, prog);
+        let new_did: u64 = prog.decl_count;
+        transition next_i > i && new_did > 0 && new_did < 64 {
+            true -> tag_parent(src, ts, next_i, end_i, new_did, parent_did, prog),
+            _ -> false
+        }
+    }
+    machine tag_parent(src: @[u8], ts: @|lex|::TokenStream, next_i: u64, end_i: u64, new_did: u64, parent_did: u64, prog: @mutable |arena|::ProgramArena) -> bool
+    requires new_did < 64 {
+        prog.decls[new_did].parent_decl = parent_did;
+        walk(src, ts, next_i, end_i, 1, parent_did, prog)
+    }
+}
+
+machine scan_top_machine(src: @[u8], ts: @|lex|::TokenStream, idx: u64, flags: u8, prog: @mutable |arena|::ProgramArena) -> u64
+requires idx < 509 {
+    let next_i: u64 = scan_machine(src, ts, idx, flags, prog);
+    let outer_did: u64 = prog.decl_count;
+    transition next_i > idx && outer_did > 0 && outer_did < 64 {
+        true -> finish_nested(src, ts, idx, next_i, outer_did, prog),
+        _ -> 0
+    }
+    machine finish_nested(src: @[u8], ts: @|lex|::TokenStream, idx: u64, next_i: u64, outer_did: u64, prog: @mutable |arena|::ProgramArena) -> u64 {
+        transition scan_nested_machines(src, ts, idx, next_i, outer_did, prog) {
             true -> next_i,
             _ -> 0
         }
@@ -736,7 +787,7 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
             k == |lex|::TOK_USE     -> scan_use(ts, idx, prog),
             k == |lex|::TOK_PUBLIC  -> after_public(src, ts, idx + 1, prog),
             k == |lex|::TOK_DATA    -> scan_data(ts, idx, 0, prog),
-            k == |lex|::TOK_MACHINE -> scan_machine(src, ts, idx, 0, prog),
+            k == |lex|::TOK_MACHINE -> scan_top_machine(src, ts, idx, 0, prog),
             k == |lex|::TOK_CONST && idx < 505 -> scan_const(src, ts, idx, 0, prog),
             _                       -> fail_zero(prog, ts.tokens[idx].start)
         }
@@ -747,7 +798,7 @@ public machine scan_file_append(src: @[u8], path_start: u64, path_len: u64, src_
         let k: u16 = tok_kind(ts, idx);
         transition {
             idx < 509 && k == |lex|::TOK_DATA    -> scan_data(ts, idx, |arena|::FLAG_PUBLIC, prog),
-            idx < 509 && k == |lex|::TOK_MACHINE -> scan_machine(src, ts, idx, |arena|::FLAG_PUBLIC, prog),
+            idx < 509 && k == |lex|::TOK_MACHINE -> scan_top_machine(src, ts, idx, |arena|::FLAG_PUBLIC, prog),
             idx < 505 && k == |lex|::TOK_CONST   -> scan_const(src, ts, idx, |arena|::FLAG_PUBLIC, prog),
             _                                    -> fail_zero(prog, tok_start(ts, idx))
         }

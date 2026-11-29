@@ -90,6 +90,22 @@ machine test_pe64_multi_file_modules(
     ok_p && ok_n
 }
 
+machine test_pe64_nested_tail_loop_and_match(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Nested `machine walk` + value `match` (cmovne) + O(1)-stack tail-call `transition` loop!
+    let src: [u8; 217] = "machine main() -> u8 { let base: u8 = match 3 < 5 { true -> 10, _ -> 20 }; walk(0, base) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 100 { transition i < 5 { true -> walk(i + 1, acc), _ -> acc + i } } }";
+    |pe64|::compile_program_to_pe64(@src[..], ts, prog, ir, cs, out, img)
+        && prog.decl_count == 2
+        && prog.decls[2].parent_decl == 1
+        && img.ok && img.len == 1536
+}
+
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -102,4 +118,5 @@ public machine run_all(
         && test_pe64_multi_machine_and_determinism(ts, prog, ir, cs, out, img)
         && test_pe64_neg_rejects_bad_program(ts, prog, ir, cs, out, img)
         && test_pe64_multi_file_modules(ts, prog, ir, cs, out, img)
+        && test_pe64_nested_tail_loop_and_match(ts, prog, ir, cs, out, img)
 }

@@ -93,6 +93,7 @@ public data Decl [copy] {
     kind: u8;           // DECL_* constant; 0 = None (ZII).
     flags: u8;          // Bitmask of FLAG_* bits.
     file_id: u64;       // Owning SourceFile id (1..=file_count; 0 = single-file default).
+    parent_decl: u64;   // Owning outer machine DeclId for nested machines (0 = top-level).
     name_start: u64;    // Byte offset of declaration identifier in src.
     name_len: u64;
     body_start: u64;    // Byte offset of '{' for machine body (0 if no body).

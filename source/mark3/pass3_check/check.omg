@@ -1004,6 +1004,33 @@ machine check_cast_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> 
     }
 }
 
+machine check_select_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition ins.dst > 0 && ins.dst < 128 && ins.arg0 > 0 && ins.arg0 < 128 && ins.arg1 > 0 && ins.arg1 < 128 && ins.imm > 0 && ins.imm < 128 {
+        true -> prove(ins, idx, ins.dst, ins.arg0, ins.arg1, ins.imm, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine prove(ins: |fir|::Inst, idx: u64, dst: u64, c: u64, v1: u64, v2: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, c < 128, v1 < 128, v2 < 128 {
+        let lo1: u64 = cs.val_lo[v1];
+        let hi1: u64 = cs.val_hi[v1];
+        let lo2: u64 = cs.val_lo[v2];
+        let hi2: u64 = cs.val_hi[v2];
+        let lo: u64 = match lo1 < lo2 { true -> lo1, _ -> lo2 };
+        let hi: u64 = match hi1 > hi2 { true -> hi1, _ -> hi2 };
+        transition cs.val_known[c] == 1 && cs.val_known[v1] == 1 && cs.val_known[v2] == 1 {
+            true -> record(dst, lo, hi, cs),
+            _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+    machine record(dst: u64, lo: u64, hi: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128 {
+        cs.val_lo[dst] = lo;
+        cs.val_hi[dst] = hi;
+        cs.val_known[dst] = 1;
+        true
+    }
+}
+
 data BlockOutcome [copy] {
     ok: bool;
     branched: bool;
@@ -1081,6 +1108,7 @@ machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk
             ins.op == |fir|::OP_BIT_AND     -> check_bitwise_inst(ins, idx, true, cs),
             ins.op == |fir|::OP_BIT_OR      -> check_bitwise_inst(ins, idx, false, cs),
             ins.op == |fir|::OP_CAST        -> check_cast_inst(ins, idx, cs),
+            ins.op == |fir|::OP_SELECT      -> check_select_inst(ins, idx, cs),
             ins.op == |fir|::OP_RETURN      -> check_return_inst(ir, ins, idx, cs),
             _                             -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }
