@@ -167,3 +167,23 @@ fn identity_over_an_inductive_value_checks_both_constructor_results() {
         "{verdicts:?}"
     );
 }
+
+#[test]
+fn a_nested_finite_sum_keeps_its_constructor_payload_type() {
+    let source = include_str!(
+        "../../tests/fixtures/named_mathematical_definitions/pass/nested_option_join/main.omg"
+    );
+    verified_law(source, "join_join", 1);
+
+    let false_law = source.replace(
+        "join::<A>(map::<Option<Option<A>>, Option<A>>(join::<A>(), x)));",
+        "Option::None);",
+    );
+    let verdicts = judged(&false_law, &[]);
+    assert!(
+        verdicts.iter().any(|part| matches!(part,
+        RouteVerdict::UnprovedLaws(laws) if laws.iter().any(|law|
+            law.machine == "join_join" && law.statement.contains("Some")))),
+        "{verdicts:?}"
+    );
+}

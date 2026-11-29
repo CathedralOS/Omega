@@ -39,6 +39,9 @@ Stage 05 uses the same inductive declaration for open type parameters and
 closed types. Each constructor takes those types in declaration order. A
 match supplies one branch per case and binds its declared payload fields.
 The kernel checks the branch results at the function's declared type.
+Recursion follows the fields of the original data declaration. Instantiating
+a payload with the same sum at a smaller type argument, as in
+`Option<Option<T>>`, preserves each layer’s constructor and payload type.
 
 A theorem can inspect an erased sum to prove that two inductive values are
 equal or to prove a proposition about arbitrary mathematical functions.
