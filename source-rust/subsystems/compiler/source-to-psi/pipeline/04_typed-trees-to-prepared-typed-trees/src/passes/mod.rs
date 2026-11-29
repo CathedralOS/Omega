@@ -2,5 +2,6 @@
 //! in `src/lib.rs`.
 
 pub(super) mod conformance_headers;
+pub(super) mod default_arguments;
 pub(crate) mod domain_applications;
 pub(crate) mod specialization;

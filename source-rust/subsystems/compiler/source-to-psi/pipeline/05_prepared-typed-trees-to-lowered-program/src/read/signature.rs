@@ -1,3 +1,4 @@
+mod named_data;
 mod named_definitions;
 
 use crate::read::refuse_at;
@@ -1415,53 +1416,13 @@ impl<'p> Converter<'p, '_> {
                         "generic mathematical data with a parameter no field holds",
                     )
                 })?;
-        let generic = match self
-            .generic
-            .iter()
-            .find(|(symbol, ..)| *symbol == source.declaration)
-        {
-            Some((_, entry, generic)) => {
-                // A closed field names no parameter, so every application
-                // reads it at the same type.
-                let same =
-                    GenericPlainData::new(parameters, closed).is_some_and(|read| &read == generic);
-                if !same {
-                    return Err(unserved(
-                        id,
-                        "application of generic data whose closed fields differ from the template's",
-                    ));
-                }
-                (*entry, generic.clone())
-            }
-            None => {
-                let generic = GenericPlainData::new(parameters, closed).ok_or_else(|| {
-                    unserved(id, "generic data that contains itself without a case")
-                })?;
-                let first = index(id, self.signature.declarations.len())?;
-                index(
-                    id,
-                    self.signature.declarations.len() + generic.width() as usize,
-                )?;
-                let declarations = generic.declarations(&mut self.signature.arena, first);
-                let name = self.name(source.declaration);
-                for (offset, declaration) in declarations.into_iter().enumerate() {
-                    let kind = if offset == 0 {
-                        SignatureEntryKind::GenericData {
-                            declaration: source.declaration,
-                        }
-                    } else {
-                        SignatureEntryKind::Encoding { data: first }
-                    };
-                    self.push(declaration, kind, name.clone());
-                }
-                self.generic
-                    .push((source.declaration, first, generic.clone()));
-                (first, generic)
-            }
-        };
-        let (entry, generic) = generic;
+        let (entry, generic) = self.generic_block(id, source.declaration, parameters, closed)?;
         let recursor_type = self.signature.declarations[(entry + generic.width() - 1) as usize].ty;
         let first = index(id, self.signature.declarations.len())?;
+        let levels = arguments
+            .iter()
+            .map(|&argument| self.domain_level(id, 0, &[], argument))
+            .collect::<Checked<Vec<_>>>()?;
         generic
             .instance(
                 &mut self.signature.arena,
@@ -1469,8 +1430,50 @@ impl<'p> Converter<'p, '_> {
                 recursor_type,
                 first,
                 &arguments,
+                &levels,
             )
             .ok_or_else(|| unserved(id, "application of generic data the kernel cannot state"))
+    }
+
+    /// The kernel declares a generic sum once, whether a caller supplies closed
+    /// element types or variables bound in a mathematical definition.
+    fn generic_block(
+        &mut self,
+        id: MachineId,
+        symbol: SymbolHandle,
+        parameters: u32,
+        cases: Vec<Vec<GenericPlainField>>,
+    ) -> Checked<(u32, GenericPlainData)> {
+        let shape = GenericPlainData::new(parameters, cases)
+            .ok_or_else(|| unserved(id, "generic mathematical data without a well-formed case"))?;
+        if let Some((_, entry, known)) = self.generic.iter().find(|(name, ..)| *name == symbol) {
+            if *known != shape {
+                return Err(unserved(
+                    id,
+                    "application of generic data whose closed fields differ from the template's",
+                ));
+            }
+            return Ok((*entry, shape));
+        }
+        let first = index(id, self.signature.declarations.len())?;
+        index(
+            id,
+            self.signature.declarations.len() + shape.width() as usize,
+        )?;
+        let name = self.name(symbol);
+        let declarations = shape.declarations(&mut self.signature.arena, first);
+        for (offset, declaration) in declarations.into_iter().enumerate() {
+            let kind = if offset == 0 {
+                SignatureEntryKind::GenericData {
+                    declaration: symbol,
+                }
+            } else {
+                SignatureEntryKind::Encoding { data: first }
+            };
+            self.push(declaration, kind, name.clone());
+        }
+        self.generic.push((symbol, first, shape.clone()));
+        Ok((first, shape))
     }
 
     /// The universe in which a closed carrier was declared.
@@ -1484,18 +1487,29 @@ impl<'p> Converter<'p, '_> {
 
     /// Form a dependent type in exactly the context of its free variables.
     /// The inferred level also accounts for outer universes in stored evidence.
+    fn term_context(
+        &self,
+        level_arity: u32,
+        binders: impl IntoIterator<Item = TermHandle>,
+    ) -> mathematical_kernel::Context {
+        let mut context = mathematical_kernel::Context::with_level_arity(level_arity)
+            .with_signature(mathematical_kernel::Signature::from_declarations(
+                self.signature.declarations.clone(),
+            ));
+        for binder in binders {
+            context = context.extend(binder);
+        }
+        context
+    }
+
     fn domain_level(
         &mut self,
         id: MachineId,
+        level_arity: u32,
         binders: &[TermHandle],
         domain: TermHandle,
     ) -> Checked<Level> {
-        let mut context = mathematical_kernel::Context::empty().with_signature(
-            mathematical_kernel::Signature::from_declarations(self.signature.declarations.clone()),
-        );
-        for &binder in binders {
-            context = context.extend(binder);
-        }
+        let context = self.term_context(level_arity, binders.iter().copied());
         match mathematical_kernel::infer_sort(
             &mut self.signature.arena,
             &context,
@@ -1544,7 +1558,7 @@ impl<'p> Converter<'p, '_> {
         let level = self
             .type_level(carrier)
             .ok_or_else(|| unserved(id, "quotient carrier has no type universe"))?;
-        let relation_level = self.domain_level(id, &[ty, ty], formula)?;
+        let relation_level = self.domain_level(id, 0, &[ty, ty], formula)?;
         let arena = &mut self.signature.arena;
         let universe = arena.insert(Term::Sort(Sort::Type(
             level.maximum(relation_level.clone()),
@@ -3944,7 +3958,7 @@ impl<'p> Converter<'p, '_> {
             read?;
         }
         if let Some(codomain) = self.signature.arena.product_type(&constraints) {
-            record_level = record_level.maximum(self.domain_level(id, &[ty], codomain)?);
+            record_level = record_level.maximum(self.domain_level(id, 0, &[ty], codomain)?);
             ty = self.signature.arena.insert(Term::Sigma {
                 domain: ty,
                 codomain,

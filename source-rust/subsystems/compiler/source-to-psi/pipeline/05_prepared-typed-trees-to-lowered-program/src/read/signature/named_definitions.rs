@@ -2,7 +2,7 @@
 //! signature as data and proofs. The kernel checks its body against the
 //! written result even when no other declaration applies the function.
 use super::*;
-use crate::read::mathematics::{closed_level, is_level_type_reference, sort_argument};
+use crate::read::mathematics::{closed_level, is_level_type_reference};
 use crate::source_state::data::TypeParameterKind;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
 use crate::source_state::mathematical::{
@@ -11,9 +11,14 @@ use crate::source_state::mathematical::{
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use symbols::{BuiltinTypeAtom, FixedCoreDeclaration};
 
+#[derive(Clone)]
 pub(super) struct NamedBinder {
     pub(super) symbol: SymbolHandle,
     pub(super) ty: TermHandle,
+    pub(super) field_of: Option<(
+        arena::Handle<crate::source_state::expression::CompletedValueCapture>,
+        ExpressionHandle,
+    )>,
 }
 
 impl Converter<'_, '_> {
@@ -80,6 +85,7 @@ impl Converter<'_, '_> {
             scope.push(NamedBinder {
                 symbol: binder.symbol,
                 ty: domain,
+                field_of: None,
             });
         }
         for formal in typed.mathematical_parameters(declaration.parameters) {
@@ -87,6 +93,7 @@ impl Converter<'_, '_> {
             scope.push(NamedBinder {
                 symbol: formal.symbol,
                 ty,
+                field_of: None,
             });
         }
         let MathematicalBody::Definition(body) = declaration.body else {
@@ -149,7 +156,7 @@ impl Converter<'_, '_> {
         reference: TypeReferenceHandle,
     ) -> Checked<TermHandle> {
         let typed = self.program.typed;
-        if let Some((sort, argument)) = sort_argument(typed, reference) {
+        if let Some((sort, argument)) = typed.mathematical_sort_argument(reference) {
             let level = match argument {
                 TypeReferenceNode::Named { symbol, .. } => levels
                     .iter()
@@ -171,6 +178,28 @@ impl Converter<'_, '_> {
             .contains_type_reference(reference)
         {
             return Err(unserved(id, "missing mathematical type reference"));
+        }
+        if let TypeReferenceNode::Generic {
+            base_symbol,
+            arguments,
+            lifetime_arguments,
+            ..
+        } = typed.type_reference_table.type_reference(reference)
+            && lifetime_arguments.is_empty()
+        {
+            let arguments = typed
+                .type_reference_table
+                .type_reference_handles(*arguments)
+                .iter()
+                .map(|&reference| self.named_reference(id, scope, levels, reference))
+                .collect::<Checked<Vec<_>>>()?;
+            return self.named_data_type(
+                id,
+                scope,
+                index(id, levels.len())?,
+                *base_symbol,
+                &arguments,
+            );
         }
         let TypeReferenceNode::Named { symbol, .. } =
             typed.type_reference_table.type_reference(reference)
@@ -196,7 +225,9 @@ impl Converter<'_, '_> {
         scope
             .iter()
             .rev()
-            .position(|binder| binder.symbol == symbol && symbol.is_valid())
+            .position(|binder| {
+                binder.symbol == symbol && binder.field_of.is_none() && symbol.is_valid()
+            })
             .map(|index| self.variable(index as u32))
             .ok_or_else(|| unserved(id, "unbound variable in mathematical value definition"))
     }
@@ -207,11 +238,39 @@ impl Converter<'_, '_> {
         scope: &[NamedBinder],
         levels: &[SymbolHandle],
         expression: ExpressionHandle,
-        _expected: Option<TermHandle>,
+        expected: Option<TermHandle>,
     ) -> Checked<TermHandle> {
         let typed = self.program.typed;
         let node = typed.expression_table.expression(expression);
         let (symbol, call) = match node {
+            ExpressionNode::StructLiteral(literal) => {
+                return self.named_constructor(id, scope, levels, literal, expected);
+            }
+            ExpressionNode::Match(matched) => {
+                return self.named_match(id, scope, levels, *matched, expected);
+            }
+            ExpressionNode::Member(member) => {
+                if let ExpressionNode::SavedSubject(saved) =
+                    typed.expression_table.expression(member.receiver)
+                {
+                    let field = member.selection.field_symbol();
+                    let position = scope
+                        .iter()
+                        .rev()
+                        .position(|binder| {
+                            binder.field_of == Some((saved.capture, saved.pattern_head))
+                                && binder.symbol == field
+                        })
+                        .ok_or_else(|| {
+                            unserved(
+                                id,
+                                "field is not bound by the current mathematical match arm",
+                            )
+                        })?;
+                    return Ok(self.variable(index(id, position)?));
+                }
+                return Err(unserved(id, "mathematical field needs its enclosing value"));
+            }
             ExpressionNode::Name(name) => (name.symbol, None),
             ExpressionNode::Boolean(value) => {
                 return Ok(self.signature.arena.insert(if *value {
@@ -326,34 +385,24 @@ impl Converter<'_, '_> {
                 // Elided levels are fixed by the universe of each type argument.
                 if let TypeParameterKind::Value { type_reference } = binder.kind
                     && let Some((_, TypeReferenceNode::Named { symbol: level, .. })) =
-                        sort_argument(typed, type_reference)
+                        typed.mathematical_sort_argument(type_reference)
                     && let Some(position) =
                         level_binders.iter().take(omitted).position(|s| s == level)
                 {
-                    let actual = if let Some(bound) = scope
-                        .iter()
-                        .rev()
-                        .find(|bound| bound.symbol == argument.symbol)
-                    {
-                        match self.signature.arena.get(bound.ty) {
-                            Term::Sort(sort) => sort.level(),
-                            _ => {
-                                return Err(unserved(
-                                    id,
-                                    "mathematical type argument without a universe",
-                                ));
-                            }
-                        }
-                    } else if typed.symbols.builtin_type_atom(argument.symbol)
-                        == Some(BuiltinTypeAtom::Bool)
-                    {
-                        Level::Constant(0)
-                    } else {
-                        return Err(unserved(
-                            id,
-                            "cannot infer mathematical universe from type argument",
-                        ));
-                    };
+                    let context = self.term_context(
+                        index(id, levels.len())?,
+                        scope.iter().map(|binder| binder.ty),
+                    );
+                    let actual = mathematical_kernel::infer_sort(
+                        &mut self.signature.arena,
+                        &context,
+                        domain,
+                        &mut Default::default(),
+                    )
+                    .map_err(|_| {
+                        unserved(id, "cannot infer mathematical universe from type argument")
+                    })?
+                    .level();
                     if applied_levels[position]
                         .as_ref()
                         .is_some_and(|prior| *prior != actual)

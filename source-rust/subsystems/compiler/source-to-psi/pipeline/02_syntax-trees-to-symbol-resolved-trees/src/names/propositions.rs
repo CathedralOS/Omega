@@ -245,6 +245,13 @@ fn assign_expression_symbols_in_role(
                         ),
                     );
                 }
+                if let MatchPattern::Destructure(pattern) = arm.pattern {
+                    super::expression_paths::assign_pattern_field_symbols(
+                        symbols,
+                        expressions,
+                        pattern,
+                    );
+                }
                 recurse!(arm.value);
             }
         }
@@ -365,7 +372,18 @@ fn assign_expression_symbols_in_role(
                 );
             }
         }
-        ExpressionNode::Member(member) => recurse!(member.receiver),
+        ExpressionNode::Member(member) => {
+            recurse!(member.receiver);
+            if let Some(field) = super::expression_paths::saved_payload_field_symbol(
+                symbols,
+                expressions,
+                member.receiver,
+                &member.member,
+            ) && let ExpressionNode::Member(selected) = expressions.expression_mut(expression)
+            {
+                selected.member_symbol = field;
+            }
+        }
         ExpressionNode::Borrow(inner) => recurse!(inner.target),
         // A foundation type applied in a formula, `|proof|::Box::<S>` or
         // `|proof|::Squash::<W>`, names the type its static arguments form;
@@ -520,9 +538,9 @@ mod tests {
     #[test]
     fn mathematical_match_keeps_case_selector_separate_from_constructed_value() {
         let text = r#"
-                data Choice { case First; case Other; }
+                data Choice { case First(item: bool); case Other; }
                 let select(value: Choice): Choice = match value {
-                    Choice::First {} -> Choice::First,
+                    Choice::First { item } -> Choice::First { item: item },
                     _ -> Choice::Other
                 };
             "#;
@@ -563,6 +581,14 @@ mod tests {
             panic!("the arm result must construct its case value");
         };
         assert_eq!(value.case_symbol, Some(selector.symbol));
+        let field = &expressions.match_fields(pattern.fields)[0];
+        let result_field = &expressions.struct_fields(value.fields)[0];
+        let ExpressionNode::Member(read) = expressions.expression(result_field.value) else {
+            panic!("the case body reads its bound field");
+        };
+        assert!(field.field_symbol.is_valid());
+        assert_eq!(read.member_symbol, field.field_symbol);
+        assert_eq!(result_field.field_symbol, field.field_symbol);
     }
 
     #[test]
