@@ -5112,18 +5112,25 @@ impl<'t> Program<'t> {
                 }
                 StatementNode::Assignment(assignment) => self.assignment(id, &slots, assignment)?,
                 StatementNode::Call(call) => {
-                    let called = self.call_statement_at(
-                        id,
-                        &slots,
-                        state
-                            .statement_nodes
-                            .handle_at(u32::try_from(position).map_err(|_| {
-                                refuse_at(id, Unserved::Statement("statement coordinate overflows"))
-                            })?),
-                    )?;
-                    Statement::Evaluate {
-                        expression: called,
-                        discards_result: call.discards_result,
+                    if let Some((statement, _)) = self.assembly_call_statement(id, &slots, call)? {
+                        statement
+                    } else {
+                        let called = self.call_statement_at(
+                            id,
+                            &slots,
+                            state
+                                .statement_nodes
+                                .handle_at(u32::try_from(position).map_err(|_| {
+                                    refuse_at(
+                                        id,
+                                        Unserved::Statement("statement coordinate overflows"),
+                                    )
+                                })?),
+                        )?;
+                        Statement::Evaluate {
+                            expression: called,
+                            discards_result: call.discards_result,
+                        }
                     }
                 }
                 StatementNode::Evaluate {
@@ -5337,7 +5344,8 @@ fn bindings(statement: &Statement, slot_names: &[String], out: &mut Vec<(SourceS
         }
         Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
-        | Statement::PortWrite { .. }
+        | Statement::RegisterAccess { .. }
+        | Statement::GlobalDescriptorTable { .. }
         | Statement::CaptureReference { .. }
         | Statement::Decompose { .. }
         | Statement::Declare { .. }
@@ -5360,7 +5368,8 @@ fn value_exits(statement: &Statement, exits: &mut Vec<(SourceSpan, usize)>) {
             .collect(),
         Statement::AssemblyRegister { .. }
         | Statement::AssemblyAdjacent { .. }
-        | Statement::PortWrite { .. }
+        | Statement::RegisterAccess { .. }
+        | Statement::GlobalDescriptorTable { .. }
         | Statement::CaptureReference { .. }
         | Statement::Decompose { .. }
         | Statement::Declare { .. }
@@ -5409,6 +5418,11 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
         ExpressionKind::Atomic(operation) => {
             for operand in operation.inputs() {
                 spans(operand, binder, out);
+            }
+        }
+        ExpressionKind::RegisterAccess { inputs, .. } => {
+            for input in inputs {
+                spans(input, binder, out);
             }
         }
         ExpressionKind::SavedSubject(_)

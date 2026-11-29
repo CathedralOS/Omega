@@ -483,12 +483,19 @@ impl<'b> Walk<'b> {
                         return Ok(normal);
                     }
                 }
-                Statement::PortWrite {
-                    port: destination,
-                    byte: value,
-                    ..
+                Statement::RegisterAccess { inputs, .. } => {
+                    for input in inputs {
+                        if !self.expression(machine, input)? {
+                            return Ok(normal);
+                        }
+                    }
                 }
-                | Statement::Store {
+                Statement::GlobalDescriptorTable { operand, .. } => {
+                    if !self.expression(machine, operand)? {
+                        return Ok(normal);
+                    }
+                }
+                Statement::Store {
                     destination, value, ..
                 } => {
                     if !self.expression(machine, destination)? {
@@ -593,6 +600,14 @@ impl<'b> Walk<'b> {
             ExpressionKind::Atomic(operation) => {
                 for operand in operation.inputs() {
                     if !self.expression(machine, operand)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            ExpressionKind::RegisterAccess { inputs, .. } => {
+                for input in inputs {
+                    if !self.expression(machine, input)? {
                         return Ok(false);
                     }
                 }

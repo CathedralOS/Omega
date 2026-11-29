@@ -137,9 +137,13 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
                 }
                 target(machine, arm)?;
             }
-            Statement::PortWrite { port, byte, .. } => {
-                expression(machine, port)?;
-                expression(machine, byte)?;
+            Statement::RegisterAccess { inputs, .. } => {
+                for input in inputs {
+                    expression(machine, input)?;
+                }
+            }
+            Statement::GlobalDescriptorTable { operand, .. } => {
+                expression(machine, operand)?;
             }
             Statement::AssemblyRegister { .. }
             | Statement::AssemblyAdjacent { .. }
@@ -164,6 +168,11 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
         ExpressionKind::Atomic(operation) => {
             for operand in operation.inputs() {
                 expression(machine, operand)?;
+            }
+        }
+        ExpressionKind::RegisterAccess { inputs, .. } => {
+            for input in inputs {
+                expression(machine, input)?;
             }
         }
         ExpressionKind::Integer(_)

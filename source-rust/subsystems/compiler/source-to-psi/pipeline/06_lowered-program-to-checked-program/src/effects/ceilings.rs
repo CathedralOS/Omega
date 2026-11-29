@@ -1542,7 +1542,10 @@ fn fixed_refinement_reach(
                         .map_err(|detail| fault(from, &detail))?,
                     );
                     let service = match &operation.kind {
-                        terminal_psi::OperationKind::PortWrite { service, .. } => Some(*service),
+                        terminal_psi::OperationKind::PortWrite { service, .. }
+                        | terminal_psi::OperationKind::GlobalDescriptorTable { service, .. } => {
+                            Some(*service)
+                        }
                         terminal_psi::OperationKind::RegisterAccess { service, .. } => *service,
                         _ => None,
                     };

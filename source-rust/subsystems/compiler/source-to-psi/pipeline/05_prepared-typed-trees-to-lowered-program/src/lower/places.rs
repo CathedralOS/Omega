@@ -1086,9 +1086,13 @@ fn statement_homes<'b>(
             expression_homes(destination, slots, homes);
             expression_homes(value, slots, homes);
         }
-        Statement::PortWrite { port, byte, .. } => {
-            expression_homes(port, slots, homes);
-            expression_homes(byte, slots, homes);
+        Statement::RegisterAccess { inputs, .. } => {
+            for input in inputs {
+                expression_homes(input, slots, homes);
+            }
+        }
+        Statement::GlobalDescriptorTable { operand, .. } => {
+            expression_homes(operand, slots, homes);
         }
         // A scalar local declared without an initializer is its own home.
         Statement::AssemblyAdjacent { .. } | Statement::AssemblyRegister { .. } => {}
@@ -1144,6 +1148,11 @@ fn expression_homes<'b>(
         ExpressionKind::Atomic(operation) => {
             for operand in operation.inputs() {
                 expression_homes(operand, slots, homes);
+            }
+        }
+        ExpressionKind::RegisterAccess { inputs, .. } => {
+            for input in inputs {
+                expression_homes(input, slots, homes);
             }
         }
         ExpressionKind::SavedSubject(_)
@@ -2631,6 +2640,9 @@ impl<'a> Lowering<'a> {
             }
             ExpressionKind::Atomic(crate::body::AtomicOperation::Fence(_)) => {
                 Err(self.internal("an atomic fence has no result"))
+            }
+            ExpressionKind::RegisterAccess { .. } => {
+                Err(self.internal("a scalar register access is used as storage"))
             }
             ExpressionKind::Block { statements, value } => {
                 for statement in statements {

@@ -1040,11 +1040,22 @@ pub struct Body {
 pub enum Statement {
     /// Reserve this region's private register slot. Its first write supplies its value.
     AssemblyRegister { slot: usize },
-    /// The catalog supplies the port service. Its source identity contributes to
-    /// the caller's reach and the same applied service owns the published write.
-    PortWrite {
-        port: Expression,
-        byte: Expression,
+    /// The catalog supplies the operation's service authority (if any). Its
+    /// source identity contributes to the caller's reach and the same applied
+    /// service owns the published register/port/control operation.
+    RegisterAccess {
+        operation: language_core::inline_assembly::AsmRegisterOperation,
+        inputs: Vec<Expression>,
+        source_service: Option<semantic_vocabulary::ServiceReachId>,
+        service: Option<semantic_vocabulary::ServiceId>,
+        source: SourceOrigin,
+    },
+    /// Load (`lgdt`) or store (`sgdt`) the 10-byte global descriptor table
+    /// register through a checked `[u8; 10]` borrow under `MachineControl`.
+    GlobalDescriptorTable {
+        operation: language_core::inline_assembly::AsmGlobalDescriptorTableOperation,
+        operand: Expression,
+        access: language_core::ReferenceAccess,
         source_service: semantic_vocabulary::ServiceReachId,
         service: semantic_vocabulary::ServiceId,
         source: SourceOrigin,
@@ -1340,6 +1351,14 @@ pub enum PackedIntegerOperation {
 pub enum ExpressionKind {
     /// Operand indices refer to the event's source evaluation order.
     Atomic(AtomicOperation),
+    /// A cataloged value-producing inline assembly read (`in`, `read_cr*`,
+    /// `rdmsr`, `pushfq`, system-register reads).
+    RegisterAccess {
+        operation: language_core::inline_assembly::AsmRegisterOperation,
+        inputs: Vec<Expression>,
+        source_service: Option<semantic_vocabulary::ServiceReachId>,
+        service: Option<semantic_vocabulary::ServiceId>,
+    },
     /// In the body of a mathematical machine generic over machines, or of
     /// one that calls such a machine: a machine parameter applied to its
     /// arguments, or a generic mathematical machine applied to the machines

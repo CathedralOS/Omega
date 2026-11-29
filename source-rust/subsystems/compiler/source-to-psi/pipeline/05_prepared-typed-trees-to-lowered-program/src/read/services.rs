@@ -1414,15 +1414,25 @@ impl<'a> CallCollector<'a> {
 
 fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>) {
     match statement {
-        Statement::PortWrite {
-            port,
-            byte,
+        Statement::RegisterAccess {
+            inputs,
+            source_service,
+            ..
+        } => {
+            if let Some(service) = source_service {
+                union_services(&mut calls.services, &[*service]);
+            }
+            for input in inputs {
+                collect_expression(input, calls);
+            }
+        }
+        Statement::GlobalDescriptorTable {
+            operand,
             source_service,
             ..
         } => {
             union_services(&mut calls.services, &[*source_service]);
-            collect_expression(port, calls);
-            collect_expression(byte, calls);
+            collect_expression(operand, calls);
         }
         Statement::Observe { value, .. }
         | Statement::Bind { value, .. }
@@ -1523,6 +1533,18 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         } => {
             union_services(&mut calls.services, services);
             collect_expression(operand, calls);
+        }
+        E::RegisterAccess {
+            inputs,
+            source_service,
+            ..
+        } => {
+            if let Some(service) = source_service {
+                union_services(&mut calls.services, &[*service]);
+            }
+            for input in inputs {
+                collect_expression(input, calls);
+            }
         }
         E::OwnedTemporary { value: base, .. }
         | E::Field { base, .. }

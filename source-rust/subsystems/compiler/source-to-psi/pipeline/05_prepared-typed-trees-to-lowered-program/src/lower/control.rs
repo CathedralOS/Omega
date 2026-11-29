@@ -356,35 +356,131 @@ impl Lowering<'_> {
             );
         }
         match statement {
-            Statement::PortWrite {
-                port,
-                byte,
+            Statement::RegisterAccess {
+                operation,
+                inputs,
                 service,
                 source,
                 ..
             } => {
-                let operation = match (&port.kind, &byte.kind) {
-                    (
-                        ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(port)),
-                        ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(byte)),
-                    ) => terminal_psi::OperationKind::PortWrite {
-                        service: *service,
-                        port: u16::try_from(*port)
-                            .map_err(|_| self.internal("port exceeds its checked width"))?,
-                        value: u8::try_from(*byte)
-                            .map_err(|_| self.internal("byte exceeds its checked width"))?,
-                    },
+                use language_core::inline_assembly::AsmRegisterOperation;
+                let kind = match (*operation, inputs.as_slice()) {
+                    (AsmRegisterOperation::PortWrite, [port, byte])
+                        if matches!(
+                            (&port.kind, &byte.kind),
+                            (
+                                ExpressionKind::Integer(
+                                    semantic_vocabulary::IntegerValue::Unsigned(_)
+                                ),
+                                ExpressionKind::Integer(
+                                    semantic_vocabulary::IntegerValue::Unsigned(_)
+                                )
+                            )
+                        ) =>
+                    {
+                        let (
+                            ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(
+                                port,
+                            )),
+                            ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(
+                                byte,
+                            )),
+                        ) = (&port.kind, &byte.kind)
+                        else {
+                            unreachable!()
+                        };
+                        let service = service.ok_or_else(|| {
+                            self.internal("port write missing its PortIo service")
+                        })?;
+                        terminal_psi::OperationKind::PortWrite {
+                            service,
+                            port: u16::try_from(*port)
+                                .map_err(|_| self.internal("port exceeds its checked width"))?,
+                            value: u8::try_from(*byte)
+                                .map_err(|_| self.internal("byte exceeds its checked width"))?,
+                        }
+                    }
                     _ => {
-                        let port = continuing!(self.scalar(port));
-                        let value = continuing!(self.scalar(byte));
+                        let mut lowered = Vec::with_capacity(inputs.len());
+                        for input in inputs {
+                            lowered.push(continuing!(self.scalar(input)));
+                        }
+                        let event = match (*operation, lowered.as_slice()) {
+                            (AsmRegisterOperation::ProcessorHalt, []) => {
+                                terminal_psi::RegisterAccessEvent::ProcessorHalt
+                            }
+                            (AsmRegisterOperation::MemoryFence(kind), []) => {
+                                terminal_psi::RegisterAccessEvent::MemoryFence { kind }
+                            }
+                            (AsmRegisterOperation::InterruptControl(kind), []) => {
+                                terminal_psi::RegisterAccessEvent::InterruptControl { kind }
+                            }
+                            (AsmRegisterOperation::SystemWrite(register), [value]) => {
+                                terminal_psi::RegisterAccessEvent::Write {
+                                    register,
+                                    value: *value,
+                                }
+                            }
+                            (AsmRegisterOperation::PortWrite, [port, value]) => {
+                                terminal_psi::RegisterAccessEvent::PortWrite {
+                                    port: *port,
+                                    value: *value,
+                                }
+                            }
+                            (AsmRegisterOperation::ModelSpecificWrite, [index, value]) => {
+                                terminal_psi::RegisterAccessEvent::ModelSpecificWrite {
+                                    index: *index,
+                                    value: *value,
+                                }
+                            }
+                            _ => {
+                                return Err(self.internal(
+                                    "statement register access disagrees with its catalog inputs",
+                                ));
+                            }
+                        };
                         terminal_psi::OperationKind::RegisterAccess {
-                            service: Some(*service),
-                            event: terminal_psi::RegisterAccessEvent::PortWrite { port, value },
+                            service: *service,
+                            event,
                         }
                     }
                 };
                 let id = self.operation_identity(*source);
-                self.emit(id, None, operation)?;
+                self.emit(id, None, kind)?;
+                Ok(Reached::Value(()))
+            }
+            Statement::GlobalDescriptorTable {
+                operation,
+                operand,
+                access,
+                service,
+                source,
+                ..
+            } => {
+                let lent = continuing!(self.lend(operand, *access, false));
+                let target_place = lent.place;
+                let temporary = lent.temporary;
+                let id = self.operation_identity(*source);
+                let site = terminal_check_tables::obligations::ExecutionSite::Operation(id);
+                let arguments = self.structural_arguments(vec![lent.argument], site, *source)?;
+                let [argument] = arguments.try_into().map_err(|_| {
+                    self.internal("descriptor-table instruction requires one structural argument")
+                })?;
+                self.emit(
+                    id,
+                    None,
+                    terminal_psi::OperationKind::GlobalDescriptorTable {
+                        service: *service,
+                        operation: *operation,
+                        source: argument,
+                    },
+                )?;
+                if operation.writes_operand() {
+                    self.unknown_contents(target_place, id)?;
+                }
+                if let Some(temp) = temporary {
+                    self.retire_homes(&[temp], *source)?;
+                }
                 Ok(Reached::Value(()))
             }
             Statement::AssemblyAdjacent {
