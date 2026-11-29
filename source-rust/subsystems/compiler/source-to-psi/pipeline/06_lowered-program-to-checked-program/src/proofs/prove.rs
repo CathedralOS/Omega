@@ -1505,7 +1505,7 @@ impl<'a> Prover<'a> {
     fn by_transport(&mut self, goal: &Proposition) -> Option<ProofNode> {
         self.transport_through(goal, false)
             .or_else(|| self.transport_through(goal, true))
-            .or_else(|| self.landed_transport(goal))
+            .or_else(|| self.landed_transport(goal, false))
     }
 
     /// `goal` by `ValueEqualityTransport` through the goal's definitions,
@@ -1520,11 +1520,11 @@ impl<'a> Prover<'a> {
     /// antisymmetry of the value's two bound certificates, and the kernel
     /// checks it with the transport. A definition already in the goal's
     /// closure is used as it stands; nothing is landed without both bounds.
-    fn landed_transport(&mut self, goal: &Proposition) -> Option<ProofNode> {
+    fn landed_transport(&mut self, goal: &Proposition, closed_only: bool) -> Option<ProofNode> {
         if !matches!(
             goal,
             Proposition::LessOrEqual(..) | Proposition::LessThan(..) | Proposition::Equal(..)
-        ) || self.equations.is_empty()
+        ) || (!closed_only && self.equations.is_empty())
         {
             return None;
         }
@@ -1566,7 +1566,7 @@ impl<'a> Prover<'a> {
             collect_term_values(term, &mut pending);
             equalities.push(fact.proof(&self.facts));
         }
-        if !landed {
+        if (!landed && !closed_only) || equalities.is_empty() {
             return None;
         }
         let target = check_value_equality_denotation(
@@ -1585,7 +1585,11 @@ impl<'a> Prover<'a> {
         } else {
             self.reflexive(target.clone())
                 .or_else(|| self.closed(target.clone()))
-                .or_else(|| self.prove_direct_subgoal(&target).ok())?
+                .or_else(|| {
+                    (!closed_only)
+                        .then(|| self.prove_direct_subgoal(&target).ok())
+                        .flatten()
+                })?
         };
         Some(node(
             goal.clone(),
@@ -1668,6 +1672,7 @@ impl<'a> Prover<'a> {
             // decided. The kernel evaluates it.
             self.reflexive(target.clone())
                 .or_else(|| self.closed(target.clone()))
+                .or_else(|| self.equivalent_integer_equality(&target))
                 .or_else(|| self.sum_order(&target))
                 .or_else(|| self.multiple_remainder(&target))
                 // An exact copied value may expose an open relation. Reuse
@@ -2623,12 +2628,67 @@ impl<'a> Prover<'a> {
             Ok(proof) => Ok(proof),
             Err(detail) => self
                 .by_normalized_integer_fact(goal)
+                .or_else(|| self.equivalent_integer_equality(goal))
                 .or_else(|| self.by_implication(goal))
                 .or_else(|| self.by_transport(goal))
                 .ok_or(detail),
         };
         self.refuting = refuting;
         result
+    }
+
+    /// An equality with one known endpoint may need the arithmetic at the other
+    /// endpoint evaluated under checked scalar definitions or literal bounds.
+    fn equivalent_integer_equality(&mut self, goal: &Proposition) -> Option<ProofNode> {
+        let Proposition::Equal(left, right) = goal else {
+            return None;
+        };
+        // A value alias or an ordinary integer comparison has its own rules.
+        // Only a selected wrapping polynomial asks the kernel for equality
+        // modulo its fixed carrier width.
+        let wrapping = |term: &ScalarTerm| {
+            matches!(
+                term,
+                ScalarTerm::WrappingIntegerAdd { .. }
+                    | ScalarTerm::WrappingIntegerSubtract { .. }
+                    | ScalarTerm::WrappingIntegerMultiply { .. }
+            )
+        };
+        if !wrapping(left) && !wrapping(right) {
+            return None;
+        }
+        for index in 0..self.facts.len() {
+            let Proposition::Equal(first, second) = self.facts[index].proposition() else {
+                continue;
+            };
+            let (bridge, known_first) = if second == right && first != left {
+                (Proposition::Equal(left.clone(), first.clone()), false)
+            } else if first == left && second != right {
+                (Proposition::Equal(second.clone(), right.clone()), true)
+            } else {
+                continue;
+            };
+            let Some(bridge) = self
+                .closed(bridge.clone())
+                .or_else(|| self.landed_transport(&bridge, true))
+            else {
+                continue;
+            };
+            let known = self.facts[index].proof(&self.facts);
+            let (left, right) = if known_first {
+                (known, bridge)
+            } else {
+                (bridge, known)
+            };
+            return Some(node(
+                goal.clone(),
+                ProofRule::EqualityTransitivity {
+                    left_equals_middle: Box::new(left),
+                    middle_equals_right: Box::new(right),
+                },
+            ));
+        }
+        None
     }
 
     /// Mixed comparisons are mathematical orders. A fixed-carrier obligation
