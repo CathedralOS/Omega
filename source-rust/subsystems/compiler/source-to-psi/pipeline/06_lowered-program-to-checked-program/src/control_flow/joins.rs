@@ -86,6 +86,11 @@ struct CheckedJoinFacts {
     premises: Vec<(terminal_check_tables::values::KnowledgeRow, Proposition)>,
     additions: Vec<(terminal_check_tables::values::KnowledgeRow, Proposition)>,
     declared: Vec<(BlockId, Proposition)>,
+    /// Kernel-verified `Discharged::Certificate` verdicts from the inference
+    /// pass when every arrival was discharged by a bounded certificate (none
+    /// depended on `law_instances`). Reused directly by `finish_discharge`
+    /// whenever `restore` confirms identical premises and `unreached`.
+    verdicts: Option<Vec<(usize, Discharged)>>,
 }
 
 impl CheckedJoinFacts {
@@ -1335,18 +1340,35 @@ pub(crate) fn check<'a>(
     let restored = if reuse {
         let checked = machine.plan.checked.lock().expect("join facts");
         checked.as_ref().and_then(|facts| {
-            facts
-                .restore(tables, machine.unreached)
-                .then(|| facts.declared.clone())
+            facts.restore(tables, machine.unreached).then(|| {
+                (
+                    facts.declared.clone(),
+                    decided.is_some().then(|| facts.verdicts.clone()).flatten(),
+                )
+            })
         })
     } else {
         None
     };
-    let declared = if let Some(declared) = restored {
+    let declared = if let Some((declared, cached_verdicts)) = restored {
         if decided.is_none() {
             return Ok(Vec::new());
         }
-        // Final discharge must issue each arrival's verdict in its final law scope.
+        if let (Some(verdicts), Some(cached)) = (decided.as_deref_mut(), cached_verdicts) {
+            for (index, discharged) in cached {
+                let slot = verdicts.get_mut(index).ok_or_else(|| {
+                    refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine.id,
+                        Construct::Machine,
+                        "cached join verdict is past the end of the verdicts",
+                    )
+                })?;
+                *slot = Some(Ok(discharged));
+            }
+            return Ok(Vec::new());
+        }
+        // Final discharge must issue identity verdicts in the final law scope.
         declared
     } else {
         artifacts::compile_timings::counters::record_join_prepare();
@@ -1366,6 +1388,9 @@ pub(crate) fn check<'a>(
     let mut all_proved = true;
     let mut weakened = Vec::new();
     let mut changed_since = 0;
+    let save_verdicts = reuse && decided.is_none();
+    let mut saved_verdicts =
+        save_verdicts.then(|| Vec::with_capacity(machine.plan.obligations.len()));
     loop {
         // An arrival wave reads one set of predicates. A failed arrival can change
         // a predicate only after all arrivals in this wave have been decided.
@@ -1470,6 +1495,15 @@ pub(crate) fn check<'a>(
                     .get_mut(index)
                     .ok_or_else(|| refuse("the obligation is past the end of the verdicts"))? =
                     Some(verdict);
+            } else if let Some(saved) = &mut saved_verdicts {
+                match verdict {
+                    Ok(discharged @ Discharged::Certificate(_)) => {
+                        saved.push((index, discharged));
+                    }
+                    _ => {
+                        saved_verdicts = None;
+                    }
+                }
             }
         }
         changed_since = weakened.len();
@@ -1526,6 +1560,7 @@ pub(crate) fn check<'a>(
                         premises,
                         additions,
                         declared,
+                        verdicts: saved_verdicts,
                     });
                 }
             }
