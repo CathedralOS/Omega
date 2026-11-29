@@ -530,3 +530,304 @@ fn assert_integer_result(accepted: crate::AcceptedClosure, expected: u128) {
         "{status:?}"
     );
 }
+
+#[test]
+fn match_joins_references_without_explicit_lifetimes() {
+    let source = r#"
+        data View<'a> { slice: @'a [u32]; }
+        machine join_unannotated_expr(flag: bool, left: @mutable [u32], right: @mutable [u32]) -> u64 {
+            (match flag { true -> left, false -> right, }).length
+        }
+        machine join_annotated(flag: bool, left: @mutable [u32], right: @mutable [u32], value: u32) -> u64
+        requires left.length > 1u64 requires right.length > 1u64 {
+            let chosen: @mutable [u32] = match flag { true -> left, false -> right, };
+            chosen[1u64] = value;
+            chosen.length
+        }
+        machine join_shared(flag: bool, left: @[u32], right: @[u32]) -> u32
+        requires left.length > 1u64 requires right.length > 1u64 {
+            let annotated: @[u32] = match flag { true -> right, false -> left, };
+            let direct: u32 = (match flag { true -> left, false -> right, })[1u64];
+            match direct == 41u32 && annotated[1u64] == 52u32 {
+                true -> 93u32,
+                false -> 0u32,
+            }
+        }
+        machine join_three(tag: u32, a: @mutable [u32], b: @mutable [u32], c: @mutable [u32], value: u32) -> u64
+        requires a.length > 0u64 requires b.length > 0u64 requires c.length > 0u64 {
+            let chosen: @mutable [u32] = match tag {
+                0u32 -> a,
+                1u32 -> b,
+                _ -> c,
+            };
+            chosen[0u64] = value;
+            chosen.length
+        }
+        machine join_formal_and_local(flag: bool, left: @mutable [u32], value: u32) -> u32
+        requires left.length > 0u64 {
+            let mutable local: [u32; 2] = [10u32, 20u32];
+            let chosen: @mutable [u32] = match flag { true -> left, false -> @mutable local[..], };
+            chosen[0u64] = value;
+            local[0u64]
+        }
+        machine join_scalar_refs(flag: bool, left: @mutable u32, right: @mutable u32, value: u32) -> u32 {
+            let chosen: @mutable u32 = match flag { true -> left, false -> right, };
+            $chosen = value;
+            $chosen
+        }
+        machine join_view_records<'a, 'b>(flag: bool, left: View<'a>, right: View<'b>) -> u64 {
+            let chosen: View = match flag { true -> left, false -> right, };
+            chosen.slice.length
+        }
+        machine build_entry() -> u32 {
+            let mutable a: [u32; 3] = [1u32, 2u32, 3u32];
+            let mutable b: [u32; 4] = [4u32, 5u32, 6u32, 7u32];
+            let mutable c: [u32; 2] = [8u32, 9u32];
+            let len_u: u64 = join_unannotated_expr(true, @mutable a[..], @mutable b[..]);
+            let len_a: u64 = join_annotated(true, @mutable a[..], @mutable b[..], 41u32);
+            let len_b: u64 = join_annotated(false, @mutable a[..], @mutable b[..], 52u32);
+            let sum: u32 = join_shared(true, @a[..], @b[..]);
+            let len_c: u64 = join_three(2u32, @mutable a[..], @mutable b[..], @mutable c[..], 88u32);
+            let kept_local: u32 = join_formal_and_local(true, @mutable a[..], 11u32);
+            let updated_local: u32 = join_formal_and_local(false, @mutable a[..], 77u32);
+            let mutable x: u32 = 1u32;
+            let mutable y: u32 = 2u32;
+            let rx: u32 = join_scalar_refs(true, @mutable x, @mutable y, 13u32);
+            let ry: u32 = join_scalar_refs(false, @mutable x, @mutable y, 29u32);
+            let vlen: u64 = join_view_records(false, View { slice: @a[..] }, View { slice: @b[..] });
+            match len_u == 3u64 && len_a == 3u64 && len_b == 4u64 && sum == 93u32 && len_c == 2u64
+                && a[0u64] == 11u32 && a[1u64] == 41u32 && b[1u64] == 52u32 && c[0u64] == 88u32
+                && kept_local == 10u32 && updated_local == 77u32
+                && rx == 13u32 && ry == 29u32 && x == 13u32 && y == 29u32 && vlen == 4u64 {
+                true -> 1u32,
+                false -> 0u32,
+            }
+        }
+    "#;
+    let positive = judge_build(source).unwrap();
+    let RouteVerdict::Accepted(accepted) = positive else {
+        panic!("expected acceptance: {positive:?}");
+    };
+    assert_integer_result(*accepted, 1);
+
+    // Negative twin: mismatched mutability (`@[u32]` vs `@mutable [u32]`).
+    let bad_mutability = r#"
+        machine build_entry(flag: bool, left: @[u32], right: @mutable [u32]) -> u64 {
+            let chosen: @[u32] = match flag { true -> left, false -> right, };
+            chosen.length
+        }
+    "#;
+    assert!(
+        !matches!(judge_build(bad_mutability), Ok(RouteVerdict::Accepted(_))),
+        "mismatched mutability must reject"
+    );
+
+    // Negative twin: mismatched mutability in an unannotated match expression.
+    let bad_mutability_expr = r#"
+        machine build_entry(flag: bool, left: @[u32], right: @mutable [u32]) -> u64 {
+            (match flag { true -> left, false -> right, }).length
+        }
+    "#;
+    assert!(
+        !matches!(
+            judge_build(bad_mutability_expr),
+            Ok(RouteVerdict::Accepted(_))
+        ),
+        "mismatched mutability in unannotated match must reject"
+    );
+
+    // Negative twin: mismatched element type (`@[u32]` vs `@[u64]`).
+    let bad_element = r#"
+        machine build_entry(flag: bool, left: @[u32], right: @[u64]) -> u64 {
+            let chosen: @[u32] = match flag { true -> left, false -> right, };
+            chosen.length
+        }
+    "#;
+    assert!(
+        !matches!(judge_build(bad_element), Ok(RouteVerdict::Accepted(_))),
+        "mismatched element type must reject"
+    );
+
+    // Negative twin: returning a match-joined reference of distinct lifetimes as `'a`.
+    let bad_return = r#"
+        machine build_entry<'a, 'b>(flag: bool, left: @'a [u32], right: @'b [u32]) -> @'a [u32] {
+            let chosen: @[u32] = match flag { true -> left, false -> right, };
+            chosen
+        }
+    "#;
+    assert!(
+        !matches!(judge_build(bad_return), Ok(RouteVerdict::Accepted(_))),
+        "returning a view joined from distinct lifetimes as one of them must reject"
+    );
+
+    // Negative twin: escaping a joined reference when one arm borrows local storage.
+    let bad_local_escape = r#"
+        machine build_entry<'a>(flag: bool, left: @'a [u32]) -> @'a [u32] {
+            let local: [u32; 2] = [1u32, 2u32];
+            let chosen: @[u32] = match flag { true -> left, false -> @local[..], };
+            chosen
+        }
+    "#;
+    assert!(
+        !matches!(judge_build(bad_local_escape), Ok(RouteVerdict::Accepted(_))),
+        "escaping a local borrow through a match join must reject"
+    );
+
+    // Negative twin: joining references with distinct invariant inner lifetimes behind `@mutable`.
+    let bad_invariant = r#"
+        data Slot<'x> { items: @'x [u32]; }
+        machine build_entry<'a, 'b>(
+            flag: bool,
+            left: @mutable Slot<'a>,
+            right: @mutable Slot<'b>
+        ) -> u64 {
+            let chosen: @mutable Slot = match flag { true -> left, false -> right, };
+            chosen.items.length
+        }
+    "#;
+    assert!(
+        !matches!(judge_build(bad_invariant), Ok(RouteVerdict::Accepted(_))),
+        "distinct inner lifetimes behind @mutable are invariant and must reject"
+    );
+}
+
+#[test]
+fn writing_through_a_match_joined_mutable_view_checks_bounds_and_conflicts_on_all_backings() {
+    let source = r#"
+        machine helper(items: @mutable [u32], value: u32) requires items.length > 1u64 {
+            items[1u64] = value;
+        }
+        machine edit_explicit<'a>(
+            flag: bool,
+            left: @'a mutable [u32],
+            right: @'a mutable [u32],
+            value: u32
+        ) -> u64
+        requires left.length > 1u64 requires right.length > 1u64 {
+            let chosen: @'a mutable [u32] = match flag { true -> left, false -> right, };
+            chosen[1u64] = value;
+            chosen.length
+        }
+        machine edit_via_helper_and_subslice(
+            flag: bool,
+            left: @mutable [u32],
+            right: @mutable [u32],
+            value: u32
+        ) -> u32
+        requires left.length > 1u64 requires right.length > 1u64 requires value < 1000u32 {
+            let mutable chosen: @mutable [u32] = match flag { true -> left, false -> right, };
+            helper(chosen, value);
+            let tail: @mutable [u32] = @mutable chosen[1u64..];
+            tail[0u64] = value + 1u32;
+            chosen[1u64]
+        }
+        machine edit_then_read_originals(
+            flag: bool,
+            left: @mutable [u32],
+            right: @mutable [u32],
+            value: u32
+        ) -> u32
+        requires left.length > 1u64 requires right.length > 1u64 {
+            let chosen: @mutable [u32] = match flag { true -> left, false -> right, };
+            chosen[1u64] = value;
+            match left[1u64] == 91u32 && right[1u64] == 75u32 {
+                true -> 166u32,
+                false -> 0u32,
+            }
+        }
+        machine build_entry() -> u32 {
+            let mutable short: [u32; 3] = [1u32, 2u32, 3u32];
+            let mutable long: [u32; 5] = [10u32, 20u32, 30u32, 40u32, 50u32];
+            let l1: u64 = edit_explicit(true, @mutable short[..], @mutable long[..], 40u32);
+            let l2: u64 = edit_explicit(false, @mutable short[..], @mutable long[..], 70u32);
+            let written: u32 = edit_via_helper_and_subslice(true, @mutable short[..], @mutable long[..], 90u32);
+            let sum: u32 = edit_then_read_originals(false, @mutable short[..], @mutable long[..], 75u32);
+            match l1 == 3u64 && l2 == 5u64 && written == 91u32 && sum == 166u32
+                && short[0u64] == 1u32 && short[1u64] == 91u32 && short[2u64] == 3u32
+                && long[0u64] == 10u32 && long[1u64] == 75u32 && long[2u64] == 30u32 {
+                true -> 1u32,
+                false -> 0u32,
+            }
+        }
+    "#;
+    let positive = judge_build(source).unwrap();
+    let RouteVerdict::Accepted(accepted) = positive else {
+        panic!("expected acceptance: {positive:?}");
+    };
+    assert_integer_result(*accepted, 1);
+
+    // Negative twin: bounds proved for only one arm (`left.length > 1u64`, missing `right`).
+    let missing_right_bound = r#"
+        machine build_entry<'a>(
+            flag: bool,
+            left: @'a mutable [u32],
+            right: @'a mutable [u32],
+            value: u32
+        ) requires left.length > 1u64 {
+            let chosen: @'a mutable [u32] = match flag { true -> left, false -> right, };
+            chosen[1u64] = value;
+        }
+    "#;
+    let verdict = judge_build(missing_right_bound).unwrap();
+    assert!(
+        matches!(
+            verdict,
+            RouteVerdict::Rejected { ref unproved, .. }
+                if unproved.iter().any(|proof| proof.statement.contains("storage index bounds"))
+        ),
+        "missing bound on one possible backing must reject: {verdict:?}"
+    );
+
+    // Negative twins: competing reads or writes to either `left` or `right`
+    // while `chosen` is still live must reject as loan conflicts.
+    for competing in [
+        "let _r: u32 = left[0u64];",
+        "let _r: u32 = right[0u64];",
+        "left[0u64] = 0u32;",
+        "right[0u64] = 0u32;",
+    ] {
+        let program = format!(
+            r#"
+            machine build_entry<'a>(
+                flag: bool,
+                left: @'a mutable [u32],
+                right: @'a mutable [u32],
+                value: u32
+            ) -> u32
+            requires left.length > 1u64 requires right.length > 1u64 {{
+                let chosen: @'a mutable [u32] = match flag {{ true -> left, false -> right, }};
+                {competing}
+                chosen[1u64] = value;
+                chosen[0u64]
+            }}
+            "#
+        );
+        let verdict = judge_build(&program).unwrap();
+        assert!(
+            matches!(verdict, RouteVerdict::Rejected { ref conflicts, .. } if !conflicts.is_empty()),
+            "competing `{competing}` while joined view is live must reject with loan conflict: {verdict:?}"
+        );
+    }
+
+    // Negative twin: passing both `chosen` and `left` (or `right`) as mutable arguments.
+    for alias in ["left", "right"] {
+        let program = format!(
+            r#"
+            machine pair(a: @mutable [u32], b: @mutable [u32]) {{}}
+            machine build_entry<'a>(
+                flag: bool,
+                left: @'a mutable [u32],
+                right: @'a mutable [u32]
+            ) {{
+                let chosen: @'a mutable [u32] = match flag {{ true -> left, false -> right, }};
+                pair(chosen, {alias});
+            }}
+            "#
+        );
+        let verdict = judge_build(&program).unwrap();
+        assert!(
+            matches!(verdict, RouteVerdict::Rejected { ref conflicts, .. } if !conflicts.is_empty()),
+            "passing joined view alongside `{alias}` must reject with loan conflict: {verdict:?}"
+        );
+    }
+}

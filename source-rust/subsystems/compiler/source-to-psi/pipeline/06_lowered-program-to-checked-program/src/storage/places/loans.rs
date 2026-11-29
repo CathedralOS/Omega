@@ -654,7 +654,24 @@ impl<'a> Storage<'a> {
                 exact: false,
             });
         }
-        let mut captured = None;
+        if origins
+            .iter()
+            .all(|source| matches!(source, DescriptorSourceOrigin::Provider(_)))
+        {
+            return self
+                .provider_permission(
+                    references,
+                    at,
+                    &location,
+                    StructuralAccess::SharedBorrow,
+                    concerns,
+                )
+                .map(|region| PayloadCapture {
+                    region,
+                    exact: false,
+                });
+        }
+        let mut parts = Vec::with_capacity(origins.len());
         let mut exact = true;
         for origin in origins {
             let next = match &origin {
@@ -703,18 +720,10 @@ impl<'a> Storage<'a> {
                     Backing::direct(raw.clone())
                 }
                 DescriptorSourceOrigin::Provider(_) => {
-                    return self
-                        .provider_permission(
-                            references,
-                            at,
-                            &location,
-                            StructuralAccess::SharedBorrow,
-                            concerns,
-                        )
-                        .map(|region| PayloadCapture {
-                            region,
-                            exact: false,
-                        });
+                    return Err(self.unsupported(
+                        concerns,
+                        "view loan mixes provider permission with storage backing",
+                    ));
                 }
                 _ => {
                     return Err(self.unsupported(
@@ -723,23 +732,15 @@ impl<'a> Storage<'a> {
                     ));
                 }
             };
-            if next.single_place().is_none()
-                || captured
-                    .as_ref()
-                    .is_some_and(|previous: &Backing| !previous.same_single_region(&next))
-            {
-                return Err(
-                    self.unsupported(concerns, "view loan has multiple possible backing regions")
-                );
-            }
-            captured = Some(next);
+            parts.push(next);
         }
-        captured
-            .map(|backing| PayloadCapture {
-                region: LoanRegion::Storage(backing),
-                exact,
-            })
-            .ok_or_else(|| self.foreign(concerns, "view loan has no captured payload"))
+        let backing =
+            Backing::union(raw, parts).map_err(|detail| self.foreign(concerns, detail))?;
+        exact &= backing.single_place().is_some();
+        Ok(PayloadCapture {
+            region: LoanRegion::Storage(backing),
+            exact,
+        })
     }
 
     fn storage_loan_region(
