@@ -37,9 +37,16 @@ fn interpreted_and_built_programs_replay_eof_for_the_darwin_console_descriptor()
     let build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
+use {{omega}}/language/core/process_authority.omg;
+use {{omega}}/language/core/process_exit.omg;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "console_descriptor_eof" }};
-    let registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: "{}" }}));
+    let allowed: [BoundaryServiceReference; 2] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "{}" }});
+    _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
 }}
 "#,
