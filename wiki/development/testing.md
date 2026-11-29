@@ -395,7 +395,10 @@ no-oracle/freestanding reporting and positive package-review behavior are unchan
 
 `mbx xtask sample-gate --programs-only` omits probe and control trees.
 `mbx xtask sample-gate --facts` limits the run to `samples/cli/facts`.
-`--filter` selects path fragments.
+`--filter` selects path fragments. Add `--exact` to select projects by their full
+repository-relative paths. For example, `--exact --filter samples/cli/facts/float_comparison_route`
+selects that project alone. List several paths with commas or repeat `--filter`.
+The gate reports missing exact paths before it builds the compiler.
 The unfiltered gate still checks every discovered project.
 By default the gate runs one sample per CPU available to its process, up to the
 CPU budget inherited from mbx. Use `--jobs <n>` to choose a worker count.
