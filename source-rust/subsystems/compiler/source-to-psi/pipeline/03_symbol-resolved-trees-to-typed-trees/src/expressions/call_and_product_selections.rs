@@ -1557,6 +1557,7 @@ pub(crate) mod construction_destinations {
                 }
             }
             for state in program.machine_states(machine) {
+                let state_result = state.statement_nodes.handles().last();
                 for statement in program.body_statement_handles(state.statement_nodes) {
                     match program.statement_table.statement(statement) {
                         StatementNode::Assembly(_) => {}
@@ -1607,8 +1608,7 @@ pub(crate) mod construction_destinations {
                             &mut calls,
                         ),
                         StatementNode::Expression(value)
-                            if state.return_type.is_valid()
-                                && statement_index + 1 == statements.len() =>
+                            if state.return_type.is_valid() && Some(statement) == state_result =>
                         {
                             destinations.push((*value, state.return_type, machine.symbol));
                         }
