@@ -28,7 +28,7 @@ fn count_type() -> ScalarType {
     )
 }
 
-fn is_plain_byte_element(element: &StructuralTypeDeclaration) -> bool {
+pub(super) fn is_plain_byte_element(element: &StructuralTypeDeclaration) -> bool {
     element.requires.is_empty()
         && element.scalar_restriction.is_none()
         && matches!(element.shape, StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))

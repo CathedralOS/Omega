@@ -3,6 +3,7 @@ mod program;
 #[path = "../support/mod.rs"]
 mod support;
 
+mod captured_array_cells;
 mod constant_domain_qualifications;
 mod content_projection_domains;
 mod copied_invocation_contracts;
