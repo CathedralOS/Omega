@@ -340,8 +340,13 @@ pub struct NativeApplicationSettings<'a> {
 }
 
 /// Settle one admitted program's entry, permissions and provider plans for its target.
+///
+/// Only stage 00 imports the admission issuer:
+/// ```compile_fail,E0432
+/// use admitted_native_inputs_issuer::ADMITTER;
+/// ```
 pub fn bind_published_application<Publisher>(
-    admitted: native_inputs::AdmittedProviderDemand<Publisher>,
+    admitted: admitted_native_inputs::AdmittedProviderDemand<Publisher>,
     settings: NativeApplicationSettings<'_>,
     components: std::collections::BTreeMap<
         semantic_vocabulary::PackageKeyIdentity,

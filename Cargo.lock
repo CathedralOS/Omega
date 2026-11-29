@@ -70,9 +70,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "admitted-native-inputs"
+version = "0.1.0"
+dependencies = [
+ "admitted-native-inputs-issuer",
+ "provider-demand",
+ "psi-authorization",
+]
+
+[[package]]
+name = "admitted-native-inputs-issuer"
+version = "0.1.0"
+
+[[package]]
 name = "admitted-native-inputs-to-target-bound-program"
 version = "0.1.0"
 dependencies = [
+ "admitted-native-inputs",
  "application-identity",
  "arena",
  "boundary-applications",
@@ -103,7 +117,6 @@ dependencies = [
  "psi-provider-selections",
  "psi-scalar-applications",
  "psi-target-layouts",
- "psi-to-admitted-native-inputs",
  "runtime-abi",
  "semantic-vocabulary",
  "service-surface",
@@ -2519,6 +2532,8 @@ dependencies = [
 name = "psi-to-admitted-native-inputs"
 version = "0.1.0"
 dependencies = [
+ "admitted-native-inputs",
+ "admitted-native-inputs-issuer",
  "provider-demand",
  "psi-authorization",
  "terminal-codec",

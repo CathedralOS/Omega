@@ -55,7 +55,8 @@ pub fn prepare<'scope>(
                     targets: None,
                     providers: psi_provider_selections::admit_provider_installation(
                         artifact.view(),
-                        &[])
+                        &[],
+                    )
                     .map_err(|error| format!("unscoped scalar provider installation: {error:?}"))?,
                     address_model: Ok(None),
                     carrier_layout: None,
@@ -153,8 +154,10 @@ impl build_time_evaluation::scalars::TargetImportRealizations for TargetRealized
         let demanded = imports
             .iter()
             .filter_map(|slot| {
-                let boundary =
-                    terminal_psi::find_boundary_machine(&module.interfaces.boundary_machines, *slot)?;
+                let boundary = terminal_psi::find_boundary_machine(
+                    &module.interfaces.boundary_machines,
+                    *slot,
+                )?;
                 module
                     .identities
                     .text(boundary.identity)

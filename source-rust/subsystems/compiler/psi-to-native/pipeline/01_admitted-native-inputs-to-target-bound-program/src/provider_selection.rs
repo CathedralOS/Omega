@@ -65,7 +65,7 @@ impl<Publisher, Plans> std::ops::Deref for PublishedSelection<Publisher, Plans> 
 }
 
 pub fn select_published_providers<Publisher>(
-    demand: native_inputs::AdmittedProviderDemand<Publisher>,
+    demand: admitted_native_inputs::AdmittedProviderDemand<Publisher>,
     components: std::collections::BTreeMap<
         semantic_vocabulary::PackageKeyIdentity,
         std::sync::Arc<component_description::VerifiedComponent>,

@@ -67,8 +67,7 @@ const REVIEW_EVIDENCE: &str = "source-rust/subsystems/package-manager/review/evi
 const PSI_FACADE: &str = linear_pipeline::SOURCE_DRIVER;
 const SOURCE_PROVIDER_PUBLICATION: &str =
     "source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers";
-const NATIVE_PROVIDER_DEMAND: &str =
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/00_psi-to-admitted-native-inputs/provider-demand";
+const NATIVE_PROVIDER_DEMAND: &str = "source-rust/subsystems/compiler/psi-to-native/representations/admitted-native-inputs/provider-demand";
 const FRONTEND_OPERATIONS: &[&str] = &[linear_pipeline::FRONTEND[0], linear_pipeline::FRONTEND[1]];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

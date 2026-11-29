@@ -14,7 +14,7 @@ build-model = { path = "../compiler/build/model" }
 project-build = { path = "../compiler/build" }
 build-evaluation-result = { path = "../compiler/build/evaluation/result" }
 source-completion-accounting = { path = "../compiler/source-to-psi/representations/evaluation-receipts" }
-host-provider-inputs = { path = "../compiler/psi-to-native/pipeline/00_psi-to-admitted-native-inputs/host-providers" }
+host-provider-inputs = { path = "../compiler/psi-to-native/representations/admitted-native-inputs/host-providers" }
 declaration-scope = { path = "../compiler/foundation/declaration-scope" }
 record-storage = { path = "../../foundation/record-storage" }
 source-text = { path = "../../foundation/source-text" }
