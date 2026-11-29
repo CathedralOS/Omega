@@ -71,14 +71,14 @@ impl Converter<'_, '_> {
                 .span_or_empty(declaration.binders),
         )?;
         for formal in typed.mathematical_parameters(declaration.parameters) {
-            let ty = self.named_type(id, &scope, &levels, formal.ty)?;
+            let ty = self.named_type(id, &mut scope, &levels, formal.ty)?;
             scope.push(NamedBinder {
                 symbol: formal.symbol,
                 ty,
                 binding: NamedBinding::Parameter,
             });
         }
-        let mut ty = self.named_type(id, &scope, &levels, declaration.result)?;
+        let mut ty = self.named_type(id, &mut scope, &levels, declaration.result)?;
         let mut term = match declaration.body {
             MathematicalBody::Definition(body) => match typed.expression_table.expression(body) {
                 ExpressionNode::Match(matched) => self.named_match(
@@ -94,7 +94,7 @@ impl Converter<'_, '_> {
             MathematicalBody::DependentArrow { binders, body } => {
                 let outer = scope.len();
                 for binder in typed.mathematical_parameters(binders) {
-                    let domain = self.named_type(id, &scope, &levels, binder.ty)?;
+                    let domain = self.named_type(id, &mut scope, &levels, binder.ty)?;
                     scope.push(NamedBinder {
                         symbol: binder.symbol,
                         ty: domain,
@@ -184,7 +184,7 @@ impl Converter<'_, '_> {
     pub(super) fn named_type(
         &mut self,
         id: MachineId,
-        scope: &[NamedBinder],
+        scope: &mut Vec<NamedBinder>,
         levels: &[SymbolHandle],
         ty: MathematicalTypeHandle,
     ) -> Checked<TermHandle> {
@@ -194,16 +194,32 @@ impl Converter<'_, '_> {
                 self.named_reference(id, scope, levels, *reference)
             }
             MathematicalType::Arrow {
-                binder: None,
+                binder,
                 domain,
                 codomain,
             } => {
                 let domain = self.named_type(id, scope, levels, *domain)?;
-                let codomain = self.named_type(id, scope, levels, *codomain)?;
-                let codomain = shift(&mut self.signature.arena, codomain, 0, 1);
+                scope.push(NamedBinder {
+                    symbol: binder.unwrap_or_else(SymbolHandle::invalid),
+                    ty: domain,
+                    binding: NamedBinding::Parameter,
+                });
+                let codomain = self.named_type(id, scope, levels, *codomain);
+                scope.pop();
+                let codomain = codomain?;
                 Ok(self.signature.arena.insert(Term::Pi { domain, codomain }))
             }
-            _ => Err(unserved(id, "unsupported mathematical function domain")),
+            MathematicalType::Application { callee, arguments } => {
+                let mut function = self.named_type(id, scope, levels, *callee)?;
+                for &argument in typed.expression_table.expression_handles(*arguments) {
+                    let argument = self.named_term(id, scope, levels, argument, None)?;
+                    function = self
+                        .signature
+                        .arena
+                        .insert(Term::Apply { function, argument });
+                }
+                Ok(function)
+            }
         }
     }
 

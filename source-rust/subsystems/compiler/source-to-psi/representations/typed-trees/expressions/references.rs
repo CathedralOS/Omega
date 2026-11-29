@@ -5053,9 +5053,14 @@ fn visit_mathematical_type(
             visit_type_reference(program, retained, *reference)
         }
         MathematicalType::Arrow {
-            domain, codomain, ..
+            binder,
+            domain,
+            codomain,
         } => {
             visit_mathematical_type(program, retained, *domain);
+            if let Some(symbol) = binder {
+                visit_symbol(retained, *symbol);
+            }
             visit_mathematical_type(program, retained, *codomain);
         }
         MathematicalType::Application { callee, arguments } => {

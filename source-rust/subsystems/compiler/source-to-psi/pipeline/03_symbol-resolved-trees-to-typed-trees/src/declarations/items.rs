@@ -1586,7 +1586,7 @@ pub(crate) mod mathematical {
                 domain,
                 codomain,
             } => typed::mathematical::MathematicalType::Arrow {
-                binder: binder.as_ref().map(lower_name),
+                binder: binder.as_ref().map(|(_, symbol)| *symbol),
                 domain: lower_mathematical_type(lowerer, *domain)?,
                 codomain: lower_mathematical_type(lowerer, *codomain)?,
             },

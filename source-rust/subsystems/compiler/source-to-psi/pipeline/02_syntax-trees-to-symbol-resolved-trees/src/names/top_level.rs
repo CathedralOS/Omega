@@ -766,6 +766,7 @@ mod mathematical {
     ) {
         let binders = &mut program.tables.declarations.data_type_parameters;
         let parameters = &mut program.tables.declarations.mathematical_parameters;
+        let types = &mut program.tables.declarations.mathematical_types;
         let definitions = &mut program.roots.mathematical_definitions;
 
         definitions.for_each_mut(|definition| {
@@ -792,6 +793,17 @@ mod mathematical {
                 for binder in parameters.span_mut_or_empty(arrow_binders) {
                     binder.symbol =
                         next_child_of_kind(&mut children, symbols, SymbolKind::Parameter);
+                }
+            }
+            for handle in crate::resolution::names::mathematical::local_arrow_binders(
+                definition, parameters, types,
+            ) {
+                if let crate::source_resolved::mathematical::MathematicalType::Arrow {
+                    binder: Some((_, symbol)),
+                    ..
+                } = types.get_mut(handle)
+                {
+                    *symbol = next_child_of_kind(&mut children, symbols, SymbolKind::Local);
                 }
             }
         });

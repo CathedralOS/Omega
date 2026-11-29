@@ -33,7 +33,7 @@ pub mod mathematical {
     pub enum MathematicalType {
         Ordinary(TypeReference),
         Arrow {
-            binder: Option<DiagnosticName>,
+            binder: Option<(DiagnosticName, SymbolHandle)>,
             domain: MathematicalTypeHandle,
             codomain: MathematicalTypeHandle,
         },
