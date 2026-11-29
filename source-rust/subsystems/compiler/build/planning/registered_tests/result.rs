@@ -1,110 +1,16 @@
-//! Decide each test's requirement to return, then compare the two executions when requested.
+//! Check each engine's observation against test expectations, then compare Psi and native.
 use super::TestExecution;
+use super::observation::{
+    EngineError, EngineRun, FileObservation, TestObservation, TestTermination,
+};
 mod streams;
 
-use crate::observations::ProcessExitObservation;
 use source_compiler::registered_tests::{TestExpectations, TestFileExpectation};
 use streams::{ProgramStream, ProgramStreams, first_byte_difference};
-use terminal_psi::CrashCause;
 
-#[derive(Clone, Debug)]
-pub(super) enum EngineError {
-    Failed(String),
-    Incomplete(String),
-    Unavailable(String),
-}
-
-pub(super) struct Observed<T> {
-    pub termination: T,
-    pub files: terminal_runtime::ObservedFiles,
-    pub stdout: Vec<u8>,
-    pub stderr: Vec<u8>,
-}
-
-impl<T> Observed<T> {
-    fn streams(&self) -> ProgramStreams<'_> {
-        ProgramStreams {
-            stdout: &self.stdout,
-            stderr: &self.stderr,
-        }
-    }
-}
-
-pub(super) type Run<T> = Result<Observed<T>, EngineError>;
-
-pub(super) enum PsiTermination {
-    Returned,
-    Crashed(CrashCause),
-    Exited(i32),
-}
-
-pub(super) struct NativeTermination {
-    pub status: ProcessExitObservation,
-    pub can_exit: bool,
-}
-
-impl PsiTermination {
-    fn expect_return(&self) -> Result<(), EngineError> {
-        match self {
-            Self::Returned => Ok(()),
-            Self::Exited(code) => Err(EngineError::Failed(format!(
-                "exited the process with status {code} instead of returning to the runner"
-            ))),
-            Self::Crashed(cause) => Err(EngineError::Failed(format!("crashed with {cause:?}"))),
-        }
-    }
-}
-
-impl NativeTermination {
-    /// A unit return, an explicit exit and (on Windows) a trap can share a numeric status.
-    /// If the program can explicitly exit, a matching number alone cannot distinguish them.
-    fn matches(&self, psi: &PsiTermination) -> Option<bool> {
-        let returned = self.status == ProcessExitObservation::Exited(0);
-        let (matches, ambiguous) = match psi {
-            PsiTermination::Returned => (Some(returned), self.can_exit),
-            PsiTermination::Crashed(cause) => (
-                self.status.matches_crash_presentation(*cause),
-                self.can_exit && self.status.code().is_some(),
-            ),
-            PsiTermination::Exited(code) if self.can_exit => (
-                self.status.matches_host_presentation(*code),
-                // Another native i32 can have the same low byte even when Psi's status fits in it.
-                cfg!(unix)
-                    || returned
-                    || self.status.matches_crash_presentation(CrashCause::Trap) == Some(true),
-            ),
-            PsiTermination::Exited(_) => return Some(false),
-        };
-        match matches {
-            Some(true) if ambiguous => None,
-            decided => decided,
-        }
-    }
-
-    fn expect_return(&self) -> Result<(), EngineError> {
-        match self.status {
-            ProcessExitObservation::Exited(0) if self.can_exit => Err(EngineError::Incomplete(
-                "exit 0 cannot distinguish a normal return from explicit process exit".into(),
-            )),
-            ProcessExitObservation::Exited(0) => Ok(()),
-            ProcessExitObservation::Exited(code) => Err(EngineError::Failed(format!(
-                "terminated with status {code} instead of returning normally"
-            ))),
-            other => Err(EngineError::Failed(format!(
-                "terminated abnormally: {}",
-                other.describe()
-            ))),
-        }
-    }
-}
-
-fn verdict<T>(
-    run: &Run<T>,
-    expect_return: fn(&T) -> Result<(), EngineError>,
-    expected: &TestExpectations,
-) -> Result<(), EngineError> {
+fn check_expectations(run: &EngineRun, expected: &TestExpectations) -> Result<(), EngineError> {
     let observed = run.as_ref().map_err(Clone::clone)?;
-    let termination = expect_return(&observed.termination);
+    let termination = observed.termination.expect_return();
     let mut mismatches = Vec::new();
     for (stream, wanted, actual) in [
         (
@@ -141,8 +47,8 @@ fn verdict<T>(
         };
         let difference = match wanted {
             TestFileExpectation::Observe => None,
-            TestFileExpectation::Missing => file_difference(None, actual.as_deref()),
-            TestFileExpectation::Bytes(bytes) => file_difference(Some(bytes), actual.as_deref()),
+            TestFileExpectation::Missing => expect_file_difference(None, actual),
+            TestFileExpectation::Bytes(bytes) => expect_file_difference(Some(bytes), actual),
         };
         if let Some(difference) = difference {
             mismatches.push(format!("file `{name}` {difference}"));
@@ -162,41 +68,72 @@ fn verdict<T>(
     Err(EngineError::Failed(mismatches.join("; ")))
 }
 
-/// The first operand is the independent oracle, or the Psi result during comparison.
-fn file_difference(expected: Option<&[u8]>, observed: Option<&[u8]>) -> Option<String> {
-    match (expected, observed) {
+fn format_byte(bytes: &[u8], offset: usize) -> String {
+    bytes
+        .get(offset)
+        .map_or_else(|| "end of file".to_owned(), |byte| format!("{byte:#04x}"))
+}
+
+fn expect_file_difference(expected: Option<&[u8]>, observed: &FileObservation) -> Option<String> {
+    match (expected, observed.as_bytes()) {
         (None, None) => None,
         (None, Some(bytes)) => Some(format!("expected missing, observed {} bytes", bytes.len())),
         (Some(bytes), None) => Some(format!("expected {} bytes, observed missing", bytes.len())),
         (Some(expected), Some(actual)) => first_byte_difference(expected, actual).map(|offset| {
-            let show = |bytes: &[u8]| {
-                bytes
-                    .get(offset)
-                    .map_or_else(|| "end of file".to_owned(), |byte| format!("{byte:#04x}"))
-            };
             format!(
                 "differs at byte {offset}: expected {}, observed {}",
-                show(expected),
-                show(actual)
+                format_byte(expected, offset),
+                format_byte(actual, offset)
             )
         }),
     }
 }
 
-fn compare(
-    psi: &Run<PsiTermination>,
-    native: Option<&Run<NativeTermination>>,
-) -> Result<(), String> {
-    let (Ok(psi), Some(Ok(native))) = (psi, native) else {
-        return Err(
-            "native/Psi comparison unavailable because both observations are required".into(),
-        );
+fn compare_files(psi: &FileObservation, native: &FileObservation) -> Option<String> {
+    match (psi, native) {
+        (FileObservation::Absent, FileObservation::Absent) => None,
+        (FileObservation::Absent, FileObservation::Present(_))
+        | (FileObservation::Present(_), FileObservation::Absent) => Some(format!(
+            "Psi observed {}, native observed {}",
+            psi.describe(),
+            native.describe()
+        )),
+        (FileObservation::Present(psi_bytes), FileObservation::Present(native_bytes)) => {
+            first_byte_difference(psi_bytes, native_bytes).map(|offset| {
+                format!(
+                    "differs at byte {offset}: Psi {}, native {}",
+                    format_byte(psi_bytes, offset),
+                    format_byte(native_bytes, offset)
+                )
+            })
+        }
+    }
+}
+
+fn compare_observations(psi: &TestObservation, native: &TestObservation) -> Result<(), String> {
+    let termination = match (&psi.termination, &native.termination) {
+        (TestTermination::Psi(psi_term), TestTermination::Native(native_term)) => {
+            native_term.matches(psi_term)
+        }
+        _ => {
+            return Err(
+                "native/Psi comparison unavailable because the two observations do not come from Psi and native"
+                    .into(),
+            );
+        }
     };
-    let termination = native.termination.matches(&psi.termination);
     if termination == Some(false) {
         return Err("native/Psi comparison differs in termination".into());
     }
-    if let Some((stream, offset)) = native.streams().first_difference(psi.streams()) {
+    let psi_streams = ProgramStreams {
+        stdout: &psi.stdout,
+        stderr: &psi.stderr,
+    };
+    let native_streams = ProgramStreams {
+        stdout: &native.stdout,
+        stderr: &native.stderr,
+    };
+    if let Some((stream, offset)) = native_streams.first_difference(psi_streams) {
         return Err(format!(
             "native/Psi comparison differs at {} byte {}",
             stream.name(),
@@ -209,40 +146,44 @@ fn compare(
         );
     }
     for (path, psi_file) in &psi.files {
-        if let Some(difference) =
-            file_difference(psi_file.as_deref(), native.files[path].as_deref())
-        {
+        if let Some(difference) = compare_files(psi_file, &native.files[path]) {
             return Err(format!(
-                "native/Psi comparison for file `{}` {difference} (Psi, native)",
+                "native/Psi comparison for file `{}`: {difference}",
                 String::from_utf8_lossy(path)
             ));
         }
     }
     if termination.is_none() {
-        return Err("native/Psi comparison unavailable because the host cannot distinguish the exact termination".into());
+        return Err(
+            "native/Psi comparison unavailable because the host cannot distinguish the exact termination"
+                .into(),
+        );
     }
     Ok(())
 }
 
+fn compare(psi: &EngineRun, native: Option<&EngineRun>) -> Result<(), String> {
+    let (Ok(psi), Some(Ok(native))) = (psi, native) else {
+        return Err(
+            "native/Psi comparison unavailable because both observations are required".into(),
+        );
+    };
+    compare_observations(psi, native)
+}
+
 pub(super) fn assess(
-    psi: Run<PsiTermination>,
-    native: Option<Run<NativeTermination>>,
+    psi: EngineRun,
+    native: Option<EngineRun>,
     execution: TestExecution,
     expected: &TestExpectations,
 ) -> Result<String, String> {
     let mut passed = Vec::new();
     let mut unavailable = Vec::new();
     let mut failures = Vec::new();
-    let psi_verdict = (
-        "Psi interpreter",
-        verdict(&psi, PsiTermination::expect_return, expected),
-    );
-    let native_verdict = native.as_ref().map(|run| {
-        (
-            "native",
-            verdict(run, NativeTermination::expect_return, expected),
-        )
-    });
+    let psi_verdict = ("Psi interpreter", check_expectations(&psi, expected));
+    let native_verdict = native
+        .as_ref()
+        .map(|run| ("native", check_expectations(run, expected)));
     for (engine, result) in std::iter::once(psi_verdict).chain(native_verdict) {
         match result {
             Ok(()) => passed.push(engine),
@@ -287,27 +228,56 @@ pub(super) fn assess(
 
 #[cfg(test)]
 mod tests {
+    use super::super::observation::{NativeTermination, PsiTermination};
     use super::*;
+    use crate::observations::ProcessExitObservation;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
 
-    fn observed<T>(termination: T, stdout: &[u8], stderr: &[u8]) -> Run<T> {
-        Ok(Observed {
-            termination,
-            files: Default::default(),
+    fn psi_run(
+        termination: PsiTermination,
+        stdout: &[u8],
+        stderr: &[u8],
+        files: impl IntoIterator<Item = (&'static [u8], FileObservation)>,
+    ) -> EngineRun {
+        Ok(TestObservation {
+            termination: TestTermination::Psi(termination),
             stdout: stdout.to_vec(),
             stderr: stderr.to_vec(),
+            files: files
+                .into_iter()
+                .map(|(path, state)| (path.to_vec(), state))
+                .collect(),
+        })
+    }
+
+    fn native_run(
+        status: ProcessExitObservation,
+        can_exit: bool,
+        stdout: &[u8],
+        stderr: &[u8],
+        files: impl IntoIterator<Item = (&'static [u8], FileObservation)>,
+    ) -> EngineRun {
+        Ok(TestObservation {
+            termination: TestTermination::Native(NativeTermination { status, can_exit }),
+            stdout: stdout.to_vec(),
+            stderr: stderr.to_vec(),
+            files: files
+                .into_iter()
+                .map(|(path, state)| (path.to_vec(), state))
+                .collect(),
         })
     }
 
     #[test]
     fn equal_returns_cannot_hide_binary_stream_differences() {
-        let psi = observed(PsiTermination::Returned, &[4, 0, 255], &[9]);
-        let native = observed(
-            NativeTermination {
-                status: ProcessExitObservation::Exited(0),
-                can_exit: false,
-            },
+        let psi = psi_run(PsiTermination::Returned, &[4, 0, 255], &[9], []);
+        let native = native_run(
+            ProcessExitObservation::Exited(0),
+            false,
             &[4, 0, 254],
             &[8],
+            [],
         );
         let error = assess(
             psi,
@@ -324,6 +294,154 @@ mod tests {
     }
 
     #[test]
+    fn identical_wrong_stdout_reports_agreement_and_fails_both_engines() {
+        let expected = TestExpectations {
+            stdout: Some(Arc::from(&b"42"[..])),
+            stderr: None,
+            files: BTreeMap::new(),
+        };
+        let psi = psi_run(PsiTermination::Returned, b"99", b"", []);
+        let native = native_run(ProcessExitObservation::Exited(0), false, b"99", b"", []);
+        let error = assess(psi, Some(native), TestExecution::Compare, &expected).unwrap_err();
+        assert!(
+            error.contains(
+                "failed on the Psi interpreter engine: stdout byte 0: expected 0x34, observed 0x39"
+            ),
+            "{error}"
+        );
+        assert!(
+            error.contains(
+                "failed on the native engine: stdout byte 0: expected 0x34, observed 0x39"
+            ),
+            "{error}"
+        );
+        assert!(error.contains("native/Psi comparison agrees"), "{error}");
+    }
+
+    #[test]
+    fn absent_and_empty_files_are_distinct_in_both_comparison_and_expectations() {
+        let path = b"disk.img".as_slice();
+        let observe = TestExpectations {
+            stdout: None,
+            stderr: None,
+            files: BTreeMap::from([(path.to_vec(), TestFileExpectation::Observe)]),
+        };
+        let psi_missing = psi_run(
+            PsiTermination::Returned,
+            b"",
+            b"",
+            [(path, FileObservation::Absent)],
+        );
+        let native_empty = native_run(
+            ProcessExitObservation::Exited(0),
+            false,
+            b"",
+            b"",
+            [(path, FileObservation::Present(Vec::new()))],
+        );
+        let error = assess(
+            psi_missing,
+            Some(native_empty),
+            TestExecution::Compare,
+            &observe,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("passed on Psi interpreter, native"),
+            "{error}"
+        );
+        assert!(
+            error.contains(
+                "native/Psi comparison for file `disk.img`: Psi observed missing, native observed empty file (0 bytes)"
+            ),
+            "{error}"
+        );
+
+        let psi_empty = psi_run(
+            PsiTermination::Returned,
+            b"",
+            b"",
+            [(path, FileObservation::Present(Vec::new()))],
+        );
+        let native_missing = native_run(
+            ProcessExitObservation::Exited(0),
+            false,
+            b"",
+            b"",
+            [(path, FileObservation::Absent)],
+        );
+        let error = assess(
+            psi_empty.clone(),
+            Some(native_missing),
+            TestExecution::Compare,
+            &observe,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains(
+                "native/Psi comparison for file `disk.img`: Psi observed empty file (0 bytes), native observed missing"
+            ),
+            "{error}"
+        );
+
+        let expect_missing = TestExpectations {
+            stdout: None,
+            stderr: None,
+            files: BTreeMap::from([(path.to_vec(), TestFileExpectation::Missing)]),
+        };
+        let native_empty = native_run(
+            ProcessExitObservation::Exited(0),
+            false,
+            b"",
+            b"",
+            [(path, FileObservation::Present(Vec::new()))],
+        );
+        let error = assess(
+            psi_empty,
+            Some(native_empty),
+            TestExecution::Compare,
+            &expect_missing,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("failed on the Psi interpreter engine: file `disk.img` expected missing, observed 0 bytes"),
+            "{error}"
+        );
+        assert!(
+            error.contains(
+                "failed on the native engine: file `disk.img` expected missing, observed 0 bytes"
+            ),
+            "{error}"
+        );
+        assert!(error.contains("native/Psi comparison agrees"), "{error}");
+
+        let psi_bytes = psi_run(
+            PsiTermination::Returned,
+            b"",
+            b"",
+            [(path, FileObservation::Present(b"abC".to_vec()))],
+        );
+        let native_bytes = native_run(
+            ProcessExitObservation::Exited(0),
+            false,
+            b"",
+            b"",
+            [(path, FileObservation::Present(b"abD".to_vec()))],
+        );
+        let error = assess(
+            psi_bytes,
+            Some(native_bytes),
+            TestExecution::Compare,
+            &observe,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("native/Psi comparison for file `disk.img`: differs at byte 2: Psi 0x43, native 0x44"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn a_different_visible_exit_status_proves_disagreement() {
         let native = NativeTermination {
             status: ProcessExitObservation::Exited(7),
@@ -335,15 +453,8 @@ mod tests {
 
     #[test]
     fn an_ambiguous_exit_cannot_hide_a_known_stream_difference() {
-        let native = observed(
-            NativeTermination {
-                status: ProcessExitObservation::Exited(0),
-                can_exit: true,
-            },
-            &[],
-            b"1",
-        );
-        let psi = observed(PsiTermination::Returned, &[], b"2");
+        let native = native_run(ProcessExitObservation::Exited(0), true, &[], b"1", []);
+        let psi = psi_run(PsiTermination::Returned, &[], b"2", []);
         let error = assess(
             psi,
             Some(native),
@@ -358,7 +469,7 @@ mod tests {
     fn a_single_pass_is_incomplete_only_when_both_engines_were_requested() {
         let run = |mode| {
             assess(
-                observed(PsiTermination::Returned, &[], &[]),
+                psi_run(PsiTermination::Returned, &[], &[], []),
                 Some(Err(EngineError::Unavailable("cross target".into()))),
                 mode,
                 &Default::default(),

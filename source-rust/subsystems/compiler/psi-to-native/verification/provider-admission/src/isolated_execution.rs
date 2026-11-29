@@ -3,12 +3,19 @@
 use crate::AdmittedNativeProviders;
 use crate::terminal_authority_policy::private_linux_syscall_authority;
 use diagnostics::Diagnostic;
-use runtime_abi::{DescriptorOperation, descriptor_system_call};
+use runtime_abi::{
+    DescriptorOperation, descriptor_import_by_digest, descriptor_mode_import_by_digest,
+    descriptor_system_call,
+};
 use semantic_vocabulary::{
     PortableFilesystemAuthorityFacet, TerminalAuthorityClass as Class, TerminalAuthorityDisposition,
 };
-use target::TargetProfile;
-use terminal_authority_receipts::{TerminalAuthorityClosureLeaf, TerminalMechanismIdentity};
+use std::sync::OnceLock;
+use target::{ForeignLocatorCandidate, ForeignLocatorIdentityDigest, TargetProfile};
+use terminal_authority_receipts::{
+    NormalizedForeignTerminalMechanismIdentity, TerminalAuthorityClosureLeaf,
+    TerminalMechanismIdentity,
+};
 
 #[derive(Debug, Clone)]
 pub struct IsolatedExecutionGrant {
@@ -62,6 +69,12 @@ impl IsolatedExecutionGrant {
                     )
                 }
             }
+            TerminalMechanismIdentity::NormalizedForeign(foreign)
+                if foreign.target() == self.target
+                    && !foreign.implementation_contract().is_zero() =>
+            {
+                scoped_foreign_authority(foreign, self.private_filesystem)
+            }
             _ => None,
         };
         if leaf.exercised().is_none() && scoped.is_none() {
@@ -96,6 +109,178 @@ impl IsolatedExecutionGrant {
     }
 }
 
+/// Standard stream descriptor imports (`_read`/`_write`/`_setmode`, libSystem,
+/// glibc) operate on the runner's captured stdin/stdout/stderr pipes. Under a
+/// private filesystem, confined Windows imports also operate strictly beneath
+/// the invocation's mapped private root.
+fn scoped_foreign_authority(
+    foreign: NormalizedForeignTerminalMechanismIdentity,
+    private_filesystem: bool,
+) -> Option<TerminalAuthorityDisposition> {
+    let target = foreign.target();
+    let locator = foreign.locator_identity();
+    if let Some((_, operation)) = descriptor_import_by_digest(target, locator) {
+        return Some(TerminalAuthorityDisposition::from_classes([
+            match operation {
+                DescriptorOperation::Read => Class::ProcessInput,
+                DescriptorOperation::Write => Class::ProcessOutput,
+            },
+        ]));
+    }
+    if descriptor_mode_import_by_digest(target, locator) {
+        return Some(TerminalAuthorityDisposition::from_classes([]));
+    }
+    if private_filesystem && target.imports_through_pe() {
+        return private_windows_filesystem_authority(target, locator);
+    }
+    None
+}
+
+fn private_windows_filesystem_authority(
+    target: TargetProfile,
+    locator: ForeignLocatorIdentityDigest,
+) -> Option<TerminalAuthorityDisposition> {
+    struct Entry {
+        target: TargetProfile,
+        locator: ForeignLocatorIdentityDigest,
+        disposition: TerminalAuthorityDisposition,
+    }
+    static IMPORTS: OnceLock<Vec<Entry>> = OnceLock::new();
+    let imports = IMPORTS.get_or_init(|| {
+        let all_fs = PortableFilesystemAuthorityFacet::ALL.map(Class::from);
+        let rows: &[(&[u8], &[u8], &[Class])] = &[
+            (b"kernel32.dll", b"CreateFileW", &all_fs),
+            (b"kernel32.dll", b"ReOpenFile", &all_fs),
+            (
+                b"kernel32.dll",
+                b"ReadFile",
+                &[Class::FilesystemContentRead],
+            ),
+            (
+                b"kernel32.dll",
+                b"WriteFile",
+                &[Class::FilesystemContentWrite],
+            ),
+            (b"kernel32.dll", b"CloseHandle", &[]),
+            (b"kernel32.dll", b"DuplicateHandle", &[]),
+            (b"kernel32.dll", b"GetLastError", &[]),
+            (b"kernel32.dll", b"SetLastError", &[]),
+            (b"kernel32.dll", b"GetCurrentProcess", &[]),
+            (b"kernel32.dll", b"FlushFileBuffers", &[]),
+            (b"kernel32.dll", b"SetFilePointerEx", &[]),
+            (b"kernel32.dll", b"GetFileType", &[]),
+            (b"kernel32.dll", b"WideCharToMultiByte", &[]),
+            (b"kernel32.dll", b"LockFileEx", &[]),
+            (b"kernel32.dll", b"UnlockFile", &[]),
+            (
+                b"kernel32.dll",
+                b"CreateDirectoryW",
+                &[
+                    Class::FilesystemNamespaceMutation,
+                    Class::FilesystemMetadataMutation,
+                ],
+            ),
+            (
+                b"kernel32.dll",
+                b"DeleteFileW",
+                &[Class::FilesystemNamespaceMutation],
+            ),
+            (
+                b"kernel32.dll",
+                b"RemoveDirectoryW",
+                &[Class::FilesystemNamespaceMutation],
+            ),
+            (
+                b"kernel32.dll",
+                b"MoveFileExW",
+                &[Class::FilesystemNamespaceMutation],
+            ),
+            (
+                b"kernel32.dll",
+                b"CreateHardLinkW",
+                &[Class::FilesystemNamespaceMutation],
+            ),
+            (
+                b"kernel32.dll",
+                b"SetFileTime",
+                &[Class::FilesystemMetadataMutation],
+            ),
+            (
+                b"kernel32.dll",
+                b"SetFileAttributesW",
+                &[Class::FilesystemMetadataMutation],
+            ),
+            (
+                b"kernel32.dll",
+                b"GetFileTime",
+                &[Class::FilesystemMetadataQuery],
+            ),
+            (
+                b"kernel32.dll",
+                b"GetFinalPathNameByHandleW",
+                &[Class::FilesystemMetadataQuery],
+            ),
+            (
+                b"kernel32.dll",
+                b"GetFileInformationByHandleEx",
+                &[Class::FilesystemMetadataQuery],
+            ),
+            (
+                b"kernel32.dll",
+                b"SetFileInformationByHandle",
+                &[
+                    Class::FilesystemContentWrite,
+                    Class::FilesystemMetadataMutation,
+                    Class::FilesystemNamespaceMutation,
+                ],
+            ),
+            (b"ntdll.dll", b"RtlNtStatusToDosError", &[]),
+            (b"ntdll.dll", b"NtQueryObject", &[]),
+            (
+                b"ntdll.dll",
+                b"NtQueryInformationFile",
+                &[Class::FilesystemMetadataQuery],
+            ),
+            (
+                b"ntdll.dll",
+                b"NtQueryDirectoryFile",
+                &[Class::DirectoryEnumeration],
+            ),
+            (
+                b"ntdll.dll",
+                b"NtSetInformationFile",
+                &[Class::FilesystemMetadataMutation],
+            ),
+        ];
+        TargetProfile::ALL
+            .into_iter()
+            .filter(|profile| profile.imports_through_pe())
+            .flat_map(|profile| rows.iter().map(move |row| (profile, row)))
+            .map(|(profile, &(library, export, classes))| {
+                let normalized = target::normalize_foreign_locator(
+                    ForeignLocatorCandidate::PeByName {
+                        library: library.to_vec(),
+                        export: export.to_vec(),
+                    },
+                    profile,
+                )
+                .expect("confined Windows filesystem locator");
+                Entry {
+                    target: profile,
+                    locator: normalized.identity_digest(),
+                    disposition: TerminalAuthorityDisposition::from_classes(
+                        classes.iter().copied(),
+                    ),
+                }
+            })
+            .collect()
+    });
+    imports
+        .iter()
+        .find(|entry| entry.target == target && entry.locator == locator)
+        .map(|entry| entry.disposition.clone())
+}
+
 impl AdmittedNativeProviders<'_> {
     pub fn check_isolated_execution_grant(
         &self,
@@ -121,6 +306,7 @@ impl AdmittedNativeProviders<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use build_providers::plans::BoundaryCallingPlanCommitment;
     use terminal_authority_receipts::{
         CheckedSyscallArgumentContractIdentity, SyscallTerminalMechanismIdentity,
         TerminalAuthorityClosureLeafOrigin,
@@ -168,5 +354,88 @@ mod tests {
                 .message
                 .contains("FilesystemContentRead")
         );
+    }
+
+    #[test]
+    fn windows_standard_streams_and_confined_private_filesystem_require_matching_grants() {
+        let target = TargetProfile::WindowsX64;
+        let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+        let requirement = identities.intern("Win::op");
+        let pe_leaf = |library: &[u8], export: &[u8], exercised: Option<&[Class]>| {
+            let locator = target::normalize_foreign_locator(
+                ForeignLocatorCandidate::PeByName {
+                    library: library.to_vec(),
+                    export: export.to_vec(),
+                },
+                target,
+            )
+            .unwrap();
+            let mechanism = NormalizedForeignTerminalMechanismIdentity::from_normalized_locator(
+                &locator,
+                BoundaryCallingPlanCommitment::from_digest([4; 32]),
+            );
+            TerminalAuthorityClosureLeaf::new(
+                build_providers::plans::ServiceSchemaDigest::from_digest([1; 32]),
+                requirement,
+                requirement,
+                build_providers::plans::ProviderPlanDigest::from_digest([2; 32]),
+                mechanism.into(),
+                TerminalAuthorityClosureLeafOrigin::SelectedBoundary,
+                exercised.map(|classes| {
+                    TerminalAuthorityDisposition::from_classes(classes.iter().copied())
+                }),
+                None,
+            )
+            .unwrap()
+        };
+        let without_input = IsolatedExecutionGrant::captured_process(target, false, false);
+        let with_input = IsolatedExecutionGrant::captured_process(target, true, false);
+        let with_private_fs = IsolatedExecutionGrant::captured_process(target, true, true);
+
+        let crt_read = pe_leaf(b"msvcrt.dll", b"_read", None);
+        let crt_write = pe_leaf(b"msvcrt.dll", b"_write", None);
+        let crt_setmode = pe_leaf(b"msvcrt.dll", b"_setmode", None);
+        assert!(
+            without_input
+                .check(&crt_read, "Streams::read")
+                .unwrap_err()
+                .message
+                .contains("ProcessInput")
+        );
+        with_input.check(&crt_read, "Streams::read").unwrap();
+        without_input.check(&crt_write, "Streams::write").unwrap();
+        without_input
+            .check(&crt_setmode, "Streams::setmode")
+            .unwrap();
+
+        let create_file = pe_leaf(
+            b"kernel32.dll",
+            b"CreateFileW",
+            Some(&PortableFilesystemAuthorityFacet::ALL.map(Class::from)),
+        );
+        assert!(
+            with_input
+                .check(&create_file, "WinFs::create_file")
+                .unwrap_err()
+                .message
+                .contains("Filesystem")
+        );
+        with_private_fs
+            .check(&create_file, "WinFs::create_file")
+            .unwrap();
+
+        // Unconfined Windows operations remain rejected even with private_filesystem = true.
+        for (library, export) in [
+            (b"kernel32.dll".as_slice(), b"CreatePipe".as_slice()),
+            (b"ntdll.dll", b"NtOpenFile"),
+            (b"kernel32.dll", b"GetCurrentProcessId"),
+        ] {
+            let rejected = pe_leaf(library, export, None);
+            assert!(
+                with_private_fs.check(&rejected, "Win::unconfined").is_err(),
+                "{} should stay rejected",
+                String::from_utf8_lossy(export)
+            );
+        }
     }
 }

@@ -615,3 +615,60 @@ machine build(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Pa
         "{report}"
     );
 }
+
+#[test]
+fn configured_group_service_providers_apply_independently_on_both_engines() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let target = host.target_name();
+    let kit_build = r#"use main.omg as kit;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "test_provider_kit" };
+    Build::select_provider::<|kit|::Reading, |kit|::DefaultReading>(builder, linux_x86_64);
+    Build::select_provider::<|kit|::Reading, |kit|::DefaultReading>(builder, linux_arm64);
+    Build::select_provider::<|kit|::Reading, |kit|::DefaultReading>(builder, macos_arm64);
+    Build::select_provider::<|kit|::Reading, |kit|::DefaultReading>(builder, windows_x86_64);
+    Build::select_provider::<|kit|::Reading, |kit|::DefaultReading>(builder, windows_arm64);
+}"#;
+    let kit_main =
+        include_str!("../fixtures/providers/run/registered_test_provider_selection/kit/main.omg");
+    let app_main =
+        include_str!("../fixtures/providers/run/registered_test_provider_selection/main.omg");
+    let app_build = format!(
+        r#"use main.omg as app;
+use {{test_provider_kit}}/main.omg as test_provider_kit;
+use {{omega}}/build/dependency.omg;
+
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "test_provider_selection" }};
+    let kit: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {{ location: "kit" }}));
+    Build::select_provider::<|test_provider_kit|::Reading, |test_provider_kit|::ApplicationReading>(builder, {target}, CompositionMode::Fused);
+    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+    let group: TestGroup = builder.tests.group::<|app|::Tests::reading>();
+    _ = builder.tests.group::<|app|::Tests::sibling>();
+    Build::select_provider::<|test_provider_kit|::Reading, |test_provider_kit|::GroupReading>(builder, {target}, group);
+}}"#
+    );
+    let scratch = project::stage(
+        "group-service-inputs",
+        &[
+            ("build.omg", &app_build),
+            ("main.omg", app_main),
+            ("kit/build.omg", kit_build),
+            ("kit/main.omg", kit_main),
+        ],
+    );
+    let output = project::omega(
+        scratch.path(),
+        &["build", "--compare-tests", "--target", target, "build.omg"],
+    );
+    let report = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{report}");
+    assert!(
+        report.contains("test `selected_group_uses_override` in group `Tests::reading`")
+            && report.contains("test `sibling_uses_default` in group `Tests::sibling`")
+            && report.matches("native/Psi comparison agrees").count() == 2,
+        "{report}"
+    );
+}

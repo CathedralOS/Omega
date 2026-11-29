@@ -59,7 +59,8 @@ pub use borrowed_storage::{
     NativeStorageRepetition,
 };
 pub use descriptor_io::{
-    DescriptorAbi, DescriptorOperation, descriptor_import, descriptor_import_identity,
+    DescriptorAbi, DescriptorOperation, descriptor_import, descriptor_import_by_digest,
+    descriptor_import_identity, descriptor_mode_import, descriptor_mode_import_by_digest,
     descriptor_system_call,
 };
 pub use host_numeric::{

@@ -1,9 +1,9 @@
 //! Prepare the registered products and their destinations before invoking the first guest.
 //! Execution consumes the same checked product used to report its bindings.
+use super::observation::{EngineError, EngineRun};
 use super::{
-    Artifact, CompileRequest, CompletedProduct, Diagnostic, EngineError,
-    InstallationEnvironmentAssumption, ProductStage, Program, RegisteredTests, Run, TargetProfile,
-    TestExecution, run_test,
+    Artifact, CompileRequest, CompletedProduct, Diagnostic, InstallationEnvironmentAssumption,
+    ProductStage, Program, RegisteredTests, TargetProfile, TestExecution, run_test,
 };
 use provider_admission::IsolatedExecutionGrant;
 use source_compiler::registered_tests::{TestEnginePolicy, TestRoot};
@@ -55,7 +55,7 @@ impl Destination {
         }
     }
 
-    pub(super) fn run<T>(self, invoke: impl FnOnce() -> Run<T>) -> Run<T> {
+    pub(super) fn run(self, invoke: impl FnOnce() -> EngineRun) -> EngineRun {
         if self.policy == TestEnginePolicy::Disabled {
             return Err(EngineError::Unavailable(
                 "explicitly disabled by the Build group".into(),
@@ -86,11 +86,20 @@ impl PlannedTest {
         request: TestExecution,
     ) -> Self {
         let linux = matches!(target, TargetProfile::LinuxX64 | TargetProfile::LinuxArm64);
-        let missing_adapter = (root.inputs.private_filesystem && !linux)
+        let windows_host_private_psi = cfg!(windows)
+            && matches!(
+                target,
+                TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
+            )
+            && TargetProfile::host_if_supported() == Some(target);
+        let psi_missing_adapter =
+            (root.inputs.private_filesystem && !linux && !windows_host_private_psi)
+                .then_some("the target has no private filesystem adapter");
+        let native_missing_adapter = (root.inputs.private_filesystem && !linux)
             .then_some("the target has no private filesystem adapter");
         let psi = Destination {
             policy: root.engines.psi,
-            unavailable: missing_adapter,
+            unavailable: psi_missing_adapter,
         };
         let native = match (request, root.engines.native) {
             (TestExecution::Interpret, TestEnginePolicy::Required) => Some(Destination {
@@ -101,7 +110,7 @@ impl PlannedTest {
             (_, policy) => Some(Destination {
                 policy,
                 unavailable: if TargetProfile::host_if_supported() == Some(target) {
-                    missing_adapter
+                    native_missing_adapter
                 } else {
                     Some("its target does not execute on this host")
                 },
@@ -121,7 +130,7 @@ impl PlannedTest {
                 Some(IsolatedExecutionGrant::captured_process(
                     target,
                     super::standard_input(&root.inputs, target).is_some(),
-                    root.inputs.private_filesystem && linux,
+                    root.inputs.private_filesystem && (linux || windows_host_private_psi),
                 ));
             let program = Program::CheckedSource {
                 publication: suite.compile(&root)?,
