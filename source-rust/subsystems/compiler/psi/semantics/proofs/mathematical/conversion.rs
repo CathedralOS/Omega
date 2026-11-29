@@ -58,20 +58,16 @@ pub fn weak_head_normalize_retaining(
     budget: &mut Budget,
     retained: &(impl Fn(u32) -> bool + ?Sized),
 ) -> Result<TermHandle, CoreError> {
-    let first_node = arena.node(term);
-    if !matches!(first_node, Term::Constant { .. }) && weak_head_focus(first_node).is_none() {
-        return Ok(term);
-    }
     let mut current = term;
     let mut frames = Vec::new();
     'normalize: loop {
         loop {
-            match arena.node(current) {
+            match arena.get(current) {
                 Term::Constant {
                     declaration,
                     levels,
                 } => {
-                    let index = *declaration;
+                    let index = declaration;
                     let Some(declaration) = signature.get(index) else {
                         return Err(CoreError::UnknownDeclaration {
                             declaration: index,
@@ -83,18 +79,12 @@ pub fn weak_head_normalize_retaining(
                     }
                     if let Some(body) = declaration.body {
                         budget.consume()?;
-                        if levels.is_empty() || arena.has_level_params(body) == Some(false) {
-                            current = body;
-                        } else {
-                            let levels = levels.clone();
-                            current =
-                                instantiate_levels(arena, body, &levels).map_err(|index| {
-                                    CoreError::UnboundLevelParameter {
-                                        index,
-                                        arity: declaration.level_arity,
-                                    }
-                                })?;
-                        }
+                        current = instantiate_levels(arena, body, &levels).map_err(|index| {
+                            CoreError::UnboundLevelParameter {
+                                index,
+                                arity: declaration.level_arity,
+                            }
+                        })?;
                     } else if let Some(recursor) = signature.get_recursor(index) {
                         let needed = recursor.total_args();
                         if frames.len() >= needed
@@ -105,10 +95,9 @@ pub fn weak_head_normalize_retaining(
                                     slot == 0 && matches!(arena.node(parent), Term::Apply { .. })
                                 })
                         {
-                            let levels = levels.clone();
                             let Term::Apply {
                                 argument: major, ..
-                            } = *arena.node(frames[frames.len() - needed].0)
+                            } = arena.get(frames[frames.len() - needed].0)
                             else {
                                 unreachable!()
                             };
@@ -130,8 +119,7 @@ pub fn weak_head_normalize_retaining(
                                     let mut expected_fn = current;
                                     let mut chain_ok = true;
                                     for i in (start..frames.len()).rev() {
-                                        if let Term::Apply { function, .. } =
-                                            *arena.node(frames[i].0)
+                                        if let Term::Apply { function, .. } = arena.get(frames[i].0)
                                             && function == expected_fn
                                         {
                                             expected_fn = frames[i].0;
@@ -145,7 +133,7 @@ pub fn weak_head_normalize_retaining(
                                 let mut rec_args = Vec::with_capacity(needed);
                                 for _ in 0..needed {
                                     let (parent, _) = frames.pop().unwrap();
-                                    let Term::Apply { argument, .. } = *arena.node(parent) else {
+                                    let Term::Apply { argument, .. } = arena.get(parent) else {
                                         unreachable!()
                                     };
                                     rec_args.push(argument);
@@ -168,7 +156,7 @@ pub fn weak_head_normalize_retaining(
                         break;
                     }
                 }
-                node => match weak_head_focus(node) {
+                _ => match weak_head_focus(arena.node(current)) {
                     Some((child, slot)) => {
                         frames.push((current, slot));
                         current = child;
@@ -178,51 +166,43 @@ pub fn weak_head_normalize_retaining(
             }
         }
         while let Some((parent, slot)) = frames.pop() {
-            match (arena.node(parent), arena.node(current)) {
+            match (arena.get(parent), arena.get(current)) {
                 (Term::Apply { argument, .. }, Term::Lambda { body, .. }) => {
-                    let (body, argument) = (*body, *argument);
                     budget.consume()?;
                     current = substitute(arena, body, argument);
                     continue 'normalize;
                 }
                 (Term::Fst { .. }, Term::Pair { first, .. }) => {
-                    let first = *first;
                     budget.consume()?;
                     current = first;
                     continue 'normalize;
                 }
                 (Term::Snd { .. }, Term::Pair { second, .. }) => {
-                    let second = *second;
                     budget.consume()?;
                     current = second;
                     continue 'normalize;
                 }
                 (Term::CaseTwo { zero_branch, .. }, Term::TwoZero) => {
-                    let zero_branch = *zero_branch;
                     budget.consume()?;
                     current = zero_branch;
                     continue 'normalize;
                 }
                 (Term::CaseTwo { one_branch, .. }, Term::TwoOne) => {
-                    let one_branch = *one_branch;
                     budget.consume()?;
                     current = one_branch;
                     continue 'normalize;
                 }
                 (Term::IdElim { base, .. }, Term::Refl { .. }) => {
-                    let base = *base;
                     budget.consume()?;
                     current = base;
                     continue 'normalize;
                 }
                 (Term::SquashElim { function, .. }, Term::SquashIntro { value, .. }) => {
-                    let (function, value) = (*function, *value);
                     budget.consume()?;
                     current = arena.insert(row!(Apply => function => value));
                     continue 'normalize;
                 }
                 (Term::BoxElim { body, .. }, Term::BoxIntro { value, .. }) => {
-                    let (body, value) = (*body, *value);
                     budget.consume()?;
                     current = arena.insert(row!(Apply => body => value));
                     continue 'normalize;

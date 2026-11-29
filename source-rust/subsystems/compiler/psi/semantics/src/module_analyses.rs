@@ -503,6 +503,8 @@ pub struct ReusableModuleAnalyses {
     tracks_native_addresses: bool,
     machine_slots: MachineSlots,
     rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
+    replays: Option<crate::descriptors::replay::module_summaries::ReusableSummaries>,
+    fences: crate::plain_affine::ReusableCallFences,
     type_permissions: crate::plain_affine::TypePermissions,
     clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
     callable_values: OnceLock<Result<CallableValueRows, CallableValuePreparationError>>,
@@ -552,6 +554,11 @@ impl<'m> ModuleAnalyses<'m> {
             tracks_native_addresses: self.tracks_native_addresses,
             machine_slots: self.machine_slots,
             rows: self.rows,
+            replays: self
+                .replays
+                .into_inner()
+                .map(ModuleSummaries::into_reusable),
+            fences: self.fences.into_reusable(),
             type_permissions: self.type_permissions,
             clause_operations: self.clause_operations,
             callable_values: self.callable_values,
@@ -561,7 +568,8 @@ impl<'m> ModuleAnalyses<'m> {
 
     /// Rebind detached caches to `module` after editing only `mutated_slots`
     /// (indices into `module.machines`). Unedited machines keep their adapted
-    /// descriptor rows; edited slots are cleared and given a fresh family ID.
+    /// descriptor rows and unaffected borrowed-storage summaries; edited slots
+    /// are cleared and given a fresh family ID.
     pub fn from_reusable(
         module: &'m TerminalModule,
         mut carried: ReusableModuleAnalyses,
@@ -574,6 +582,18 @@ impl<'m> ModuleAnalyses<'m> {
             if let Some(family) = family.get_mut() {
                 family.invalidate_slots(mutated_slots);
             }
+        }
+        let replays = OnceLock::new();
+        if let Some(reusable_replays) = carried.replays
+            && let Some(family) =
+                carried.rows[kind_index(DescriptorSlotKind::BorrowedStorage)].get()
+        {
+            let _ = replays.set(ModuleSummaries::from_reusable(
+                module,
+                family.identity,
+                reusable_replays,
+                mutated_slots,
+            ));
         }
         let roster = carried
             .machine_slots
@@ -591,8 +611,12 @@ impl<'m> ModuleAnalyses<'m> {
             dynamic_slots: OnceLock::new(),
             clause_operations: carried.clause_operations,
             rows: carried.rows,
-            replays: OnceLock::new(),
-            fences: crate::plain_affine::CallFences::new(module),
+            replays,
+            fences: crate::plain_affine::CallFences::from_reusable(
+                module,
+                carried.fences,
+                mutated_slots,
+            ),
             type_permissions: carried.type_permissions,
             callable_values: carried.callable_values,
             package_sites: carried.package_sites,

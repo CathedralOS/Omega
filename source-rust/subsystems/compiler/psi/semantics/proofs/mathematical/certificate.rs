@@ -1,11 +1,11 @@
 mod batch {
     use super::MathematicalCertificate;
-    use crate::substitution::FastHashMap;
     use crate::term::MAX_SUBTERMS;
     use crate::{
         Budget, Context, CoreError, Declaration, Signature, Term, TermArena, TermHandle,
         check_signature,
     };
+    use std::collections::HashMap;
 
     #[derive(Debug)]
     pub struct MathematicalCertificateBatchError {
@@ -88,7 +88,7 @@ mod batch {
         }
 
         let mut canonical = vec![TermHandle::invalid(); visited.len()];
-        let mut syntax = FastHashMap::with_capacity_and_hasher(postorder.len(), Default::default());
+        let mut syntax = HashMap::with_capacity(postorder.len());
         for handle in postorder {
             let node = arena.node(handle);
             let slots = node.subterms();
@@ -100,18 +100,11 @@ mod batch {
             }
             let shared = if changed {
                 let term = node.with_children(&children[..slots.len()]);
-                if let Some(&existing) = syntax.get(&term) {
-                    existing
-                } else {
-                    let inserted = arena.insert(term.clone());
-                    syntax.insert(term, inserted);
-                    inserted
-                }
-            } else if let Some(&existing) = syntax.get(node) {
-                existing
+                *syntax
+                    .entry(term)
+                    .or_insert_with_key(|term| arena.insert(term.clone()))
             } else {
-                syntax.insert(node.clone(), handle);
-                handle
+                *syntax.entry(node.clone()).or_insert(handle)
             };
             canonical[handle.arena_index() as usize] = shared;
         }
@@ -131,13 +124,13 @@ mod batch {
 
     struct ImportedTerms<'arena> {
         arena: &'arena mut TermArena,
-        by_syntax: FastHashMap<Term, TermHandle>,
+        by_syntax: HashMap<Term, TermHandle>,
     }
     impl<'arena> ImportedTerms<'arena> {
         fn new(arena: &'arena mut TermArena) -> Self {
             Self {
                 arena,
-                by_syntax: FastHashMap::default(),
+                by_syntax: HashMap::new(),
             }
         }
 
@@ -146,7 +139,7 @@ mod batch {
             source: &TermArena,
             certificate: &MathematicalCertificate,
         ) -> Result<MathematicalCertificate, CoreError> {
-            let mut local = FastHashMap::default();
+            let mut local = HashMap::new();
             Ok(MathematicalCertificate {
                 signature: certificate
                     .signature
@@ -177,7 +170,7 @@ mod batch {
             &mut self,
             source: &TermArena,
             handle: TermHandle,
-            local: &mut FastHashMap<TermHandle, Option<TermHandle>>,
+            local: &mut HashMap<TermHandle, Option<TermHandle>>,
         ) -> Result<TermHandle, CoreError> {
             enum Pending {
                 Enter(TermHandle),

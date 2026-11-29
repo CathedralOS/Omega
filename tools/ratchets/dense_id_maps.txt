@@ -46,6 +46,7 @@
 5 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation.rs
 2 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules.rs
 6 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof.rs
+1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/certificate.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/signature.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/access/access_ram_origins.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/control_graph.rs

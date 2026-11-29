@@ -34,6 +34,12 @@ use terminal_psi::{OperationKind, StructuralTypeDeclaration, TerminalModule};
 /// family. That table serves only rows the family shares: the bundle adapted
 /// them from the module it borrows, which nothing can edit while the bundle
 /// exists.
+pub(crate) struct ReusableSummaries {
+    machines: Vec<MachineId>,
+    dynamic: Vec<MachineId>,
+    published: Vec<OnceLock<PublishedSummary>>,
+}
+
 pub struct ModuleSummaries<'m> {
     types: &'m [StructuralTypeDeclaration],
     nominal_calls: &'m [NominalCallType],
@@ -109,6 +115,90 @@ impl<'m> ModuleSummaries<'m> {
         Self {
             family: Some(family),
             ..Self::borrowed_storage(module, &[])
+        }
+    }
+
+    /// Detach the lifetime-free summary cache before editing specific machine
+    /// bodies in place.
+    pub(crate) fn into_reusable(self) -> ReusableSummaries {
+        ReusableSummaries {
+            machines: self.machines,
+            dynamic: self.dynamic,
+            published: self.published,
+        }
+    }
+
+    /// Rebind detached summaries to `module` after editing only `mutated_slots`.
+    /// Every mutated machine and any cached summary whose recorded replay callees
+    /// transitively reach a mutated machine are cleared; unaffected summaries stay
+    /// valid for the new row family.
+    pub(crate) fn from_reusable(
+        module: &'m TerminalModule,
+        family: RowFamilyIdentity,
+        mut carried: ReusableSummaries,
+        mutated_slots: &[usize],
+    ) -> Self {
+        if !mutated_slots.is_empty() {
+            let mut invalidated = vec![false; carried.machines.len()];
+            let mut any_invalidated = false;
+            for &slot in mutated_slots {
+                if let Some(machine) = module.machines.get(slot) {
+                    let id = machine.id;
+                    let has_dynamic = machine
+                        .operations()
+                        .any(|op| matches!(op.kind, OperationKind::CallDynamic { .. }));
+                    match carried.dynamic.binary_search(&id) {
+                        Ok(pos) if !has_dynamic => {
+                            carried.dynamic.remove(pos);
+                        }
+                        Err(pos) if has_dynamic => {
+                            carried.dynamic.insert(pos, id);
+                        }
+                        _ => {}
+                    }
+                    if let Ok(rank) = carried.machines.binary_search(&id)
+                        && !invalidated[rank]
+                    {
+                        invalidated[rank] = true;
+                        any_invalidated = true;
+                    }
+                }
+            }
+            if any_invalidated {
+                let mut changed = true;
+                while changed {
+                    changed = false;
+                    for (rank, slot) in carried.published.iter().enumerate() {
+                        if invalidated[rank] {
+                            continue;
+                        }
+                        if let Some(entry) = slot.get()
+                            && entry.callees.iter().any(|callee| {
+                                carried
+                                    .machines
+                                    .binary_search(callee)
+                                    .is_ok_and(|r| invalidated[r])
+                            })
+                        {
+                            invalidated[rank] = true;
+                            changed = true;
+                        }
+                    }
+                }
+                for (rank, slot) in carried.published.iter_mut().enumerate() {
+                    if invalidated[rank] {
+                        *slot = OnceLock::new();
+                    }
+                }
+            }
+        }
+        Self {
+            types: &module.types.structural_types,
+            nominal_calls: &[],
+            family: Some(family),
+            machines: carried.machines,
+            dynamic: carried.dynamic,
+            published: carried.published,
         }
     }
 

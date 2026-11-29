@@ -233,7 +233,8 @@ pub fn infer_type(
     term: TermHandle,
     budget: &mut Budget,
 ) -> Result<TermHandle, CoreError> {
-    match arena.node(term) {
+    let node = arena.get(term);
+    match node {
         Term::Pi { .. }
         | Term::Sigma { .. }
         | Term::Squash { .. }
@@ -252,18 +253,18 @@ pub fn infer_type(
         | Term::BoxElim { .. }
         | Term::SquashElim { .. }
         | Term::IdElim { .. } => judgments::infer(arena, context, term, budget),
-        _ => infer_leaf_type(arena, context, term),
+        node => infer_leaf_type(arena, context, node),
     }
 }
 
 fn infer_leaf_type(
     arena: &mut TermArena,
     context: &Context,
-    term: TermHandle,
+    node: Term,
 ) -> Result<TermHandle, CoreError> {
-    match arena.node(term) {
+    match node {
         Term::Dummy => Err(CoreError::DummyTerm),
-        &Term::Variable(index) => context
+        Term::Variable(index) => context
             .lookup(arena, index)
             .ok_or(CoreError::UnboundVariable {
                 index,
@@ -296,10 +297,9 @@ fn infer_leaf_type(
         Term::TwoZero | Term::TwoOne => Ok(arena.insert(Term::Two)),
         Term::Empty => Ok(arena.insert(Term::Sort(Sort::Strict(Level::Constant(0))))),
         Term::Constant {
-            declaration,
+            declaration: index,
             levels,
         } => {
-            let index = *declaration;
             let signature = context.signature();
             let Some(declaration) = signature.get(index) else {
                 return Err(CoreError::UnknownDeclaration {
@@ -314,13 +314,9 @@ fn infer_leaf_type(
                     supplied: levels.len(),
                 });
             }
-            for level in levels {
+            for level in &levels {
                 check_level(context.level_arity(), level)?;
             }
-            if levels.is_empty() || arena.has_level_params(declaration.ty) == Some(false) {
-                return Ok(declaration.ty);
-            }
-            let levels = levels.clone();
             instantiate_levels(arena, declaration.ty, &levels).map_err(|index| {
                 CoreError::UnboundLevelParameter {
                     index,
@@ -392,8 +388,9 @@ pub(crate) fn box_body_type(
 mod judgments {
     use super::{Context, CoreError, box_body_type, infer_leaf_type, inferred_sort};
     use crate::conversion::{Budget, weak_head_normalize};
-    use crate::substitution::{FastHashMap, shift, substitute};
+    use crate::substitution::{shift, substitute};
     use crate::term::{Sort, Term, TermArena, TermHandle};
+    use std::collections::HashMap;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     struct InferenceScope(usize);
@@ -404,10 +401,9 @@ mod judgments {
     #[derive(Default)]
     struct InferredTypes {
         initial_bindings: usize,
-        scopes: FastHashMap<(InferenceScope, TermHandle), InferenceScope>,
+        scopes: HashMap<(InferenceScope, TermHandle), InferenceScope>,
         active_bindings: Vec<(TermHandle, InferenceScope)>,
-        scope_zero: Vec<Option<(u32, TermHandle)>>,
-        types: FastHashMap<(InferenceScope, TermHandle), TermHandle>,
+        types: HashMap<(InferenceScope, TermHandle), TermHandle>,
     }
 
     impl InferredTypes {
@@ -415,33 +411,6 @@ mod judgments {
             Self {
                 initial_bindings: context.len(),
                 ..Self::default()
-            }
-        }
-
-        #[inline]
-        fn get(&self, scope: InferenceScope, term: TermHandle) -> Option<TermHandle> {
-            if scope.0 == 0 {
-                let (generation, ty) = self
-                    .scope_zero
-                    .get(term.arena_index() as usize)
-                    .copied()
-                    .flatten()?;
-                (generation == term.generation()).then_some(ty)
-            } else {
-                self.types.get(&(scope, term)).copied()
-            }
-        }
-
-        #[inline]
-        fn insert(&mut self, scope: InferenceScope, term: TermHandle, ty: TermHandle) {
-            if scope.0 == 0 {
-                let slot = term.arena_index() as usize;
-                if slot >= self.scope_zero.len() {
-                    self.scope_zero.resize(slot + 1, None);
-                }
-                self.scope_zero[slot] = Some((term.generation(), ty));
-            } else {
-                self.types.insert((scope, term), ty);
             }
         }
 
@@ -797,9 +766,6 @@ mod judgments {
                 shared_type,
                 retained,
             } = query;
-            if left == right {
-                return Ok(Step::Complete(true));
-            }
             Ok(match (arena.get(left), arena.get(right)) {
                 (Term::Sort(left), Term::Sort(right)) => Step::Complete(sorts_equal(&left, &right)),
                 (Term::Two, Term::Two)
@@ -1924,7 +1890,7 @@ mod judgments {
                 } else {
                     inferred_types.scope(&context)
                 };
-                if let Some(ty) = inferred_types.get(scope, term) {
+                if let Some(&ty) = inferred_types.types.get(&(scope, term)) {
                     current = Operation::ReusedInference(ty);
                 } else {
                     pending.push(Pending::RememberInference { scope, term });
@@ -1938,16 +1904,12 @@ mod judgments {
                     continue;
                 }
                 Operation::Convert(query) => {
-                    if query.terms.left == query.terms.right {
-                        JudgmentValue::Converted(true)
-                    } else {
-                        pending.push(Pending::ConversionScope {
-                            prefix: context.bindings.len(),
-                        });
-                        pending.push(Pending::Conversion(comparison::Work::SharedSort(query)));
-                        current = Operation::Infer(query.shared_type);
-                        continue;
-                    }
+                    pending.push(Pending::ConversionScope {
+                        prefix: context.bindings.len(),
+                    });
+                    pending.push(Pending::Conversion(comparison::Work::SharedSort(query)));
+                    current = Operation::Infer(query.shared_type);
+                    continue;
                 }
                 Operation::Check { term, expected } => {
                     pending.push(Pending::CheckExpected { term, expected });
@@ -2010,7 +1972,7 @@ mod judgments {
                     current = Operation::Infer(term);
                     continue;
                 }
-                Operation::Infer(term) => JudgmentValue::Inferred(match *arena.node(term) {
+                Operation::Infer(term) => JudgmentValue::Inferred(match arena.get(term) {
                     Term::Pi { domain, codomain } => {
                         pending.push(Pending::FormationDomain {
                             formation: Formation::Pi,
@@ -2175,14 +2137,14 @@ mod judgments {
                         current = Operation::Infer(proof);
                         continue;
                     }
-                    _ => infer_leaf_type(arena, &context, term)?,
+                    node => infer_leaf_type(arena, &context, node)?,
                 }),
             };
             loop {
                 match pending.pop() {
                     Some(Pending::RememberInference { scope, term }) => {
                         let ty = value.require_inferred();
-                        inferred_types.insert(scope, term, ty);
+                        inferred_types.types.insert((scope, term), ty);
                         value = JudgmentValue::Inferred(ty);
                     }
                     Some(Pending::ConversionType(query)) => {

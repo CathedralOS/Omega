@@ -1,40 +1,4 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
-
-#[derive(Default)]
-pub(crate) struct FastHasher(u64);
-
-impl Hasher for FastHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x517cc1b727220a95);
-        }
-    }
-
-    #[inline]
-    fn write_u32(&mut self, i: u32) {
-        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517cc1b727220a95);
-    }
-
-    #[inline]
-    fn write_u64(&mut self, i: u64) {
-        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517cc1b727220a95);
-    }
-
-    #[inline]
-    fn write_usize(&mut self, i: usize) {
-        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517cc1b727220a95);
-    }
-}
-
-pub(crate) type FastHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
 
 use super::term::{Level, MAX_SUBTERMS, Sort, Term, TermArena, TermHandle, instantiate_level};
 
@@ -237,17 +201,6 @@ enum Work {
     Finish { term: TermHandle, scope: u32 },
 }
 
-#[derive(Default)]
-struct RemapScratch {
-    pending: Vec<Work>,
-    values: Vec<TermHandle>,
-    mapped: FastHashMap<(TermHandle, u32), TermHandle>,
-}
-
-std::thread_local! {
-    static REMAP_SCRATCH: RefCell<RemapScratch> = RefCell::new(RemapScratch::default());
-}
-
 fn remap(
     arena: &mut TermArena,
     root: TermHandle,
@@ -257,33 +210,9 @@ fn remap(
     if operation.preserves(arena, root, scope) {
         return Ok(root);
     }
-    REMAP_SCRATCH.with(|cell| {
-        if let Ok(mut scratch) = cell.try_borrow_mut() {
-            let result = remap_with_scratch(arena, root, scope, operation, &mut scratch);
-            scratch.pending.clear();
-            scratch.values.clear();
-            scratch.mapped.clear();
-            result
-        } else {
-            let mut scratch = RemapScratch::default();
-            remap_with_scratch(arena, root, scope, operation, &mut scratch)
-        }
-    })
-}
-
-fn remap_with_scratch(
-    arena: &mut TermArena,
-    root: TermHandle,
-    scope: u32,
-    operation: Remapping<'_>,
-    scratch: &mut RemapScratch,
-) -> Result<TermHandle, u32> {
-    let RemapScratch {
-        pending,
-        values,
-        mapped,
-    } = scratch;
-    pending.push(Work::Enter { term: root, scope });
+    let mut pending = vec![Work::Enter { term: root, scope }];
+    let mut values = Vec::new();
+    let mut mapped = HashMap::new();
     while let Some(work) = pending.pop() {
         match work {
             Work::Enter { term, scope } => {

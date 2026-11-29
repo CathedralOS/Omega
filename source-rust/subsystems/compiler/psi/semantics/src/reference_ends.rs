@@ -137,19 +137,132 @@ fn candidates_with(
     };
     let per_machine: Vec<Result<Candidates, Error>> =
         if worker_budget::current_workers() > 1 && active_count >= 2 {
+            use crate::descriptor_results::DescriptorInvocationTarget;
             use rayon::prelude::*;
-            module
-                .machines
-                .par_iter()
-                .zip(needs_analysis.par_iter())
-                .with_max_len(1)
-                .map(|(machine, &active)| {
-                    if !active {
-                        return Ok(Candidates::new());
+
+            // Partition active machines into callee-first waves so each wave's
+            // workers read already-published callee summaries from the shared
+            // bundle instead of redundantly replaying transitive callees.
+            let n = module.machines.len();
+            let mut slot_by_id = vec![None; n + 1];
+            for (slot, machine) in module.machines.iter().enumerate() {
+                if let Some(entry) = slot_by_id.get_mut(machine.id.get() as usize) {
+                    *entry = Some(slot);
+                }
+            }
+            let mut callees: Vec<Vec<usize>> = vec![Vec::new(); n];
+            let mut callers: Vec<Vec<usize>> = vec![Vec::new(); n];
+            for (slot, machine) in module.machines.iter().enumerate() {
+                if !needs_analysis[slot] {
+                    continue;
+                }
+                let Some(prepared) = graph.machine(machine.id) else {
+                    continue;
+                };
+                let row_callees = &mut callees[slot];
+                let mut add_callee = |target: MachineId| {
+                    if let Some(&Some(callee_slot)) = slot_by_id.get(target.get() as usize)
+                        && callee_slot != slot
+                        && needs_analysis[callee_slot]
+                    {
+                        row_callees.push(callee_slot);
                     }
-                    compute_machine(machine, &mut fresh_analysis())
-                })
-                .collect()
+                };
+                for (_, call) in prepared.known_invocations() {
+                    match &call.target {
+                        DescriptorInvocationTarget::Machine(id) => add_callee(*id),
+                        DescriptorInvocationTarget::Public {
+                            effects_machine,
+                            realizations,
+                            ..
+                        } => {
+                            effects_machine
+                                .iter()
+                                .chain(realizations)
+                                .copied()
+                                .for_each(&mut add_callee);
+                        }
+                        DescriptorInvocationTarget::Provider { .. }
+                        | DescriptorInvocationTarget::PrepareWorker { .. } => {}
+                    }
+                }
+                row_callees.sort_unstable();
+                row_callees.dedup();
+                for &callee_slot in row_callees.iter() {
+                    callers[callee_slot].push(slot);
+                }
+            }
+            let mut remaining_callees: Vec<usize> = callees.iter().map(Vec::len).collect();
+            let mut frontier: Vec<usize> = (0..n)
+                .filter(|&slot| needs_analysis[slot] && remaining_callees[slot] == 0)
+                .collect();
+            let mut scheduled = vec![false; n];
+            let mut waves: Vec<Vec<usize>> = Vec::new();
+            while !frontier.is_empty() {
+                let mut next = Vec::new();
+                for &slot in &frontier {
+                    scheduled[slot] = true;
+                    for &caller_slot in &callers[slot] {
+                        remaining_callees[caller_slot] -= 1;
+                        if remaining_callees[caller_slot] == 0 {
+                            next.push(caller_slot);
+                        }
+                    }
+                }
+                waves.push(frontier);
+                frontier = next;
+            }
+            let cyclic_tail: Vec<usize> = (0..n)
+                .filter(|&slot| needs_analysis[slot] && !scheduled[slot])
+                .collect();
+
+            let mut results: Vec<Result<Candidates, Error>> =
+                (0..n).map(|_| Ok(Candidates::new())).collect();
+            for wave in waves {
+                let wave_results: Vec<(usize, Result<Candidates, Error>)> = if wave.len() >= 2 {
+                    wave.into_par_iter()
+                        .with_max_len(1)
+                        .map_init(fresh_analysis, |analysis, slot| {
+                            let res = compute_machine(&module.machines[slot], analysis);
+                            analysis.release_storage_snapshots();
+                            (slot, res)
+                        })
+                        .collect()
+                } else {
+                    let mut analysis = fresh_analysis();
+                    wave.into_iter()
+                        .map(|slot| {
+                            let res = compute_machine(&module.machines[slot], &mut analysis);
+                            analysis.release_storage_snapshots();
+                            (slot, res)
+                        })
+                        .collect()
+                };
+                for (slot, res) in wave_results {
+                    results[slot] = res;
+                }
+            }
+            if cyclic_tail.len() >= 2 {
+                let tail_results: Vec<(usize, Result<Candidates, Error>)> = cyclic_tail
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map_init(fresh_analysis, |analysis, slot| {
+                        let res = compute_machine(&module.machines[slot], analysis);
+                        analysis.release_storage_snapshots();
+                        (slot, res)
+                    })
+                    .collect();
+                for (slot, res) in tail_results {
+                    results[slot] = res;
+                }
+            } else if !cyclic_tail.is_empty() {
+                let mut analysis = fresh_analysis();
+                for slot in cyclic_tail {
+                    results[slot] = compute_machine(&module.machines[slot], &mut analysis);
+                    analysis.release_storage_snapshots();
+                }
+            }
+            results
         } else {
             let mut analysis = fresh_analysis();
             module
@@ -160,7 +273,9 @@ fn candidates_with(
                     if !active {
                         Ok(Candidates::new())
                     } else {
-                        compute_machine(machine, &mut analysis)
+                        let res = compute_machine(machine, &mut analysis);
+                        analysis.release_storage_snapshots();
+                        res
                     }
                 })
                 .collect()
