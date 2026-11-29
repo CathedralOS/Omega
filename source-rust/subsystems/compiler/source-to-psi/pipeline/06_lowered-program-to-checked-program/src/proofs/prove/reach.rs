@@ -50,16 +50,33 @@ impl Prover<'_> {
     pub(crate) fn beyond_rules(&self, goal: &Proposition, unreached: &[ValueId]) -> bool {
         let mut pending = Vec::new();
         goal.visit_value_ids(|value| pending.push(value));
-        self.any_beyond_rules(pending, unreached)
+        let exposed = pending.clone();
+        self.any_beyond_rules(pending, &exposed, unreached)
     }
 
     /// `beyond_rules` for one value: whether its interval is one the rules
     /// do not reach.
     pub(crate) fn value_beyond_rules(&self, value: ValueId, unreached: &[ValueId]) -> bool {
-        self.any_beyond_rules(vec![value], unreached)
+        self.any_beyond_rules(vec![value], &[value], unreached)
     }
 
-    fn any_beyond_rules(&self, mut pending: Vec<ValueId>, unreached: &[ValueId]) -> bool {
+    /// `beyond_rules` for one crossing value when `exposed` lists every value
+    /// crossing the same boundary.
+    pub(crate) fn crossing_beyond_rules(
+        &self,
+        value: ValueId,
+        exposed: &[ValueId],
+        unreached: &[ValueId],
+    ) -> bool {
+        self.any_beyond_rules(vec![value], exposed, unreached)
+    }
+
+    fn any_beyond_rules(
+        &self,
+        mut pending: Vec<ValueId>,
+        exposed: &[ValueId],
+        unreached: &[ValueId],
+    ) -> bool {
         // A block predicate retains its independently available conjuncts.
         // Read their defining equalities too, without treating an alternative
         // inside a disjunction as an unconditional definition.
@@ -94,6 +111,9 @@ impl Prover<'_> {
                     if !matches!(subject, ScalarTerm::Value { id, .. } if *id == value) {
                         continue;
                     }
+                    if self.exact_low_bit_mask(definition, axiom, exposed, unreached) {
+                        continue;
+                    }
                     // A checked arrival can retain an exact operation's
                     // denotation inside its predicate. Moving that equation
                     // from an operation axiom to a block assumption does not
@@ -114,6 +134,105 @@ impl Prover<'_> {
             }
         }
         false
+    }
+
+    /// Whether `definition` defines `value` as `input & mask` (or `mask &
+    /// input`) where `mask` is a contiguous nonnegative low-bit mask `2^k - 1`
+    /// and `input` is an unconstrained scalar input that appears in
+    /// `self.facts` only under this exact `input & mask` expression (and never
+    /// in `exposed`). Under those conditions every value in `[0, mask]` is
+    /// realized by `input = v` with no side correlations, so the interval
+    /// `[0, mask]` the bitwise-AND rules establish is exact.
+    fn exact_low_bit_mask(
+        &self,
+        definition: &ScalarTerm,
+        axiom: Option<usize>,
+        exposed: &[ValueId],
+        unreached: &[ValueId],
+    ) -> bool {
+        let ScalarTerm::IntegerBitwiseAnd {
+            scalar_type,
+            left,
+            right,
+        } = definition
+        else {
+            return false;
+        };
+        if scalar_type.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
+            || scalar_type.is_address()
+        {
+            return false;
+        }
+        let literal_mask = |term: &ScalarTerm, at_axiom: Option<usize>| -> Option<u128> {
+            let raw = if let Some((_, literal)) = term.integer_value() {
+                literal
+            } else if let Some(axiom_index) = at_axiom
+                && let Some(landing) = self.landing(term, axiom_index)
+                && let Proposition::Equal(_, literal) = &self.axioms[landing]
+            {
+                literal.integer_value()?.1
+            } else {
+                return None;
+            };
+            let mask = match raw {
+                semantic_vocabulary::IntegerValue::Unsigned(v) => v,
+                semantic_vocabulary::IntegerValue::Signed(v) if v >= 0 => v as u128,
+                semantic_vocabulary::IntegerValue::Signed(_) => return None,
+            };
+            (mask.wrapping_add(1) & mask == 0).then_some(mask)
+        };
+        let (input, mask) = match (left.as_ref(), right.as_ref()) {
+            (ScalarTerm::Value { id, .. }, other) => {
+                let Some(mask) = literal_mask(other, axiom) else {
+                    return false;
+                };
+                (*id, mask)
+            }
+            (other, ScalarTerm::Value { id, .. }) => {
+                let Some(mask) = literal_mask(other, axiom) else {
+                    return false;
+                };
+                (*id, mask)
+            }
+            _ => return false,
+        };
+        if !self.values.is_scalar_input(input)
+            || unreached.contains(&input)
+            || exposed.contains(&input)
+        {
+            return false;
+        }
+        for fact in &self.facts {
+            let mut total_uses = 0usize;
+            fact.proposition().visit_value_ids(|id| {
+                if id == input {
+                    total_uses += 1;
+                }
+            });
+            if total_uses == 0 {
+                continue;
+            }
+            let mut masked_uses = 0usize;
+            fact.proposition().visit_scalar_terms(|term| {
+                if let ScalarTerm::IntegerBitwiseAnd {
+                    scalar_type: ty,
+                    left,
+                    right,
+                } = term
+                    && ty == scalar_type
+                    && ((matches!(left.as_ref(), ScalarTerm::Value { id, .. } if *id == input)
+                        && literal_mask(right, fact.axiom) == Some(mask))
+                        || (matches!(right.as_ref(), ScalarTerm::Value { id, .. } if *id == input)
+                            && literal_mask(left, fact.axiom) == Some(mask)))
+                {
+                    masked_uses += 1;
+                }
+            });
+            if masked_uses != total_uses {
+                return false;
+            }
+        }
+        true
     }
 
     /// Whether the rules give the result of `definition`, the operation

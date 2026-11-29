@@ -997,7 +997,7 @@ fn derived(
         crate::prove::Prover::new(context, &assumptions, &axioms, &tables.values, activity);
     for (name, here) in crossing {
         if let ScalarTerm::Value { id: formal, .. } = name
-            && prover.value_beyond_rules(*here, beyond)
+            && prover.crossing_beyond_rules(*here, &crossing_values, beyond)
         {
             found.unreached.push(*formal);
         }

@@ -99,9 +99,11 @@ There is one row per block; multiple assertions form a conjunction. Predicate
 scope contains immutable scalar machine formals, destination scalar parameters,
 and scalar storage observations rooted at machine structural parameters or that
 destination's own structural parameters. A predicate the checker infers also
-has in scope each block parameter whose binding dominates the destination and
-each integer operation result whose definition does. This includes exact
-integer snapshots established on the normal return of a dominating call.
+has in scope each block parameter whose binding dominates the destination,
+each integer operation result whose definition does, and each dominating
+Boolean result that is not defined by a pure scalar comparison (external calls,
+byte-view comparisons and predicates, and Boolean field reads). This includes
+exact integer snapshots established on the normal return of a dominating call.
 Every arrival passes their definition, so guards over these values can cross
 the join that `&&` lowers to. Each later read still needs its own reaching
 storage version. An operation-created place, another

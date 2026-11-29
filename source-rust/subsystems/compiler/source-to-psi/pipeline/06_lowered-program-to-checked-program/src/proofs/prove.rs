@@ -4324,6 +4324,61 @@ impl<'a> Prover<'a> {
                         steps.push((divisor, below, true));
                     }
                 }
+                // `a & b <= a` and `a & b <= b` whenever the kernel's pointwise
+                // bitwise decision establishes the order (all unsigned fixed
+                // integers; signed integers for a nonnegative literal operand).
+                // Applies uniformly to operation axioms and join/contract
+                // equalities so masked bounds survive joins without new rules.
+                Proposition::Equal(left_side, right_side)
+                    if matches!(left_side, ScalarTerm::IntegerBitwiseAnd { .. })
+                        || matches!(right_side, ScalarTerm::IntegerBitwiseAnd { .. }) =>
+                {
+                    let (expression, reverse) = if left_side == at
+                        && matches!(right_side, ScalarTerm::IntegerBitwiseAnd { .. })
+                    {
+                        (right_side, false)
+                    } else if right_side == at
+                        && matches!(left_side, ScalarTerm::IntegerBitwiseAnd { .. })
+                    {
+                        (left_side, true)
+                    } else {
+                        continue;
+                    };
+                    let ScalarTerm::IntegerBitwiseAnd { left, right, .. } = expression else {
+                        unreachable!();
+                    };
+                    let mut at_le_expr: Option<ProofNode> = None;
+                    for operand in [left.as_ref(), right.as_ref()] {
+                        if !matches!(operand, ScalarTerm::Value { .. }) || operand == at {
+                            continue;
+                        }
+                        let Some(expr_le_operand) = self.closed(Proposition::LessOrEqual(
+                            expression.clone(),
+                            operand.clone(),
+                        )) else {
+                            continue;
+                        };
+                        let relation = match &at_le_expr {
+                            Some(proof) => proof.clone(),
+                            None => {
+                                let eq = self.facts[index].proof(&self.facts);
+                                let weakened = if reverse {
+                                    flip(eq).and_then(weaken)
+                                } else {
+                                    weaken(eq)
+                                };
+                                let Ok(proof) = weakened else {
+                                    break;
+                                };
+                                at_le_expr = Some(proof.clone());
+                                proof
+                            }
+                        };
+                        if let Ok(chained) = chain(relation, expr_le_operand) {
+                            steps.push((operand.clone(), chained, false));
+                        }
+                    }
+                }
                 // Guards and contracts often state arithmetic directly, such as
                 // `index + 1 < out.length` or `index <= out.length - 1`, without an
                 // SSA value naming the sum or difference in the callee.
@@ -4679,7 +4734,12 @@ impl<'a> Prover<'a> {
                     .ok_or("comparison term outside the scalar subset")?;
                 // A result's carrier bound can be looser than the arithmetic
                 // image, while a result's local facts can sharpen that image.
-                let image = self.bound_from_arithmetic_image(term, direction);
+                let image = self
+                    .bound_from_arithmetic_image(term, direction)
+                    .or_else(|reason| {
+                        self.bitwise_and_bound(term, integer, direction)
+                            .ok_or(reason)
+                    });
                 let definition = self.bound_on_definition(term, integer, direction);
                 let multiple = (!self.floor_only())
                     .then(|| self.multiple_remainder_bound(term, None, direction))
@@ -4751,6 +4811,78 @@ impl<'a> Prover<'a> {
             .ok_or("the kernel refuses the expression identity")?;
         Self::carrier_bound_from_image(term, relation, equality, direction)
             .ok_or("the image bound is outside the comparison carrier")
+    }
+
+    /// Bounds a bitwise AND term via the kernel's pointwise bitwise relation
+    /// (`ClosedIntegerRelation`):
+    /// - Upper: `(a & b) <= a` and `(a & b) <= b` whenever the kernel accepts
+    ///   the order, chained to each operand's literal or upper bound.
+    /// - Lower: `0 <= (a & b)` whenever the kernel accepts it (such as a signed
+    ///   mask with a nonnegative literal).
+    fn bitwise_and_bound(
+        &mut self,
+        term: &ScalarTerm,
+        integer: IntegerType,
+        direction: Direction,
+    ) -> Option<Bound> {
+        let ScalarTerm::IntegerBitwiseAnd {
+            scalar_type,
+            left,
+            right,
+        } = term
+        else {
+            return None;
+        };
+        if *scalar_type != integer
+            || integer.carrier() != IntegerCarrier::Fixed
+            || integer.is_address()
+        {
+            return None;
+        }
+        match direction {
+            Direction::Upper => {
+                let mut best: Option<Bound> = None;
+                for operand in [left.as_ref(), right.as_ref()] {
+                    let Some(le_operand) =
+                        self.closed(Proposition::LessOrEqual(term.clone(), operand.clone()))
+                    else {
+                        continue;
+                    };
+                    let candidate = if operand.integer_value().is_some() {
+                        let (literal, proof) =
+                            self.literal_endpoint(le_operand, operand, Direction::Upper)?;
+                        Some(Bound { literal, proof })
+                    } else if matches!(operand, ScalarTerm::Value { .. }) {
+                        self.through(le_operand, operand, Direction::Upper)
+                    } else if matches!(operand, ScalarTerm::IntegerBitwiseAnd { .. }) {
+                        self.bitwise_and_bound(operand, integer, Direction::Upper)
+                            .and_then(|inner| {
+                                Some(Bound {
+                                    literal: inner.literal,
+                                    proof: chain(le_operand, inner.proof).ok()?,
+                                })
+                            })
+                    } else {
+                        None
+                    };
+                    if let Some(next) = candidate {
+                        best = Some(match best {
+                            Some(current) => direction.tighter(integer, current, next),
+                            None => next,
+                        });
+                    }
+                }
+                best
+            }
+            Direction::Lower => {
+                let zero = ScalarTerm::integer(integer, integer.zero()).ok()?;
+                let zero_le = self.closed(Proposition::LessOrEqual(zero, term.clone()))?;
+                Some(Bound {
+                    literal: integer.zero(),
+                    proof: zero_le,
+                })
+            }
+        }
     }
 
     /// A bound on a term with no value of its own from a fact that it equals
@@ -5242,6 +5374,26 @@ impl<'a> Prover<'a> {
             (Proposition::Equal(output, expression), _) if output == subject && axiom.is_some() => {
                 let axiom = axiom?;
                 let defined = self.definition(axiom, subject, integer, expression, direction);
+                // Bitwise AND bounds from `ClosedIntegerRelation`, covering
+                // runtime masks and tightening against either operand's bound.
+                let bitwise = matches!(expression, ScalarTerm::IntegerBitwiseAnd { .. })
+                    .then(|| {
+                        let expr_bound = self.bitwise_and_bound(expression, integer, direction)?;
+                        let eq_proof = self.facts[index].proof(&self.facts);
+                        let relation = match direction {
+                            Direction::Upper => weaken(eq_proof).ok()?,
+                            Direction::Lower => flip(eq_proof).and_then(weaken).ok()?,
+                        };
+                        let chained = match direction {
+                            Direction::Upper => chain(relation, expr_bound.proof).ok()?,
+                            Direction::Lower => chain(expr_bound.proof, relation).ok()?,
+                        };
+                        Some(Bound {
+                            literal: expr_bound.literal,
+                            proof: chained,
+                        })
+                    })
+                    .flatten();
                 // An unsigned remainder is also below its divisor.
                 let below = (direction == Direction::Upper)
                     .then(|| self.remainder_below_divisor(Some(axiom), subject, expression))
@@ -5273,10 +5425,12 @@ impl<'a> Prover<'a> {
                         .reduce(|best, next| direction.tighter(integer, best, next))
                 })
                 .flatten();
-                [defined, below, within, quotient, fixed, multiple, interior]
-                    .into_iter()
-                    .flatten()
-                    .reduce(|best, next| direction.tighter(integer, best, next))
+                [
+                    defined, bitwise, below, within, quotient, fixed, multiple, interior,
+                ]
+                .into_iter()
+                .flatten()
+                .reduce(|best, next| direction.tighter(integer, best, next))
             }
             _ => self.compound_bound_from_fact(index, subject, integer, direction, current),
         }
@@ -5490,7 +5644,8 @@ impl<'a> Prover<'a> {
             }
             let bound = prover
                 .bound_from_arithmetic_image(limit_side, direction)
-                .ok()?;
+                .ok()
+                .or_else(|| prover.bitwise_and_bound(limit_side, integer, direction))?;
             if !improves_direct(bound.literal, order.strict()) {
                 return None;
             }

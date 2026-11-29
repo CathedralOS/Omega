@@ -1495,6 +1495,69 @@ machine use(same: bool) { }",
     }
 }
 
+#[test]
+fn dominating_byte_view_boolean_survives_conjunction_join_without_disjunction_exhaustion() {
+    // Positive: `same = (left == right)` dominates the `&&` join, so the taken
+    // arm of `same && count == 2` retains both `same == true` and `count == 2`,
+    // and chaining a second byte comparison `left != "x"` stays bounded.
+    let positive = r#"
+machine build_entry(left: @[u8], right: @[u8], count: u64) {
+    let same: bool = left == right;
+    transition same && count == 2u64 {
+        true -> finish(same, count, left != "x"),
+        false -> skip()
+    }
+    machine finish(eq: bool, n: u64, other: bool)
+    requires eq && n == 2u64
+    {}
+    machine skip() {}
+}
+"#;
+    assert_eq!(verdict(positive), "accepted", "{positive}");
+
+    // Chained conjunction over two byte comparisons plus a scalar equality.
+    let chained = r#"
+machine build_entry(left: @[u8], right: @[u8], count: u64) {
+    let same: bool = left == right;
+    let distinct: bool = left != "x";
+    transition same && count == 2u64 && distinct {
+        true -> finish(same, distinct, count),
+        false -> skip()
+    }
+    machine finish(eq: bool, diff: bool, n: u64)
+    requires eq && diff && n == 2u64
+    {}
+    machine skip() {}
+}
+"#;
+    assert_eq!(verdict(chained), "accepted", "{chained}");
+
+    // Negative twins: `||` establishes neither `same == true` nor `count == 2`
+    // unconditionally. Keep the integer requirement separate so it is rejected
+    // with `NoDerivation`, and also verify the Boolean requirement stays
+    // unproved when `same` is not established.
+    let negative_bool = positive.replace("same && count == 2u64", "same || count == 2u64");
+    let refused_bool = judge_build(&negative_bool).unwrap();
+    assert!(
+        matches!(
+            refused_bool,
+            RouteVerdict::Rejected { ref unproved, .. } | RouteVerdict::Incomplete(ref unproved)
+            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })
+                && row.statement.contains("finish"))
+        ),
+        "expected unproved requirement at finish, got: {refused_bool:?}"
+    );
+
+    let negative_count = negative_bool.replace("requires eq && n == 2u64", "requires n == 2u64");
+    let refused_count = judge_build(&negative_count).unwrap();
+    assert!(
+        matches!(refused_count, RouteVerdict::Rejected { ref unproved, .. }
+            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })
+                && row.statement.contains("finish"))),
+        "expected Rejected at finish for unproved count, got: {refused_count:?}"
+    );
+}
+
 /// The lowered form of a comparison is the left view's measurement, the
 /// right view's, and the comparison naming both, with nothing between. A
 /// comparison that names another view's measurement, an operand it does not

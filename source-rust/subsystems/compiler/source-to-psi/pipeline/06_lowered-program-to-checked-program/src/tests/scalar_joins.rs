@@ -447,3 +447,183 @@ fn short_circuit_results_satisfy_their_boolean_contracts() {
         }
     }
 }
+
+#[test]
+fn bitwise_and_mask_bounds_survive_joins_and_reject_violated_verify_masked() {
+    // 1. Unsigned runtime mask `x & mask` across a match join retains both
+    // `0 <= result <= mask` and `result <= x`, including tightening against
+    // whichever operand has the smaller upper bound.
+    let runtime_mask = r#"
+machine verify_masked(value: u64) -> u64
+requires value <= 63u64
+{
+    63u64 - value
+}
+machine masked_join(x: u64, mask: u64, flag: bool) -> u64
+requires mask <= 63u64
+{
+    let chosen: u64 = match flag {
+        true -> x & mask,
+        false -> x & 31u64,
+    };
+    verify_masked(chosen)
+}
+machine build_entry() -> u64 { masked_join(116u64, 63u64, true) }
+"#;
+    let verdict = judge_build(runtime_mask).unwrap();
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    // Tightening via `x` when `x <= 40` and `mask <= 63`.
+    let tighter_lhs = r#"
+machine verify_masked(value: u64) -> u64
+requires value <= 40u64
+{
+    40u64 - value
+}
+machine masked_join(x: u64, mask: u64, flag: bool) -> u64
+requires x <= 40u64 && mask <= 63u64
+{
+    let chosen: u64 = match flag {
+        true -> x & mask,
+        false -> x & 31u64,
+    };
+    verify_masked(chosen)
+}
+machine build_entry() -> u64 { masked_join(25u64, 63u64, true) }
+"#;
+    let verdict = judge_build(tighter_lhs).unwrap();
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    // Relational order `(x & mask) <= mask` across a join without a literal bound.
+    let relational = r#"
+machine masked_below_mask(x: u64, mask: u64, flag: bool) -> u64
+requires true
+ensures result <= mask
+{
+    match flag {
+        true -> x & mask,
+        false -> mask & x,
+    }
+}
+"#;
+    let verdict = super::entryless::judged(relational, false);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    // Negative twin: widening `mask <= 64u64` allows `chosen == 64`, violating
+    // `verify_masked`'s `value <= 63u64`.
+    let too_wide = runtime_mask.replace("requires mask <= 63u64", "requires mask <= 64u64");
+    let verdict = judge_build(&too_wide).unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. }
+            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })
+                && row.statement.contains("verify_masked"))),
+        "expected Rejected at verify_masked, got: {verdict:?}"
+    );
+
+    // Signed nonnegative literal mask across a join establishes `0 <= chosen <= 63`.
+    let signed_mask = r#"
+machine verify_masked(value: i64) -> i64
+requires value >= 0i64 && value <= 63i64
+{
+    63i64 - value
+}
+machine masked_join(x: i64, flag: bool) -> i64
+requires true
+{
+    let chosen: i64 = match flag {
+        true -> x & 63i64,
+        false -> x & 31i64,
+    };
+    verify_masked(chosen)
+}
+machine build_entry() -> i64 { masked_join(-5i64, true) }
+"#;
+    let verdict = judge_build(signed_mask).unwrap();
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    // Negative twin for signed mask: `x & 64i64` can reach 64 > 63.
+    let signed_too_wide = signed_mask.replace("x & 63i64", "x & 64i64");
+    let verdict = judge_build(&signed_too_wide).unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. }
+            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })
+                && row.statement.contains("verify_masked"))),
+        "expected Rejected for signed mask 64, got: {verdict:?}"
+    );
+
+    // Exercise the `unsigned_64bit_bitwise_and_mask_bound` `verify_masked`
+    // positive places and all four invalid twins repaired in #3429.
+    for (name, positive_sample) in [
+        (
+            "local",
+            include_str!(
+                "../../../../../../../../samples/cli/facts/unsigned_64bit_bitwise_and_mask_bound/local/main.omg"
+            ),
+        ),
+        (
+            "field",
+            include_str!(
+                "../../../../../../../../samples/cli/facts/unsigned_64bit_bitwise_and_mask_bound/field/main.omg"
+            ),
+        ),
+        (
+            "call_result",
+            include_str!(
+                "../../../../../../../../samples/cli/facts/unsigned_64bit_bitwise_and_mask_bound/call_result/main.omg"
+            ),
+        ),
+        (
+            "match_join",
+            include_str!(
+                "../../../../../../../../samples/cli/facts/unsigned_64bit_bitwise_and_mask_bound/match_join/main.omg"
+            ),
+        ),
+    ] {
+        let positive = judge_build(&format!(
+            "{positive_sample}\nmachine build_entry() crashes Trap {{ main(); }}\n"
+        ))
+        .unwrap();
+        assert!(
+            matches!(positive, RouteVerdict::Accepted(_)),
+            "{name}: {positive:?}"
+        );
+    }
+
+    for (name, invalid_sample) in [
+        (
+            "invalid_local",
+            include_str!(
+                "../../../../../../../../samples/cli/facts/unsigned_64bit_bitwise_and_mask_bound/invalid_local/main.omg"
+            ),
+        ),
+        (
+            "invalid_field",
+            include_str!(
+                "../../../../../../../../samples/cli/facts/unsigned_64bit_bitwise_and_mask_bound/invalid_field/main.omg"
+            ),
+        ),
+        (
+            "invalid_call_result",
+            include_str!(
+                "../../../../../../../../samples/cli/facts/unsigned_64bit_bitwise_and_mask_bound/invalid_call_result/main.omg"
+            ),
+        ),
+        (
+            "invalid_match_join",
+            include_str!(
+                "../../../../../../../../samples/cli/facts/unsigned_64bit_bitwise_and_mask_bound/invalid_match_join/main.omg"
+            ),
+        ),
+    ] {
+        let invalid = judge_build(&format!(
+            "{invalid_sample}\nmachine build_entry() crashes Trap {{ main(); }}\n"
+        ))
+        .unwrap();
+        assert!(
+            matches!(invalid, RouteVerdict::Rejected { ref unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })
+                    && row.statement.contains("verify_masked"))),
+            "expected Rejected at verify_masked for {name}, got: {invalid:?}"
+        );
+    }
+}
