@@ -1,26 +1,40 @@
 // Fact: A readable stored-reference projection beneath an owned linear Buffer preserves the exact Issued Cell memberships and original array, and normal cleanup writes the caller cleanup slot exactly once.
 // Place: match_join.
 // Expected exit: 0. Both cleanup branches and both match branches execute.
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+CellIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(mint_cell)] })
+    }
+}
+
 public domain u64::ResidentValue requires self >= 0 && self <= 2147483647 && self != 42;
 public data Cell { value: u64 in ResidentValue; }
-public domain Cell::Issued established by mint_cell;
+public domain Cell::Issued access CellIssuance;
 machine mint_cell(value: u64 in ResidentValue) -> Cell
-ensures result in Cell::Issued { Cell { value: value } }
-machine observe_cell(cell: @Cell in Cell::Issued) -> u64 { cell.value }
-public data Buffer<'cells, 'cleanup> [linear] dropped by cleanup_buffer<'cells, 'cleanup> {
+ensures result in Cell::Issued {
+    let issued: Cell in Issued = Cell { value: value } as +Issued;
+    issued as -Issued
+}
+machine observe_cell(cell: @Cell in Cell::Issued) -> u64 { cell.value as -ResidentValue }
+public data Buffer<'cells, 'cleanup> [linear] dropped by cleanup_buffer {
     marker: u64;
     route: u64;
     cells: @'cells mutable [Cell in Cell::Issued; 3];
     cleanup: @'cleanup mutable [u64; 3];
 }
-machine cleanup_buffer<'cells, 'cleanup>(buffer: @mutable Buffer<'cells, 'cleanup>) {
+machine cleanup_buffer<'cells, 'cleanup>(buffer: Buffer<'cells, 'cleanup>) {
     let next: u64 = match buffer.cleanup[1] == 0 { true -> 73, false -> 99 };
     buffer.cleanup[1] = next;
+    let Buffer { marker, route, cells, cleanup } = move buffer;
 }
 data Observation [copy] { value: u64; marker: u64; route: u64; }
 machine exercise_case(initial_cleanup: u64, expected_cleanup: u64, choose: bool, expected_route: u64) crashes Trap {
-    let mutable cells: [Cell in Cell::Issued; 3] = [mint_cell(305419896), mint_cell(37), mint_cell(1515863100)];
-    let original: u64 = cells[1].value;
+    let mutable cells: [Cell in Cell::Issued; 3] = [mint_cell(305419896u64 as +ResidentValue) as +Cell::Issued, mint_cell(37u64 as +ResidentValue) as +Cell::Issued, mint_cell(1515863100u64 as +ResidentValue) as +Cell::Issued];
+    let original: u64 = cells[1].value as -ResidentValue;
     let before: u64 = observe_cell(@cells[1]);
     let mutable cleanup_slots: [u64; 3] = [287454020, initial_cleanup, 1432778632];
     let mutable buffer: Buffer = match choose { true -> Buffer { marker: 91, route: 11, cells: @mutable cells, cleanup: @mutable cleanup_slots }, false -> Buffer { marker: 91, route: 22, cells: @mutable cells, cleanup: @mutable cleanup_slots } };
@@ -28,9 +42,9 @@ machine exercise_case(initial_cleanup: u64, expected_cleanup: u64, choose: bool,
     let marker: u64 = buffer.marker;
     let route: u64 = buffer.route;
     let observed: Observation = Observation { value: value, marker: marker, route: route };
-    drop(buffer);
+    cleanup_buffer(buffer);
     let after: u64 = observe_cell(@cells[1]);
-    transition before == 37 && observed.value == 37 && observed.marker == 91 && observed.route == expected_route && after == 37 && original == 37 && cells[0].value == 305419896 && cells[1].value == 37 && cells[2].value == 1515863100 && cleanup_slots[0] == 287454020 && cleanup_slots[1] == expected_cleanup && cleanup_slots[2] == 1432778632 { true -> done(), _ -> bad() }
+    transition before == 37 && observed.value == 37 && observed.marker == 91 && observed.route == expected_route && after == 37 && original == 37 && (cells[0].value as -ResidentValue) == 305419896 && (cells[1].value as -ResidentValue) == 37 && (cells[2].value as -ResidentValue) == 1515863100 && cleanup_slots[0] == 287454020 && cleanup_slots[1] == expected_cleanup && cleanup_slots[2] == 1432778632 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

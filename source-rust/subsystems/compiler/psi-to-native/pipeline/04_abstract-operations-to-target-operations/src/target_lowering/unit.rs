@@ -2597,7 +2597,7 @@ pub(crate) mod write_only_primitive_store {
         TargetStructuralParameter, TargetUnitOperation, TargetUnitScalarHomeRequirement,
         TerminalPsiProvenance,
     };
-    use terminal_psi::{StructuralAccess, StructuralMultiplicity};
+    use terminal_psi::StructuralAccess;
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn lower_write_only_primitive_store(
@@ -2631,16 +2631,16 @@ pub(crate) mod write_only_primitive_store {
         };
         let destination_storage = match destination {
             abstract_operations::StructuralScalarStoreDestination::Parameter(parameter) => {
-                if parameter.multiplicity == StructuralMultiplicity::Linear
-                    || (path.is_empty()
-                        && parameter.multiplicity != StructuralMultiplicity::Unrestricted)
-                    || !matches!(
-                        parameter.access,
-                        terminal_psi::StructuralAccess::Owned
-                            | terminal_psi::StructuralAccess::MutableBorrow
-                            | terminal_psi::StructuralAccess::WriteOnlyBorrow
-                    )
-                {
+                if !terminal_semantics::primitive_store_preserves_custody(
+                    parameter.multiplicity,
+                    false,
+                    path,
+                ) || !matches!(
+                    parameter.access,
+                    terminal_psi::StructuralAccess::Owned
+                        | terminal_psi::StructuralAccess::MutableBorrow
+                        | terminal_psi::StructuralAccess::WriteOnlyBorrow
+                ) {
                     return Err(invalid());
                 }
                 if let Some(entry) = function.blocks.iter().find(|entry| {
@@ -2692,11 +2692,11 @@ pub(crate) mod write_only_primitive_store {
                     .get(&result.place)
                     .filter(|home| home.operation_result() == Some((*producer, result)))
                     .ok_or_else(invalid)?;
-                if home.has_claims()
-                    || home.multiplicity() == StructuralMultiplicity::Linear
-                    || (path.is_empty()
-                        && home.multiplicity() != StructuralMultiplicity::Unrestricted)
-                {
+                if !terminal_semantics::primitive_store_preserves_custody(
+                    home.multiplicity(),
+                    home.has_claims(),
+                    path,
+                ) {
                     return Err(invalid());
                 }
                 target_operations::TargetStructuralArgumentSource::StructuralHome {
@@ -2709,11 +2709,11 @@ pub(crate) mod write_only_primitive_store {
             } => {
                 let home = super::owned_store_home::block_home(structural_homes, *block, parameter)
                     .ok_or_else(invalid)?;
-                if home.has_claims()
-                    || home.multiplicity() == StructuralMultiplicity::Linear
-                    || (path.is_empty()
-                        && home.multiplicity() != StructuralMultiplicity::Unrestricted)
-                {
+                if !terminal_semantics::primitive_store_preserves_custody(
+                    home.multiplicity(),
+                    home.has_claims(),
+                    path,
+                ) {
                     return Err(invalid());
                 }
                 target_operations::TargetStructuralArgumentSource::BlockParameter {
