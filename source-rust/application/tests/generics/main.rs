@@ -13,3 +13,4 @@ mod inherited_static_siblings;
 mod mixed_static_arguments;
 mod nested_data_arguments;
 mod ranked_nested_slice;
+mod width_operators;

@@ -4,8 +4,8 @@
 mod scalar_graph;
 pub use scalar_graph::{
     LegalizedCasePointerSlot, LegalizedDescriptorOrigin, LegalizedNormalizedForeignCall,
-    LegalizedRuntimeIndexOperand, LegalizedScalarArgument, LegalizedScalarBlock,
-    LegalizedScalarCall, LegalizedScalarComparison, LegalizedScalarFunction,
+    LegalizedRuntimeIndexOperand, LegalizedSaturatingOperator, LegalizedScalarArgument,
+    LegalizedScalarBlock, LegalizedScalarCall, LegalizedScalarComparison, LegalizedScalarFunction,
     LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarParameter,
     LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarSuccessor,
     LegalizedScalarTerminator, LegalizedStructuralBinding, LegalizedStructuralCaseSource,

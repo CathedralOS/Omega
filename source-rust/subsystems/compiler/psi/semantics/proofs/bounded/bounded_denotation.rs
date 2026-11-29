@@ -7699,9 +7699,13 @@ impl<'a> Elaboration<'a> {
                 // the decision before applying it at these subjects. A
                 // signature assumption mentioning fixed local inputs cannot
                 // be exported as a proof for arbitrary inputs.
+                let relation = match &proof.conclusion {
+                    Proposition::Implication { conclusion, .. } => conclusion.as_ref(),
+                    relation => relation,
+                };
                 if *j == crate::PrimitiveJudgment::ClosedIntegerRelation
                     && !subjects.is_empty()
-                    && let Proposition::Equal(left, right) = &proof.conclusion
+                    && let semantic_vocabulary::scalar_comparison_operands!(left, right) = relation
                     && left.scalar_type() == right.scalar_type()
                     && left
                         .scalar_type()
@@ -7718,7 +7722,7 @@ impl<'a> Elaboration<'a> {
                     )
                     .map_err(|_| {
                         BoundedDenotationError::Unsupported(
-                            "cannot bind a decided integer equality to its theorem subjects",
+                            "cannot bind a decided word relation to its theorem subjects",
                         )
                     })?;
                     let mut evidence = denotation.decision(ty)?;

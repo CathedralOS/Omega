@@ -225,7 +225,7 @@ pub fn visit_canonical_inline_carriers<'a>(
     Some(())
 }
 
-fn canonical_projection_type<'a>(
+pub(crate) fn canonical_projection_type<'a>(
     types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],

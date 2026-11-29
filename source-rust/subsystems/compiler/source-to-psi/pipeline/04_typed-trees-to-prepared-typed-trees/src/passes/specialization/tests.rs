@@ -2516,6 +2516,7 @@ fn closed_callback_requirements_are_retained_for_the_lowered_checker() {
                 right,
                 operator: BinaryOperator::Equal,
                 policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
                 negation: false,
             }));
         let predicate = if case == 3 {
@@ -3233,6 +3234,7 @@ fn a_substituted_const_expression_is_exact_in_its_parameter_type() {
             operator: BinaryOperator::Add,
             right: one,
             policy: ArithmeticDomain::Exact,
+            policy_operands: None,
             negation: false,
         }));
     let landed = |digits: &str, carrier: &str| {

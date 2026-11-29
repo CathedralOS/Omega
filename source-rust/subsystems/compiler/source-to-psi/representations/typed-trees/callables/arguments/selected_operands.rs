@@ -309,11 +309,9 @@ impl CallableApplication {
             types::TypeReferenceNode::ConstExpression(value) => {
                 Ok(program.expression_table.insert_copy(value))
             }
-            types::TypeReferenceNode::Named { symbol, name } if !symbol.is_valid() => {
-                let value = application_identity::const_value::CanonicalConstValue::from_atom(
-                    name.as_str(),
-                )
-                .ok_or("callable expression argument has no represented canonical value")?;
+            types::TypeReferenceNode::Named { symbol, .. } if !symbol.is_valid() => {
+                let value = crate::source_state::canonical_const_argument_value(program, reference)
+                    .ok_or("callable expression argument has no represented canonical value")?;
                 let decoded = value
                     .decode_encoding()
                     .ok_or("callable canonical value is malformed")?;
@@ -461,38 +459,22 @@ impl CallableApplication {
             .cloned()
             .ok_or("applied callable lost its selected operand's diagnostic name")?;
         let node = if let Some(application) = &selected.application {
-            let arguments = application
-                .arguments
-                .iter()
-                .map(|argument| Self::selected_argument_reference(program, argument))
-                .collect::<Result<Vec<_>, _>>()?;
             if let Some(sign) = program.symbols.integer_family(selected.symbol) {
-                let [width] = arguments.as_slice() else {
+                let [width] = application.arguments.as_ref() else {
                     return Err("an indexed integer type requires one width");
                 };
                 if !application.lifetime_arguments.is_empty() {
                     return Err("an indexed integer type takes no lifetime arguments");
                 }
-                if let Some(literal) = program.static_const_literal_from_type_reference(*width) {
-                    let carrier = literal
-                        .value_u64()
-                        .and_then(|width| numerics::integer_carrier::FixedInteger::new(sign, width))
-                        .ok_or("an integer width must be a positive u64")?;
-                    program.symbols.install_integer_types([carrier]);
-                    let symbol = program
-                        .symbols
-                        .builtin_atom_symbol(symbols::BuiltinTypeAtom::Integer(carrier))
-                        .ok_or("a closed integer width lost its carrier")?;
-                    return Ok(program.type_reference_table.insert(
-                        types::TypeReferenceNode::Named {
-                            symbol,
-                            name: crate::source_state::name::Identifier::generated(
-                                carrier.to_string(),
-                            ),
-                        },
-                    ));
+                if let Some(reference) = program.closed_integer_family_reference(sign, width)? {
+                    return Ok(reference);
                 }
             }
+            let arguments = application
+                .arguments
+                .iter()
+                .map(|argument| Self::selected_argument_reference(program, argument))
+                .collect::<Result<Vec<_>, _>>()?;
             types::TypeReferenceNode::Generic {
                 base_symbol: selected.symbol,
                 base_name: name,

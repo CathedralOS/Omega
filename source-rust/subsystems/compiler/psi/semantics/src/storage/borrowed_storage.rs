@@ -357,6 +357,24 @@ enum AddressStep {
     },
 }
 
+fn fixed_byte_array_length(
+    types: &[terminal_psi::StructuralTypeDeclaration],
+    root_type: semantic_vocabulary::StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Option<u64> {
+    if !crate::projection_stays_in_inline_storage(types.iter(), root_type, path) {
+        return None;
+    }
+    let array = crate::runtime_structural_path_tip(types.iter(), root_type, path)?;
+    if !matches!(
+        array.shape,
+        terminal_psi::StructuralTypeShape::FixedArray { .. }
+    ) {
+        return None;
+    }
+    crate::fixed_byte_extent(types.iter(), array.id)
+}
+
 impl Projection {
     pub fn new(path: &[StructuralPathSegment]) -> Self {
         let length = path
@@ -479,6 +497,31 @@ impl Projection {
         Some(result)
     }
 
+    /// Access rules name the field that an operation uses. A case payload
+    /// retains this address even though its alias bound includes the whole sum.
+    pub(crate) fn static_access_path(
+        &self,
+    ) -> Option<std::borrow::Cow<'_, [StructuralPathSegment]>> {
+        if self.indirect || self.window.is_some() || self.captured_at.is_some() {
+            return None;
+        }
+        if self.exact {
+            return Some(std::borrow::Cow::Borrowed(&self.path));
+        }
+        let path = self.captured_storage_path()?;
+        path.iter()
+            .all(|step| {
+                matches!(
+                    step,
+                    StructuralPathSegment::Field(_)
+                        | StructuralPathSegment::Case(_)
+                        | StructuralPathSegment::FixedIndex(_)
+                        | StructuralPathSegment::RepresentationView { .. }
+                )
+            })
+            .then_some(std::borrow::Cow::Owned(path))
+    }
+
     /// A window changes the origin of an index but preserves its element
     /// type. Its selections can inventory carriers without identifying a
     /// physical location. The depth of the last window distinguishes a
@@ -557,6 +600,57 @@ impl Projection {
     pub fn captured_address_path(&self) -> Result<Vec<StructuralPathSegment>, &'static str> {
         self.validate_captured_storage_address(|_| true)?
             .ok_or("captured storage window is not a finite structural path")
+    }
+
+    /// A checked fixed array supplies its declared length. Each subsequent
+    /// captured slice supplies its own length within the preceding window.
+    pub(crate) fn fixed_byte_view_extent(
+        &self,
+        types: &[terminal_psi::StructuralTypeDeclaration],
+        root_type: semantic_vocabulary::StructuralTypeId,
+    ) -> Option<u64> {
+        if self.indirect || self.native_enclosing_storage {
+            return None;
+        }
+        let mut prefix = Vec::new();
+        let mut extent = None;
+        for step in self.address.as_ref()? {
+            let captured;
+            let segments = match step {
+                AddressStep::Path(path, _) => path.as_slice(),
+                AddressStep::ErasedWindow {
+                    interval: Some((start, end)),
+                } => {
+                    captured = StructuralPathSegment::FixedRange {
+                        start: *start,
+                        end: *end,
+                    };
+                    std::slice::from_ref(&captured)
+                }
+                _ => return None,
+            };
+            for segment in segments {
+                match segment {
+                    StructuralPathSegment::FixedRange { start, end } => {
+                        let size = extent
+                            .or_else(|| fixed_byte_array_length(types, root_type, &prefix))?;
+                        if *end > size {
+                            return None;
+                        }
+                        extent = Some(end.checked_sub(*start)?);
+                    }
+                    StructuralPathSegment::Case(_)
+                    | StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::FixedIndex(_)
+                        if extent.is_none() =>
+                    {
+                        prefix.push(segment.clone())
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        extent.or_else(|| fixed_byte_array_length(types, root_type, &prefix))
     }
 
     /// A callee returned one element of this finite input region. Keep the
@@ -701,18 +795,47 @@ impl Projection {
         Self::new(&[]).with_window(start, end, position)
     }
 
-    /// A captured contiguous window of the whole original descriptor.
-    /// A forgotten address, erased selector, field projection or indirect
-    /// region cannot establish this correspondence.
+    /// The input field still bounds every byte in a checked slice. Selecting
+    /// another field or element after slicing no longer denotes that field.
+    pub(crate) fn captured_window_input_path(
+        &self,
+        mut position_exists: impl FnMut(Position) -> bool,
+    ) -> Option<&[StructuralPathSegment]> {
+        if self.indirect || self.is_native_enclosing_storage() {
+            return None;
+        }
+        let address = self.address.as_deref()?;
+        let start = address
+            .iter()
+            .position(|step| matches!(step, AddressStep::Window { .. }))?;
+        let (first, windows) = address.split_at(start);
+        if !windows
+            .iter()
+            .all(|step| matches!(step, AddressStep::Window { at, .. } if position_exists(*at)))
+        {
+            return None;
+        }
+        match first {
+            [] => Some(&[]),
+            [AddressStep::Path(path, None)]
+                if path.iter().all(|step| {
+                    matches!(
+                        step,
+                        StructuralPathSegment::Field(_)
+                            | StructuralPathSegment::Case(_)
+                            | StructuralPathSegment::FixedIndex(_)
+                    )
+                }) =>
+            {
+                Some(path)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_captured_whole_descriptor_window(&self) -> bool {
-        !self.indirect
-            && self.original_descriptor_path() == Some(&[][..])
-            && self.address.as_ref().is_some_and(|steps| {
-                !steps.is_empty()
-                    && steps
-                        .iter()
-                        .all(|step| matches!(step, AddressStep::Window { .. }))
-            })
+        self.original_descriptor_path() == Some(&[])
+            && self.captured_window_input_path(|_| true) == Some(&[])
     }
 
     pub(crate) fn with_window(mut self, start: ValueId, end: ValueId, position: Position) -> Self {
@@ -751,16 +874,9 @@ impl Projection {
                 .iter()
                 .any(|step| matches!(step, StructuralPathSegment::FixedRange { .. }));
         if has_window
-            && let Some(segments) = self.origin_path_with(|at, index| {
+            && let Some(path) = self.fixed_storage_path_with(|at, index| {
                 producer_position(at).then(|| known_index(index)).flatten()
             })
-            && let Some(path) = segments
-                .into_iter()
-                .map(|segment| match segment {
-                    terminal_psi::ReferenceOriginProjection::Exact(step) => Some(step),
-                    terminal_psi::ReferenceOriginProjection::Element => None,
-                })
-                .collect::<Option<Vec<_>>>()
         {
             // A sequence of slices followed by selection names one offset in
             // the original backing. Each window and element still owes its
@@ -907,6 +1023,22 @@ impl Projection {
             return None;
         }
         self.origin_path_with(|_, _| None)
+    }
+
+    /// Resolve every coordinate of one captured address. A window must select
+    /// an element, and both its start and its selector must have fixed values
+    /// at their capture points. Bounds are judged on the original descriptor.
+    pub fn fixed_storage_path_with(
+        &self,
+        known_unsigned: impl Fn(Position, ValueId) -> Option<u64>,
+    ) -> Option<Vec<StructuralPathSegment>> {
+        self.origin_path_with(known_unsigned)?
+            .into_iter()
+            .map(|segment| match segment {
+                terminal_psi::ReferenceOriginProjection::Exact(step) => Some(step),
+                terminal_psi::ReferenceOriginProjection::Element => None,
+            })
+            .collect()
     }
 
     fn origin_path_with(

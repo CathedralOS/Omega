@@ -21,14 +21,14 @@ pub(super) struct RepresentationCount {
     pub(super) source_extent: terminal_semantics::CollectionExtent,
 }
 
-fn count_type() -> ScalarType {
+pub(super) fn count_type() -> ScalarType {
     ScalarType::Integer(
         semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
             .expect("u64 is valid"),
     )
 }
 
-fn is_plain_byte_element(element: &StructuralTypeDeclaration) -> bool {
+pub(super) fn is_plain_byte_element(element: &StructuralTypeDeclaration) -> bool {
     element.requires.is_empty()
         && element.scalar_restriction.is_none()
         && matches!(element.shape, StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
@@ -1601,41 +1601,22 @@ value,
                             }
                         }
                         terminal_semantics::CollectionExtent::Parameter { owner, value } => {
-                            if owner != self.machine { return Err(self.foreign(concerns, "array extent belongs to another machine")); }
-                            let source_type = tables.values.get(value).and_then(|row| row.scalar_type.as_integer()).ok_or_else(|| self.foreign(concerns, "array extent has no integer input"))?;
-                            let input = ScalarTerm::value(value, ScalarType::Integer(source_type));
-                            if source_type == integer { return Ok(Some(input)); }
-                            return ScalarTerm::integer_widen(source_type, integer, input).map(Some).map_err(|_| self.foreign(concerns, "array extent cannot widen exactly to its descriptor length"));
+                            return self
+                                .declared_extent_term(
+                                    ArrayExtent::Parameter { owner, value },
+                                    tables,
+                                    concerns,
+                                )
+                                .map(Some);
                         }
                         terminal_semantics::CollectionExtent::Application(application) => {
-                            let source_type = self
-                                .module
-                                .scalars
-                                .scalar_applications
-                                .declaration(application)
-                                .and_then(|declaration| declaration.scalar_type())
-                                .and_then(|scalar| scalar.as_integer())
-                                .ok_or_else(|| {
-                                    self.foreign(
-                                        concerns,
-                                        "array extent has no integer application",
-                                    )
-                                })?;
-                            let input = ScalarTerm::Application {
-                                application,
-                                scalar_type: ScalarType::Integer(source_type),
-                            };
-                            if source_type == integer {
-                                return Ok(Some(input));
-                            }
-                            return ScalarTerm::integer_widen(source_type, integer, input)
-                                .map(Some)
-                                .map_err(|_| {
-                                    self.foreign(
-                                        concerns,
-                                        "array extent cannot widen exactly to its descriptor length",
-                                    )
-                                });
+                            return self
+                                .declared_extent_term(
+                                    ArrayExtent::Application(application),
+                                    tables,
+                                    concerns,
+                                )
+                                .map(Some);
                         }
                         terminal_semantics::CollectionExtent::LiveLength { .. } => {
                             return Err(self

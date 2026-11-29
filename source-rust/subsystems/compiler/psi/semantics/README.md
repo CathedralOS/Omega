@@ -4,6 +4,7 @@ The source checker, interpreter and native compiler must agree on the meaning of
 
 - The [predicate evaluator](closed-predicates/closed_predicates.rs) evaluates a closed predicate on concrete operands. Its numeric rules come from the [language's numeric laws](../../foundation/numerics/README.md).
 - [Content conservation](src/content_transformations.rs) matches a provider's declared content equation, proves each machine's own equation on its normal returns, and checks the inputs and results recorded at boundary calls.
+- [Theorem citations](src/theorems.rs) can use a resultless machine that computes total scalar arguments for empty, effect-free lemmas. Forward control flow and passive cleanup establish that it returns. The saved proof still establishes the declaration’s complete implication for its bound inputs.
 - [Proof checking](proofs/README.md) checks explicit certificates and their premises.
 - [Storage bounds](storage-bounds/) compose activation requirements. [Default integer layouts](default-integer-layouts/integer_defaults.rs) give standalone integers and record fields their conventional storage geometry.
 - [Synchronization](src/synchronization.rs) derives atomic retry conditions from machine bodies and checks calls on private storage using the selected entry’s scalar requirements.

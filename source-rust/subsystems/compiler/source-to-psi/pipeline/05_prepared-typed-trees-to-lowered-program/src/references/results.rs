@@ -40,6 +40,45 @@ fn shared_analysis<'a>(
 }
 
 fn graph_unavailable(module: &TerminalModule, error: DescriptorGraphError) -> Refusal {
+    use terminal_semantics::plain_affine::{self, Site, UnavailableReason};
+
+    if let Some(operation) = error.operation(module)
+        && let Some(machine) = module.machine(error.machine())
+        && let Some(moved) = plain_affine::transferred_input_at(module, machine, Some(operation))
+            .or_else(|| {
+                let at = machine.operations().find(|row| row.id == operation)?;
+                let owned = |arg: &terminal_psi::StructuralArgument| {
+                    arg.access == terminal_psi::StructuralAccess::Owned
+                };
+                let arguments = at.kind.structural_arguments();
+                if !arguments.iter().any(owned) {
+                    return None;
+                }
+                plain_affine::plan_in(module, machine.id)
+                    .ok()?
+                    .unavailable
+                    .into_iter()
+                    .find(|missing| {
+                        missing.site == Site::Operation(operation)
+                            && missing.reason == UnavailableReason::Use
+                            && arguments
+                                .iter()
+                                .any(|arg| owned(arg) && arg.place == missing.place)
+                    })
+            })
+        && let Site::Operation(operation) = moved.site
+    {
+        return Refusal {
+            reason: terminal_check_tables::RefusalReason::Violation,
+            site: terminal_check_tables::RefusalSite::Machine(
+                machine.id,
+                Construct::Operation(operation),
+            ),
+            source_span: None,
+            detail: moved.message().to_owned(),
+            obligation: None,
+        };
+    }
     let mut refusal = refuse(
         error.machine(),
         error

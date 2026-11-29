@@ -143,6 +143,24 @@ pub(crate) struct CurrentCases {
     copies: values::Copies,
 }
 
+impl CurrentCases {
+    pub(super) fn excludes_payload(&self, location: &DescriptorLocation) -> bool {
+        let mut prefix = DescriptorLocation::whole(location.root);
+        for segment in &location.path {
+            if let DescriptorPathSegment::Case(case) = segment
+                && self
+                    .facts
+                    .get(&prefix)
+                    .is_some_and(|active| !active.is_empty() && !active.contains(case))
+            {
+                return true;
+            }
+            prefix.path.push(*segment);
+        }
+        false
+    }
+}
+
 pub(crate) fn validate_graph(
     replay: &Replay<'_>,
     machine: &DescriptorMachine,
@@ -464,20 +482,25 @@ impl<'writes> Survival<'writes> {
         match writes {
             None => Self::Nothing,
             Some([]) => Self::All,
-            Some(writes) if writes.iter().all(|write| storage.contains(write)) => {
+            Some(writes) if writes.iter().all(|write| storage.owns_location(write)) => {
                 Self::Disjoint(writes)
             }
             Some(_) => Self::Nothing,
         }
     }
 
-    fn keeps(&self, storage: &Storage, subject: &DescriptorLocation) -> bool {
+    fn keeps(
+        &self,
+        storage: &Storage,
+        subject: &DescriptorLocation,
+        invalidates: impl Fn(&DescriptorLocation, &DescriptorLocation) -> bool,
+    ) -> bool {
         match self {
             Self::All => true,
             Self::Nothing => false,
             Self::Disjoint(writes) => {
-                storage.contains(subject)
-                    && writes.iter().all(|write| !values::overlaps(write, subject))
+                storage.owns_location(subject)
+                    && writes.iter().all(|write| !invalidates(write, subject))
             }
         }
     }
@@ -507,13 +530,36 @@ pub(crate) fn transport<'locations>(
         return Some(base.cases.clone());
     }
     let survival = Survival::new(storage, writes.as_deref());
-    let keep = |subject: &DescriptorLocation| survival.keeps(storage, subject);
-    let mut cases = if writes.is_none() {
+    let keep_copy =
+        |subject: &DescriptorLocation| survival.keeps(storage, subject, values::overlaps);
+    // Calls carry a conservative mutation ceiling for their arguments. It can
+    // leave a privately held tag intact even when their referents are unknown.
+    // The result and every consumed or replaced place still retire their facts,
+    // and the callee's checked effects are applied after this transfer.
+    let private_writes = position
+        .and_then(|at| machine.direct_call(at))
+        .filter(|call| storage.keeps_private_tags_through(call))
+        .filter(|_| writes.is_none() && !machine.private_storage.case_tags.is_empty())
+        .and(definitions);
+    let mut cases = if writes.is_none() && private_writes.is_none() {
         CurrentCases::default()
     } else {
         let mut cases = (*base.cases).clone();
-        cases.facts.retain(|subject, _| keep(subject));
-        cases.copies.retain(keep);
+        cases.facts.retain(|subject, _| {
+            survival.keeps(storage, subject, values::overwrites_tag)
+                || private_writes.is_some_and(|writes| {
+                    storage.owns_location(subject)
+                        && machine
+                            .private_storage
+                            .case_tags
+                            .binary_search(subject)
+                            .is_ok()
+                        && writes
+                            .iter()
+                            .all(|write| !values::overwrites_tag(write, subject))
+                })
+        });
+        cases.copies.retain(keep_copy);
         cases
     };
     let derivations = derivations.collect::<Vec<_>>();
@@ -590,7 +636,7 @@ pub(crate) fn transport<'locations>(
     for (_, (old_members, receivers)) in captured {
         let members = old_members
             .into_iter()
-            .filter(|source| Arc::ptr_eq(&before.cases, &base.cases) && keep(source))
+            .filter(|source| Arc::ptr_eq(&before.cases, &base.cases) && keep_copy(source))
             .chain(receivers)
             .collect();
         cases.copies.insert_class(members, storage.limit)?;
@@ -641,10 +687,10 @@ pub(crate) fn retire_query(
     let cases = Arc::make_mut(&mut after.cases);
     cases
         .facts
-        .retain(|subject, _| survival.keeps(storage, subject));
+        .retain(|subject, _| survival.keeps(storage, subject, values::overwrites_tag));
     cases
         .copies
-        .retain(|subject| survival.keeps(storage, subject));
+        .retain(|subject| survival.keeps(storage, subject, values::overlaps));
 }
 
 pub(crate) fn join(left: &CurrentCases, right: &CurrentCases) -> CurrentCases {

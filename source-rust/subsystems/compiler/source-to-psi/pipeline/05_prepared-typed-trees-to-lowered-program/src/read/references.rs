@@ -380,7 +380,7 @@ impl Program<'_> {
     /// region within that storage's, which the places the loan is given to
     /// decide (`regions::RegionVariable`). A view passed on is no new loan
     /// and keeps its own region (`loan_regions`).
-    fn formed_loan_regions(
+    pub(super) fn formed_loan_regions(
         &mut self,
         machine: MachineId,
         slots: &[super::Slot],
@@ -460,7 +460,7 @@ impl Program<'_> {
 
     /// Borrowing a descriptor's home is distinct from borrowing the storage
     /// the descriptor views. Its backing lifetime cannot keep that home live.
-    pub(super) fn storage_loan_regions(
+    fn storage_loan_regions(
         &mut self,
         machine: MachineId,
         slots: &[super::Slot],

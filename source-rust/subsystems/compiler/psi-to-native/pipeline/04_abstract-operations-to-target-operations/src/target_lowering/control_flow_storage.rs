@@ -2601,7 +2601,7 @@ pub(crate) mod observations {
             }
             _ => return Err(LoweringError::unsupported_control_flow(function.machine)),
         };
-        let shape = ValueShape::for_scalar(scalar_type)
+        let shape = ValueShape::for_internal_scalar(scalar_type)
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         let home = TargetUnitScalarHomeRequirement {
             defining_operation: psi_operation,
@@ -2881,7 +2881,7 @@ pub(crate) mod primitive_storage {
     }
 
     pub(crate) fn native_shape(scalar: ScalarType) -> Option<ValueShape> {
-        ValueShape::for_scalar(scalar)
+        calling_conventions::terminal_layout::register_storage_shape(scalar)
     }
 
     fn unsigned(function: &AbstractFunction, bits: u16) -> Result<ScalarType, LoweringError> {
@@ -3009,7 +3009,8 @@ pub(crate) mod primitive_storage {
             defining_operation: operation,
             source_value: result.value,
             scalar_type: result.scalar_type,
-            shape: shape(result)?,
+            shape: ValueShape::for_internal_scalar(result.scalar_type)
+                .ok_or(LoweringError::ValueTypeMismatch(result.value))?,
         };
         insert_scalar_home(&mut live.integers, &mut live.scalar_homes, home)?;
         Ok(home)

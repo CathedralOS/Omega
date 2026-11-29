@@ -52,9 +52,9 @@ pub fn validate_transfer_source_memberships(
     let types = &module.types.structural_types;
     let domains = &module.types.structural_domains;
     let rows = analyses
-        .descriptor_closure(DescriptorSlotKind::Views, [machine.id])
+        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [machine.id])
         .map_err(|_| "value transfer source has no descriptor closure")?;
-    let mut analysis = analyses.analysis(DescriptorSlotKind::Views, &rows);
+    let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, &rows);
     let mut current = selected_payload_contract_in(
         types,
         domains,

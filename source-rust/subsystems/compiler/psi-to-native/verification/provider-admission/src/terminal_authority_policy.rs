@@ -408,6 +408,24 @@ fn encode_mechanism(hasher: &mut DomainDigestEncoder, mechanism: TerminalMechani
     hasher.raw(&bytes);
 }
 
+#[test]
+fn worker_operations_have_no_host_authority_of_their_own() {
+    use language_core::sealed_intrinsics::ActivationOperation::{Park, Prepare, Resume, StepFixed};
+
+    let policy = current_terminal_authority_policy();
+    for operation in [Prepare, StepFixed, Park, Resume] {
+        let mechanism = CompilerIntrinsicExecutionIdentity::FixedActivation(operation);
+        assert!(policy.classify(mechanism).unwrap().classes().is_empty());
+    }
+    assert_eq!(
+        policy
+            .classify(CompilerIntrinsicExecutionIdentity::HostedExitProcessI32)
+            .unwrap()
+            .classes(),
+        &[TerminalAuthorityClass::ProcessTermination],
+    );
+}
+
 #[cfg(test)]
 mod integer_width_tests {
     use super::*;

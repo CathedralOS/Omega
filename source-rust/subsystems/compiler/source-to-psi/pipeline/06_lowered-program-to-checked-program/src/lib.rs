@@ -565,6 +565,7 @@ pub(crate) struct ElaborationView<'a> {
 }
 
 pub(crate) struct PreparedDischarge<'l> {
+    private_call_sites: Option<std::sync::Arc<entry_inputs::CallSites>>,
     structures: Option<MachineStructures>,
     reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
     invalidated_analyses: Vec<usize>,
@@ -586,8 +587,8 @@ pub(crate) fn prepare_discharge<'l>(
     activity: &mut ProofSearchActivity,
 ) -> Checked<PreparedDischarge<'l>> {
     for boundary in &elaboration.module.interfaces.boundary_machines {
-        terminal_semantics::boundary_result_lifetimes(
-            &elaboration.module.types.structural_types,
+        terminal_semantics::closed_conformances::validate_boundary_result_lifetimes(
+            &elaboration.module,
             boundary,
         )
         .and_then(|_| {
@@ -689,11 +690,13 @@ pub(crate) fn prepare_discharge<'l>(
         .collect();
     let identities =
         identities.map(|table| equality::check_identity_table(&scope.source().module, table));
+    let private_call_sites = scope.private_call_sites.take();
     let (inferred_calls, inferred_results, structures, reusable_analyses, mut invalidated_analyses) =
         scope.into_inferred();
     invalidated_analyses.sort_unstable();
     invalidated_analyses.dedup();
     Ok(PreparedDischarge {
+        private_call_sites,
         structures,
         reusable_analyses,
         invalidated_analyses,
@@ -718,6 +721,7 @@ pub(crate) fn finish_discharge<'m>(
     activity: &mut ProofSearchActivity,
 ) -> Checked<Discharge> {
     let PreparedDischarge {
+        private_call_sites,
         structures,
         reusable_analyses: _,
         invalidated_analyses: _,
@@ -743,6 +747,7 @@ pub(crate) fn finish_discharge<'m>(
         view.schemas,
         view.domain_sources,
     );
+    formed.private_call_sites = private_call_sites.as_deref();
     formed.structures = structures.as_ref();
     let inputs = machine_inputs::PreparedMachineInputs::new(
         module,
@@ -2117,7 +2122,11 @@ struct FormedMachine {
 type MachineStructures = IdTable<MachineId, Checked<FormedMachine>>;
 
 impl MachineStructure {
-    fn new(lowered: &TerminalMachine, tables: &MachineTables) -> Checked<Self> {
+    fn new(
+        lowered: &TerminalMachine,
+        tables: &MachineTables,
+        declarations: &[terminal_psi::StructuralTypeDeclaration],
+    ) -> Checked<Self> {
         let id = lowered.id;
         let types = tables.values.map(|_, row| row.scalar_type);
         let graph = Graph::new(id, lowered, tables)?;
@@ -2149,7 +2158,7 @@ impl MachineStructure {
             )
         })?;
         Ok(Self {
-            rankings: rankings::form(lowered, tables, &graph),
+            rankings: rankings::form(lowered, tables, &graph, declarations),
             join_plan: joins::JoinPlan::form(lowered, tables, &graph)?,
             storage_boundaries: places::StorageBoundaries::form(id, lowered, tables, &graph),
             types,
@@ -2345,7 +2354,11 @@ fn with_prepared_machine<'r, 'module: 'r, Outcome>(
             (machine.structure.clone(), &machine.inputs)
         }
         None => (
-            std::sync::Arc::new(MachineStructure::new(lowered, tables)?),
+            std::sync::Arc::new(MachineStructure::new(
+                lowered,
+                tables,
+                &module.types.structural_types,
+            )?),
             &local_inputs,
         ),
     };
@@ -2418,7 +2431,7 @@ fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 (analyses.analysis(kind, &reference_graph), analyses.types())
             }
         };
-        let storage = match inputs.get() {
+        let mut storage = match inputs.get() {
             Some(input) => places::Storage::for_plan(
                 id,
                 lowered,
@@ -2441,6 +2454,7 @@ fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 storage_boundaries.clone()?,
             )?,
         };
+        storage.formed = Some(formed);
         // Form the body facts during the first real check. The descriptor
         // analysis and storage are already live here, including for a witness.
         // Requirements with no body never request these facts.
@@ -3468,6 +3482,136 @@ fn decide_identity(
     }
 }
 
+pub(crate) struct CachedArrivalEvidence {
+    goal: Proposition,
+    assumptions: Vec<Proposition>,
+    axioms: Vec<Proposition>,
+    certificate: CertificateEnvelope,
+    fact: AcceptedFact,
+}
+
+impl CachedArrivalEvidence {
+    fn matches(&self, goal: &Proposition, hypotheses: &Hypotheses) -> bool {
+        self.goal == *goal
+            && self.assumptions == hypotheses.assumptions
+            && self.axioms == hypotheses.axioms
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn decide_indexed_cached(
+    context: &PropositionContext,
+    graph: &Graph,
+    tables: &MachineTables,
+    knowledge: &mut KnowledgeIndex<'_>,
+    id: MachineId,
+    obligation: ObligationId,
+    point: ProgramPoint,
+    goal: Proposition,
+    unreached: &[ValueId],
+    cache: &std::sync::Mutex<Vec<Option<CachedArrivalEvidence>>>,
+    slot: usize,
+    activity: &mut ProofSearchActivity,
+) -> Checked<Evidence> {
+    if !activity.has_full_search_allowance() || goal == Proposition::Truth {
+        return decide_indexed(
+            context, graph, tables, knowledge, id, obligation, point, goal, unreached, activity,
+        );
+    }
+    let lookup = |goal: &Proposition, hypotheses: &Hypotheses| -> Option<Evidence> {
+        let guard = cache.lock().expect("verified arrivals cache");
+        guard
+            .get(slot)
+            .and_then(|entry| entry.as_ref())
+            .filter(|entry| entry.matches(goal, hypotheses))
+            .map(|entry| Evidence {
+                goal: goal.clone(),
+                assumptions: hypotheses.assumption_rows.clone(),
+                axioms: hypotheses.axiom_rows.clone(),
+                certificate: entry.certificate.clone(),
+                fact: entry.fact.clone(),
+            })
+    };
+    let store = |goal: &Proposition, hypotheses: &Hypotheses, evidence: &Evidence| {
+        let mut guard = cache.lock().expect("verified arrivals cache");
+        if let Some(cell) = guard.get_mut(slot) {
+            *cell = Some(CachedArrivalEvidence {
+                goal: goal.clone(),
+                assumptions: hypotheses.assumptions.clone(),
+                axioms: hypotheses.axioms.clone(),
+                certificate: evidence.certificate.clone(),
+                fact: evidence.fact.clone(),
+            });
+        }
+    };
+    let concerns = Construct::Obligation(obligation);
+    match knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)? {
+        NarrowedKnowledge::Narrowed(narrowed) => {
+            if let Some(evidence) = lookup(&goal, &narrowed) {
+                return Ok(evidence);
+            }
+            if let Ok(certificate) = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &narrowed.assumptions,
+                &narrowed.axioms_for(&goal),
+                unreached,
+                activity,
+            ) {
+                let goal_copy = goal.clone();
+                let narrowed_copy = narrowed.clone();
+                let evidence = verify(context, id, obligation, goal, narrowed, certificate)?;
+                store(&goal_copy, &narrowed_copy, &evidence);
+                return Ok(evidence);
+            }
+            let full = knowledge.full(graph, tables, id, concerns, point)?;
+            if let Some(evidence) = lookup(&goal, &full) {
+                return Ok(evidence);
+            }
+            let certificate = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &full.assumptions,
+                &full.axioms_for(&goal),
+                unreached,
+                activity,
+            )?;
+            let goal_copy = goal.clone();
+            let full_copy = full.clone();
+            let evidence = verify(context, id, obligation, goal, full, certificate)?;
+            store(&goal_copy, &full_copy, &evidence);
+            Ok(evidence)
+        }
+        NarrowedKnowledge::All(hypotheses) => {
+            if let Some(evidence) = lookup(&goal, &hypotheses) {
+                return Ok(evidence);
+            }
+            let certificate = search_certificate(
+                context,
+                &tables.values,
+                id,
+                obligation,
+                &goal,
+                &hypotheses.assumptions,
+                &hypotheses.axioms_for(&goal),
+                unreached,
+                activity,
+            )?;
+            let goal_copy = goal.clone();
+            let hypotheses_copy = hypotheses.clone();
+            let evidence = verify(context, id, obligation, goal, hypotheses, certificate)?;
+            store(&goal_copy, &hypotheses_copy, &evidence);
+            Ok(evidence)
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn decide_indexed(
     context: &PropositionContext,
@@ -4176,19 +4320,12 @@ impl<'a> KnowledgeIndex<'a> {
         }
     }
 
-    /// The dominating hypotheses connected to `values` (plus value-free facts).
-    /// Used by `joins::argument_bounds` so large machines do not build a
-    /// `Prover` over hundreds of unrelated facts on every join arrival.
-    pub(crate) fn narrowed_for_values(
+    fn collect_narrowed_for_values(
         &mut self,
         graph: &Graph,
-        tables: &MachineTables,
-        id: MachineId,
-        concerns: Construct,
         point: ProgramPoint,
         values: &[ValueId],
-    ) -> Checked<Hypotheses> {
-        self.check_bad_rows(graph, tables, id, concerns, point)?;
+    ) -> Checked<()> {
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
         let used_start = used_dom.traversal_start();
         if self.stamp == u32::MAX {
@@ -4244,7 +4381,126 @@ impl<'a> KnowledgeIndex<'a> {
             }
         }
         self.kept_rows.sort_unstable();
+        Ok(())
+    }
+
+    /// The dominating hypotheses connected to `values` (plus value-free facts).
+    /// Used by `joins::argument_bounds` and `result_summaries` so large
+    /// machines do not build a `Prover` over hundreds of unrelated facts.
+    pub(crate) fn narrowed_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<Hypotheses> {
+        self.check_bad_rows(graph, tables, id, concerns, point)?;
+        self.collect_narrowed_for_values(graph, point, values)?;
         Ok(self.materialize(&self.kept_rows))
+    }
+
+    /// Dominating `(assumptions, axioms)` connected to `values` without
+    /// rejecting rigid-value rows, used by `entry_inputs::derived`.
+    pub(crate) fn narrowed_raw_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
+        self.collect_narrowed_for_values(graph, point, values)?;
+        let mut assumptions = Vec::new();
+        let mut axioms = Vec::new();
+        for &row_idx in &self.kept_rows {
+            let idx = row_idx as usize;
+            let row = tables
+                .knowledge
+                .get(self.row_ids[idx])
+                .expect("indexed knowledge row");
+            let proposition =
+                tables
+                    .propositions
+                    .checked(row.proposition, id, Construct::Machine)?;
+            if self.row_is_axiom[idx] {
+                axioms.push(proposition);
+            } else {
+                assumptions.push(proposition);
+            }
+        }
+        for &(row_id, available_from) in &self.bad_rows {
+            if !graph.dominates(available_from, point)? {
+                continue;
+            }
+            let row = tables.knowledge.get(row_id).expect("indexed bad row");
+            let proposition =
+                tables
+                    .propositions
+                    .checked(row.proposition, id, Construct::Machine)?;
+            if matches!(row.justification, Justification::OperationSemantics(_)) {
+                axioms.push(proposition);
+            } else {
+                assumptions.push(proposition);
+            }
+        }
+        Ok((assumptions, axioms))
+    }
+
+    /// Dominating leaf conjuncts `(assumptions, axioms)` connected to `values`
+    /// for `entry_inputs::known_at_indexed`.
+    pub(crate) fn narrowed_leaves_for_values(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        point: ProgramPoint,
+        values: &[ValueId],
+    ) -> Checked<(Vec<Proposition>, Vec<Proposition>)> {
+        self.collect_narrowed_for_values(graph, point, values)?;
+        let mut assumptions = Vec::new();
+        let mut axioms = Vec::new();
+        for &row_idx in &self.kept_rows {
+            let idx = row_idx as usize;
+            let row = tables
+                .knowledge
+                .get(self.row_ids[idx])
+                .expect("indexed knowledge row");
+            let premises = if self.row_is_axiom[idx] {
+                &mut axioms
+            } else {
+                &mut assumptions
+            };
+            if !tables.propositions.conjuncts(row.proposition, premises) {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Machine,
+                    "identity is past the end of this machine's table",
+                ));
+            }
+        }
+        for &(row_id, available_from) in &self.bad_rows {
+            if !graph.dominates(available_from, point)? {
+                continue;
+            }
+            let row = tables.knowledge.get(row_id).expect("indexed bad row");
+            let premises = if matches!(row.justification, Justification::OperationSemantics(_)) {
+                &mut axioms
+            } else {
+                &mut assumptions
+            };
+            if !tables.propositions.conjuncts(row.proposition, premises) {
+                return Err(refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Machine,
+                    "identity is past the end of this machine's table",
+                ));
+            }
+        }
+        Ok((assumptions, axioms))
     }
 }
 
@@ -4456,6 +4712,7 @@ fn formed_observation_axioms<'a>(
 
 /// The knowledge available where an obligation sits, split as the kernel
 /// takes it: assumptions and semantic axioms, with their rows.
+#[derive(Clone)]
 pub(crate) struct Hypotheses {
     pub(crate) assumption_rows: Vec<KnowledgeId>,
     pub(crate) axiom_rows: Vec<KnowledgeId>,

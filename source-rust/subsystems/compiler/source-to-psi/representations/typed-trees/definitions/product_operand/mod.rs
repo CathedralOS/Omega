@@ -341,6 +341,10 @@ pub fn product_candidates(
                     .iter()
                     .map(|definition| (definition.symbol, definition.is_public)),
             )
+            .chain(program.const_declarations().iter().filter_map(|constant| {
+                program.static_record_schema(constant.declared_type, constant.symbol)?;
+                Some((constant.symbol, constant.is_public))
+            }))
             .collect(),
         ProductOperandKind::Requirement => program
             .traits()

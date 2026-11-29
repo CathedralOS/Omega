@@ -18,8 +18,14 @@ fn relayed(parameter: &str, requirement: &str, argument: &str) -> String {
 
 #[test]
 fn a_goal_without_a_rule_is_incomplete_at_code_36() {
-    let (output, report) =
-        program::invoke(&relayed("bool", "flag == false", "false"), &["--check"]);
+    // This inequality holds because (x - y)² is nonnegative. Proving it
+    // requires reasoning about products of open signed values.
+    let source = "machine gated(x: i64, y: i64) -> u8
+        requires embed(x) * embed(x) + embed(y) * embed(y) >= 2 * embed(x) * embed(y)
+        { 1u8 }
+        public machine relay(x: i64, y: i64) -> u8 { gated(x, y) }
+        machine main() {}";
+    let (output, report) = program::invoke(source, &["--check"]);
     assert_eq!(output.status.code(), Some(2), "{report}");
     assert!(
         report.contains("[Incomplete code 36 (coverage_proof_goal_forms): obligation "),
@@ -29,13 +35,18 @@ fn a_goal_without_a_rule_is_incomplete_at_code_36() {
 
 #[test]
 fn an_unproved_goal_with_rules_rejects_without_a_provision() {
-    let (output, report) = program::invoke(&relayed("u8", "flag == 0u8", "0u8"), &["--check"]);
-    assert_eq!(output.status.code(), Some(1), "{report}");
-    assert!(
-        report.contains("cannot prove requires contract for call gated"),
-        "{report}"
-    );
-    assert!(!report.contains("coverage_proof_goal_forms"), "{report}");
+    for source in [
+        relayed("u8", "flag == 0u8", "0u8"),
+        relayed("bool", "flag == false", "false"),
+    ] {
+        let (output, report) = program::invoke(&source, &["--check"]);
+        assert_eq!(output.status.code(), Some(1), "{report}");
+        assert!(
+            report.contains("cannot prove requires contract for call gated"),
+            "{report}"
+        );
+        assert!(!report.contains("coverage_proof_goal_forms"), "{report}");
+    }
 }
 
 #[test]

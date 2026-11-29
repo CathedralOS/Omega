@@ -472,6 +472,7 @@ fn check_callback_publication(retain_body_source: bool) {
         behavior_exclusions: &exclusions,
         isolated_execution_grant: None,
         providers: ProviderAdmissionRequest {
+            engine: provider_admission::ExecutionEngine::Native,
             native_bindings: &Default::default(),
             profile: target::TargetProfile::WindowsX64,
             bootstrap_entry: MachineId::new(1).unwrap(),
@@ -705,6 +706,7 @@ fn check_callback_publication(retain_body_source: bool) {
     let body_request = NativeAdmissionRequest {
         entry: TargetMachineCallable::Machine(MachineId::new(2).unwrap()),
         providers: ProviderAdmissionRequest {
+            engine: provider_admission::ExecutionEngine::Native,
             native_bindings: &Default::default(),
             program_provider_context: Some(&program_context),
             ..request.providers

@@ -3192,7 +3192,9 @@ impl<'a> Prover<'a> {
             Proposition::Implication {
                 premise,
                 conclusion,
-            } => self.implication(premise, conclusion, goal),
+            } => self
+                .implication(premise, conclusion, goal)
+                .or_else(|error| self.closed(goal.clone()).ok_or(error)),
             Proposition::IsMere(_) => self
                 .closed(goal.clone())
                 .ok_or("mere-proposition obligation is not established"),
@@ -3717,6 +3719,7 @@ impl<'a> Prover<'a> {
         if let Some(proof) = self
             .positive_difference(&carrier_order)
             .or_else(|| self.sum_order(&carrier_order))
+            .or_else(|| self.guarded_wrapping_order(&carrier_order, left, right))
         {
             return Ok(proof);
         }

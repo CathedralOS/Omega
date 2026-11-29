@@ -38,7 +38,14 @@ pub(crate) fn lower_type_reference_handle(
     } else {
         Some(lowerer.current_authored_expression_exposure.take())
     };
+    let frontier = lowerer.alias_definition_references.len();
+    for alias in &aliases {
+        lowerer
+            .alias_definition_references
+            .extend_from_slice(&alias.definition_references);
+    }
     let result = lower_type_reference_contents(lowerer, syntax_trees, type_reference);
+    lowerer.alias_definition_references.truncate(frontier);
     if let Some(exposure) = prior_exposure {
         lowerer.current_authored_expression_exposure = exposure;
     }

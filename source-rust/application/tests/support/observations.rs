@@ -1,5 +1,5 @@
 #[path = "project.rs"]
-pub(super) mod project;
+pub(crate) mod project;
 
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::process::{Command, Output, Stdio};

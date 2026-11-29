@@ -13,6 +13,7 @@ use terminal_psi::{
     Block, StructuralCaseSuccessorEdge, StructuralPathSegment, StructuralTypeDeclaration,
     StructuralTypeShape, TerminalMachine, TerminalModule, TerminalRankedScc, Terminator,
 };
+use terminal_semantics::ReusableModuleAnalyses;
 use terminal_semantics::plain_affine::{Error, Site};
 
 /// Bound per-machine expansions so a malformed cyclic graph cannot spin.
@@ -24,7 +25,10 @@ pub(crate) fn expand_unmatched_sums(
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     tables: &mut CheckTables,
     sources: &mut IdTable<MachineId, MachineSources>,
-) -> Checked<()> {
+    mut carried: Option<ReusableModuleAnalyses>,
+    mut dirty: Vec<usize>,
+    parallel: bool,
+) -> Checked<(Option<ReusableModuleAnalyses>, Vec<usize>)> {
     let has_case_cleanup = module.types.structural_types.iter().any(|declaration| {
         matches!(
             declaration.shape,
@@ -33,38 +37,71 @@ pub(crate) fn expand_unmatched_sums(
             && (!declaration.no_code_affine_cleanup || !declaration.descriptor_cleanup)
     });
     if !has_case_cleanup {
-        return Ok(());
+        return Ok((carried, dirty));
     }
     // Machines are walked in order, each up to `MAX_EXPANSIONS_PER_MACHINE`
     // times, until a walk finds no edge to expand. Walks over the unchanged
-    // module share one `ModuleWalks` round; only an expansion changes the
-    // module, so only an expansion ends that round (`machine_order`).
+    // module share one `ModuleWalks` round (reusing unchanged descriptor rows
+    // across rounds); when parallel, candidate machines scan in parallel and
+    // the earliest machine needing expansion is expanded first.
     let machine_count = module.machines.len();
     let mut machine_index = 0;
     let mut walks_of_machine = 0;
     while machine_index < machine_count {
-        let missing = {
+        let (found, next_carried) = {
             let module = &*module;
-            let walks = ModuleWalks::new(module, nominal_calls);
-            loop {
-                let Some(machine) = module.machines.get(machine_index) else {
-                    break None;
-                };
-                if !machine.structural_places.is_empty()
-                    && walks_of_machine < MAX_EXPANSIONS_PER_MACHINE
-                {
-                    walks_of_machine += 1;
-                    if let Some(missing) = missing_active_case(&walks, machine.id) {
-                        break Some(missing);
-                    }
+            let walks = ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty);
+            let found = if parallel && walks_of_machine == 0 && machine_count - machine_index >= 2 {
+                use rayon::prelude::*;
+                let candidates: Vec<usize> = (machine_index..machine_count)
+                    .filter(|&index| !module.machines[index].structural_places.is_empty())
+                    .collect();
+                if candidates.len() >= 2 {
+                    candidates
+                        .into_par_iter()
+                        .with_max_len(1)
+                        .filter_map(|index| {
+                            missing_active_case(&walks, module.machines[index].id)
+                                .map(|missing| (index, missing))
+                        })
+                        .find_first(|_| true)
+                } else {
+                    candidates.into_iter().find_map(|index| {
+                        missing_active_case(&walks, module.machines[index].id)
+                            .map(|missing| (index, missing))
+                    })
                 }
-                machine_index += 1;
-                walks_of_machine = 0;
-            }
+            } else {
+                let mut found = None;
+                let mut idx = machine_index;
+                let mut count = walks_of_machine;
+                while idx < machine_count {
+                    let machine = &module.machines[idx];
+                    if !machine.structural_places.is_empty()
+                        && count < MAX_EXPANSIONS_PER_MACHINE
+                        && let Some(missing) = missing_active_case(&walks, machine.id)
+                    {
+                        found = Some((idx, missing));
+                        break;
+                    }
+                    idx += 1;
+                    count = 0;
+                }
+                found
+            };
+            (found, walks.into_reusable())
         };
-        let Some((edge, place, path, structural_type)) = missing else {
+        carried = next_carried;
+        dirty.clear();
+        let Some((found_index, (edge, place, path, structural_type))) = found else {
             break;
         };
+        if found_index != machine_index {
+            machine_index = found_index;
+            walks_of_machine = 1;
+        } else {
+            walks_of_machine += 1;
+        }
         let machine_id = module.machines[machine_index].id;
         let expanded = match (
             tables.machines.get_mut(machine_id),
@@ -82,12 +119,14 @@ pub(crate) fn expand_unmatched_sums(
             ),
             _ => false,
         };
-        if !expanded {
+        if expanded {
+            dirty.push(machine_index);
+        } else {
             machine_index += 1;
             walks_of_machine = 0;
         }
     }
-    Ok(())
+    Ok((carried, dirty))
 }
 
 /// An edge whose disposal needs an active sum case, with the place, path

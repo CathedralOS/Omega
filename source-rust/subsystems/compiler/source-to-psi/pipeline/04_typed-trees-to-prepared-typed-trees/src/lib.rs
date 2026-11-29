@@ -52,6 +52,8 @@ pub fn prepare_typed_trees(
     values: &[ValueInputs],
     selected: &[SelectedDeclaration],
 ) -> Result<PreparedTypedTrees, Vec<Diagnostic>> {
+    constant_arguments::settle_integer_families(&mut program)
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
     // The evaluated argument now has a different application identity from
     // the expression typing saw. Calls and conformance rows share this view.
     if values

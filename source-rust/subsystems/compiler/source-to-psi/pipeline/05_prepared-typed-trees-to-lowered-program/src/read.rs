@@ -1664,6 +1664,7 @@ mod tests {
             .insert(ExpressionNode::Boolean(false));
         let node = ExpressionNode::Binary(TableBinaryExpression {
             policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            policy_operands: None,
             negation: false,
             left,
             operator: BinaryOperator::CaseMembership,
@@ -1697,6 +1698,7 @@ mod tests {
                 .expression_table
                 .insert(ExpressionNode::Binary(TableBinaryExpression {
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                     left,
                     operator,
@@ -2160,6 +2162,7 @@ mod tests {
                     operator: BinaryOperator::Add,
                     right: literal,
                     policy: numerics::arithmetic::ArithmeticDomain::Wrapping,
+                    policy_operands: None,
                     negation: false,
                 }))
         };
@@ -2198,6 +2201,7 @@ mod tests {
                     operator: BinaryOperator::Equal,
                     right: named,
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                 }));
         let completion = crate::source_state::signature::SignatureContract {
@@ -3203,6 +3207,7 @@ mod tests {
                 operator: crate::source_state::expression::BinaryOperator::Subtract,
                 right: initial,
                 policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
                 negation: false,
             },
         ));
@@ -3514,6 +3519,7 @@ mod tests {
                 .expression_table
                 .insert(ExpressionNode::Binary(TableBinaryExpression {
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                     left,
                     operator,

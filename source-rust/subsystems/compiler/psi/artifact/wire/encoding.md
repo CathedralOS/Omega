@@ -55,6 +55,17 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 312 starts each section 54 row with its execution owner. Tag 1 carries
+the TaskRuntime start operation, requirement identity, owner path, optional
+package, scope flag and authored requirement identity. Tag 2 carries the
+module-local prepare boundary ID, selected machine ID and storage plan
+(1 Fixed, 2 Split). The report fingerprint and common frame, signature and
+suspension information follow. A machine ID must identify the body selected
+by the closed prepare application; it is not a new source of call authority.
+The owned-activation classification carries Park (0), Prepare (2), StepFixed
+(3), or Resume (4). Tag 1 is not assigned: a saved program cannot issue a
+reply permit without the checked source issuer and caller-funded slot.
+
 Marker 311 records routed memberships on exact formal arguments in machine and
 boundary preconditions. A service method identifies each roster entry as
 normal result or input (with its ordered runtime formal ordinal), followed by the
@@ -208,6 +219,13 @@ introduced by marker 263. It retains the runtime callable contracts,
 descriptors and synchronous-entry rows
 of marker 257 and the flat term tables. Every earlier module marker rejects at
 the header; decoding cannot supply its missing records.
+
+The counted structural identity in a callable contract can include a suffixed
+integer operation. Its canonical text puts `domain`, the left `type` and the
+right `type` before the operand expressions, for example
+`add(domain(Wrapping),type(i8),type(i8),integer(127),integer(1))`.
+Older readers reject these new expressions. Existing bare expressions keep
+their encoding and the enclosing wire fields retain their lengths and tags.
 
 Content terms do not nest: a separation's members are projections, so a
 separated member that is itself a separation rejects, and content terms keep
@@ -1203,6 +1221,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 144 | ElementViewFixedArray | source structural argument naming a shared element or byte view + length value id + `u64` extent + obligation id; affine shared reference to `[T; extent]` result, immediately after the view's length measurement |
 | 145 | BorrowAt | address value id; affine shared or mutable reference result specifies referent type and access |
 | 146 | UpgradeMutability | structural argument selecting the input shared reference or typed view; the affine mutable result preserves its referent or exact view geometry, extent and lifetime |
+| 147 | FixedArrayLength | shared structural argument naming the fixed array |
 
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction
 (1), a two-input shuffle (2), wrapping 16-byte unsigned addition (3),
@@ -1879,7 +1898,7 @@ authority: settlement retains the exact target-table realization and its ISA
 and floating-control obligations, and receiving checks these against the
 authenticated boundary and canonical method schema.
 Tag 12 names the issued layout target snapshot. Tag 13 carries an owned
-activation operation byte (0: park; all other values reject). Publication
+activation operation byte (0 for park, 2 for prepare, 3 for step_fixed and 4 for resume). Other values reject. Publication
 and reply handles are created by checked source, not by a wire operation. A park is a
 checked specialization of core's `activation.omg` park, not an installable host
 import. Its owned request and result share the same closed reply type.
@@ -2403,6 +2422,7 @@ bound strictly ordered.
 | 17 | Record with requires | record storage tag (1, 10, 13, 14 or 15) + that tag's fields + nonempty counted propositions |
 | 18 | Sum with requires | tag 3's fields + nonempty counted propositions |
 | 19 | Opaque | — |
+| 21 | BorrowingOpaque | Nonzero `u32` count of declared lifetime parameters. An owned occurrence retains the loans it receives from its producer; it exposes neither a reference field nor a concrete address. |
 
 Tags 9 and 11 are retired: a decoder rejects them rather than reinterpreting
 them. Checking rejects a boundary trait in every runtime value position, so no
@@ -3454,7 +3474,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 311 | yes |
+| semantic module | `PSITERM\0` | 312 | yes |
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |

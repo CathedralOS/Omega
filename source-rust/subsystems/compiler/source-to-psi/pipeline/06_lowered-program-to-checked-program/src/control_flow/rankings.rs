@@ -165,6 +165,7 @@ pub(crate) fn form(
     machine: &TerminalMachine,
     tables: &MachineTables,
     graph: &Graph,
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
 ) -> Checked<Plan> {
     let ranked = cycles(machine);
     let actual = if machine.ranked_scc.is_some()
@@ -213,6 +214,7 @@ pub(crate) fn form(
     let mut expected = Vec::new();
     let mut descriptors = Vec::new();
     let mut normalizer = Normalize {
+        declarations,
         machine,
         tables,
         graph,
@@ -757,6 +759,7 @@ pub(crate) fn goal(
 enum RankValue {
     Scalar(ValueId),
     Integer(IntegerValue),
+    Application(semantic_vocabulary::ScalarApplicationId),
     Difference {
         left: Box<RankValue>,
         right: Box<RankValue>,
@@ -769,6 +772,7 @@ enum RankValue {
 }
 
 struct Normalize<'a> {
+    declarations: &'a [terminal_psi::StructuralTypeDeclaration],
     machine: &'a TerminalMachine,
     tables: &'a MachineTables,
     graph: &'a Graph,
@@ -915,6 +919,38 @@ impl Normalize<'_> {
                     .ok_or_else(|| foreign(self.machine.id, "rank producer is absent"))?;
                 match &operation.kind {
                     OperationKind::IntegerConstant { value } => Ok(RankValue::Integer(*value)),
+                    OperationKind::FixedArrayLength { .. } => {
+                        let extent = terminal_semantics::fixed_array_length(
+                            self.declarations.iter(),
+                            machine,
+                            operation,
+                        )
+                        .map_err(|reason| {
+                            crate::refusal(
+                                RefusalReason::ForeignIdentity,
+                                machine.id,
+                                Construct::Operation(operation.id),
+                                reason,
+                            )
+                        })?;
+                        match extent {
+                            terminal_psi::ArrayExtent::Literal(length) => {
+                                Ok(RankValue::Integer(IntegerValue::Unsigned(length.into())))
+                            }
+                            terminal_psi::ArrayExtent::Application(application) => {
+                                Ok(RankValue::Application(application))
+                            }
+                            terminal_psi::ArrayExtent::Parameter { owner, value }
+                                if owner == machine.id =>
+                            {
+                                self.value(value, substitution, used, budget)
+                            }
+                            terminal_psi::ArrayExtent::Parameter { .. } => Err(foreign(
+                                machine.id,
+                                "fixed-array rank has another machine's extent",
+                            )),
+                        }
+                    }
                     OperationKind::ExactIntegerSubtract { left, right, .. }
                     | OperationKind::SaturatingIntegerSubtract { left, right } => {
                         Ok(RankValue::Difference {

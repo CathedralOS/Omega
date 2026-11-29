@@ -23,14 +23,17 @@ use semantic_vocabulary::{
     Proposition, PropositionContext, ScalarTerm, ScalarType, StructuralCaseId, ValueId,
 };
 use std::collections::VecDeque;
+use terminal_check_tables::contracts::scoped_requirement_addresses;
 use terminal_check_tables::edges::Callee;
 use terminal_check_tables::obligations::{ObligationKind, ObligationRow};
 use terminal_check_tables::program::{Elaboration, MachineSources, SourceOrigin};
-use terminal_check_tables::values::Justification;
 use terminal_check_tables::{
     Checked, Construct, InvocationId, MachineTables, ProgramPoint, RefusalReason,
 };
 use terminal_psi::{OperationKind, TerminalMachine, Terminator};
+use terminal_semantics::descriptor_results::{
+    DescriptorAnalysis, DescriptorMachine, terminal_borrowed_storage_graph_with_generic_calls,
+};
 use terminal_semantics::substitution::clauses::substitute_clause_with_computation_names;
 
 use crate::{
@@ -56,7 +59,8 @@ pub(crate) fn infer(
     if elaboration.private_inputs.is_empty() {
         return Ok(());
     }
-    let sites = CallSites::new(elaboration)?;
+    let sites = std::sync::Arc::new(CallSites::new(elaboration)?);
+    scope.private_call_sites = Some(sites.clone());
     let loop_inputs = recursive::infer(scope, &sites, unreached, inhabitation, activity)?;
     let elaboration = scope.source();
     let mut waiting = sites.incoming.map(|_, callers| callers.len());
@@ -249,6 +253,25 @@ fn describe_calls<'module>(
     Ok(arrivals)
 }
 
+fn seed_arrival_values(
+    seeds: &mut Vec<ValueId>,
+    actuals: &[ValueId],
+    fields: &[(ScalarTerm, ScalarTerm)],
+    heads: &[(BlockId, MachineId, Vec<(ScalarTerm, ValueId)>)],
+) {
+    seeds.clear();
+    seeds.extend_from_slice(actuals);
+    for (_, held) in fields {
+        held.visit_value_ids(|id| {
+            seeds.push(id);
+            true
+        });
+    }
+    for (_, _, names) in heads {
+        seeds.extend(names.iter().map(|(_, value)| *value));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn describe_arrivals<'calls>(
     mut prepared: PreparedMachine<'_, '_>,
@@ -320,16 +343,26 @@ fn describe_arrivals<'calls>(
                 .map(|(formal, actual)| {
                     (ScalarTerm::value(formal.id, formal.scalar_type), actual.id)
                 })
-                .chain(fields.observations().field_crossings())
+                .chain(
+                    fields
+                        .observations()
+                        .field_crossings()
+                        .into_iter()
+                        .filter_map(|(name, held)| match held {
+                            ScalarTerm::Value { id, .. } => Some((name, id)),
+                            _ => None,
+                        }),
+                )
                 .collect::<Vec<_>>();
             heads.push((head, owner, names));
         }
     }
+    let mut knowledge = crate::KnowledgeIndex::new(graph, tables)?;
+    let mut seed_values = Vec::new();
     for &(edge, callee) in edges {
         let (_, actuals, structural) = storage.arrival(edge, Construct::Edge(edge))?;
         let target = terminal_machine(&module.machines, callee, id)?;
         let point = ProgramPoint::Edge(edge);
-        let known = known_at(tables, graph, context, id, point)?;
         let mut fields = storage.at_join(
             references,
             tables,
@@ -338,6 +371,17 @@ fn describe_arrivals<'calls>(
             &[],
             point,
             Construct::Edge(edge),
+        )?;
+        let field_crossings = fields.observations().field_crossings();
+        seed_arrival_values(&mut seed_values, actuals, &field_crossings, &heads);
+        let known = known_at_indexed(
+            tables,
+            graph,
+            &mut knowledge,
+            context,
+            id,
+            point,
+            &seed_values,
         )?;
         let crossing = target
             .parameters
@@ -350,6 +394,7 @@ fn describe_arrivals<'calls>(
             (target, actuals),
             crossing,
             fields.observations(),
+            field_crossings,
             &heads,
             point,
         )?;
@@ -376,7 +421,6 @@ fn describe_arrivals<'calls>(
             .zip(&actuals)
             .map(|(formal, actual)| (ScalarTerm::value(formal.id, formal.scalar_type), *actual))
             .collect();
-        let known = known_at(tables, graph, context, id, site.before)?;
         let mut fields = storage.at_call(
             references,
             tables,
@@ -385,11 +429,23 @@ fn describe_arrivals<'calls>(
             call.site,
             Construct::Invocation(site.invocation),
         )?;
+        let field_crossings = fields.observations().field_crossings();
+        seed_arrival_values(&mut seed_values, &actuals, &field_crossings, &heads);
+        let known = known_at_indexed(
+            tables,
+            graph,
+            &mut knowledge,
+            context,
+            id,
+            site.before,
+            &seed_values,
+        )?;
         let (predicate, preserved) = describe_arrival(
             (&known, context, graph),
             (target, &actuals),
             crossing.clone(),
             fields.observations(),
+            field_crossings,
             &heads,
             site.before,
         )?;
@@ -401,6 +457,7 @@ fn describe_arrivals<'calls>(
         let derived = derived(
             tables,
             graph,
+            &mut knowledge,
             context,
             id,
             site.before,
@@ -461,12 +518,20 @@ fn record_arrivals(
 fn describe_arrival<'s, 'a>(
     (known, context, graph): (&'s crate::known::Known<'s>, &'s PropositionContext, &Graph),
     (target, actuals): (&'s TerminalMachine, &'s [ValueId]),
-    mut crossing: Vec<(ScalarTerm, ValueId)>,
-    mut fields: crate::places::CallObservations<'s, 'a>,
+    crossing: Vec<(ScalarTerm, ValueId)>,
+    fields: crate::places::CallObservations<'s, 'a>,
+    field_crossings: Vec<(ScalarTerm, ScalarTerm)>,
     heads: &[(BlockId, MachineId, Vec<(ScalarTerm, ValueId)>)],
     point: ProgramPoint,
 ) -> Checked<(Proposition, Option<PreservedInputs>)> {
-    crossing.extend(fields.field_crossings());
+    let mut crossings = crossing
+        .into_iter()
+        .map(|(formal, id)| {
+            let value = ScalarTerm::value(id, formal.scalar_type());
+            (formal, value)
+        })
+        .collect::<Vec<_>>();
+    crossings.extend(field_crossings);
     let mut bindings = InputBindings {
         actuals,
         target,
@@ -476,7 +541,7 @@ fn describe_arrival<'s, 'a>(
         fields,
         equal: None,
     };
-    let predicate = describe(known, context, &crossing, &mut bindings);
+    let predicate = describe(known, context, &crossings, &mut bindings);
     let preserved = preserve(graph, heads, point, &mut bindings)?;
     Ok((predicate, preserved))
 }
@@ -536,6 +601,7 @@ struct LoopHead {
 /// Inference appends clauses and obligations; it never moves a block, an
 /// operation or an invocation, so these positions remain valid throughout.
 pub(crate) struct CallSites {
+    borrowed_storage: IdTable<MachineId, std::sync::OnceLock<Option<Vec<DescriptorMachine>>>>,
     private: IdTable<MachineId, bool>,
     arrivals: Vec<Arrival>,
     incoming: IdTable<MachineId, Vec<usize>>,
@@ -545,6 +611,97 @@ pub(crate) struct CallSites {
 }
 
 impl CallSites {
+    /// The usual loan walk follows callees of the current body. Returning
+    /// a private owner's backing also needs the callers that supplied it.
+    /// Build these shared rows only when a returned view asks for them.
+    pub(crate) fn caller_borrowed_storage<'a>(
+        &'a self,
+        formed: crate::formation::FormedModule<'a>,
+        machine: MachineId,
+    ) -> Option<DescriptorAnalysis<'a>> {
+        let module = formed.source();
+        let rows = self
+            .borrowed_storage
+            .get(machine)?
+            .get_or_init(|| {
+                let mut roots = Vec::new();
+                let mut included = arena::IdSet::new();
+                let mut pending = vec![machine];
+                while let Some(body) = pending.pop() {
+                    if !included.insert(body) {
+                        continue;
+                    }
+                    roots.push(body);
+                    if self.private.get(body) == Some(&true) {
+                        let calls = self.incoming.get(body)?;
+                        pending.extend(calls.iter().map(|index| self.arrivals[*index].caller));
+                    }
+                }
+                let scoped = scoped_requirement_addresses(&module.machines, formed.schemas);
+                terminal_borrowed_storage_graph_with_generic_calls(
+                    module,
+                    roots,
+                    &[],
+                    formed.nominal_calls(),
+                    &scoped,
+                )
+                .ok()
+            })
+            .as_ref()?;
+        Some(DescriptorAnalysis::with_borrowed_storage_slots(
+            &module.types.structural_types,
+            rows,
+        ))
+    }
+
+    /// The actuals at every ordinary arrival may narrow a private input.
+    /// A recursive block arrival has no independent incoming call to substitute.
+    pub(crate) fn for_each_private_arrival(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        machine: MachineId,
+        mut visit: impl FnMut(MachineId, (BlockId, u32), terminal_psi::InvocationOwner) -> Option<()>,
+    ) -> Option<()> {
+        if self.private.get(machine) != Some(&true) || !self.heads.get(machine)?.is_empty() {
+            return None;
+        }
+        let incoming = self.incoming.get(machine)?;
+        if incoming.is_empty() {
+            return None;
+        }
+        for index in incoming {
+            let arrival = self.arrivals.get(*index)?;
+            let caller = module.machine(arrival.caller)?;
+            let (position, owner, callee) = match arrival.position {
+                CallPosition::Operation { block, operation } => {
+                    let block = caller.blocks.get(block)?;
+                    let op = block.operations.get(operation)?;
+                    (
+                        (block.id, u32::try_from(operation).ok()?),
+                        terminal_psi::InvocationOwner::Operation(op.id),
+                        op.declared_invocation()?.callee,
+                    )
+                }
+                CallPosition::NoNormal { block } => {
+                    let block = caller.blocks.get(block)?;
+                    let Terminator::InvokeNoNormal { edge, .. } = &block.terminator else {
+                        return None;
+                    };
+                    (
+                        (block.id, u32::try_from(block.operations.len()).ok()?),
+                        terminal_psi::InvocationOwner::InvokeNoNormal(*edge),
+                        block.terminator.declared_invocation()?.1.callee,
+                    )
+                }
+            };
+            if callee != semantic_vocabulary::TargetMachineCallable::Machine(machine) {
+                return None;
+            }
+            visit(arrival.caller, position, owner)?;
+        }
+        Some(())
+    }
+
     fn new(elaboration: &Elaboration) -> Checked<Self> {
         let mut private = elaboration.tables.machines.map(|_, _| false);
         for id in &elaboration.private_inputs {
@@ -568,6 +725,7 @@ impl CallSites {
             }
         }
         let mut result = Self {
+            borrowed_storage: elaboration.tables.machines.map(|_, _| Default::default()),
             private,
             arrivals: Vec::new(),
             incoming: elaboration.tables.machines.map(|_, _| Vec::new()),
@@ -815,6 +973,7 @@ struct Derived {
 fn derived(
     tables: &MachineTables,
     graph: &Graph,
+    knowledge: &mut crate::KnowledgeIndex<'_>,
     context: &semantic_vocabulary::PropositionContext,
     id: MachineId,
     point: ProgramPoint,
@@ -831,21 +990,9 @@ fn derived(
     if crossing.is_empty() {
         return Ok(found);
     }
-    let mut assumptions = Vec::new();
-    let mut axioms = Vec::new();
-    for (_, row) in tables.knowledge.iter() {
-        if graph.dominates(row.available_from, point)? {
-            let proposition =
-                tables
-                    .propositions
-                    .checked(row.proposition, id, Construct::Machine)?;
-            if matches!(row.justification, Justification::OperationSemantics(_)) {
-                axioms.push(proposition);
-            } else {
-                assumptions.push(proposition);
-            }
-        }
-    }
+    let crossing_values: Vec<ValueId> = crossing.iter().map(|(_, here)| *here).collect();
+    let (assumptions, axioms) =
+        knowledge.narrowed_raw_for_values(graph, tables, id, point, &crossing_values)?;
     let mut prover =
         crate::prove::Prover::new(context, &assumptions, &axioms, &tables.values, activity);
     for (name, here) in crossing {
@@ -875,33 +1022,19 @@ fn derived(
     Ok(found)
 }
 
-/// The premises available before projecting a contract description.
-pub(crate) fn known_at<'tables>(
+/// The premises connected to `seed_values` available before projecting a
+/// contract description.
+pub(crate) fn known_at_indexed<'tables>(
     tables: &'tables MachineTables,
     graph: &Graph,
+    knowledge: &mut crate::KnowledgeIndex<'_>,
     context: &semantic_vocabulary::PropositionContext,
     id: MachineId,
     point: ProgramPoint,
+    seed_values: &[ValueId],
 ) -> Checked<crate::known::Known<'tables>> {
-    let mut assumptions = Vec::new();
-    let mut axioms = Vec::new();
-    for (_, row) in tables.knowledge.iter() {
-        if graph.dominates(row.available_from, point)? {
-            let premises = if matches!(row.justification, Justification::OperationSemantics(_)) {
-                &mut axioms
-            } else {
-                &mut assumptions
-            };
-            if !tables.propositions.conjuncts(row.proposition, premises) {
-                return Err(refusal(
-                    RefusalReason::ForeignIdentity,
-                    id,
-                    Construct::Machine,
-                    "identity is past the end of this machine's table",
-                ));
-            }
-        }
-    }
+    let (assumptions, axioms) =
+        knowledge.narrowed_leaves_for_values(graph, tables, id, point, seed_values)?;
     // Use the same equality transport as proof search. In particular, a taken
     // result such as `(condition == true) == true` establishes `condition`'s
     // literal value before caller-only Boolean identities are projected away.
@@ -918,7 +1051,7 @@ pub(crate) fn known_at<'tables>(
 pub(crate) fn describe(
     known: &crate::known::Known,
     context: &PropositionContext,
-    crossing: &[(ScalarTerm, ValueId)],
+    crossing: &[(ScalarTerm, ScalarTerm)],
     bindings: &mut dyn Bindings<Error = Unbound>,
 ) -> Proposition {
     let mut parts = Vec::new();
@@ -931,7 +1064,12 @@ pub(crate) fn describe(
         if matches!(name.scalar_type(), ScalarType::Callable(_)) {
             continue;
         }
-        let definition = known.expand_value(context, *here, name.scalar_type(), &mut transport);
+        let definition = match here {
+            ScalarTerm::Value { id, scalar_type } => {
+                known.expand_value(context, *id, *scalar_type, &mut transport)
+            }
+            term => term.clone(),
+        };
         if let Ok(term) = crate::bound(&definition, &mut *bindings)
             && *name != term
         {

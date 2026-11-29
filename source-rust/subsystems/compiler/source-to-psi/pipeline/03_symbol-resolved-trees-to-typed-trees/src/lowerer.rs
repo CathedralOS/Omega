@@ -2533,6 +2533,7 @@ impl Lowerer<'_> {
     }
 
     fn lower_const_initializer_evidence(&mut self, frontier: usize) -> Result<(), Diagnostic> {
+        let mut initializers = Vec::new();
         for ordinal in frontier..self.source_trees.const_declarations.len() {
             self.typed_trees.begin_declaration_output();
             let declaration = &self.source_trees.const_declarations[ordinal];
@@ -2567,7 +2568,14 @@ impl Lowerer<'_> {
             let authored_initializer = lower_expression_handle(self, original)?;
             let declaration = self.typed_trees.tables.const_declarations.get_mut(handle);
             declaration.authored_initializer = authored_initializer;
-            crate::declarations::constant_initializers::retain_entry(&mut self.typed_trees, handle)?;
+            initializers.push(handle);
+        }
+        // A constant can name a record declared later in the same cohort.
+        for handle in initializers {
+            crate::declarations::constant_initializers::retain_entry(
+                &mut self.typed_trees,
+                handle,
+            )?;
         }
         Ok(())
     }

@@ -159,7 +159,7 @@ fn zero_eligibility(
                     "zero initialization requires a specialized storage type",
                 ));
             }
-            StorageShape::Opaque => {
+            StorageShape::Opaque | StorageShape::BorrowingOpaque { .. } => {
                 return Err(Invalid(
                     "opaque initialization requires boundary-supplied contents",
                 ));
@@ -467,6 +467,11 @@ pub(crate) fn declare<'a, 'b>(
         let shape = match &record.shape {
             crate::StorageShape::AtomicCell(cell) => StructuralTypeShape::AtomicCell(*cell),
             crate::StorageShape::Opaque => StructuralTypeShape::Opaque,
+            crate::StorageShape::BorrowingOpaque { lifetime_count } => {
+                StructuralTypeShape::BorrowingOpaque {
+                    lifetime_count: *lifetime_count,
+                }
+            }
             crate::StorageShape::TypeParameter(_) => StructuralTypeShape::TypeParameter,
             crate::StorageShape::Record(_) => {
                 // The natural layout row of a record with no authored layout:
@@ -1916,7 +1921,7 @@ impl<'a> Lowering<'a> {
                 if let StorageShape::PrimitiveScalar { scalar_type, .. } = data.shape {
                     return self.initial_content(place, scalar_type);
                 }
-                if data.shape.length_operation().is_some() {
+                if data.shape.descriptor_length_operation().is_some() {
                     let extent = self.project(place, Segment::Extent)?;
                     let scalar_type = ScalarType::Integer(
                         semantic_vocabulary::IntegerType::new(
@@ -2627,9 +2632,14 @@ impl<'a> Lowering<'a> {
             ExpressionKind::Atomic(crate::body::AtomicOperation::Fence(_)) => {
                 Err(self.internal("an atomic fence has no result"))
             }
-            // `record` forms a block's value before its scope ends.
-            ExpressionKind::Block { .. } => {
-                Err(self.internal("a block value is used as a storage place"))
+            ExpressionKind::Block { statements, value } => {
+                for statement in statements {
+                    continuing!(self.statement(statement));
+                }
+                let value = value
+                    .as_deref()
+                    .ok_or_else(|| self.internal("a structural block has no final value"))?;
+                self.located(value)
             }
             ExpressionKind::OwnedTemporary { .. } => {
                 let (root, path, place, _) = continuing!(self.capture_place(expression));
@@ -2814,7 +2824,7 @@ impl<'a> Lowering<'a> {
                         record: backing,
                         fresh: false,
                     };
-                    Some(self.measured_view(&at, expression.source)?.2)
+                    Some(self.collection_length_at(&at, expression.source)?.2)
                 } else {
                     None
                 };
@@ -2941,7 +2951,7 @@ impl<'a> Lowering<'a> {
                     }
                 };
                 let reads_length = shape
-                    .length_operation()
+                    .descriptor_length_operation()
                     .ok_or_else(|| self.internal("a fixed-array cast has no readable view"))?;
                 let source = StructuralArgument {
                     place: captured,
@@ -3034,7 +3044,7 @@ impl<'a> Lowering<'a> {
                     // A window of a descriptor reads it as the descriptor
                     // measurement does. A mutable byte formal has no access in
                     // its carrier (its slot holds the permission), so its
-                    // window observes the bytes shared, like `measured_view`.
+                    // window observes the bytes shared, like `collection_length_at`.
                     access: match self.record_type(record)?.shape {
                         StorageShape::ByteSequence(
                             terminal_psi::ByteSequenceCarrier::BorrowedView {
@@ -3056,7 +3066,7 @@ impl<'a> Lowering<'a> {
                 self.project(exact, Segment::Extent)?;
                 let shape = &self.record_type(record)?.shape;
                 let reads_length = shape
-                    .length_operation()
+                    .descriptor_length_operation()
                     .ok_or_else(|| self.internal("a range has no readable descriptor"))?;
                 let reads_elements = matches!(shape, StorageShape::ElementView { .. });
                 let measurement = self.operation_identity(expression.source);
@@ -3625,7 +3635,7 @@ impl<'a> Lowering<'a> {
         // Whole records still select an element. Retain this descriptor's
         // current length immediately before the indexed copy or move.
         if let Some((descriptor, _, _)) = &view {
-            self.measured_view(descriptor, source)?;
+            self.collection_length_at(descriptor, source)?;
         }
         let operation = self.operation_identity(source);
         let path = self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
@@ -5152,7 +5162,7 @@ impl<'a> Lowering<'a> {
                 Unserved::Expression("slice element read without a static scalar projection"),
             ));
         }
-        let (_, _, length) = self.measured_view(at, source)?;
+        let (_, _, length) = self.collection_length_at(at, source)?;
         let operation = self.operation_identity(source);
         let site = ExecutionSite::Operation(operation);
         let descriptor = self.storage_path(&at.path, site, source)?;
@@ -5194,7 +5204,11 @@ impl<'a> Lowering<'a> {
             if let Step::Index {
                 owner, fixed: None, ..
             } = *step
-                && self.record_type(owner)?.shape.length_operation().is_some()
+                && self
+                    .record_type(owner)?
+                    .shape
+                    .descriptor_length_operation()
+                    .is_some()
             {
                 let prefix = &steps[..offset];
                 let mut place = self.exact_root(root)?;
@@ -5208,16 +5222,16 @@ impl<'a> Lowering<'a> {
                     record: owner,
                     fresh: false,
                 };
-                self.measured_view(&descriptor, source)?;
+                self.collection_length_at(&descriptor, source)?;
             }
         }
         Ok(())
     }
 
-    /// Measuring a view keeps the storage form chosen for its descriptor.
-    /// Stored shared-view fields use the field operation; descriptors with
-    /// their own declared type retain the complete ordinary source path.
-    fn measured_view(
+    /// Observe the selected collection without taking custody of its contents.
+    /// Stored byte views retain their field operation. An inline array takes
+    /// its count from the declaration reached by this exact projection.
+    fn collection_length_at(
         &mut self,
         at: &Located,
         source: SourceOrigin,
@@ -5230,9 +5244,8 @@ impl<'a> Lowering<'a> {
             .record_type(at.record)?
             .shape
             .length_operation()
-            .ok_or_else(|| self.internal("a length observation has no collection descriptor"))?;
+            .ok_or_else(|| self.internal("a length observation requires a readable collection"))?;
         self.name_contents(at.place, ValueType::record(at.record))?;
-        self.project(at.place, Segment::Extent)?;
         let operation = self.operation_identity(source);
         let mut path = self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
         let field = match at.path.last() {
@@ -5288,7 +5301,7 @@ impl<'a> Lowering<'a> {
         ) {
             return Err(self.internal("a byte observation has no byte descriptor"));
         }
-        let (source, field, length) = self.measured_view(at, source)?;
+        let (source, field, length) = self.collection_length_at(at, source)?;
         Ok(match field {
             Some(field) => ByteSequenceOperand::Field {
                 source,
@@ -5398,9 +5411,12 @@ impl<'a> Lowering<'a> {
         if measure != crate::source_state::expression::CollectionMeasure::Length {
             return Err(self.internal("a collection measure has no canonical operation"));
         }
-        // Locate a call or constructor once, then measure its actual descriptor.
         let at = continuing!(self.located(base));
-        let (_, _, length) = self.measured_view(&at, source)?;
+        self.measure_indexed_views(at.root, &at.path, source)?;
+        let (_, _, length) = self.collection_length_at(&at, source)?;
+        if at.fresh {
+            self.retire_homes(&[at.root], source)?;
+        }
         Ok(Reached::Value(Value::Scalar(length)))
     }
 
@@ -5851,7 +5867,7 @@ impl<'a> Lowering<'a> {
         let site = ExecutionSite::Block(self.current()?);
         // The length observation and the selected edge use the identical
         // descriptor prefix and evaluated selector, with no intervening effect.
-        self.measured_view(&view, source)?;
+        self.collection_length_at(&view, source)?;
         let path = self.storage_path(&steps[..=position], site, source)?;
         let memberships = self.memberships(record, qualification)?;
         let (captured, mut exact) = self.forward_borrow(

@@ -95,6 +95,7 @@ pub enum StructuralEffectAction {
     ReadPrimitive,
     ExposeStorageAddress,
     ObserveStorageAlignment,
+    ReadFixedArrayLength,
     ObserveCaseMembership,
     StorePrimitive,
     StoreScalarField,
@@ -364,6 +365,7 @@ structural_effect_rows! {
     ByteSequenceEqual => (Boolean, ExactImmutableByteView, EvaluateByteSequenceEqual, None, RequiresAndKeepsStructuralPlace),
     EstablishElementView => (Structural, ExactElementViewSource, EstablishElementView, None, RequiresViewAndEstablishesBorrowedView),
     EstablishMutableElementView => (Structural, ExactElementViewSource, EstablishMutableElementView, None, RequiresViewAndEstablishesBorrowedView),
+    FixedArrayLength => (ElementCount, ExactStructuralArray, ReadFixedArrayLength, None, RequiresAndKeepsStructuralPlace),
     ElementViewLength => (ElementCount, ExactElementViewMetadata, ReadElementViewLength, None, RequiresAndKeepsStructuralPlace),
     ElementViewRead => (Scalar, ExactImmutableElementView, ReadElementView, None, RequiresAndKeepsStructuralPlace),
     ElementViewWrite => (Unit, ExactMutableElementView, WriteElementView, None, RequiresAndKeepsStructuralPlace),
@@ -427,6 +429,7 @@ fn validate_structural_effect_schema(
         }
         StructuralEffectAction::ReadPrimitive => OperationSemanticTag::PrimitiveScalarRead,
         StructuralEffectAction::ExposeStorageAddress => OperationSemanticTag::StorageAddress,
+        StructuralEffectAction::ReadFixedArrayLength => OperationSemanticTag::FixedArrayLength,
         StructuralEffectAction::ObserveStorageAlignment => OperationSemanticTag::StorageAlignment,
         StructuralEffectAction::ObserveCaseMembership => {
             OperationSemanticTag::StructuralCaseMembership
@@ -657,6 +660,13 @@ fn validate_structural_effect_schema(
                     && schema.external_effect == StructuralEffectExternalEffect::None
                     && schema.frontier
                         == StructuralEffectFrontierPolicy::RequiresViewAndEstablishesBorrowedView
+            }
+            StructuralEffectAction::ReadFixedArrayLength => {
+                schema.result == StructuralEffectResultShape::ElementCount
+                    && schema.custody == StructuralEffectCustody::ExactStructuralArray
+                    && schema.external_effect == StructuralEffectExternalEffect::None
+                    && schema.frontier
+                        == StructuralEffectFrontierPolicy::RequiresAndKeepsStructuralPlace
             }
             StructuralEffectAction::ReadElementViewLength => {
                 schema.result == StructuralEffectResultShape::ElementCount

@@ -22,11 +22,12 @@ impl SelectionSources {
             sources: Vec::new(),
         };
         for row in rows {
-            for anchor in row.subject.declarations().chain([
-                &row.provider,
-                row.origin.activation(),
-                row.origin.author(),
-            ]) {
+            for anchor in row
+                .subject
+                .declarations()
+                .chain(row.record_declarations())
+                .chain([row.origin.activation(), row.origin.author()])
+            {
                 pool.intern_source(anchor.source());
             }
             for application in [row.subject.application(), row.provider_application.as_ref()]
@@ -113,7 +114,7 @@ impl SelectionSources {
         &self,
         rows: &[RetainedProviderSelection],
         observation: Option<[u8; 32]>,
-        families: bool,
+        encoding: ChoiceEncoding,
     ) -> Vec<u8> {
         let mut output = Vec::new();
         match observation {
@@ -131,7 +132,7 @@ impl SelectionSources {
                     identity,
                     ..
                 } => {
-                    if families {
+                    if encoding != ChoiceEncoding::Declarations {
                         output.push(0);
                     }
                     self.anchor(declaration, &mut output);
@@ -149,6 +150,12 @@ impl SelectionSources {
                 }
             }
             self.anchor(&row.provider, &mut output);
+            if encoding == ChoiceEncoding::RecordConstants {
+                integer(&mut output, row.record_constants.len() as u64);
+                for constant in &row.record_constants {
+                    self.anchor(constant, &mut output);
+                }
+            }
             push_framed(&mut output, row.provider_identity.as_bytes());
             if let RetainedProviderSubject::Declaration { application, .. } = &row.subject {
                 self.application(application.as_ref(), &mut output);
@@ -197,9 +204,26 @@ pub(super) fn retained_declarations_digest(anchors: &[&RetainedDeclaration]) -> 
     digest.finish()
 }
 
-fn has_families(rows: &[RetainedProviderSelection]) -> bool {
-    rows.iter()
-        .any(|row| matches!(row.subject, RetainedProviderSubject::OperatorFamily(_)))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChoiceEncoding {
+    Declarations,
+    OperatorFamilies,
+    RecordConstants,
+}
+
+impl ChoiceEncoding {
+    fn for_rows(rows: &[RetainedProviderSelection]) -> Self {
+        if rows.iter().any(|row| !row.record_constants.is_empty()) {
+            Self::RecordConstants
+        } else if rows
+            .iter()
+            .any(|row| matches!(row.subject, RetainedProviderSubject::OperatorFamily(_)))
+        {
+            Self::OperatorFamilies
+        } else {
+            Self::Declarations
+        }
+    }
 }
 
 fn digest_sources(sources: &[SourceFile], digest: &mut crate::digest_encoder::DomainDigestEncoder) {
@@ -224,14 +248,14 @@ pub(super) fn package_provider_selections_digest(
     observation: Option<[u8; 32]>,
 ) -> [u8; 32] {
     let pool = SelectionSources::collect(rows);
-    let families = has_families(rows);
-    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(if families {
-        b"omega-package-provider-choices-v4\0"
-    } else {
-        b"omega-package-provider-choices-v3\0"
+    let encoding = ChoiceEncoding::for_rows(rows);
+    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(match encoding {
+        ChoiceEncoding::Declarations => b"omega-package-provider-choices-v3\0",
+        ChoiceEncoding::OperatorFamilies => b"omega-package-provider-choices-v4\0",
+        ChoiceEncoding::RecordConstants => b"omega-package-provider-choices-v5\0",
     });
     digest_sources(&pool.sources, &mut digest);
-    digest.bytes(&pool.rows(rows, observation, families));
+    digest.bytes(&pool.rows(rows, observation, encoding));
     digest.finish()
 }
 
@@ -267,6 +291,7 @@ fn kind_tag(kind: SymbolKind) -> u8 {
         SymbolKind::Data => 3,
         SymbolKind::Operator => 4,
         SymbolKind::State => 5,
+        SymbolKind::Const => 6,
         _ => unreachable!("provider selection anchors are admitted declaration roles"),
     }
 }
@@ -361,6 +386,7 @@ mod tests {
                 application: None,
             },
             provider: build,
+            record_constants: Vec::new(),
             provider_identity: "provider".into(),
             provider_application: None,
             target: Some(ProductTarget::LinuxX86_64),
@@ -370,6 +396,20 @@ mod tests {
         let observation = Some([0x73; 32]);
         let ordinary =
             package_provider_selections_digest(std::slice::from_ref(&single), observation);
+        let mut forwarded = single.clone();
+        forwarded
+            .record_constants
+            .push(anchor(6, 11, SymbolKind::Const));
+        let through_one =
+            package_provider_selections_digest(std::slice::from_ref(&forwarded), observation);
+        assert_ne!(through_one, ordinary);
+        forwarded
+            .record_constants
+            .push(anchor(12, 16, SymbolKind::Const));
+        assert_ne!(
+            package_provider_selections_digest(&[forwarded], observation),
+            through_one
+        );
         let mut unqualified = single.clone();
         unqualified.target = None;
         assert_ne!(

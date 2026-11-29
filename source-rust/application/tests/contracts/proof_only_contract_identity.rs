@@ -8,15 +8,15 @@ fn forwarding_an_extent_preserves_its_runtime_fields() {
 }
 
 #[test]
-fn an_unserved_content_equation_points_at_the_mathematical_identity() {
+fn opening_a_grant_without_a_partition_law_points_at_the_consumed_value() {
     let (output, report) = program::invoke(
         include_str!("../fixtures/contracts/fail/interval_content_identity/main.omg"),
         &["--check"],
     );
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("Identity over proof-only data in an executable contract")
-            && report.contains("main.omg:6:"),
+        report.contains("qualified decomposition requires a partition law")
+            && report.contains("main.omg:10:28"),
         "{report}"
     );
 }

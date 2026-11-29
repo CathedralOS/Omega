@@ -10,6 +10,37 @@ use crate::source_state::types::{
 };
 use typed_trees::data_applications::prepare;
 
+/// At preparation, an evaluated width names the same builtin carrier as its
+/// literal spelling. Replace the family at its existing occurrence so fields,
+/// operands and contracts all observe the same type.
+pub(crate) fn settle_integer_families(program: &mut TypedTrees) -> Result<(), &'static str> {
+    let table = &program.type_reference_table;
+    let mut families = Vec::new();
+    for (site, node) in table.type_reference_rows() {
+        if let TypeReferenceNode::Generic {
+            base_symbol,
+            arguments,
+            lifetime_arguments,
+            ..
+        } = node
+            && let Some(sign) = program.symbols.integer_family(*base_symbol)
+            && lifetime_arguments.is_empty()
+            && let [argument] = table.type_reference_handles(*arguments)
+        {
+            families.push((site, sign, *argument));
+        }
+    }
+    for (site, sign, argument) in families {
+        let width = program.static_operand_from_type_reference(argument)?;
+        if let Some(carrier) = program.closed_integer_family_reference(sign, &width)? {
+            program
+                .type_reference_table
+                .substitute_from(site, carrier)?;
+        }
+    }
+    Ok(())
+}
+
 /// Keep the computed scalar as a typed literal at the argument's original handle.
 /// Typing applied the data type before the value existed: an array
 /// length taken from the argument is still that argument
@@ -49,9 +80,9 @@ pub fn settle_const_argument(
                 }
             }
             TypeReferenceNode::FixedArray {
-                element_type,
                 length: FixedArrayLength::Expression(extent),
-            } if *extent == argument => extents.push((reference, *element_type)),
+                ..
+            } if *extent == argument => extents.push(reference),
             TypeReferenceNode::Generic { arguments, .. }
                 if program.data_application_definition(reference).is_some()
                     && !program.data_application_is_closed(reference) =>
@@ -81,18 +112,17 @@ pub fn settle_const_argument(
     let value = program.expression_table.insert(literal);
     program.expression_table.set_source_span(value, span);
     program
+        .expression_table
+        .retain_materialization_source(value, settled_expression);
+    program
         .type_reference_table
         .substitute_node(argument, TypeReferenceNode::ConstExpression(value));
     settle_domain_indices(program, argument, &domain_sites)?;
     if let Some(length) = length {
-        for (reference, element_type) in extents {
-            program.type_reference_table.substitute_node(
-                reference,
-                TypeReferenceNode::FixedArray {
-                    element_type,
-                    length: FixedArrayLength::Literal(length),
-                },
-            );
+        for reference in extents {
+            program
+                .type_reference_table
+                .set_fixed_array_length(reference, length);
         }
     }
     // Forget every stale view before forming any: a view formed while a

@@ -333,14 +333,21 @@ fn adapt_flow(
         payload_scalar_parameters: BTreeMap::new(),
         payload_edge_predicates: BTreeMap::new(),
         payload_scalar_bindings: BTreeMap::new(),
-        private_observation_inputs: super::private_parameters::across_closed_observations(
-            module, machine,
-        ),
+        private_storage: super::private_parameters::across_closed_observations(module, machine),
         unresolved_contents_writes: BTreeSet::new(),
         storage_derivations: BTreeSet::new(),
         calls: BTreeMap::new(),
         normal_exits: Vec::new(),
     };
+    graph.private_storage.typed_memory = machine.operations().all(|operation| {
+        matches!(
+            crate::storage::native_borrows::required_authority(module, operation),
+            Ok(None)
+        ) && !matches!(
+            operation.kind,
+            OperationKind::PortWrite { .. } | OperationKind::RegisterAccess { .. }
+        )
+    });
     let declarations = definitions::adapt_places(machine, &mut graph)?;
     let location = |graph: &DescriptorMachine, root, path: &[StructuralPathSegment], field| {
         descriptor_location(
@@ -351,6 +358,34 @@ fn adapt_flow(
             field,
         )
     };
+    let mut local_homes = super::private_parameters::PrivateLocations::new(
+        machine
+            .operations()
+            .filter_map(|operation| {
+                let result = operation.result.structural()?;
+                matches!(operation.kind, OperationKind::EstablishStructuralLocal {})
+                    .then(|| DescriptorLocation::whole(result.place))
+            })
+            .collect(),
+    );
+    let mut private_tags = super::private_parameters::PrivateLocations::new(
+        machine
+            .blocks
+            .iter()
+            .filter_map(|block| {
+                let Terminator::StructuralCase { source, path, .. } = &block.terminator else {
+                    return None;
+                };
+                if !matches!(
+                    machine.structural_place(*source)?.kind,
+                    StructuralPlaceKind::OperationResult { .. }
+                ) {
+                    return None;
+                }
+                location(&graph, *source, path, None)
+            })
+            .collect(),
+    );
     for block in &machine.blocks {
         graph.payload_scalar_parameters.insert(
             block.id,
@@ -510,6 +545,26 @@ fn adapt_flow(
                     }
                     StructuralStorageUse::Type(_) => continue,
                 };
+                let exposed = match operation.kind {
+                    OperationKind::StorageAddress { .. } => None,
+                    _ => selected.as_ref(),
+                };
+                private_tags.observe(root, exposed);
+                // Initializing a local or moving a value out of it gives no
+                // other machine an address into that local's inline storage.
+                let value_only = match &operation.kind {
+                    OperationKind::StoreStructuralField {
+                        destination, value, ..
+                    } => *destination == root && value.place != root,
+                    OperationKind::MoveStructuralValue { source } => {
+                        source.place == root && source.access == StructuralAccess::Owned
+                    }
+                    OperationKind::PrimitiveScalarRead { .. } => true,
+                    _ => false,
+                };
+                if !value_only {
+                    local_homes.observe(root, None);
+                }
                 if let Some(selected) = selected {
                     let access = access.map(|access| {
                         (
@@ -738,8 +793,9 @@ fn adapt_flow(
                 } => {
                     payload_writes.push(payload_query(*destination, path, *field));
                 }
-                OperationKind::ByteSequenceWrite { .. }
-                | OperationKind::ByteSequenceStore { .. } => {
+                OperationKind::ByteSequenceWrite { destination, .. }
+                | OperationKind::ByteSequenceStore { destination, .. } => {
+                    step.byte_write = Some(*destination);
                     payload_writes.push(None);
                 }
                 OperationKind::ElementViewWrite {
@@ -797,6 +853,7 @@ fn adapt_flow(
                 | OperationKind::ReadScalarApplication { .. }
                 | OperationKind::StorageAddress { .. }
                 | OperationKind::StorageAlignment { .. }
+                | OperationKind::FixedArrayLength { .. }
                 | OperationKind::StructuralLeafCopy { .. }
                 | OperationKind::StructuralCaseLeafCopy { .. }
                 | OperationKind::EstablishStructuralLocal { .. }
@@ -1833,40 +1890,15 @@ fn adapt_flow(
                                     result.place,
                                     result.structural_type,
                                 )?;
-                                let mut lifetime_dependencies = Vec::new();
-                                if !inventory.unknown_contents.is_empty() {
-                                    for (position, formal) in
-                                        public.contract().structural_parameters.iter().enumerate()
-                                    {
-                                        let ty = module.structural_type(formal.structural_type)?;
-                                        if formal.access != StructuralAccess::Owned
-                                            && !ty.shape.is_view_descriptor()
-                                        {
-                                            lifetime_dependencies.push(DescriptorLifetimeDebt {
-                                                origin: DescriptorStoredOrigin::Parameter {
-                                                    position,
-                                                    projection: Projection::new(&[]),
-                                                },
-                                                access: formal.access,
-                                            });
-                                        }
-                                        if formal.access == StructuralAccess::WriteOnlyBorrow {
-                                            continue;
-                                        }
-                                        for origin in DescriptorSlotKind::BorrowedStorage
-                                            .input_contents_origins(
-                                                &module.types.structural_types,
-                                                formal,
-                                                position,
-                                            )?
-                                        {
-                                            lifetime_dependencies.push(DescriptorLifetimeDebt {
-                                                origin,
-                                                access: formal.access,
-                                            });
-                                        }
-                                    }
-                                }
+                                let lifetime_dependencies = if inventory.unknown_contents.is_empty()
+                                {
+                                    Vec::new()
+                                } else {
+                                    replay::retained_input_debts(
+                                        &module.types.structural_types,
+                                        &public.contract().structural_parameters,
+                                    )?
+                                };
                                 for packet in inventory.unknown_contents {
                                     let path = packet.location.path;
                                     let (last, prefix) = path.split_last()?;
@@ -1885,6 +1917,7 @@ fn adapt_flow(
                                         },
                                         path: path.clone(),
                                         structural_type,
+                                        activation_backing: None,
                                         lifetime_dependencies: lifetime_dependencies.clone(),
                                     };
                                     contents.push(DescriptorResultSlot {
@@ -1995,7 +2028,25 @@ fn adapt_flow(
                                     })
                                 })
                         });
-                    if !preserves_access_token
+                    let declaration = module.boundary_machine(*boundary)?;
+                    let preparation = match declaration.declaration.as_ref().map(|d| &d.execution) {
+                        Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                            language_core::sealed_intrinsics::ActivationOperation::Prepare
+                            | language_core::sealed_intrinsics::ActivationOperation::StepFixed
+                            | language_core::sealed_intrinsics::ActivationOperation::Resume,
+                        )) => Some(super::prepared_owner::invocation(
+                            module,
+                            machine,
+                            operation,
+                            declaration,
+                            slot_kind,
+                            failure_detail,
+                            &mut step,
+                        )?),
+                        _ => None,
+                    };
+                    if preparation.is_none()
+                        && !preserves_access_token
                         && !boundary_call_preserves_descriptor_storage(module, machine, operation)
                     {
                         mark_opaque_call_occupancy(
@@ -2020,7 +2071,9 @@ fn adapt_flow(
                             operation,
                             declaration,
                         );
-                        if let Some(shape) = park
+                        if let Some(call) = preparation {
+                            insert_invocation(&mut graph.calls, position, call)?;
+                        } else if let Some(shape) = park
                             && matches!(
                                 slot_kind,
                                 DescriptorSlotKind::BorrowedStorage
@@ -2526,6 +2579,39 @@ fn adapt_flow(
             edge.definitions.dedup();
             *failure_successor = None;
         }
+        // The case test reads its tag. An argument on that same edge can still
+        // expose the whole value, as can a terminal invocation or cleanup.
+        for argument in block
+            .terminator
+            .successor_block_arguments()
+            .into_iter()
+            .flatten()
+            .chain(
+                block
+                    .terminator
+                    .declared_invocation()
+                    .into_iter()
+                    .flat_map(|(_, call)| call.structural_arguments),
+            )
+        {
+            local_homes.observe(argument.place, None);
+            private_tags.observe(
+                argument.place,
+                location(&graph, argument.place, &argument.path, None).as_ref(),
+            );
+        }
+        for (_, actions) in block.terminator.cleanup_rosters() {
+            for action in actions {
+                if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
+                    local_homes.observe(cleanup.subject.place, None);
+                    private_tags.observe(
+                        cleanup.subject.place,
+                        location(&graph, cleanup.subject.place, &cleanup.subject.path, None)
+                            .as_ref(),
+                    );
+                }
+            }
+        }
         if let Terminator::StructuralCase {
             source,
             path,
@@ -2614,6 +2700,12 @@ fn adapt_flow(
             return None;
         }
     }
+    graph.private_storage.case_tags = private_tags.finish();
+    graph.private_storage.unexposed_locals = local_homes
+        .finish()
+        .into_iter()
+        .map(|location| location.root)
+        .collect();
     graph.finish_index_literals()
 }
 

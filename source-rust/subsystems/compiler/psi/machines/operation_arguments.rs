@@ -59,6 +59,7 @@ impl OperationKind {
             | Self::EstablishAccessReference { .. }
             | Self::StorageAddress { .. }
             | Self::StorageAlignment { .. }
+            | Self::FixedArrayLength { .. }
             | Self::GlobalDescriptorTable { .. } => {}
             Self::EstablishByteSequenceConcatenation { left, right, .. } => {
                 left.remap_length(map);

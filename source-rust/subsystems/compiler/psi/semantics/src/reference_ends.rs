@@ -803,6 +803,7 @@ fn machine_candidates(
                         &retained.lifetime,
                         &source,
                         &mut dependencies,
+                        &mut live,
                     )
                     .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
                     for parent in parents {
@@ -875,6 +876,7 @@ fn machine_candidates(
                         &lifetime,
                         source,
                         &mut dependencies,
+                        &mut live,
                     )
                     .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
                 }
@@ -897,6 +899,7 @@ fn machine_candidates(
                             &lifetimes[*child],
                             &parent.authorized,
                             &mut dependencies,
+                            &mut live,
                         );
                     }
                 }
@@ -1094,14 +1097,15 @@ fn add_dependencies(
         DescriptorPosition,
         BTreeSet<(DescriptorLocation, DescriptorLocation)>,
     >,
+    live: &mut BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
 ) -> Result<Vec<DescriptorLocation>, String> {
-    if lifetime.authorized.is_empty() {
+    if lifetime.authorized.is_empty() && lifetime.demanded.is_empty() {
         return Ok(Vec::new());
     }
     let same_block_max = if acyclic {
         let mut max_ord = birth.1;
         let mut all_same_block = true;
-        for &(block, ord) in lifetime.authorized.keys() {
+        for &(block, ord) in lifetime.authorized.keys().chain(lifetime.demanded.keys()) {
             if block != birth.0 {
                 all_same_block = false;
                 break;
@@ -1163,7 +1167,7 @@ fn add_dependencies(
             birth,
             parent,
         );
-        record_parent_homes(lifetime, &homes, dependencies);
+        record_parent_homes(lifetime, &homes, dependencies, live);
     }
     Ok(parents)
 }
@@ -1175,7 +1179,21 @@ fn record_parent_homes(
         DescriptorPosition,
         BTreeSet<(DescriptorLocation, DescriptorLocation)>,
     >,
+    live: &mut BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
 ) {
+    // An opaque or provider result can keep an input borrowed without granting
+    // access to it. Keep that input alive while the result still needs it.
+    for (at, demanded) in &child.demanded {
+        if !demanded.is_empty()
+            && child
+                .authorized
+                .get(at)
+                .is_none_or(|names| !demanded.is_subset(names))
+            && let Some(parents) = homes.get(at)
+        {
+            live.entry(*at).or_default().extend(parents.iter().cloned());
+        }
+    }
     for (at, children) in &child.authorized {
         // A narrowed window carries its parent's authority. Its own moved
         // or copied homes can therefore occur in both continuations.

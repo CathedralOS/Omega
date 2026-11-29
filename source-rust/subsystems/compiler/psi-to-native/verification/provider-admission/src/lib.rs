@@ -51,7 +51,7 @@ pub use model::{
     AdmittedBoundaryExecution, AdmittedBoundarySettlement, AdmittedCallbackEntry,
     AdmittedFatalInterruptEntry, AdmittedInstalledInterruptEntry, AdmittedInstalledInterruptHelper,
     AdmittedInstalledInterruptScope, AdmittedInterruptContextAnchor,
-    AdmittedNativeCallbackArgument, InstalledInterruptNativeEntryProposal,
+    AdmittedNativeCallbackArgument, ExecutionEngine, InstalledInterruptNativeEntryProposal,
     NativeBoundaryRealization, NativeCallbackArgumentProposal, NativeProviderSettlement,
     ProviderAdmissionRequest,
 };

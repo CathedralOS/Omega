@@ -82,3 +82,106 @@ fn a_static_call_in_an_unused_alias_checks_its_selected_parameter_type() {
         "{report}"
     );
 }
+
+#[test]
+fn an_alias_keeps_the_callback_selected_in_its_declaring_file() {
+    let definitions = r#"
+        public data Pick = machine(value: u64) -> u64 reaches none crashes none;
+        public machine seven(value: u64) -> u64 reaches none crashes none { 7u64 }
+        public machine eight(value: u64) -> u64 reaches none crashes none { 8u64 }
+        public machine keep<T>(value: T) -> T reaches none crashes none { value }
+        public machine apply<const F: Pick, const G: Pick>(value: u64) -> u64 { G(F(value)) }
+        public data Tagged<const N: u64> { value: u8 }
+        public data Seven = Tagged<apply::<keep::<u64>, seven>(8u64)>;
+        public data Nested = Seven;
+    "#;
+    let consuming = r#"
+        use types.omg;
+        machine seven(value: u64) -> u64 reaches none crashes none { 8u64 }
+        machine read(value: |types|::Nested) -> u8 { value.value }
+        machine main() {
+            let value: |types|::Tagged<7u64> = |types|::Tagged::<7u64> { value: 3u8 };
+            let result: u8 = read(value);
+        }
+    "#;
+    observations::assert_silent_return(
+        || {
+            observations::project::stage(
+                "selected-alias-callback",
+                &[("types.omg", definitions), ("main.omg", consuming)],
+            )
+        },
+        &["main.omg"],
+    );
+    for (name, changed, reason) in [
+        (
+            "different-alias-callback",
+            definitions.replace(", seven>", ", eight>"),
+            "supplies 7",
+        ),
+        (
+            "private-public-alias-callback",
+            definitions.replace("public machine seven", "machine seven"),
+            "a public interface cannot select a private machine",
+        ),
+    ] {
+        let (accepted, report) = observations::project::check(
+            name,
+            &[("types.omg", &changed), ("main.omg", consuming)],
+            &["--check", "main.omg"],
+        );
+        assert!(!accepted && report.contains(reason), "{report}");
+    }
+}
+
+#[test]
+fn scalar_helper_applications_keep_their_formals_in_types_and_contracts() {
+    let source = r#"
+        data Tagged<const Index: u64> { value: u8 }
+        machine pick<const First: u64, const Second: u64>() -> u64 { Second }
+        machine selected<const Index: u64>() -> u64 { pick::<8u64, Index>() }
+        data At<const Index: u64> = Tagged<selected::<Index>()>;
+        data Storage<const Index: u64> { value: Tagged<selected::<Index>()> }
+        machine positive<const Index: u64>() -> u64 requires Index > 0u64 { Index }
+        machine checked<const Index: u64>() -> u64
+            requires Index > 0u64 ensures result == positive::<Index>()
+        { Index }
+        machine read(value: At<7u64>) -> u8 { value.value }
+        machine main() {
+            let value: Tagged<7u64> = Tagged::<7u64> { value: 3u8 };
+            let result: u8 = read(value);
+            let index: u64 = checked::<7u64>();
+        }
+    "#;
+    observations::assert_silent_return(
+        || observations::project::stage("open-scalar-applications", &[("main.omg", source)]),
+        &["main.omg"],
+    );
+    for (name, changed, reason) in [
+        (
+            "different-scalar-index",
+            source.replace("pick::<8u64, Index>()", "pick::<Index, 8u64>()"),
+            "supplies 7",
+        ),
+        (
+            "missing-scalar-precondition",
+            source.replace(
+                "Tagged<selected::<Index>()>;",
+                "Tagged<positive::<Index>()>;",
+            ),
+            "unproved precondition",
+        ),
+        (
+            "false-scalar-guarantee",
+            source.replace(
+                "{ Index }\n        machine read",
+                "{ 8u64 }\n        machine read",
+            ),
+            "cannot prove ensures contract",
+        ),
+    ] {
+        let (accepted, report) =
+            observations::project::check(name, &[("main.omg", &changed)], &["--check", "main.omg"]);
+        assert!(!accepted && report.contains(reason), "{report}");
+    }
+}

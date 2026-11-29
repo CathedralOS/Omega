@@ -78,8 +78,7 @@ pub mod structural_reference_input {
     }
 
     pub fn scalar_shape(scalar: impl Into<ScalarType>) -> Option<ValueShape> {
-        // Independent geometry metadata uses the shared fallible classifier.
-        ValueShape::for_scalar(scalar.into())
+        calling_conventions::terminal_layout::register_storage_shape(scalar)
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

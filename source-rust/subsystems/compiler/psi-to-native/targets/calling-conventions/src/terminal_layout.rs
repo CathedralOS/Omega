@@ -203,7 +203,17 @@ impl<'a> StructuralLayoutResolver<'a> {
         inputs: StorageLayoutInputs<'a>,
     ) -> Result<Self, NonDenseIdentities> {
         let declarations = IdTable::from_rows(rows.into_iter().map(|row| (row.id, row)))?;
-        let known = declarations.map(|_, _| None);
+        let mut known = declarations.map(|_, _| None);
+        for home in inputs.execution_owners {
+            if let Some(declaration) = declarations.get(home.ty())
+                && matches!(declaration.shape, StructuralTypeShape::BorrowingOpaque { lifetime_count } if lifetime_count.get() == 1)
+                && declaration.owns_linear_claim
+                && declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+                && let Some(slot) = known.get_mut(home.ty())
+            {
+                *slot = Some(ValueShape::integer(home.bytes(), home.alignment()));
+            }
+        }
         let active = declarations.map(|_, _| false);
         Ok(Self {
             declarations,
@@ -411,6 +421,43 @@ pub struct StructuralLayouts<'a> {
     inputs: StorageLayoutInputs<'a>,
 }
 
+/// A fixed array of native scalar values occupies one aligned slot per element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScalarArrayStorage {
+    structural_type: StructuralTypeId,
+    element: ClosedScalarType,
+    element_bytes: u8,
+    stride: u32,
+    count: u64,
+    shape: ValueShape,
+}
+
+impl ScalarArrayStorage {
+    pub fn matches(self, root: StructuralTypeId, shape: ValueShape, elements: usize) -> bool {
+        self.structural_type == root
+            && self.shape == shape
+            && u64::try_from(elements).ok() == Some(self.count)
+    }
+
+    pub fn element(self) -> ClosedScalarType {
+        self.element
+    }
+
+    pub fn shape(self) -> ValueShape {
+        self.shape
+    }
+
+    pub fn element_offset(self, ordinal: usize) -> Option<(u32, u8)> {
+        if u64::try_from(ordinal).ok()? >= self.count {
+            return None;
+        }
+        Some((
+            u32::try_from(ordinal).ok()?.checked_mul(self.stride)?,
+            self.element_bytes,
+        ))
+    }
+}
+
 impl<'a> StructuralLayouts<'a> {
     pub fn new(
         rows: impl IntoIterator<Item = &'a StructuralTypeDeclaration>,
@@ -454,6 +501,47 @@ impl<'a> StructuralLayouts<'a> {
         self.shapes.get(structural_type).copied().unwrap_or(Err(
             TerminalLayoutError::UnknownStructuralType(structural_type),
         ))
+    }
+
+    pub fn scalar_array_storage(&self, root: StructuralTypeId) -> Option<ScalarArrayStorage> {
+        let mut current = root;
+        let mut count = Some(1u64);
+        let mut empty = false;
+        for _ in 0..self.len() {
+            match self.get(current)?.shape {
+                StructuralTypeShape::FixedArray {
+                    element,
+                    length: terminal_psi::ArrayExtent::Literal(length),
+                } => {
+                    empty |= length == 0;
+                    count = count.and_then(|n| n.checked_mul(length));
+                    current = element;
+                }
+                StructuralTypeShape::PrimitiveScalar(scalar) if current != root => {
+                    let element = ClosedScalarType::try_from(scalar).ok()?;
+                    let leaf = self.shape(current).ok()?;
+                    let element_bytes = u8::try_from(leaf.byte_size)
+                        .ok()
+                        .filter(|n| (1..=8).contains(n))?;
+                    let stride = checked_align_up_u32(leaf.byte_size, u32::from(leaf.alignment))?;
+                    let count = if empty { 0 } else { count? };
+                    let shape = self.shape(root).ok()?;
+                    if count.checked_mul(u64::from(stride))? != u64::from(shape.byte_size) {
+                        return None;
+                    }
+                    return Some(ScalarArrayStorage {
+                        structural_type: root,
+                        element,
+                        element_bytes,
+                        stride,
+                        count,
+                        shape,
+                    });
+                }
+                _ => return None,
+            }
+        }
+        None
     }
 
     pub fn formal_storage_shape(
@@ -648,7 +736,10 @@ pub fn opaque_borrow_transport(
     access: terminal_psi::StructuralAccess,
 ) -> Option<ValueShape> {
     (access != terminal_psi::StructuralAccess::Owned
-        && matches!(shape, StructuralTypeShape::Opaque))
+        && matches!(
+            shape,
+            StructuralTypeShape::Opaque | StructuralTypeShape::BorrowingOpaque { .. }
+        ))
     .then_some(ValueShape::integer(8, 8))
 }
 
@@ -748,9 +839,9 @@ fn resolve_structural_shape(
             StructuralTypeShape::TypeParameter => {
                 Err(TerminalLayoutError::UnclosedTargetLayout(structural_type))
             }
-            StructuralTypeShape::Opaque => Err(TerminalLayoutError::UnclosedOpaqueRepresentation(
-                structural_type,
-            )),
+            StructuralTypeShape::Opaque | StructuralTypeShape::BorrowingOpaque { .. } => Err(
+                TerminalLayoutError::UnclosedOpaqueRepresentation(structural_type),
+            ),
             StructuralTypeShape::Reference { referent, .. } => {
                 declarations
                     .get(*referent)
@@ -1092,6 +1183,13 @@ fn closed_integer(
         .map_err(|_| TerminalLayoutError::UnclosedScalarType(ScalarType::Integer(integer)))
 }
 
+/// The stored extent of a scalar that can be transferred through one general or floating register.
+pub fn register_storage_shape(scalar: impl Into<ScalarType>) -> Option<ValueShape> {
+    scalar_shape(scalar.into())
+        .ok()
+        .filter(|shape| shape.byte_size <= 8)
+}
+
 /// Foreign raw declarations cross one explicit geometry boundary. Native
 /// arithmetic below this point only receives concrete scalar descriptors.
 pub fn scalar_shape(scalar: ScalarType) -> Result<ValueShape, TerminalLayoutError> {
@@ -1197,6 +1295,56 @@ mod storage_layout_tests {
         }
     }
 
+    #[test]
+    fn execution_owner_has_one_word_only_for_its_checked_borrowing_declaration() {
+        let mut owner = declaration(
+            1,
+            StructuralTypeShape::BorrowingOpaque {
+                lifetime_count: std::num::NonZeroU32::MIN,
+            },
+        );
+        owner.owns_linear_claim = true;
+        owner.multiplicity = terminal_psi::StructuralMultiplicity::Linear;
+        let mut other = owner.clone();
+        other.id = StructuralTypeId::new(2).unwrap();
+        let mut plain = owner.clone();
+        plain.id = StructuralTypeId::new(3).unwrap();
+        plain.shape = StructuralTypeShape::Opaque;
+        let rows = [owner, other, plain];
+        let target = target::NativeTarget::linux_x64();
+        let homes = [0, 2].map(|index| {
+            runtime_abi::ExecutionOwnerHome::for_target(rows[index].id, target).unwrap()
+        });
+        let storage = StorageLayoutInputs {
+            execution_owners: &homes,
+            ..StorageLayoutInputs::default()
+        };
+        let geometry = NativeGeometry::with_storage_inputs(&rows, storage).unwrap();
+        let layouts = StructuralLayouts::with_storage_inputs(rows.iter(), storage).unwrap();
+        assert!(
+            layouts
+                .required_scalar_extents([rows[0].id])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(layouts.required_scalar_extents([rows[1].id]).is_err());
+        assert_eq!(geometry.shape(rows[0].id), Ok(ValueShape::integer(8, 8)));
+        for foreign in &rows[1..] {
+            assert_eq!(
+                geometry.shape(foreign.id),
+                Err(TerminalLayoutError::UnclosedOpaqueRepresentation(
+                    foreign.id
+                )),
+            );
+        }
+        assert_eq!(
+            NativeGeometry::new(&rows).unwrap().shape(rows[0].id),
+            Err(TerminalLayoutError::UnclosedOpaqueRepresentation(
+                rows[0].id
+            )),
+        );
+    }
+
     fn declarations() -> Vec<StructuralTypeDeclaration> {
         let element = StructuralTypeId::new(1).unwrap();
         vec![
@@ -1235,6 +1383,34 @@ mod storage_layout_tests {
     }
 
     #[test]
+    fn scalar_array_offsets_use_aligned_slots_and_retain_the_stored_extent() {
+        let id = |n| StructuralTypeId::new(n).unwrap();
+        let scalar = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 17)
+                .unwrap(),
+        );
+        let array = |element, count| StructuralTypeShape::FixedArray {
+            element: id(element),
+            length: terminal_psi::ArrayExtent::Literal(count),
+        };
+        let rows = [
+            declaration(1, StructuralTypeShape::PrimitiveScalar(scalar)),
+            declaration(2, array(1, 3)),
+            declaration(3, array(2, 2)),
+            declaration(4, array(2, 0)),
+        ];
+        let layouts = StructuralLayouts::new(&rows).unwrap();
+        let nested = layouts.scalar_array_storage(id(3)).unwrap();
+        assert!(nested.matches(id(3), ValueShape::integer(24, 4), 6));
+        assert_eq!(nested.element_offset(5), Some((20, 3)));
+        assert_eq!(nested.element_offset(6), None);
+        let empty = layouts.scalar_array_storage(id(4)).unwrap();
+        assert_eq!(empty.shape().byte_size, 0);
+        assert_eq!(empty.element_offset(0), None);
+        assert!(layouts.scalar_array_storage(id(1)).is_none());
+    }
+
+    #[test]
     fn only_package_references_reserve_a_scalar_codec_for_an_unknown_referent() {
         let id = |n| StructuralTypeId::new(n).unwrap();
         let reference = |referent| StructuralTypeShape::Reference {
@@ -1251,8 +1427,8 @@ mod storage_layout_tests {
         ];
         let witnesses = [id(1)];
         let inputs = StorageLayoutInputs {
-            owned_sequences: &[],
             package_witnesses: &witnesses,
+            ..StorageLayoutInputs::default()
         };
         let geometry = NativeGeometry::with_storage_inputs(&rows, inputs).unwrap();
         assert_eq!(geometry.shape(id(2)).unwrap(), ValueShape::integer(16, 8));

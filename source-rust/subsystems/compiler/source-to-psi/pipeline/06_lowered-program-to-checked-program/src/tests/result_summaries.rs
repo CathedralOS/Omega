@@ -329,3 +329,28 @@ machine entry() -> bool {
         );
     }
 }
+
+#[test]
+fn a_normal_return_preserves_the_condition_checked_by_a_private_helper() {
+    let source =
+        include_str!("../../tests/fixtures/local_call_summaries/pass/guarded_slice/main.omg");
+    let check = |text: &str| {
+        super::boundary_calls::compilation_results_of(&super::boundary_calls::typed(text))
+    };
+    let verdicts = check(source);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "{verdicts:?}"
+    );
+
+    for unchecked in [
+        source.replace("false -> stopped()", "false -> done()"),
+        source.replace("machine verify", "public machine verify"),
+    ] {
+        let verdicts = check(&unchecked);
+        assert!(verdicts.iter().any(|v| matches!(v, Ok(RouteVerdict::Rejected {unproved, ..}) if unproved.iter().any(|row| row.reject_diagnostic().message.contains("operation safety")))), "{verdicts:?}");
+    }
+}

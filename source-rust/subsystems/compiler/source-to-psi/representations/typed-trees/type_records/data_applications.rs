@@ -4,7 +4,9 @@
 //! Each view stays associated with its original source type occurrence.
 
 use crate::source_state::TypedTrees;
-use crate::source_state::data::{DataMember, MachineParameterContract, TypeParameterKind};
+use crate::source_state::data::{
+    DataField, DataMember, MachineParameterContract, TypeParameterKind,
+};
 use crate::source_state::types::{
     DomainConstraintSubject, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
 };
@@ -582,35 +584,22 @@ impl<'source> ApplicationPreparation<'source> {
             self.reference(carrier)?;
         }
         let mut children = Vec::new();
+        let mut apply_field = |program: &mut TypedTrees, field: &mut DataField| {
+            field.type_reference = program.substitute_type_parameters(
+                field.type_reference,
+                definition.symbol,
+                &substitutions,
+            )?;
+            children.push(field.type_reference);
+            Ok::<_, &'static str>(())
+        };
         for member in &mut members {
             match member {
-                DataMember::Field(field) => {
-                    field.type_reference = self
-                        .source
-                        .tables
-                        .type_reference_table
-                        .instantiate(
-                            field.type_reference,
-                            &substitutions,
-                            &self.source.tables.expression_table,
-                        )
-                        .map_err(str::to_owned)?;
-                    children.push(field.type_reference);
-                }
+                DataMember::Field(field) => apply_field(self.source, field)?,
                 DataMember::Variant(variant) => {
                     let mut fields = self.source.data_payload_fields(variant).to_vec();
                     for field in &mut fields {
-                        field.type_reference = self
-                            .source
-                            .tables
-                            .type_reference_table
-                            .instantiate(
-                                field.type_reference,
-                                &substitutions,
-                                &self.source.tables.expression_table,
-                            )
-                            .map_err(str::to_owned)?;
-                        children.push(field.type_reference);
+                        apply_field(self.source, field)?;
                     }
                     variant.payload = self.source.tables.data_payload_fields.insert_many(fields);
                 }

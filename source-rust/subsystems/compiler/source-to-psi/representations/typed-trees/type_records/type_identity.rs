@@ -582,14 +582,26 @@ pub(crate) mod callable_identity {
             // a captured region absent from the inputs could look universal.
             let lifetime_owner = self.lifetime_declaration_owner(machine.symbol);
             let declared = super::declaration_lifetime_parameters(self, lifetime_owner)?.len();
+            let formals = self.executable_lifetime_parameters(machine.symbol);
+            let mut regions = application.resolved_lifetimes.to_vec();
+            for formal in formals.iter().skip(declared) {
+                regions.push((
+                    *formal,
+                    super::LifetimeParameterIdentity {
+                        declaration: lifetime_owner,
+                        ordinal: formal.ordinal,
+                    },
+                ));
+            }
             self.signature_definition_types(
                 super::callable_type_binders(machine.symbol, self.machine_type_parameters(machine)),
                 (machine.symbol, entry.symbol),
-                &[(lifetime_owner, declared)],
+                &[(lifetime_owner, formals.len())],
                 self.state_parameters(entry),
                 entry.return_type,
                 &super::identity_context::TypeIdentityContext {
                     application_argument_owner: machine.symbol,
+                    resolved_lifetimes: &regions,
                     ..application
                 },
             )
@@ -1004,6 +1016,7 @@ pub(crate) mod callable_identity {
 }
 pub(crate) mod constraint_identity {
     use crate::source_state::TypedTrees;
+    use crate::source_state::expression::ExpressionNode;
     use crate::source_state::type_identity::substitution;
     use crate::source_state::type_system::type_identity::identity_context::{
         TypeIdentityContext, TypeIdentityQualification, normalize_type_reference,
@@ -1211,9 +1224,29 @@ pub(crate) mod constraint_identity {
 
     pub(crate) fn normalize_array_length(
         program: &TypedTrees,
+        reference: TypeReferenceHandle,
         length: &FixedArrayLength,
         context: &TypeIdentityContext<'_>,
     ) -> String {
+        if context.formation_source
+            && let FixedArrayLength::Literal(length) = length
+        {
+            let extent = program
+                .type_reference_table
+                .array_extent_argument(reference);
+            if extent.is_valid() {
+                let TypeReferenceNode::ConstExpression(expression) =
+                    program.type_reference_table.type_reference(extent)
+                else {
+                    return substitution::rejected(context);
+                };
+                if !matches!(program.expression_table.expression(*expression), ExpressionNode::Integer(value) if value.value_u64().and_then(|n|usize::try_from(n).ok()) == Some(*length))
+                {
+                    return substitution::rejected(context);
+                }
+                return substitution::array_length_expression(program, *expression, context);
+            }
+        }
         match length {
             FixedArrayLength::Expression(value) => {
                 let TypeReferenceNode::ConstExpression(expression) =
@@ -2138,6 +2171,8 @@ pub(crate) mod identity_context {
         pub(crate) portable_machine_applications:
             Option<&'binders super::portable_machine_applications::PortableMachineApplications>,
         pub(crate) storage_value_indices: bool,
+        // A formed member keeps the source computation that produced its settled argument.
+        pub(crate) formation_source: bool,
         pub(crate) declared_carrier: bool,
         // Leave out the domains of every constrained type and keep everything
         // else, lifetimes included: the identity of the carrier a qualified
@@ -2255,15 +2290,7 @@ pub(crate) mod identity_context {
         }
     }
 
-    pub(crate) fn schema_region(ordinal: usize) -> String {
-        compound(
-            RegionForm::Region,
-            [
-                atom(Label::Owner, "schema"),
-                atom(Label::Ordinal, &ordinal.to_string()),
-            ],
-        )
-    }
+    use application_identity::type_identity::schema_region;
 
     #[derive(Clone, Copy, Default)]
     pub(crate) enum SubstitutionSemantics {
@@ -2299,6 +2326,24 @@ pub(crate) mod identity_context {
     }
 
     impl TypeIdentityContext<'_> {
+        pub(super) fn index_source(
+            &self,
+            program: &TypedTrees,
+            expression: ExpressionHandle,
+        ) -> Option<ExpressionHandle> {
+            if !self.formation_source {
+                return Some(expression);
+            }
+            let source = program.expression_table.materialization_source(expression);
+            if source.is_valid() {
+                program
+                    .expression_table
+                    .expression_is_valid(source)
+                    .then_some(source)
+            } else {
+                Some(expression)
+            }
+        }
         pub(crate) fn enter_type_operand(
             &self,
             program: &TypedTrees,
@@ -3276,7 +3321,12 @@ pub(crate) mod identity_context {
                         *element_type,
                         context,
                     )),
-                    IdentityPart::Text(normalize_array_length(program, length, context)),
+                    IdentityPart::Text(normalize_array_length(
+                        program,
+                        type_reference,
+                        length,
+                        context,
+                    )),
                 ],
             )
             .intern(program),
@@ -3380,11 +3430,46 @@ pub(crate) mod identity_context {
         }
     }
 
+    fn formation_call_target(
+        program: &TypedTrees,
+        call: &crate::source_state::expression::TableCallExpression,
+    ) -> SymbolHandle {
+        // Preparation may replace the entry of a source application with a specialized
+        // entry. Its original selection and explicit arguments still form the member.
+        let Some(authored) = call.authored_call_binding else {
+            return call.target_symbol;
+        };
+        let Some((machine, _)) = program.machine_by_entry_state_symbol(call.target_symbol) else {
+            return call.target_symbol;
+        };
+        let Some(instance) = program.machine_specialization(machine.symbol) else {
+            return call.target_symbol;
+        };
+        if let Some((selected, _)) = program.machine_by_entry_state_symbol(authored.selected)
+            && instance.template == selected.symbol
+            && program.specialization_binding_declaration(instance) == Ok(selected.symbol)
+            && instance.conformance_arguments.is_empty()
+            && instance.conformance_applications.is_empty()
+            && program
+                .expression_table
+                .static_machine_application_is_valid(call.authored_machine_application)
+            && program.static_machine_application_arguments(instance.binding_application)
+                == program.static_machine_application_arguments(call.authored_machine_application)
+        {
+            authored.selected
+        } else {
+            call.target_symbol
+        }
+    }
+
     pub(crate) fn normalize_index_expression(
         program: &TypedTrees,
         expression: ExpressionHandle,
         context: &TypeIdentityContext<'_>,
     ) -> String {
+        let Some(expression) = context.index_source(program, expression) else {
+            return substitution::rejected(context);
+        };
         match program.expression_table.expression(expression) {
             ExpressionNode::Name(path) => {
                 if context.structural_callable_identity
@@ -3466,18 +3551,21 @@ pub(crate) mod identity_context {
                 }
             }
             ExpressionNode::Binary(binary) => {
-                // A raw non-Exact operation needs its selected carrier as well
-                // as its policy. Until that complete operation is represented,
-                // refuse an exact identity instead of erasing its semantics.
-                if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact {
-                    return substitution::rejected(context);
+                let operator = index_binary_operator_name(binary.operator);
+                let operands = [binary.left, binary.right]
+                    .map(|operand| normalize_index_expression(program, operand, context));
+                if binary.policy == numerics::arithmetic::ArithmeticDomain::Exact {
+                    return compound(operator, operands);
                 }
+                let Some(carriers) = binary.policy_operands else {
+                    return substitution::rejected(context);
+                };
+                let policy = atom(Label::Domain, binary.policy.name());
                 compound(
-                    index_binary_operator_name(binary.operator),
-                    [
-                        normalize_index_expression(program, binary.left, context),
-                        normalize_index_expression(program, binary.right, context),
-                    ],
+                    operator,
+                    std::iter::once(policy)
+                        .chain(carriers.map(|carrier| atom(Label::Type, &carrier.to_string())))
+                        .chain(operands),
                 )
             }
             ExpressionNode::Integer(value) => substitution::index_integer(value, context),
@@ -3603,7 +3691,15 @@ pub(crate) mod identity_context {
                 IndexForm::Call,
                 std::iter::once(atom(
                     Label::Target,
-                    &context.name(program, call.target_symbol, call.target.as_str()),
+                    &context.name(
+                        program,
+                        if context.formation_source {
+                            formation_call_target(program, call)
+                        } else {
+                            call.target_symbol
+                        },
+                        call.target.as_str(),
+                    ),
                 ))
                 .chain({
                     let arguments =
@@ -3920,6 +4016,17 @@ pub(crate) mod lifetime_parameters {
         name: &str,
     ) -> Option<LifetimeParameterIdentity> {
         let mut owner = program.lifetime_declaration_owner(lexical_owner);
+        if lexical_owner != owner
+            && let Some(machine) = program.machine_by_symbol(lexical_owner)
+            && let Some(declared) = declaration_lifetime_parameters(program, owner)
+            && let Some(extra) = machine.lifetime_parameters.get(declared.len()..)
+            && let Some(slot) = extra.iter().position(|formal| formal.as_str() == name)
+        {
+            return Some(LifetimeParameterIdentity {
+                declaration: lexical_owner,
+                ordinal: declared.len() + slot,
+            });
+        }
         while owner.is_valid() {
             let parameters = declaration_lifetime_parameters(program, owner);
             if let Some(ordinal) = parameters.and_then(|parameters| {
@@ -5179,6 +5286,7 @@ pub(crate) mod package_policy_reading_tests {
             ) -> ExpressionHandle {
                 self.expression(ExpressionNode::Binary(TableBinaryExpression {
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                     left,
                     operator,
@@ -8702,16 +8810,18 @@ pub(crate) mod substitution {
         expression: crate::source_state::expression::ExpressionHandle,
         context: &TypeIdentityContext<'_>,
     ) -> String {
-        if let ExpressionNode::Integer(value) = program.expression_table.expression(expression) {
+        let Some(source) = context.index_source(program, expression) else {
+            return rejected(context);
+        };
+        if let ExpressionNode::Integer(value) = program.expression_table.expression(source) {
             return value.value_bignum().map_or_else(
                 || rejected(context),
                 |value| literal_array_length(value, context),
             );
         }
-        if let Some(value) = crate::source_state::const_integer::closed_literal(
-            &program.expression_table,
-            expression,
-        ) {
+        if let Some(value) =
+            crate::source_state::const_integer::closed_literal(&program.expression_table, source)
+        {
             return value.value_bignum().map_or_else(
                 || rejected(context),
                 |value| literal_array_length(value, context),
@@ -10510,6 +10620,39 @@ impl TypedTrees {
         )
     }
 
+    /// The member formed by applying the declaration's own telescope. Its const operands
+    /// retain their source computations even after compile-time execution supplies a value.
+    pub fn same_formed_member_type(
+        &self,
+        declared: TypeReferenceHandle,
+        actual: TypeReferenceHandle,
+        substitutions: &[(SymbolHandle, TypeReferenceHandle)],
+    ) -> bool {
+        if self.type_identity_with_simultaneous_substitutions(TypeIdentityRequest {
+            substitutions,
+            ..TypeIdentityRequest::ordinary(declared)
+        }) == self.normalized_type_identity(actual)
+        {
+            return true;
+        }
+        let invalid = Cell::new(false);
+        let identity = |reference, bindings| {
+            normalize_type_identity(
+                self,
+                reference,
+                &TypeIdentityContext {
+                    substitutions: bindings,
+                    substitution_semantics: SubstitutionSemantics::Simultaneous,
+                    formation_source: true,
+                    invalid_index_argument: Some(&invalid),
+                    ..Default::default()
+                },
+            )
+        };
+        let expected = identity(declared, substitutions);
+        expected == identity(actual, &[]) && !invalid.get()
+    }
+
     pub fn scoped_type_identity(
         &self,
         request: TypeIdentityRequest<'_>,
@@ -11747,6 +11890,7 @@ mod declared_array_extent_tests {
                         right,
                         operator: BinaryOperator::Add,
                         policy,
+                        policy_operands: None,
                         negation: false,
                     }));
                 let expression = fixture.index(expression);
@@ -11766,6 +11910,7 @@ mod declared_array_extent_tests {
             right,
             operator: BinaryOperator::Add,
             policy: ArithmeticDomain::Exact,
+            policy_operands: None,
             negation: false,
         }));
         let overflow = fixture.index(overflow);

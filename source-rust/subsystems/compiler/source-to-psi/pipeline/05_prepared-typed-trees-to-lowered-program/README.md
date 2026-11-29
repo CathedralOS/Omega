@@ -70,7 +70,14 @@ lowered, and [read/signature.rs](src/read/signature.rs) turns what was read
 into the compilation's
 [mathematical signature](../../representations/lowered-program/README.md#the-mathematical-signature).
 [read/proof_stratum.rs](src/read/proof_stratum.rs) decides which declarations
-those are. A law whose requirement states associativity or commutativity of
+those are. A recursive proof family can use a static machine parameter. An
+ordinary field or case declaration cannot use that parameter to select a
+finite layout. An opaque boundary declaration can use it to identify the
+worker whose execution the provider owns. A result that contains such an
+owner remains executable. See [machine parameters](../../../../../../wiki/spec/language/generics.md)
+and [boundary data](../../../../../../wiki/spec/resources/authority.md).
+
+A law whose requirement states associativity or commutativity of
 an operation is read first, and the signature records it as a license for
 the proofs of the laws after it. A machine that satisfies a requirement of a
 trait brings in every other machine over such data that satisfies a
@@ -695,6 +702,12 @@ A closed caller-controlled park names its sealed core declaration, the
 selected reply type and the call's suspension crossing. Lowering obtains
 that declaration through the generated machine's source template. A
 similarly named package declaration does not acquire its execution meaning.
+
+A caller preparing a worker selects its body and storage plan as static
+arguments. Lowering keeps that exact body, checks the callback's effect
+bounds, and records its reachable frames and the values held at each park.
+It cannot substitute a scheduler provider or count an unknown callee as an
+empty frame. Native compilation supplies the target's frame sizes.
 
 A supply (`Supply { slot, provider }`) names a boundary trait or one of its
 requirements and the provider chosen for it, by a Build selection or by

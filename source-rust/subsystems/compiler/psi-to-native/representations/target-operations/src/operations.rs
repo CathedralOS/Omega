@@ -491,6 +491,7 @@ pub enum TargetUnitOperation {    InstallStaticInterrupt {
         psi_operation: OperationId,
         result_home: TargetStructuralHomeRequirement,
         elements: Vec<ValueId>,
+        storage: calling_conventions::terminal_layout::ScalarArrayStorage,
     },
     EstablishStructuralArray {
         psi_operation: OperationId,

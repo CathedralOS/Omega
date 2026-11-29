@@ -556,11 +556,7 @@ pub(super) fn check(
                     }
                     pieces.push(flow.interval(module, &record, shape)?);
                 }
-                match (&originals[..], &pieces[..]) {
-                    ([whole], _) => flow.bounds.partition(whole, &pieces)?,
-                    (_, [whole]) => flow.bounds.partition(whole, &originals)?,
-                    _ => return Err("partition requires a single whole on one side"),
-                }
+                flow.bounds.conserve(&originals, &pieces)?;
                 for (arrival, origin) in &flow.arrivals {
                     if origins.contains(origin) {
                         retained.insert(*arrival);

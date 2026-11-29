@@ -5,6 +5,9 @@
 //! definitions remain a separate analysis. The producer uses the resulting
 //! edge schedule; a checker reconstructs it from the same unsealed operations.
 
+mod transferred_inputs;
+pub use transferred_inputs::transferred_input_at;
+
 mod claims;
 pub use claims::{ClaimLocation, ClaimsPlan, publish_callable_claims, publish_contract_claims};
 mod fences;
@@ -243,14 +246,22 @@ impl Region {
     }
 
     fn available(&self, path: &[Segment]) -> bool {
+        self.available_for(path, |region| region.whole)
+    }
+
+    fn tag_available(&self, path: &[Segment]) -> bool {
+        self.available_for(path, |region| region.mode == Mode::Value && region.base)
+    }
+
+    fn available_for(&self, path: &[Segment], at: fn(&Region) -> bool) -> bool {
         let Some((head, tail)) = path.split_first() else {
-            return self.whole;
+            return at(self);
         };
         match self
             .children
             .binary_search_by_key(head, |(segment, _)| *segment)
         {
-            Ok(position) => self.children[position].1.available(tail),
+            Ok(position) => self.children[position].1.available_for(tail, at),
             Err(_) => self.base,
         }
     }
@@ -281,6 +292,26 @@ impl Region {
             Ok(index) => self.children[index].1.moved_whole(tail),
             Err(_) => !self.base,
         }
+    }
+
+    /// Only a qualification on the selected payload can survive its parent's cleanup.
+    /// An unresolved case still needs its normal branch before disposal.
+    fn qualification_survives(
+        &self,
+        path: &[Segment],
+        mut active_case: impl FnMut(&[Segment]) -> Result<semantic_vocabulary::StructuralCaseId, Error>,
+    ) -> Result<bool, Error> {
+        if self.moved_whole(path) {
+            return Ok(false);
+        }
+        for (index, segment) in path.iter().enumerate() {
+            if let Segment::Case(case) = segment
+                && active_case(&path[..index])? != *case
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn view(&self, path: &[Segment]) -> Region {
@@ -515,6 +546,22 @@ struct Root {
     /// A machine or block header lent with `@mutable`. A block's incoming edges
     /// authenticate the requested access; renaming storage grants none.
     exclusive: bool,
+}
+
+impl Root {
+    /// Moving one field leaves the other record or active payload fields with
+    /// their own dispositions. A claim on the wrapper still needs its owner.
+    fn can_dispose_remaining_fields(&self, declaration: &StructuralTypeDeclaration) -> bool {
+        self.multiplicity != terminal_psi::StructuralMultiplicity::Linear
+            && !declaration.owns_linear_claim
+            && declaration.nominal_cleanup.is_none()
+            && matches!(
+                declaration.shape,
+                StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+            )
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -836,6 +883,7 @@ fn reference_backing_uses(
                                 source,
                                 ..
                             }) => roots.push(source),
+                            DescriptorSourceOrigin::OwnerBacking(held) => origins.push(*held.owner),
                             DescriptorSourceOrigin::IncomingSlot(source) => roots.push(source.root),
                             DescriptorSourceOrigin::IncomingContents { query, .. } => {
                                 roots.push(query.root)
@@ -1386,13 +1434,13 @@ impl<'s> MachineAffine<'s> {
         }
     }
 
-    fn analyze(
+    fn walk(
         &self,
         bound_output: bool,
         reference_candidates: Option<&crate::reference_ends::Candidates>,
         claim_mode: Option<claims::Mode>,
-    ) -> Result<Plan, Error> {
-        analyze(
+    ) -> Result<Walked, Error> {
+        walk(
             self.machine,
             &self.module.types.structural_types,
             bound_output,
@@ -1400,6 +1448,24 @@ impl<'s> MachineAffine<'s> {
             reference_candidates,
             claim_mode,
         )
+        .map_err(|error| {
+            if matches!(error, Error::Unconsumed { .. })
+                && let Some(moved) = transferred_input_at(self.module, self.machine, None)
+            {
+                return Error::Unavailable(moved);
+            }
+            error
+        })
+    }
+
+    fn analyze(
+        &self,
+        bound_output: bool,
+        reference_candidates: Option<&crate::reference_ends::Candidates>,
+        claim_mode: Option<claims::Mode>,
+    ) -> Result<Plan, Error> {
+        self.walk(bound_output, reference_candidates, claim_mode)
+            .map(|walked| walked.plan)
     }
 
     /// Resolve destructive reference paths with the same descriptor graph as
@@ -1459,14 +1525,7 @@ impl<'s> MachineAffine<'s> {
     /// stays the one it gives alone.
     pub fn verify_with_claims(&self) -> Result<(Plan, Result<ClaimsPlan, Error>), Error> {
         let owned_cleanup = self.has_owned_cleanup();
-        let walked = walk(
-            self.machine,
-            &self.module.types.structural_types,
-            true,
-            Some(self),
-            None,
-            Some(claims::Mode::Verify),
-        );
+        let walked = self.walk(true, None, Some(claims::Mode::Verify));
         let Walked {
             mut plan,
             stops_without_claims,
@@ -3072,25 +3131,22 @@ impl<'a> Analysis<'a> {
         for unknown in inventory.unknown_contents {
             let mut carrier = path.to_vec();
             carrier.extend(unknown.path);
-            // Reading a selected opaque value requires its containing array
-            // to be intact. This check cannot move or restore an element.
-            let carrier = crate::canonical_inline_region(self.types.iter(), root_type, &carrier)
-                .or_else(|| runtime_array_region(self.types, root_type, &carrier))
-                .ok_or(Error::unsupported(
-                    "opaque value has no inline restoration region",
-                ))?;
-            // Hidden references cannot be opened through this carrier. Keep
-            // the entire value established when handing it on; a whole move
-            // does not claim that its referents were individually released.
-            if !state.regions[index(source.get())?]
-                .as_ref()
-                .is_some_and(|region| region.available(&carrier))
-            {
-                self.unavailable.push(Unavailable {
-                    site,
-                    place: source,
-                    reason: UnavailableReason::Unrestored,
-                });
+            // A call borrows hidden contents as a whole. Check each possible
+            // lender before handing it on, including a lender reached through
+            // a field that holds a reference.
+            let backing = self.backings(state, source, &carrier, site, None)?;
+            for (root, path) in backing.targets() {
+                let (region, _) = self.observed(*root, path)?;
+                if !state.regions[index(root.get())?]
+                    .as_ref()
+                    .is_some_and(|stored| stored.available(&region))
+                {
+                    self.unavailable.push(Unavailable {
+                        site,
+                        place: *root,
+                        reason: UnavailableReason::Unrestored,
+                    });
+                }
             }
         }
         for leaf in inventory.references {
@@ -3207,17 +3263,34 @@ impl<'a> Analysis<'a> {
             self.end_references(&mut state, at, site)?;
         }
         match &block.terminator {
-            Terminator::StructuralCase { source, path, .. } => {
-                self.argument(
-                    &mut state,
-                    &StructuralArgument {
-                        place: *source,
-                        path: path.clone(),
-                        access: StructuralAccess::SharedBorrow,
-                    },
-                    site,
-                    false,
-                )?;
+            Terminator::StructuralCase {
+                source,
+                path,
+                cases,
+            } => {
+                if self.root(*source)?.is_some() {
+                    let (mut selected, exact) = self
+                        .observed(*source, path)
+                        .map_err(|error| error.at(site))?;
+                    if exact {
+                        // Moving a payload field leaves its sum's tag intact. Each arm
+                        // still needs the scalar fields it passes to its successor.
+                        self.read_available(&state, *source, site, |region| {
+                            region.tag_available(&selected)
+                        })?;
+                        for case in cases {
+                            selected.push(Segment::Case(case.case));
+                            for field in &case.payload_fields {
+                                selected.push(Segment::Field(*field));
+                                self.read(&state, *source, &selected, Site::Edge(case.edge))?;
+                                selected.pop();
+                            }
+                            selected.pop();
+                        }
+                    } else {
+                        self.read(&state, *source, &selected, site)?;
+                    }
+                }
             }
             Terminator::EliminateEmpty { source, path, .. } => {
                 let observed = crate::inhabitation::observed_storage_path(path);
@@ -4363,7 +4436,10 @@ impl<'a> Analysis<'a> {
         {
             return Ok(true);
         }
-        if region.contains_partition(&[]) || region.whole {
+        if region.contains_partition(&[])
+            || region.whole
+            || info.can_dispose_remaining_fields(declaration)
+        {
             return self.components_need_disposition(
                 place,
                 info.structural_type,
@@ -4455,7 +4531,8 @@ impl<'a> Analysis<'a> {
         if !region.contains_partition(&[]) && self.can_dispose(structural_type)? {
             return Ok(false);
         }
-        if !region.contains_partition(&[])
+        if region.whole
+            && !region.contains_partition(&[])
             && matches!(declaration.shape, StructuralTypeShape::Record { .. })
         {
             // An intact record still needs its declared disposal or an
@@ -4586,6 +4663,7 @@ impl<'a> Analysis<'a> {
         }
         if !region.contains_partition(&[])
             && !region.whole
+            && !info.can_dispose_remaining_fields(declaration)
             && (info.multiplicity == terminal_psi::StructuralMultiplicity::Linear
                 || !self.can_dispose(info.structural_type)?)
         {
@@ -4610,12 +4688,28 @@ impl<'a> Analysis<'a> {
                     ));
                 }
                 Decomposition::QualifiedFields(fields) => {
-                    if !region.moved_whole(&[])
-                        && fields.iter().any(|field| !region.moved_whole(field))
-                    {
-                        return Err(Error::unsupported(
-                            "component cleanup cannot settle a surviving qualified field",
-                        ));
+                    for field in fields.iter() {
+                        let survives = region.qualification_survives(field, |prefix| {
+                            let mut path = Vec::with_capacity(prefix.len());
+                            let sum = crate::structural::static_path::canonical_projection_type(
+                                self.types.iter(),
+                                info.structural_type,
+                                prefix,
+                                Some(&mut path),
+                            )
+                            .ok_or(Error::malformed(
+                                "qualification has no typed sum projection",
+                            ))?;
+                            self.components(place, sum, &path)?
+                                .and_then(|components| components.case)
+                                .map(|case| case.id)
+                                .ok_or(Error::malformed("qualification names a case outside a sum"))
+                        })?;
+                        if survives {
+                            return Err(Error::unsupported(
+                                "component cleanup cannot settle a surviving qualified field",
+                            ));
+                        }
                     }
                     if region.mode != Mode::Components && self.vacant_region(place, region, &[])? {
                         return Ok(vec![TerminalAffineCleanupAction::RetireHome(place)]);
@@ -5098,6 +5192,16 @@ impl<'a> Analysis<'a> {
         path: &[Segment],
         site: Site,
     ) -> Result<(), Error> {
+        self.read_available(state, place, site, |region| region.available(path))
+    }
+
+    fn read_available(
+        &mut self,
+        state: &State,
+        place: PlaceId,
+        site: Site,
+        available: impl FnOnce(&Region) -> bool,
+    ) -> Result<(), Error> {
         if self.root(place)?.is_none() {
             return Ok(());
         }
@@ -5105,7 +5209,7 @@ impl<'a> Analysis<'a> {
             .regions
             .get(index(place.get())?)
             .and_then(Option::as_ref)
-            .is_some_and(|region| region.available(path))
+            .is_some_and(available)
         {
             let last = &mut self.unavailable_roots[index(place.get())?];
             if *last != Some(site) {

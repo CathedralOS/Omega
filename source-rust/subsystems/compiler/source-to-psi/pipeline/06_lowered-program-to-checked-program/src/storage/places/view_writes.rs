@@ -6,7 +6,7 @@ use super::view_payloads::PayloadBacking;
 use super::{Backing, Lineage, Logged, Shape, Storage, Stored};
 use std::collections::{BTreeMap, BTreeSet};
 use terminal_check_tables::{Checked, Construct, MachineTables};
-use terminal_psi::{ByteSequenceCarrier, OperationKind, StructuralAccess, StructuralTypeShape};
+use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
 use terminal_semantics::descriptor_lifetimes::{
     DescriptorLocation, DescriptorPathSegment, DescriptorPosition, descriptor_location_type,
     descriptor_path,
@@ -41,17 +41,31 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
     ) -> Checked<()> {
         let mut pending = Vec::new();
+        let mut writes = Vec::new();
         for block in &self.lowered.blocks {
             for (position, operation) in block.operations.iter().enumerate() {
                 let concerns = Construct::Operation(operation.id);
                 let mut inventory = PayloadInventory::default();
-                if let OperationKind::ByteSequenceWrite { destination, .. } = operation.kind {
-                    let destination = self.stored_at(destination, &[], concerns)?;
-                    inventory = self.payload_descriptors(&destination, false, concerns)?;
-                } else if let OperationKind::ElementViewWrite { destination, .. } = &operation.kind
+                if let Some(access) = self.indexed_view_access(operation)?
+                    && let Some(value) = access.stored_value
                 {
-                    let destination = self.argument(destination, concerns)?;
-                    inventory = self.payload_descriptors(&destination, false, concerns)?;
+                    if let Some(cell) = self.captured_access_cell(
+                        references,
+                        tables,
+                        &access,
+                        (block.id, position),
+                    )? {
+                        writes.push(Logged {
+                            destination: access.selected,
+                            backing: Backing::direct(cell),
+                            block: block.id,
+                            position: position + 1,
+                            operation: operation.id,
+                            stored: Stored::Value(value),
+                        });
+                        continue;
+                    }
+                    inventory = self.payload_descriptors(&access.descriptor, false, concerns)?;
                 } else if crate::call_contracts::operation_inputs(operation).is_some() {
                     let (may_upgrade, _) = self.native_write_ceiling(operation, concerns)?;
                     // A checked upgrade can turn a shared window into a writable one.
@@ -183,7 +197,6 @@ impl<'a> Storage<'a> {
         } else {
             self.escaping_payload_backings(references, tables, &targets)?
         };
-        let mut writes = Vec::new();
         for write in pending {
             let concerns = Construct::Operation(write.operation);
             let (block, position) = write.at;

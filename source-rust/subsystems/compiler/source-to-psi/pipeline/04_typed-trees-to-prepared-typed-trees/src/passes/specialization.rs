@@ -517,7 +517,7 @@ fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
             }
         }
         // A clause names the closed application of a machine generic over
-        // types it is about, as a body does
+        // types or scalar constants, as a body does
         // (`ensures |proof|::Identity::<Nat>(count::<u64>(nil), zero)`). A
         // clause applying a machine generic over machines keeps naming the
         // template, which the mathematical signature reads as one term.
@@ -539,8 +539,8 @@ fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
     sites
 }
 
-/// The calls under `root`, a clause, that apply a machine generic over
-/// types only.
+/// Prepare computational type and scalar arguments. An abstract operation
+/// supplied by a machine or evidence binder stays in the mathematical signature.
 fn clause_sites(program: &TypedTrees, root: ExpressionHandle, sites: &mut Vec<Site>) {
     program.subtree_for_each(root, SubtreeEdges::default(), |handle, node| {
         if let ExpressionNode::Call(call) = node
@@ -549,9 +549,19 @@ fn clause_sites(program: &TypedTrees, root: ExpressionHandle, sites: &mut Vec<Si
         {
             let parameters = program.machine_type_parameters(machine);
             if !parameters.is_empty()
-                && parameters
-                    .iter()
-                    .all(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
+                && parameters.iter().all(|parameter| match parameter.kind {
+                    TypeParameterKind::Type => true,
+                    TypeParameterKind::Const { type_reference } => matches!(
+                        program
+                            .type_reference_table
+                            .primitive_type(type_reference, &program.symbols),
+                        Some(
+                            crate::source_state::types::PrimitiveType::Bool
+                                | crate::source_state::types::PrimitiveType::Integer(_)
+                        )
+                    ),
+                    _ => false,
+                })
             {
                 sites.push(Site::Expression(handle));
             }
@@ -1829,6 +1839,15 @@ fn copy_declarations(
     template_symbol: SymbolHandle,
     operands: &[Operand],
 ) -> Served<CopiedDeclarations> {
+    copy_declarations_with_region_binders(program, template_symbol, operands, None)
+}
+
+fn copy_declarations_with_region_binders(
+    program: &mut TypedTrees,
+    template_symbol: SymbolHandle,
+    operands: &[Operand],
+    region_supplier: Option<SymbolHandle>,
+) -> Served<CopiedDeclarations> {
     let parts = template(program, template_symbol)?;
     let mut bound_parameters = operands
         .iter()
@@ -1959,11 +1978,21 @@ fn copy_declarations(
     let state_symbol = copied_symbol(&renamed, parts[0].1.symbol)?;
     let symbols = renamed.rebinding();
     let mut substitutions = Vec::with_capacity(operands.len());
+    let mut lifetimes = parts[0].0.lifetime_parameters.clone();
     for operand in operands {
         let reference = match &operand.value {
-            StaticMachineBindingValue::Type(actual) | StaticMachineBindingValue::Const(actual) => {
-                *actual
-            }
+            StaticMachineBindingValue::Type(actual) => match region_supplier {
+                Some(supplier) => program
+                    .generalize_static_type_regions(
+                        *actual,
+                        supplier,
+                        machine_symbol,
+                        &mut lifetimes,
+                    )
+                    .map_err(unserved)?,
+                None => *actual,
+            },
+            StaticMachineBindingValue::Const(actual) => *actual,
             StaticMachineBindingValue::Machine(selection)
                 if selection.application.is_some() || selection.evidence_projection.is_some() =>
             {
@@ -1997,6 +2026,7 @@ fn copy_declarations(
         machine.symbol = copied_symbol(&renamed, source.symbol)?;
         if source.symbol == template_symbol {
             machine.name = Identifier::generated(root_name.clone());
+            machine.lifetime_parameters = lifetimes.clone();
         }
         machine.is_public = false;
         copy_progress(program, source, &mut machine, symbols)?;
@@ -2067,7 +2097,7 @@ fn copy_declarations(
     settle_const_expressions(program, type_start, operands)?;
     for (mut machine, state, body) in copied {
         select_requirements(program, &body, &selections);
-        substitute_arguments(program, &body, machine.symbol, operands)?;
+        substitute_arguments(program, &body, machine.symbol, operands, &substitutions)?;
         program.push_machine_state(&mut machine, state);
         program.push_machine(machine);
     }
@@ -2131,7 +2161,12 @@ fn generate(
             None,
         )?;
     }
-    let copied = copy_declarations(program, template_symbol, operands)?;
+    let supplier = program
+        .expression_table
+        .static_machine_application(application)
+        .lexical_owner;
+    let copied =
+        copy_declarations_with_region_binders(program, template_symbol, operands, Some(supplier))?;
     // Each nested declaration is specialized by the actual enclosing
     // application's bindings, not by an invented call or runtime capture.
     for (source, state) in &copied.originals {
@@ -2284,18 +2319,9 @@ fn substitute_widths(
                     program.symbols.name(operand.parameter),
                 )));
             };
-            let atom = symbols::BuiltinTypeAtom::Integer(carrier);
-            program.symbols.install_integer_types([carrier]);
-            let symbol = program
-                .symbols
-                .builtin_atom_symbol(atom)
-                .ok_or(Stop::Defect("an installed integer carrier has no symbol"))?;
             let replacement = program
-                .type_reference_table
-                .insert(TypeReferenceNode::Named {
-                    symbol,
-                    name: Identifier::generated(carrier.to_string()),
-                });
+                .fixed_integer_reference(carrier)
+                .map_err(Stop::Defect)?;
             program
                 .type_reference_table
                 .substitute_from(occurrence, replacement)
@@ -2640,6 +2666,7 @@ fn substitute_arguments(
     body: &CopiedCallableBody,
     holder: SymbolHandle,
     operands: &[Operand],
+    substitutions: &[(SymbolHandle, TypeReferenceHandle)],
 ) -> Served<()> {
     let replace = |program: &mut TypedTrees, arguments: &mut [StaticMachineArgument]| {
         for argument in arguments {
@@ -2649,6 +2676,13 @@ fn substitute_arguments(
                 .find(|operand| operand.parameter == argument.symbol)
             {
                 *argument = operand.argument.clone();
+                if matches!(operand.value, StaticMachineBindingValue::Type(_))
+                    && let Some((_, applied)) = substitutions
+                        .iter()
+                        .find(|(binder, _)| *binder == operand.parameter)
+                {
+                    argument.type_reference = *applied;
+                }
             } else if argument.type_reference.is_valid()
                 && let TypeReferenceNode::ConstExpression(expression) = *program
                     .type_reference_table

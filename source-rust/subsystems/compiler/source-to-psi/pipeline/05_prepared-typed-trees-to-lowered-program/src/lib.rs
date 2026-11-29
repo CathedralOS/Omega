@@ -108,10 +108,19 @@ fn shared_reading(typed: &TypedTrees) -> SharedReading {
         exact_toolchain_sources: Default::default(),
         calling_catalogs: Default::default(),
         declaration_references: Default::default(),
+        width_parameter_types: Default::default(),
     })
 }
 
+type WidthParameterTypes = std::collections::HashMap<
+    (semantic_vocabulary::IntegerSign, symbols::SymbolHandle),
+    crate::source_state::types::TypeReferenceHandle,
+>;
+
 pub(crate) struct SharedProgram {
+    /// Plain integer source types indexed by the declaration that supplies
+    /// the width. Each generic reading uses its own machine/value bindings.
+    width_parameter_types: std::sync::OnceLock<WidthParameterTypes>,
     incomplete_scopes: arena::HandleKeyMap<SymbolHandle, ()>,
     layout_plans: Vec<(
         crate::source_state::type_identity::NormalizedTypeIdentity,
@@ -1609,6 +1618,7 @@ fn finish_reading_into<'source>(
     // Real typed bodies retain their actual declarations in check forms too.
     // A synthetic frame has no such declaration and is recorded as undeclared.
     program.publish_theorem_parameters(&mut elaboration.module)?;
+    let mut caller_entries = Vec::new();
     let prepared_applications = declare::declare(
         program.typed,
         &program,
@@ -1616,6 +1626,7 @@ fn finish_reading_into<'source>(
         &checking_envelopes,
         &mut elaboration,
         parallel_machines,
+        &mut caller_entries,
     )
     .map_err(|error| error.into_refusal(diagnostic, &program))?;
     let mut requirements = elaboration.requirements.clone();
@@ -1710,6 +1721,27 @@ fn finish_reading_into<'source>(
     // A call can forward a loan. Its published result and storage contracts
     // must exist before a crossing can name the borrower's live backing.
     lower::suspension::publish_crossings(&mut elaboration.module).map_err(declaration_error)?;
+    for entry in caller_entries {
+        let demand =
+            terminal_semantics::calls::owned_activation::caller_demand(&elaboration.module, entry)
+                .map_err(declaration_error)?;
+        elaboration
+            .module
+            .execution
+            .task_activation_demands
+            .push(demand);
+    }
+    elaboration
+        .module
+        .execution
+        .task_activation_demands
+        .sort_unstable_by_key(|demand| {
+            (
+                demand.report_fingerprint,
+                demand.machine_callable_identity,
+                demand.entry,
+            )
+        });
     source.review_requirements = program.review_requirements(diagnostic, &elaboration.module);
     program.publish_machine_rows(&mut elaboration);
     elaboration.machines = program.symbols;
@@ -2557,17 +2589,43 @@ fn finish_storage(
     let module = &mut elaboration.module;
     let tables = &mut elaboration.tables;
     let sources = &mut elaboration.sources;
-    sum_disposal::expand_unmatched_sums(module, &elaboration.nominal_calls, tables, sources)?;
-    references::ends::install(
+    let (carried, dirty) = sum_disposal::expand_unmatched_sums(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        None,
+        Vec::new(),
+        parallel,
+    )?;
+    let (carried, dirty) = references::ends::install(
         module,
         &elaboration.nominal_calls,
         tables,
         sources,
         further,
+        carried,
+        &dirty,
         parallel,
     )?;
-    references::default_obligations::install(module, tables, sources, parallel)?;
-    sum_disposal::expand_unmatched_sums(module, &elaboration.nominal_calls, tables, sources)?;
+    let carried = references::default_obligations::install(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        carried,
+        &dirty,
+        parallel,
+    )?;
+    let (carried, dirty) = sum_disposal::expand_unmatched_sums(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        carried,
+        Vec::new(),
+        parallel,
+    )?;
     let sources = &*sources;
     // Each machine's storage plan comes from its own ownership walk over the
     // module; the walks run on the invocation's workers (`plan_then_apply`).
@@ -2575,10 +2633,12 @@ fn finish_storage(
     // blocks of no machine other than those in its descriptor graph
     // (`Plan::graphed_machines`). A refused walk names no graph, so it counts
     // as reading every machine.
-    lower::machine_order::plan_then_apply_with(
+    lower::machine_order::plan_then_apply_with_reusable(
         module,
         &elaboration.nominal_calls,
         parallel,
+        carried,
+        &dirty,
         |walks, machine| storage_plan(walks, machine, names, sources),
         |plan| match plan {
             Ok(Ok(plan)) => Some(plan.graphed_machines.as_slice()),
@@ -2639,31 +2699,25 @@ fn storage_plan(
         // A linear value lost on an edge with no written position (the
         // end of a body) is reported where the value was made: the call
         // whose result `_ =` drops, or the construction a local holds.
-        let lost_at = match error {
-            terminal_semantics::plain_affine::Error::Unconsumed { place, .. } => {
-                origin.and_then(|origin| origin.span()).or_else(|| {
-                    let (producer, _) = machine
-                        .structural_place(place)?
-                        .kind
-                        .as_operation_result()?;
-                    sources.get(machine.id)?.operations.get(producer)?.span()
-                })
-            }
-            _ => None,
-        };
+        let source_span = origin.and_then(|origin| origin.span()).or_else(|| {
+            let terminal_semantics::plain_affine::Error::Unconsumed { place, .. } = error else {
+                return None;
+            };
+            let (producer, _) = machine
+                .structural_place(place)?
+                .kind
+                .as_operation_result()?;
+            sources.get(machine.id)?.operations.get(producer)?.span()
+        });
         let detail = refusal.detail;
         terminal_check_tables::Refusal {
             reason: refusal.reason,
             site: terminal_check_tables::RefusalSite::Machine(machine.id, refusal.concerns),
-            source_span: lost_at,
+            source_span,
             detail: {
-                let detail = match (operation, origin.and_then(|origin| origin.span())) {
-                    (Some(operation), Some(span)) => format!(
-                        "while checking {operation} at source {} bytes {}..{}: {detail}",
-                        span.source_id.0, span.span.start, span.span.end,
-                    ),
-                    (Some(operation), _) => format!("while checking {operation}: {detail}"),
-                    (None, _) => detail.to_owned(),
+                let detail = match operation {
+                    Some(operation) => format!("while checking {operation}: {detail}"),
+                    None => detail.to_owned(),
                 };
                 match names.get(machine.id) {
                     Some(name) => {
