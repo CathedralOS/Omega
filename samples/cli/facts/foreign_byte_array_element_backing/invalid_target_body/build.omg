@@ -6,7 +6,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::start);
-    Build::accept_boundary::<|app|::Measuring>(builder);
+    Build::accept_boundary::<|app|::CountingMeasuring>(builder);
     Build::select_provider::<|app|::Measuring, |app|::CountingMeasuring>(builder, windows_x86_64);
     Build::select_provider::<|app|::Measuring, |app|::CountingMeasuring>(builder, linux_x86_64);
     Build::select_provider::<|app|::Measuring, |app|::CountingMeasuring>(builder, linux_arm64);
