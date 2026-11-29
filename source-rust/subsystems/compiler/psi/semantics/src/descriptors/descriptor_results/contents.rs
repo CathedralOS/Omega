@@ -526,14 +526,8 @@ impl DescriptorContentsQuery {
         root_type: StructuralTypeId,
         projection: &Projection,
     ) -> Option<Self> {
-        if !projection.exact
-            || projection.indirect
-            || projection.window.is_some()
-            || projection.captured_at.is_some()
-        {
-            return None;
-        }
-        if projection.path.is_empty() {
+        let path = projection.static_access_path()?;
+        if path.is_empty() {
             self.validate(types, root_type)?;
             return Some(self.clone());
         }
@@ -541,7 +535,7 @@ impl DescriptorContentsQuery {
             descriptor_path(types, carrier, path)?;
             Some(descriptor_location_type(types, carrier, path))
         })??;
-        let suffix = descriptor_contents_query(types, self.root, selected, &projection.path, None)?;
+        let suffix = descriptor_contents_query(types, self.root, selected, &path, None)?;
         let mut query = self.clone();
         query.steps.extend(suffix.steps);
         query.validate(types, root_type)?;
