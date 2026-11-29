@@ -51,6 +51,11 @@ Recursion follows the fields of the original data declaration. Instantiating
 a payload with the same sum at a smaller type argument, as in
 `Option<Option<T>>`, preserves each layer’s constructor and payload type.
 
+When a match returns a proof of a strict proposition, its constructor branches
+produce boxed proofs at the proposition's declared level. A recursive branch
+opens the boxed hypothesis to obtain the proof for its child. The match opens
+the final box to return the original strict result. [Strict elimination](../../../../../../wiki/spec/proofs/inductive_profile.md#primitive-rules)
+
 A theorem can inspect an erased sum to prove that two inductive values are
 equal or to prove a proposition about arbitrary mathematical functions.
 Stage 05 reads its ordinary transition

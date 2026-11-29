@@ -34,6 +34,7 @@ pub(super) enum NamedBinding {
         subject: usize,
         field: usize,
         parameters: usize,
+        strict: bool,
     },
 }
 
@@ -548,6 +549,29 @@ impl Converter<'_, '_> {
         Ok((applied_levels, values))
     }
 
+    pub(super) fn open_strict_result(
+        &mut self,
+        ty: TermHandle,
+        boxed: TermHandle,
+        scrutinee: TermHandle,
+    ) -> TermHandle {
+        let body = shift(&mut self.signature.arena, ty, 0, 1);
+        let motive = self.signature.arena.insert(Term::Lambda {
+            domain: boxed,
+            body,
+        });
+        let value = self.variable(0);
+        let body = self.signature.arena.insert(Term::Lambda {
+            domain: ty,
+            body: value,
+        });
+        self.signature.arena.insert(Term::BoxElim {
+            motive,
+            body,
+            scrutinee,
+        })
+    }
+
     fn named_recursive_call(
         &mut self,
         id: MachineId,
@@ -581,6 +605,7 @@ impl Converter<'_, '_> {
                 subject,
                 field,
                 parameters,
+                strict,
             } = binder.binding
             else {
                 continue;
@@ -593,7 +618,18 @@ impl Converter<'_, '_> {
                         if v as usize == scope.len() - 1 - position)
                 })
             {
-                return Ok(self.variable(index as u32));
+                let value = self.variable(index as u32);
+                if strict {
+                    let boxed = shift(&mut self.signature.arena, binder.ty, 0, index as u32 + 1);
+                    let Term::Box { ty } = self.signature.arena.get(boxed) else {
+                        return Err(unserved(
+                            id,
+                            "strict recursive result needs a boxed hypothesis",
+                        ));
+                    };
+                    return Ok(self.open_strict_result(ty, boxed, value));
+                }
+                return Ok(value);
             }
         }
         Err(unserved(
