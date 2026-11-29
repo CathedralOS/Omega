@@ -1510,6 +1510,35 @@ fn record_pattern_marker_carries_its_field_roster() {
 }
 
 #[test]
+fn record_pattern_head_accepts_a_file_qualified_nested_generic_type() {
+    let source = r#"
+        use env.omg;
+        machine inspect(marker: |env|::Envelope<u32>::Marker) -> bool {
+            let |env|::Envelope<u32>::Marker { flag } = marker;
+            flag
+        }
+    "#;
+    let parsed = crate::tests::parse_source(source);
+    let machine = crate::tests::root_machine(&parsed, "machine root item");
+    let state = crate::tests::entry_state(&parsed, machine);
+    let locals = parsed
+        .items
+        .statements(state.statements)
+        .iter()
+        .filter_map(|handle| match parsed.statements.statement(*handle) {
+            StatementNode::LocalData(local) => Some(local),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [marker, bound] = locals.as_slice() else {
+        panic!("expected pattern marker and bound field local");
+    };
+    assert_eq!(marker.role, language_core::LocalBindingRole::RecordPattern);
+    assert!(marker.type_reference.is_valid());
+    assert_eq!(bound.name.as_str(&parsed), "flag");
+}
+
+#[test]
 fn proof_output_binding_separates_type_and_prop_lanes() {
     let source = r#"
         machine produce() -> i32

@@ -2814,10 +2814,19 @@ pub(crate) mod expression {
                     let program = self.program.ok_or_else(|| {
                         Diagnostic::error("constructor application has no declaration context")
                     })?;
-                    lower_type_reference_into_trees_with_exposure(
-            program, self.target_trees, program.child_type_reference(application),
-            self.source.authored_expression_exposure(source_expression).unwrap_or(
-                crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation),
+                    crate::types::type_reference::lower_declared_operand(
+                        program,
+                        self.target_trees,
+                        self.source_owner,
+                        Some(
+                            self.source
+                                .authored_expression_exposure(source_expression)
+                                .unwrap_or(
+                                    crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
+                                ),
+                        ),
+                        program.child_type_reference(application),
+                        None,
                     )
                 }
 
