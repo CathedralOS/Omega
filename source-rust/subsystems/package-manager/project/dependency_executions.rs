@@ -93,4 +93,133 @@ mod tests {
         assert!(!first.matches(&second));
         assert!(!first.matches(&Default::default()));
     }
+
+    #[test]
+    fn sibling_build_reuses_already_settled_dependency_with_provider_selections() {
+        use crate::PackageBuildSession;
+        use crate::operations::begin_local_project_preparation;
+        use platform_custody::temporary_directory::TemporaryDirectory;
+        use std::fs;
+        use std::path::Path;
+        use target::TargetProfile;
+
+        let host = TargetProfile::host_if_supported().unwrap();
+        let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../source/library");
+        package_compilation::toolchain_library::configure(&library).unwrap();
+
+        let temp = TemporaryDirectory::create("sibling-settled-dep", false).unwrap();
+        let root = temp.path();
+
+        let shared = root.join("shared");
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(
+            shared.join("api.omg"),
+            r#"public data Slot { value: u64; }
+public boundary trait Role { machine read() -> u64 reaches none crashes none; }
+public DefaultRole satisfies Role { machine read() -> u64 { 7u64 } }
+"#,
+        )
+        .unwrap();
+        fs::write(
+            shared.join("build.omg"),
+            r#"use api.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "shared" };
+    Build::select_provider::<|api|::Role, |api|::DefaultRole>(builder, linux_x86_64);
+}
+"#,
+        )
+        .unwrap();
+
+        let consumer = root.join("consumer");
+        fs::create_dir_all(&consumer).unwrap();
+        fs::write(
+            consumer.join("use_shared.omg"),
+            r#"use {dep}/api.omg as shared_api;
+public data Wrapper { slot: |shared_api|::Slot; }
+"#,
+        )
+        .unwrap();
+        fs::write(
+            consumer.join("build.omg"),
+            r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+use use_shared.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "consumer" };
+    let mutable dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../shared" });
+    |dependency|::with_alias(@mutable dep, "dep");
+    _ = Build::dependency(builder, dep);
+    let _field: |reflect|::FieldInfo = |reflect|::field(|use_shared|::Wrapper::slot);
+}
+"#,
+        )
+        .unwrap();
+
+        let app = root.join("app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("main.omg"), "machine main() {}").unwrap();
+        fs::write(
+            app.join("build.omg"),
+            r#"use {omega}/build/dependency.omg;
+use main.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "app" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../shared" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../consumer" }));
+    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |main|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |main|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |main|::main);
+}
+"#,
+        )
+        .unwrap();
+
+        let resolve = |entry: &Path, out: &Path| {
+            let preparation = begin_local_project_preparation(entry, &[host], false)?;
+            let acquired = preparation.acquire_root()?;
+            let mut acquisitions = preparation.source_acquisitions()?;
+            let mut session = PackageBuildSession::create(out)?;
+            let result = crate::project::resolve_build_sources(
+                &mut session,
+                acquired,
+                &mut acquisitions,
+                Default::default(),
+            );
+            session.dispose(result)
+        };
+
+        let resolved = resolve(&app.join("build.omg"), &root.join("out-ok"))
+            .expect("sibling Build demanding an already-executed dependency must reuse it");
+        let mut names: Vec<_> = resolved
+            .sources
+            .closure
+            .custodies()
+            .iter()
+            .map(|custody| custody.key().name().as_str())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["app", "consumer", "shared"]);
+
+        // Negative twin: a dependency returning Application must still refuse.
+        fs::write(
+            shared.join("build.omg"),
+            r#"use api.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "shared" };
+}
+"#,
+        )
+        .unwrap();
+        let error = resolve(&app.join("build.omg"), &root.join("out-err"))
+            .err()
+            .expect("dependency declaring BuildProduct::Application must refuse");
+        assert!(
+            error
+                .to_string()
+                .contains("Build provider dependency must declare a package"),
+            "{error}"
+        );
+    }
 }

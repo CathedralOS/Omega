@@ -234,24 +234,30 @@ impl SourceHost<'_, '_> {
         backing: &build_execution::DependencyBacking,
         alias: Option<&str>,
     ) -> Result<usize, CompileFailure> {
-        self.acquisitions
-            .admit_build_descent(&self.active, child)
-            .map_err(refused)?;
+        self.settle_dependency_command(child, purpose, backing, alias)
+            .map_err(failure)
+    }
+
+    pub(super) fn settle_dependency_command(
+        &mut self,
+        child: &AcquiredBuildSource,
+        purpose: DependencyPurpose,
+        backing: &build_execution::DependencyBacking,
+        alias: Option<&str>,
+    ) -> Result<usize, PackageCommandError> {
+        self.acquisitions.admit_build_descent(&self.active, child)?;
         if let Some(i) = self
             .settled
             .iter()
             .position(|settled| settled.source.same_source(child))
         {
-            child
-                .verify_reused_capture(&self.settled[i].source)
-                .map_err(refused)?;
+            child.verify_reused_capture(&self.settled[i].source)?;
             if let Some(registration) = self.settled[i]
                 .registrations
                 .iter()
                 .find(|r| r.matches(backing))
             {
-                super::require_programs(&registration.required_programs, &backing.programs)
-                    .map_err(refused)?;
+                super::require_programs(&registration.required_programs, &backing.programs)?;
                 return Ok(i);
             }
             // An incoming library already carries the settled Product, including
@@ -259,25 +265,22 @@ impl SourceHost<'_, '_> {
             if let Some(binding) = &backing.frozen {
                 let index = self.frozen_library(binding.library())?;
                 for registration in &self.settled[index].registrations {
-                    super::require_programs(&registration.required_programs, &backing.programs)
-                        .map_err(refused)?;
+                    super::require_programs(&registration.required_programs, &backing.programs)?;
                 }
                 return Ok(index);
             }
         }
-        let executed = self
-            .member_or_execute(child, purpose, backing, alias)
-            .map_err(failure)?;
+        let executed = self.member_or_execute(child, purpose, backing, alias)?;
         let child = &executed.receiving;
         let stage = executed.stage;
         let required_programs = stage.used_programs();
-        let declared = child.declare_build(stage.returned()).map_err(refused)?;
-        declared.require_dependency().map_err(refused)?;
-        let resolved = self.join(child.clone(), stage).map_err(failure)?;
+        let declared = child.declare_build(stage.returned())?;
+        declared.require_dependency()?;
+        let resolved = self.join(child.clone(), stage)?;
         let settled = resolved.root.settle_dependency(resolved.inputs)?;
         self.session
             .record_source_completion(settled.evaluated().source_completion_accounting.clone());
-        self.remember_settled(SettledSource {
+        Ok(self.remember_settled(SettledSource {
             source: child.clone(),
             registrations: vec![SettledRegistration {
                 network: backing.network.clone(),
@@ -286,8 +289,7 @@ impl SourceHost<'_, '_> {
             declaration: declared,
             build: settled,
             graph: resolved.sources,
-        })
-        .map_err(refused)
+        })?)
     }
 }
 
