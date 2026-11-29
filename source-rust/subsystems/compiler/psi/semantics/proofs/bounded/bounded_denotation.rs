@@ -7701,7 +7701,8 @@ impl<'a> Elaboration<'a> {
                 // be exported as a proof for arbitrary inputs.
                 if *j == crate::PrimitiveJudgment::ClosedIntegerRelation
                     && !subjects.is_empty()
-                    && let Proposition::Equal(left, right) = &proof.conclusion
+                    && let semantic_vocabulary::scalar_comparison_operands!(left, right) =
+                        &proof.conclusion
                     && left.scalar_type() == right.scalar_type()
                     && left
                         .scalar_type()
