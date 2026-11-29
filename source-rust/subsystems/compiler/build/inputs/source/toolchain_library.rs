@@ -72,7 +72,7 @@ fn recover_development_root(executable: &Path, recorded: Option<PathBuf>) -> Opt
     }
     executable
         .ancestors()
-        .map(|ancestor| ancestor.join("source/library"))
+        .map(|ancestor| ancestor.join("source").join("library"))
         .find(|candidate| candidate.join("core").is_dir())
         .or(recorded)
 }
@@ -92,7 +92,7 @@ fn select_root(
         .parent()
         .and_then(Path::parent)
         .ok_or_else(|| "cannot determine Omega installation from executable path".to_owned())?;
-    let installed = installation.join("lib/omega/library");
+    let installed = installation.join("lib").join("omega").join("library");
     if installed.exists() || installation.join("manifest.json").exists() {
         return Ok(installed);
     }
