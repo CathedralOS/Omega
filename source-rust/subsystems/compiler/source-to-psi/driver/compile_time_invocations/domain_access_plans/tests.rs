@@ -5,7 +5,6 @@ use crate::compile_time_invocations::{
     BuildTimeValue, InvocationTarget, PreparedBuildMachineProgram, SourceCompletionAccounting,
 };
 use crate::driver::judge_lowered_source;
-use crate::source_state::expression::ExpressionNode;
 use checked_program_to_psi as production;
 use typed_trees_to_prepared_typed_trees as preparation;
 
@@ -954,24 +953,23 @@ fn query_call(
     symbols::SymbolHandle,
     crate::source_state::expression::ExpressionHandle,
 ) {
-    let author = typed.realized_machine_named(name).unwrap().symbol;
-    let mut expressions = typed
-        .expression_table
-        .iter_expressions()
-        .filter_map(|(handle, node)| {
-            let ExpressionNode::Call(call) = node else {
-                return None;
-            };
-            (crate::source_state::references::StaticArgumentCall::Expression(handle, call)
-                .lexical_owner(typed)
-                == author)
-                .then_some(handle)
-        });
-    let call = expressions
-        .next()
-        .expect("the source author owns its query");
-    assert!(expressions.next().is_none(), "one exact declaration query");
-    (author, call)
+    let machine = typed
+        .machines()
+        .iter()
+        .find(|machine| {
+            machine.name.as_str() == name
+                && typed
+                    .symbols
+                    .symbol_provenance_source_span(machine.symbol)
+                    .and_then(|span| typed.symbols.source_file(span))
+                    .is_some_and(|file| file.path.ends_with("query.omg"))
+        })
+        .expect("the query file declares the reflection customer");
+    let [state] = typed.machine_states(machine).as_array().unwrap();
+    let call = state
+        .returned_expression(typed)
+        .expect("the fixture returns its reflection query");
+    (machine.symbol, call)
 }
 
 fn field_mut<'a>(value: &'a mut BuildTimeValue, name: &str) -> &'a mut BuildTimeValue {
