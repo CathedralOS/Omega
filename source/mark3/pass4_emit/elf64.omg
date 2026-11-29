@@ -234,13 +234,13 @@ public machine compile_program_to_elf64(
         true -> emit_all(src, ts, prog, 1, 0, ir, cs, out, img),
         _ -> false
     }
-    machine emit_all(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @|arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool {
+    machine emit_all(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool {
         transition did <= prog.decl_count && did < 512 {
             true -> step_decl(src, ts, prog, did, main_id, ir, cs, out, img),
             _ -> finish(main_id, out, img)
         }
     }
-    machine step_decl(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @|arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool
+    machine step_decl(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool
     requires did < 512 {
         let d: |arena|::Decl = prog.decls[did];
         transition d.kind == |arena|::DECL_MACHINE {
@@ -248,7 +248,7 @@ public machine compile_program_to_elf64(
             _ -> emit_all(src, ts, prog, did + 1, main_id, ir, cs, out, img)
         }
     }
-    machine compile_one(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @|arena|::ProgramArena, did: u64, d: |arena|::Decl, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool
+    machine compile_one(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, did: u64, d: |arena|::Decl, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Elf64Image) -> bool
     requires did < 512 {
         let next_main: u64 = match is_main_name_elf(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
         let ok: bool = |lower|::lower_machine(src, prog, did, ts, ir)
@@ -276,7 +276,7 @@ public machine lifecycle_example() -> bool {
     let mutable img: Elf64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let ok: bool = |index|::scan_file(@src[..], @mutable ts, @mutable prog)
-        && |lower|::lower_machine(@src[..], @prog, 1, @mutable ts, @mutable ir)
+        && |lower|::lower_machine(@src[..], @mutable prog, 1, @mutable ts, @mutable ir)
         && |chk|::check_machine(@prog, @ir, @mutable cs)
         && |emit|::emit_x64(@prog, @ir, @cs, |emit|::ABI_SYSV64, @mutable out)
         && emit_elf64(@out, 1, @mutable img);

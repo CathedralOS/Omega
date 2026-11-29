@@ -67,11 +67,61 @@ public const TY_I64: u16 = 16;       // Signed 64-bit integer.
 public const TY_NEVER: u16 = 17;        // Bottom type `Never` (uninhabited, 0 bytes).
 public const TY_BORROW_WRITE: u16 = 18; // Write-only borrow `@write T`.
 public const TY_DATA_BASE: u16 = 100;   // User `data` decl_id (1..511) has TypeId = 100 + decl_id.
+public const TY_UINT_BASE: u16 = 1000;  // Width-indexed unsigned `u<N>` / `uN` (N not in {8,16,32,64}): 1000 + N.
+public const TY_SINT_BASE: u16 = 1100;  // Width-indexed signed `i<N>` / `iN` (N not in {8,16,32,64}): 1100 + N.
 
 public const INST_ERASED: u8 = 1; // Proof-only instruction (checked in Pass 3, skipped in Pass 4).
 
+public machine is_data_type(ty: u16) -> bool {
+    ty > TY_DATA_BASE && ty < TY_UINT_BASE
+}
+
+public machine data_decl_id(ty: u16) -> u64 {
+    transition ty > TY_DATA_BASE && ty < TY_UINT_BASE {
+        true -> (ty - TY_DATA_BASE) as u64,
+        _ -> 0
+    }
+}
+
+public machine is_uint_width(ty: u16) -> bool {
+    ty > TY_UINT_BASE && ty <= TY_UINT_BASE + 64
+}
+
+public machine is_sint_width(ty: u16) -> bool {
+    ty > TY_SINT_BASE && ty <= TY_SINT_BASE + 64
+}
+
+public machine width_int_tid(is_signed: bool, w: u64) -> u16 {
+    transition {
+        !is_signed && w == 8  -> TY_U8,
+        !is_signed && w == 16 -> TY_U16,
+        !is_signed && w == 32 -> TY_U32,
+        !is_signed && w == 64 -> TY_U64,
+        is_signed && w == 8   -> TY_I8,
+        is_signed && w == 16  -> TY_I16,
+        is_signed && w == 32  -> TY_I32,
+        is_signed && w == 64  -> TY_I64,
+        !is_signed && w >= 1 && w <= 64 -> (TY_UINT_BASE + (w as u16)),
+        is_signed && w >= 1 && w <= 64  -> (TY_SINT_BASE + (w as u16)),
+        _ -> TY_NONE
+    }
+}
+
+public machine int_bit_width(ty: u16) -> u64 {
+    transition {
+        ty == TY_BOOL -> 1,
+        ty == TY_U8 || ty == TY_I8 -> 8,
+        ty == TY_U16 || ty == TY_I16 -> 16,
+        ty == TY_U32 || ty == TY_U32_WRAP || ty == TY_I32 -> 32,
+        ty == TY_U64 || ty == TY_U64_WRAP || ty == TY_I64 -> 64,
+        ty > TY_UINT_BASE && ty <= TY_UINT_BASE + 64 -> ((ty - TY_UINT_BASE) as u64),
+        ty > TY_SINT_BASE && ty <= TY_SINT_BASE + 64 -> ((ty - TY_SINT_BASE) as u64),
+        _ -> 0
+    }
+}
+
 public machine is_signed_type(ty: u16) -> bool {
-    ty == TY_I8 || ty == TY_I16 || ty == TY_I32 || ty == TY_I64
+    ty == TY_I8 || ty == TY_I16 || ty == TY_I32 || ty == TY_I64 || is_sint_width(ty)
 }
 
 public machine is_borrow_type(ty: u16) -> bool {
@@ -79,11 +129,10 @@ public machine is_borrow_type(ty: u16) -> bool {
 }
 
 public machine scalar_byte_size(ty: u16) -> u64 {
+    let w: u64 = int_bit_width(ty);
     transition {
-        ty == TY_BOOL || ty == TY_U8 || ty == TY_I8 -> 1,
-        ty == TY_U16 || ty == TY_I16 -> 2,
-        ty == TY_U32 || ty == TY_U32_WRAP || ty == TY_I32 -> 4,
-        ty == TY_U64 || ty == TY_U64_WRAP || ty == TY_I64 || ty == TY_BORROW || ty == TY_BORROW_MUT || ty == TY_BORROW_WRITE || ty == TY_SLICE -> 8,
+        ty == TY_BORROW || ty == TY_BORROW_MUT || ty == TY_BORROW_WRITE || ty == TY_SLICE -> 8,
+        w > 0 -> |arena|::width_to_bytes(w),
         _ -> 1
     }
 }

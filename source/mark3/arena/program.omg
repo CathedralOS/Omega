@@ -36,12 +36,14 @@ public const DECL_NONE: u8 = 0;
 public const DECL_DATA: u8 = 1;
 public const DECL_MACHINE: u8 = 2;
 public const DECL_CONST: u8 = 3;
+public const DECL_ALIAS: u8 = 4;            // `data Name<...> = TypeExpr;`
 
 public const FLAG_PUBLIC: u8 = 1;
 public const FLAG_COPY: u8 = 2;
 public const FLAG_HAS_BODY: u8 = 4;
 public const FLAG_IS_SUM: u8 = 8;
 public const FLAG_LINEAR: u8 = 16;
+public const FLAG_GENERIC_TEMPLATE: u8 = 32; // Has >= 1 non-lifetime generic param; not emitted directly.
 
 public const COPY_AFFINE: u8 = 0; // Default owned multiplicity (move at most once).
 public const COPY_COPY: u8 = 1;   // Explicitly [copy] or primitive/@T/@[u8].
@@ -55,9 +57,33 @@ public const CONTRACT_REQUIRES: u8 = 1;
 public const CONTRACT_ENSURES: u8 = 2;
 
 public const REQ_NONE: u8 = 0;
-public const REQ_LE: u8 = 1; // param <= imm
-public const REQ_LT: u8 = 2; // param < imm
-public const REQ_GE: u8 = 3; // param >= imm
+public const REQ_LE: u8 = 1;      // param <= imm
+public const REQ_LT: u8 = 2;      // param < imm
+public const REQ_GE: u8 = 3;      // param >= imm
+public const REQ_TYPE_EQ: u8 = 4; // `requires T == Type` (disjunction group in reqs[]).
+
+// --- Generic parameter kinds & property bounds (M6) ---
+
+public const GPARAM_NONE: u8 = 0;
+public const GPARAM_LIFETIME: u8 = 1;   // `'a` (erased from MonoKey)
+public const GPARAM_TYPE: u8 = 2;       // `T` or `T [copy]` / `T [linear]`
+public const GPARAM_CONST: u8 = 3;      // `const N: u64`
+public const GPARAM_TRAIT_IMPL: u8 = 4; // `const Order: Trait<T>` (M7 stub)
+
+public const BOUND_NONE: u8 = 0;
+public const BOUND_COPY: u8 = 1;
+public const BOUND_LINEAR: u8 = 2;
+
+// --- Shared Pass 1 / Mono diagnostic codes (continuing after M5's 24) ---
+
+public const CHK_GENERIC_ARITY: u8 = 25;
+public const CHK_BOUND_FAILED: u8 = 26;
+public const CHK_ALIAS_CYCLE: u8 = 27;
+public const CHK_MONO_DEPTH: u8 = 28;
+public const CHK_INVALID_WIDTH: u8 = 29;
+public const CHK_WIDTH_OVER_LIMIT: u8 = 30;
+public const CHK_GENERIC_INFER_FAIL: u8 = 31;
+public const CHK_TYPE_EQ_FAILED: u8 = 32;
 
 // --- Interned Type[] table kinds & flags (Blueprint 2: D9) ---
 
@@ -68,6 +94,9 @@ public const TYK_SLICE: u8 = 3;
 public const TYK_BORROW: u8 = 4;
 public const TYK_RECORD: u8 = 5;
 public const TYK_SUM: u8 = 6;
+public const TYK_TYPE_ALIAS: u8 = 7;  // Unexpanded alias ref (decl_id = alias DeclId)
+public const TYK_PARAM_REF: u8 = 8;   // Generic param ref (decl_id = owner DeclId, array_len = gparam_idx)
+public const TYK_GENERIC_APP: u8 = 9; // Uninstantiated template app (decl_id = template DeclId, elem_ty = arg_slice_id)
 
 public const TYF_SIGNED: u8 = 1;
 public const TYF_WRAP: u8 = 2;
@@ -92,6 +121,14 @@ public data TypeEntry [copy] {
 
 public data LifetimeParam [copy] {
     name_start: u64; // Byte offset of `'a` token in src.
+    name_len: u64;
+}
+
+public data GenericParam [copy] {
+    kind: u8;         // GPARAM_*
+    prop_bound: u8;   // BOUND_* (for GPARAM_TYPE)
+    const_ty_id: u16; // Carrier TypeId for GPARAM_CONST (e.g. TY_U64)
+    name_start: u64;  // Identifier span in src
     name_len: u64;
 }
 
@@ -177,6 +214,12 @@ public data Decl [copy] {
     contract_count: u64;
     first_lifetime: u64;    // Contiguous slice start in ProgramArena.lifetimes[].
     lifetime_count: u64;
+    first_gparam: u64;      // Contiguous slice start in ProgramArena.gparams[].
+    gparam_count: u64;      // Total generic params (lifetimes prefix + type/const params).
+    alias_type_start: u64;  // RHS type span for DECL_ALIAS (0 otherwise).
+    alias_type_len: u64;
+    mono_origin_decl: u64;  // Template DeclId for monomorphized clones (0 for non-mono).
+    mono_id: u64;           // 1-based MonoId in MonoTable (0 for non-mono).
     byte_size: u64;         // Packed/aligned record/sum size in bytes (for DECL_DATA).
     align: u64;             // Required record/sum alignment in bytes (for DECL_DATA, >= 1).
     const_val: u64;         // Constant integer value (for DECL_CONST).
@@ -192,7 +235,8 @@ public const MAX_MEMBERS: u64 = 512;
 public const MAX_VARIANTS: u64 = 128;
 public const MAX_REQS: u64 = 256;
 public const MAX_CONTRACTS: u64 = 128;
-public const MAX_TYPES: u64 = 128;
+public const MAX_GPARAMS: u64 = 256;
+public const MAX_TYPES: u64 = 256;
 public const DECL_BUCKET_CAP: u64 = 1024;
 
 public data ProgramArena {
@@ -218,8 +262,10 @@ public data ProgramArena {
     contract_count: u64;       // Always <= 127.
     lifetimes: [LifetimeParam; 128]; // :ProgramSentinelZero — live entries 1..=lifetime_count.
     lifetime_count: u64;       // Always <= 127.
-    types: [TypeEntry; 128];   // :ProgramSentinelZero — 1..=18 builtin, 19..=type_count interned.
-    type_count: u64;           // Always <= 127.
+    gparams: [GenericParam; 256]; // :ProgramSentinelZero — live entries 1..=gparam_count.
+    gparam_count: u64;         // Always <= 255.
+    types: [TypeEntry; 256];   // :ProgramSentinelZero — 1..=18 builtin, 19..=type_count interned.
+    type_count: u64;           // Always <= 255.
 
     // Status & diagnostics:
     err_pos: u64; // Byte offset of first Pass 1 error when ok == false.
@@ -416,7 +462,7 @@ machine type_entry_eq(a: TypeEntry, b: TypeEntry) -> bool {
         && a.bit_width == b.bit_width
 }
 
-// Intern a structural TypeEntry into prog.types[1..=127] (2-state scan).
+// Intern a structural TypeEntry into prog.types[1..=255] (2-state scan).
 public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16 {
     transition prog.type_count < 18 {
         true -> seed_then_find(prog, entry),
@@ -427,26 +473,26 @@ public machine intern_type(prog: @mutable ProgramArena, entry: TypeEntry) -> u16
         walk(prog, entry, 1)
     }
     machine walk(prog: @mutable ProgramArena, entry: TypeEntry, i: u64) -> u16 {
-        transition i <= prog.type_count && i < 128 {
+        transition i <= prog.type_count && i < 256 {
             true -> step(prog, entry, i),
             _ -> append(prog, entry)
         }
     }
     machine step(prog: @mutable ProgramArena, entry: TypeEntry, i: u64) -> u16
-    requires i < 128 {
+    requires i < 256 {
         transition type_entry_eq(prog.types[i], entry) {
             true -> (i as u16),
             _ -> walk(prog, entry, i + 1)
         }
     }
     machine append(prog: @mutable ProgramArena, entry: TypeEntry) -> u16 {
-        transition prog.type_count < 127 {
+        transition prog.type_count < 255 {
             true -> write_t(prog, entry),
             _ -> 0
         }
     }
     machine write_t(prog: @mutable ProgramArena, entry: TypeEntry) -> u16
-    requires prog.type_count < 127 {
+    requires prog.type_count < 255 {
         let next: u64 = prog.type_count + 1;
         prog.types[next] = entry;
         prog.type_count = next;
@@ -465,6 +511,7 @@ public machine reset_program(prog: @mutable ProgramArena) {
     prog.req_count = 0;
     prog.contract_count = 0;
     prog.lifetime_count = 0;
+    prog.gparam_count = 0;
     prog.dirty_bucket_count = 0;
     match prog.type_count >= 18 {
         true -> { prog.type_count = 18; },
@@ -625,6 +672,29 @@ public machine push_lifetime(prog: @mutable ProgramArena, lt: LifetimeParam, err
         prog.lifetimes[next] = lt;
         prog.lifetime_count = next;
         true
+    }
+}
+
+public machine push_gparam(prog: @mutable ProgramArena, gp: GenericParam, err_pos: u64) -> bool {
+    transition prog.gparam_count < 255 {
+        true -> write_gp(prog, gp),
+        _ -> fail_program(prog, err_pos)
+    }
+    machine write_gp(prog: @mutable ProgramArena, gp: GenericParam) -> bool
+    requires prog.gparam_count < 255 {
+        let next: u64 = prog.gparam_count + 1;
+        prog.gparams[next] = gp;
+        prog.gparam_count = next;
+        true
+    }
+}
+
+public machine width_to_bytes(w: u64) -> u64 {
+    transition {
+        w <= 8 -> 1,
+        w <= 16 -> 2,
+        w <= 32 -> 4,
+        _ -> 8
     }
 }
 

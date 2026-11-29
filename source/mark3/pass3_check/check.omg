@@ -68,6 +68,14 @@ public const CHK_RESTORE_JOIN_MISMATCH: u8 = 21;
 public const CHK_ESCAPE_LOCAL: u8 = 22;
 public const CHK_LIFETIME_MISMATCH: u8 = 23;
 public const CHK_COPY_CONTAINS_NONCOPY: u8 = 24;
+public const CHK_GENERIC_ARITY: u8 = 25;
+public const CHK_BOUND_FAILED: u8 = 26;
+public const CHK_ALIAS_CYCLE: u8 = 27;
+public const CHK_MONO_DEPTH: u8 = 28;
+public const CHK_INVALID_WIDTH: u8 = 29;
+public const CHK_WIDTH_OVER_LIMIT: u8 = 30;
+public const CHK_GENERIC_INFER_FAIL: u8 = 31;
+public const CHK_TYPE_EQ_FAILED: u8 = 32;
 
 public const PSTATE_UNINIT: u8 = 0;
 public const PSTATE_INIT: u8 = 1;
@@ -382,17 +390,37 @@ machine carrier_max(ty: u16) -> u64 {
         ty == |fir|::TY_I16      -> 32767,
         ty == |fir|::TY_I32      -> 2147483647,
         ty == |fir|::TY_I64      -> 9223372036854775807,
+        ty > |fir|::TY_UINT_BASE -> width_carrier_max(ty),
         _ -> 0
+    }
+    machine width_carrier_max(ty: u16) -> u64 {
+        let w: u64 = |fir|::int_bit_width(ty);
+        let sig: bool = |fir|::is_signed_type(ty);
+        transition {
+            !sig && w == 64 -> 18446744073709551615,
+            !sig && w >= 1 && w < 64 -> ((1u64 << w) - 1u64),
+            sig && w == 1 -> 0,
+            sig && w >= 2 && w <= 64 -> ((1u64 << (w - 1)) - 1u64),
+            _ -> 0
+        }
     }
 }
 
 machine carrier_min(ty: u16) -> SmInt {
     transition {
-        ty == |fir|::TY_I8  -> SmInt { neg: 1, mag: 128 },
-        ty == |fir|::TY_I16 -> SmInt { neg: 1, mag: 32768 },
-        ty == |fir|::TY_I32 -> SmInt { neg: 1, mag: 2147483648 },
-        ty == |fir|::TY_I64 -> SmInt { neg: 1, mag: 9223372036854775808 },
-        _                   -> SmInt { neg: 0, mag: 0 }
+        ty == |fir|::TY_I8       -> SmInt { neg: 1, mag: 128 },
+        ty == |fir|::TY_I16      -> SmInt { neg: 1, mag: 32768 },
+        ty == |fir|::TY_I32      -> SmInt { neg: 1, mag: 2147483648 },
+        ty == |fir|::TY_I64      -> SmInt { neg: 1, mag: 9223372036854775808 },
+        ty > |fir|::TY_SINT_BASE -> width_carrier_min(ty),
+        _                        -> SmInt { neg: 0, mag: 0 }
+    }
+    machine width_carrier_min(ty: u16) -> SmInt {
+        let w: u64 = |fir|::int_bit_width(ty);
+        transition w >= 1 && w <= 64 {
+            true -> SmInt { neg: 1, mag: (1u64 << (w - 1)) },
+            _ -> SmInt { neg: 0, mag: 0 }
+        }
     }
 }
 
@@ -402,16 +430,11 @@ machine carrier_max_sm(ty: u16) -> SmInt {
 
 machine carrier_bits(ty: u16) -> u64 {
     transition {
-        ty == |fir|::TY_U8       -> 8,
-        ty == |fir|::TY_U16      -> 16,
-        ty == |fir|::TY_U32      -> 32,
-        ty == |fir|::TY_U64      -> 64,
-        ty == |fir|::TY_U32_WRAP -> 32,
-        ty == |fir|::TY_U64_WRAP -> 64,
-        ty == |fir|::TY_I8       -> 8,
-        ty == |fir|::TY_I16      -> 16,
-        ty == |fir|::TY_I32      -> 32,
-        ty == |fir|::TY_I64      -> 64,
+        ty == |fir|::TY_U8 || ty == |fir|::TY_I8 -> 8,
+        ty == |fir|::TY_U16 || ty == |fir|::TY_I16 -> 16,
+        ty == |fir|::TY_U32 || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_I32 -> 32,
+        ty == |fir|::TY_U64 || ty == |fir|::TY_U64_WRAP || ty == |fir|::TY_I64 -> 64,
+        ty > |fir|::TY_UINT_BASE -> |fir|::int_bit_width(ty),
         _ -> 0
     }
 }
@@ -444,7 +467,7 @@ machine reject(cs: @mutable CheckState, kind: u8, inst_id: u64, pos: u64) -> boo
 
 machine seed_agg_param_fields(base: u64, fc: u64, ty: u16, cs: @mutable CheckState)
 requires base < 128 {
-    transition ty > |fir|::TY_DATA_BASE && fc > 1 {
+    transition |fir|::is_data_type(ty) && fc > 1 {
         true -> walk_af(base, fc, 1, cs),
         _ -> {}
     }
@@ -502,8 +525,9 @@ requires pid < 128 {
 }
 
 machine type_is_linear(prog: @|arena|::ProgramArena, ty: u16) -> bool {
-    transition ty > |fir|::TY_DATA_BASE {
-        true -> check_d(prog, (ty - |fir|::TY_DATA_BASE) as u64),
+    let did: u64 = |fir|::data_decl_id(ty);
+    transition did > 0 {
+        true -> check_d(prog, did),
         _ -> false
     }
     machine check_d(prog: @|arena|::ProgramArena, did: u64) -> bool {
@@ -584,7 +608,7 @@ machine invalidate_root_facts(ir: @|fir|::FlatIR, pid: u64, cs: @mutable CheckSt
         let base: u64 = place_slot(ir, pid);
         let fc: u64 = ir.places[pid].field_count;
         let pty: u16 = ir.places[pid].type_id;
-        let wide_hi: u64 = match pty > |fir|::TY_DATA_BASE { true -> U64_MAX, _ -> carrier_max(pty) };
+        let wide_hi: u64 = match |fir|::is_data_type(pty) { true -> U64_MAX, _ -> carrier_max(pty) };
         clear_slots(base, fc, wide_hi, 0, cs);
     }
     machine clear_slots(base: u64, fc: u64, wide_hi: u64, j: u64, cs: @mutable CheckState) {
@@ -852,7 +876,7 @@ machine seed_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutab
         seed_agg_param_fields(slot, fc, ty, cs);
         let ety: u16 = ir.places[pid].elem_type;
         let agg_ty: u16 = match |fir|::is_borrow_type(ty) { true -> ety, _ -> ty };
-        let did: u64 = match agg_ty > |fir|::TY_DATA_BASE { true -> (agg_ty - |fir|::TY_DATA_BASE) as u64, _ -> 0 };
+        let did: u64 = |fir|::data_decl_id(agg_ty);
         let mask: u64 = match did > 0 { true -> sum_inhabited_mask(prog, did), _ -> 0 };
         cs.place_tag_mask[pid] = mask;
         let is_ref: bool = |fir|::is_borrow_type(ty) || ty == |fir|::TY_SLICE;
@@ -1058,7 +1082,7 @@ machine check_move_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mut
     }
     machine set_move_val(dst: u64, slot: u64, ty: u16, cs: @mutable CheckState) -> bool
     requires dst < 512 {
-        transition slot > 0 && slot < 128 && ty <= |fir|::TY_DATA_BASE {
+        transition slot > 0 && slot < 128 && !|fir|::is_data_type(ty) {
             true -> copy_slot(dst, slot, cs),
             _ -> set_val_bounds(dst, carrier_min(ty), carrier_max_sm(ty), cs)
         }
@@ -1116,7 +1140,7 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
             _ -> {}
         };
         invalidate_rel_place(ir, pid, cs);
-        transition p.type_id > |fir|::TY_DATA_BASE && p.field_count > 1 {
+        transition |fir|::is_data_type(p.type_id) && p.field_count > 1 {
             true -> mark_agg_fields(slot, p.field_count, 1, cs),
             _ -> true
         }
@@ -1449,7 +1473,7 @@ machine check_return_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins:
     requires vid < 512 {
         let lo: SmInt = sm_make(cs.val_lo_neg[vid], cs.val_lo[vid]);
         let hi: SmInt = sm_make(cs.val_hi_neg[vid], cs.val_hi[vid]);
-        let is_agg: bool = ir.ret_type > |fir|::TY_DATA_BASE;
+        let is_agg: bool = |fir|::is_data_type(ir.ret_type);
         let is_ref: bool = |fir|::is_borrow_type(ir.ret_type) || ir.ret_type == |fir|::TY_SLICE;
         transition {
             is_ref && cs.val_known[vid] == 1 -> check_ret_lifetime(prog, ir, ins, idx, vid, cs),
@@ -2627,7 +2651,7 @@ machine check_deref_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     requires pid < 128, vid < 512, lid < 32 {
         let vlo: SmInt = sm_make(cs.val_lo_neg[vid], cs.val_lo[vid]);
         let vhi: SmInt = sm_make(cs.val_hi_neg[vid], cs.val_hi[vid]);
-        let is_agg: bool = ins.type_id > |fir|::TY_DATA_BASE;
+        let is_agg: bool = |fir|::is_data_type(ins.type_id);
         let val_ok: bool = cs.val_known[vid] == 1 && (is_agg || (sm_le(carrier_min(ins.type_id), vlo) && sm_le(vhi, carrier_max_sm(ins.type_id))));
         transition {
             cs.loan_active[lid] != LOAN_ACTIVE -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
@@ -3076,7 +3100,7 @@ machine check_deref_field_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::F
         let mask: u64 = field_bit(f_idx);
         let vlo: SmInt = sm_make(cs.val_lo_neg[vid], cs.val_lo[vid]);
         let vhi: SmInt = sm_make(cs.val_hi_neg[vid], cs.val_hi[vid]);
-        let is_agg: bool = ins.type_id > |fir|::TY_DATA_BASE;
+        let is_agg: bool = |fir|::is_data_type(ins.type_id);
         let val_ok: bool = cs.val_known[vid] == 1 && (is_agg || (sm_le(carrier_min(ins.type_id), vlo) && sm_le(vhi, carrier_max_sm(ins.type_id))));
         transition {
             (p.type_id != |fir|::TY_BORROW_MUT && p.type_id != |fir|::TY_BORROW_WRITE) || p.mutable_flag != 1 -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
