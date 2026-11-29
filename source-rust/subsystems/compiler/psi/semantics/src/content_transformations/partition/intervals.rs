@@ -1,4 +1,4 @@
-//! Compare a half-open interval with the disjoint union of its pieces.
+//! Prove equality of disjoint unions of half-open intervals.
 use semantic_vocabulary::IntegerMathTerm as Term;
 use std::collections::{BTreeMap, BTreeSet};
 use std::{cell::Cell, cmp::Ordering, rc::Rc};
@@ -122,53 +122,99 @@ impl Bounds {
         Ok(false)
     }
 
-    pub(super) fn partition(
-        &self,
-        (start, end): &Interval,
-        pieces: &[Interval],
-    ) -> Result<(), &'static str> {
-        if !self.ordered(start, end)? {
-            return Err("whole interval endpoints are not ordered");
-        }
-        let mut nonempty = Vec::new();
-        for (a, b) in pieces {
-            if !self.ordered(a, b)? {
-                return Err("piece endpoints are not ordered");
+    fn nonempty<'a>(&self, intervals: &'a [Interval]) -> Result<Vec<&'a Interval>, &'static str> {
+        let mut result = Vec::new();
+        for interval @ (start, end) in intervals {
+            if !self.ordered(start, end)? {
+                return Err("interval endpoints are not ordered");
             }
-            // Empty intervals have no location. This also covers an empty
-            // suffix whose mathematical endpoint is not a representable address.
-            if self.compare(a, b)? != Some(Ordering::Equal) {
-                nonempty.push((a, b));
+            // An empty interval contributes no points, whatever its stored base.
+            if self.compare(start, end)? != Some(Ordering::Equal) {
+                result.push(interval);
             }
         }
-        let mut cursor = start;
-        while !nonempty.is_empty() {
-            let mut next = None;
-            for (index, (a, _)) in nonempty.iter().enumerate() {
-                if self.compare(cursor, a)? == Some(Ordering::Equal)
-                    && next.replace(index).is_some()
-                {
-                    return Err("interval pieces do not have a unique disjoint continuation");
+        Ok(result)
+    }
+
+    fn disjoint(&self, intervals: &[&Interval]) -> Result<bool, &'static str> {
+        for (index, (start, end)) in intervals.iter().enumerate() {
+            for (other_start, other_end) in &intervals[..index] {
+                if !self.ordered(end, other_start)? && !self.ordered(other_end, start)? {
+                    return Ok(false);
                 }
             }
-            let index = next.ok_or("interval pieces overlap or leave an unproved gap")?;
-            cursor = nonempty.swap_remove(index).1;
         }
-        if self.compare(cursor, end)? != Some(Ordering::Equal) {
-            // Adjacency above makes the sum telescope. This second form also
-            // proves joins whose authored length adds independent inputs.
-            let whole_length = Term::Subtract(Box::new(end.clone()), Box::new(start.clone()));
-            let mut length = Term::literal(semantic_vocabulary::IntegerValue::Unsigned(0));
-            for (base, limit) in pieces {
-                let width = Term::Subtract(Box::new(limit.clone()), Box::new(base.clone()));
-                length = Term::Add(Box::new(length), Box::new(width));
-                closed_predicates::check_integer_math_term_size(&length, &length)
-                    .map_err(|_| "interval length exceeds its proof budget")?;
+        Ok(true)
+    }
+
+    pub(super) fn conserve(
+        &self,
+        inputs: &[Interval],
+        outputs: &[Interval],
+    ) -> Result<(), &'static str> {
+        let inputs = self.nonempty(inputs)?;
+        let outputs = self.nonempty(outputs)?;
+        let (shorter, longer) = if inputs.len() <= outputs.len() {
+            (&inputs, &outputs)
+        } else {
+            (&outputs, &inputs)
+        };
+        // Equal coverage multiplicities transfer disjointness from either side.
+        if !self.disjoint(shorter)? && !self.disjoint(longer)? {
+            return Err("interval pieces overlap or leave an unproved gap");
+        }
+        // Coverage rises by one at a start and falls by one at an end. Match the
+        // signed endpoints of input minus output. Every match cancels exactly
+        // one occurrence, so gaps and overlaps cannot disappear in a length sum.
+        let rises = inputs
+            .iter()
+            .map(|(start, _)| start)
+            .chain(outputs.iter().map(|(_, end)| end));
+        let mut falls: Vec<_> = inputs
+            .iter()
+            .map(|(_, end)| end)
+            .chain(outputs.iter().map(|(start, _)| start))
+            .collect();
+        let mut unmatched = false;
+        for rise in rises {
+            let mut matched = None;
+            for (index, fall) in falls.iter().enumerate() {
+                if self.compare(rise, fall)? == Some(Ordering::Equal) {
+                    matched = Some(index);
+                    break;
+                }
             }
-            if self.compare(&length, &whole_length)? != Some(Ordering::Equal) {
-                return Err("interval pieces do not reach the whole endpoint");
+            if let Some(index) = matched {
+                falls.swap_remove(index);
+            } else if unmatched {
+                return Err("interval pieces overlap or leave an unproved gap");
+            } else {
+                unmatched = true;
             }
+        }
+        // With just one unmatched pair, equal total lengths prove those two
+        // endpoints equal as well. This covers a join whose result length is
+        // expressed as the sum of its constituents' lengths.
+        if unmatched
+            && self.compare(&total_length(&inputs)?, &total_length(&outputs)?)?
+                != Some(Ordering::Equal)
+        {
+            return Err("interval pieces do not reach the whole endpoint");
         }
         Ok(())
     }
 }
+
+fn total_length(intervals: &[&Interval]) -> Result<Term, &'static str> {
+    let mut total = Term::literal(semantic_vocabulary::IntegerValue::Unsigned(0));
+    for (start, end) in intervals {
+        let length = Term::Subtract(Box::new(end.clone()), Box::new(start.clone()));
+        total = Term::Add(Box::new(total), Box::new(length));
+        closed_predicates::check_integer_math_term_size(&total, &total)
+            .map_err(|_| "interval length exceeds its proof budget")?;
+    }
+    Ok(total)
+}
+
+#[cfg(test)]
+mod tests;

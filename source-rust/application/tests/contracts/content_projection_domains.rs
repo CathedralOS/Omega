@@ -195,6 +195,42 @@ machine main() {}"#;
 }
 
 #[test]
+fn two_input_extents_can_be_repartitioned_into_two_new_extents() {
+    let source = include_str!("../fixtures/contracts/pass/repartition_intervals/main.omg");
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "repartitioned-extents",
+        false,
+    )
+    .unwrap();
+    let artifact = scratch.path().join("redistribute.psi");
+    let (output, report) = program::invoke(
+        source,
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            "redistribute",
+            "--output",
+            artifact.to_str().unwrap(),
+        ],
+    );
+    assert!(output.status.success(), "{report}");
+    let bytes = std::fs::read(artifact).unwrap();
+    let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    assert_eq!(saved.to_bytes(), bytes);
+
+    for start in [1, 3] {
+        let changed = source.replace("base: 2, length: 6", &format!("base: {start}, length: 6"));
+        let (output, report) =
+            program::invoke(&changed, &["psi", "inspect", "--machine", "redistribute"]);
+        assert!(
+            !output.status.success() && report.contains("interval pieces"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn opening_a_pair_preserves_ownership_of_each_qualified_field() {
     let source = r#"use {omega}/language/core/extent.omg as ranges;
 machine forward(parts: |ranges|::VacantExtentParts) -> |ranges|::VacantExtentParts {
