@@ -89,9 +89,10 @@ fn an_alias_keeps_the_callback_selected_in_its_declaring_file() {
         public data Pick = machine(value: u64) -> u64 reaches none crashes none;
         public machine seven(value: u64) -> u64 reaches none crashes none { 7u64 }
         public machine eight(value: u64) -> u64 reaches none crashes none { 8u64 }
-        public machine apply<const F: Pick>(value: u64) -> u64 { F(value) }
+        public machine keep<T>(value: T) -> T reaches none crashes none { value }
+        public machine apply<const F: Pick, const G: Pick>(value: u64) -> u64 { G(F(value)) }
         public data Tagged<const N: u64> { value: u8 }
-        public data Seven = Tagged<apply::<seven>(8u64)>;
+        public data Seven = Tagged<apply::<keep::<u64>, seven>(8u64)>;
         public data Nested = Seven;
     "#;
     let consuming = r#"
@@ -115,7 +116,7 @@ fn an_alias_keeps_the_callback_selected_in_its_declaring_file() {
     for (name, changed, reason) in [
         (
             "different-alias-callback",
-            definitions.replace("apply::<seven>", "apply::<eight>"),
+            definitions.replace(", seven>", ", eight>"),
             "supplies 7",
         ),
         (
