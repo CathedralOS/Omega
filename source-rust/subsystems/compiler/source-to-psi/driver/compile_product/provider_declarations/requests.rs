@@ -12,7 +12,6 @@ use crate::declaration_selection::ProductDeclarationOperand;
 use crate::declaration_selection::ProductDeclarationRequest;
 use crate::declaration_selection::ProductOperandRole;
 use crate::declaration_selection::product_operands::ProductStaticEnvironment;
-use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::ProductDeclarationLookup;
 use diagnostics::Diagnostic;
 use std::sync::Arc;
@@ -89,32 +88,6 @@ fn operand(
     })
 }
 
-/// The application of its trait a provider satisfies: the one typed
-/// preparation retained for an applied provider, the declared one for a
-/// provider with no parameters of its own.
-fn satisfied_application(
-    typed: &TypedTrees,
-    provider: &ProviderSelectionIdentity,
-) -> Option<(SymbolHandle, String)> {
-    let scope = if provider.applied {
-        typed
-            .product_operand_applications
-            .get(super::source_application(provider.application))
-            .scope
-            .scope(typed)?
-    } else {
-        crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
-            typed,
-            typed.conformance_by_symbol(provider.symbol)?,
-        )?
-    };
-    let identity = scope.portable_application_identity(typed)?;
-    Some((
-        scope.declaration.symbol,
-        typed.type_identity_text(identity)?,
-    ))
-}
-
 /// The selection a request describes under `environment`, or `None` for a
 /// request authored inside a generic helper and read without the helper's
 /// arguments: its operands name no application yet.
@@ -155,41 +128,18 @@ fn formation(
     if slot.open || provider.open {
         return Ok(None);
     }
-    // provider_selection.md, "Generic selected requirements": "Keep
-    // concrete generic arguments in the closure keys rather than collapsing
-    // `Stage<1>` and `Stage<2>` to one trait or provider declaration." A
-    // provider chosen for `Stage<1>` must therefore satisfy `Stage<1>`
-    // itself, not only the trait `Stage`.
-    if let Some(selected) = &slot.identity.application_identity {
-        let satisfied = satisfied_application(context.typed, &provider.identity);
-        if satisfied.as_ref().is_none_or(|(declaration, application)| {
-            *declaration != slot.identity.symbol || application != selected
-        }) {
-            return Err(refusal(
-                request,
-                format!(
-                    "provider `{}` does not satisfy the selected application of `{}`: it satisfies `{}` and the choice selects `{selected}`",
-                    provider.identity.authored_path,
-                    slot.identity.authored_path,
-                    satisfied
-                        .map_or_else(|| "no complete application".to_owned(), |(_, text)| text),
-                ),
-            ));
-        }
-    }
     let span = context
         .typed
         .symbols
         .rejoin_product_occurrence(request.source_span);
-    let origin =
-        crate::compile_product::declaration_lookup::capture_build_selection_origin(
-            &context.typed.symbols,
-            author,
-            author,
-            span,
-            None,
-        )
-        .map_err(|reason| refusal(request, reason))?;
+    let origin = crate::compile_product::declaration_lookup::capture_build_selection_origin(
+        &context.typed.symbols,
+        author,
+        author,
+        span,
+        None,
+    )
+    .map_err(|reason| refusal(request, reason))?;
     form(
         context,
         slot.identity,

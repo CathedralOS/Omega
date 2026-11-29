@@ -59,9 +59,9 @@ impl<'a> Storage<'a> {
                 let mut actual = source.clone();
                 let referent = match input.shape {
                     StructuralTypeShape::Reference { referent, .. } => {
-                actual
-                    .path
-                    .push(terminal_psi::StructuralPathSegment::Referent);
+                        actual
+                            .path
+                            .push(terminal_psi::StructuralPathSegment::Referent);
                         Some((referent, None))
                     }
                     _ => None,

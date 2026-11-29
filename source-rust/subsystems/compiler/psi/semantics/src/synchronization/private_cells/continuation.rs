@@ -32,6 +32,17 @@ pub(super) fn unproved(
         *start = first;
         let machine = module.machine(machine_id)?;
         let block = machine.block(&block_id)?;
+        if local_waits
+            && let Some((site, wait)) = summaries.leading_retry(module, machine)
+            && block.operations.iter().skip(first).any(|op| op.id == *site)
+            && wait.can_block_without_inputs()
+        {
+            return Some(PrivateWaitFailure {
+                machine: machine_id,
+                operation: *site,
+                cause: ProgressFailure::UnprovedContinuation,
+            });
+        }
         let mut enter = |callee: MachineId| {
             if let Some(body) = module.machine(callee) {
                 pending.push((body.id, body.entry, 0));

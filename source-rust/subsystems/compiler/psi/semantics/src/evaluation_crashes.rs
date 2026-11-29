@@ -1,10 +1,9 @@
 //! Check whether a published program excludes every crash route of a compiler-evaluation entry.
+use crate::evaluation_scope::evaluation_declaration;
 use closed_predicates::{ClosedIntegerEvaluator, check_predicate_evaluation_size};
-use semantic_vocabulary::compiler_evaluation::CompilerEvaluationDeclaration;
 use semantic_vocabulary::{
     IntegerMathTerm, IntegerValue, Proposition, PropositionContext, ScalarTerm, ScalarType,
 };
-use terminal_psi::ProofApplicationScope;
 use terminal_psi::{
     CrashRouteBucket, CrashRouteGuard, ProofCallableAssociation, ProofDeclarationId,
     TargetMachineCallable, TerminalModule,
@@ -259,27 +258,6 @@ fn closed_guard(
     // message for a closed-integer resource limit.
     closed_predicates::closed_guard(proposition, integers)
         .map_err(|reason| format!("the checked crash guard could not be evaluated: {reason}"))
-}
-
-fn evaluation_declaration(
-    scope: &ProofApplicationScope,
-    declaration: ProofDeclarationId,
-) -> Result<&CompilerEvaluationDeclaration, String> {
-    let mut headers = scope
-        .callable_headers
-        .iter()
-        .filter_map(|(_, header)| (header.declaration == declaration).then_some(header));
-    let header = headers
-        .next()
-        .ok_or("compiler-evaluation declaration has no retained checked facts")?;
-    if headers.next().is_some() {
-        return Err("compiler-evaluation declaration has competing checked facts".into());
-    }
-    let facts = header.compiler_evaluation.as_ref().map_err(Clone::clone)?;
-    if let Some(reason) = &facts.invocation_refusal {
-        return Err(reason.clone());
-    }
-    Ok(facts)
 }
 
 #[cfg(test)]

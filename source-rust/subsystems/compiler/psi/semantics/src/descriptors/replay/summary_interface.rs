@@ -2,10 +2,7 @@ use super::engine::{EffectObservations, Replay, ResultObservations, StorageFrame
 use super::*;
 
 impl Replay<'_> {
-    pub(crate) fn empty_interface_summary(
-        &self,
-        machine: &DescriptorMachine,
-    ) -> Option<Summary> {
+    pub(crate) fn empty_interface_summary(&self, machine: &DescriptorMachine) -> Option<Summary> {
         if machine.returns.is_some() {
             return None;
         }

@@ -113,7 +113,11 @@ fn transparent_data_aliases_form_in_their_own_binder_scope() {
          public data KeyHash<K> = machine(key: @K) -> u64;",
     );
     let parts = judged_parts(&typed, false);
-    assert_eq!(parts.len(), 5, "expected the closure and its four generic forms");
+    assert_eq!(
+        parts.len(),
+        5,
+        "expected the closure and its four generic forms"
+    );
     for part in parts {
         let Ok(RouteVerdict::Accepted(accepted)) = &part else {
             panic!("declaration-only alias form failed: {part:?}");
@@ -335,7 +339,9 @@ fn declared_callback_lifetime_alias_checks_an_open_referents_region() {
         panic!("expected the undeclared region to reject: {result:?}");
     };
     assert!(
-        violations.iter().any(|violation| violation.statement.contains("undeclared lifetime")),
+        violations
+            .iter()
+            .any(|violation| violation.statement.contains("undeclared lifetime")),
         "{violations:?}"
     );
 }

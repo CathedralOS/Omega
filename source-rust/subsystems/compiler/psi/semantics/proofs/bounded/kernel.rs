@@ -15,6 +15,10 @@ use semantic_vocabulary::{IntegerMathTerm, Proposition, PropositionContext, Scal
 use std::cmp::Ordering;
 pub use terminal_psi::PrimitiveJudgment;
 
+mod additive_comparison;
+pub use additive_comparison::{MAX_GUARDED_WORD_GUARDS, MAX_GUARDED_WORD_INPUTS};
+mod bitwise_relation;
+
 pub fn decide_primitive(
     context: &PropositionContext,
     proposition: &Proposition,
@@ -62,14 +66,16 @@ pub fn decide_primitive(
                     _ => !ordering.is_gt(),
                 }
             });
-            if exact {
-                true
-            } else if let Some((left, right)) = proposition.as_equal() {
-                crate::integer_rules::wrapping_equality::equal(left, right)
+            exact
+                || match proposition.as_equal() {
+                    Some((left, right)) => {
+                        crate::integer_rules::wrapping_equality::equal(left, right)
+                            .map_err(KernelError::ClosedIntegerEvaluation)?
+                    }
+                    None => false,
+                }
+                || bitwise_relation::establishes(proposition)
                     .map_err(KernelError::ClosedIntegerEvaluation)?
-            } else {
-                false
-            }
         }
         (
             PrimitiveJudgment::ClosedIntegerRelation,
@@ -81,6 +87,24 @@ pub fn decide_primitive(
             // An unavailable evaluation is not evidence of falsity. Only a
             // closed comparison decided false proves its logical negation.
             closed_mathematical_relation(premise)? == Some(false)
+        }
+        (
+            PrimitiveJudgment::ClosedIntegerRelation,
+            Proposition::Implication {
+                premise,
+                conclusion,
+            },
+        ) if premise.as_equal().is_some() && conclusion.as_equal().is_some() => {
+            crate::integer_rules::wrapping_equality::implies(premise, conclusion)
+                .map_err(KernelError::ClosedIntegerEvaluation)?
+        }
+        (PrimitiveJudgment::ClosedIntegerRelation, Proposition::Implication { conclusion, .. })
+            if matches!(
+                **conclusion,
+                Proposition::LessThan(..) | Proposition::LessOrEqual(..)
+            ) =>
+        {
+            additive_comparison::establishes(proposition) == Some(true)
         }
         (PrimitiveJudgment::ClosedIntegerRelation, relation) => {
             closed_mathematical_relation(relation)? == Some(true)

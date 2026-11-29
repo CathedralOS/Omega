@@ -19,13 +19,30 @@ use super::{Program, places::RecordSource};
 use crate::Unserved;
 use crate::body::RecordType;
 
+/// Scalar domains are part of the referenced primitive storage. A record
+/// reference instead records its domains on the path to the referent.
+pub(super) fn reference_storage_identity(
+    typed: &crate::source_state::TypedTrees,
+    scope: &crate::source_state::SourceTypeScope,
+    reference: TypeReferenceHandle,
+    scalar_referent: bool,
+) -> Option<String> {
+    let identity = if scalar_referent {
+        scope.type_identity(typed, reference)
+    } else {
+        scope.declared_carrier_identity(typed, reference)?
+    };
+    typed.type_identity_text(identity)
+}
+
 /// A selected layout changes storage, while the record's fields and ownership
 /// still come from its semantic argument. Keep the original storage occurrence
 /// separately so different policies cannot reuse one record identity.
-pub(super) fn semantic_reference(
+fn semantic_reference_with_plan<'a>(
     typed: &crate::source_state::TypedTrees,
     reference: TypeReferenceHandle,
     machine: MachineId,
+    find_plan: impl FnOnce() -> Option<&'a crate::source_state::PlanLaidLayout>,
 ) -> Checked<TypeReferenceHandle> {
     if !typed
         .type_reference_table
@@ -34,7 +51,7 @@ pub(super) fn semantic_reference(
         return Err(malformed(machine, "record source reference is unavailable"));
     }
     let storage = typed.layout_storage_arguments(reference);
-    let plan = typed.plan_laid_layout_for_type(reference);
+    let plan = find_plan();
     match (storage, plan) {
         (None, None) => Ok(reference),
         (Some(storage), Some(plan))
@@ -175,7 +192,10 @@ pub(super) fn source_application_in_scope(
     machine: MachineId,
     scope: std::sync::Arc<crate::source_state::SourceTypeScope>,
 ) -> Checked<SourceTypeApplication> {
-    checked_source_application(typed, data, reference, machine, scope, false)
+    let semantic = semantic_reference_with_plan(typed, reference, machine, || {
+        typed.plan_laid_layout_for_type(reference)
+    })?;
+    checked_source_application(typed, data, reference, semantic, machine, scope, false)
 }
 
 /// The storage reader retains the region of a directly substituted type argument.
@@ -184,6 +204,7 @@ fn checked_source_application(
     typed: &crate::source_state::TypedTrees,
     data: &DataDefinition,
     reference: TypeReferenceHandle,
+    semantic: TypeReferenceHandle,
     machine: MachineId,
     scope: std::sync::Arc<crate::source_state::SourceTypeScope>,
     borrowed_storage: bool,
@@ -214,7 +235,6 @@ fn checked_source_application(
             "record application with unresolved type binders",
         ));
     }
-    let semantic = semantic_reference(typed, reference, machine)?;
     let selected = typed
         .data_application_definition(semantic)
         .or_else(|| typed.closed_data_definition(semantic))
@@ -693,7 +713,8 @@ pub(super) fn same_application(
     left: &SourceTypeApplication,
     right: &SourceTypeApplication,
 ) -> bool {
-    left.type_identity(typed) == right.type_identity(typed)
+    ((left.reference == right.reference && std::sync::Arc::ptr_eq(&left.scope, &right.scope))
+        || left.type_identity(typed) == right.type_identity(typed))
         && same_substitutions(typed, left, right)
 }
 
@@ -729,8 +750,10 @@ fn same_substitutions(
                     }
                     match parameter.kind {
                         TypeParameterKind::Type => {
-                            left.scope.type_identity(typed, *left_argument)
-                                == right.scope.type_identity(typed, *right_argument)
+                            (left_argument == right_argument
+                                && std::sync::Arc::ptr_eq(&left.scope, &right.scope))
+                                || left.scope.type_identity(typed, *left_argument)
+                                    == right.scope.type_identity(typed, *right_argument)
                         }
                         // Both source applications already checked this binder's
                         // carrier. Compare its value as an index, so evaluating a
@@ -761,16 +784,46 @@ fn same_substitutions(
 }
 
 impl Program<'_> {
+    fn layout_plan(
+        &self,
+        reference: TypeReferenceHandle,
+    ) -> Option<(usize, &crate::source_state::PlanLaidLayout)> {
+        let plans = &self.shared.layout_plans;
+        if plans.is_empty() {
+            return None;
+        }
+        let reference = self
+            .typed
+            .type_reference_table
+            .peeled_type_reference(reference);
+        let identity = self.typed.normalized_type_identity(reference);
+        let position = plans.partition_point(|(candidate, _)| *candidate < identity);
+        let &(candidate, index) = plans.get(position)?;
+        (identity == candidate).then(|| (index, &self.typed.plan_laid_layouts[index]))
+    }
+
+    pub(super) fn semantic_reference(
+        &self,
+        reference: TypeReferenceHandle,
+        machine: MachineId,
+    ) -> Checked<TypeReferenceHandle> {
+        semantic_reference_with_plan(self.typed, reference, machine, || {
+            self.layout_plan(reference).map(|(_, plan)| plan)
+        })
+    }
+
     pub(super) fn source_record_application(
         &self,
         data: &DataDefinition,
         reference: TypeReferenceHandle,
+        semantic: TypeReferenceHandle,
         machine: MachineId,
     ) -> Checked<SourceTypeApplication> {
         checked_source_application(
             self.typed,
             data,
             reference,
+            semantic,
             machine,
             self.source_scope.clone(),
             true,
@@ -785,7 +838,7 @@ impl Program<'_> {
     ) -> Checked<()> {
         let source =
             terminal_check_tables::row(&self.record_sources, record, machine, Construct::Machine)?;
-        let semantic = semantic_reference(self.typed, reference, machine)?;
+        let semantic = self.semantic_reference(reference, machine)?;
         let data = self
             .typed
             .data_application_definition(semantic)
@@ -802,7 +855,15 @@ impl Program<'_> {
                 "record source application changed its declaration",
             ));
         }
-        let application = self.source_record_application(data, reference, machine)?;
+        // A previous read of this exact occurrence in the same lexical scope
+        // already checked its template, members, regions and substitutions.
+        if source.application.as_ref().is_some_and(|application| {
+            application.reference == reference
+                && std::sync::Arc::ptr_eq(&application.scope, &self.source_scope)
+        }) {
+            return Ok(());
+        }
+        let application = self.source_record_application(data, reference, semantic, machine)?;
         if let Some(retained) = &source.application
             && !same_application(self.typed, retained, &application)
         {
@@ -954,7 +1015,7 @@ impl Program<'_> {
         let source =
             terminal_check_tables::row(&self.record_sources, record, machine, Construct::Machine)?;
         let declared = self.data_type(machine, record)?;
-        let semantic = semantic_reference(self.typed, subject, machine)?;
+        let semantic = self.semantic_reference(subject, machine)?;
         let data = self
             .typed
             .data_application_definition(semantic)
@@ -965,12 +1026,14 @@ impl Program<'_> {
                     "access plan subject has no retained data declaration",
                 )
             })?;
-        let actual = source_application_in_scope(
+        let actual = checked_source_application(
             self.typed,
             data,
             subject,
+            semantic,
             machine,
             self.source_scope.clone(),
+            false,
         )?;
         let same = match &source.application {
             Some(retained) => {
@@ -978,7 +1041,7 @@ impl Program<'_> {
                 // A policy on a specific storage application still names it
                 // exactly. Paths below always use this actual record's field IDs.
                 let reference = if semantic == subject {
-                    semantic_reference(self.typed, retained.reference, machine)?
+                    self.semantic_reference(retained.reference, machine)?
                 } else {
                     retained.reference
                 };
@@ -1298,10 +1361,11 @@ impl Program<'_> {
                         terminal_psi::StructuralAccess::WriteOnlyBorrow
                     }
                 };
+                let scalar = self.records.get(referent).is_some_and(|record| {
+                    matches!(record.shape, crate::StorageShape::PrimitiveScalar { .. })
+                });
                 let identity = |scope: &crate::source_state::SourceTypeScope, reference| {
-                    scope
-                        .declared_carrier_identity(self.typed, reference)
-                        .and_then(|identity| self.typed.type_identity_text(identity))
+                    reference_storage_identity(self.typed, scope, reference, scalar)
                 };
                 if expected_access != access
                     || source.declaration.is_valid()
@@ -1448,18 +1512,13 @@ impl Program<'_> {
                     .map_err(|reason| malformed(machine, reason))?
                     .symbol;
             }
-            if let Some(plan) = source
+            if let Some((ordinal, plan)) = source
                 .application
                 .as_ref()
-                .and_then(|application| self.typed.plan_laid_layout_for_type(application.reference))
+                .and_then(|application| self.layout_plan(application.reference))
             {
-                let ordinal = self
-                    .typed
-                    .plan_laid_layouts
-                    .iter()
-                    .position(|candidate| std::ptr::eq(candidate, plan))
-                    .and_then(|index| u32::try_from(index).ok())
-                    .ok_or_else(|| malformed(machine, "source layout coordinate overflows"))?;
+                let ordinal = u32::try_from(ordinal)
+                    .map_err(|_| malformed(machine, "source layout coordinate overflows"))?;
                 let crate::source_state::PlanLaidRealizations::TargetInputs(span) =
                     plan.realizations
                 else {

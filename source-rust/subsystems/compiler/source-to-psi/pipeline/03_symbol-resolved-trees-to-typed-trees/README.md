@@ -39,6 +39,15 @@ The remaining source is grouped by the work it owns:
   [source continuation tests](../../driver/resolve_and_type/tests.rs)
   check their exact pairings.
 
+An uninvoked data application used as an expression, such as
+`Ledger::<u32>`, becomes a `TypeExpression` carrying its complete type
+reference. A member selection such as `Ledger::<u32>::balance` retains the
+selected member and its owning application. [Expression lowering](src/expressions/expression_lowering.rs)
+
+When checking type arguments, typed trees consult the declared sort of a
+generic binder. For example, `Option<A>` accepts `A: |proof|::Type<u>`
+and refuses an ordinary value supplied for the same argument.
+
 ## Data patterns
 
 A positional pattern, `(first, _, ..)`, names no field, and a final `..` in
@@ -161,3 +170,8 @@ Constant initializers stay detached roots in the resolved base, not runtime
 constant storage or decoded review strings. Only new initializers are
 name-resolved; later imports cannot reinterpret existing constructors. Typing
 drops the initializer link but keeps the declaration and use records.
+
+When typing a suffixed integer operator in a contract, the expression retains
+both fixed operand carriers. A structural callable can therefore distinguish
+operators, arithmetic policies and shift-count types in the guarantees its
+caller requires. A wholly anonymous operand pair has no such identity.

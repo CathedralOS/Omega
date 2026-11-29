@@ -55,7 +55,10 @@ impl SourceSyntax {
     pub fn share_pages(&mut self) {
         self.trees.share_pages();
     }
-    pub(super) fn retain_batch(&mut self, parsed: syntax_trees::ParsedSources) -> ParsedSourceBatch {
+    pub(super) fn retain_batch(
+        &mut self,
+        parsed: syntax_trees::ParsedSources,
+    ) -> ParsedSourceBatch {
         let batch = ParsedSourceBatch::project(parsed, &self.trees);
         self.files.extend(
             batch

@@ -240,6 +240,29 @@ impl Program<'_> {
             (Some(from), Some(to)) if from == to
         ) {
             operand
+        } else if let (Some(ScalarType::Boolean), Some(ScalarType::Integer(to))) =
+            (source_type.scalar(), target.scalar())
+        {
+            if to.is_address() {
+                return unserved("cast to or from an address");
+            }
+            let result = Some(ValueType::plain(ScalarType::Integer(to)));
+            let integer = |value| Expression {
+                call_context: None,
+                kind: ExpressionKind::Integer(value),
+                result,
+                source,
+            };
+            Expression {
+                call_context: None,
+                kind: ExpressionKind::Match {
+                    subjects: Vec::new(),
+                    arms: vec![(crate::body::Selector::Guard(operand), integer(to.one()))],
+                    default: Some(Box::new(integer(to.zero()))),
+                },
+                result,
+                source,
+            }
         } else if let (Some(ScalarType::IeeeFloat(from)), Some(ScalarType::IeeeFloat(to))) =
             (source_type.scalar(), target.scalar())
         {
@@ -501,7 +524,14 @@ impl Program<'_> {
                 Some(input)
             } else if self.wholly_anonymous(value) {
                 result.scalar().map(ValueType::plain)
-            } else if self.byte_literal_operand(value) || self.array_literal_operand(value) {
+            } else if matches!(
+                self.node(id, value)?,
+                ExpressionNode::String(_)
+                    | ExpressionNode::ArrayLiteral(_)
+                    | ExpressionNode::StructLiteral(_)
+            ) {
+                // A literal forms its bare carrier at the cast's inferred regions.
+                // Its borrowed fields must still fit those regions.
                 result.qualified(Qualification::NONE)
             } else {
                 None
@@ -1017,32 +1047,6 @@ impl Program<'_> {
             }
         }
         Ok(())
-    }
-}
-
-impl Program<'_> {
-    /// Whether `expression` is a quoted byte literal, by the node typing
-    /// recorded for it.
-    fn byte_literal_operand(
-        &self,
-        expression: crate::source_state::expression::ExpressionHandle,
-    ) -> bool {
-        expression.is_valid()
-            && matches!(
-                self.typed.expression_table.expression(expression),
-                crate::source_state::expression::ExpressionNode::String(_)
-            )
-    }
-
-    fn array_literal_operand(
-        &self,
-        expression: crate::source_state::expression::ExpressionHandle,
-    ) -> bool {
-        expression.is_valid()
-            && matches!(
-                self.typed.expression_table.expression(expression),
-                crate::source_state::expression::ExpressionNode::ArrayLiteral(_)
-            )
     }
 }
 

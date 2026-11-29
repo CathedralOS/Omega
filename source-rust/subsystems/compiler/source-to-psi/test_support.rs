@@ -18,17 +18,14 @@ pub fn type_authored_source_for_test(
     request: ResolveAndTypeRequest,
     timings: &mut crate::CompileTimings,
 ) -> Result<typed_trees::TypedTrees, Vec<diagnostics::Diagnostic>> {
-    Ok(request
-        .prepare(timings)?
-        .complete(timings)?
-        .typed)
+    Ok(request.prepare(timings)?.complete(timings)?.typed)
 }
 
 /// Inspect the frozen program and its preparation diagnostics.
 pub fn prepare_source_for_test(
     request: SourcePreparationRequest<'_>,
 ) -> Result<FrozenSource, crate::driver::prepare_typed_source::SourcePreparationFailure> {
-    request.prepare()
+    request.prepare_with_timings(&mut Default::default())
 }
 
 #[cfg(test)]

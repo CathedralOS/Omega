@@ -450,22 +450,29 @@ fn assign_contract_call_symbols(
         // Typing refuses a block value in a contract.
         ExpressionNode::Block(_) => {}
         ExpressionNode::Match(dispatch) => {
-            assign_calls!(dispatch.subject);
+            for subject in expression_table
+                .match_subject_values(dispatch)
+                .collect::<Vec<_>>()
+            {
+                assign_calls!(subject);
+            }
             for arm in expression_table.match_arms(dispatch.arms).to_vec() {
                 for pattern in expression_table
-                    .match_pattern_dependencies(arm.pattern)
+                    .match_row_dependencies(&arm)
                     .collect::<Vec<_>>()
                 {
                     assign_calls!(pattern);
                 }
-                if let crate::source_resolved::expression::MatchPattern::Destructure(pattern) =
-                    arm.pattern
-                {
-                    super::expression_paths::assign_pattern_field_symbols(
-                        symbols,
-                        expression_table,
-                        pattern,
-                    );
+                for component in expression_table.match_patterns(arm.patterns).to_vec() {
+                    if let crate::source_resolved::expression::MatchPattern::Destructure(pattern) =
+                        component
+                    {
+                        super::expression_paths::assign_pattern_field_symbols(
+                            symbols,
+                            expression_table,
+                            pattern,
+                        );
+                    }
                 }
                 assign_calls!(arm.value);
             }

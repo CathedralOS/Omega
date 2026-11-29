@@ -272,7 +272,8 @@ impl CallableNamespace {
         module.execution.callables = catalog;
         for (id, _) in self.descriptors.iter() {
             let selected = module
-                .execution.callables
+                .execution
+                .callables
                 .descriptor(id)
                 .ok_or_else(|| refuse("selected machine descriptor disappeared"))?;
             let goals =
@@ -287,7 +288,8 @@ impl CallableNamespace {
                 .map(|_| obligation())
                 .collect::<Checked<Vec<_>>>()?;
             let row = module
-                .execution.callables
+                .execution
+                .callables
                 .descriptors
                 .get_mut((id.get() - 1) as usize)
                 .ok_or_else(|| refuse("selected machine descriptor lost its coordinate"))?;

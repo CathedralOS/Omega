@@ -1,5 +1,7 @@
 //! Rejoin the provider declarations selected by Build to their exact source and closed operands.
 
+#[path = "provider_declarations/record.rs"]
+mod record;
 #[path = "provider_declarations/requests.rs"]
 mod requests;
 #[path = "provider_declarations/retained.rs"]
@@ -66,6 +68,7 @@ pub(crate) fn form(
             context.scope
         )));
     }
+    let (provider, record_constants) = record::for_slot(context, &slot, provider)?;
     let slot_kind = typed.symbols.get(slot.symbol).kind;
     // A slot or provider with parameters is selected only as one
     // closed application of them, which its identity then states.
@@ -158,6 +161,7 @@ pub(crate) fn form(
         target,
         subject,
         provider_type: provider,
+        record_constants,
         composition_mode,
         origin,
     })

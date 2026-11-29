@@ -47,6 +47,19 @@ impl<Value> LocationMap<Value> {
         self.get(location).is_some()
     }
 
+    /// All descendants are consecutive in the page ordered by (root, path).
+    pub(super) fn descendants<'a>(
+        &'a self,
+        prefix: &'a DescriptorLocation,
+    ) -> impl Iterator<Item = (&'a DescriptorLocation, &'a Value)> {
+        self.page(prefix).ok().into_iter().flat_map(move |index| {
+            self.pages[index]
+                .1
+                .range(prefix.clone()..)
+                .take_while(move |(location, _)| prefix.contains(location))
+        })
+    }
+
     pub(super) fn iter(&self) -> Iter<'_, Value> {
         Iter {
             pages: self.pages.iter(),
@@ -77,6 +90,16 @@ impl<Value> LocationMap<Value> {
 }
 
 impl<Value: Clone + PartialEq> LocationMap<Value> {
+    pub(super) fn remove(&mut self, location: &DescriptorLocation) -> Option<Value> {
+        let index = self.page(location).ok()?;
+        let page = Arc::make_mut(&mut self.pages[index].1);
+        let removed = page.remove(location);
+        if page.is_empty() {
+            self.pages.remove(index);
+        }
+        removed
+    }
+
     pub(super) fn get_mut(&mut self, location: &DescriptorLocation) -> Option<&mut Value> {
         let index = self.page(location).ok()?;
         let page = &mut self.pages.get_mut(index)?.1;

@@ -2,6 +2,7 @@
 
 pub mod data_applications;
 pub mod opaque_representations;
+mod integer_families;
 mod package_witness_size;
 pub mod type_identity;
 pub mod type_system;

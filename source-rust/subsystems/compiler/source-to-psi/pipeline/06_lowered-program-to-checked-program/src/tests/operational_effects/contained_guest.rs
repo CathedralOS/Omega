@@ -13,8 +13,8 @@ use build_model::contracts::{
 use std::sync::Arc;
 use terminal_interpreter::{
     TerminalBindingRejection, TerminalEffect, TerminalEffectHandler, TerminalEffectRejection,
-    TerminalExecutionStatus, TerminalImportAdapter, TerminalImportSignature,
-    TerminalInstantiation, TerminalProgram, TerminalRuntimeSupplyRequest,
+    TerminalExecutionStatus, TerminalImportAdapter, TerminalImportSignature, TerminalInstantiation,
+    TerminalProgram, TerminalRuntimeSupplyRequest,
 };
 
 const CALLS_HOST: &str = r"

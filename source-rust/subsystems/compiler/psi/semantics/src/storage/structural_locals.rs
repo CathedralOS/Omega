@@ -37,8 +37,7 @@ pub fn validate_vacant_structural_local<'a>(
             StructuralTypeShape::Reference { .. } => projected
                 .iter()
                 .all(|row| row.path.first() == Some(&StructuralPathSegment::Referent)),
-            StructuralTypeShape::FixedArray { .. }
-            | StructuralTypeShape::ElementView { .. } => {
+            StructuralTypeShape::FixedArray { .. } | StructuralTypeShape::ElementView { .. } => {
                 projected.iter().all(|row| row.is_element_membership())
             }
             _ => projected.is_empty(),

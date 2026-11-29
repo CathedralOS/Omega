@@ -365,6 +365,11 @@ impl crate::source_state::TypedTrees {
             .map_err(|_| "a canonical operation record lost its applied schema identity")?;
         let mut scopes = Vec::<AppliedTraitScope<'_>>::new();
         root.try_visit(self, &mut |scope| {
+            if scope.declaration.has_value_fields(self) {
+                return Err(
+                    "a canonical operation record needs every ordinary and erased field value",
+                );
+            }
             if let Some(previous) = scopes
                 .iter()
                 .find(|previous| previous.declaration.symbol == scope.declaration.symbol)

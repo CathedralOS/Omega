@@ -186,9 +186,9 @@ impl SpinWait {
     /// Restate every observed place in the consumer's coordinates. A partial
     /// translation cannot establish the original retry condition.
     pub(super) fn map_subjects(
-        mut self,
+        &mut self,
         mut map: impl FnMut(&mut Subject) -> Option<()>,
-    ) -> Option<Self> {
+    ) -> Option<()> {
         match &mut self.0 {
             WaitRule::Cell(cell) => map(&mut cell.subject)?,
             WaitRule::Periodic(cell) => map(&mut cell.subject)?,
@@ -198,15 +198,14 @@ impl SpinWait {
                 }
             }
         }
-        Some(self)
+        Some(())
     }
-}
 
-impl ForwardedWait {
-    /// Substitute the actual borrowed argument for each formal in the predicate.
-    pub(super) fn apply(&self, mut spin: SpinWait) -> Option<SpinWait> {
-        let remap = |operand| self.scalar(operand);
-        match &mut spin.0 {
+    pub(super) fn map_predicate_operands(
+        &mut self,
+        remap: impl Copy + Fn(Operand) -> Option<Operand>,
+    ) -> Option<()> {
+        match &mut self.0 {
             WaitRule::Cell(cell) => {
                 cell.while_value.comparison.substitute(remap)?;
                 cell.update = cell.update.try_map(remap)?;
@@ -219,7 +218,16 @@ impl ForwardedWait {
                 predicate.substitute(remap)?;
             }
         }
-        spin.map_subjects(|subject| self.apply_subject(subject))
+        Some(())
+    }
+}
+
+impl ForwardedWait {
+    /// Substitute the actual borrowed argument for each formal in the predicate.
+    pub(super) fn apply(&self, mut spin: SpinWait) -> Option<SpinWait> {
+        spin.map_predicate_operands(|operand| self.scalar(operand))?;
+        spin.map_subjects(|subject| self.apply_subject(subject))?;
+        Some(spin)
     }
 
     pub(super) fn apply_subject(&self, subject: &mut Subject) -> Option<()> {
@@ -703,6 +711,19 @@ pub(super) fn spin_observation(
             observations::derive(module, machine)
                 .map(|(site, predicate)| (site, SpinWait(WaitRule::Observations(predicate))))
         })
+}
+
+/// An entry may poll until a worker is free, then dispatch work on the exit.
+/// Only the read-only retry is summarized here. The checker still executes the exit.
+pub(super) fn leading_retry(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+) -> Option<(OperationId, SpinWait)> {
+    if !may_spin(machine) {
+        return None;
+    }
+    observations::leading_retry(module, machine)
+        .map(|(site, predicate)| (site, SpinWait(WaitRule::Observations(predicate))))
 }
 
 fn single_cell_wait(

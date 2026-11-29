@@ -73,15 +73,17 @@ impl CompileTimings {
         stage: StageMeta,
         work: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
+        self.record_scope(stage, |_| work())
+    }
+
+    /// Measure inclusive wall time while allowing a stage to report its own children.
+    pub fn record_scope<T>(&mut self, stage: StageMeta, work: impl FnOnce(&mut Self) -> T) -> T {
         if !self.enabled {
-            return work();
+            return work(self);
         }
-        let time_start = Instant::now();
-        let result = work();
-        let microseconds = time_start.elapsed().as_micros();
-
-        self.add_completed(stage, microseconds);
-
+        let start = Instant::now();
+        let result = work(self);
+        self.add_completed(stage, start.elapsed().as_micros());
         result
     }
 

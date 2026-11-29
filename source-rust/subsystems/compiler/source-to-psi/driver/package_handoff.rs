@@ -65,10 +65,13 @@ impl InterpretedProviderSelections {
             }
         };
         for choice in self.overrides.iter().chain(defaults) {
-            for subject in choice.subject.declarations() {
-                require(subject.source());
+            for declaration in choice
+                .subject
+                .declarations()
+                .chain(choice.record_declarations())
+            {
+                require(declaration.source());
             }
-            require(choice.provider.source());
             for application in [
                 choice.subject.application(),
                 choice.provider_application.as_ref(),

@@ -12,7 +12,7 @@ pub use applications::{ProductApplicationDemand, ProductOperandApplication};
 
 pub(crate) mod occurrences;
 pub use occurrences::{
-    ProductSelectionOccurrence, collect_product_selection_occurrences,
+    ProductSelectionOccurrence, collect_product_selection_occurrences, selections_in_machines,
     visit_build_selection_occurrences,
 };
 
@@ -341,6 +341,10 @@ pub fn product_candidates(
                     .iter()
                     .map(|definition| (definition.symbol, definition.is_public)),
             )
+            .chain(program.const_declarations().iter().filter_map(|constant| {
+                program.static_record_schema(constant.declared_type, constant.symbol)?;
+                Some((constant.symbol, constant.is_public))
+            }))
             .collect(),
         ProductOperandKind::Requirement => program
             .traits()
@@ -417,8 +421,7 @@ pub fn core_arrival_requirement<'program>(
                 .symbol_source_span(definition.symbol)
                 .and_then(|span| program.symbols.source_file(span))
                 .is_some_and(|file| {
-                    file.dependency_scope
-                        == source_provenance::DependencyScope::Product
+                    file.dependency_scope == source_provenance::DependencyScope::Product
                 })
     });
     let definition = declarations.next().ok_or_else(|| {
@@ -635,61 +638,83 @@ impl<'program> ProductRequestAuthors<'program> {
     }
 }
 
-pub fn native_binding_formation(
-    typed: &TypedTrees,
-    author: SymbolHandle,
-    root: Option<SymbolHandle>,
-    request: std::sync::Arc<crate::declaration_selection::ProductDeclarationRequest>,
-) -> Result<crate::declaration_selection::NativeBindingFormation, String> {
-    use sha2::{Digest, Sha256};
-    let machine = typed
-        .machine_by_symbol(author)
-        .ok_or("native source author has no exact checked machine")?;
-    let span = typed
-        .symbols
-        .symbol_provenance_source_span(author)
-        .ok_or("native source author lost its source")?;
-    let source = typed
-        .symbols
-        .source_file(span)
-        .ok_or("native declaration has no retained source file")?;
-    let callable_identity = typed
-        .machine_callable_identity_text(machine)
-        .ok_or("native declaration has no checked callable identity")?;
-    let [operand] = request.operands.as_ref() else {
-        return Err("native formation lost its exact requirement".into());
-    };
-    let relative = source
-        .path
-        .strip_prefix(&source.package_root)
-        .map_err(|_| "native source is outside its checked package")?
-        .to_string_lossy();
-    let mut digest = Sha256::new();
-    digest.update(b"omega.native-source-occurrence.v1\0");
-    for bytes in [
-        relative.as_bytes(),
-        source.source.as_bytes(),
-        callable_identity.as_bytes(),
-        operand.path.as_bytes(),
-    ] {
-        digest.update((bytes.len() as u64).to_le_bytes());
-        digest.update(bytes);
+/// Build each occurrence digest from the common path and source bytes of its file.
+pub struct NativeBindingFormations<'program> {
+    typed: &'program TypedTrees,
+    source_prefix: Option<(source_text::SourceId, sha2::Sha256)>,
+}
+
+impl<'program> NativeBindingFormations<'program> {
+    pub fn new(typed: &'program TypedTrees) -> Self {
+        Self {
+            typed,
+            source_prefix: None,
+        }
     }
-    digest.update((request.source_span.span.start as u64).to_le_bytes());
-    digest.update((request.source_span.span.end as u64).to_le_bytes());
-    let root_scope = root
-        .and_then(|root| typed.symbols.symbol_provenance_source_span(root))
-        .is_some_and(|root| typed.symbols.same_source_package(span, root));
-    Ok(crate::declaration_selection::NativeBindingFormation {
-        request,
-        author: span,
-        author_package: typed.symbols.symbol_package_identity(author),
-        root_scope,
-        declaration_path: typed.symbols.display_path(author, "::"),
-        callable_identity,
-        source_occurrence_digest: digest.finalize().into(),
-        resolution_stratum: source.resolution_stratum,
-    })
+
+    pub fn form(
+        &mut self,
+        author: SymbolHandle,
+        root: Option<SymbolHandle>,
+        request: std::sync::Arc<crate::declaration_selection::ProductDeclarationRequest>,
+    ) -> Result<crate::declaration_selection::NativeBindingFormation, String> {
+        use sha2::{Digest, Sha256};
+        let typed = self.typed;
+        let machine = typed
+            .machine_by_symbol(author)
+            .ok_or("native source author has no exact checked machine")?;
+        let span = typed
+            .symbols
+            .symbol_provenance_source_span(author)
+            .ok_or("native source author lost its source")?;
+        let source = typed
+            .symbols
+            .source_file(span)
+            .ok_or("native declaration has no retained source file")?;
+        let callable_identity = typed
+            .machine_callable_identity_text(machine)
+            .ok_or("native declaration has no checked callable identity")?;
+        let [operand] = request.operands.as_ref() else {
+            return Err("native formation lost its exact requirement".into());
+        };
+        let prefix = match &mut self.source_prefix {
+            Some((id, prefix)) if *id == span.source_id => prefix,
+            slot => {
+                let relative = source
+                    .path
+                    .strip_prefix(&source.package_root)
+                    .map_err(|_| "native source is outside its checked package")?
+                    .to_string_lossy();
+                let mut prefix = Sha256::new();
+                prefix.update(b"omega.native-source-occurrence.v1\0");
+                for bytes in [relative.as_bytes(), source.source.as_bytes()] {
+                    prefix.update((bytes.len() as u64).to_le_bytes());
+                    prefix.update(bytes);
+                }
+                &mut slot.insert((span.source_id, prefix)).1
+            }
+        };
+        let mut digest = prefix.clone();
+        for bytes in [callable_identity.as_bytes(), operand.path.as_bytes()] {
+            digest.update((bytes.len() as u64).to_le_bytes());
+            digest.update(bytes);
+        }
+        digest.update((request.source_span.span.start as u64).to_le_bytes());
+        digest.update((request.source_span.span.end as u64).to_le_bytes());
+        let root_scope = root
+            .and_then(|root| typed.symbols.symbol_provenance_source_span(root))
+            .is_some_and(|root| typed.symbols.same_source_package(span, root));
+        Ok(crate::declaration_selection::NativeBindingFormation {
+            request,
+            author: span,
+            author_package: typed.symbols.symbol_package_identity(author),
+            root_scope,
+            declaration_path: typed.symbols.display_path(author, "::"),
+            callable_identity,
+            source_occurrence_digest: digest.finalize().into(),
+            resolution_stratum: source.resolution_stratum,
+        })
+    }
 }
 
 impl TypedTrees {

@@ -685,44 +685,19 @@ pub(crate) fn collect_machine_body_demand(
         ..Collector::new(program)
     };
     collector.collect()?;
-    let mut pending = collector.available_machines.clone();
-    let mut visited = collector.visited_machines.clone();
+    // An available implementation is another root of this same readiness walk.
+    // Keep its visited declarations and scoped expressions when following the
+    // next root, so shared callees are traversed only once.
+    let mut pending = std::mem::take(&mut collector.available_machines);
     while let Some(machine) = pending.pop() {
-        if visited.contains(&machine) {
-            continue;
-        }
-        let mut availability = Collector {
-            selections,
-            machines: vec![machine],
-            deferred_machines: Some(Vec::new()),
-            purpose: DependencyPurpose::DeclarationReadiness,
-            ..Collector::new(program)
-        };
-        availability.collect()?;
-        visited.extend(availability.visited_machines);
-        pending.extend(availability.available_machines);
-        for trait_symbol in availability.visited_traits {
-            if !collector.visited_traits.contains(&trait_symbol) {
-                collector.visited_traits.push(trait_symbol);
-            }
-        }
-        for declaration in availability.visited_type_declarations {
-            if !collector.visited_type_declarations.contains(&declaration) {
-                collector.visited_type_declarations.push(declaration);
-            }
-        }
-        let deferred = collector
-            .deferred_machines
-            .as_mut()
-            .expect("body-demand owner");
-        for machine in availability.deferred_machines.unwrap_or_default() {
-            if !deferred.contains(&machine) {
-                deferred.push(machine);
-            }
+        if !collector.visited_machines.contains(&machine) {
+            collector.machines.push(machine);
+            collector.collect()?;
+            pending.append(&mut collector.available_machines);
         }
     }
     Ok(ResolvedMachineBodyDemand {
-        machines: visited,
+        machines: collector.visited_machines,
         deferred_machines: collector.deferred_machines.unwrap_or_default(),
         traits: collector.visited_traits,
         type_declarations: collector.visited_type_declarations,
@@ -1536,9 +1511,11 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                 }
                 for arm in arms.iter().rev() {
                     self.queue_expression(arm.value);
-                    self.queue_expressions(table.match_pattern_dependencies(arm.pattern));
+                    self.queue_expressions(table.match_row_dependencies(arm));
                 }
-                self.queue_expression(dispatch.subject);
+                for subject in table.match_subject_values(*dispatch) {
+                    self.queue_expression(subject);
+                }
             }
             ExpressionNode::SavedSubject(saved) => {
                 self.queue_expressions([

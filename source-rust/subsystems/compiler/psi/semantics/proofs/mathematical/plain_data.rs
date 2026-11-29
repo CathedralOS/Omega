@@ -17,7 +17,7 @@
 
 use crate::inductive::{declare_inductive_family, declare_mutual_inductive_family};
 use crate::signature::Declaration;
-use crate::substitution::{instantiate, shift};
+use crate::substitution::{instantiate, instantiate_levels, shift};
 use crate::term::{Level, Sort, Term, TermArena, TermHandle};
 
 /// One field of a case of plain data.
@@ -941,14 +941,10 @@ pub enum GenericPlainField {
     Closed(TermHandle),
 }
 
-/// A generic plain data declaration: `parameters` uniform type parameters,
-/// each ranging over `Type 0`, and the fields of each case.
-///
-/// The kernel declares it as one inductive block whose former is
-/// `Π(T_0 .. T_{n-1} : Type 0). Type 0`, with each constructor and the
-/// recursor taking the parameters first. The kernel's own block check
-/// decides that each constructor returns the family at exactly these
-/// parameters and that every recursive occurrence is strictly positive.
+/// A plain inductive family with uniform type parameters and a constructor
+/// for each case. Each parameter ranges over its own universe and the family
+/// lives in their maximum. The kernel checks that each constructor returns
+/// the family at exactly these parameters and that recursion is positive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GenericPlainData {
     parameters: u32,
@@ -981,6 +977,11 @@ impl GenericPlainData {
         self.cases.len()
     }
 
+    /// The declared argument types of this constructor, in binder order.
+    pub fn fields(&self, case: usize) -> Option<&[GenericPlainField]> {
+        self.cases.get(case).map(Vec::as_slice)
+    }
+
     /// How many declarations the block takes: the former, one constructor
     /// per case and the recursor. An application takes as many.
     pub fn width(&self) -> u32 {
@@ -989,16 +990,28 @@ impl GenericPlainData {
 
     /// The block's declarations when its former has index `first`.
     pub fn declarations(&self, arena: &mut TermArena, first: u32) -> Vec<Declaration> {
-        let universe = type_zero(arena);
-        let mut former = universe;
-        for _ in 0..self.parameters {
-            former = pi(arena, universe, former);
-        }
         let n = self.parameters;
+        let levels: Vec<_> = (0..n).map(Level::Parameter).collect();
+        let universes: Vec<_> = levels
+            .iter()
+            .map(|level| arena.insert(Term::Sort(Sort::Type(level.clone()))))
+            .collect();
+        let level = levels
+            .iter()
+            .cloned()
+            .reduce(Level::maximum)
+            .expect("a generic data family has parameters");
+        let mut former = arena.insert(Term::Sort(Sort::Type(level)));
+        for &domain in universes.iter().rev() {
+            former = pi(arena, domain, former);
+        }
         // The family at its own parameters, seen past `inner` binders after
         // them.
         let at_parameters = |arena: &mut TermArena, inner: u32| {
-            let data = PlainData::data_type(arena, first);
+            let data = arena.insert(Term::Constant {
+                declaration: first,
+                levels: levels.clone(),
+            });
             let parameters: Vec<_> = (0..n)
                 .map(|position| variable(arena, inner + n - 1 - position))
                 .collect();
@@ -1026,13 +1039,13 @@ impl GenericPlainData {
                 for &domain in domains.iter().rev() {
                     ty = pi(arena, domain, ty);
                 }
-                for _ in 0..n {
-                    ty = pi(arena, universe, ty);
+                for &domain in universes.iter().rev() {
+                    ty = pi(arena, domain, ty);
                 }
                 ty
             })
             .collect();
-        declare_inductive_family(arena, first, 0, n, former, &constructor_types)
+        declare_inductive_family(arena, first, n, n, former, &constructor_types)
     }
 
     /// The application of the block whose former has index `generic` to the
@@ -1049,8 +1062,9 @@ impl GenericPlainData {
         recursor_type: TermHandle,
         first: u32,
         arguments: &[TermHandle],
+        levels: &[Level],
     ) -> Option<(PlainData, Vec<Declaration>)> {
-        if arguments.len() != self.parameters as usize {
+        if arguments.len() != self.parameters as usize || levels.len() != arguments.len() {
             return None;
         }
         let shape = PlainData::new(
@@ -1070,7 +1084,8 @@ impl GenericPlainData {
                 })
                 .collect(),
         )?;
-        let universe = type_zero(arena);
+        let level = levels.iter().cloned().reduce(Level::maximum)?;
+        let universe = arena.insert(Term::Sort(Sort::Type(level)));
         let at = |arena: &mut TermArena, declaration: u32, levels: Vec<Level>| {
             let head = arena.insert(Term::Constant {
                 declaration,
@@ -1079,7 +1094,8 @@ impl GenericPlainData {
             arena.apply_arguments(head, arguments)
         };
         let mut declarations = Vec::with_capacity(self.width() as usize);
-        let family = at(arena, generic, Vec::new());
+        let element_levels = levels.to_vec();
+        let family = at(arena, generic, element_levels.clone());
         declarations.push(Declaration::definition(0, universe, family));
         for case in 0..self.cases() {
             let fields = shape.field_types(arena, first, case);
@@ -1088,10 +1104,12 @@ impl GenericPlainData {
                 .into_iter()
                 .rev()
                 .fold(data, |codomain, domain| pi(arena, domain, codomain));
-            let value = at(arena, generic + 1 + case as u32, Vec::new());
+            let value = at(arena, generic + 1 + case as u32, element_levels.clone());
             declarations.push(Declaration::definition(0, ty, value));
         }
-        let mut body = recursor_type;
+        let mut recursor_levels = element_levels;
+        recursor_levels.push(Level::Parameter(0));
+        let mut body = instantiate_levels(arena, recursor_type, &recursor_levels).ok()?;
         for _ in 0..self.parameters {
             let Term::Pi { codomain, .. } = arena.get(body) else {
                 return None;
@@ -1102,7 +1120,7 @@ impl GenericPlainData {
         let value = at(
             arena,
             generic + 1 + self.cases.len() as u32,
-            vec![Level::Parameter(0)],
+            recursor_levels,
         );
         declarations.push(Declaration::definition(1, ty, value));
         Some((shape, declarations))
@@ -1492,7 +1510,7 @@ mod tests {
         let recursor_type = declarations[3].ty;
         let two = arena.insert(Term::Two);
         let (data, instance) = generic
-            .instance(arena, 0, recursor_type, 4, &[two])
+            .instance(arena, 0, recursor_type, 4, &[two], &[Level::Constant(0)])
             .unwrap();
         declarations.extend(instance);
         assert_eq!(
@@ -1554,7 +1572,10 @@ mod tests {
         assert!(!convertible(&mut arena, &context, unfolded, wrong, ty, &mut budget).unwrap());
         // The application's constructor is the generic one at `Two`.
         let generic_cons = {
-            let head = constant(&mut arena, 2);
+            let head = arena.insert(Term::Constant {
+                declaration: 2,
+                levels: vec![Level::Constant(0)],
+            });
             let two = arena.insert(Term::Two);
             let applied = apply(&mut arena, head, two);
             arena.apply_arguments(applied, &[zero, s])
@@ -1741,6 +1762,42 @@ mod tests {
     }
 
     #[test]
+    fn generic_sum_parameters_can_inhabit_different_universes() {
+        let mut arena = TermArena::new();
+        let choice = GenericPlainData::new(
+            2,
+            vec![
+                vec![GenericPlainField::Parameter(0)],
+                vec![GenericPlainField::Parameter(1)],
+            ],
+        )
+        .unwrap();
+        let two = arena.insert(Term::Two);
+        let small_types = type_zero(&mut arena);
+        let block = choice.declarations(&mut arena, 0);
+        // The second payload is itself a small type, so it lives one level
+        // higher than the Boolean payload of the first constructor.
+        for (level, accepted) in [(1, true), (0, false)] {
+            let (_, instance) = choice
+                .instance(
+                    &mut arena,
+                    0,
+                    block[3].ty,
+                    4,
+                    &[two, small_types],
+                    &[Level::Constant(0), Level::Constant(level)],
+                )
+                .unwrap();
+            let mut declarations = block.clone();
+            declarations.extend(instance);
+            assert_eq!(
+                check_signature(&mut arena, &declarations, &mut Budget::default()).is_ok(),
+                accepted,
+            );
+        }
+    }
+
+    #[test]
     fn generic_data_with_an_unknown_parameter_or_arguments_is_refused() {
         assert!(GenericPlainData::new(1, vec![vec![GenericPlainField::Parameter(1)]]).is_none());
         assert!(GenericPlainData::new(0, vec![vec![]]).is_none());
@@ -1750,7 +1807,14 @@ mod tests {
         let two = arena.insert(Term::Two);
         assert!(
             generic
-                .instance(&mut arena, 0, declarations[2].ty, 3, &[two, two])
+                .instance(
+                    &mut arena,
+                    0,
+                    declarations[2].ty,
+                    3,
+                    &[two, two],
+                    &[Level::Constant(0), Level::Constant(0)]
+                )
                 .is_none()
         );
     }

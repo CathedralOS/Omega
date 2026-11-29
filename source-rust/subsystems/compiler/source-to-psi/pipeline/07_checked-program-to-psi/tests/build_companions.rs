@@ -1169,7 +1169,9 @@ machine build(builder: @mutable Build) { Build::bind_native::<Probe::poke>(build
         })
         .expect("the target conversion has a match");
     let mut arms = typed.expression_table.match_arms(matched.arms).to_vec();
-    let MatchPattern::Destructure(pattern) = arms[0].pattern else {
+    let [MatchPattern::Destructure(pattern)] =
+        typed.expression_table.match_patterns(arms[0].patterns)
+    else {
         panic!("typing represents the target's bare case as a destructuring arm");
     };
     let ExpressionNode::Name(path) = typed.expression_table.expression(pattern.head) else {
@@ -1201,7 +1203,9 @@ machine build(builder: @mutable Build) { Build::bind_native::<Probe::poke>(build
             fields: Default::default(),
         },
     ));
-    arms[0].pattern = MatchPattern::Value(head);
+    arms[0].patterns = typed
+        .expression_table
+        .insert_match_patterns([MatchPattern::Value(head)]);
     matched.arms = typed.expression_table.insert_match_arms(arms);
     *typed.expression_table.expression_mut(matched_handle) = ExpressionNode::Match(matched);
     accepted_frontier(
@@ -1225,11 +1229,11 @@ machine build(builder: @mutable Build) { Build::bind_native::<Probe::poke>(build
     };
     literal.application_type = applied;
     let refused = accepted_frontier(typed, terminal_codec::TerminalPublication::Invocation)
-        .expect_err("a bare case symbol cannot erase an unsupported application");
+        .expect_err("a bare case symbol cannot erase the extra lifetime argument");
     assert!(
         refused.iter().any(|diagnostic| diagnostic
             .to_string()
-            .contains("pattern of an applied type")),
+            .contains("lifetime argument count differs from the data declaration")),
         "{refused:?}"
     );
 }

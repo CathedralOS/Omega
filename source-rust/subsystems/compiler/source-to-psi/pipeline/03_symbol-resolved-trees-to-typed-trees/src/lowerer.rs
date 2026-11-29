@@ -1928,6 +1928,11 @@ pub(crate) fn type_resolved_cohort(
             .typed_trees
             .push_domain_definition(domain_definition);
     }
+    crate::types::type_reference::domain_aliases::prepare_domain_applications(
+        source,
+        &mut lowerer.typed_trees,
+        cohort.domain_definitions,
+    )?;
     for proposition in source.propositions.iter().skip(cohort.propositions) {
         lowerer.typed_trees.begin_declaration_output();
         let proposition = lowerer.with_type_reference_exposure(
@@ -2110,15 +2115,6 @@ pub(crate) fn close_typed_cohort(
         .typed_trees
         .instantiate_nominal_machine_parameter_contracts(cohort.typed_type_parameters)
         .map_err(|message| Diagnostic::error(message.to_owned()))?;
-    let applied_signatures_walk_program =
-        crate::expressions::operand_owners::cohort_may_need_applied_callable_signatures(
-            &lowerer.typed_trees,
-            cohort,
-        );
-    if applied_signatures_walk_program {
-        crate::declarations::applied_callable_signatures::prepare(&mut lowerer.typed_trees)
-            .map_err(|message| Diagnostic::error(message.to_owned()))?;
-    }
     // Infer unannotated constants whose initializer type is already known
     // (calls, chained constants, typed operands, literals) before const
     // argument carriers, constructors and qualification casts read them.
@@ -2152,13 +2148,20 @@ pub(crate) fn close_typed_cohort(
         &mut lowerer.typed_trees,
         cohort.typed_type_references,
     )?;
+    // An applied header is indexed by its normalized arguments. Resolve the
+    // domains on those arguments before retaining the header under that key.
+    let applied_signatures_walk_program =
+        crate::expressions::operand_owners::cohort_may_need_applied_callable_signatures(
+            &lowerer.typed_trees,
+            cohort,
+        );
+    if applied_signatures_walk_program {
+        crate::declarations::applied_callable_signatures::prepare(&mut lowerer.typed_trees)
+            .map_err(|message| Diagnostic::error(message.to_owned()))?;
+    }
     crate::declarations::package_fields::validate_in_cohort(
         &lowerer.typed_trees,
         cohort.data_definitions,
-    )?;
-    crate::types::type_reference::domain_aliases::retain_member_applications(
-        &mut lowerer.typed_trees,
-        cohort.domain_definitions,
     )?;
     crate::expressions::runtime_callables::validate_pending_token_shapes(
         lowerer.source_trees,
@@ -2180,6 +2183,7 @@ pub(crate) fn close_typed_cohort(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         cohort,
+        false,
     )?;
     crate::expressions::qualification_casts::normalize_qualification_casts_in_cohort(
         lowerer.source_trees,
@@ -2202,6 +2206,7 @@ pub(crate) fn close_typed_cohort(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         cohort,
+        true,
     )?;
     if !(cohort.generic_application_origins > 0
         && cohort.generic_application_origins
@@ -2528,6 +2533,7 @@ impl Lowerer<'_> {
     }
 
     fn lower_const_initializer_evidence(&mut self, frontier: usize) -> Result<(), Diagnostic> {
+        let mut initializers = Vec::new();
         for ordinal in frontier..self.source_trees.const_declarations.len() {
             self.typed_trees.begin_declaration_output();
             let declaration = &self.source_trees.const_declarations[ordinal];
@@ -2562,7 +2568,14 @@ impl Lowerer<'_> {
             let authored_initializer = lower_expression_handle(self, original)?;
             let declaration = self.typed_trees.tables.const_declarations.get_mut(handle);
             declaration.authored_initializer = authored_initializer;
-            crate::declarations::constant_initializers::retain_entry(&mut self.typed_trees, handle)?;
+            initializers.push(handle);
+        }
+        // A constant can name a record declared later in the same cohort.
+        for handle in initializers {
+            crate::declarations::constant_initializers::retain_entry(
+                &mut self.typed_trees,
+                handle,
+            )?;
         }
         Ok(())
     }

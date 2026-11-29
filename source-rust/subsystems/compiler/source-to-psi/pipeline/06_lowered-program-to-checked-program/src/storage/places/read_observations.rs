@@ -1,0 +1,163 @@
+//! The scalar value yielded by a read can name its storage cell until an
+//! overlapping write or a change in its captured selector.
+use super::{
+    Backing, BlockId, Construct, DescriptorAnalysis, Lineage, MachineTables, ObservedRead,
+    ProgramPoint, Storage, index, overlap,
+};
+use terminal_check_tables::{Checked, RefusalReason};
+
+use super::view_cells::ViewAccess;
+use terminal_psi::Operation;
+
+pub(super) enum ReadSource {
+    Place(Lineage),
+    View(ViewAccess),
+}
+
+impl<'a> Storage<'a> {
+    /// A scalar read either names a place directly or selects through a
+    /// descriptor whose backing can be recovered at the read.
+    pub(super) fn read_source(&self, operation: &Operation) -> Checked<Option<ReadSource>> {
+        if let Some(place) = self.read_leaf(operation)? {
+            return Ok(Some(ReadSource::Place(place)));
+        }
+        Ok(self
+            .indexed_view_access(operation)?
+            .filter(|access| access.stored_value.is_none())
+            .map(ReadSource::View))
+    }
+
+    pub(super) fn observations_of(
+        &self,
+        block: BlockId,
+        tables: &MachineTables,
+        leaf: &Lineage,
+    ) -> Option<&[ObservedRead]> {
+        let reads = &self.observations[index(block.get())].reads;
+        if reads.is_empty() {
+            return None;
+        }
+        reads
+            .get(&self.observation_key(tables, leaf))
+            .map(Vec::as_slice)
+    }
+
+    pub(super) fn record_reads(
+        &mut self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+    ) -> Checked<()> {
+        for block in &self.lowered.blocks {
+            for (before, operation) in block.operations.iter().enumerate() {
+                let (leaf, descriptor) = match self.read_source(operation)? {
+                    Some(ReadSource::Place(leaf)) => (leaf, None),
+                    Some(ReadSource::View(access)) => {
+                        let leaf = self
+                            .captured_access_cell(references, tables, &access, (block.id, before))?
+                            .unwrap_or(access.selected);
+                        (leaf, Some(access.descriptor))
+                    }
+                    None => continue,
+                };
+                let concerns = Construct::Operation(operation.id);
+                // A read through a provider reference yields a fresh scalar.
+                // Its public permission identifies no address for a later read to observe.
+                if let Some(at) = self.descriptor_position((block.id, before))
+                    && self
+                        .provider_referent(references, &leaf, at, concerns)?
+                        .is_some()
+                {
+                    continue;
+                }
+                let leaf = self.backing(references, &leaf, block.id, before, concerns)?;
+                let mut payloads = Vec::new();
+                if let Some(descriptor) = descriptor {
+                    let Some(cell) = leaf.single_place() else {
+                        continue;
+                    };
+                    let Some(at) = self.descriptor_position((block.id, before)) else {
+                        continue;
+                    };
+                    let origins = match self.payload_backings(references, &descriptor, at, concerns)
+                    {
+                        Ok(origins) if origins.is_empty() => continue,
+                        Ok(origins) => origins,
+                        Err(refusal) if refusal.reason == RefusalReason::Unsupported => continue,
+                        Err(refusal) => return Err(refusal),
+                    };
+                    for origin in origins {
+                        let place = origin.place();
+                        if cell.root != place.root || !cell.segments.starts_with(&place.segments) {
+                            payloads.push(Backing::direct(place.clone()));
+                        }
+                    }
+                }
+                let value = operation
+                    .result
+                    .scalar_ref()
+                    .ok_or_else(|| {
+                        self.foreign(concerns, "a storage observation has no scalar result")
+                    })?
+                    .id;
+                let key = self.observation_key(tables, &leaf.place);
+                self.forming().observations[index(block.id.get())]
+                    .reads
+                    .entry(key)
+                    .or_default()
+                    .push(ObservedRead {
+                        payloads,
+                        operation: operation.id,
+                        position: before + 1,
+                        value,
+                    });
+            }
+        }
+        Ok(())
+    }
+
+    /// A subview has its own index origin, but its payload can change through
+    /// another descriptor. Follow the ordinary write log between the dominating
+    /// read and its use. Stop each path at the most recent execution of the read.
+    pub(super) fn read_is_current(
+        &self,
+        read: &ObservedRead,
+        read_block: BlockId,
+        used: Option<ProgramPoint>,
+        concerns: Construct,
+    ) -> Checked<bool> {
+        let used =
+            used.ok_or_else(|| self.foreign(concerns, "a storage trace has no use point"))?;
+        if !self
+            .graph
+            .dominates(ProgramPoint::AfterOperation(read.operation), used)?
+        {
+            return Ok(false);
+        }
+        if read.payloads.is_empty() {
+            return Ok(true);
+        }
+        let mut pending = vec![self.graph.locate(used)?];
+        let mut visited = vec![false; self.graph.block_count()];
+        while let Some((block, end)) = pending.pop() {
+            let reaches_read = block == read_block && end >= read.position;
+            let start = if reaches_read { read.position } else { 0 };
+            for payload in &read.payloads {
+                if self
+                    .reaching_writes_rev(block, end, payload)
+                    .take_while(|(_, row)| row.position > start)
+                    .any(|(_, row)| overlap(&row.backing, payload))
+                {
+                    return Ok(false);
+                }
+            }
+            if !reaches_read {
+                for &predecessor in self.graph.predecessors(block)? {
+                    if !std::mem::replace(&mut visited[index(predecessor.get())], true) {
+                        pending.push((predecessor, usize::MAX));
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+}

@@ -6,7 +6,7 @@
     names, not a generic application that happens to compare equal to it.
 
     This pass makes that true before any symbol exists: an application whose
-    width is an integer literal is replaced by the decimal shorthand, so every
+    width is an unlanded integer literal is replaced by the decimal shorthand, so every
     later stage sees one spelling of one carrier and none of them learns about
     the indexed form.
 
@@ -114,6 +114,11 @@ pub(crate) fn normalize(syntax: &mut SyntaxTrees) -> Result<Vec<FixedInteger>, V
             TypeReferenceNode::Named(name) => width_of(name),
             TypeReferenceNode::ConstExpression(expression) => {
                 match syntax.expressions.expression(*expression) {
+                    // A suffix selects a carrier. Typing must check that carrier
+                    // against the width parameter before the number becomes a type.
+                    ExpressionNode::Integer(literal) if literal.landing().is_some() => {
+                        Ok(Width::Unevaluated)
+                    }
                     ExpressionNode::Integer(literal) => Ok(match literal.value_u64() {
                         Some(value) => Width::Closed(i128::from(value)),
                         None => Width::TooWide,

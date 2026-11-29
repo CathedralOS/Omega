@@ -52,6 +52,21 @@ pub fn prepare_typed_trees(
     values: &[ValueInputs],
     selected: &[SelectedDeclaration],
 ) -> Result<PreparedTypedTrees, Vec<Diagnostic>> {
+    constant_arguments::settle_integer_families(&mut program)
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    // The evaluated argument now has a different application identity from
+    // the expression typing saw. Calls and conformance rows share this view.
+    if values
+        .iter()
+        .any(|input| matches!(input.value, PreparedValue::StaticArgument { .. }))
+    {
+        let signatures = program.applied_callable_signature_requests(program.applied_trait_roots());
+        signatures
+            .apply(&mut program)
+            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    }
+    passes::default_arguments::prepare(&mut program)
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
     let entries = passes::specialization::prepare_selected(&mut program, selected)?;
     let first_requirement_type = program.type_reference_table.type_reference_count();
     passes::conformance_headers::prepare(&mut program)

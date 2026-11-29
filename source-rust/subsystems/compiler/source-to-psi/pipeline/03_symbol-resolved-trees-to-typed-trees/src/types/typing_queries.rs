@@ -1948,6 +1948,44 @@ impl DeclaredExpressionTypes {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn inferred_operand_captures_in_nested_blocks_keep_their_integer_carrier() {
+        use crate::source_state::{
+            expression::ExpressionNode, statement::StatementNode, types::PrimitiveType,
+        };
+        let resolved = crate::resolve_fixture(
+            "machine store(view: @mutable [u32], i: u64) -> u32 {
+                 match i +% 1u64 < view.length {
+                     true -> match view[i +% 1u64] == 0u32 {
+                         true -> { view[i +% 1u64] = 47u32; 47u32 }, false -> 0u32,
+                     }, false -> 0u32,
+                 }
+             }",
+        );
+        let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+        let state = &program.machine_states(&program.machines()[0])[0];
+        let indices = program
+            .body_statement_handles(state.statement_nodes)
+            .filter_map(|handle| {
+                let StatementNode::LocalData(local) = program.statement_table.statement(handle)
+                else {
+                    return None;
+                };
+                (local.is_operand_capture
+                    && matches!(
+                        program.expression_table.expression(local.initial_value),
+                        ExpressionNode::Binary(_)
+                    ))
+                .then_some(program.primitive_type_reference(local.type_reference))
+            })
+            .collect::<Vec<_>>();
+        assert!(!indices.is_empty());
+        assert!(
+            indices.iter().all(|ty| *ty == Some(PrimitiveType::U64)),
+            "{indices:?}"
+        );
+    }
+
+    #[test]
     fn a_computed_array_index_keeps_the_const_parameters_integer_type() {
         use crate::source_state::{expression::ExpressionNode, statement::StatementNode};
         let resolved = crate::resolve_fixture(

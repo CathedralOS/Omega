@@ -442,8 +442,19 @@ impl StorageShape {
         }
     }
 
-    /// Select the checked metadata read from the descriptor's storage type.
+    /// Select the observation whose source is the receiver's actual storage.
     pub(crate) fn length_operation(
+        &self,
+    ) -> Option<fn(terminal_psi::StructuralArgument) -> terminal_psi::OperationKind> {
+        match self {
+            Self::FixedArray { .. } => {
+                Some(|source| terminal_psi::OperationKind::FixedArrayLength { source })
+            }
+            _ => self.descriptor_length_operation(),
+        }
+    }
+
+    pub(crate) fn descriptor_length_operation(
         &self,
     ) -> Option<fn(terminal_psi::StructuralArgument) -> terminal_psi::OperationKind> {
         use terminal_psi::{ByteSequenceCarrier, OperationKind, StructuralAccess};
@@ -674,7 +685,8 @@ pub(crate) struct Signatures<'a> {
     pub inferred_inputs: Option<&'a [MachineId]>,
     pub theorems: &'a [terminal_psi::TheoremParameter],
     pub machines: &'a IdTable<MachineId, Signature>,
-    pub declarations: &'a IdTable<semantic_vocabulary::ContractId, Signature>,
+    pub declarations:
+        &'a IdTable<semantic_vocabulary::ContractId, crate::read::DeclarationContract<'a>>,
     pub declaration_aliases:
         Option<&'a IdTable<semantic_vocabulary::ContractId, semantic_vocabulary::ContractId>>,
     pub boundaries: &'a crate::declare::boundaries::BoundaryNamespace,
@@ -713,7 +725,8 @@ impl<'a> Signatures<'a> {
                 required,
                 caller,
                 terminal_check_tables::Construct::Machine,
-            ),
+            )
+            .map(|contract| &contract.signature),
         }
     }
 
@@ -1504,24 +1517,13 @@ pub enum ExpressionKind {
         subject: Box<Expression>,
         case: usize,
     },
-    /// Value-position `match`: evaluate the subject once and transfer the
-    /// selected scalar or owned result to its continuation or normal return
-    /// (`wiki/spec/language/expressions.md`: "Value-position `match` |
-    /// Subject once; first matching arm only.").
-    ///
-    /// Over a sum every arm is a `Selector::Case`, `subject` names storage
-    /// (a slot or a path beneath one, so observing it evaluates nothing),
-    /// and arms and `default` are as in `Statement::Dispatch`. Over a scalar
-    /// every arm is a `Selector::Value` tested in authored order against the
-    /// one value the subject evaluated to, there is no capture, and
-    /// `default` is always present: the wildcard, or the last arm of a
-    /// Boolean match whose arms name both values (patterns.md: "Boolean
-    /// coverage includes true/false").
-    /// A subjectless match retains each guard. Without a wildcard the last
-    /// guard owes coverage on all remaining arrivals.
+    /// Evaluate the captured operands from left to right before testing any
+    /// row. A single scalar or sum may dispatch directly by its value or tag.
+    /// Other rows carry short-circuit predicates over the completed captures.
+    /// A written wildcard supplies the default. Otherwise the checker must
+    /// prove the final test for every remaining arrival.
     Match {
-        capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
-        subject: Box<Expression>,
+        subjects: Vec<MatchOperand>,
         arms: Vec<(Selector, Expression)>,
         default: Option<Box<Expression>>,
     },
@@ -1685,6 +1687,13 @@ impl From<MachineId> for CallTarget {
 }
 
 pub use crate::publication::DesignatedOperands;
+
+/// The operand's completed identity is in scope in every row of this match.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MatchOperand {
+    pub capture: arena::Handle<crate::source_state::expression::CompletedValueCapture>,
+    pub value: Expression,
+}
 
 /// What one arm of a value-position `match` selects.
 #[derive(Debug, Clone, PartialEq)]

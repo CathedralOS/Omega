@@ -371,14 +371,14 @@ pub struct Law {
     pub clause: u32,
     /// The index of this law's statement entry.
     pub statement: u32,
-    /// The closed type of each formal, in order.
+    /// The type of each formal under the formals before it, in declaration order.
     pub formals: Vec<TermHandle>,
     /// The equalities the machine requires, each under one binder per
     /// formal. The statement quantifies a proof of each after the formals,
     /// the proof may use them as hypotheses, and whoever cites the law must
     /// prove each at the cited arguments.
     pub premises: Vec<TermHandle>,
-    /// The equality, under one binder per formal.
+    /// The proposition, under one binder per formal.
     pub goal: TermHandle,
     /// The statement this law must be, when something other than its own
     /// machine decides it.
@@ -416,6 +416,13 @@ pub enum LawProof {
     /// The conclusion names a proof binder, for example as the argument to
     /// a constructor. Its body is in the full value and premise telescope.
     UnderPremises { body: TermHandle, script: LawCase },
+    /// A finite sum applied to the theorem's own type parameters. The
+    /// eliminator already takes those parameters and the theorem's motive.
+    AppliedCases {
+        eliminator: TermHandle,
+        subject: TermHandle,
+        cases: Vec<AppliedLawCase>,
+    },
     /// The body dispatches on one formal: an induction over the data
     /// declared at entry `data`, with one script per case in declared order.
     Cases {
@@ -466,6 +473,19 @@ pub enum LawProof {
     /// through its boxes, squashes and arrows, and the row is applied at
     /// those binders, each of its premises met by a hypothesis.
     Pointwise { row: u32, binders: u32 },
+}
+
+/// A branch of an applied sum's eliminator. Its goal and source operands
+/// are expressed under the theorem parameters, payload fields and hypotheses.
+#[derive(Debug, Clone)]
+pub struct AppliedLawCase {
+    pub name: String,
+    pub domains: Vec<TermHandle>,
+    pub goal: TermHandle,
+    pub operands: Vec<TermHandle>,
+    /// The induction hypothesis at each recursive payload, available when cited.
+    pub hypotheses: Vec<Option<TermHandle>>,
+    pub script: LawCase,
 }
 
 /// One case of an induction over data indexed by values. Its terms are

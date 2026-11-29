@@ -1,0 +1,264 @@
+//! Bind a read's subscripts to coordinates in this machine. The physical
+//! projection retains its bounds and the scalar value captured at execution.
+use super::{
+    Construct, Lineage, MachineTables, OperationKind, PlaceId, ProgramPoint, ScalarTerm, Segment,
+    Storage, StructuralTypeShape, ValueId, ValueOrigin, extended,
+};
+use semantic_vocabulary::IntegerValue;
+use terminal_semantics::descriptor_results::TerminalScalarExpressions;
+
+/// The root and coordinates of a checked scalar read. Only the lookup key
+/// expands scalar definitions. Address formation and write invalidation still
+/// operate on the original path with its captured selectors and bounds.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ReadCell {
+    root: PlaceId,
+    coordinates: Vec<ReadCoordinate>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum ReadCoordinate {
+    Physical(Segment),
+    Expression(Box<ScalarTerm>),
+}
+
+impl ReadCoordinate {
+    fn from_term(term: ScalarTerm) -> Self {
+        if let Some((_, literal)) = term.integer_value()
+            && let Some(index) = fixed_index(literal)
+        {
+            return Self::Physical(Segment::FixedIndex(index));
+        }
+        match term {
+            ScalarTerm::Value { id, .. } => Self::Physical(Segment::RuntimeIndex { selector: id }),
+            expression => Self::Expression(Box::new(expression)),
+        }
+    }
+}
+
+impl<'a> Storage<'a> {
+    fn read_coordinate(&self, tables: &MachineTables, step: Segment) -> ReadCoordinate {
+        let Segment::RuntimeIndex { selector } = step else {
+            return ReadCoordinate::Physical(step);
+        };
+        if !matches!(
+            tables.values.get(selector).map(|row| row.origin),
+            Some(ValueOrigin::Operation(_))
+        ) {
+            return ReadCoordinate::Physical(step);
+        }
+        let expressions = self
+            .read_selectors
+            .get_or_init(|| TerminalScalarExpressions::new(self.lowered));
+        let Some(term) = expressions.expression(selector) else {
+            return ReadCoordinate::Physical(step);
+        };
+        // A repeated evaluation can use a different value of a loop parameter.
+        // Match separate instructions only if the expanded leaves keep one
+        // identity throughout the activation.
+        if !term.visit_value_ids(|id| match tables.values.get(id).map(|row| row.origin) {
+            Some(ValueOrigin::MachineParameter { .. }) => true,
+            Some(ValueOrigin::BlockParameter { block, .. }) => {
+                matches!(self.graph.in_cycle(block), Ok(false))
+            }
+            Some(ValueOrigin::Operation(op)) => matches!(
+                self.graph
+                    .locate(ProgramPoint::AfterOperation(op))
+                    .and_then(|(block, _)| self.graph.in_cycle(block)),
+                Ok(false)
+            ),
+            _ => false,
+        }) {
+            return ReadCoordinate::Physical(step);
+        }
+        ReadCoordinate::from_term(term)
+    }
+
+    /// A clause can select a cell with a literal or a pure expression even
+    /// when it declares no corresponding scalar parameter. Recover an actual
+    /// selector available at this point. Its bounds and its storage identity
+    /// are checked by the same path as a named selector.
+    fn captured_read_selector(
+        &self,
+        tables: &MachineTables,
+        term: &ScalarTerm,
+        at: ProgramPoint,
+    ) -> Option<ValueId> {
+        let expected = ReadCoordinate::from_term(term.clone());
+        self.lowered.operations().find_map(|operation| {
+            let selector = match operation.kind {
+                OperationKind::ByteSequenceRead { index, .. }
+                | OperationKind::StructuralByteSequenceFieldRead { index, .. }
+                | OperationKind::ElementViewRead { index, .. } => index,
+                _ => return None,
+            };
+            if !self
+                .graph
+                .dominates(ProgramPoint::AfterOperation(operation.id), at)
+                .ok()?
+            {
+                return None;
+            }
+            (self.read_coordinate(tables, Segment::RuntimeIndex { selector }) == expected)
+                .then_some(selector)
+        })
+    }
+
+    pub(super) fn observation_key(&self, tables: &MachineTables, leaf: &Lineage) -> ReadCell {
+        ReadCell {
+            root: leaf.root,
+            coordinates: leaf
+                .segments
+                .iter()
+                .map(|&step| self.read_coordinate(tables, step))
+                .collect(),
+        }
+    }
+}
+
+/// Bind a contract projection to the receiving machine's checked storage.
+/// Each dynamic step must have a selector captured at the point of use.
+pub(super) fn indexed_place<'a>(
+    storage: &Storage<'a>,
+    references: &mut super::DescriptorAnalysis<'a>,
+    tables: &MachineTables,
+    mut actual: Lineage,
+    path: &[semantic_vocabulary::ScalarReadProjection],
+    at: ProgramPoint,
+) -> Result<Lineage, crate::Unbound> {
+    use semantic_vocabulary::ScalarReadProjection;
+    for step in path {
+        let segment = match step {
+            ScalarReadProjection::Static(segment) => {
+                actual = extended(actual, std::slice::from_ref(segment))?;
+                continue;
+            }
+            ScalarReadProjection::Referent => Segment::Referent,
+            ScalarReadProjection::Extent => Segment::Extent,
+            ScalarReadProjection::Alignment => {
+                return Err(crate::Unbound::Unsupported(
+                    "location alignment has no scalar storage cell",
+                ));
+            }
+            ScalarReadProjection::Index(term) => {
+                if let Some(index) = index_literal(storage, tables, term).and_then(fixed_index)
+                    && let Some(cell) = storage
+                        .captured_array_cell(
+                            references,
+                            &actual,
+                            index,
+                            storage.graph.locate(at).map_err(crate::Unbound::Refused)?,
+                        )
+                        .map_err(crate::Unbound::Refused)?
+                {
+                    actual = cell;
+                    continue;
+                }
+                index_segment(storage, tables, &actual, term, at)?
+            }
+        };
+        actual.segments.push(segment);
+    }
+    Ok(actual)
+}
+
+/// Resolve both a literal selector in a clause and a literal produced by
+/// an operation so that they name the same storage position.
+pub(super) fn index_literal(
+    storage: &Storage<'_>,
+    tables: &MachineTables,
+    index: &ScalarTerm,
+) -> Option<semantic_vocabulary::IntegerValue> {
+    index
+        .integer_value()
+        .map(|(_, literal)| literal)
+        .or_else(|| {
+            let ScalarTerm::Value { id, .. } = index else {
+                return None;
+            };
+            selector_literal(storage, tables, *id)
+        })
+}
+
+pub(super) fn selector_literal(
+    storage: &Storage<'_>,
+    tables: &MachineTables,
+    selector: ValueId,
+) -> Option<semantic_vocabulary::IntegerValue> {
+    let ValueOrigin::Operation(producer) = tables.values.get(selector)?.origin else {
+        return None;
+    };
+    let (ty, literal) = terminal_semantics::scalar_operation_literal(
+        storage.lowered.operation(producer)?,
+        selector,
+    )?;
+    ty.as_integer()?;
+    Some(literal)
+}
+
+pub(super) fn fixed_index(value: IntegerValue) -> Option<u64> {
+    match value {
+        IntegerValue::Unsigned(value) => u64::try_from(value).ok(),
+        IntegerValue::Signed(value) => u64::try_from(value).ok(),
+    }
+}
+
+pub(super) fn index_segment(
+    storage: &Storage<'_>,
+    tables: &MachineTables,
+    parent: &Lineage,
+    term: &ScalarTerm,
+    at: ProgramPoint,
+) -> Result<Segment, crate::Unbound> {
+    use crate::Unbound;
+    let value = match term {
+        ScalarTerm::Value { id, .. } => Some(*id),
+        _ => None,
+    };
+    let literal = index_literal(storage, tables, term);
+    Ok(if let Some(literal) = literal {
+        let position = fixed_index(literal).ok_or(Unbound::Unproved(
+            "contract selector is outside the collection index range",
+        ))?;
+        let extent = match storage.projection_type(parent, Construct::Machine) {
+            Some(owner) => match storage
+                .declaration(owner, Construct::Machine)
+                .map_err(Unbound::Refused)?
+                .shape
+            {
+                StructuralTypeShape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Literal(length),
+                    ..
+                } => Some(length),
+                StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. },
+                ) => Some(capacity),
+                _ => None,
+            },
+            None => None,
+        };
+        match extent {
+            Some(length) if position < length => Segment::FixedIndex(position),
+            Some(_) => {
+                return Err(Unbound::Unproved(
+                    "contract selector is outside the actual collection extent",
+                ));
+            }
+            None => Segment::RuntimeIndex {
+                selector: value
+                    .or_else(|| storage.captured_read_selector(tables, term, at))
+                    .ok_or(Unbound::Unproved(
+                        "the view has no captured selector for the contract index",
+                    ))?,
+            },
+        }
+    } else if let Some(selector) =
+        value.or_else(|| storage.captured_read_selector(tables, term, at))
+    {
+        Segment::RuntimeIndex { selector }
+    } else {
+        return Err(Unbound::Unproved(
+            "no captured storage selector names the indexed contract expression",
+        ));
+    })
+}

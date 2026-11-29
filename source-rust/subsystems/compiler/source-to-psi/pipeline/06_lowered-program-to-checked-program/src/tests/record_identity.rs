@@ -717,3 +717,129 @@ use {omega}/language/core/foundation.omg as proof;
         "returning another field must be refused: {verdict:?}"
     );
 }
+
+fn check_implementation(source: &str) -> RouteVerdict {
+    let typed = super::build_purpose::frontier_with_core(
+        source,
+        "machine build_entry() {}",
+        source_provenance::DependencyScope::Product,
+        &[],
+    );
+    super::entryless::judged_typed(&typed, false)
+}
+
+#[test]
+fn a_generic_requirement_keeps_the_carrier_selected_by_its_implementation() {
+    let program = "use {omega}/language/core/foundation.omg as proof;
+trait Law<T> {
+    machine check(a: T, b: T) ensures |proof|::Identity::<T>(a, a);
+}
+BoolLaw satisfies Law<bool> { machine check(a: bool, b: bool) {} }";
+    let verdict = check_implementation(program);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+    let false_law = program.replace("::<T>(a, a)", "::<T>(a, b)");
+    let verdict = check_implementation(&false_law);
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "{verdict:?}"
+    );
+}
+
+#[test]
+fn selected_operations_return_their_value_at_the_actual_scalar_inputs() {
+    for carrier in ["bool", "u32"] {
+        let source = format!(
+            "use {{omega}}/language/core/foundation.omg as proof;
+trait Choice<T> {{
+    machine pick(a: T, b: T) -> T reaches none crashes none terminates;
+    machine law(a: @T, b: @T) ensures |proof|::Identity::<T>(pick($a, $b), $a);
+}}
+First satisfies Choice<{carrier}> {{
+    machine pick(a: {carrier}, b: {carrier}) -> {carrier}
+    ensures |proof|::Identity::<{carrier}>(result, a) reaches none crashes none terminates {{ a }}
+    machine law(a: @{carrier}, b: @{carrier}) {{ let chosen: {carrier} = First::pick($a, $b); }}
+}}"
+        );
+        let accepted = check_implementation(&source);
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "{accepted:?}"
+        );
+        let contrary = source.replace(
+            "ensures |proof|::Identity::<T>",
+            "ensures !|proof|::Identity::<T>",
+        );
+        let refused = check_implementation(&contrary);
+        assert!(
+            matches!(refused, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+            "{refused:?}"
+        );
+    }
+}
+
+#[test]
+fn selected_operations_use_the_value_of_a_literal_argument() {
+    for (carrier, literal, other) in [("bool", "true", "false"), ("u32", "7u32", "8u32")] {
+        let source = format!(
+            "use {{omega}}/language/core/foundation.omg as proof;
+trait Choice<T> {{
+    machine pick(a: T, b: {carrier}) -> {carrier} reaches none crashes none terminates;
+    machine law(a: @T) ensures |proof|::Identity::<{carrier}>(pick($a, {literal}), {literal});
+}}
+Second satisfies Choice<{carrier}> {{
+    machine pick(a: {carrier}, b: {carrier}) -> {carrier}
+    ensures |proof|::Identity::<{carrier}>(result, b) reaches none crashes none terminates {{ b }}
+    machine law(a: @{carrier}) {{ let chosen: {carrier} = Second::pick($a, {literal}); }}
+}}"
+        );
+        let accepted = check_implementation(&source);
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "{accepted:?}"
+        );
+        let wrong = source.replace(&format!("), {literal});"), &format!("), {other});"));
+        let refused = check_implementation(&wrong);
+        let obligations = match refused {
+            RouteVerdict::Rejected { unproved, .. } | RouteVerdict::Incomplete(unproved) => {
+                unproved
+            }
+            other => panic!("expected a refusal of the false identity: {other:?}"),
+        };
+        assert!(obligations.iter().any(|obligation| {
+            obligation.statement.contains("Second::law")
+                && obligation
+                    .statement
+                    .contains(&format!(", {})", other.trim_end_matches("u32")))
+        }));
+    }
+}
+
+#[test]
+fn a_guarded_identity_needs_the_guard_that_excludes_the_other_alternative() {
+    let program = "use {omega}/language/core/foundation.omg as proof;
+public machine law(a: bool, b: bool, guard: bool)
+requires (guard || |proof|::Identity::<bool>(a,b)), !guard
+ensures |proof|::Identity::<bool>(a,b) {}";
+    let accepted = check_implementation(program);
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+    let opposite_guard = program.replace(", !guard", ", guard");
+    let refused = check_implementation(&opposite_guard);
+    assert!(
+        matches!(refused, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "{refused:?}"
+    );
+
+    let overwritten = "use {omega}/language/core/foundation.omg as proof;
+public machine law(a: @mutable bool, b: bool, guard: bool)
+requires (guard || |proof|::Identity::<bool>($a,b)), !guard
+ensures |proof|::Identity::<bool>($a,b)
+{ $a = !b; }";
+    let refused = check_implementation(overwritten);
+    assert!(
+        matches!(refused, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "{refused:?}"
+    );
+}

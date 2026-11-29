@@ -1,4 +1,5 @@
 use typed_trees::data::DataMember;
+use typed_trees::types::TypeReferenceNode;
 
 #[test]
 fn a_named_layout_closes_only_its_own_data_application() {
@@ -144,4 +145,42 @@ machine other(live: Cells<Word in Other,Word>) {}";
         placements[0], placements[1],
         "distinct placement domains keep distinct indices"
     );
+}
+
+#[test]
+fn an_uninvoked_data_application_carries_its_type_arguments() {
+    use typed_trees::expression::ExpressionNode;
+
+    let resolved = crate::resolve_fixture(
+        "data Ledger<T> { balance: T; }
+         machine inspect(subject: ()) {}
+         machine run() { inspect(Ledger::<u32>); }",
+    );
+    let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let application = program
+        .expression_table
+        .iter_expressions()
+        .find_map(|(_, node)| {
+            let ExpressionNode::TypeExpression(reference) = node else {
+                return None;
+            };
+            let TypeReferenceNode::Generic {
+                base_symbol,
+                arguments,
+                ..
+            } = program.type_reference_table.type_reference(*reference)
+            else {
+                return None;
+            };
+            (program.symbols.name(*base_symbol) == "Ledger").then_some(*arguments)
+        })
+        .expect("the data operand retains its complete type application");
+    let [actual] = program
+        .type_reference_table
+        .type_reference_handles(application)
+    else {
+        panic!("Ledger selects one actual type");
+    };
+    let selected = program.type_reference_table.type_symbol(*actual);
+    assert_eq!(program.symbols.name(selected), "u32");
 }

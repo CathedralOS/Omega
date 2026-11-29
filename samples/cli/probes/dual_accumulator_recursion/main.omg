@@ -40,7 +40,7 @@ use {system}/console.omg;
 data Recursor {}
 
 data Main {
-    data: [i32 in Wrapping; 5];
+    items: [i32 in Wrapping; 5];
     r: Recursor;
     pause: [u8; 256];
 }
@@ -65,78 +65,78 @@ terminates by s -> Slice::Length
     }
 }
 
-machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("dual_accumulator_recursion: two recursive reductions over [1..5] -- sum 15 + sum of squares 55");
     // Populate the array: [1, 2, 3, 4, 5]
-    main.data[0] = 1;
-    main.data[1] = 2;
-    main.data[2] = 3;
-    main.data[3] = 4;
-    main.data[4] = 5;
+    main.items[0] = 1i32 as +Wrapping;
+    main.items[1] = 2i32 as +Wrapping;
+    main.items[2] = 3i32 as +Wrapping;
+    main.items[3] = 4i32 as +Wrapping;
+    main.items[4] = 5i32 as +Wrapping;
 
     // First recursive value-returning call: compute sum.
-    let s: @[i32 in Wrapping] = @main.data[..];
-    let sum_result: i32 in Wrapping = sum(s, 0);
+    let s: @[i32 in Wrapping] = @main.items[..];
+    let sum_result: i32 in Wrapping = sum(s, 0i32 as +Wrapping);
 
     // Second recursive value-returning call: compute sum of squares.
-    let s2: @[i32 in Wrapping] = @main.data[..];
-    let sum_sq_result: i32 in Wrapping = sum_sq(s2, 0);
+    let s2: @[i32 in Wrapping] = @main.items[..];
+    let sum_sq_result: i32 in Wrapping = sum_sq(s2, 0i32 as +Wrapping);
 
     // Verify sum = 15.
     transition sum_result == 15 {
-        true -> check_sum_sq(main, sum_sq_result, sum_result),
-        _ -> bad_sum(main)
+        true -> block check_sum_sq(main, sum_sq_result, sum_result),
+        _ -> block bad_sum(main)
     }
 
     machine bad_sum(main: @mutable Main) {
         |console|::Console::write_line("FAIL: sum != 15 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
     machine check_sum_sq(main: @mutable Main, sum_sq_result: i32 in Wrapping, sum_result: i32 in Wrapping) {
         // Verify sum_sq = 55.
         transition sum_sq_result == 55 {
-            true -> compute_final(main, sum_result, sum_sq_result),
-            _ -> bad_sum_sq(main)
+            true -> block compute_final(main, sum_result, sum_sq_result),
+            _ -> block bad_sum_sq(main)
         }
     }
 
     machine bad_sum_sq(main: @mutable Main) {
         |console|::Console::write_line("FAIL: sum of squares != 55 (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 
     machine compute_final(main: @mutable Main, sum_result: i32 in Wrapping, sum_sq_result: i32 in Wrapping) {
         // Re-check sum_result is still 15 in this state.
         transition sum_result == 15 {
-            true -> check_sq_in_final(main, sum_sq_result, sum_result),
-            _ -> bad_final_sum(main)
+            true -> block check_sq_in_final(main, sum_sq_result, sum_result),
+            _ -> block bad_final_sum(main)
         }
     }
 
     machine bad_final_sum(main: @mutable Main) {
         |console|::Console::write_line("FAIL: sum_result stale in a sibling state -- expected 15 (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(74);
     }
 
     machine check_sq_in_final(main: @mutable Main, sum_sq_result: i32 in Wrapping, sum_result: i32 in Wrapping) {
         // Re-check sum_sq_result is still 55 in this state.
         transition sum_sq_result == 55 {
-            true -> do_total(main, sum_result, sum_sq_result),
-            _ -> bad_final_sq(main)
+            true -> block do_total(main, sum_result, sum_sq_result),
+            _ -> block bad_final_sq(main)
         }
     }
 
     machine bad_final_sq(main: @mutable Main) {
         |console|::Console::write_line("FAIL: sum_sq_result stale in a sibling state -- expected 55 (exit 75)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(75);
     }
 
@@ -146,22 +146,22 @@ machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit + |p
         // binary sum yields the wrong result here.
         let total: i32 in Wrapping = sum_result + sum_sq_result;
         transition total == 70 {
-            true -> good(main),
-            _ -> bad_final(main)
+            true -> block good(main),
+            _ -> block bad_final(main)
         }
     }
 
     machine bad_final(main: @mutable Main) {
         |console|::Console::write_line("FAIL: 15 + 55 != 70 -- combined value-call arithmetic wrong (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
 
     machine good(main: @mutable Main) {
         |console|::Console::write_line("PASS: sum 15 + sum of squares 55 == 70 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 }
@@ -169,5 +169,5 @@ machine Main::main(main: @mutable Main) reaches |process_exit|::ProcessExit + |p
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block Main::main(@mutable entry_storage);
+    block exercise(@mutable entry_storage);
 }

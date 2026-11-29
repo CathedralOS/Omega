@@ -213,9 +213,7 @@ fn visit(
                 regions
                     .iter()
                     .map(|path| match path.first()? {
-                        StructuralPathSegment::FixedIndex(index) if index < length => {
-                            Some(*index)
-                        }
+                        StructuralPathSegment::FixedIndex(index) if index < length => Some(*index),
                         _ => None,
                     })
                     .collect::<Option<Vec<_>>>()?
@@ -320,9 +318,7 @@ fn visit(
                 let common_moves = moved
                     .iter()
                     .copied()
-                    .filter(|path| {
-                        matches!(path.first(), Some(StructuralPathSegment::Field(_)))
-                    })
+                    .filter(|path| matches!(path.first(), Some(StructuralPathSegment::Field(_))))
                     .collect::<Vec<_>>();
                 count = count.checked_add(fields_residuals(
                     types,

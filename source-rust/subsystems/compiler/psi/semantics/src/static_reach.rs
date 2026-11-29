@@ -220,11 +220,13 @@ fn direct_service_reach(
 
 /// This reads canonical calls, including cleanup calls. The caller checks each
 /// supplied callback's refinement question separately before using the result.
+/// The selected header must belong to the physical callee at the written call.
 pub fn derive<'bounds>(
     module: &TerminalModule,
     parameters: &[StaticReachParameter],
     applications: &[StaticReachApplication],
     abstract_reach: impl Fn(MachineId) -> Option<Option<&'bounds [ServiceId]>>,
+    selected_realization: impl Fn(&terminal_psi::MachineContract) -> Option<MachineId>,
 ) -> std::result::Result<Vec<StaticReachSummary>, DerivationError> {
     if module
         .machines
@@ -285,7 +287,8 @@ pub fn derive<'bounds>(
             })
         } else {
             module
-                .execution.callables
+                .execution
+                .callables
                 .machine_envelope(machine.id)
                 .map(|envelope| StaticReachTerm {
                     concrete: envelope.service_reach.clone(),
@@ -339,7 +342,8 @@ pub fn derive<'bounds>(
                     return Err("a static substitution changed its required public contract".into());
                 }
                 let header = module
-                    .invocation_machine_contract(invocation.inputs.callee, Some(contract))
+                    .declaration_contract(contract)
+                    .filter(|header| selected_realization(header) == Some(invocation.inputs.callee))
                     .ok_or("static reach call has no exact public contract")?;
                 calls.push(Contribution::Fixed(
                     header.published_service_ceiling.clone(),

@@ -84,6 +84,16 @@ impl<'source> LoweredRosterClosure<'source> {
     /// result to its source and roster. This is the lowered program
     /// `lower_roster` produces for the same roster.
     pub fn complete(self) -> crate::LoweredSourcePublication {
+        self.finish(false)
+    }
+
+    /// The Product driver can retry this roster with concrete mutable callees
+    /// when the conservative requirement lacks facts the witness needs.
+    pub fn complete_with_mutable_stubs(self) -> crate::LoweredSourcePublication {
+        self.finish(true)
+    }
+
+    fn finish(self, allow_mutable_stubs: bool) -> crate::LoweredSourcePublication {
         let publication = terminal_codec::TerminalPublication::Portable;
         let purpose = if self.roster.inspection_root.is_some() {
             terminal_check_tables::RootPurpose::Inspection
@@ -93,7 +103,7 @@ impl<'source> LoweredRosterClosure<'source> {
         crate::compilation::bind_source(
             self.owner.clone(),
             publication,
-            self.prepared.complete(purpose),
+            self.prepared.complete(purpose, allow_mutable_stubs),
             Some(self.roster),
         )
     }

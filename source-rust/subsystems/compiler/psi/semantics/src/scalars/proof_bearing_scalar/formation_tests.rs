@@ -4,14 +4,11 @@ use semantic_vocabulary::{IntegerMathTerm, IntegerSign, IntegerValue};
 #[test]
 fn computed_operands_keep_their_policy_and_validate_before_simplification() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let literal =
-        |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+    let literal = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
     let value = ScalarTerm::value(ValueId::new(17).unwrap(), ScalarType::Integer(integer));
     let factor = ScalarTerm::value(ValueId::new(18).unwrap(), ScalarType::Integer(integer));
-    let product =
-        ScalarTerm::exact_integer_multiply(integer, value.clone(), factor).unwrap();
-    let nested =
-        ScalarTerm::exact_integer_add(integer, product.clone(), literal(1)).unwrap();
+    let product = ScalarTerm::exact_integer_multiply(integer, value.clone(), factor).unwrap();
+    let nested = ScalarTerm::exact_integer_add(integer, product.clone(), literal(1)).unwrap();
     let goal = |term: &ScalarTerm| {
         CanonicalScalarGoal::for_term(term)
             .unwrap()
@@ -28,8 +25,7 @@ fn computed_operands_keep_their_policy_and_validate_before_simplification() {
     );
 
     let wrapped = ScalarTerm::wrapping_integer_add(integer, value, literal(1)).unwrap();
-    let nested =
-        ScalarTerm::exact_integer_subtract(integer, wrapped.clone(), literal(1)).unwrap();
+    let nested = ScalarTerm::exact_integer_subtract(integer, wrapped.clone(), literal(1)).unwrap();
     let mut retained = false;
     goal(&nested)
         .unwrap()
@@ -57,8 +53,7 @@ fn computed_operands_keep_their_policy_and_validate_before_simplification() {
 #[test]
 fn terms_keep_their_own_formation_conditions() {
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
-    let literal =
-        |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
+    let literal = |value| ScalarTerm::integer(integer, IntegerValue::Unsigned(value)).unwrap();
     let offset = ValueId::new(17).unwrap();
     let difference = ScalarTerm::exact_integer_subtract(
         integer,
@@ -83,8 +78,7 @@ fn terms_keep_their_own_formation_conditions() {
             ),
         )
     );
-    let underflow =
-        ScalarTerm::exact_integer_subtract(integer, literal(0), literal(1)).unwrap();
+    let underflow = ScalarTerm::exact_integer_subtract(integer, literal(0), literal(1)).unwrap();
     assert_eq!(
         CanonicalScalarGoal::for_term(&underflow)
             .unwrap()
@@ -93,8 +87,7 @@ fn terms_keep_their_own_formation_conditions() {
             .unwrap(),
         Proposition::Falsehood,
     );
-    let division =
-        ScalarTerm::wrapping_integer_divide(integer, literal(3), literal(0)).unwrap();
+    let division = ScalarTerm::wrapping_integer_divide(integer, literal(3), literal(0)).unwrap();
     assert_eq!(
         CanonicalScalarGoal::for_term(&division)
             .unwrap()
@@ -104,8 +97,7 @@ fn terms_keep_their_own_formation_conditions() {
         Proposition::LessOrEqual(literal(1), literal(0)),
         "wrapping does not define division by zero",
     );
-    let addition =
-        ScalarTerm::wrapping_integer_add(integer, literal(255), literal(1)).unwrap();
+    let addition = ScalarTerm::wrapping_integer_add(integer, literal(255), literal(1)).unwrap();
     assert_eq!(CanonicalScalarGoal::for_term(&addition).unwrap(), None);
     let malformed = ScalarTerm::ExactIntegerSubtract {
         scalar_type: integer,

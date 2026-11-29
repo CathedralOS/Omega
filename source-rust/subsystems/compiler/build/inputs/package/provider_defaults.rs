@@ -57,9 +57,11 @@ impl CompletedProviderDefaults {
                     selection_paths.push(source.path);
                 }
             }
-            let provider_source = self.admit_source(inputs, selection.provider.source())?;
-            if provider_source.resolution_stratum == SourceResolutionStratum::Base {
-                selection_paths.push(provider_source.path);
+            for declaration in selection.record_declarations() {
+                let source = self.admit_source(inputs, declaration.source())?;
+                if source.resolution_stratum == SourceResolutionStratum::Base {
+                    selection_paths.push(source.path);
+                }
             }
             for (is_subject, application) in [
                 (true, selection.subject.application()),
@@ -127,7 +129,13 @@ impl CompletedProviderDefaults {
                         .map_err(|reason| vec![Diagnostic::error(reason)])?;
                 }
             }
-            selected.provider = self.admit_declaration(inputs, &selected.provider)?;
+            for declaration in selected
+                .record_constants
+                .iter_mut()
+                .chain(std::iter::once(&mut selected.provider))
+            {
+                *declaration = self.admit_declaration(inputs, declaration)?;
+            }
             if let Some(application) = &mut selected.provider_application {
                 *application =
                     inputs.admit_retained_product_application(&self.supplier, application)?;

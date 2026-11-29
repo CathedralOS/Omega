@@ -13,8 +13,8 @@ use std::collections::BTreeSet;
 pub use terminal_psi::{ProofNode, ProofRule};
 
 use semantic_vocabulary::{
-    IntegerMathTerm, PlaceId, Proposition, PropositionContext, ScalarTerm, StructuralCaseId,
-    ValueId,
+    IntegerMathTerm, PlaceId, Proposition, PropositionContext, ScalarTerm, ScalarType,
+    StructuralCaseId, ValueId,
 };
 
 use crate::bounded_denotation::{
@@ -3284,6 +3284,28 @@ struct RuleScope<'a> {
     machine_parameter_values: &'a BTreeSet<ValueId>,
 }
 
+/// The two possible values of one Boolean, in either order.
+pub(super) fn boolean_case_exhaustion(goal: &Proposition) -> bool {
+    let Proposition::Disjunction(cases) = goal else {
+        return false;
+    };
+    let [first, second] = cases.as_slice() else {
+        return false;
+    };
+    fn test(case: &Proposition) -> Option<(&ScalarTerm, bool)> {
+        match case {
+            Proposition::Equal(subject, ScalarTerm::Boolean(value))
+            | Proposition::Equal(ScalarTerm::Boolean(value), subject)
+                if subject.scalar_type() == ScalarType::Boolean =>
+            {
+                Some((subject, *value))
+            }
+            _ => None,
+        }
+    }
+    matches!((test(first), test(second)), (Some((a, x)), Some((b, y))) if a == b && x != y)
+}
+
 /// The subject and the case each disjunct of a case exhaustion tests: one
 /// whole input, each case named once. Whether these are all of its cases is
 /// the kernel's to decide, from the sum's declaration.
@@ -3328,7 +3350,9 @@ fn check_node_locally(
     };
     match &proof.rule {
         ProofRule::StructuralCaseExhaustion => {
-            case_exhaustion_cases(&proof.conclusion)?;
+            if !boolean_case_exhaustion(&proof.conclusion) {
+                case_exhaustion_cases(&proof.conclusion)?;
+            }
             acceptance
                 .rules
                 .insert(AcceptedProofRule::StructuralCaseExhaustion);

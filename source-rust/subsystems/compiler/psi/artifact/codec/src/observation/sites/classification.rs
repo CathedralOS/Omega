@@ -40,6 +40,7 @@ pub(super) fn operation(kind: &OperationKind) -> Observation {
         | UpgradeMutability { .. }
         | StorageAddress { .. }
         | StorageAlignment { .. }
+        | FixedArrayLength { .. }
         | EstablishReference { .. }
         | ReleaseReference { .. }
         | EstablishScalarArray { .. }

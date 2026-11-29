@@ -1,6 +1,9 @@
 //! Read the proof declarations an evaluation entry demands for a particular dispatch selection.
 use terminal_psi::{ProofApplicationScope, ProofDeclarationId};
 
+mod requirements;
+pub use requirements::{declaration, evaluation_declaration};
+
 pub struct CompilerInvocationScope {
     pub selected: Vec<(ProofDeclarationId, ProofDeclarationId)>,
     pub closure: proof_applications::ProofApplicationReachability<ProofDeclarationId>,

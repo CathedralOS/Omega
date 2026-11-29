@@ -2,10 +2,11 @@
 //! facts about those elements while preserving the descriptor's address and length.
 //! Authenticate the source write log before adding these derived effects.
 
+use super::view_payloads::PayloadBacking;
 use super::{Backing, Lineage, Logged, Shape, Storage, Stored};
 use std::collections::{BTreeMap, BTreeSet};
 use terminal_check_tables::{Checked, Construct, MachineTables};
-use terminal_psi::{ByteSequenceCarrier, OperationKind, StructuralAccess, StructuralTypeShape};
+use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
 use terminal_semantics::descriptor_lifetimes::{
     DescriptorLocation, DescriptorPathSegment, DescriptorPosition, descriptor_location_type,
     descriptor_path,
@@ -40,13 +41,31 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
     ) -> Checked<()> {
         let mut pending = Vec::new();
+        let mut writes = Vec::new();
         for block in &self.lowered.blocks {
             for (position, operation) in block.operations.iter().enumerate() {
                 let concerns = Construct::Operation(operation.id);
                 let mut inventory = PayloadInventory::default();
-                if let OperationKind::ByteSequenceWrite { destination, .. } = operation.kind {
-                    let destination = self.stored_at(destination, &[], concerns)?;
-                    inventory = self.payload_descriptors(&destination, false, concerns)?;
+                if let Some(access) = self.indexed_view_access(operation)?
+                    && let Some(value) = access.stored_value
+                {
+                    if let Some(cell) = self.captured_access_cell(
+                        references,
+                        tables,
+                        &access,
+                        (block.id, position),
+                    )? {
+                        writes.push(Logged {
+                            destination: access.selected,
+                            backing: Backing::direct(cell),
+                            block: block.id,
+                            position: position + 1,
+                            operation: operation.id,
+                            stored: Stored::Value(value),
+                        });
+                        continue;
+                    }
+                    inventory = self.payload_descriptors(&access.descriptor, false, concerns)?;
                 } else if crate::call_contracts::operation_inputs(operation).is_some() {
                     let (may_upgrade, _) = self.native_write_ceiling(operation, concerns)?;
                     // A checked upgrade can turn a shared window into a writable one.
@@ -60,8 +79,7 @@ impl<'a> Storage<'a> {
                             })
                     {
                         let actual = self.argument(argument, concerns)?;
-                        let actual =
-                            self.payload_descriptors(&actual, may_upgrade, concerns)?;
+                        let actual = self.payload_descriptors(&actual, may_upgrade, concerns)?;
                         inventory.descriptors.extend(actual.descriptors);
                         inventory.unknown_contents.extend(actual.unknown_contents);
                     }
@@ -123,7 +141,9 @@ impl<'a> Storage<'a> {
                             let backing =
                                 self.payload_backings(references, &descriptor, at, concerns)?;
                             if affected.iter().any(|region| {
-                                backing.iter().any(|source| super::overlap(region, source))
+                                backing
+                                    .iter()
+                                    .any(|source| super::overlap(region, source.place()))
                             }) {
                                 descriptors.push(descriptor);
                             }
@@ -177,7 +197,6 @@ impl<'a> Storage<'a> {
         } else {
             self.escaping_payload_backings(references, tables, &targets)?
         };
-        let mut writes = Vec::new();
         for write in pending {
             let concerns = Construct::Operation(write.operation);
             let (block, position) = write.at;
@@ -210,19 +229,20 @@ impl<'a> Storage<'a> {
                 }
             }
             for descriptor in write.inventory.descriptors {
-                for backing in self.payload_backings(
-                    references,
-                    &descriptor,
-                    (block, position),
-                    concerns,
-                )? {
+                for backing in
+                    self.payload_backings(references, &descriptor, (block, position), concerns)?
+                {
+                    let (place, stored) = match backing {
+                        PayloadBacking::Inline(place) => (place, Stored::Established),
+                        PayloadBacking::IncomingView(place) => (place, Stored::ViewPayload),
+                    };
                     writes.push(Logged {
                         destination: descriptor.clone(),
-                        backing: Backing::direct(backing),
+                        backing: Backing::direct(place),
                         block,
                         position: before + 1,
                         operation: write.operation,
-                        stored: Stored::Established,
+                        stored,
                     });
                 }
             }
@@ -230,9 +250,11 @@ impl<'a> Storage<'a> {
         if writes.is_empty() {
             return Ok(());
         }
-        self.log.extend(writes);
+        self.forming().log.extend(writes);
         // Reaching walks choose the latest write in reverse operation order.
-        self.log.sort_by_key(|row| (row.block, row.position));
+        self.forming()
+            .log
+            .sort_by_key(|row| (row.block, row.position));
         Ok(())
     }
 
@@ -339,7 +361,9 @@ impl<'a> Storage<'a> {
                     .zip(call.contract.structural_parameters)
                 {
                     let scoped_address = actual.path.is_empty()
-                        && step.invocation_addresses.contains(&DescriptorLocation::whole(actual.place));
+                        && step
+                            .invocation_addresses
+                            .contains(&DescriptorLocation::whole(actual.place));
                     if !scoped_address
                         && formal.access != StructuralAccess::Owned
                         && matches!(
@@ -553,92 +577,5 @@ impl<'a> Storage<'a> {
             }
         }
         Ok(found)
-    }
-
-    fn payload_backings(
-        &self,
-        references: &mut super::DescriptorAnalysis<'a>,
-        descriptor: &Lineage,
-        at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
-        concerns: Construct,
-    ) -> Checked<Vec<Lineage>> {
-        let location = descriptor.descriptor_location().ok_or_else(|| {
-            self.unsupported(concerns, "view payload has no exact descriptor location")
-        })?;
-        let origins = references
-            .symbolic_source_origins(self.machine, at, &location)
-            .filter(|origins| !origins.is_empty())
-            .ok_or_else(|| {
-                self.unsupported(
-                    concerns,
-                    "view payload write has no captured backing origins",
-                )
-            })?;
-        let mut backings = Vec::new();
-        for origin in origins {
-            match origin {
-                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
-                    source,
-                    projection,
-                }) => {
-                    let enclosing = projection.enclosing_storage().ok_or_else(|| {
-                        self.unsupported(
-                            concerns,
-                            "view payload write has an unresolved indirect backing",
-                        )
-                    })?;
-                    let backing = self.stored_at(source, &enclosing.path, concerns)?;
-                    // An incoming descriptor names external payload, not an
-                    // inline array in this activation. Never overwrite its
-                    // own descriptor or retire its independent extent.
-                    if let Shape::Typed(row) = self.shape(&backing, concerns)? {
-                        let shape = &self.declaration(row, concerns)?.shape;
-                        if shape.is_view_descriptor() {
-                            continue;
-                        }
-                        if matches!(
-                            shape,
-                            StructuralTypeShape::ByteSequence(
-                                ByteSequenceCarrier::BoundedOwned { .. }
-                            )
-                        ) {
-                            return Err(self.unsupported(concerns,
-                                "byte payload writes into owned byte storage need their resident payload and length distinction"));
-                        }
-                    }
-                    if !backings.contains(&backing) {
-                        backings.push(backing);
-                    }
-                }
-                DescriptorSourceOrigin::IncomingSlot(slot) => {
-                    let row = descriptor_location_type(
-                        self.types,
-                        self.root_type(slot.root, concerns)?,
-                        &slot.path,
-                    )
-                    .ok_or_else(|| {
-                        self.foreign(concerns, "incoming payload lost its descriptor type")
-                    })?;
-                    if !self
-                        .declaration(row, concerns)?
-                        .shape
-                        .is_view_descriptor()
-                    {
-                        return Err(self.unsupported(
-                            concerns,
-                            "incoming payload is not an authenticated view descriptor",
-                        ));
-                    }
-                }
-                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty) => {}
-                _ => {
-                    return Err(self.unsupported(
-                        concerns,
-                        "view payload write has unserved captured backing correspondence",
-                    ));
-                }
-            }
-        }
-        Ok(backings)
     }
 }

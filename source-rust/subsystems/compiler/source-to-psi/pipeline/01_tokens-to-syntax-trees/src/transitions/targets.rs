@@ -2,8 +2,8 @@ use crate::expressions::context::ExpressionContext;
 use crate::expressions::operators::has_unary_expression_prefix;
 use crate::expressions::parse::parse_expression_handle;
 use crate::expressions::postfix::parse_postfix_expression_handle;
+use crate::patterns::bindings::{DestructureBindings, rewrite_row_bindings};
 use crate::token_input::cursor::{Input, ParseResult};
-use crate::transitions::guards::{DestructureBindings, rewrite_destructure_guard_expression};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
 use syntax_trees::statement::{TransitionTargetHandle, TransitionTargetNode};
@@ -45,18 +45,7 @@ pub(crate) fn parse_transition_block_target_with_bindings<'tokens, 'source>(
         parse_expression_handle(syntax_trees, input)?
     };
 
-    let expression = bindings.iter().fold(expression, |expression, bindings| {
-        if bindings.fields.is_empty() {
-            expression
-        } else {
-            rewrite_destructure_guard_expression(
-                syntax_trees,
-                expression,
-                bindings.subject,
-                &bindings.fields,
-            )
-        }
-    });
+    let expression = rewrite_row_bindings(syntax_trees, expression, bindings);
 
     Ok((
         classify_transition_target_handle(

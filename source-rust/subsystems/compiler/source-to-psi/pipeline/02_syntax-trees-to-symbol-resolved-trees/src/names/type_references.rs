@@ -1275,8 +1275,13 @@ mod assignment {
     ) -> SymbolHandle {
         local_type_parameters
             .iter()
+            .rev()
             .find(|parameter| {
-                parameter.name.as_str() == name.as_str() && !introduces_value(&parameter.kind)
+                parameter.name.as_str() == name.as_str()
+                    && (!introduces_value(&parameter.kind)
+                        || matches!(&parameter.kind, TypeParameterKind::Value {
+                            type_reference: TypeReference::Generic(application),
+                        } if symbols.universe_sort_for_symbol(application.base_symbol).is_some()))
             })
             .map(|parameter| parameter.symbol)
             .unwrap_or_else(|| top_level_type_symbol_for_source(symbols, name))
@@ -1508,16 +1513,14 @@ mod value_expressions {
                 std::slice::from_ref(&selection),
             );
         }
-        for conformance in program.roots.conformances.iter() {
+        let mut resolve_trait_arguments = |owner, parameters, target, arguments| {
             let scope = MachineScope {
-                symbol: conformance.symbol,
+                symbol: owner,
                 lexical_requirements: crate::resolution::names::scopes::LexicalRequirements::none(),
                 attached_machines: &attached_machines,
                 binder_roles: &binder_roles,
                 resolution_indexes: &program.resolution_indexes,
-                type_parameters: declarations
-                    .data_type_parameters
-                    .span_or_empty(conformance.type_parameters),
+                type_parameters: declarations.data_type_parameters.span_or_empty(parameters),
                 attached_data_symbol: SymbolHandle::invalid(),
                 inherited_data_members: None,
                 owned_data: &[],
@@ -1536,11 +1539,32 @@ mod value_expressions {
             assign_type_argument_value_expression_symbols(
                 symbols,
                 &scope,
-                conformance.trait_symbol,
+                target,
                 &mut program.tables.bodies.expressions,
                 &mut declarations.child_type_references,
+                arguments,
+            );
+        };
+        for conformance in program.roots.conformances.iter() {
+            resolve_trait_arguments(
+                conformance.symbol,
+                conformance.type_parameters,
+                conformance.trait_symbol,
                 conformance.arguments,
             );
+        }
+        for declaration in program.roots.traits.iter() {
+            let parents = declarations
+                .trait_requirements
+                .span_or_empty(declaration.requires);
+            for parent in parents.iter().chain(declaration.refines.iter()) {
+                resolve_trait_arguments(
+                    declaration.symbol,
+                    declaration.type_parameters,
+                    parent.symbol,
+                    parent.arguments,
+                );
+            }
         }
         program
             .roots
@@ -1765,6 +1789,8 @@ mod value_expressions {
         `declared` gives the applied declaration's own parameters.
     */
     pub(in crate::resolution::names) fn bind_binder_value_arguments(
+        symbols: &SymbolTable,
+        expressions: &mut ExpressionTable,
         declared: &dyn Fn(SymbolHandle) -> Option<Vec<crate::source_resolved::data::TypeParameter>>,
         child_types: &mut crate::source_resolved::types::TypeReferenceArena,
         binders: &[crate::source_resolved::data::TypeParameter],
@@ -1773,6 +1799,15 @@ mod value_expressions {
         let TypeReference::Generic(generic) = type_reference else {
             return;
         };
+        if super::super::mathematical::bind_sort_level(
+            symbols,
+            child_types,
+            expressions,
+            binders,
+            type_reference,
+        ) {
+            return;
+        }
         if let Some(parameters) = declared(generic.base_symbol) {
             bind_named_value_arguments(&parameters, child_types, generic.arguments, |name| {
                 binders
@@ -1786,7 +1821,14 @@ mod value_expressions {
         }
         for handle in generic.arguments.handles() {
             let nested = child_types.get(handle).clone();
-            bind_binder_value_arguments(declared, child_types, binders, &nested);
+            bind_binder_value_arguments(
+                symbols,
+                expressions,
+                declared,
+                child_types,
+                binders,
+                &nested,
+            );
         }
     }
 
@@ -1863,6 +1905,15 @@ mod value_expressions {
                 type_reference,
                 declaration_references,
             );
+        }
+        if super::super::mathematical::bind_sort_level(
+            symbols,
+            child_types,
+            expressions,
+            machine.type_parameters,
+            type_reference,
+        ) {
+            return;
         }
         let mut child = |handle: Handle<TypeReference>| {
             let mut reference = child_types.get(handle).clone();

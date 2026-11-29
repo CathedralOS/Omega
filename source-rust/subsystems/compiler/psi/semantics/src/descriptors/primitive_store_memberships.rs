@@ -149,8 +149,7 @@ pub fn primitive_store_restriction<'types, 'domain>(
     additional_input: &[StructuralPathQualification],
     written: &[StructuralPathSegment],
 ) -> Option<Option<StructuralFieldType>> {
-    let mut scalar =
-        crate::primitive_projection_restriction(types.clone(), root, written).cloned();
+    let mut scalar = crate::primitive_projection_restriction(types.clone(), root, written).cloned();
     for domain in whole_scalar_domains(
         types.clone(),
         domains.clone(),
@@ -248,10 +247,7 @@ fn enclosing_byte_predicates<'types, 'domain>(
         }
         if !matches!(
             suffix,
-            [
-                StructuralPathSegment::FixedIndex(_)
-                    | StructuralPathSegment::RuntimeIndex { .. }
-            ]
+            [StructuralPathSegment::FixedIndex(_) | StructuralPathSegment::RuntimeIndex { .. }]
         ) {
             return None;
         }
@@ -261,9 +257,7 @@ fn enclosing_byte_predicates<'types, 'domain>(
         };
         let byte = IntegerType::new(IntegerSign::Unsigned, 8).ok()?;
         if types.clone().find(|row| row.id == element)?.shape
-            != StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(
-                byte,
-            ))
+            != StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(byte))
         {
             return None;
         }
@@ -438,8 +432,7 @@ pub fn primitive_scalar_memberships<'types, 'domain>(
             return None;
         }
         let mut matching = domains.clone().filter(|domain| {
-            domain.carrier == destination
-                && domain.semantic_domain == declaration.semantic_domain
+            domain.carrier == destination && domain.semantic_domain == declaration.semantic_domain
         });
         let domain = matching.next()?;
         if matching.next().is_some()

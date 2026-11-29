@@ -219,14 +219,16 @@ fn a_call_that_may_suspend_is_a_crossing_with_its_live_frontier() {
     assert_eq!(module.execution.suspension_call_plans.len(), 2);
     assert_eq!(module.execution.suspension_call_plan_count, 2);
     let frontiers: Vec<usize> = module
-        .execution.suspension_call_plans
+        .execution
+        .suspension_call_plans
         .iter()
         .map(|plan| plan.live_values.len())
         .collect();
     assert!(frontiers.contains(&0), "{frontiers:?}");
     assert!(frontiers.contains(&1), "{frontiers:?}");
     let kept = module
-        .execution.suspension_call_plans
+        .execution
+        .suspension_call_plans
         .iter()
         .flat_map(|plan| &plan.live_values)
         .next()

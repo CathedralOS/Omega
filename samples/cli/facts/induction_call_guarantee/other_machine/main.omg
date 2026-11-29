@@ -15,7 +15,7 @@ ensures result * 2 == acc * 2 + n * (n + 1)
 machine use(n: u64 in Wrapping) -> u64 in Wrapping
 ensures result * 2 == n * (n + 1)
 {
-    let total: u64 in Wrapping = gauss(n, 0);
+    let total: u64 in Wrapping = gauss(n, 0u64 as +Wrapping);
     total
 }
 
@@ -42,7 +42,7 @@ machine forward(n: u64 in Wrapping) -> bool {
 }
 
 machine main() crashes Trap {
-    transition forward(4) {
+    transition forward(4u64 as +Wrapping) {
         true -> done(),
         _ -> bad()
     }

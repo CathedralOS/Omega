@@ -154,11 +154,8 @@ fn ranked(signed: bool, tuple: bool, stalls: bool) -> crate::lowering::Elaborati
 fn finite_integer_rankings_use_real_kernel_checked_edge_goals() {
     for (signed, tuple) in [(false, false), (true, false), (false, true)] {
         let mut elaboration = ranked(signed, tuple, false);
-        let discharged = discharge(
-            &mut elaboration,
-            &mut crate::ProofSearchActivity::default(),
-        )
-        .unwrap();
+        let discharged =
+            discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap();
         let tables = elaboration.tables.machines.get(id(1)).unwrap();
         let verdicts = &discharged.machines.get(id(1)).unwrap().verdicts;
         for (obligation, row) in tables.obligations.iter() {
@@ -174,8 +171,7 @@ fn finite_integer_rankings_use_real_kernel_checked_edge_goals() {
                     assert_kernel_checked(&elaboration, 1, obligation, evidence);
                     let mut consumer = elaboration.clone();
                     let mut activity = crate::ProofSearchActivity::default();
-                    let mut replay =
-                        crate::prepare_replay(&mut consumer, &mut activity).unwrap();
+                    let mut replay = crate::prepare_replay(&mut consumer, &mut activity).unwrap();
                     reverify(
                         &mut replay,
                         id(1),
@@ -225,7 +221,7 @@ fn exact_ranking_inventory_rejects_missing_surplus_swapped_and_stale_claims() {
             6 => {
                 let tables = elaboration.tables.machines.get_mut(machine.id).unwrap();
                 let last = tables.obligations.len();
-                tables.obligations = IdTable::from_rows(
+                *tables.obligations = IdTable::from_rows(
                     tables
                         .obligations
                         .iter()
@@ -247,11 +243,7 @@ fn exact_ranking_inventory_rejects_missing_surplus_swapped_and_stale_claims() {
             _ => unreachable!(),
         }
         assert!(
-            discharge(
-                &mut elaboration,
-                &mut crate::ProofSearchActivity::default()
-            )
-            .is_err(),
+            discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).is_err(),
             "fault {fault} accepted"
         );
     }
@@ -262,8 +254,8 @@ fn exact_ranking_inventory_rejects_missing_surplus_swapped_and_stale_claims() {
 /// input. Prefix parsing keeps the declaration's original source coordinates.
 pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::TypedTrees {
     use std::sync::Arc;
-    let core_root =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../../../source/library/core");
+    let core_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../../../source/library/core");
     let nat = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../../../../source/library/core/nat.omg"
@@ -295,8 +287,7 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
     let tokens = crate::frontend_fixture::Lexer::new(text)
         .tokenize()
         .unwrap();
-    let mut syntax =
-        crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+    let mut syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
     let tokens = crate::frontend_fixture::Lexer::new(prefix)
         .tokenize()
         .unwrap();
@@ -385,11 +376,8 @@ fn borrowed_slice_iterations_keep_their_measure_and_backing() {
 #[test]
 fn every_complete_cycle_must_cross_a_strict_edge() {
     let mut elaboration = ranked(false, false, true);
-    let refusal = discharge(
-        &mut elaboration,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .unwrap_err();
+    let refusal =
+        discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap_err();
     assert!(
         refusal.detail.contains("removing strict rank edges"),
         "{}",
@@ -424,11 +412,8 @@ fn a_forged_successor_cannot_substitute_a_smaller_unrelated_value() {
         .unwrap();
     let old = cycle.edges[last].successor_ranks;
     cycle.observations.get_mut(old.start()).value = zero;
-    let refusal = discharge(
-        &mut elaboration,
-        &mut crate::ProofSearchActivity::default(),
-    )
-    .unwrap_err();
+    let refusal =
+        discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap_err();
     assert!(
         refusal.detail.contains("successor rank") || refusal.detail.contains("actual scope"),
         "{}",
@@ -436,9 +421,7 @@ fn a_forged_successor_cannot_substitute_a_smaller_unrelated_value() {
     );
 }
 
-fn observed_verdicts(
-    results: &[Result<RouteVerdict, crate::CompilationRefusal>],
-) -> Vec<String> {
+fn observed_verdicts(results: &[Result<RouteVerdict, crate::CompilationRefusal>]) -> Vec<String> {
     results.iter().map(|result| match result {
         Ok(RouteVerdict::Accepted(_)) => String::from("accepted"),
         Ok(RouteVerdict::FallBack(refusal)) => format!("unsupported: {}", refusal.detail),

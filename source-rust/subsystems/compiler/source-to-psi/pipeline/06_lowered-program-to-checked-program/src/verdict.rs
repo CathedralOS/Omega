@@ -1912,6 +1912,25 @@ fn judge_compilation_with_activity_and_policy(
     let mut verdicts = Vec::with_capacity(1 + forms.len() + examined_witnesses.len());
     verdicts.push(closure_verdict.map_err(CompilationRefusal::Elaboration));
     append_form_and_witness_verdicts(forms, examined_witnesses, &mut verdicts, &mut further);
+    // A proof-only helper requirement grants no field-write precision. It
+    // nevertheless needs the concrete, independently judged root declaration.
+    // Join the verdicts only after every adapter and the root have been judged.
+    if let Some((Ok(RouteVerdict::Accepted(root)), others)) = verdicts.split_first() {
+        if !root.elaboration().root_witness_callees.is_empty() {
+            return vec![Err(CompilationRefusal::Elaboration(Refusal::at(
+                RefusalReason::ForeignIdentity,
+                terminal_check_tables::RefusalSite::Program,
+                "the root cannot import its own witness helpers",
+            )))];
+        }
+        for verdict in others {
+            if let Ok(RouteVerdict::Accepted(witness)) = verdict
+                && let Err(refused) = check_root_callees(root.elaboration(), witness.elaboration())
+            {
+                return vec![Err(CompilationRefusal::Elaboration(refused))];
+            }
+        }
+    }
     // Report additional lowering refusals in the order lowering found them.
     // Classify each the same way as the closure's own refusal.
     verdicts.extend(
@@ -1933,6 +1952,56 @@ fn judge_compilation_with_activity_and_policy(
         }));
     }
     verdicts
+}
+
+fn check_root_callees(root: &Elaboration, witness: &Elaboration) -> Checked<()> {
+    for link in &witness.root_witness_callees {
+        let (requirement, body) = (link.requirement, link.body);
+        let matches = witness
+            .module
+            .machine(requirement)
+            .zip(root.module.machine(body))
+            .is_some_and(|(header, concrete)| {
+                header.blocks.is_empty()
+                    && header.contract.published_writes.is_none()
+                    && header.contract.requires == concrete.contract.requires
+                    && header.contract.ensures.iter().all(|claimed| {
+                        concrete
+                            .contract
+                            .ensures
+                            .iter()
+                            .any(|proved| claimed.proposition == proved.proposition)
+                    })
+                    && witness.requirements.contains(&requirement)
+                    && !concrete.blocks.is_empty()
+                    && !root.requirements.contains(&body)
+                    && !root.private_inputs.contains(&body)
+                    && witness
+                        .machines
+                        .get(requirement)
+                        .zip(root.machines.get(body))
+                        .is_some_and(|(a, b)| a == b && a.is_valid())
+                    && link
+                        .declaration
+                        .as_ref()
+                        .zip(concrete.declaration.as_ref())
+                        .is_some_and(|(a, b)| {
+                            a.same_identity_as(
+                                &witness.module.identities,
+                                b,
+                                &root.module.identities,
+                            )
+                        })
+            });
+        if !matches {
+            return Err(Refusal::at(
+                RefusalReason::ForeignIdentity,
+                terminal_check_tables::RefusalSite::Program,
+                "witness helper does not match a checked root body with fixed inputs",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn reject_formations(
@@ -2114,19 +2183,33 @@ fn examine_witnesses(
             .collect();
     }
     use rayon::prelude::*;
-    let results: Vec<_> = witnesses
+    // Independently lowered witnesses range from a two-block adapter to a
+    // whole filesystem traversal. Start the largest closures first, then
+    // restore their source order for diagnostics and proof accounting.
+    let mut scheduled: Vec<_> = witnesses.into_iter().enumerate().collect();
+    scheduled.sort_by_cached_key(|(_, witness)| {
+        std::cmp::Reverse(witness.as_ref().map_or(0, |e| {
+            e.module
+                .machines
+                .iter()
+                .map(|machine| machine.blocks.len())
+                .sum::<usize>()
+        }))
+    });
+    let mut results: Vec<_> = scheduled
         .into_par_iter()
         .with_max_len(1)
-        .map(|witness| {
+        .map(|(index, witness)| {
             let mut local_activity = crate::ProofSearchActivity::default();
             let mut further = Vec::new();
             let examined = examine(witness, &[], laws, None, &mut local_activity, &mut further);
-            ((examined, further), local_activity)
+            (index, ((examined, further), local_activity))
         })
         .collect();
+    results.sort_unstable_by_key(|(index, _)| *index);
     results
         .into_iter()
-        .map(|(examined, local_activity)| {
+        .map(|(_, (examined, local_activity))| {
             activity.merge(local_activity);
             examined
         })
@@ -2369,8 +2452,11 @@ fn examine_generic_forms(
     further: &mut Vec<Refusal>,
 ) -> Vec<GenericForm> {
     let count = forms.len();
-    let mut examined = Vec::new();
-    for (declaration, form) in forms.into_iter().enumerate() {
+    let examine_one = |declaration: usize,
+                       form: terminal_check_tables::compilation::GenericForms,
+                       activity: &mut crate::ProofSearchActivity,
+                       further: &mut Vec<Refusal>| {
+        let mut examined = Vec::new();
         let template = form.template;
         if form
             .applies
@@ -2387,7 +2473,7 @@ fn examine_generic_forms(
                     form.name
                 ),
             ))));
-            continue;
+            return examined;
         }
         match form.forms {
             Ok(forms) => examined.extend(forms.into_iter().enumerate().map(|(position, form)| {
@@ -2408,6 +2494,52 @@ fn examine_generic_forms(
                 AppliedContracts::Undecided,
                 activity,
             ))),
+        }
+        examined
+    };
+    if count < 2 || worker_budget::current_workers() == 1 {
+        return forms
+            .into_iter()
+            .enumerate()
+            .flat_map(|(declaration, form)| examine_one(declaration, form, activity, further))
+            .collect();
+    }
+    // Keep the original inputs for later declarations until earlier searches
+    // have charged their allowance. Only a stale speculative verdict is rerun.
+    use rayon::prelude::*;
+    let mut examined = Vec::new();
+    let mut forms = forms.into_iter().enumerate();
+    while forms.len() != 0 {
+        let batch: Vec<_> = forms
+            .by_ref()
+            .take(worker_budget::current_workers())
+            .collect();
+        let results: Vec<_> = batch
+            .into_par_iter()
+            .enumerate()
+            .map(|(position, (declaration, form))| {
+                let retry = (position != 0).then(|| form.clone());
+                let mut search = activity.continuation();
+                let mut refusals = Vec::new();
+                let result = examine_one(declaration, form, &mut search, &mut refusals);
+                (declaration, retry, result, search, refusals)
+            })
+            .collect();
+        let mut stale = false;
+        for (declaration, retry, result, mut search, refusals) in results {
+            activity.record_continuation_work(&mut search);
+            if stale {
+                examined.extend(examine_one(
+                    declaration,
+                    retry.expect("later declaration in batch"),
+                    activity,
+                    further,
+                ));
+            } else {
+                stale = activity.finish_continuation(search);
+                further.extend(refusals);
+                examined.extend(result);
+            }
         }
     }
     examined

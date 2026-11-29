@@ -57,8 +57,7 @@ fn finite_storage_depth_is_not_a_new_foreign_dependency_limit() {
         ));
     }
     assert_eq!(
-        foreign_storage_extent_dependencies(&module, [identity(131)], "macos_arm64")
-            .unwrap(),
+        foreign_storage_extent_dependencies(&module, [identity(131)], "macos_arm64").unwrap(),
         [ScalarApplicationId::new(1).unwrap()]
     );
 }
@@ -81,7 +80,8 @@ fn selected_opaque_carrier_owes_its_actual_array_extent() {
     let copy = OpaqueRepresentationCopyDisposition::PlacementOnly;
     let origin = OpaqueRepresentationApplicationOrigin::NamedConformance;
     module
-        .types.opaque_representations
+        .types
+        .opaque_representations
         .push(terminal_psi::TerminalOpaqueRepresentation {
             opaque: identity(3),
             carrier: identity(2),
@@ -133,7 +133,8 @@ fn target_stored_scalar_does_not_demand_the_logical_child_extent() {
         },
     ));
     module
-        .layouts.target_layout_applications
+        .layouts
+        .target_layout_applications
         .push(TargetLayoutApplication {
             id: application,
             record: identity(3),
@@ -171,8 +172,5 @@ fn target_stored_scalar_does_not_demand_the_logical_child_extent() {
             .unwrap()
             .is_empty()
     );
-    assert!(
-        foreign_storage_extent_dependencies(&module, [identity(3)], "linux_x86_64")
-            .is_err()
-    );
+    assert!(foreign_storage_extent_dependencies(&module, [identity(3)], "linux_x86_64").is_err());
 }

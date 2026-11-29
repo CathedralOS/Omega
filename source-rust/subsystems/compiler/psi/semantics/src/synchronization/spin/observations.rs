@@ -48,6 +48,7 @@ struct Analysis<'a> {
     module: &'a terminal_psi::TerminalModule,
     machine: &'a TerminalMachine,
     header: BlockId,
+    retry_region: Option<&'a [BlockId]>,
     predicate: Predicate,
     resources: Subjects,
     words: Facts<ValueId, Word>,
@@ -232,6 +233,14 @@ impl Analysis<'_> {
         places: &[StructuralArgument],
         repeat: bool,
     ) -> Option<()> {
+        if self
+            .retry_region
+            .is_some_and(|blocks| blocks.binary_search(&target).is_err())
+        {
+            // The caller continues through this exit, including its calls and writes.
+            self.returned = true;
+            return Some(());
+        }
         let block = self.machine.block(&target)?;
         if scalars.len() != block.parameters.len()
             || places.len() != block.structural_parameters.len()
@@ -322,7 +331,41 @@ pub(super) fn derive(
     module: &terminal_psi::TerminalModule,
     machine: &TerminalMachine,
 ) -> Option<(OperationId, Predicate)> {
-    derive_with(module, machine, None).or_else(|| {
+    derive_region(module, machine, None)
+}
+
+pub(super) fn leading_retry(
+    module: &terminal_psi::TerminalModule,
+    machine: &TerminalMachine,
+) -> Option<(OperationId, Predicate)> {
+    let header = header(machine)?;
+    let region = crate::control_graph::control_cycle_members(machine)
+        .ok()?
+        .into_iter()
+        .find(|blocks| blocks.binary_search(&header).is_ok())?;
+    derive_region(module, machine, Some(&region))
+}
+
+fn header(machine: &TerminalMachine) -> Option<BlockId> {
+    let entry = machine.block(&machine.entry)?;
+    Some(match &entry.terminator {
+        Terminator::Jump {
+            target,
+            cleanup_actions,
+            ..
+        } if entry.operations.is_empty() && cleanup_actions.is_empty() => *target,
+        _ => machine.entry,
+    })
+}
+
+fn derive_region(
+    module: &terminal_psi::TerminalModule,
+    machine: &TerminalMachine,
+    retry_region: Option<&[BlockId]>,
+) -> Option<(OperationId, Predicate)> {
+    let header = header(machine)?;
+    let analyze = |types| derive_with(module, machine, header, retry_region, types);
+    analyze(None).or_else(|| {
         if !machine.operations().any(|op| {
             matches!(
                 &op.kind,
@@ -334,29 +377,23 @@ pub(super) fn derive(
         }) {
             return None;
         }
-        let types = crate::MachineScalarIndex::new(machine);
-        derive_with(module, machine, Some(types))
+        analyze(Some(crate::MachineScalarIndex::new(machine)))
     })
 }
 
 fn derive_with<'a>(
     module: &'a terminal_psi::TerminalModule,
     machine: &'a TerminalMachine,
+    header: BlockId,
+    retry_region: Option<&'a [BlockId]>,
     scalar_types: Option<crate::MachineScalarIndex<'a>>,
 ) -> Option<(OperationId, Predicate)> {
     let entry = machine.block(&machine.entry)?;
-    let header = match &entry.terminator {
-        Terminator::Jump {
-            target,
-            cleanup_actions,
-            ..
-        } if entry.operations.is_empty() && cleanup_actions.is_empty() => *target,
-        _ => machine.entry,
-    };
     let mut analysis = Analysis {
         module,
         machine,
         header,
+        retry_region,
         predicate: Predicate::new(),
         scalar_types,
         resources: Subjects::at_entry(machine),
@@ -380,11 +417,14 @@ fn derive_with<'a>(
     }
     // Count reachable arrivals after cutting only backedges to the original
     // header. Any other cycle or changing resource falls outside this summary.
+    let internal_edge = |target| {
+        target != header && retry_region.is_none_or(|blocks| blocks.binary_search(&target).is_ok())
+    };
     let mut incoming = BTreeMap::from([(header, 0usize)]);
     let mut pending = vec![header];
     while let Some(id) = pending.pop() {
         for (_, target) in machine.block(&id)?.terminator.successor_edges() {
-            if target == header {
+            if !internal_edge(target) {
                 continue;
             }
             let count = incoming.entry(target).or_default();
@@ -401,7 +441,7 @@ fn derive_with<'a>(
         analysis.block(block)?;
         done += 1;
         for (_, target) in block.terminator.successor_edges() {
-            if target == header {
+            if !internal_edge(target) {
                 continue;
             }
             let count = incoming.get_mut(&target)?;

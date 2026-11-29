@@ -1259,6 +1259,7 @@ operation_wire! {
         144 => ElementViewFixedArray { source: Argument, length: Id, extent: U64, obligation: Id },
         145 => BorrowAt { address: Id },
         146 => UpgradeMutability { source: Argument },
+        147 => FixedArrayLength { source: Argument },
     }
     paired {
         100 | 106 => StructuralByteViewFieldStore {

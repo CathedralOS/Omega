@@ -317,9 +317,41 @@ pub mod evidence {
         use crate::source_state::data::TypeParameter;
         use crate::source_state::expression::ExpressionHandle;
         use crate::source_state::name::Identifier;
-        use crate::source_state::types::TypeReferenceHandle;
+        use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
         use arena::{Handle, HandleSpan};
-        use symbols::SymbolHandle;
+        use symbols::{FixedCoreDeclaration, SymbolHandle};
+
+        impl crate::source_state::TypedTrees {
+            /// Only the imported foundation sorts can bind a mathematical type.
+            pub fn mathematical_sort_argument(
+                &self,
+                reference: TypeReferenceHandle,
+            ) -> Option<(FixedCoreDeclaration, &TypeReferenceNode)> {
+                let types = &self.type_reference_table;
+                if !types.contains_type_reference(reference) {
+                    return None;
+                }
+                let TypeReferenceNode::Generic {
+                    base_symbol,
+                    arguments,
+                    lifetime_arguments,
+                    ..
+                } = types.type_reference(reference)
+                else {
+                    return None;
+                };
+                let sort = self.symbols.universe_sort_for_symbol(*base_symbol)?;
+                if !lifetime_arguments.is_empty() {
+                    return None;
+                }
+                let [argument] = types.type_reference_handles(*arguments) else {
+                    return None;
+                };
+                types
+                    .contains_type_reference(*argument)
+                    .then(|| (sort, types.type_reference(*argument)))
+            }
+        }
 
         #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
         pub struct MathematicalDefinition {
@@ -346,7 +378,7 @@ pub mod evidence {
         pub enum MathematicalType {
             Ordinary(TypeReferenceHandle),
             Arrow {
-                binder: Option<Identifier>,
+                binder: Option<SymbolHandle>,
                 domain: MathematicalTypeHandle,
                 codomain: MathematicalTypeHandle,
             },
@@ -1480,21 +1512,7 @@ pub mod evidence {
                     return program.runtime_machine_value_identity(value, substitutions);
                 }
                 ExpressionNode::Match(dispatch) => with_fallible_children(render, |render| {
-                    let arms = program
-                        .expression_table
-                        .match_arms(dispatch.arms)
-                        .iter()
-                        .map(|arm| {
-                            let pattern = crate::source_state::expression::display_match_pattern(
-                                &program.expression_table,
-                                arm.pattern,
-                                render,
-                            );
-                            format!("{pattern} => {}", render(arm.value))
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    format!("match {} {{ {arms} }}", render(dispatch.subject))
+                    crate::source_state::expression::display_match(&program.expression_table, *dispatch, " => ", render)
                 })?,
                 ExpressionNode::SavedSubject(saved) => format!(
                     "<saved subject #{}:{}>",

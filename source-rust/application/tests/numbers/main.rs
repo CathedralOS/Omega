@@ -11,3 +11,4 @@ mod out_of_reach_bound_search;
 mod right_shift_tokens;
 mod width_indexed_calls;
 mod word_integer_conversions;
+mod wrapping_shift_counts;

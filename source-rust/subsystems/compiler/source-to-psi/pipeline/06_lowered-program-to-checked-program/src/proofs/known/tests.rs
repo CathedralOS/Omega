@@ -507,3 +507,87 @@ fn branch_preparations_borrow_the_authored_disjunctions_and_nested_conjuncts() {
         );
     }
 }
+
+#[test]
+fn symmetric_value_equalities_do_not_cycle_definitions() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_ty = ScalarType::Integer(integer);
+    let a = ValueId::new(1).unwrap();
+    let b = ValueId::new(2).unwrap();
+    let limit = ValueId::new(3).unwrap();
+    let cond = ValueId::new(4).unwrap();
+    let values = IdTable::from_rows([
+        (
+            a,
+            ValueRow {
+                scalar_type: u64_ty,
+                origin: ValueOrigin::MachineParameter { position: 0 },
+                rigid: None,
+            },
+        ),
+        (
+            b,
+            ValueRow {
+                scalar_type: u64_ty,
+                origin: ValueOrigin::MachineParameter { position: 1 },
+                rigid: None,
+            },
+        ),
+        (
+            limit,
+            ValueRow {
+                scalar_type: u64_ty,
+                origin: ValueOrigin::MachineParameter { position: 2 },
+                rigid: None,
+            },
+        ),
+        (
+            cond,
+            ValueRow {
+                scalar_type: ScalarType::Boolean,
+                origin: ValueOrigin::MachineParameter { position: 3 },
+                rigid: None,
+            },
+        ),
+    ])
+    .unwrap();
+    let context = PropositionContext::from_value_types([
+        (a, u64_ty),
+        (b, u64_ty),
+        (limit, u64_ty),
+        (cond, ScalarType::Boolean),
+    ])
+    .unwrap();
+    let a_term = ScalarTerm::value(a, u64_ty);
+    let b_term = ScalarTerm::value(b, u64_ty);
+    let limit_term = ScalarTerm::value(limit, u64_ty);
+    let cond_term = ScalarTerm::value(cond, ScalarType::Boolean);
+    let bound_lit = ScalarTerm::integer(integer, IntegerValue::Unsigned(1_000_000)).unwrap();
+    let assumptions = [
+        Proposition::Equal(a_term.clone(), b_term.clone()),
+        Proposition::Equal(b_term.clone(), a_term.clone()),
+        Proposition::Equal(cond_term.clone(), ScalarTerm::Boolean(true)),
+    ];
+    let axioms = [
+        Proposition::Equal(limit_term.clone(), bound_lit.clone()),
+        Proposition::Equal(
+            cond_term,
+            ScalarTerm::IntegerLessThan {
+                scalar_type: integer,
+                left: Box::new(a_term),
+                right: Box::new(limit_term),
+            },
+        ),
+    ];
+    let known = Known::new(&context, &assumptions, &axioms, &values);
+    let expected = Proposition::LessThan(b_term, bound_lit);
+    assert!(
+        known
+            .facts
+            .iter()
+            .any(|fact| fact.proposition() == &expected),
+        "symmetric equalities `a == b` and `b == a` must not cycle `definitions` and block normalization of `cond == true`"
+    );
+    check_all(&known, &context, &assumptions, &axioms);
+}

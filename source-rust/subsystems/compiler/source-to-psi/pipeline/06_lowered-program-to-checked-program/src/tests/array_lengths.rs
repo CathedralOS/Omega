@@ -6,6 +6,7 @@
 //! extents use their own constant input. The body and its guarantees must
 //! describe that same value, whichever fields lead to the array.
 
+mod indexed_contracts;
 mod nominal_elements;
 
 use super::build_purpose::judge_build;
@@ -63,22 +64,101 @@ machine build_entry() { let holder: Holder; let seen: u64 = held(@holder); }",
 }
 
 #[test]
-fn the_length_of_an_array_that_must_be_evaluated_first_is_refused() {
-    // A call result is no place: the call would have to run for its length
-    // to be read, and nothing is lowered for a length.
+fn a_fixed_array_returned_by_a_call_supplies_its_declared_length() {
     assert_eq!(
         verdict(
-            "machine make() -> [u8; 4] { [0, 0, 0, 0] }
-machine build_entry() -> u64 { make().length }"
+            "machine make() -> [u8; 3] { [0, 0, 0] }\nmachine build_entry() -> u64 ensures result == 3 { make().length }"
         ),
-        "expression length of a fixed array that is not a field path while reading the body of \
-         `build_entry`"
+        "accepted"
     );
+}
+
+#[test]
+fn observing_a_fixed_extent_keeps_a_runtime_subscript_obligation() {
+    let body = "machine measure(rows: @[[u8; 2]; 3], i: u64) -> u64 requires i < 3u64 { rows[i].length }
+        machine entry() { let rows: [[u8; 2]; 3] = [[1u8, 2u8], [3u8, 4u8], [5u8, 6u8]]; let n: u64 = measure(@rows, 1u64); }";
+    let checked = judge(Ok(concrete_array_form(body))).unwrap();
+    assert!(matches!(checked, RouteVerdict::Accepted(_)), "{checked:?}");
+    let unbounded = body.replace("requires i < 3u64", "");
+    let refused = judge(Ok(concrete_array_form(&unbounded))).unwrap();
+    assert!(
+        matches!(refused, RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. }))),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn measuring_an_indexed_array_borrows_no_owned_elements() {
+    let form = concrete_array_form(
+        "data Ticket [linear] { number: u32; }
+         machine entry(rows: @[[Ticket; 1]; 2], i: u64) -> u64
+         requires i < 2u64 ensures result == 1u64 { rows[i].length }",
+    );
+    let checked = judge(Ok(form)).unwrap();
+    assert!(matches!(checked, RouteVerdict::Accepted(_)), "{checked:?}");
+}
+
+#[test]
+fn measuring_a_case_payload_requires_its_case_at_the_read() {
+    let source = "data Choice { case Filled(slots: [u8; 4]); case Empty; }
+        machine entry(choice: @Choice) -> u64 { choice.slots.length }";
+    let refused = judge(Ok(concrete_array_form(source))).unwrap();
+    assert!(
+        matches!(refused, RouteVerdict::Rejected { .. }),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_fixed_array_measurement_authenticates_its_actual_carrier_and_access() {
+    let form = concrete_array_form(
+        "data Pair { left: u32; right: u32; }
+         machine entry(values: @[u32; 2], pair: @Pair) -> u64 { values.length }",
+    );
+    let RouteVerdict::Accepted(accepted) = judge(Ok(form)).unwrap() else {
+        panic!("an array's own extent should check");
+    };
+    let module = &accepted.elaboration.module;
+    let closed = terminal_codec::ClosedTerminalModule::new(module.clone()).unwrap();
+    terminal_codec::ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes()).unwrap();
+    use terminal_psi::StructuralAccess::{SharedBorrow, WriteOnlyBorrow};
+    for (use_record, requested, available, expected) in [
+        (true, SharedBorrow, SharedBorrow, "another storage shape"),
+        (false, WriteOnlyBorrow, SharedBorrow, "readable storage"),
+        (false, SharedBorrow, WriteOnlyBorrow, "requested read"),
+    ] {
+        let mut forged = module.clone();
+        let machine = &mut forged.machines[0];
+        let pair = machine.structural_parameters[1].place;
+        let source = machine
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.operations)
+            .find_map(|op| {
+                if let terminal_psi::OperationKind::FixedArrayLength { source } = &mut op.kind {
+                    Some(source)
+                } else {
+                    None
+                }
+            })
+            .expect("the fixed-array read retains its checked receiver");
+        source.access = requested;
+        if use_record {
+            source.place = pair;
+        }
+        machine.structural_parameters[0].access = available;
+        let bytes = terminal_codec::ClosedTerminalModule::new(forged).unwrap();
+        let error =
+            terminal_codec::ClosedTerminalModule::from_semantic_bytes(bytes.semantic_bytes())
+                .expect_err("the reader must authenticate the observed array");
+        assert!(error.to_string().contains(expected), "{error}");
+    }
 }
 
 fn rigid_array_form(text: &str) -> crate::lowering::Elaboration {
     let typed =
-        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(text), &[], &[]).unwrap();
+        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(text), &[], &[])
+            .unwrap();
     let entry = super::boundary_calls::entry(typed.trees());
     crate::lowering::elaborate_generic(typed.trees(), entry).unwrap()
 }
@@ -126,7 +206,8 @@ fn a_rigid_array_extent_cannot_name_another_machine_or_an_undeclared_input() {
             rigid_array_form("machine entry<const N: u64>(items: @[u8; N]) -> u64 { N }");
         let extent = form
             .module
-            .types.structural_types
+            .types
+            .structural_types
             .iter_mut()
             .find_map(|declaration| match &mut declaration.shape {
                 terminal_psi::StructuralTypeShape::FixedArray { length, .. } => Some(length),
@@ -143,7 +224,8 @@ fn a_rigid_array_extent_cannot_name_another_machine_or_an_undeclared_input() {
 
 fn array_subject(text: &str) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
     let typed =
-        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(text), &[], &[]).unwrap();
+        crate::preparation::prepare_typed_trees(super::boundary_calls::typed(text), &[], &[])
+            .unwrap();
     let entry = super::boundary_calls::entry(typed.trees());
     crate::judge_compilation(
         crate::lowering::prepare_compilation(
@@ -276,8 +358,7 @@ fn shared_array_inputs_bind_one_consistent_extent_for_structural_specialization(
         "machine entry<const N: u64>(first: @[u8; N], second: @[u8; N], value: u64) -> u64 requires value <= N ensures result <= N { value }",
     );
     let found = discharge(&mut generic, &mut Default::default()).unwrap();
-    let generic_scope =
-        crate::prepare_replay(&mut generic, &mut Default::default()).unwrap();
+    let generic_scope = crate::prepare_replay(&mut generic, &mut Default::default()).unwrap();
     for (first, second, element, admitted) in [
         (0, 0, "u8", true),
         (3, 3, "u8", true),
@@ -287,8 +368,7 @@ fn shared_array_inputs_bind_one_consistent_extent_for_structural_specialization(
         let mut actual = concrete_array_form(&format!(
             "machine entry(first: @[u8; {first}], second: @[{element}; {second}], value: u64) -> u64 requires value <= {first}u64 ensures result <= {first}u64 {{ value }}"
         ));
-        let mut actual_scope =
-            crate::prepare_replay(&mut actual, &mut Default::default()).unwrap();
+        let mut actual_scope = crate::prepare_replay(&mut actual, &mut Default::default()).unwrap();
         let result = crate::reverify_specialization(
             &generic_scope,
             &found,
@@ -614,7 +694,9 @@ requires Count >= 1 {
         .find(|declaration| declaration.id == expected)
         .unwrap();
     let semantic_vocabulary::Proposition::LessThan(
-        semantic_vocabulary::ScalarTerm::IntegerField { path, scalar_type, .. },
+        semantic_vocabulary::ScalarTerm::IntegerField {
+            path, scalar_type, ..
+        },
         _,
     ) = &mut declaration.requires[1]
     else {
@@ -747,7 +829,8 @@ fn const_extent_correspondence_only_treats_explicit_abstract_referents_as_leaves
     );
     let mut concrete = form
         .module
-        .types.structural_types
+        .types
+        .structural_types
         .iter()
         .find(|declaration| {
             matches!(
@@ -761,7 +844,8 @@ fn const_extent_correspondence_only_treats_explicit_abstract_referents_as_leaves
         .unwrap()
         .clone();
     form.module
-        .types.structural_referents
+        .types
+        .structural_referents
         .push(terminal_psi::StructuralReferentIdentity {
             id: unknown,
             identity: concrete.identity,
@@ -773,7 +857,8 @@ fn const_extent_correspondence_only_treats_explicit_abstract_referents_as_leaves
         "a referent row alone grants no opacity"
     );
     form.module
-        .types.structural_referents
+        .types
+        .structural_referents
         .last_mut()
         .unwrap()
         .abstract_opaque = true;
@@ -781,7 +866,8 @@ fn const_extent_correspondence_only_treats_explicit_abstract_referents_as_leaves
     concrete.id = unknown;
     form.module.types.structural_types.push(concrete);
     form.module
-        .types.structural_types
+        .types
+        .structural_types
         .sort_unstable_by_key(|declaration| declaration.id);
     assert!(agrees(&form.module, 1));
     assert!(
@@ -889,14 +975,28 @@ machine entry() -> u64 {
     let grants = source.replace("reaches none", "reaches none\ninvokes Text");
     let valid = array_subject(&grants);
     assert!(valid.iter().all(accepted), "{valid:?}");
-    let missing = array_subject(&grants.replace("invokes Text\ncrashes none\n{", "invokes Other\ncrashes none\n{"));
-    assert!(missing.iter().any(|verdict| matches!(verdict, Ok(RouteVerdict::Rejected { exceeded, .. })
-        if exceeded.iter().any(|row| row.message().contains("synchronous invocation")))), "{missing:?}");
-    let different = source.replace("Size - 1u64] == 0u8", "Size - 1u64] == 7u8")
+    let missing = array_subject(&grants.replace(
+        "invokes Text\ncrashes none\n{",
+        "invokes Other\ncrashes none\n{",
+    ));
+    assert!(
+        missing.iter().any(
+            |verdict| matches!(verdict, Ok(RouteVerdict::Rejected { exceeded, .. })
+        if exceeded.iter().any(|row| row.message().contains("synchronous invocation")))
+        ),
+        "{missing:?}"
+    );
+    let different = source
+        .replace("Size - 1u64] == 0u8", "Size - 1u64] == 7u8")
         .replace("[1, 2, 3, 0]", "[1, 2, 3, 7]");
     let wrong_byte = array_subject(&different);
-    assert!(wrong_byte.iter().any(|verdict| matches!(verdict, Ok(RouteVerdict::Rejected { unproved, .. })
-        if !unproved.is_empty())), "{wrong_byte:?}");
+    assert!(
+        wrong_byte.iter().any(
+            |verdict| matches!(verdict, Ok(RouteVerdict::Rejected { unproved, .. })
+        if !unproved.is_empty())
+        ),
+        "{wrong_byte:?}"
+    );
 }
 
 #[test]
@@ -1040,22 +1140,4 @@ fn a_program_that_never_applies_a_template_requirement_leaves_its_clauses_to_its
             .all(|verdict| matches!(verdict, Ok(RouteVerdict::Accepted(_)))),
         "{verdicts:?}"
     );
-}
-
-#[test]
-fn an_indexed_element_contract_needs_the_count_of_its_own_view() {
-    for (bound, admitted) in [("slot < first.length", true), ("slot < second.length", false)] {
-        let source = format!(
-            "machine entry(first: @[u32], second: @[u32], slot: u64) -> u32
-            requires {bound}
-            requires first[slot] == 7u32
-            {{ 7u32 }}"
-        );
-        let verdict = judge(Ok(concrete_array_form(&source))).unwrap();
-        assert_eq!(
-            matches!(verdict, RouteVerdict::Accepted(_)),
-            admitted,
-            "{verdict:?}"
-        );
-    }
 }

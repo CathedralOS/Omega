@@ -33,11 +33,22 @@ use super::{
 use crate::source_state::TypedTrees;
 use crate::source_state::references::ComputationDependencyRows;
 
+/// The evaluated Product rows available to a source constant. A row becomes
+/// an execution input only if the initializer's checked call graph selects it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ConstantProviderInputs<'a> {
+    pub targets: &'a [&'a str],
+    pub build: &'a [production::provider_choice_inputs::ProviderSelection],
+    pub defaults: &'a [production::provider_choice_inputs::TargetProviderDefaults],
+    pub native_bindings: &'a [production::provider_choice_inputs::NativeBuildSupply],
+}
+
 /// The request whose compile-time values are evaluated, with the custody
 /// every evaluation runs under.
 pub(crate) struct ValueDemand<'request> {
     pub compilation: production::TerminalSourceCompilation<'request>,
     pub layout_scopes: &'request [FixedLayoutTargetScope],
+    pub constant_providers: ConstantProviderInputs<'request>,
     pub authority: Option<Arc<PackageDeclarationScope>>,
     pub source_consent: Option<Arc<dyn InvocationSourceConsent>>,
 }
@@ -155,22 +166,12 @@ pub(super) struct RoundProgram {
 }
 
 impl RoundProgram {
-    fn of(
-        program: &TypedTrees,
-        demand: &ValueDemand<'_>,
-        number: usize,
-    ) -> Result<Self, Vec<Diagnostic>> {
-        let calls = PreparedBuildMachineProgram::prepare_for(
-            program,
-            demand.authority.clone(),
-            demand.compilation.purpose,
-            demand.source_consent.clone(),
-        )?;
-        Ok(Self {
+    fn from_calls(calls: PreparedBuildMachineProgram, number: usize) -> Self {
+        Self {
             number,
             layout_policies: calls.for_layout_policies(),
             calls,
-        })
+        }
     }
 
     /// Counts rounds from zero. A kind that derives data from the round's
@@ -240,11 +241,23 @@ pub(crate) struct EvaluatedValues {
 }
 
 /// Evaluates everything `demand` asks of `program`.
+#[cfg(test)]
 pub(crate) fn evaluate_demanded_values(
     program: &mut TypedTrees,
     demand: &ValueDemand<'_>,
     accounting: &mut SourceCompletionAccounting,
 ) -> Result<EvaluatedValues, Vec<Diagnostic>> {
+    evaluate_demanded_values_with_timings(program, demand, accounting, &mut Default::default())
+}
+
+pub(crate) fn evaluate_demanded_values_with_timings(
+    program: &mut TypedTrees,
+    demand: &ValueDemand<'_>,
+    accounting: &mut SourceCompletionAccounting,
+    timings: &mut crate::CompileTimings,
+) -> Result<EvaluatedValues, Vec<Diagnostic>> {
+    use artifacts::compile_timings::StageMeta;
+    let start = timings.is_enabled().then(std::time::Instant::now);
     super::constants::retain_evaluation_entries(program)?;
     // Finding the demanded values changes no declaration's dependencies (a
     // layout demand only refreshes refusal rows), so one inventory of them
@@ -264,19 +277,66 @@ pub(crate) fn evaluate_demanded_values(
         &dependencies,
     )?;
     let mut plans = super::domain_access_plans::AccessPlans::demanded(program, &demanded);
-    let mut arguments = super::constants::Arguments::demanded(program, &demanded);
+    let mut arguments =
+        super::constants::Arguments::demanded(program, &demanded, demand.constant_providers);
     let mut initializers = super::constants::Initializers::demanded(
         program,
         &demanded,
         demand.layout_scopes,
+        demand.constant_providers,
         &dependencies,
+    )?;
+    let mut non_layout_holders = Vec::new();
+    for kind in [&plans as &dyn DemandedValues, &arguments, &initializers] {
+        for value in 0..kind.len() {
+            non_layout_holders.extend_from_slice(kind.holders(value));
+        }
+    }
+    if let Some(start) = start {
+        timings.add_completed(
+            StageMeta::new(
+                "preparation / discover values",
+                "TypedTrees",
+                "DemandedValues",
+            ),
+            start.elapsed().as_micros(),
+        );
+    }
+    let first_program = timings.record_result(
+        StageMeta::new(
+            "preparation / check layout policies",
+            "PolicyCalls",
+            "CheckedPolicies",
+        ),
+        || {
+            Ok::<_, Vec<Diagnostic>>(if layouts.len() == 0 {
+                None
+            } else {
+                let mut bootstrap = PreparedBuildMachineProgram::prepare_for(
+                    program,
+                    demand.authority.clone(),
+                    demand.compilation.purpose,
+                    demand.source_consent.clone(),
+                )?;
+                let precompiled = layouts.precompile_plans(
+                    program,
+                    &bootstrap,
+                    &non_layout_holders,
+                    &dependencies,
+                );
+                bootstrap.precompile_layout_policies(precompiled);
+                Some(bootstrap)
+            })
+        },
     )?;
     settle_in_demand_order(
         program,
         demand,
         &mut [&mut layouts, &mut plans, &mut arguments, &mut initializers],
         dependencies,
+        first_program,
         accounting,
+        timings,
     )?;
     let mut inputs = arguments.into_inputs();
     let (constants, constant_reaches) = initializers.into_inputs();
@@ -291,28 +351,54 @@ fn key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
 
-/// Every declaration reachable from `start` through the declarations each
-/// one names (`rows`, sorted by declaration), sorted.
-fn reached(
+/// Read every reached declaration for source attribution, and record which
+/// ones the computation uses. A reflected declaration contributes its identity;
+/// its body and signature do not order the caller after their evaluated values.
+fn computation_reach(
     program: &TypedTrees,
-    rows: &[(SymbolHandle, Vec<SymbolHandle>)],
+    dependencies: &ComputationDependencyRows,
     start: &[SymbolHandle],
-) -> Vec<SymbolHandle> {
+) -> (Vec<SymbolHandle>, Vec<SymbolHandle>) {
+    let rows = dependencies.rows();
     let mut pending = start.to_vec();
-    let mut reached = Vec::new();
-    while let Some(symbol) = pending.pop() {
+    let mut described = Vec::new();
+    let mut source = Vec::new();
+    let mut executed = Vec::new();
+    // Drain executed dependencies before described ones. A declaration reached
+    // both ways is visited once, with all of its computational dependencies.
+    while let Some((symbol, executes)) = pending
+        .pop()
+        .map(|symbol| (symbol, true))
+        .or_else(|| described.pop().map(|symbol| (symbol, false)))
+    {
         if !program.symbols.symbols().nodes().is_valid(symbol) {
             continue;
         }
         let symbol = program.refusal_declaration(symbol);
-        if let Err(position) = reached.binary_search_by_key(&key(symbol), |symbol| key(*symbol)) {
-            reached.insert(position, symbol);
-            if let Ok(index) = rows.binary_search_by_key(&key(symbol), |(symbol, _)| key(*symbol)) {
-                pending.extend(rows[index].1.iter().copied());
+        let Err(position) = source.binary_search_by_key(&key(symbol), |symbol| key(*symbol)) else {
+            continue;
+        };
+        source.insert(position, symbol);
+        if executes {
+            executed.push(symbol);
+        }
+        if let Ok(index) = rows.binary_search_by_key(&key(symbol), |(symbol, _)| key(*symbol)) {
+            let only_described = dependencies.described_dependencies(symbol);
+            for &edge in &rows[index].1 {
+                if executes
+                    && only_described
+                        .binary_search_by_key(&key(edge), |symbol| key(*symbol))
+                        .is_err()
+                {
+                    pending.push(edge);
+                } else {
+                    described.push(edge);
+                }
             }
         }
     }
-    reached
+    executed.sort_unstable_by_key(|symbol| key(*symbol));
+    (source, executed)
 }
 
 /// Evaluates every value of `kinds` once, each after the values it waits for.
@@ -328,7 +414,9 @@ fn settle_in_demand_order(
     demand: &ValueDemand<'_>,
     kinds: &mut [&mut dyn DemandedValues],
     dependencies: ComputationDependencyRows,
+    mut first_program: Option<PreparedBuildMachineProgram>,
     accounting: &mut SourceCompletionAccounting,
+    timings: &mut crate::CompileTimings,
 ) -> Result<(), Vec<Diagnostic>> {
     // A value's position in the order, as its kind and its number there.
     let places = kinds
@@ -341,9 +429,10 @@ fn settle_in_demand_order(
     }
     let mut reads = Vec::with_capacity(places.len());
     for &(kind, value) in &places {
-        let reached = reached(program, dependencies.rows(), kinds[kind].roots(value));
-        kinds[kind].reaches(program, value, &reached);
-        reads.push(reached);
+        let (source, executed) =
+            computation_reach(program, &dependencies, kinds[kind].roots(value));
+        kinds[kind].reaches(program, value, &source);
+        reads.push(executed);
     }
     drop(dependencies);
     let mut order = {
@@ -355,12 +444,15 @@ fn settle_in_demand_order(
             .iter()
             .map(|&(kind, _)| kinds[kind].waits_for_itself())
             .collect::<Vec<_>>();
-        DemandOrder::new(&holders, &reads, &waits_for_itself)
+        DemandOrder::with_dependencies(&holders, &reads, &waits_for_itself, |_, _, _| true)
     };
     drop(reads);
     // Every round holds at least one value and settles each value it holds,
     // and a round with no value refuses the request. So the loop takes at
     // most `places.len()` rounds, and no value is evaluated twice.
+    let shared_layouts = first_program
+        .as_ref()
+        .and_then(PreparedBuildMachineProgram::shared_layouts);
     for number in 0.. {
         let round = match order.next_round() {
             Round::Finished => break,
@@ -369,7 +461,18 @@ fn settle_in_demand_order(
             }
             Round::Evaluate(round) => round,
         };
-        let mut judged = RoundProgram::of(program, demand, number)?;
+        // The bootstrap and the first round read the same typed declarations.
+        let calls = match first_program.take() {
+            Some(calls) => calls,
+            None => PreparedBuildMachineProgram::prepare_for(
+                program,
+                demand.authority.clone(),
+                demand.compilation.purpose,
+                demand.source_consent.clone(),
+            )?
+            .with_shared_layouts(shared_layouts.clone()),
+        };
+        let mut judged = RoundProgram::from_calls(calls, number);
         // Each kind names the calls its values in this round will make
         // before any of them is evaluated.
         let mut demands: Vec<_> = round
@@ -388,21 +491,56 @@ fn settle_in_demand_order(
         for family in demands.chunk_by_mut(|a, b| a.kind == b.kind) {
             kinds[family[0].kind].plan_round(family, &judged, program);
         }
+        let share_start = timings.is_enabled().then(std::time::Instant::now);
         judged.share_calls(
             demands
                 .iter()
                 .filter_map(|demand| demand.call.clone())
                 .collect(),
         );
+        if let Some(start) = share_start {
+            timings.add_completed(
+                artifacts::compile_timings::StageMeta::new(
+                    "preparation / share round callers",
+                    "PlannedCalls",
+                    "RoundCallers",
+                ),
+                start.elapsed().as_micros(),
+            );
+        }
         let mut served = false;
         // Keep at most one checked invocation per available worker before
         // installing results. Each job checks its own entry. Execution and
         // refusal reporting follow the same order as on a single worker.
         for batch in demands.chunks(worker_budget::current_workers()) {
+            let start = timings.is_enabled().then(std::time::Instant::now);
             let results = judged.judge_batch(batch, kinds);
+            if let Some(start) = start {
+                timings.add_completed(
+                    artifacts::compile_timings::StageMeta::new(
+                        "preparation / judge value calls",
+                        "PlannedCalls",
+                        "JudgedCalls",
+                    ),
+                    start.elapsed().as_micros(),
+                );
+            }
             for (demand, call) in batch.iter().zip(results) {
                 let (kind, value) = (demand.kind, demand.value);
-                kinds[kind].evaluate(value, &judged, call, program, accounting)?;
+                let phase = [
+                    "preparation / execute layouts",
+                    "preparation / evaluate access plans",
+                    "preparation / evaluate const arguments",
+                    "preparation / evaluate initializers",
+                ][kind];
+                timings.record_result(
+                    artifacts::compile_timings::StageMeta::new(
+                        phase,
+                        "DemandedValue",
+                        "EvaluatedValue",
+                    ),
+                    || kinds[kind].evaluate(value, &judged, call, program, accounting),
+                )?;
                 served |= kinds[kind].serves_recorded_requests();
                 order.settle(demand.position);
             }

@@ -99,7 +99,8 @@ fn module() -> TerminalModule {
         });
     for (descriptor, selected) in [(1, 3), (2, 4), (3, 5)] {
         module
-            .execution.callables
+            .execution
+            .callables
             .descriptors
             .push(TerminalMachineDescriptor {
                 id: descriptor_id(descriptor),
@@ -455,20 +456,23 @@ fn saved_callee_uses_its_read_cut_after_an_overlapping_write() {
     let mut module = module();
     let carrier = StructuralTypeId::new(1).unwrap();
     let home = PlaceId::new(1).unwrap();
-    module.types.structural_types.push(StructuralTypeDeclaration {
-        declaration_identity: Default::default(),
-        id: carrier,
-        identity: TerminalIdentityIndex(10),
-        requires: Vec::new(),
-        quotient_carrier: None,
-        owns_linear_claim: false,
-        no_code_affine_cleanup: true,
-        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-        descriptor_cleanup: true,
-        nominal_cleanup: None,
-        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Callable(contract_id())),
-        scalar_restriction: None,
-    });
+    module
+        .types
+        .structural_types
+        .push(StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: carrier,
+            identity: TerminalIdentityIndex(10),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: true,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Callable(contract_id())),
+            scalar_restriction: None,
+        });
     let mut entry = machine(1);
     entry
         .structural_parameters
@@ -633,8 +637,12 @@ fn service_summary_module() -> TerminalModule {
 #[test]
 fn body_service_summary_closes_cycles_without_counting_unused_constructed_code() {
     let mut module = service_summary_module();
-    module.machines[0].published_service_ceiling =
-        module.interfaces.services.iter().map(|row| row.id).collect();
+    module.machines[0].published_service_ceiling = module
+        .interfaces
+        .services
+        .iter()
+        .map(|row| row.id)
+        .collect();
     module.machines[0].blocks[0].operations = vec![select(1, 1, 1), direct_call(2, 2, Vec::new())];
     module.machines[1].blocks[0].operations = vec![
         direct_call(1, 1, Vec::new()),
@@ -671,8 +679,9 @@ fn body_service_summary_closes_cycles_without_counting_unused_constructed_code()
 #[test]
 fn body_service_summary_retains_the_full_unknown_callable_ceiling() {
     let mut module = service_summary_module();
-    module.execution.callables.contracts[0].envelope.service_reach =
-        vec![ServiceId::new(1).unwrap(), ServiceId::new(2).unwrap()];
+    module.execution.callables.contracts[0]
+        .envelope
+        .service_reach = vec![ServiceId::new(1).unwrap(), ServiceId::new(2).unwrap()];
     module.machines[0].parameters.push(value(1));
     module.machines[0]
         .parameter_order
@@ -784,9 +793,11 @@ fn boundary_service_reach_accepts_checked_mutable_view_presentation() {
     let reach = crate::body_services::body_service_reaches(&module, &[]).unwrap();
     assert_eq!(reach.get(machine_id(1)).unwrap(), &[parent, service]);
     let mut bounded = module.clone();
-    bounded.types.structural_types[0].shape = StructuralTypeShape::ByteSequence(
-        terminal_psi::ByteSequenceCarrier::BoundedView { access: Some(StructuralAccess::MutableBorrow), capacity: 16 }
-    );
+    bounded.types.structural_types[0].shape =
+        StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BoundedView {
+            access: Some(StructuralAccess::MutableBorrow),
+            capacity: 16,
+        });
     assert!(crate::body_services::body_service_reaches(&bounded, &[]).is_err());
     // A shared descriptor cannot supply this boundary's mutable argument.
     module.types.structural_types[0] =

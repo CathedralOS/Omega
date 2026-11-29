@@ -107,63 +107,72 @@ pub(super) fn is_level_type_reference(
     )
 }
 
-/// Only the imported foundation sorts can bind a mathematical type.
-fn sort_argument(
+pub(super) fn sort_level(
     typed: &crate::source_state::TypedTrees,
-    reference: TypeReferenceHandle,
-) -> Option<(FixedCoreDeclaration, &TypeReferenceNode)> {
-    let types = &typed.type_reference_table;
-    if !types.contains_type_reference(reference) {
-        return None;
-    }
-    let TypeReferenceNode::Generic {
-        base_symbol,
-        arguments,
-        lifetime_arguments,
-        ..
-    } = types.type_reference(reference)
-    else {
-        return None;
+    argument: &TypeReferenceNode,
+    binders: &[SymbolHandle],
+) -> Option<mathematical_kernel::Level> {
+    use mathematical_kernel::Level;
+    let parameter = |symbol| {
+        binders
+            .iter()
+            .position(|&binder| binder == symbol)
+            .map(|index| Level::Parameter(index as u32))
     };
-    let sort = typed
-        .symbols
-        .fixed_core_declaration_for_symbol(*base_symbol)?;
-    if !matches!(
-        sort,
-        FixedCoreDeclaration::Strict | FixedCoreDeclaration::Type
-    ) || !lifetime_arguments.is_empty()
-    {
-        return None;
+    fn expression_level(
+        typed: &crate::source_state::TypedTrees,
+        handle: ExpressionHandle,
+        parameter: &impl Fn(SymbolHandle) -> Option<Level>,
+    ) -> Option<Level> {
+        let expressions = &typed.expression_table;
+        if !expressions.expression_is_valid(handle) {
+            return None;
+        }
+        match expressions.expression(handle) {
+            ExpressionNode::Integer(n) => {
+                Some(Level::Constant(u32::try_from(n.value_u64()?).ok()?))
+            }
+            ExpressionNode::Name(path) => parameter(path.symbol),
+            ExpressionNode::Call(call) => {
+                let function = typed
+                    .symbols
+                    .builtin_function_for_symbol(call.target_symbol)?;
+                let arguments = expressions.expression_handles(call.arguments);
+                let level = |child| expression_level(typed, child, parameter);
+                match (function, arguments) {
+                    (BuiltinFunction::LevelMaximum, [a, b]) => Some(level(*a)?.maximum(level(*b)?)),
+                    (BuiltinFunction::LevelSuccessor, [a]) => level(*a)?.successor(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
-    let [argument] = types.type_reference_handles(*arguments) else {
-        return None;
-    };
-    types
-        .contains_type_reference(*argument)
-        .then(|| (sort, types.type_reference(*argument)))
+    match argument {
+        TypeReferenceNode::Named { symbol, .. } => parameter(*symbol),
+        TypeReferenceNode::ConstExpression(expression) => {
+            expression_level(typed, *expression, &parameter)
+        }
+        _ => None,
+    }
 }
 
-fn closed_level(
+pub(super) fn closed_level(
     typed: &crate::source_state::TypedTrees,
     argument: &TypeReferenceNode,
 ) -> Option<u32> {
-    let TypeReferenceNode::ConstExpression(expression) = argument else {
-        return None;
-    };
-    if !typed.expression_table.expression_is_valid(*expression) {
-        return None;
+    match sort_level(typed, argument, &[])? {
+        mathematical_kernel::Level::Constant(level) => Some(level),
+        _ => None,
     }
-    let ExpressionNode::Integer(level) = typed.expression_table.expression(*expression) else {
-        return None;
-    };
-    u32::try_from(level.value_u64()?).ok()
 }
 
 pub(super) fn universe(
     typed: &crate::source_state::TypedTrees,
     reference: TypeReferenceHandle,
 ) -> Option<u32> {
-    let (FixedCoreDeclaration::Type, argument) = sort_argument(typed, reference)? else {
+    let (FixedCoreDeclaration::Type, argument) = typed.mathematical_sort_argument(reference)?
+    else {
         return None;
     };
     closed_level(typed, argument)
@@ -174,7 +183,7 @@ pub(super) fn type_reference_sort_with_levels(
     reference: TypeReferenceHandle,
     level_binders: &[SymbolHandle],
 ) -> Option<FixedCoreDeclaration> {
-    let (sort, argument) = sort_argument(typed, reference)?;
+    let (sort, argument) = typed.mathematical_sort_argument(reference)?;
     let valid = match argument {
         TypeReferenceNode::Named { symbol, .. } => level_binders.contains(symbol),
         _ => closed_level(typed, argument) == Some(0),
@@ -197,7 +206,7 @@ pub(super) fn mathematical_sort_with_levels(
 }
 
 impl<'t> Program<'t> {
-    fn mathematical_definition(
+    pub(super) fn mathematical_definition(
         &self,
         symbol: SymbolHandle,
     ) -> Option<(usize, &'t MathematicalDefinition)> {
@@ -417,8 +426,8 @@ impl<'t> Program<'t> {
                                 _ => None,
                             })
                             .chain(identity.float_sources())
-                            .map(|term| (parameter.symbol, term.clone()));
-                        self.retain_call_arguments(id, scalars)?;
+                            .cloned();
+                        self.retain_term_formation(id, scalars)?;
                     }
                     MathematicalPredicateBody::Proposition(_)
                         if parameter.relevance == language_core::BindingRelevance::Relevant => {}
@@ -865,7 +874,7 @@ impl<'t> Program<'t> {
         Ok(binders)
     }
 
-    fn predicate_result(
+    pub(crate) fn predicate_result(
         &self,
         definition: &MathematicalDefinition,
     ) -> Option<FixedCoreDeclaration> {
@@ -1056,6 +1065,7 @@ mod address_context_tests {
                     operator: BinaryOperator::Add,
                     right: length,
                     policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
                     negation: false,
                 }));
         let body = typed
@@ -1065,6 +1075,7 @@ mod address_context_tests {
                 operator: BinaryOperator::LessOrEqual,
                 right: bound,
                 policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                policy_operands: None,
                 negation: false,
             }));
         let base = name(&mut typed, parameters[1][0], "base");

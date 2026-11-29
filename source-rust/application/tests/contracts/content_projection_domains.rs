@@ -43,6 +43,33 @@ machine retain(input: Region in Owned) -> Region in Owned { input }
 machine main() {}"#;
 
 #[test]
+fn a_content_projector_covers_each_carrier_lifetime_independently() {
+    let source = FIELD_PROJECTION
+        .replace("data Region {", "data Region<'left, 'right> {")
+        .replace(
+            "Owned::measure(subject: @Region)",
+            "Owned::measure<'a, 'b>(subject: @Region<'a, 'b>)",
+        )
+        .replace("::Content<Region,", "::Content<Region<'a, 'b>,")
+        .replace(
+            "retain(input: Region in Owned) -> Region in Owned",
+            "retain<'a, 'b>(input: Region<'a, 'b> in Owned) -> Region<'a, 'b> in Owned",
+        );
+    let (output, report) = program::invoke(&source, &["--check"]);
+    assert!(output.status.success(), "{report}");
+
+    let narrower = source
+        .replace("subject: @Region<'a, 'b>", "subject: @Region<'a, 'a>")
+        .replace("::Content<Region<'a, 'b>,", "::Content<Region<'a, 'a>,");
+    let (output, report) = program::invoke(&narrower, &["--check"]);
+    assert!(
+        !output.status.success()
+            && report.contains("content projection signature must match its declaring carrier"),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_content_projection_retains_the_selected_unit_and_its_subject_field() {
     let (output, report) =
         program::invoke(FIELD_PROJECTION, &["psi", "inspect", "--machine", "retain"]);

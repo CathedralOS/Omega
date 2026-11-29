@@ -86,3 +86,29 @@ fn complementary_guards_cover_values_and_transitions() {
         );
     }
 }
+
+#[test]
+fn a_value_pattern_and_its_equality_guard_use_the_same_entry_fact() {
+    let source = r#"machine select(value: u64) -> u64
+requires value == 7u64 {
+    match value { 7u64 -> 31u64 }
+}
+machine main() crashes Trap {
+    transition select(7u64) == 31u64 { true -> {}, false -> { crash Trap; } }
+}
+"#;
+    for complete in [
+        source.to_owned(),
+        source.replace("match value { 7u64", "match { value == 7u64"),
+    ] {
+        observations::assert_silent_return(|| project(&complete), INPUTS);
+    }
+    let uncovered = source.replace("7u64 -> 31u64", "6u64 -> 31u64");
+    let (output, report) = observations::run(&project(&uncovered), &["--check"], INPUTS);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove the last guard covers every remaining arrival")
+            && report.contains("main.omg:3:"),
+        "{report}"
+    );
+}

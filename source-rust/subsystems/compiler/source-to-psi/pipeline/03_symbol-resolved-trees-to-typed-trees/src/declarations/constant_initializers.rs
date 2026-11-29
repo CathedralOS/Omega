@@ -17,6 +17,18 @@ pub(crate) fn retain_entry(
     if constant.evaluated_value.is_some() || constant.pending_target_observation {
         return Ok(());
     }
+    if let Some((_, value)) = program
+        .named_record_constant_value(&constant)
+        .map_err(|reason| {
+            Diagnostic::error(reason).with_source_span(constant.initializer_source_span)
+        })?
+    {
+        let declared = program.tables.const_declarations.get_mut(declaration);
+        declared.evaluated_value =
+            Some(numeric_literals::EvaluatedConstant::Encoded(value.encoding));
+        declared.materialized_initializer = declared.authored_initializer;
+        return Ok(());
+    }
     if !program
         .expression_table
         .expression_is_valid(constant.materialized_initializer)

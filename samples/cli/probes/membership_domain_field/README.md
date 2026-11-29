@@ -1,10 +1,3 @@
 # membership_domain_field
 
-First sample with a slice-predicate domain gating a data
-field: `domain [u8]::NonEmpty(bytes) requires
-non_empty(bytes)` + `data Message requires text in NonEmpty` —
-the `"omega"` literal's bytes establish the otherwise
-zero-invalid gate at construction.
-
-Compile-checked only: no standard-library dependency and no
-`Main::exit` — run a check target, not native.
+Constructing `Message` requires its borrowed `text` field to hold at least one byte. The `NonEmpty` domain uses the core `non_empty` predicate to check that requirement. The literal `"omega"` satisfies it, and the entry returns without printing. Replacing the literal with `""` makes construction fail the requirement.

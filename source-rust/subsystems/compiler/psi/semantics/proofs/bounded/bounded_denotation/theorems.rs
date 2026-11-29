@@ -385,7 +385,7 @@ pub fn verify_bounded_theorem(
         &mut elaboration.denotation.declarations,
         hypotheses,
     )?;
-    let term = elaboration.node(proof)?;
+    let term = elaboration.theorem_node(proof, &selected, budget)?;
     if proof.conclusion != *goal {
         return Err(BoundedDenotationError::Certificate(
             super::ProofError::CertificateConclusionMismatch(crate::StatementMismatch::between(

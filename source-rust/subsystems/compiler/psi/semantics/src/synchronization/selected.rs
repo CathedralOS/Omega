@@ -38,9 +38,22 @@ impl SelectedCall {
 }
 
 #[derive(Default)]
-pub(super) struct Summaries(Facts<MachineId, Option<SpinWait>>);
+pub(super) struct Summaries {
+    complete: Facts<MachineId, Option<SpinWait>>,
+    leading: Facts<MachineId, Option<(semantic_vocabulary::OperationId, SpinWait)>>,
+}
 
 impl Summaries {
+    pub fn leading_retry(
+        &mut self,
+        module: &TerminalModule,
+        machine: &terminal_psi::TerminalMachine,
+    ) -> Option<&(semantic_vocabulary::OperationId, SpinWait)> {
+        self.leading
+            .get_or_insert_with(machine.id, || super::spin::leading_retry(module, machine))
+            .as_ref()
+    }
+
     pub fn get(
         &mut self,
         module: &TerminalModule,
@@ -51,7 +64,7 @@ impl Summaries {
         let mut visiting = Facts::default();
         let mut current = entry;
         let mut summary = loop {
-            if let Some(known) = self.0.get(&current) {
+            if let Some(known) = self.complete.get(&current) {
                 break known.clone();
             }
             if visiting.insert(current, ()).is_some() {
@@ -61,11 +74,11 @@ impl Summaries {
             let machine = module.machine(current)?;
             let leaf = spin_wait(module, machine);
             if leaf.is_some() {
-                self.0.insert(current, leaf.clone());
+                self.complete.insert(current, leaf.clone());
                 break leaf;
             }
             let Some(forward) = forwarded_wait(module, machine) else {
-                self.0.insert(current, None);
+                self.complete.insert(current, None);
                 break None;
             };
             let callee = forward.callee;
@@ -85,7 +98,7 @@ impl Summaries {
         };
         for (caller, forward) in chain.into_iter().rev() {
             summary = summary.and_then(|wait| forward.apply(wait));
-            self.0.insert(caller, summary.clone());
+            self.complete.insert(caller, summary.clone());
         }
         summary
     }

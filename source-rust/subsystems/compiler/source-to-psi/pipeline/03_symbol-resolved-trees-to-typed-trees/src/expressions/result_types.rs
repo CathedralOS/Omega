@@ -8,7 +8,7 @@ use crate::patterns::data_patterns::{self, NoRecord, Record};
 use crate::source_resolved as resolved;
 use crate::source_resolved::types::TypeReference;
 use crate::source_state as typed;
-use crate::types::type_reference::lower_declared_type;
+use crate::types::type_reference::lower_declared_operand;
 use diagnostics::Diagnostic;
 
 use resolved::expression::{ExpressionHandle, ExpressionNode};
@@ -40,12 +40,13 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
         owner: symbols::SymbolHandle,
         ty: &TypeReference,
     ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
-        lower_declared_type(
+        lower_declared_operand(
             self.source_trees,
             self.typed_trees,
             owner,
             self.type_reference_exposure,
             ty,
+            None,
         )
     }
 

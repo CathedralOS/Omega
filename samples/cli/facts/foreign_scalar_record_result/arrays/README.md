@@ -31,7 +31,7 @@ operation is not a constant initializer.
 
 Every place and the root has a twin at `../invalid_arrays/main.omg`. It removes only the
 outer `Division`'s `[copy]`; `Word` and its byte array stay copyable. The repeated
-whole-value use in `receive` must reject with `holds no value`. All positives declare
+whole-value use in `receive` must reject because the first argument consumed the record. All positives declare
 `Expected exit: 0` and bind all four hosted entries.
 
 ## Portable C provider

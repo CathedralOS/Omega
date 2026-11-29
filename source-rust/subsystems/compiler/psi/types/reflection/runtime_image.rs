@@ -388,7 +388,13 @@ impl SemanticSchemaGraph {
         let nodes = (0..count)
             .map(|index| image_node(image_span(bytes, HEADER_WORDS + index * 2)?))
             .collect::<Result<Vec<_>, String>>()?;
-        let graph = Self::from_nodes(nodes, root, authority)?;
+        let revision_length = usize::try_from(image_word(bytes, 7)?)
+            .map_err(|_| "schema source revision length exceeds this host")?;
+        let start = bytes
+            .len()
+            .checked_sub(revision_length)
+            .ok_or("schema source revision exceeds its image")?;
+        let graph = Self::from_nodes(nodes, root, authority, bytes[start..].to_vec())?;
         // Compare every encoded field, the root and the entire image,
         // including canonical offsets and the original change fingerprint.
         if graph.revision != image_word(bytes, 3)? || graph.runtime_image() != bytes {
@@ -412,6 +418,9 @@ impl SemanticSchemaGraph {
         for (index, node) in self.nodes.iter().enumerate() {
             span(&mut bytes, HEADER_WORDS + index * 2, &record(node));
         }
+        // A zero-length suffix preserves the image of older schema values.
+        word(&mut bytes, 7, self.source_revision.len() as u64);
+        bytes.extend_from_slice(&self.source_revision);
         bytes
     }
 }

@@ -23,7 +23,12 @@ pub(crate) fn normalize(
         .filter_map(|(handle, constraint)| match constraint {
             TypeConstraintNode::Domain(domain) => {
                 let policy = core_policy(syntax, selection, &domain.name)?;
-                Some((handle, policy, domain.name.clone(), domain.arguments.is_empty()))
+                Some((
+                    handle,
+                    policy,
+                    domain.name.clone(),
+                    domain.arguments.is_empty(),
+                ))
             }
             TypeConstraintNode::Named(_) | TypeConstraintNode::ArithmeticDomain(_) => None,
         })
@@ -34,7 +39,8 @@ pub(crate) fn normalize(
                 .type_references
                 .replace_constraint(handle, TypeConstraintNode::ArithmeticDomain(policy));
         } else {
-            diagnostics.push(Diagnostic::error(INDEXED_POLICY).with_source_span(name.source_span()));
+            diagnostics
+                .push(Diagnostic::error(INDEXED_POLICY).with_source_span(name.source_span()));
         }
     }
 
@@ -58,8 +64,10 @@ pub(crate) fn normalize(
     for (handle, mut cast, policy, reference) in casts {
         if cast.form.is_recast() {
             diagnostics.push(
-                Diagnostic::error("a recast re-views a place's bytes and takes no arithmetic domain")
-                    .with_source_span(reference),
+                Diagnostic::error(
+                    "a recast re-views a place's bytes and takes no arithmetic domain",
+                )
+                .with_source_span(reference),
             );
         } else if !cast.semantic_domain_arguments.is_empty() {
             diagnostics.push(Diagnostic::error(INDEXED_POLICY).with_source_span(reference));

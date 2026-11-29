@@ -2,8 +2,8 @@ use super::PayloadMembershipContract;
 use crate::descriptors::descriptor_lifetimes::DescriptorPathSegment;
 use semantic_vocabulary::ValueId;
 use semantic_vocabulary::{
-    CanonicalStructuralPathSegment, Proposition, PropositionContext, ScalarTerm,
-    ScalarType, StructuralPlaceKind,
+    CanonicalStructuralPathSegment, Proposition, PropositionContext, ScalarTerm, ScalarType,
+    StructuralPlaceKind,
 };
 use std::borrow::{Borrow, Cow};
 use terminal_psi::{StructuralDomainDeclaration, StructuralTypeDeclaration};
@@ -58,12 +58,8 @@ pub(crate) fn canonical_path(
             DescriptorPathSegment::FixedIndex(index) => {
                 Some(CanonicalStructuralPathSegment::FixedIndex(*index))
             }
-            DescriptorPathSegment::Case(case) => {
-                Some(CanonicalStructuralPathSegment::Case(*case))
-            }
-            DescriptorPathSegment::Referent => {
-                Some(CanonicalStructuralPathSegment::Referent)
-            }
+            DescriptorPathSegment::Case(case) => Some(CanonicalStructuralPathSegment::Case(*case)),
+            DescriptorPathSegment::Referent => Some(CanonicalStructuralPathSegment::Referent),
             DescriptorPathSegment::RepresentationView { .. }
             | DescriptorPathSegment::RuntimeIndex { .. }
             | DescriptorPathSegment::UnknownContents
@@ -102,8 +98,7 @@ pub(crate) fn observation_type(
     carrier: semantic_vocabulary::StructuralTypeId,
     path: &[DescriptorPathSegment],
 ) -> Option<ScalarType> {
-    let path =
-        crate::descriptors::descriptor_lifetimes::descriptor_path(types, carrier, path)?;
+    let path = crate::descriptors::descriptor_lifetimes::descriptor_path(types, carrier, path)?;
     crate::primitive_read_projection_type(types.iter(), carrier, &path)
 }
 
@@ -196,28 +191,21 @@ pub(crate) fn close_with_shared_requirements<Shared: Borrow<Proposition>>(
                 continue;
             };
             let scalar_type = value.scalar_type();
-            if observation_type(types, contract.carrier, &observation.path)
-                != Some(scalar_type)
-            {
+            if observation_type(types, contract.carrier, &observation.path) != Some(scalar_type) {
                 continue;
             }
             let observed = match scalar_type {
                 ScalarType::Integer(integer) => {
                     ScalarTerm::integer_field_path(predicate.subject, path, integer)
                 }
-                ScalarType::Boolean => {
-                    ScalarTerm::boolean_field_path(predicate.subject, path)
-                }
+                ScalarType::Boolean => ScalarTerm::boolean_field_path(predicate.subject, path),
                 ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => continue,
             };
             equations.push(Proposition::Equal(observed, value.clone()));
         }
         predicate.proposition.visit_scalar_terms(|term| {
-            if let Some(value) =
-                observed_byte_predicate(types, contract, predicate.subject, term)
-            {
-                equations
-                    .push(Proposition::Equal(term.clone(), ScalarTerm::Boolean(value)));
+            if let Some(value) = observed_byte_predicate(types, contract, predicate.subject, term) {
+                equations.push(Proposition::Equal(term.clone(), ScalarTerm::Boolean(value)));
             }
         });
         let checked = proof_admission::check_predicate_denotations_with_value_equalities(
@@ -245,10 +233,7 @@ fn collect_value_types(term: &ScalarTerm, output: &mut Vec<(ValueId, ScalarType)
     });
 }
 
-fn collect_proposition_types(
-    proposition: &Proposition,
-    output: &mut Vec<(ValueId, ScalarType)>,
-) {
+fn collect_proposition_types(proposition: &Proposition, output: &mut Vec<(ValueId, ScalarType)>) {
     proposition.visit_scalar_terms(|term| {
         if let ScalarTerm::Value { id, scalar_type } = term {
             output.push((*id, *scalar_type));
@@ -273,8 +258,7 @@ fn observed_byte_predicate(
     if *root != subject {
         return None;
     }
-    let selected =
-        crate::canonical_structural_path_tip(types.iter(), contract.carrier, path)?;
+    let selected = crate::canonical_structural_path_tip(types.iter(), contract.carrier, path)?;
     let terminal_psi::StructuralTypeShape::FixedArray {
         length: terminal_psi::ArrayExtent::Literal(length),
         ..
@@ -306,12 +290,8 @@ fn observed_byte_predicate(
             return None;
         };
         let byte = match value {
-            semantic_vocabulary::IntegerValue::Unsigned(value) => {
-                u8::try_from(*value).ok()?
-            }
-            semantic_vocabulary::IntegerValue::Signed(value) => {
-                u8::try_from(*value).ok()?
-            }
+            semantic_vocabulary::IntegerValue::Unsigned(value) => u8::try_from(*value).ok()?,
+            semantic_vocabulary::IntegerValue::Signed(value) => u8::try_from(*value).ok()?,
         };
         bytes.push(byte);
     }
@@ -323,15 +303,12 @@ pub(crate) fn terminal_scalar_literal(
     value: ValueId,
 ) -> Option<ScalarTerm> {
     use terminal_psi::OperationKind;
-    if let Some(literal) =
-        index
-            .definitions(value)
-            .find_map(|operation| match operation.kind {
-                OperationKind::BooleanConstant { value } => {
-                    Some(ScalarTerm::Boolean(value))
-                }
-                _ => None,
-            })
+    if let Some(literal) = index
+        .definitions(value)
+        .find_map(|operation| match operation.kind {
+            OperationKind::BooleanConstant { value } => Some(ScalarTerm::Boolean(value)),
+            _ => None,
+        })
     {
         return Some(literal);
     }
@@ -423,8 +400,7 @@ impl<'machine> TerminalScalarExpressions<'machine> {
         use terminal_psi::OperationKind;
         match operation.kind {
             OperationKind::IntegerConstant { value } => {
-                let ScalarType::Integer(scalar_type) =
-                    operation.result.expect_scalar().scalar_type
+                let ScalarType::Integer(scalar_type) = operation.result.expect_scalar().scalar_type
                 else {
                     return Err("integer literal has a noninteger scalar carrier".into());
                 };
@@ -449,9 +425,7 @@ impl<'machine> TerminalScalarExpressions<'machine> {
             .or(
                 crate::proof_bearing_scalar_leaf_semantics(operation, &self.types)
                     .map_err(|reason| {
-                        format!(
-                            "scalar operation has invalid checked semantics: {reason:?}"
-                        )
+                        format!("scalar operation has invalid checked semantics: {reason:?}")
                     })?
                     .map(|semantics| semantics.result_equation().clone()),
             );
@@ -461,10 +435,8 @@ impl<'machine> TerminalScalarExpressions<'machine> {
         })
     }
 
-    pub(crate) fn expression(
-        &self,
-        value: semantic_vocabulary::ValueId,
-    ) -> Option<ScalarTerm> {
+    /// Expand a scalar through its checked defining operations, retaining opaque SSA leaves.
+    pub fn expression(&self, value: semantic_vocabulary::ValueId) -> Option<ScalarTerm> {
         let index = &self.index;
         let types = &self.types;
         scalar_payload_expression(value, &|value| {

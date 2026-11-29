@@ -1,7 +1,6 @@
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{
-    IntegerMathTerm, Proposition, ScalarRefinement, ScalarTerm, ScalarType,
-    StructuralTypeId,
+    IntegerMathTerm, Proposition, ScalarRefinement, ScalarTerm, ScalarType, StructuralTypeId,
 };
 use terminal_psi::{
     StructuralDomainDeclaration, StructuralDomainPredicate, StructuralFieldType,
@@ -77,9 +76,7 @@ fn bind_subject(
                 term => pending.extend(term.operands_mut().into_iter().map(Pending::Math)),
             },
             Pending::Scalar(term) => {
-                if term.field_version()
-                    == Some(semantic_vocabulary::ContentPlaceVersion::Entry)
-                {
+                if term.field_version() == Some(semantic_vocabulary::ContentPlaceVersion::Entry) {
                     return None;
                 }
                 let observed = match term {

@@ -101,42 +101,42 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
 
     // Verify idx0 == 0.
     transition idx0 == 0 {
-        true -> check_idx2(main, idx2, v0, v2, v1),
-        _ -> bad_idx0(main)
+        true -> block check_idx2(main, idx2, v0, v2, v1),
+        _ -> block bad_idx0(main)
     }
 
     machine bad_idx0(main: @mutable Main) {
         |console|::Console::write_line("FAIL: pick(0) returned wrong index -- expected 0 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
     machine check_idx2(main: @mutable Main, idx2: i32, v0: i32, v2: i32, v1: i32) {
         transition idx2 == 4 {
-            true -> check_v0(main, v0, v2, v1),
-            _ -> bad_idx2(main)
+            true -> block check_v0(main, v0, v2, v1),
+            _ -> block bad_idx2(main)
         }
     }
 
     machine bad_idx2(main: @mutable Main) {
         |console|::Console::write_line("FAIL: pick(2) returned wrong index -- expected 4 (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 
     machine check_v0(main: @mutable Main, v0: i32, v2: i32, v1: i32) {
         transition v0 == 3 {
-            true -> compute_result(main, v0, v2, v1),
-            _ -> bad_v0(main)
+            true -> block compute_result(main, v0, v2, v1),
+            _ -> block bad_v0(main)
         }
     }
 
     machine bad_v0(main: @mutable Main) {
         |console|::Console::write_line("FAIL: read_at(idx0) returned wrong value -- expected table[0] == 3 (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
 
@@ -147,22 +147,22 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
         // keep every intermediate result inside i64.
         let result: i64 = (v2 as i64) + (v1 as i64) - (v0 as i64) - 1;
         transition result == 70 {
-            true -> good(main),
-            _ -> bad_result(main)
+            true -> block good(main),
+            _ -> block bad_result(main)
         }
     }
 
     machine bad_result(main: @mutable Main) {
         |console|::Console::write_line("FAIL: v2 + v1 - v0 - 1 != 70 -- lookup arithmetic wrong (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(74);
     }
 
     machine good(main: @mutable Main) {
         |console|::Console::write_line("PASS: 60 + 14 - 3 - 1 == 70 from call-driven lookups (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause);
+        _ = block |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 }

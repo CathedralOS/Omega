@@ -2870,10 +2870,6 @@ pub(crate) mod program {
                 #[cfg(test)]
                 ProgramStorage::Fixture(_) => return Err(refusal()),
             };
-            let root = view.module().entry.ok_or_else(refusal)?;
-            admitted
-                .require_invocation(view, admitted.target(), root)
-                .map_err(|_| refusal())?;
             installation
                 .require_compiler_evaluation(view, admitted, request.scalar_admission)
                 .map_err(|_| refusal())?;
