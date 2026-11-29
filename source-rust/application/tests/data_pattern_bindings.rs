@@ -156,3 +156,27 @@ machine main() {{ choose(true, {argument}); }}
         "{report}"
     );
 }
+
+#[test]
+fn a_value_match_reads_a_borrowed_case_only_on_the_selected_row() {
+    const COMMAND: &str = include_str!("fixtures/patterns/run/borrowed_command_match/main.omg");
+    program::assert_silent_return(COMMAND);
+    let last = "(_, Command::Operation::CountUsers) -> 1u64,";
+    assert_eq!(COMMAND.matches(last).count(), 1);
+    let uncovered = COMMAND.replace(last, "");
+    let (output, report) = program::invoke(&uncovered, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove the last guard covers every remaining arrival"),
+        "{report}"
+    );
+}
+
+#[test]
+fn dispatch_in_a_value_and_a_transition_evaluates_the_same_subjects_once() {
+    let source = MULTI_SUBJECT
+        .replace("transition (", "match (")
+        .replace("    machine answer(v: u64) -> u64 { v }", "")
+        .replace("    machine answer(value: u64) -> u64 { value }", "");
+    program::assert_silent_return(&source.replace("answer(", "("));
+}

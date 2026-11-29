@@ -1278,23 +1278,38 @@ pub(crate) mod capture_product_operands {
                     .with_source_span(span));
                 }
                 Source::Match(value) => {
-                    let subject = self.expression(value.subject)?;
-                    let capture = self.capture_subject(value.capture)?;
+                    let table = resolved_expressions(source);
+                    if table.match_captures(*value).is_empty() {
+                        return Err(Diagnostic::error(
+                            "a match without a subject cannot be a designated static operand",
+                        )
+                        .with_source_span(span));
+                    }
+                    let captures = table
+                        .match_captures(*value)
+                        .iter()
+                        .map(|&capture| self.capture_subject(capture))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let subjects = self.graph.match_captures.insert_many(captures);
                     let arms = resolved_expressions(source)
                         .match_arms(value.arms)
                         .iter()
                         .map(|arm| {
-                            let pattern = self.pattern(arm.pattern)?;
+                            let patterns = table
+                                .match_patterns(arm.patterns)
+                                .iter()
+                                .map(|&pattern| self.pattern(pattern))
+                                .collect::<Result<Vec<_>, _>>()?;
                             Ok(ProductMatchArm {
-                                pattern,
+                                patterns: self.graph.match_patterns.insert_many(patterns),
+                                guard: self.expression(arm.guard)?,
                                 value: self.expression(arm.value)?,
                                 source_span: arm.source_span,
                             })
                         })
                         .collect::<Result<Vec<_>, Diagnostic>>()?;
                     ProductExpressionKind::Match {
-                        subject,
-                        capture,
+                        subjects,
                         arms: self.graph.match_arms.insert_many(arms),
                     }
                 }
@@ -1319,11 +1334,10 @@ pub(crate) mod capture_product_operands {
                 source_expression::MatchPattern::Value(value) => {
                     ProductMatchPattern::Value(self.expression(value)?)
                 }
-                source_expression::MatchPattern::Guard(condition) => {
-                    return Err(Diagnostic::error(
-                        "a match without a subject cannot be a designated static operand",
-                    )
-                    .with_source_span(source.tables.bodies.expressions.source_span(condition)));
+                source_expression::MatchPattern::Destructure(value)
+                    if value.subject_binding.is_valid() =>
+                {
+                    ProductMatchPattern::Wildcard
                 }
                 source_expression::MatchPattern::Destructure(value) => {
                     let head = self.expression(value.head)?;

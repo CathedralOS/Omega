@@ -5405,12 +5405,14 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
         }
         ExpressionKind::Borrow { place, .. } => spans(place, binder, out),
         ExpressionKind::Match {
-            subject,
+            subjects,
             arms,
             default,
             ..
         } => {
-            spans(subject, binder, out);
+            for subject in subjects {
+                spans(&subject.value, binder, out);
+            }
             for (_, arm) in arms {
                 spans(arm, binder, out);
             }

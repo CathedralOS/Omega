@@ -3555,8 +3555,10 @@ fn matching(
 ) -> Expression {
     of_type(
         ExpressionKind::Match {
-            capture: None,
-            subject: Box::new(subject),
+            subjects: vec![crate::lowering::MatchOperand {
+                capture: arena::Handle::from_arena_index(1),
+                value: subject,
+            }],
             arms: arms
                 .into_iter()
                 .map(|(case, arm)| (Selector::Case(CaseSelector::tag(case)), arm))

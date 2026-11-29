@@ -4169,7 +4169,12 @@ pub fn visit_expression(
             visit_expression(program, retained, block.tail);
         }
         ExpressionNode::Match(match_expression) => {
-            visit_expression(program, retained, match_expression.subject);
+            for subject in program
+                .expression_table
+                .match_subject_values(*match_expression)
+            {
+                visit_expression(program, retained, subject);
+            }
             for arm in program.expression_table.match_arms(match_expression.arms) {
                 visit_match_arm(program, retained, arm);
             }
@@ -4291,7 +4296,10 @@ pub fn visit_expression(
 }
 
 fn visit_match_arm(program: &TypedTrees, retained: &mut impl TypedReferences, arm: &TableMatchArm) {
-    visit_match_pattern(program, retained, arm.pattern);
+    for &component in program.expression_table.match_patterns(arm.patterns) {
+        visit_match_pattern(program, retained, component);
+    }
+    visit_expression(program, retained, arm.guard);
     visit_expression(program, retained, arm.value);
 }
 

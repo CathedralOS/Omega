@@ -389,8 +389,10 @@ fn what_the_lane_does_not_serve_yet_on_a_cycle_is_refused_by_name() {
         slots: scalars(vec![u32_type()]),
         statements: vec![returns(expression(
             ExpressionKind::Match {
-                capture: None,
-                subject: Box::new(call(1, vec![slot(0, u32_type())], Some(u32_type()))),
+                subjects: vec![crate::body::MatchOperand {
+                    capture: arena::Handle::from_arena_index(1),
+                    value: call(1, vec![slot(0, u32_type())], Some(u32_type())),
+                }],
                 arms: vec![(Selector::Value(integer(0)), integer(0))],
                 default: Some(Box::new(integer(1))),
             },

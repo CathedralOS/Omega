@@ -1536,9 +1536,11 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                 }
                 for arm in arms.iter().rev() {
                     self.queue_expression(arm.value);
-                    self.queue_expressions(table.match_pattern_dependencies(arm.pattern));
+                    self.queue_expressions(table.match_row_dependencies(arm));
                 }
-                self.queue_expression(dispatch.subject);
+                for subject in table.match_subject_values(*dispatch) {
+                    self.queue_expression(subject);
+                }
             }
             ExpressionNode::SavedSubject(saved) => {
                 self.queue_expressions([

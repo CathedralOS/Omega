@@ -1474,12 +1474,13 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             }
         }
         E::Match {
-            subject,
+            subjects,
             arms,
             default,
-            ..
         } => {
-            collect_expression(subject, calls);
+            for subject in subjects {
+                collect_expression(&subject.value, calls);
+            }
             for (selector, arm) in arms {
                 if let Some(pattern) = selector.test() {
                     collect_expression(pattern, calls);

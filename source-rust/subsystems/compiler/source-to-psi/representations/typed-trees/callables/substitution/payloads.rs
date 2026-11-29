@@ -684,11 +684,17 @@ impl CallableApplication {
                 expression::ExpressionNode::Match(mut dispatch) => {
                     let mut arms = program.expression_table.match_arms(dispatch.arms).to_vec();
                     for arm in &mut arms {
-                        if let expression::MatchPattern::Destructure(ref mut pattern) = arm.pattern
-                        {
-                            pattern.application_type =
-                                self.type_reference(program, pattern.application_type)?;
+                        let mut components = program
+                            .expression_table
+                            .match_patterns(arm.patterns)
+                            .to_vec();
+                        for component in &mut components {
+                            if let expression::MatchPattern::Destructure(pattern) = component {
+                                pattern.application_type =
+                                    self.type_reference(program, pattern.application_type)?;
+                            }
                         }
+                        arm.patterns = program.expression_table.insert_match_patterns(components);
                     }
                     dispatch.arms = program.expression_table.insert_match_arms(arms);
                     Some(expression::ExpressionNode::Match(dispatch))

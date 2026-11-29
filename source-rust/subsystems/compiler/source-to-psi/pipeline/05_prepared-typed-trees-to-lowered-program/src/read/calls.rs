@@ -5053,17 +5053,21 @@ impl Touches<'_> {
             }
             ExpressionKind::Block { .. } => Ok(!self.lent.is_empty()),
             ExpressionKind::Match {
-                capture,
-                subject,
+                subjects,
                 arms,
                 default,
             } => {
-                if self.expression(subject, changes, captures)? {
-                    return Ok(true);
+                for operand in subjects {
+                    if self.expression(&operand.value, changes, captures)? {
+                        return Ok(true);
+                    }
                 }
-                if let Some(capture) = capture {
-                    captures.push((*capture, subject));
-                }
+                let outer = captures.len();
+                captures.extend(
+                    subjects
+                        .iter()
+                        .map(|operand| (operand.capture, &operand.value)),
+                );
                 let result = (|| {
                     for (selector, arm) in arms {
                         if let Some(pattern) = selector.test()
@@ -5080,9 +5084,7 @@ impl Touches<'_> {
                         None => Ok(false),
                     }
                 })();
-                if capture.is_some() {
-                    captures.pop();
-                }
+                captures.truncate(outer);
                 result
             }
             ExpressionKind::TestMembership {

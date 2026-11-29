@@ -15,7 +15,8 @@ use semantic_vocabulary::{MachineId, ScalarType};
 use terminal_check_tables::Checked;
 
 use super::authority::Access;
-use super::expressions::{case_test_of, same_computation};
+use super::dispatch::case_test_of;
+use super::expressions::same_computation;
 use super::{Program, Slot, crash_cause};
 use crate::body::{CaseSelector, Expression, ExpressionKind, Statement, Target, ValueType};
 use crate::{SourceOrigin, Unserved};
@@ -195,7 +196,7 @@ impl Program<'_> {
                 selector
                     .condition
                     .map(|value| *value)
-                    .unwrap_or_else(|| case_test_of(&subject, selector.case)),
+                    .unwrap_or_else(|| case_test_of(&subject, selector.case, source)),
             ));
         }
         if !self.data_type(id, record.record())?.cases().is_empty() {
@@ -371,7 +372,7 @@ impl Program<'_> {
                         guard,
                         Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
                     )?;
-                    if !same_computation(&guard, &case_test_of(&read, case.case))
+                    if !same_computation(&guard, &case_test_of(&read, case.case, guard.source))
                         && !case
                             .condition
                             .as_deref()
