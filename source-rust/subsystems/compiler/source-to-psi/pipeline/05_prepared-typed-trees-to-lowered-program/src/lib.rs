@@ -2579,10 +2579,21 @@ fn finish_storage(
     let module = &mut elaboration.module;
     let tables = &mut elaboration.tables;
     let sources = &mut elaboration.sources;
-    sum_disposal::expand_unmatched_sums(module, tables, sources)?;
-    references::ends::install(module, tables, sources, further, parallel)?;
-    references::default_obligations::install(module, tables, sources, parallel)?;
-    sum_disposal::expand_unmatched_sums(module, tables, sources)?;
+    let (carried, dirty) =
+        sum_disposal::expand_unmatched_sums(module, tables, sources, None, Vec::new(), parallel)?;
+    let (carried, dirty) =
+        references::ends::install(module, tables, sources, further, carried, &dirty, parallel)?;
+    let carried = references::default_obligations::install(
+        module, tables, sources, carried, &dirty, parallel,
+    )?;
+    let (carried, dirty) = sum_disposal::expand_unmatched_sums(
+        module,
+        tables,
+        sources,
+        carried,
+        Vec::new(),
+        parallel,
+    )?;
     let sources = &*sources;
     // Each machine's storage plan comes from its own ownership walk over the
     // module; the walks run on the invocation's workers (`plan_then_apply`).
@@ -2590,9 +2601,11 @@ fn finish_storage(
     // blocks of no machine other than those in its descriptor graph
     // (`Plan::graphed_machines`). A refused walk names no graph, so it counts
     // as reading every machine.
-    lower::machine_order::plan_then_apply_with(
+    lower::machine_order::plan_then_apply_with_reusable(
         module,
         parallel,
+        carried,
+        &dirty,
         |walks, machine| storage_plan(walks, machine, names, sources),
         |plan| match plan {
             Ok(Ok(plan)) => Some(plan.graphed_machines.as_slice()),

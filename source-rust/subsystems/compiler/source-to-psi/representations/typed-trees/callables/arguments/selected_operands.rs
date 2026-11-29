@@ -461,19 +461,19 @@ impl CallableApplication {
             .cloned()
             .ok_or("applied callable lost its selected operand's diagnostic name")?;
         let node = if let Some(application) = &selected.application {
-            let arguments = application
-                .arguments
-                .iter()
-                .map(|argument| Self::selected_argument_reference(program, argument))
-                .collect::<Result<Vec<_>, _>>()?;
             if let Some(sign) = program.symbols.integer_family(selected.symbol) {
-                let [width] = arguments.as_slice() else {
+                let [width] = application.arguments.as_ref() else {
                     return Err("an indexed integer type requires one width");
                 };
                 if !application.lifetime_arguments.is_empty() {
                     return Err("an indexed integer type takes no lifetime arguments");
                 }
-                if let Some(literal) = program.static_const_literal_from_type_reference(*width) {
+                if crate::source_state::static_const_argument_value(program, width).is_some() {
+                    let Ok(expression::ExpressionNode::Integer(literal)) =
+                        program.prepare_callable_scalar_argument(types::PrimitiveType::U64, width)
+                    else {
+                        return Err("an integer width requires a value of type u64");
+                    };
                     let carrier = literal
                         .value_u64()
                         .and_then(|width| numerics::integer_carrier::FixedInteger::new(sign, width))
@@ -493,6 +493,11 @@ impl CallableApplication {
                     ));
                 }
             }
+            let arguments = application
+                .arguments
+                .iter()
+                .map(|argument| Self::selected_argument_reference(program, argument))
+                .collect::<Result<Vec<_>, _>>()?;
             types::TypeReferenceNode::Generic {
                 base_symbol: selected.symbol,
                 base_name: name,

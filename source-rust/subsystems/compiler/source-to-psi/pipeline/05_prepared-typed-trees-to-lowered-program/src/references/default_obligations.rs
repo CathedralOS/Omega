@@ -35,8 +35,10 @@ pub(crate) fn install(
     module: &TerminalModule,
     tables: &mut CheckTables,
     sources: &mut IdTable<MachineId, MachineSources>,
+    carried: Option<terminal_semantics::ReusableModuleAnalyses>,
+    dirty: &[usize],
     parallel: bool,
-) -> Checked<()> {
+) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     let defaults = if parallel && module.machines.len() >= 2 {
         use rayon::prelude::*;
         module
@@ -70,7 +72,11 @@ pub(crate) fn install(
     // This pass edits no machine, so one bundle serves every analysis. Each
     // machine replays from its own analysis over the bundle's rows, and every
     // analysis takes the callee summaries another one already completed.
-    let analyses = ModuleAnalyses::new(module).map_err(no_graph)?;
+    let analyses = match carried {
+        Some(reusable) => ModuleAnalyses::from_reusable(module, reusable, dirty),
+        None => ModuleAnalyses::new(module),
+    }
+    .map_err(no_graph)?;
     let graph = analyses
         .descriptor_closure(DescriptorSlotKind::BorrowedStorage, roots)
         .map_err(no_graph)?;
@@ -172,5 +178,5 @@ pub(crate) fn install(
             install_machine(machine, required, machine_tables, source, &mut references)?;
         }
     }
-    Ok(())
+    Ok(Some(analyses.into_reusable()))
 }

@@ -130,6 +130,7 @@ pub(crate) fn finalize_authored_selections(lowerer: &mut Lowerer) -> Result<(), 
         &expression_work,
         &lowerer.pending_authored_expressions,
         &lowerer.pending_authored_proof_memberships,
+        &lowerer.projected_alias_calls,
     )
     .map_err(|diagnostic| vec![diagnostic])?;
     Ok(())

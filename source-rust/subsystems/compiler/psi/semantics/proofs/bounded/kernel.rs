@@ -86,6 +86,16 @@ pub fn decide_primitive(
             // closed comparison decided false proves its logical negation.
             closed_mathematical_relation(premise)? == Some(false)
         }
+        (
+            PrimitiveJudgment::ClosedIntegerRelation,
+            Proposition::Implication {
+                premise,
+                conclusion,
+            },
+        ) if premise.as_equal().is_some() && conclusion.as_equal().is_some() => {
+            crate::integer_rules::wrapping_equality::implies(premise, conclusion)
+                .map_err(KernelError::ClosedIntegerEvaluation)?
+        }
         (PrimitiveJudgment::ClosedIntegerRelation, relation) => {
             closed_mathematical_relation(relation)? == Some(true)
         }
