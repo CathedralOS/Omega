@@ -176,6 +176,7 @@ fn an_empty_record_is_a_field_and_an_argument() {
                     kind: ExpressionKind::Call {
                         required_contract: None,
                         static_reach_binding: None,
+                        forwarded_binders: Vec::new(),
                         static_reach_arguments: Vec::new(),
                         proof_arguments: Vec::new(),
                         callee: id::<MachineId>(2).into(),

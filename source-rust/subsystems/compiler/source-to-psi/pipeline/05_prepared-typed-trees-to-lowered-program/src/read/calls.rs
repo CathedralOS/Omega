@@ -58,6 +58,7 @@ enum CallBinding<'a> {
     Generic(Expression),
     Closed {
         reach: Option<StaticMachineTarget>,
+        forwarded: Vec<(u32, u32)>,
         named: Option<NamedCallTarget<'a>>,
     },
 }
@@ -801,10 +802,14 @@ impl<'t> Program<'t> {
         if call.installed_interrupt_operation.is_some() || call.reflected_field_origin.is_some() {
             return unserved("interrupt, requirement dispatch or reflected call");
         }
-        let (static_reach_binding, named) =
+        let (static_reach_binding, forwarded_binders, named) =
             match self.call_binding(id, slots, StaticArgumentCall::Statement(call), source)? {
                 CallBinding::Generic(call) => return Ok(call),
-                CallBinding::Closed { reach, named } => (reach, named),
+                CallBinding::Closed {
+                    reach,
+                    forwarded,
+                    named,
+                } => (reach, forwarded, named),
             };
         // A boundary qualifier names a requirement without supplying a
         // receiver. An actual value outside the argument list is refused.
@@ -844,7 +849,8 @@ impl<'t> Program<'t> {
                 static_reach_binding,
             )
         }?;
-        self.retain_static_reach(id, read, static_reach_binding)
+        let read = self.retain_static_reach(id, read, static_reach_binding)?;
+        self.retain_forwarded_binders(id, read, forwarded_binders)
     }
 
     pub(super) fn call_expression(
@@ -940,14 +946,18 @@ impl<'t> Program<'t> {
                 source,
             );
         }
-        let (static_reach_binding, named) = match self.call_binding(
+        let (static_reach_binding, forwarded_binders, named) = match self.call_binding(
             id,
             slots,
             StaticArgumentCall::Expression(handle, call),
             source,
         )? {
             CallBinding::Generic(call) => return Ok(call),
-            CallBinding::Closed { reach, named } => (reach, named),
+            CallBinding::Closed {
+                reach,
+                forwarded,
+                named,
+            } => (reach, forwarded, named),
         };
         if let Some(operation) = &call.private_layout_operation {
             let symbols = &self.typed.symbols;
@@ -1077,7 +1087,8 @@ impl<'t> Program<'t> {
         if call.build_selection.is_valid() {
             self.designate(id, call.build_selection, &mut read)?;
         }
-        self.retain_static_reach(id, read, static_reach_binding)
+        let read = self.retain_static_reach(id, read, static_reach_binding)?;
+        self.retain_forwarded_binders(id, read, forwarded_binders)
     }
 
     /// A borrowed slice's location query selects its first live element.
@@ -2686,8 +2697,14 @@ impl<'t> Program<'t> {
         let named = member
             .map(|selected| self.named_call_target(id, call, selected))
             .transpose()?;
+        let forwarded = if binding.is_some() {
+            Vec::new()
+        } else {
+            self.forwarded_machine_binders(id, invocation.target, invocation.application)?
+        };
         Ok(CallBinding::Closed {
             reach: binding,
+            forwarded,
             named,
         })
     }
@@ -4270,6 +4287,7 @@ impl<'t> Program<'t> {
                 required_contract,
                 static_reach_binding: None,
                 static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
                 proof_arguments: Vec::new(),
                 arguments: read,
                 designated: None,
@@ -5678,6 +5696,7 @@ mod tests {
                 required_contract: None,
                 static_reach_binding: None,
                 static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
                 proof_arguments: Vec::new(),
                 arguments: vec![borrow(access, root())],
                 designated: None,

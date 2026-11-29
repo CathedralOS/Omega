@@ -4,11 +4,22 @@ pub fn validate_published_dependency(
     dependency: &ContractDependency<bool, Vec<u32>>,
     parameter_count: usize,
 ) -> Result<(), &'static str> {
-    if (dependency.concrete && !dependency.parameters.is_empty())
+    if !dependency.is_normalized()
         || dependency
             .parameters
-            .windows(2)
-            .any(|pair| pair[0] >= pair[1])
+            .iter()
+            .any(|parameter| *parameter as usize >= parameter_count)
+    {
+        return Err("published callback dependency is not a normalized term over its telescope");
+    }
+    Ok(())
+}
+
+pub fn validate_published_set_dependency<Item: Ord + Copy>(
+    dependency: &ContractDependency<Vec<Item>, Vec<u32>>,
+    parameter_count: usize,
+) -> Result<(), &'static str> {
+    if !dependency.is_normalized()
         || dependency
             .parameters
             .iter()

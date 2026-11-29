@@ -109,6 +109,7 @@ pub(crate) struct Lowered {
     pub theorem_applications: Vec<terminal_psi::TheoremApplication>,
     pub theorem_citations: Vec<terminal_psi::TheoremCitation>,
     pub static_reach_applications: Vec<terminal_psi::static_reach::StaticReachApplication>,
+    pub forwarded_calls: Vec<terminal_psi::ClosedForwardedCall>,
     pub source_constructions: Vec<(
         MachineId,
         OperationId,
@@ -607,6 +608,7 @@ impl<'a> Lowering<'a> {
             designated: Vec::new(),
             source_calls: Vec::new(),
             static_reach_applications: Vec::new(),
+            forwarded_calls: Vec::new(),
             packages: Default::default(),
             package_uses: Default::default(),
             source_constructions: Vec::new(),
@@ -937,6 +939,7 @@ struct Lowering<'a> {
     theorem_applications: Vec<terminal_psi::TheoremApplication>,
     theorem_citations: Vec<terminal_psi::TheoremCitation>,
     static_reach_applications: Vec<terminal_psi::static_reach::StaticReachApplication>,
+    forwarded_calls: Vec<terminal_psi::ClosedForwardedCall>,
     source_constructions: Vec<(
         MachineId,
         OperationId,
@@ -1360,6 +1363,7 @@ impl<'a> Lowering<'a> {
                 Vec::new(),
                 SourceOrigin::Unpositioned(Unpositioned::MachineEntry),
                 None,
+                &[],
             )?;
         }
         for position in 0..self.heads.len() {
@@ -1641,6 +1645,7 @@ impl<'a> Lowering<'a> {
             theorem_applications: self.theorem_applications,
             theorem_citations: self.theorem_citations,
             static_reach_applications: self.static_reach_applications,
+            forwarded_calls: self.forwarded_calls,
             packages: self.packages,
             source_constructions: self.source_constructions,
             source_folded_calls: self.source_folded_calls,

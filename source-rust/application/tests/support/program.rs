@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Output;
 
 #[path = "observations.rs"]
-mod observations;
+pub(crate) mod observations;
 pub(crate) use observations::project;
 
 const BUILD_INPUTS: &[&str] = &[

@@ -3691,6 +3691,7 @@ pub mod expression {
                     lifetime_binding_declaration: SymbolHandle::invalid(),
                     binding_declaration: SymbolHandle::invalid(),
                     conformance_selection: None,
+                    forwarded_machine_binders: Box::new([]),
                 })
         }
 

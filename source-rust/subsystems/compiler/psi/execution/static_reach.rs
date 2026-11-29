@@ -36,8 +36,14 @@ pub struct StaticReachApplication {
 /// headers. Both rosters are strictly increasing and union is idempotent.
 pub type StaticReachTerm = crate::ContractDependency<Vec<ServiceId>, Vec<MachineId>>;
 
+/// Requirement IDs name exact callback projections for boolean operational axes
+/// (suspension and blocking). `concrete == true` absorbs all projections.
+pub type StaticOperationalTerm = crate::ContractDependency<bool, Vec<MachineId>>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticReachSummary {
     pub machine: MachineId,
     pub term: StaticReachTerm,
+    pub suspension: StaticOperationalTerm,
+    pub blocking: StaticOperationalTerm,
 }

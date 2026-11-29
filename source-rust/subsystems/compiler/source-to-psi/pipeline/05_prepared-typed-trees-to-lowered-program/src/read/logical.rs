@@ -1540,6 +1540,7 @@ pub(crate) fn projected_arrival(
                 required_contract: None,
                 static_reach_binding: None,
                 static_reach_arguments: Vec::new(),
+                forwarded_binders: Vec::new(),
                 proof_arguments: Vec::new(),
                 arguments,
                 designated: None,

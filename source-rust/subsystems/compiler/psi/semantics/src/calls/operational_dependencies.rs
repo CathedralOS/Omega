@@ -1,7 +1,8 @@
 //! Separate an applied machine's own waits from those of the workers it invokes.
+use semantic_vocabulary::{InvocationSite, MachineId};
 use terminal_psi::{
-    ClosedReachApplication, ClosedReachParameter, ContractDependency, TerminalMachine,
-    TerminalModule,
+    CallSite, ClosedForwardedCall, ClosedReachApplication, ClosedReachParameter,
+    ContractDependency, TerminalMachine, TerminalModule,
 };
 
 /// A static callback's declared permissions bound the generic body. Only a
@@ -24,9 +25,71 @@ pub fn fixed_ceilings(
     bounds
 }
 
+fn call_site(site: InvocationSite) -> CallSite {
+    match site {
+        InvocationSite::Operation(id) => CallSite::Operation(id),
+        InvocationSite::ExternalCompletion(id)
+        | InvocationSite::InvokeNoNormal(id)
+        | InvocationSite::Cleanup { edge: id, .. } => CallSite::Edge(id),
+    }
+}
+
+fn forwarded_at(
+    forwarded_calls: &[ClosedForwardedCall],
+    site: CallSite,
+    callee: MachineId,
+) -> Option<&ClosedForwardedCall> {
+    forwarded_calls
+        .binary_search_by_key(&site, |call| call.site)
+        .ok()
+        .map(|position| &forwarded_calls[position])
+        .filter(|call| call.callee == callee)
+}
+
+fn substitute_forwarded(
+    callee_app: &ClosedReachApplication,
+    bindings: &[(u32, u32)],
+    axis: usize,
+    binder_bounds: &impl Fn(u32) -> Option<[bool; 2]>,
+) -> Result<ContractDependency<bool, Vec<u32>>, &'static str> {
+    let callee_term = if axis == 0 {
+        &callee_app.suspension_dependency
+    } else {
+        &callee_app.blocking_dependency
+    };
+    callee_term.substitute(|callee_binder| {
+        if let Ok(position) = bindings.binary_search_by_key(&callee_binder, |(c, _)| *c) {
+            let caller_binder = bindings[position].1;
+            let bound = binder_bounds(caller_binder)
+                .ok_or("forwarded callback lost its caller machine binder")?;
+            Ok(ContractDependency::parameter(caller_binder, bound[axis]))
+        } else {
+            let Some(ClosedReachParameter::Machine(binding)) = callee_app.parameter(callee_binder)
+            else {
+                return Err("forwarded callee dependency is outside its machine telescope");
+            };
+            let selected = if axis == 0 {
+                binding.selected_may_suspend
+            } else {
+                binding.selected_may_block
+            };
+            Ok(selected.into())
+        }
+    })
+}
+
 pub fn direct(
     module: &TerminalModule,
     machine: &TerminalMachine,
+    binder_bounds: impl Fn(u32) -> Option<[bool; 2]>,
+) -> Result<[ContractDependency<bool, Vec<u32>>; 2], &'static str> {
+    direct_with_forwarded(module, machine, &[], binder_bounds)
+}
+
+pub fn direct_with_forwarded(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    forwarded_calls: &[ClosedForwardedCall],
     binder_bounds: impl Fn(u32) -> Option<[bool; 2]>,
 ) -> Result<[ContractDependency<bool, Vec<u32>>; 2], &'static str> {
     let mut terms: [ContractDependency<bool, Vec<u32>>; 2] = Default::default();
@@ -41,8 +104,24 @@ pub fn direct(
                 binder_bounds(binder).ok_or("worker call lost its declared callable binder")?;
             for (term, may) in terms.iter_mut().zip(bound) {
                 if may {
-                    term.parameters.push(binder);
+                    term.insert_parameter(binder);
                 }
+            }
+        } else if call.inputs.required_contract.is_none()
+            && let Some(forwarded) =
+                forwarded_at(forwarded_calls, call_site(call.site), call.inputs.callee)
+        {
+            let callee = module
+                .machine(call.inputs.callee)
+                .ok_or("forwarded call names an absent specialized machine")?;
+            let callee_app = callee
+                .closed_reach_application
+                .as_ref()
+                .ok_or("forwarded call target has no closed callback application")?;
+            for (axis, term) in terms.iter_mut().enumerate() {
+                let substituted =
+                    substitute_forwarded(callee_app, &forwarded.bindings, axis, &binder_bounds)?;
+                term.join(&substituted);
             }
         } else {
             let header = module
@@ -51,15 +130,29 @@ pub fn direct(
             include(header.published_may_suspend, header.published_may_block);
         }
     }
-    for callee in machine
-        .call_formations
-        .iter()
-        .filter_map(|call| call.tail_callee)
-    {
-        let header = module
-            .machine(callee)
-            .ok_or("tail call has no public operational contract")?;
-        include(header.published_may_suspend, header.published_may_block);
+    for formation in &machine.call_formations {
+        let Some(callee) = formation.tail_callee else {
+            continue;
+        };
+        if let Some(forwarded) = forwarded_at(forwarded_calls, formation.site, callee) {
+            let callee_machine = module
+                .machine(callee)
+                .ok_or("forwarded tail call names an absent specialized machine")?;
+            let callee_app = callee_machine
+                .closed_reach_application
+                .as_ref()
+                .ok_or("forwarded tail call target has no closed callback application")?;
+            for (axis, term) in terms.iter_mut().enumerate() {
+                let substituted =
+                    substitute_forwarded(callee_app, &forwarded.bindings, axis, &binder_bounds)?;
+                term.join(&substituted);
+            }
+        } else {
+            let header = module
+                .machine(callee)
+                .ok_or("tail call has no public operational contract")?;
+            include(header.published_may_suspend, header.published_may_block);
+        }
     }
     for call in machine.boundary_invocations() {
         let header = module
@@ -82,32 +175,32 @@ pub fn direct(
         .zip(fixed)
         .zip([machine.published_may_suspend, machine.published_may_block])
     {
-        if fixed || (term.parameters.is_empty() && published) {
+        if fixed || (!term.possible() && published) {
             *term = true.into();
         } else {
-            term.parameters.sort_unstable();
-            term.parameters.dedup();
+            term.normalize();
         }
     }
     Ok(terms)
 }
 
-/// Reconstruct a closed body's direct worker bounds even if the received
-/// summary attempts to erase every projection of a synchronous selection.
+/// Reconstruct a closed body's direct and forwarded worker bounds even if the
+/// received summary attempts to erase every projection of a synchronous selection.
 pub(super) fn validate_body(
     module: &TerminalModule,
     machine: &TerminalMachine,
     application: &ClosedReachApplication,
 ) -> Result<(), &'static str> {
-    let required = direct(module, machine, |position| {
-        let ClosedReachParameter::Machine(binding) = application.parameter(position)? else {
-            return None;
-        };
-        Some([
-            binding.upper_bound_may_suspend,
-            binding.upper_bound_may_block,
-        ])
-    })?;
+    let required =
+        direct_with_forwarded(module, machine, &application.forwarded_calls, |position| {
+            let ClosedReachParameter::Machine(binding) = application.parameter(position)? else {
+                return None;
+            };
+            Some([
+                binding.upper_bound_may_suspend,
+                binding.upper_bound_may_block,
+            ])
+        })?;
     for (published, required) in [
         &application.suspension_dependency,
         &application.blocking_dependency,

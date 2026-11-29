@@ -1175,6 +1175,7 @@ fn witness_call(
             required_contract: None,
             static_reach_binding: None,
             static_reach_arguments: Vec::new(),
+            forwarded_binders: Vec::new(),
             proof_arguments: Vec::new(),
         },
         result: required.result,
@@ -1514,6 +1515,7 @@ fn finish_reading_into<'source>(
         program: mut elaboration,
         outcomes,
         mut source,
+        forwarded_calls,
         ..
     } = lower_program_with_parallel(
         entry,
@@ -1624,6 +1626,7 @@ fn finish_reading_into<'source>(
         &program,
         &binder_reach,
         &checking_envelopes,
+        &forwarded_calls,
         &mut elaboration,
         parallel_machines,
         &mut caller_entries,
@@ -1761,6 +1764,7 @@ fn finish_reading_into<'source>(
         source,
         selected_calls: Vec::new(),
         prepared_applications,
+        forwarded_calls,
         pending_publication,
     })
 }
@@ -2176,6 +2180,7 @@ fn lower_program_with_parallel<'source>(
     }
     let loop_rows = std::sync::Mutex::new(terminal_check_tables::LoopCheckingRows::default());
     let mut static_reach_applications = Vec::new();
+    let mut forwarded_calls = IdTable::default();
     let decl_contracts_len = module.execution.declaration_contracts.len();
     let lower_one = |position: usize| -> Checked<lower::Lowered> {
         let id = MachineId::new(position as u64).ok_or_else(|| {
@@ -2367,6 +2372,7 @@ fn lower_program_with_parallel<'source>(
             .extend(lowered.theorem_citations);
         source.calls.extend(lowered.source_calls);
         static_reach_applications.extend(lowered.static_reach_applications);
+        forwarded_calls.push(lowered.forwarded_calls);
         source.constructions.extend(lowered.source_constructions);
         source.folded_calls.extend(lowered.source_folded_calls);
     }
@@ -2527,6 +2533,7 @@ fn lower_program_with_parallel<'source>(
         source,
         selected_calls: Vec::new(),
         prepared_applications: Vec::new(),
+        forwarded_calls,
         pending_publication: None,
         program: Elaboration {
             installation_bound_refinement: None,

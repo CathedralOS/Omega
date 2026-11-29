@@ -262,6 +262,9 @@ pub mod calls {
             pub lifetime_binding_declaration: SymbolHandle,
             pub binding_declaration: SymbolHandle,
             pub conformance_selection: Option<Box<StaticConformanceSelection>>,
+            /// Machine binder positions forwarded from the enclosing template before
+            /// specialization replaced them: `(argument_position, caller_binder_symbol)`.
+            pub forwarded_machine_binders: Box<[(u32, SymbolHandle)]>,
         }
 
         #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]

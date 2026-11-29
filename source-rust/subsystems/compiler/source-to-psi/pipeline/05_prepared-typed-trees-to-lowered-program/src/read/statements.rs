@@ -83,6 +83,7 @@ impl Program<'_> {
             callee: CallTarget::Machine(callee),
             required_contract: None,
             static_reach_binding: None,
+            forwarded_binders,
             static_reach_arguments,
             proof_arguments,
             arguments,
@@ -91,7 +92,10 @@ impl Program<'_> {
         else {
             return;
         };
-        if !static_reach_arguments.is_empty() || !proof_arguments.is_empty() {
+        if !forwarded_binders.is_empty()
+            || !static_reach_arguments.is_empty()
+            || !proof_arguments.is_empty()
+        {
             return;
         }
         let theorem = self

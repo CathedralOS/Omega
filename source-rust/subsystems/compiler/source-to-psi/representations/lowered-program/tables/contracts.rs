@@ -80,6 +80,8 @@ pub struct GenericCallableDeclaration {
     pub declaration: terminal_psi::CheckedMachineDeclaration,
     pub base_contract: [u8; 32],
     pub reach: terminal_psi::static_reach::StaticReachTerm,
+    pub suspension: terminal_psi::ContractDependency<bool, Vec<u32>>,
+    pub blocking: terminal_psi::ContractDependency<bool, Vec<u32>>,
     pub projections: Vec<GenericCallbackDependency>,
 }
 

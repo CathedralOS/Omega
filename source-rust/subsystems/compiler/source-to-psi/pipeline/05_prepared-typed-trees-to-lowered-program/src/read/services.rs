@@ -198,7 +198,7 @@ impl Program<'_> {
                 .get(id)
                 .ok_or_else(|| unavailable(id, "callable has no retained signature"))?;
             let operational = signature.operational;
-            let mut policy = if let Some(policy) = self
+            let policy = if let Some(policy) = self
                 .declared_envelope_policies
                 .get(id)
                 .and_then(Option::as_ref)
@@ -275,34 +275,6 @@ impl Program<'_> {
             }
             let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
             let uses = CallCollector::for_body(id, signature, body, &self.records)?;
-            if uses.sites.iter().any(|call| call.static_binding.is_some())
-                && let Some(instance) = self
-                    .typed
-                    .machine_instantiation(*symbol)
-                    .map_err(|reason| unavailable(id, reason))?
-            {
-                let bindings = self
-                    .typed
-                    .expression_table
-                    .static_machine_application_bindings(instance.binding_application());
-                for position in uses.sites.iter().filter_map(|call| call.static_binding) {
-                    let Some(bound) = bindings.get(position as usize).and_then(|binding| {
-                        self.typed
-                            .retained_static_machine_contract(binding.parameter)
-                    }) else {
-                        continue;
-                    };
-                    // A closed call pays the selected worker's public bounds. Keep
-                    // the authored ceilings above for the generic and its checker.
-                    let bound = bound.signature();
-                    if bound.suspends && policy.suspends == Some(true) {
-                        policy.suspends = None;
-                    }
-                    if bound.blocks && policy.blocks == Some(true) {
-                        policy.blocks = None;
-                    }
-                }
-            }
             known.push(if abstract_requirements.binary_search(&id).is_ok() {
                 KnownAxes::of_policy(&policy)
             } else {
@@ -311,6 +283,105 @@ impl Program<'_> {
             published.push(policy.initial());
             policies.push(policy);
             calls.push(uses);
+        }
+        // A closed specialization pays the selected worker's public bounds when
+        // its body invokes or forwards a machine binder whose requirement allows
+        // that axis. Keep the original authored ceiling in `declared_envelope_policies`
+        // for the generic template and its checker.
+        let binder_bounds: IdTable<MachineId, Vec<(u32, [bool; 2])>> =
+            self.symbols.map(|_id, symbol| {
+                let Ok(Some(instance)) = self.typed.machine_instantiation(*symbol) else {
+                    return Vec::new();
+                };
+                let bindings = self
+                    .typed
+                    .expression_table
+                    .static_machine_application_bindings(instance.binding_application());
+                bindings
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(position, binding)| {
+                        let bound = self
+                            .typed
+                            .retained_static_machine_contract(binding.parameter)?
+                            .signature();
+                        Some((
+                            u32::try_from(position).ok()?,
+                            [bound.suspends, bound.blocks],
+                        ))
+                    })
+                    .collect()
+            });
+        let allows = |id: MachineId, position: u32, axis: usize| -> bool {
+            binder_bounds
+                .get(id)
+                .and_then(|rows| rows.iter().find(|&&(pos, _)| pos == position))
+                .is_some_and(|&(_, flags)| flags[axis])
+        };
+        let mut binder_depends: IdTable<MachineId, [Vec<u32>; 2]> =
+            self.symbols.map(|_, _| [Vec::new(), Vec::new()]);
+        for (id, uses) in calls.iter() {
+            for call in &uses.sites {
+                if let Some(position) = call.static_binding {
+                    for axis in 0..2 {
+                        if allows(id, position, axis) {
+                            let row = &mut binder_depends.get_mut(id).expect("machine row")[axis];
+                            if !row.contains(&position) {
+                                row.push(position);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        loop {
+            let mut grew = false;
+            for (id, uses) in calls.iter() {
+                for call in &uses.sites {
+                    if call.forwarded_binders.is_empty() {
+                        continue;
+                    }
+                    let CallTarget::Machine(callee) = call.target else {
+                        continue;
+                    };
+                    let Some(callee_depends) = binder_depends.get(*callee).cloned() else {
+                        continue;
+                    };
+                    for &(callee_pos, caller_pos) in call.forwarded_binders {
+                        for (axis, callee_axis) in callee_depends.iter().enumerate() {
+                            if callee_axis.contains(&callee_pos) && allows(id, caller_pos, axis) {
+                                let row =
+                                    &mut binder_depends.get_mut(id).expect("machine row")[axis];
+                                if !row.contains(&caller_pos) {
+                                    row.push(caller_pos);
+                                    grew = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        for (id, depends) in binder_depends.iter() {
+            if depends[0].is_empty() && depends[1].is_empty() {
+                continue;
+            }
+            let policy = policies
+                .get_mut(id)
+                .ok_or_else(|| unavailable(id, "callable has no header policy"))?;
+            if !depends[0].is_empty() && policy.suspends == Some(true) {
+                policy.suspends = None;
+            }
+            if !depends[1].is_empty() && policy.blocks == Some(true) {
+                policy.blocks = None;
+            }
+            let row = published
+                .get_mut(id)
+                .ok_or_else(|| unavailable(id, "callable has no envelope row"))?;
+            *row = policy.initial();
         }
         loop {
             let mut changed = false;
@@ -1136,6 +1207,7 @@ impl FormalSelection {
 }
 struct Use<'a> {
     static_binding: Option<u32>,
+    forwarded_binders: &'a [(u32, u32)],
     /// The caller's callable formals the invoked value may be.
     selected_parameters: Vec<FormalSelection>,
     parameter_arguments: Vec<(usize, FormalSelection)>,
@@ -1417,6 +1489,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         E::Call {
             callee,
             static_reach_binding,
+            forwarded_binders,
             required_contract,
             arguments,
             ..
@@ -1437,6 +1510,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             }
             calls.sites.push(Use {
                 static_binding: *static_reach_binding,
+                forwarded_binders: forwarded_binders.as_slice(),
                 selected_parameters,
                 parameter_arguments,
                 target: callee,

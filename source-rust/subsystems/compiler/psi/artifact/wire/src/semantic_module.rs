@@ -1,6 +1,6 @@
 /*
 Canonical `PSITERM\0` semantic-module entry points (`encode_module`, `decode_module`,
-`semantic_fingerprint`, `terminal_psi_identity`), format marker (`FORMAT_MARKER = 312`), canonical
+`semantic_fingerprint`, `terminal_psi_identity`), format marker (`FORMAT_MARKER = 313`), canonical
 ordering validators (`canonical_order`), dynamic descriptor-result admission, and machine/provider
 wire sections.
 */
@@ -142,11 +142,9 @@ pub(crate) mod canonical_order {
         );
         let demands = &module.execution.task_activation_demands;
         check_order!(
-            demands.iter().map(|d| (
-                d.report_fingerprint,
-                d.machine_callable_identity,
-                d.entry
-            )),
+            demands
+                .iter()
+                .map(|d| (d.report_fingerprint, d.machine_callable_identity, d.entry)),
             "task activation demands by report fingerprint, machine, and entry"
         );
         for demand in demands {
@@ -3579,9 +3577,9 @@ mod routed_scalar_tests {
                 argument: argument.clone(),
             }],
             capture: None,
-            fixed: Vec::new(),
-            dependencies: Vec::new(),
+            reach_dependency: Default::default(),
             calls: Vec::new(),
+            forwarded_calls: Vec::new(),
         };
         application.template_commitment = terminal_psi::closed_reach_template_commitment(
             application.template_base_commitment,
@@ -3721,9 +3719,9 @@ mod routed_scalar_tests {
             parameter_kinds: Vec::new(),
             telescope: Vec::new(),
             capture: None,
-            fixed: Vec::new(),
-            dependencies: Vec::new(),
+            reach_dependency: Default::default(),
             calls: Vec::new(),
+            forwarded_calls: Vec::new(),
         });
         assert_eq!(
             decode_module(&encode_module(&module).unwrap()).unwrap(),
@@ -4155,7 +4153,7 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // at the FloatMeaning carrier and retires proposition tag 19.
 // Marker 295 retires byte-sequence equality proposition tag 12, which only
 // an uncalled producer wrote.
-pub(crate) const FORMAT_MARKER: u16 = 312;
+pub(crate) const FORMAT_MARKER: u16 = 313;
 
 pub(crate) const FINGERPRINT_DOMAIN: &[u8] = b"psi-terminal-semantic-fingerprint\0";
 
