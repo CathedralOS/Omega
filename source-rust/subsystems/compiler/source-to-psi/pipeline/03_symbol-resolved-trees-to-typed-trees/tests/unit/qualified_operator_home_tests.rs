@@ -1607,9 +1607,7 @@ machine use_pair<const First: Arithmetic, const Second: Arithmetic>(left: Meter,
     left + right
 }
 "#;
-    let error = checked(&[("main.omg", source)])
-        .err()
-        .expect("two binders cannot supply one token");
+    let error = checked(&[("main.omg", source)]).expect_err("two binders cannot supply one token");
     assert!(
         error.contains("several applicable static implementation binders"),
         "{error}"
