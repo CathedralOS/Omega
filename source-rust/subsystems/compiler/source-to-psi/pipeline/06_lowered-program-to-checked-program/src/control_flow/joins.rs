@@ -455,11 +455,11 @@ fn available_place(
 }
 
 /// An arrival may name a dominating integer, the case at an established
-/// storage boundary, or a Boolean returned by an external operation. A
-/// second call can return a different Boolean, so its own identity matters.
-/// Expand computed Boolean comparisons into facts about their operands.
-/// Keeping those intermediate results too introduces redundant alternatives
-/// when the prover splits a join over a byte-view comparison.
+/// storage boundary, or a dominating Boolean whose identity is not defined by
+/// a pure scalar comparison (an external call, a byte-view comparison or
+/// predicate, or a read of a Boolean field). Pure scalar comparisons expand
+/// directly into facts about their operands so joins do not accumulate
+/// redundant intermediate Boolean alternatives.
 fn available_value(
     lowered: &TerminalMachine,
     tables: &MachineTables,
@@ -503,7 +503,15 @@ fn available_value(
                             .operations
                             .get(after.checked_sub(1)?)
                     })
-                    .is_some_and(|operation| operation.kind.external_reach().is_some())
+                    .is_some_and(|operation| {
+                        operation.kind.external_reach().is_some()
+                            || matches!(
+                                operation.kind,
+                                terminal_psi::OperationKind::ByteSequenceEqual { .. }
+                                    | terminal_psi::OperationKind::ByteSequencePredicate { .. }
+                                    | terminal_psi::OperationKind::BooleanStructuralField { .. }
+                            )
+                    })
         }
         Some((ValueOrigin::BlockParameter { block: owner, .. }, _)) => {
             owner == block || dominates(ProgramPoint::BlockEntry(owner))
