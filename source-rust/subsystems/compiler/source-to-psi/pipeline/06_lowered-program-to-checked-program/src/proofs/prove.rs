@@ -933,6 +933,9 @@ pub(crate) struct Prover<'a> {
     bounds: ValueRows<[Slot; 2]>,
     /// Each branch indexes its own facts, including the assumption added on entry.
     bound_facts: BoundFacts,
+    /// All order facts stay fixed within one branch. Repeated failed goals
+    /// share the result of looking for a positive cycle among those facts.
+    order_contradiction: std::cell::OnceCell<Option<Box<ProofNode>>>,
     /// Whether a failed goal may split over a disjunctive fact. Guard
     /// contradiction search disables this to avoid re-entering itself.
     case_split: bool,
@@ -1457,6 +1460,7 @@ impl<'a> Prover<'a> {
             transport,
             bounds,
             bound_facts,
+            order_contradiction: std::cell::OnceCell::new(),
             case_split: true,
             remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
             case_combinations_exhausted: false,
@@ -2025,7 +2029,8 @@ impl<'a> Prover<'a> {
     /// "contradiction of an unreachable path"). Each search ends in
     /// `ex_falso`: a closed mathematical comparison proved false, an order
     /// chained with its opposite (`refute`, which needs a literal endpoint),
-    /// or a taken guard whose negation is provable (`refute_guard`). This
+    /// a taken guard whose negation is provable (`refute_guard`), or a
+    /// positive cycle among the valid integer orders (`inconsistent_orders`). This
     /// search is tried last, so a reachable point pays for it only when its
     /// goal is otherwise unproved.
     fn unreachable(&mut self, goal: &Proposition) -> Option<ProofNode> {
@@ -2113,7 +2118,7 @@ impl<'a> Prover<'a> {
                 return Some(refuted);
             }
         }
-        None
+        self.inconsistent_orders(goal)
     }
 
     /// A closed false scalar or mathematical assumption makes a path unreachable.

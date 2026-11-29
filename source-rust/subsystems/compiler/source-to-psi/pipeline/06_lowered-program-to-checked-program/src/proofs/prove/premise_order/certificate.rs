@@ -1,7 +1,7 @@
 //! Replay only the selected comparisons. A shifted path carries the checked
 //! weak order `left + distance <= right`. Translation aligns adjoining
 //! endpoints, and the kernel checks both endpoint equalities.
-use super::super::{ProofRule, chain_math, ex_falso, node};
+use super::super::{ProofRule, chain_math, node};
 use super::offset::{Edge, Relation, Subject, constant};
 use super::{IntegerMathTerm as Term, ProofNode, Proposition, Prover, Step, math_order};
 use bignum::BigInt;
@@ -34,19 +34,13 @@ impl Prover<'_> {
         &self,
         goal: &Proposition,
         selected: &[Step],
-        cycle: bool,
     ) -> Option<ProofNode> {
         let math_goal = lifted(goal);
-        let premises = selected
-            .iter()
-            .map(|step| self.order_premise(step))
-            .collect::<Option<Vec<_>>>()?;
+        let premises = self.order_premises(selected)?;
         // Bare comparisons need only transitivity, with one possible
         // weakening at the end. Preserve that smaller certificate.
         let count = premises.len();
-        let proof = if !cycle
-            && bare_order(&math_goal)
-            && premises.iter().all(|p| bare_order(&p.conclusion))
+        let proof = if bare_order(&math_goal) && premises.iter().all(|p| bare_order(&p.conclusion))
         {
             let mut proof = balanced(&mut premises.into_iter().map(Some), count, &chain_math)?;
             if matches!(math_goal, Proposition::IntegerMathLessOrEqual(..))
@@ -61,24 +55,7 @@ impl Prover<'_> {
             }
             proof
         } else {
-            let mut edges = premises.into_iter().map(|proof| self.normalize_edge(proof));
-            let span = balanced(&mut edges, count, &|a, b| self.join_bounds(a, b))?;
-            if cycle {
-                // The kernel independently cancels the repeated subject to
-                // refute this order by its positive constant difference.
-                let negation = self.closed(Proposition::Implication {
-                    premise: Box::new(span.proof.conclusion.clone()),
-                    conclusion: Box::new(Proposition::Falsehood),
-                })?;
-                let absurd = node(
-                    Proposition::Falsehood,
-                    ProofRule::ImplicationElimination {
-                        implication: Box::new(negation),
-                        premise: Box::new(span.proof),
-                    },
-                );
-                return Some(ex_falso(absurd, goal));
-            }
+            let span = self.shifted_span(premises)?;
             let edge = Edge::of(&math_goal)?;
             let (strict, l, r) = math_order(&math_goal)?;
             let middle = span.left.shifted(&span.distance.add(&edge.right.offset));
@@ -106,6 +83,36 @@ impl Prover<'_> {
         } else {
             proof_admission::restate_integer_relation(goal.clone(), proof, self.assumptions.len())
         })
+    }
+
+    pub(super) fn order_cycle(&self, selected: &[Step]) -> Option<ProofNode> {
+        let span = self.shifted_span(self.order_premises(selected)?)?;
+        // The kernel independently cancels the repeated subject to
+        // refute this order by its positive constant difference.
+        let negation = self.closed(Proposition::Implication {
+            premise: Box::new(span.proof.conclusion.clone()),
+            conclusion: Box::new(Proposition::Falsehood),
+        })?;
+        Some(node(
+            Proposition::Falsehood,
+            ProofRule::ImplicationElimination {
+                implication: Box::new(negation),
+                premise: Box::new(span.proof),
+            },
+        ))
+    }
+
+    fn order_premises(&self, selected: &[Step]) -> Option<Vec<ProofNode>> {
+        selected
+            .iter()
+            .map(|step| self.order_premise(step))
+            .collect()
+    }
+
+    fn shifted_span(&self, premises: Vec<ProofNode>) -> Option<Segment> {
+        let count = premises.len();
+        let mut edges = premises.into_iter().map(|proof| self.normalize_edge(proof));
+        balanced(&mut edges, count, &|a, b| self.join_bounds(a, b))
     }
 
     fn order_premise(&self, step: &Step) -> Option<ProofNode> {
