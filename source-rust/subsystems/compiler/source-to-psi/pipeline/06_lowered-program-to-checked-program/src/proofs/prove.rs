@@ -3719,6 +3719,7 @@ impl<'a> Prover<'a> {
         if let Some(proof) = self
             .positive_difference(&carrier_order)
             .or_else(|| self.sum_order(&carrier_order))
+            .or_else(|| self.guarded_wrapping_order(&carrier_order, left, right))
         {
             return Ok(proof);
         }

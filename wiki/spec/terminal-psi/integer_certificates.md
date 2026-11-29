@@ -72,6 +72,18 @@ For example, the difference of `x +% z` and `y +% z` is the difference of
 not justify cancellation: two distinct words can have the same double.
 The receiver rechecks the complete implication with its subjects bound.
 
+## Guarded comparisons of wrapping sums and differences
+
+For a comparison of fixed-width wrapping sums and differences, a certificate
+may establish that explicit comparisons on the same carrier imply the result.
+Across the word, each addition carries one bit and each subtraction borrows
+one bit. A checker can enumerate the reachable carry, borrow and comparison
+states from the low bit upward. Every occurrence of an input uses the same
+bit at that position. Signed order reverses the comparison at the sign bit.
+The implication holds when every final state that satisfies the guards also
+satisfies the result. Applying it requires evidence for every guard. A
+decision that exceeds its work bounds supplies no proof.
+
 ## Bounded bitwise comparisons
 
 A primitive decision can compare same-width AND, OR, XOR and complement
