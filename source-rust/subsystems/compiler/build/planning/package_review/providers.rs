@@ -2,16 +2,17 @@
 //! A package may disclose its public requirement without installing a
 //! realization.
 
+mod reference_outputs;
 mod structural_data;
 
 use super::declarations::unavailable;
 use super::input::PolicySource;
 use super::provider_rows::{ChoiceKey, ProviderChoice};
 use super::services::{ReviewedService, reviewed_services};
-use diagnostics::Diagnostic;
 use build_providers::plans::{
     ProviderBinding, ProviderPlan, ProviderPlanRow, ServiceMethod, ServiceSchema,
 };
+use diagnostics::Diagnostic;
 use review_evidence::record::{
     PackagePolicyCallable, PackagePolicyCallableRole, PackagePolicyCrash,
     PackagePolicyInferredCrash, PackagePolicyMutation, PackagePolicyProviderBinding,
@@ -715,9 +716,13 @@ impl PolicySource<'_> {
             // A hosted primitive executes a distinct, authenticated declaration
             // of an ordinary service requirement. The public requirement and
             // the receiver's terminal permission retain their own identities.
-            if let Some(requirement) = terminal_semantics::closed_conformances::hosted_primitive_requirement(
-                declarations.accepted.module(), boundary,
-            ).map_err(unavailable)? {
+            if let Some(requirement) =
+                terminal_semantics::closed_conformances::hosted_primitive_requirement(
+                    declarations.accepted.module(),
+                    boundary,
+                )
+                .map_err(unavailable)?
+            {
                 primitives.push((boundary.id, requirement));
                 continue;
             }
@@ -731,6 +736,10 @@ impl PolicySource<'_> {
             let template = typed
                 .closed_requirement_application(original)
                 .map_or(original, |closed| closed.template);
+            let (_, applied_signature) = typed
+                .trait_machine_signature(original)
+                .filter(|(slot, _)| slot.symbol == owner)
+                .ok_or_else(|| unavailable("the applied signature of an active boundary"))?;
             let (_, signature) = typed
                 .trait_machine_signature(template)
                 .filter(|(slot, _)| slot.symbol == owner)
@@ -740,7 +749,13 @@ impl PolicySource<'_> {
                 .binary_search_by(|method| method.requirement.cmp(&identity))
                 .is_err()
             {
-                self.checked_requirement(signature, boundary, identity, declarations)?;
+                self.checked_requirement(
+                    signature,
+                    applied_signature,
+                    boundary,
+                    identity,
+                    declarations,
+                )?;
             }
             reviewed.push(boundary.id);
             review.services.push(service);
@@ -751,10 +766,17 @@ impl PolicySource<'_> {
         }
         review.boundaries.extend(reviewed);
         review.boundaries.sort_unstable();
-        if primitives.iter().any(|(_, requirement)| review.boundaries.binary_search(requirement).is_err()) {
-            return Err(unavailable("the public requirement realized by a checked hosted primitive"));
+        if primitives
+            .iter()
+            .any(|(_, requirement)| review.boundaries.binary_search(requirement).is_err())
+        {
+            return Err(unavailable(
+                "the public requirement realized by a checked hosted primitive",
+            ));
         }
-        review.boundaries.extend(primitives.into_iter().map(|(primitive, _)| primitive));
+        review
+            .boundaries
+            .extend(primitives.into_iter().map(|(primitive, _)| primitive));
         Ok(())
     }
 
@@ -1182,17 +1204,25 @@ impl PolicySource<'_> {
                     .binary_search(service)
                     .is_err()
             });
-        let ceiling = &boundary.declaration.as_ref()
-            .ok_or_else(|| unavailable("the selected provider's checked boundary declaration"))?.source;
+        let ceiling = &boundary
+            .declaration
+            .as_ref()
+            .ok_or_else(|| unavailable("the selected provider's checked boundary declaration"))?
+            .source;
         // An unconditional route covers its whole cause, including narrower body
         // guards. A guarded route covers a body guard only when it states the
         // same predicate over the same formal positions.
         let outside_crash = !crash_routes_within(body, boundary);
-        if outside_reach || outside_invocations || outside_crash
-            || ((may_suspend || body.contract.published_may_suspend) && !ceiling.published_may_suspend)
+        if outside_reach
+            || outside_invocations
+            || outside_crash
+            || ((may_suspend || body.contract.published_may_suspend)
+                && !ceiling.published_may_suspend)
             || ((may_block || body.contract.published_may_block) && !ceiling.published_may_block)
         {
-            return Err(unavailable("provider effects within the selected requirement's checked ceiling"));
+            return Err(unavailable(
+                "provider effects within the selected requirement's checked ceiling",
+            ));
         }
         Ok(PreparedRow {
             canonical: canonical.to_owned(),
@@ -1295,6 +1325,7 @@ impl PolicySource<'_> {
         };
         let callable = self.checked_requirement(
             declared_signature,
+            signature,
             boundary,
             requirement.clone(),
             declarations,
@@ -1418,6 +1449,7 @@ impl PolicySource<'_> {
     fn checked_requirement(
         &self,
         signature: &StateSignature,
+        applied_signature: &StateSignature,
         boundary: &BoundaryMachineDeclaration,
         requirement: PackageReviewNominalIdentity,
         declarations: &AcceptedDeclarations<'_>,
@@ -1521,7 +1553,16 @@ impl PolicySource<'_> {
             unretained!(parameter.additional_input_qualifications);
         }
         unretained!(boundary.normal_qualifications);
-        unretained!(boundary.reference_outputs);
+        unretained!(
+            boundary.reference_outputs,
+            !boundary.reference_outputs.is_empty()
+                && !reference_outputs::retained(
+                    declarations.accepted,
+                    applied_signature,
+                    boundary,
+                    private_owner,
+                )
+        );
         unretained!(boundary.program_local_root_introductions);
         unretained!(boundary.content_guarantees);
         unretained!(boundary.result_reference_regions);
@@ -1565,6 +1606,7 @@ impl PolicySource<'_> {
         .map_err(unavailable)?;
         let metadata = declarations.accepted.requirement_review(signature.symbol);
         let scoped = !groups.is_empty()
+            || !boundary.reference_outputs.is_empty()
             || !signature.lifetime_parameters.is_empty()
             || metadata
                 .as_ref()

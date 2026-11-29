@@ -13,7 +13,7 @@ use terminal_psi::{
     StructuralPathSegment, StructuralTypeShape,
 };
 
-fn declared_data(
+pub(super) fn declared_data(
     accepted: &AcceptedTerminalSource,
     root: StructuralTypeId,
     reference: TypeReferenceHandle,
