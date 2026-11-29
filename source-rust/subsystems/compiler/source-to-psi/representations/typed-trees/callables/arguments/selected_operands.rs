@@ -468,29 +468,8 @@ impl CallableApplication {
                 if !application.lifetime_arguments.is_empty() {
                     return Err("an indexed integer type takes no lifetime arguments");
                 }
-                if crate::source_state::static_const_argument_value(program, width).is_some() {
-                    let Ok(expression::ExpressionNode::Integer(literal)) =
-                        program.prepare_callable_scalar_argument(types::PrimitiveType::U64, width)
-                    else {
-                        return Err("an integer width requires a value of type u64");
-                    };
-                    let carrier = literal
-                        .value_u64()
-                        .and_then(|width| numerics::integer_carrier::FixedInteger::new(sign, width))
-                        .ok_or("an integer width must be a positive u64")?;
-                    program.symbols.install_integer_types([carrier]);
-                    let symbol = program
-                        .symbols
-                        .builtin_atom_symbol(symbols::BuiltinTypeAtom::Integer(carrier))
-                        .ok_or("a closed integer width lost its carrier")?;
-                    return Ok(program.type_reference_table.insert(
-                        types::TypeReferenceNode::Named {
-                            symbol,
-                            name: crate::source_state::name::Identifier::generated(
-                                carrier.to_string(),
-                            ),
-                        },
-                    ));
+                if let Some(reference) = program.closed_integer_family_reference(sign, width)? {
+                    return Ok(reference);
                 }
             }
             let arguments = application
