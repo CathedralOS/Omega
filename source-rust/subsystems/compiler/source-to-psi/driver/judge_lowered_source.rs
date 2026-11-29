@@ -289,7 +289,7 @@ impl SourcePublication {
 }
 
 #[cfg(test)]
-fn judge_authored_with_core(
+fn judge_authored_product(
     source: &str,
     entry: &str,
 ) -> Result<AcceptedTerminalSource, Vec<Diagnostic>> {
@@ -336,7 +336,7 @@ use {omega}/language/core/float_operations.omg;
 data Reading { samples: [i32; 2]; }
 machine main(reading: @Reading) -> f64 { reading.samples[1] as f64 }
 ";
-    let judged = judge_authored_with_core(source, "main")
+    let judged = judge_authored_product(source, "main")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
     let published = judged
         .produce(Default::default(), &mut CompileTimings::default())
@@ -344,7 +344,7 @@ machine main(reading: @Reading) -> f64 { reading.samples[1] as f64 }
 
     assert!(published.source_selections().is_some());
 
-    let Err(refused) = judge_authored_with_core(&source.replace("i32", "i64"), "main") else {
+    let Err(refused) = judge_authored_product(&source.replace("i32", "i64"), "main") else {
         panic!("an arbitrary 64-bit integer need not be exactly representable in f64");
     };
     assert!(
@@ -372,7 +372,7 @@ use {omega}/language/core/foundation.omg as proof;
         "
         .replace("WRAPPER_BODY", body)
         .replace("OTHER_VALUE", other);
-        judge_authored_with_core(&source, entry)
+        judge_authored_product(&source, entry)
     };
     judge("value", "other", "main")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
@@ -409,9 +409,9 @@ use {omega}/language/core/foundation.omg as proof;
             |float_operations|::FloatSemantics::square_root(|float_format|::FloatFormat::PRECISION, |float_operations|::F64::meaning(value)))
         { |float_operations|::F64::square_root(value) }
     ";
-    judge_authored_with_core(&source.replace("PRECISION", "BINARY64"), "main")
+    judge_authored_product(&source.replace("PRECISION", "BINARY64"), "main")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
-    let Err(wrong) = judge_authored_with_core(&source.replace("PRECISION", "BINARY32"), "main")
+    let Err(wrong) = judge_authored_product(&source.replace("PRECISION", "BINARY32"), "main")
     else {
         panic!("a binary32 rounding contract for a binary64 operation");
     };
@@ -543,6 +543,6 @@ fn an_open_schema_is_checked_in_its_helper_and_at_two_applications() {
     let project = crate::test_support::fixture_repository::root()
         .join("source-rust/application/tests/fixtures/reflection/run/field_enumeration/main.omg");
     let source = std::fs::read_to_string(project).unwrap();
-    judge_authored_with_core(&source, "main")
+    judge_authored_product(&source, "main")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
 }
