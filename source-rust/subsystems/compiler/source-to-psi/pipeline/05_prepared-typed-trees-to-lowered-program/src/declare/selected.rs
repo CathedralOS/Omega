@@ -3,6 +3,7 @@
 //! establish refinement, and invocation admission still establishes permission.
 
 use super::{nominal, requirement_application};
+use crate::read::{DeclarationSelection, Program};
 use crate::source_state::TypedTrees;
 use semantic_vocabulary::ContractId;
 use terminal_psi::{
@@ -23,9 +24,27 @@ type HeaderLink = (
     Option<Vec<terminal_psi::DeclaredResultLifetime>>,
 );
 
+/// The reader has already selected the physical body before its callable
+/// commitment and the portable conformance record can be published.
+pub(super) fn source_selection<'r>(
+    program: &'r Program<'_>,
+    required: ContractId,
+) -> Result<(ContractId, &'r DeclarationSelection), &'static str> {
+    let original = *program
+        .declaration_representatives
+        .get(required)
+        .ok_or("selected public contract lost its construction representative")?;
+    let selected = program
+        .declarations
+        .get(original)
+        .and_then(|contract| contract.selection.as_ref())
+        .ok_or("selected public contract lost its source application")?;
+    Ok((original, selected))
+}
+
 pub(super) fn publish(
     typed: &TypedTrees,
-    program: &crate::read::Program<'_>,
+    program: &Program<'_>,
     sources: &[(source_text::SourceId, [u8; 32])],
     module: &mut TerminalModule,
     identities: &mut TerminalIdentityTableBuilder,
@@ -36,20 +55,13 @@ pub(super) fn publish(
             let Some(required) = invocation.inputs.required_contract else {
                 continue;
             };
-            let original = *program
-                .declaration_representatives
-                .get(required)
-                .ok_or("selected public contract lost its construction representative")?;
-            let crate::read::DeclarationSelection {
+            let (original, selected) = source_selection(program, required)?;
+            let DeclarationSelection {
                 body,
                 operand,
                 owner,
                 ..
-            } = program
-                .declarations
-                .get(original)
-                .and_then(|contract| contract.selection.as_ref())
-                .ok_or("selected public contract lost its source application")?;
+            } = selected;
             if *body != invocation.inputs.callee {
                 return Err("selected public contract names another physical implementation");
             }
