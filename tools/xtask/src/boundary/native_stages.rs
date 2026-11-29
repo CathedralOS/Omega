@@ -35,6 +35,8 @@ const ENCODED_BODY: &str = native!("/representations/machine-code/encoded");
 const ENCODED_BODY_ISSUER: &str = native!("/representations/machine-code/encoded/issuer");
 const RESOLVED_LAYOUT: &str = native!("/representations/machine-code/resolved");
 const RESOLVED_LAYOUT_ISSUER: &str = native!("/representations/machine-code/resolved/issuer");
+const PLACED_BODY: &str = native!("/representations/machine-code/placed");
+const PLACED_BODY_ISSUER: &str = native!("/representations/machine-code/placed/issuer");
 /// Program forms instruction selection consumes. Later stages read the facts
 /// they need from the target vocabulary and the physical program instead.
 const EARLIER_FORMS: [&str; 5] = [
@@ -64,6 +66,7 @@ pub(super) fn scoped_readers() -> Vec<Allowance> {
         stages[6],
         stages[7],
         stages[8],
+        stages[11],
         IMAGE_EMISSION,
     ] {
         readers.push((OBJECT_REPLAY, dependency));
@@ -218,6 +221,27 @@ pub(super) fn rules() -> Vec<Rule> {
         allowed: vec![Allowance {
             owner: stages[10],
             dependency: RESOLVED_LAYOUT_ISSUER,
+        }],
+    });
+    rules.push(Rule {
+        owners: vec![stages[12]],
+        forbidden: vec![stages[11]],
+        forbidden_packages: vec![],
+        reason: "object construction consumes the issued placed-body representation, not function placement",
+        except_package: None,
+        except_owners: vec![],
+        allowed: vec![],
+    });
+    rules.push(Rule {
+        owners: vec![""],
+        forbidden: vec![],
+        forbidden_packages: vec![PLACED_BODY_ISSUER],
+        reason: "only function placement may issue placed bodies and frame applications",
+        except_package: Some(PLACED_BODY),
+        except_owners: vec![],
+        allowed: vec![Allowance {
+            owner: stages[11],
+            dependency: PLACED_BODY_ISSUER,
         }],
     });
     rules.push(Rule {
@@ -442,6 +466,31 @@ mod tests {
             (DRIVER, RESOLVED_LAYOUT_ISSUER, false),
             (NATIVE_STAGES[10], RESOLVED_LAYOUT_ISSUER, true),
             (RESOLVED_LAYOUT, RESOLVED_LAYOUT_ISSUER, true),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg("reader", owner, &[("dependency", dependency, None)])],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {dependency}: {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn object_construction_reads_placed_body_without_stage_13_or_issuer() {
+        for (owner, dependency, permitted) in [
+            (NATIVE_STAGES[12], PLACED_BODY, true),
+            (NATIVE_STAGES[12], NATIVE_STAGES[11], false),
+            (NATIVE_STAGES[12], PLACED_BODY_ISSUER, false),
+            (DRIVER, PLACED_BODY_ISSUER, false),
+            (OBJECT_REPLAY, NATIVE_STAGES[11], true),
+            (OBJECT_REPLAY, PLACED_BODY_ISSUER, false),
+            (NATIVE_STAGES[11], PLACED_BODY_ISSUER, true),
+            (PLACED_BODY, PLACED_BODY_ISSUER, true),
         ] {
             let metadata = Metadata {
                 workspace_root: "/repo".into(),

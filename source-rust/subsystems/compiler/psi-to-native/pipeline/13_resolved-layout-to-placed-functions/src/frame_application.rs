@@ -4,10 +4,7 @@
 
 use crate::FunctionFragmentEmissionError;
 use crate::fragment_emission::validate_resolved_function_fragments;
-use crate::function_realization::{
-    FunctionRelativeOptimizationRealizationError, verify_frame_requirements,
-};
-pub use crate::relative_branches::CheckedFunctionBranches;
+use crate::function_realization::{self, FunctionRelativeOptimizationRealizationError};
 use crate::relative_branches::{
     self, FrameBranchOrigin, FunctionFrameBranchOrigins, RelativeBranchError, validate_branch_row,
 };
@@ -21,164 +18,102 @@ pub use machine_code::{
     FunctionAppliedFrameEpilogue, FunctionAppliedFrameProtocol, FunctionFragmentFrameApplication,
 };
 use machine_code::{FunctionTargetFrameProtocolEncoding, TargetFrameProtocolEncodingPlan};
+use placed_body::{InstalledFunctionBranches, PlacedBodyEvidence, RetainedFrameApplication};
+use placed_body_issuer::PLACER;
 use selected_instructions::{MachineAlternativeKey, SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::MachineId;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use target::Architecture;
 
+/// Replay both the issued preservation requirements and the auditor's reconstruction.
+pub fn verify_frame_requirements(
+    retained: &RetainedFrameApplication,
+    requirements: &register_homes::AllocatedCalleeSavedRequirements,
+) -> Result<(), FunctionRelativeOptimizationRealizationError> {
+    function_realization::verify_frame_requirements(
+        retained.relaxed_layout(),
+        retained.exits(),
+        &retained.program().context.preservation,
+    )?;
+    function_realization::verify_frame_requirements(
+        retained.relaxed_layout(),
+        retained.exits(),
+        requirements,
+    )
+}
+
 pub(crate) fn validate_function_fragment_frame_application(
-    staged: &StagedFunctionFragmentFrameApplication,
+    staged: &RetainedFrameApplication,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     use FunctionFragmentFrameApplicationError::{ArtifactMismatch, Realization, Source};
     let program = staged.program();
-    verify_frame_requirements(&staged.layout, &staged.exits, &program.context.preservation)
-        .map_err(Realization)?;
-    validate_resolved_function_fragments(program, &staged.unframed).map_err(Source)?;
-    let branches = prepare_branch_origins(&staged.unframed, &program.control_alternatives)?;
-    let expected = PlacedBodyEvidence::capture(
+    function_realization::verify_frame_requirements(
+        staged.relaxed_layout(),
+        staged.exits(),
+        &program.context.preservation,
+    )
+    .map_err(Realization)?;
+    validate_resolved_function_fragments(program, staged.unframed()).map_err(Source)?;
+    let branches = prepare_branch_origins(staged.unframed(), &program.control_alternatives)?;
+    let expected = capture_placed_body_evidence(
         program,
-        &staged.placed_body.code.frame_application,
+        &staged.placed_body().code().frame_application,
         &branches,
-        staged.placed_body.has_installed_branch_checks(),
+        staged.placed_body().has_installed_branch_checks(),
     );
-    if *staged.placed_body != expected {
+    if *staged.placed_body().as_ref() != expected {
         return Err(ArtifactMismatch);
     }
     validate_frame_protocol_application(
-        &staged.unframed,
+        staged.unframed(),
         &program.protocol,
         &program.control_alternatives,
         staged.application(),
     )
 }
 
-/// Current layout output and obligations carried with the placed code. It contains
-/// no compiler stage, original instruction graph or capability to run a producer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlacedBodyEvidence {
-    pub bindings: machine_code::import_code::EncodedBodyBindings,
-    code: Arc<machine_code::placed_body::NativeBodyReadback>,
-    installed_branches: Option<Box<[InstalledFunctionBranches]>>,
-}
-
-impl PlacedBodyEvidence {
-    pub fn code(&self) -> &machine_code::placed_body::NativeBodyReadback {
-        &self.code
-    }
-
-    pub fn has_installed_branch_checks(&self) -> bool {
-        self.installed_branches.is_some()
-    }
-
-    /// Compare the final object's actual branch bytes with the bytes decoded after frame insertion.
-    pub fn check_installed_branches(
-        &self,
-        machine: MachineId,
-        actual_bytes: &[u8],
-    ) -> Result<&CheckedFunctionBranches, String> {
-        let functions = self
-            .installed_branches
-            .as_deref()
-            .ok_or("installed branch checks were not requested for this body")?;
-        let index = functions
-            .binary_search_by_key(&machine, |f| f.machine)
-            .map_err(|_| "no installed branch check for this function")?;
-        let checked = functions[index]
-            .checked
-            .as_ref()
-            .map_err(|error| error.to_string())?;
-        checked.verify_bytes(actual_bytes)?;
-        Ok(checked)
-    }
-
-    pub(super) fn capture(
-        program: &machine_code::ResolvedMachineProgram,
-        application: &Arc<FunctionFragmentFrameApplication>,
-        branches: &[FunctionFrameBranchOrigins],
-        check_installed_branches: bool,
-    ) -> Self {
-        let installed_branches = check_installed_branches.then(|| {
-            let mut functions: Vec<_> = application
-                .fragments
-                .functions
-                .iter()
-                .map(|function| {
-                    let checked = relative_branches::validate_published_relative_branches(
-                        &application.fragments,
-                        branches,
-                        function.machine,
-                        &function.bytes,
-                    );
-                    InstalledFunctionBranches {
-                        machine: function.machine,
-                        checked,
-                    }
-                })
-                .collect();
-            functions.sort_unstable_by_key(|row| row.machine);
-            functions.into_boxed_slice()
-        });
-        Self {
-            installed_branches,
-            bindings: program.bindings.clone(),
-            code: Arc::new(machine_code::placed_body::NativeBodyReadback {
-                environment: program.context.environment.clone(),
-                instruction_effects: program.exit_requirements.placed_instruction_effects(),
-                layout: Arc::clone(&program.layout),
-                frame: Arc::clone(&program.frame),
-                protocol: Arc::clone(&program.protocol),
-                frame_application: Arc::clone(application),
-                allocation: Arc::clone(&program.context.publication),
-            }),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct InstalledFunctionBranches {
-    machine: MachineId,
-    checked: Result<CheckedFunctionBranches, RelativeBranchError>,
-}
-
-#[derive(Debug)]
-#[must_use = "frame-applied fragments retain both selected-fragment and target-protocol custody"]
-pub struct StagedFunctionFragmentFrameApplication {
-    pub(super) layout: machine_code::OptimizedMachineLayout,
-    pub(super) exits: machine_code::WholeFunctionExitContract,
-    pub(super) unframed: FunctionFragmentEmissionPlan,
-    pub(super) placed_body: Arc<PlacedBodyEvidence>,
-}
-
-impl StagedFunctionFragmentFrameApplication {
-    pub fn relaxed_layout(&self) -> &machine_code::OptimizedMachineLayout {
-        &self.layout
-    }
-
-    pub fn program(&self) -> &machine_code::ResolvedMachineProgram {
-        &self.layout.program
-    }
-
-    /// Replay both the issued preservation requirements and the auditor's reconstruction.
-    pub fn verify_frame_requirements(
-        &self,
-        requirements: &register_homes::AllocatedCalleeSavedRequirements,
-    ) -> Result<(), FunctionRelativeOptimizationRealizationError> {
-        verify_frame_requirements(
-            &self.layout,
-            &self.exits,
-            &self.program().context.preservation,
-        )?;
-        verify_frame_requirements(&self.layout, &self.exits, requirements)
-    }
-
-    pub fn application(&self) -> &FunctionFragmentFrameApplication {
-        &self.placed_body.code.frame_application
-    }
-
-    pub fn fragments(&self) -> &FunctionFragmentEmissionPlan {
-        &self.application().fragments
-    }
+pub(super) fn capture_placed_body_evidence(
+    program: &machine_code::ResolvedMachineProgram,
+    application: &Arc<FunctionFragmentFrameApplication>,
+    branches: &[FunctionFrameBranchOrigins],
+    check_installed_branches: bool,
+) -> PlacedBodyEvidence {
+    let installed_branches = check_installed_branches.then(|| {
+        let mut functions: Vec<_> = application
+            .fragments
+            .functions
+            .iter()
+            .map(|function| {
+                let checked = relative_branches::validate_published_relative_branches(
+                    &application.fragments,
+                    branches,
+                    function.machine,
+                    &function.bytes,
+                );
+                InstalledFunctionBranches {
+                    machine: function.machine,
+                    checked,
+                }
+            })
+            .collect();
+        functions.sort_unstable_by_key(|row| row.machine);
+        functions.into_boxed_slice()
+    });
+    PlacedBodyEvidence::from_placement(
+        PLACER,
+        program.bindings.clone(),
+        Arc::new(machine_code::placed_body::NativeBodyReadback {
+            environment: program.context.environment.clone(),
+            instruction_effects: program.exit_requirements.placed_instruction_effects(),
+            layout: Arc::clone(&program.layout),
+            frame: Arc::clone(&program.frame),
+            protocol: Arc::clone(&program.protocol),
+            frame_application: Arc::clone(application),
+            allocation: Arc::clone(&program.context.publication),
+        }),
+        installed_branches,
+    )
 }
 
 pub(super) fn prepare_branch_origins(

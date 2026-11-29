@@ -9,6 +9,8 @@ name = "function_layout"
 
 [dependencies]
 resolved-layout = { path = "../../representations/machine-code/resolved" }
+placed-body = { path = "../../representations/machine-code/placed" }
+placed-body-issuer = { path = "../../representations/machine-code/placed/issuer" }
 frame-admission = { path = "../../representations/machine-code/frame-admission" }
 register-environment = { path = "../../targets/register-environment" }
 register-model = { path = "../../targets/register-model" }
