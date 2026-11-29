@@ -22,7 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 //   kernel_verifications   = 22_258
 //   join_prepares          =  3_139
 //   join_plan_discards     =  1_357
-//   result_summary_evals   =  2_525
+//   result_summary_evals   =  1_640
 //   compile_time_judgments =      2
 //   lowered_machines       =  1_247
 const BUDGETS: [(&str, u64, &str); 6] = [
@@ -43,7 +43,7 @@ const BUDGETS: [(&str, u64, &str); 6] = [
     ),
     (
         "result_summary_evals",
-        2_900,
+        1_900,
         "excessive re-evaluation in Stage 06 result_summaries::infer",
     ),
     (
