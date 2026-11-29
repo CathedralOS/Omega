@@ -35,11 +35,16 @@ pub fn template_contract_commitment(
     parameter_count: usize,
     suspension: &ContractDependency<bool, Vec<u32>>,
     blocking: &ContractDependency<bool, Vec<u32>>,
+    crashes: &[ContractDependency<bool, Vec<u32>>; 2],
+    termination: &ContractDependency<bool, Vec<u32>>,
 ) -> Result<[u8; 32], &'static str> {
     validate_published_dependency(suspension, parameter_count)?;
     validate_published_dependency(blocking, parameter_count)?;
+    validate_published_dependency(&crashes[0], parameter_count)?;
+    validate_published_dependency(&crashes[1], parameter_count)?;
+    validate_published_dependency(termination, parameter_count)?;
     let mut digest =
-        ::wire::digest_encoder::DomainDigestEncoder::new(b"omega.machine-template.v5\0");
+        ::wire::digest_encoder::DomainDigestEncoder::new(b"omega.machine-template.v6\0");
     digest.raw(&base);
     digest.len(parameter_count);
     fn term(
@@ -54,5 +59,8 @@ pub fn template_contract_commitment(
     }
     term(&mut digest, suspension);
     term(&mut digest, blocking);
+    term(&mut digest, &crashes[0]);
+    term(&mut digest, &crashes[1]);
+    term(&mut digest, termination);
     Ok(digest.finish())
 }

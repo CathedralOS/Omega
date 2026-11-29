@@ -331,7 +331,9 @@ pub(super) fn complete_callbacks(
                             &body.published_service_ceiling,
                             declaration.published_may_suspend,
                             declaration.published_may_block,
-                            !body.crash_routes.is_empty(),
+                            terminal_semantics::static_reach::crash_flags(&body.crash_routes),
+                            body.contract.termination
+                                == semantic_vocabulary::Termination::Terminates,
                         )
                         .ok()?;
                 }

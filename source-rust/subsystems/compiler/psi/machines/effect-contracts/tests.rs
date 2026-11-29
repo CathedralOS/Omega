@@ -15,19 +15,38 @@ fn capability_flow_kind_names_are_stable() {
 }
 
 #[test]
-fn template_commitments_bind_the_base_and_both_callback_dependencies() {
+fn template_commitments_bind_the_base_and_all_callback_dependencies() {
     use super::{ContractDependency, template_contract_commitment};
 
     let selected = ContractDependency::parameter(0, true);
-    let absent = false.into();
-    let commit = |base, count, suspension, blocking| {
-        template_contract_commitment(base, count, suspension, blocking)
+    let absent: ContractDependency<bool, Vec<u32>> = false.into();
+    let none_crashes = [absent.clone(), absent.clone()];
+    let trap_crashes = [selected.clone(), absent.clone()];
+    let commit = |base, count, suspension, blocking, crashes, termination| {
+        template_contract_commitment(base, count, suspension, blocking, crashes, termination)
     };
-    let expected = commit([7; 32], 1, &selected, &absent).unwrap();
-    assert_ne!(expected, commit([6; 32], 1, &selected, &absent).unwrap());
-    assert_ne!(expected, commit([7; 32], 2, &selected, &absent).unwrap());
-    assert_ne!(expected, commit([7; 32], 1, &absent, &selected).unwrap());
-    assert!(commit([7; 32], 0, &selected, &absent).is_err());
+    let expected = commit([7; 32], 1, &selected, &absent, &none_crashes, &absent).unwrap();
+    assert_ne!(
+        expected,
+        commit([6; 32], 1, &selected, &absent, &none_crashes, &absent).unwrap()
+    );
+    assert_ne!(
+        expected,
+        commit([7; 32], 2, &selected, &absent, &none_crashes, &absent).unwrap()
+    );
+    assert_ne!(
+        expected,
+        commit([7; 32], 1, &absent, &selected, &none_crashes, &absent).unwrap()
+    );
+    assert_ne!(
+        expected,
+        commit([7; 32], 1, &selected, &absent, &trap_crashes, &absent).unwrap()
+    );
+    assert_ne!(
+        expected,
+        commit([7; 32], 1, &selected, &absent, &none_crashes, &selected).unwrap()
+    );
+    assert!(commit([7; 32], 0, &selected, &absent, &none_crashes, &absent).is_err());
 }
 
 #[test]

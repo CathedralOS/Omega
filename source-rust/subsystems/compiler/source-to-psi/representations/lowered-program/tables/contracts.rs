@@ -82,6 +82,8 @@ pub struct GenericCallableDeclaration {
     pub reach: terminal_psi::static_reach::StaticReachTerm,
     pub suspension: terminal_psi::ContractDependency<bool, Vec<u32>>,
     pub blocking: terminal_psi::ContractDependency<bool, Vec<u32>>,
+    pub crashes: [terminal_psi::ContractDependency<bool, Vec<u32>>; 2],
+    pub termination: terminal_psi::ContractDependency<bool, Vec<u32>>,
     pub projections: Vec<GenericCallbackDependency>,
 }
 

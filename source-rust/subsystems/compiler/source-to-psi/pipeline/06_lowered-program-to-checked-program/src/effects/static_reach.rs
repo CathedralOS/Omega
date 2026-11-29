@@ -258,12 +258,42 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
                 true,
             ))
         })?;
+        let expected_crashes = [
+            summary.crashes[0].substitute(|requirement| {
+                Ok(terminal_psi::ContractDependency::parameter(
+                    binder_position(requirement)?,
+                    true,
+                ))
+            })?,
+            summary.crashes[1].substitute(|requirement| {
+                Ok(terminal_psi::ContractDependency::parameter(
+                    binder_position(requirement)?,
+                    true,
+                ))
+            })?,
+        ];
+        let expected_termination = summary.termination.substitute(|requirement| {
+            Ok(terminal_psi::ContractDependency::parameter(
+                binder_position(requirement)?,
+                true,
+            ))
+        })?;
         if declaration.suspension != expected_suspension
             || declaration.blocking != expected_blocking
+            || declaration.crashes != expected_crashes
+            || declaration.termination != expected_termination
         {
             return Err(fault(
                 id,
                 "generic declaration drops or changes an operational callback dependency",
+            ));
+        }
+        if machine.contract.termination == semantic_vocabulary::Termination::Terminates
+            && declaration.termination.concrete
+        {
+            return Err(fault(
+                id,
+                "generic termination promise depends on a non-terminating callee",
             ));
         }
         for projection in &declaration.projections {
@@ -331,6 +361,8 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
             &checking.invocations,
             &declaration.suspension,
             &declaration.blocking,
+            &declaration.crashes,
+            &declaration.termination,
             |service| {
                 elaboration
                     .module

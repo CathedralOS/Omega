@@ -177,6 +177,8 @@ machine main() crashes Trap {
         application.parameters(),
         &application.suspension_dependency,
         &application.blocking_dependency,
+        &application.crash_dependencies,
+        &application.termination_dependency,
         |_| None,
     )
     .unwrap();

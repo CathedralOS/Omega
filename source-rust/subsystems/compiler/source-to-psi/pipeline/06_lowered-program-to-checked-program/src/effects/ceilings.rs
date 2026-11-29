@@ -1430,6 +1430,33 @@ fn contribution(
     }
     context.operational(envelope, &mut reached)?;
     holder(&mut reached)?;
+    // A generic machine authoring `terminates` discharges silent static
+    // callback calls and forwarded generic calls through its published binder
+    // termination premises (verified in `effects::static_reach`).
+    if reached.may_diverge
+        && required_contract.is_none()
+        && let Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee_id)) =
+            callee
+    {
+        let is_binder = elaboration
+            .static_reach_parameters
+            .iter()
+            .any(|row| row.requirement == callee_id);
+        let is_premised_generic = elaboration
+            .generic_callable_declarations
+            .iter()
+            .any(|decl| decl.machine == callee_id && !decl.termination.concrete);
+        let caller_permits_premise = !elaboration.static_reach_parameters.is_empty()
+            && (is_binder
+                || (is_premised_generic
+                    && elaboration
+                        .generic_callable_declarations
+                        .iter()
+                        .any(|decl| decl.machine == caller.id && !decl.termination.concrete)));
+        if caller_permits_premise {
+            reached.may_diverge = false;
+        }
+    }
     if reached.conditional_progress
         && matches!(
             ceiling.termination(),
