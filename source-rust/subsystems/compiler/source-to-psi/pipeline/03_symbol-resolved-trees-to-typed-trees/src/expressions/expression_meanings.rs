@@ -92,10 +92,10 @@ pub(crate) fn prepare_in_cohort(
         for state in program.machine_states(machine) {
             sites.extend(
                 program
-                    .statement_table
-                    .iter_statements(state.statement_nodes)
-                    .filter_map(|(statement, node)| {
-                        let crate::source_state::statement::StatementNode::LocalData(local) = node
+                    .body_statement_handles(state.statement_nodes)
+                    .filter_map(|statement| {
+                        let crate::source_state::statement::StatementNode::LocalData(local) =
+                            program.statement_table.statement(statement)
                         else {
                             return None;
                         };

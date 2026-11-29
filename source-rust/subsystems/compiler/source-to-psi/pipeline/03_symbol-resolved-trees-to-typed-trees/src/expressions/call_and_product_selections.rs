@@ -1557,9 +1557,8 @@ pub(crate) mod construction_destinations {
                 }
             }
             for state in program.machine_states(machine) {
-                let statements = program.statement_table.statements(state.statement_nodes);
-                for (statement_index, statement) in statements.iter().enumerate() {
-                    match statement {
+                for statement in program.body_statement_handles(state.statement_nodes) {
+                    match program.statement_table.statement(statement) {
                         StatementNode::Assembly(_) => {}
                         StatementNode::LocalData(local)
                             if local.initial_value.is_valid()
@@ -1576,11 +1575,7 @@ pub(crate) mod construction_destinations {
                                 && local.initial_value.is_valid()
                                 && local.role.has_ordinary_initializer() =>
                         {
-                            inferred_locals.push((
-                                state.statement_nodes.handle_at(statement_index as u32),
-                                state.symbol,
-                                local.initial_value,
-                            ));
+                            inferred_locals.push((statement, state.symbol, local.initial_value));
                         }
                         StatementNode::Assignment(assignment) => {
                             if needs_destination(program, assignment.value) {
