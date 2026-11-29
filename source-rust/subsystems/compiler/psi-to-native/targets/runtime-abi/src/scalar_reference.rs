@@ -62,13 +62,10 @@ impl ScalarStorageCodec {
                 Some(Self::Address)
             }
             ClosedScalarType::Integer(integer)
-                if integer.carrier() == IntegerCarrier::Fixed
-                    && integer.bits() != 0
-                    && integer.bits() <= 64
-                    && integer.bits() % 8 == 0 =>
+                if integer.carrier() == IntegerCarrier::Fixed && integer.bits() <= 64 =>
             {
                 Some(Self::Integer {
-                    byte_size: u8::try_from(integer.bits() / 8).ok()?,
+                    byte_size: u8::try_from(integer.bits().div_ceil(8)).ok()?,
                     sign: integer.sign(),
                 })
             }
@@ -138,7 +135,7 @@ mod tests {
     };
 
     #[test]
-    fn backing_codecs_close_widths_without_extending_storage_support() {
+    fn backing_codecs_retain_the_byte_extent_of_each_register_sized_integer() {
         let parameter = WidthParameter {
             owner: MachineId::new(1).unwrap(),
             value: ValueId::new(2).unwrap(),
@@ -150,11 +147,11 @@ mod tests {
                 ))),
                 None
             );
-            for bits in [1, 8, 13, 16, 24, 32, 40, 48, 56, 64, 128] {
+            for bits in 1..=128 {
                 let integer = ClosedIntegerType::new(sign, bits).unwrap();
                 let scalar = ClosedScalarType::Integer(integer);
-                let expected = (bits % 8 == 0 && bits <= 64).then(|| ScalarStorageCodec::Integer {
-                    byte_size: u8::try_from(bits / 8).unwrap(),
+                let expected = (bits <= 64).then(|| ScalarStorageCodec::Integer {
+                    byte_size: u8::try_from(bits.div_ceil(8)).unwrap(),
                     sign,
                 });
                 assert_eq!(ScalarStorageCodec::from_closed_scalar(scalar), expected);

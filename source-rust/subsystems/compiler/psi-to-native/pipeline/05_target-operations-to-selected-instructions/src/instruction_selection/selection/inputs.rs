@@ -3287,9 +3287,8 @@ pub(crate) mod primitive_local_input {
                 declaration.id == result.structural_type
                     && declaration.shape == StructuralTypeShape::PrimitiveScalar(value.scalar_type)
             })
-            || crate::instruction_selection::selection::scalar_call_abi::scalar_shape(
-                value.scalar_type,
-            ) != Some(*shape)
+            || calling_conventions::terminal_layout::register_storage_shape(value.scalar_type)
+                != Some(*shape)
         {
             return None;
         }
@@ -3550,7 +3549,7 @@ pub(crate) mod primitive_local_input {
                     return None;
                 }
 
-                crate::instruction_selection::selection::scalar_call_abi::scalar_shape(scalar)?;
+                calling_conventions::terminal_layout::register_storage_shape(scalar)?;
                 if let Some((_, _, actual, _)) = local(source, *place) {
                     return (path.is_empty() && indices.is_empty() && actual == *storage_scalar)
                         .then_some((*place, 0, Vec::new()));
@@ -3818,9 +3817,7 @@ pub(crate) mod record_input {
                         )?;
                         Some(ValueShape::integer(u32::from(codec.byte_size()), 1))
                     }
-                    None => crate::instruction_selection::selection::scalar_call_abi::scalar_shape(
-                        scalar,
-                    ),
+                    None => calling_conventions::terminal_layout::register_storage_shape(scalar),
                 }
             }
             RecordFieldValue::Structural(argument) => {
@@ -5543,103 +5540,38 @@ pub(crate) mod reference_input {
 }
 
 pub(crate) mod scalar_array_input {
-    use crate::instruction_selection::selection::scalar_call_abi::scalar_shape;
-    use calling_conventions::ValueShape;
+    use calling_conventions::terminal_layout::ScalarArrayStorage;
     use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
-    use semantic_vocabulary::{ScalarType, StructuralTypeId};
 
     pub(crate) fn storage<'a>(
         source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
         row: &'a LegalizedScalarInstruction,
     ) -> Option<(
         &'a terminal_psi::StructuralOperationResult,
-        ValueShape,
-        Vec<(semantic_vocabulary::ValueId, ScalarType, u32, u8)>,
+        ScalarArrayStorage,
+        &'a [semantic_vocabulary::ValueId],
     )> {
-        match &row.kind {
-            LegalizedScalarInstructionKind::EstablishScalarArray {
-                result,
-                elements: values,
-                shape,
-            } => {
-                let (scalar, width) = elements(source, row)?;
-                let stores = values
-                    .iter()
-                    .enumerate()
-                    .map(|(ordinal, value)| {
-                        Some((
-                            *value,
-                            scalar,
-                            u32::try_from(ordinal).ok()?.checked_mul(u32::from(width))?,
-                            width,
-                        ))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                Some((result, *shape, stores))
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn shape(
-        source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-        structural_type: StructuralTypeId,
-    ) -> Option<(ScalarType, u64, ValueShape)> {
-        let declarations = source.geometry();
-        let mut current = structural_type;
-        let mut count = Some(1u64);
-        let mut empty = false;
-        for depth in 0..=declarations.len() {
-            let declaration = declarations.declaration(current).ok()?;
-            match declaration.shape {
-                terminal_psi::StructuralTypeShape::FixedArray {
-                    element,
-                    length: terminal_psi::ArrayExtent::Literal(length),
-                } => {
-                    empty |= length == 0;
-                    count = count.and_then(|count| count.checked_mul(length));
-                    current = element;
-                }
-                terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar) if depth != 0 => {
-                    let leaf = scalar_shape(scalar)?;
-                    let count = if empty { 0 } else { count? };
-                    let bytes =
-                        u32::try_from(count.checked_mul(u64::from(leaf.byte_size))?).ok()?;
-                    return Some((
-                        scalar,
-                        count,
-                        ValueShape::integer(bytes, if bytes == 0 { 1 } else { leaf.alignment }),
-                    ));
-                }
-                _ => return None,
-            }
-        }
-        None
-    }
-
-    pub(crate) fn elements(
-        source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-        row: &LegalizedScalarInstruction,
-    ) -> Option<(ScalarType, u8)> {
         let LegalizedScalarInstructionKind::EstablishScalarArray {
             result,
             elements,
-            shape: established,
+            storage,
         } = &row.kind
         else {
             return None;
         };
-        let (scalar, count, shape) = shape(source, result.structural_type)?;
         if row.result.is_some()
             || result.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
             || !result.claims.is_empty()
             || !result.projected_qualifications.is_empty()
-            || *established != shape
-            || u64::try_from(elements.len()).ok()? != count
+            || !storage.matches(
+                result.structural_type,
+                source.geometry().shape(result.structural_type).ok()?,
+                elements.len(),
+            )
         {
             return None;
         }
-        Some((scalar, u8::try_from(scalar_shape(scalar)?.byte_size).ok()?))
+        Some((result, *storage, elements))
     }
 }
 

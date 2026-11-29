@@ -96,6 +96,7 @@ use crate::graph::Graph;
 use crate::{CaseAnswer, StorageUse, refusal};
 
 mod alignment;
+mod array_extents;
 mod arrivals;
 mod backing;
 use backing::Backing;
@@ -109,6 +110,7 @@ mod loans;
 mod log;
 mod read_observations;
 mod read_selectors;
+mod view_cells;
 use read_selectors::{index_literal, index_segment, indexed_place};
 mod view_payloads;
 mod view_writes;
@@ -5027,6 +5029,11 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         operation: &Operation,
     ) -> Checked<Option<Proposition>> {
+        if matches!(operation.kind, OperationKind::FixedArrayLength { .. }) {
+            return self
+                .fixed_array_length_equation(tables, operation)
+                .map(Some);
+        }
         if let OperationKind::StorageAlignment { source } = &operation.kind {
             let concerns = Construct::Operation(operation.id);
             let result = operation
@@ -5051,28 +5058,39 @@ impl<'a> Storage<'a> {
         if let OperationKind::StructuralCaseMembership { source, path, case } = &operation.kind {
             return self.membership_equation(references, tables, operation, *source, path, *case);
         }
-        let Some(leaf) = self.read_leaf(operation)? else {
+        let concerns = Construct::Operation(operation.id);
+        let Some(source) = self.read_source(operation)? else {
             return Ok(None);
         };
-        let concerns = Construct::Operation(operation.id);
-        let result = operation
-            .result
-            .scalar_ref()
-            .ok_or_else(|| self.foreign(concerns, "a read has no scalar result"))?;
-        // Elaboration interns the place of every read it emits, so an absent
-        // row is a table that does not describe the module.
-        if self.interned(tables, &leaf, concerns)?.is_none() {
-            return Err(self.foreign(
-                concerns,
-                "a read names a projection the place table does not hold",
-            ));
-        }
         let (block, after) = self
             .graph
             .locate(ProgramPoint::AfterOperation(operation.id))?;
         let before = after
             .checked_sub(1)
             .ok_or_else(|| self.foreign(concerns, "a read has no point before it"))?;
+        let leaf = match source {
+            read_observations::ReadSource::Place(leaf) => {
+                if self.interned(tables, &leaf, concerns)?.is_none() {
+                    return Err(self.foreign(
+                        concerns,
+                        "a read names a projection the place table does not hold",
+                    ));
+                }
+                leaf
+            }
+            read_observations::ReadSource::View(access) => {
+                let Some(cell) =
+                    self.captured_access_cell(references, tables, &access, (block, before))?
+                else {
+                    return Ok(None);
+                };
+                cell
+            }
+        };
+        let result = operation
+            .result
+            .scalar_ref()
+            .ok_or_else(|| self.foreign(concerns, "a read has no scalar result"))?;
         let mut budget = self.snapshot_budget();
         let reached = self.reaching(
             references,
@@ -5742,7 +5760,8 @@ impl<'a> Storage<'a> {
             OperationKind::StructuralLeafCopy { source, path } => {
                 Ok(vec![self.observed(*source, path, concerns)?])
             }
-            OperationKind::DecomposeStructuralValue { subject } => {
+            OperationKind::DecomposeStructuralValue { subject }
+            | OperationKind::FixedArrayLength { source: subject } => {
                 Ok(vec![self.observed_argument(subject, concerns)?])
             }
             OperationKind::UpgradeMutability { source }
@@ -7811,8 +7830,15 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
                 access == StructuralAccess::SharedBorrow,
             )
         };
-        let observed = indexed_place(self.storage, self.tables, actual, path, self.point)
-            .and_then(|leaf| self.held_at(&leaf)?.observation(&leaf, ty));
+        let observed = indexed_place(
+            self.storage,
+            self.inputs.references(),
+            self.tables,
+            actual,
+            path,
+            self.point,
+        )
+        .and_then(|leaf| self.held_at(&leaf)?.observation(&leaf, ty));
         match observed {
             Err(crate::Unbound::Unproved(_)) if shared_input => {
                 self.inputs.structural_read(root, path, ty)
@@ -8000,6 +8026,7 @@ impl crate::Bindings for AtEntry<'_, '_> {
         }
         let actual = indexed_place(
             self.storage,
+            self.references,
             self.tables,
             input.clone(),
             path,
@@ -9239,8 +9266,15 @@ impl crate::Bindings for AtCall<'_, '_> {
             .storage
             .block_point(self.block, self.up_to)
             .map_err(crate::Unbound::Refused)?;
-        let observed = indexed_place(self.storage, self.tables, actual.clone(), path, at)
-            .and_then(|leaf| self.held_at(&leaf).observation(&leaf, ty));
+        let observed = indexed_place(
+            self.storage,
+            self.references,
+            self.tables,
+            actual.clone(),
+            path,
+            at,
+        )
+        .and_then(|leaf| self.held_at(&leaf).observation(&leaf, ty));
         match observed {
             Err(error @ crate::Unbound::Unproved(_)) => {
                 self.entry_input_read(&actual, path, ty)?.ok_or(error)

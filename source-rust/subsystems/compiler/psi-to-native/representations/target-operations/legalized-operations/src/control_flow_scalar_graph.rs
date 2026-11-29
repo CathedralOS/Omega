@@ -430,11 +430,7 @@ impl LegalizedScalarInstruction {
                     }
                 })
             }
-            LegalizedScalarInstructionKind::SaturatingAdd { left, right, .. }
-            | LegalizedScalarInstructionKind::SaturatingSubtract { left, right, .. }
-            | LegalizedScalarInstructionKind::SaturatingDivide { left, right, .. }
-            | LegalizedScalarInstructionKind::SaturatingRemainder { left, right, .. }
-            | LegalizedScalarInstructionKind::SaturatingMultiply { left, right, .. }
+            LegalizedScalarInstructionKind::SaturatingBinary { left, right, .. }
             | LegalizedScalarInstructionKind::TrappingBinary { left, right, .. }
             | LegalizedScalarInstructionKind::ExactBinary { left, right, .. }
             | LegalizedScalarInstructionKind::WrappingRemainder { left, right, .. }
@@ -478,8 +474,25 @@ impl LegalizedScalarInstruction {
     }
 }
 
+/// Divide and remainder retain the accepted proof that their divisor is nonzero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegalizedSaturatingOperator {
+    Add,
+    Subtract,
+    Multiply,
+    Divide {
+        obligation: ObligationId,
+        accepted_fact: optimization_core::AcceptedObligationFactIdentity,
+    },
+    Remainder {
+        obligation: ObligationId,
+        accepted_fact: optimization_core::AcceptedObligationFactIdentity,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LegalizedScalarInstructionKind {    InstallStaticInterrupt {
+pub enum LegalizedScalarInstructionKind {
+    InstallStaticInterrupt {
         boundary: BoundaryMachineId,
         arguments: [terminal_psi::StructuralArgument; 6],
         indices: [Vec<LegalizedRuntimeIndexOperand>; 6],
@@ -660,7 +673,7 @@ pub enum LegalizedScalarInstructionKind {    InstallStaticInterrupt {
     EstablishScalarArray {
         result: terminal_psi::StructuralOperationResult,
         elements: Vec<ValueId>,
-        shape: calling_conventions::ValueShape,
+        storage: calling_conventions::terminal_layout::ScalarArrayStorage,
     },
     EstablishRecord {
         result: terminal_psi::StructuralOperationResult,
@@ -958,25 +971,8 @@ pub enum LegalizedScalarInstructionKind {    InstallStaticInterrupt {
     Call(LegalizedScalarCall),
     BoundarySettlement(crate::LegalizedBoundarySettlement),
     NormalizedForeignCall(LegalizedNormalizedForeignCall),
-    SaturatingAdd {
-        carrier: SaturatingCarrier,
-        left: ValueId,
-        right: ValueId,
-    },
-    SaturatingSubtract {
-        carrier: SaturatingCarrier,
-        left: ValueId,
-        right: ValueId,
-    },
-    SaturatingDivide {
-        carrier: SaturatingCarrier,
-        left: ValueId,
-        right: ValueId,
-        obligation: ObligationId,
-        accepted_fact: optimization_core::AcceptedObligationFactIdentity,
-    },
-    SaturatingMultiply {
-        carrier: SaturatingCarrier,
+    SaturatingBinary {
+        operator: LegalizedSaturatingOperator,
         left: ValueId,
         right: ValueId,
     },
@@ -991,13 +987,6 @@ pub enum LegalizedScalarInstructionKind {    InstallStaticInterrupt {
         operand: ValueId,
     },
     WrappingRemainder {
-        left: ValueId,
-        right: ValueId,
-        obligation: ObligationId,
-        accepted_fact: optimization_core::AcceptedObligationFactIdentity,
-    },
-    SaturatingRemainder {
-        carrier: SaturatingCarrier,
         left: ValueId,
         right: ValueId,
         obligation: ObligationId,
@@ -1158,14 +1147,10 @@ impl LegalizedScalarInstructionKind {
             | Self::ScalarRepresentationView { .. }
             | Self::IntegerExactCast { .. }
             | Self::BoundarySettlement(_)
-            | Self::SaturatingAdd { .. }
-            | Self::SaturatingSubtract { .. }
-            | Self::SaturatingDivide { .. }
-            | Self::SaturatingMultiply { .. }
+            | Self::SaturatingBinary { .. }
             | Self::TrappingBinary { .. }
             | Self::TrappingConvert { .. }
             | Self::WrappingRemainder { .. }
-            | Self::SaturatingRemainder { .. }
             | Self::WrappingDivide { .. }
             | Self::WrappingAdd { .. }
             | Self::WrappingSubtract { .. }

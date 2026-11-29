@@ -490,7 +490,10 @@ pub(crate) mod atomic_outcome {
             let normalized = transport_register(builder, result.place, 0)?;
             builder.emit(
                 normalization,
-                builder.constraints.keys.copy_i64,
+                crate::instruction_selection::selection::scalar_call_abi::normalization_constraint(
+                    normalization,
+                    &builder.constraints.keys,
+                ),
                 &[observed, normalized],
                 provenance(row),
             )?;
@@ -2628,23 +2631,17 @@ pub(crate) mod primitive_locals {
         if actual.as_checking() != scalar {
             return Err(invalid());
         }
-        let byte_size = u8::try_from(shape.byte_size).map_err(|_| invalid())?;
-        memory(
+        let width = u8::try_from(shape.byte_size).map_err(|_| invalid())?;
+        super::store_scalar_to_place(
             builder,
             row,
             place,
-            0,
-            u32::from(byte_size),
-            SelectedMemoryAccessRole::WritePlace,
-        )?;
-        builder.emit_store(
-            0,
-            byte_size,
             pointer,
+            0,
+            width,
+            value.value,
             value_register,
-            operation_provenance(row, vec![value.value]),
-        )?;
-        Ok(())
+        )
     }
     pub(crate) fn read(
         source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
@@ -2718,10 +2715,9 @@ pub(crate) mod primitive_locals {
             let codec = super::encoded_scalar::constant_codec(builder, row, place, codec)?;
             return super::encoded_scalar::read(builder, row, place, address, codec);
         }
-        let shape = crate::instruction_selection::selection::scalar_call_abi::scalar_shape(
-            definition.scalar_type,
-        )
-        .ok_or_else(|| invalid())?;
+        let shape =
+            calling_conventions::terminal_layout::register_storage_shape(definition.scalar_type)
+                .ok_or_else(|| invalid())?;
         if builder.scaled_loads
             && let Some((last, outer)) = indices.split_last()
             && last.stride == shape.byte_size
@@ -2777,7 +2773,7 @@ pub(crate) mod primitive_locals {
                 &[base, index, output],
                 provenance,
             )?;
-            return normalize_signed_load(builder, definition, output);
+            return normalize_storage_load(builder, definition, output);
         }
         let pointer = scale(builder, row, place, byte_offset, pointer, indices)?;
         let (pointer, displacement) =
@@ -2812,17 +2808,17 @@ pub(crate) mod primitive_locals {
                     .collect(),
             ),
         )?;
-        normalize_signed_load(builder, definition, output)
+        normalize_storage_load(builder, definition, output)
     }
 
-    pub(crate) fn normalize_signed_load(
+    pub(crate) fn normalize_storage_load(
         builder: &mut Builder<'_>,
         definition: legalized_operations::LegalizedValueDefinition,
         output: VirtualRegisterId,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
         let scalar = definition.scalar_type;
         if !matches!(scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
-            if integer.sign() == IntegerSign::Signed && matches!(integer.bits(), 8 | 16 | 32))
+            if integer.bits() < 64 && (integer.sign() == IntegerSign::Signed || !integer.bits().is_multiple_of(8)))
         {
             return Ok(output);
         }
@@ -2831,11 +2827,14 @@ pub(crate) mod primitive_locals {
             definition.definition_site,
             definition.scalar_type,
         )?;
-        builder.emit(
-            crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(
+        let (kind, key) =
+            crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
                 scalar,
-            ),
-            builder.constraints.keys.copy_i64,
+                &builder.constraints.keys,
+            );
+        builder.emit(
+            kind,
+            key,
             &[output, normalized],
             crate::instruction_selection::selection::construction::scalar_graph::value_provenance(
                 definition.value,
@@ -3400,9 +3399,8 @@ pub(crate) mod record {
                         }
                     }
                     if codec.is_none()
-                        && crate::instruction_selection::selection::scalar_call_abi::scalar_shape(
-                            scalar,
-                        ) != Some(field_shape)
+                        && calling_conventions::terminal_layout::register_storage_shape(scalar)
+                            != Some(field_shape)
                     {
                         return Err(invalid());
                     }
@@ -4058,22 +4056,18 @@ pub(crate) mod ieee_float_classify {
     }
 }
 pub(crate) mod scalar_array {
-    use super::{
-        Builder, LegalizedScalarInstruction, SelectedInstructionProvenance,
-        SelectedMemoryAccessRole, memory,
-    };
+    use super::{Builder, LegalizedScalarInstruction, local_storage};
     use crate::instruction_selection::SelectedInstructionError;
-    use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;
-    use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
 
     pub(crate) fn establish(
         source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
         row: &LegalizedScalarInstruction,
         builder: &mut Builder<'_>,
     ) -> Result<(), SelectedInstructionError> {
-        let (established, shape, stores) =
+        let (established, storage, elements) =
             crate::instruction_selection::selection::scalar_array_input::storage(source, row)
                 .ok_or_else(|| SelectedInstructionError::custody())?;
+        let shape = storage.shape();
         let slot = builder.transport.push_structural_local_slot(
             row.operation,
             established.place,
@@ -4081,38 +4075,25 @@ pub(crate) mod scalar_array {
             shape.alignment,
         );
         let pointer = local_storage::address(builder, row, slot, 0, shape.byte_size.max(1), true)?;
-        for (element, scalar, offset, width) in stores {
+        for (ordinal, &element) in elements.iter().enumerate() {
+            let (offset, width) = storage
+                .element_offset(ordinal)
+                .ok_or_else(SelectedInstructionError::custody)?;
             let (_, value, _, actual) = builder
                 .resolve(element)
                 .ok_or_else(|| SelectedInstructionError::custody())?;
-            if actual.as_checking() != scalar {
+            if actual != storage.element() {
                 return Err(SelectedInstructionError::custody());
             }
-            let (element_pointer, displacement) = super::memory_pointer(
+            super::store_scalar_to_place(
                 builder,
                 row,
                 established.place,
                 pointer,
                 offset,
-                u32::from(width),
-            )?;
-            memory(
-                builder,
-                row,
-                established.place,
-                offset,
-                u32::from(width),
-                SelectedMemoryAccessRole::WritePlace,
-            )?;
-            builder.emit_store(
-                displacement,
                 width,
-                element_pointer,
+                element,
                 value,
-                SelectedInstructionProvenance {
-                    values: vec![element],
-                    ..provenance(row)
-                },
             )?;
         }
         builder
@@ -4793,7 +4774,7 @@ pub(crate) mod encoded_scalar {
             &[address, codec, cursor, count, byte, output],
             provenance(row),
         )?;
-        Ok(output)
+        super::primitive_locals::normalize_storage_load(builder, definition, output)
     }
 
     pub(crate) fn write(
@@ -4932,20 +4913,8 @@ pub(crate) mod fragmented_scalar {
         left: VirtualRegisterId,
         right: VirtualRegisterId,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-        let constraint = match kind {
-            SelectedInstructionKind::WrappingAddI64 => builder.constraints.keys.add_i64,
-            SelectedInstructionKind::WrappingMultiplyI64 => builder.constraints.keys.multiply_i64,
-            SelectedInstructionKind::WrappingSubtractI64
-            | SelectedInstructionKind::BitwiseAndI64
-            | SelectedInstructionKind::BitwiseOrI64
-            | SelectedInstructionKind::BitwiseXorI64 => builder.constraints.keys.subtract_i64,
-            _ => {
-                return Err(SelectedInstructionError::custody_because(
-                    "binary register helper requires a supported arithmetic or bitwise operation",
-                ));
-            }
-        };
         let output = transport_register(builder, place, 0)?;
+        let constraint = builder.word_binary_constraint(kind)?;
         builder.emit(kind, constraint, &[left, right, output], provenance(row))?;
         Ok(output)
     }
@@ -4965,18 +4934,12 @@ pub(crate) mod fragmented_scalar {
             return Err(invalid());
         }
         let count = constant(builder, row, place, count)?;
-        let output = transport_register(builder, place, 0)?;
-        builder.emit(
-            if left {
-                SelectedInstructionKind::WrappingShiftLeftI64
-            } else {
-                SelectedInstructionKind::WrappingShiftRightU64
-            },
-            builder.constraints.keys.shift_i64,
-            &[input, count, output],
-            provenance(row),
-        )?;
-        Ok(output)
+        let kind = if left {
+            SelectedInstructionKind::WrappingShiftLeftI64
+        } else {
+            SelectedInstructionKind::WrappingShiftRightU64
+        };
+        binary(builder, row, place, kind, input, count)
     }
 
     pub(crate) fn mask(width: u64) -> Result<u64, SelectedInstructionError> {
@@ -5108,14 +5071,12 @@ pub(crate) mod fragmented_scalar {
             definition.definition_site,
             definition.scalar_type,
         )?;
-        builder.emit(
-            crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(
+        let (kind, key) =
+            crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
                 definition.scalar_type,
-            ),
-            builder.constraints.keys.copy_i64,
-            &[value, output],
-            provenance(row),
-        )?;
+                &builder.constraints.keys,
+            );
+        builder.emit(kind, key, &[value, output], provenance(row))?;
         Ok(output)
     }
 
@@ -6637,6 +6598,47 @@ pub(crate) fn obligation_provenance(
         ..Default::default()
     }
 }
+/// Store the scalar's exact byte extent, including unrounded three- through seven-byte words.
+#[allow(clippy::too_many_arguments)]
+fn store_scalar_to_place(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    place: PlaceId,
+    pointer: VirtualRegisterId,
+    offset: u32,
+    width: u8,
+    value: ValueId,
+    register: VirtualRegisterId,
+) -> Result<(), SelectedInstructionError> {
+    if width.is_power_of_two() {
+        return record::store(
+            builder,
+            row,
+            place,
+            pointer,
+            offset,
+            width,
+            register,
+            vec![value],
+            Vec::new(),
+        );
+    }
+    fragmented_scalar::store_container(
+        builder,
+        row,
+        place,
+        pointer,
+        offset,
+        u32::from(width),
+        fragmented_scalar::StorageAccess::Place {
+            indices: &[],
+            byte_offset: 0,
+        },
+        register,
+        Some(value),
+    )
+}
+
 pub(crate) fn memory_pointer(
     builder: &mut Builder<'_>,
     row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,

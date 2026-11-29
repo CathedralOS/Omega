@@ -1,2 +1,3 @@
-LayoutStorage<DarwinStatRecord, OtherPolicy>
+LayoutStorage<|macos_arm64_filesystem_abi|::DarwinStatRecord, OtherPolicy>
 LayoutStorage<DarwinStatRecord, CAbiPolicy<DarwinStatRecord>>
+these types select different implementations

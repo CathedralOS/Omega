@@ -133,3 +133,55 @@ fn an_alias_keeps_the_callback_selected_in_its_declaring_file() {
         assert!(!accepted && report.contains(reason), "{report}");
     }
 }
+
+#[test]
+fn scalar_helper_applications_keep_their_formals_in_types_and_contracts() {
+    let source = r#"
+        data Tagged<const Index: u64> { value: u8 }
+        machine pick<const First: u64, const Second: u64>() -> u64 { Second }
+        machine selected<const Index: u64>() -> u64 { pick::<8u64, Index>() }
+        data At<const Index: u64> = Tagged<selected::<Index>()>;
+        data Storage<const Index: u64> { value: Tagged<selected::<Index>()> }
+        machine positive<const Index: u64>() -> u64 requires Index > 0u64 { Index }
+        machine checked<const Index: u64>() -> u64
+            requires Index > 0u64 ensures result == positive::<Index>()
+        { Index }
+        machine read(value: At<7u64>) -> u8 { value.value }
+        machine main() {
+            let value: Tagged<7u64> = Tagged::<7u64> { value: 3u8 };
+            let result: u8 = read(value);
+            let index: u64 = checked::<7u64>();
+        }
+    "#;
+    observations::assert_silent_return(
+        || observations::project::stage("open-scalar-applications", &[("main.omg", source)]),
+        &["main.omg"],
+    );
+    for (name, changed, reason) in [
+        (
+            "different-scalar-index",
+            source.replace("pick::<8u64, Index>()", "pick::<Index, 8u64>()"),
+            "supplies 7",
+        ),
+        (
+            "missing-scalar-precondition",
+            source.replace(
+                "Tagged<selected::<Index>()>;",
+                "Tagged<positive::<Index>()>;",
+            ),
+            "unproved precondition",
+        ),
+        (
+            "false-scalar-guarantee",
+            source.replace(
+                "{ Index }\n        machine read",
+                "{ 8u64 }\n        machine read",
+            ),
+            "cannot prove ensures contract",
+        ),
+    ] {
+        let (accepted, report) =
+            observations::project::check(name, &[("main.omg", &changed)], &["--check", "main.omg"]);
+        assert!(!accepted && report.contains(reason), "{report}");
+    }
+}

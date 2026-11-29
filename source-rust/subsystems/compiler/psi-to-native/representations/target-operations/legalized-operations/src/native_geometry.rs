@@ -218,8 +218,9 @@ pub fn exact_cast_has_native_carriers(
     target: semantic_vocabulary::IntegerType,
 ) -> bool {
     use semantic_vocabulary::ScalarType;
-    calling_conventions::ValueShape::for_scalar(ScalarType::Integer(source)).is_some()
-        && calling_conventions::ValueShape::for_scalar(ScalarType::Integer(target)).is_some()
+    calling_conventions::ValueShape::for_internal_scalar(ScalarType::Integer(source)).is_some()
+        && calling_conventions::ValueShape::for_internal_scalar(ScalarType::Integer(target))
+            .is_some()
         && source.can_exact_cast_to(target)
 }
 

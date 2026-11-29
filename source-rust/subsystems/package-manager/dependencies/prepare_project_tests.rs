@@ -91,6 +91,44 @@ fn beginning_preparation_does_not_project_dynamic_declarations() {
 }
 
 #[test]
+fn a_standalone_input_can_reuse_its_build_workspace() {
+    let temporary = TemporaryDirectory::create("repeated-standalone", false).unwrap();
+    let root = temporary.path();
+    std::fs::write(root.join("main.omg"), "machine main() {}").unwrap();
+    std::fs::create_dir_all(root.join("build/package-manager")).unwrap();
+
+    for _ in 0..2 {
+        begin(root).require_unlocked_anonymous().unwrap();
+    }
+    let pending = begin(root);
+    std::fs::write(root.join("build.omg"), "machine build() {}").unwrap();
+    assert!(matches!(
+        pending.require_unlocked_anonymous(),
+        Err(PrepareLocalProjectError::Publication(
+            PackagePublicationError::ConcurrentEdit { file: "build.omg" }
+        ))
+    ));
+}
+
+#[test]
+fn an_accepted_lock_still_requires_its_project_declaration() {
+    let temporary = TemporaryDirectory::create("standalone-with-lock", false).unwrap();
+    let root = temporary.path();
+    std::fs::write(root.join("main.omg"), "machine main() {}").unwrap();
+    std::fs::write(root.join("omega.lock"), b"unread without its Build").unwrap();
+    let result = begin_local_project_preparation_in_storage(
+        &root.join("main.omg"),
+        &[TargetProfile::host_if_supported().unwrap()],
+        true,
+        |_| panic!("an orphaned lock must be refused before source acquisition"),
+    );
+    assert!(matches!(
+        result,
+        Err(PrepareLocalProjectError::Publication(_))
+    ));
+}
+
+#[test]
 fn completion_keeps_the_declared_source_identity() {
     let temporary = project("tests/fixtures/calls/pass/machine_self_call_recursion_compile");
     let pending = begin(temporary.path());

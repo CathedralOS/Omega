@@ -58,6 +58,7 @@ fn product<'a>(
             declaration_scope: None,
             build_host: ProductTarget::LinuxX86_64,
             targets: &[],
+            realization_targets: &[],
             calling_targets: &[],
             subject: Some(package),
             root_binding_requests: selections,

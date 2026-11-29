@@ -367,6 +367,63 @@ impl PreparedBuildMachineProgram {
         }
     }
 
+    /// Judge the same frozen invocation with the provider applications its
+    /// deployment selected. Keep the original caller and argument custody.
+    pub(super) fn bind_invocation_providers(
+        &self,
+        entry: &mut PreparedBuildMachineEntry,
+        targets: &[&str],
+        selections: &[production::provider_choice_inputs::ProviderSelection],
+    ) -> Result<(), Vec<Diagnostic>> {
+        let prior = &entry.accepted;
+        let caller = prior
+            .entry()
+            .and_then(|root| prior.closure().elaboration().machines.get(root))
+            .ok_or_else(|| {
+                invocation_error("constant provider selection lost its checked caller")
+            })?;
+        let mut supplies: Vec<_> = selections
+            .iter()
+            .flat_map(crate::compile_product::provider_settlement::selected_supplies)
+            .collect();
+        supplies.sort_unstable_by_key(|row| {
+            (
+                row.slot.arena_index(),
+                row.slot.generation(),
+                row.provider.arena_index(),
+                row.provider.generation(),
+            )
+        });
+        supplies.dedup();
+        let compilation = self.caller_compilation(std::slice::from_ref(caller), &supplies);
+        let accepted = judge_lowered_source::FrozenSource {
+            program: prior.prepared().clone(),
+            accounting: Default::default(),
+        }
+        .judge(
+            compilation,
+            self.publication,
+            crate::driver::prepare_typed_source::InvocationProviders {
+                targets,
+                overrides: selections,
+                defaults: &[],
+            },
+        )
+        .map_err(|failure| failure.diagnostics)?
+        .accepted;
+        if accepted
+            .entry()
+            .and_then(|root| accepted.closure().elaboration().machines.get(root))
+            != Some(caller)
+        {
+            return Err(invocation_error(
+                "selected provider changed the constant's checked caller",
+            ));
+        }
+        entry.accepted = Arc::new(accepted);
+        Ok(())
+    }
+
     /// Adds the caller of one call to `probe`, a copy of this owner's
     /// program.
     fn add_caller(

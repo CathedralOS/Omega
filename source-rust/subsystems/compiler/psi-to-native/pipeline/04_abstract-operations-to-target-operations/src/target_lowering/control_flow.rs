@@ -2102,10 +2102,8 @@ mod transfers {
             .filter(|block| block.block != function.entry)
         {
             for parameter in &block.parameters {
-                if crate::target_lowering::scalar_abi::fixed_native_scalar_shape(
-                    parameter.scalar_type,
-                )
-                .is_none()
+                if calling_conventions::ValueShape::for_internal_scalar(parameter.scalar_type)
+                    .is_none()
                 {
                     return Err(LoweringError::ValueTypeMismatch(parameter.value));
                 }

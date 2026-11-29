@@ -850,7 +850,7 @@ pub(crate) mod call_signature {
         let scalar_shapes = scalar_types
             .iter()
             .map(|scalar_type| {
-                crate::target_lowering::scalar_abi::fixed_native_scalar_shape(*scalar_type)
+                ValueShape::for_internal_scalar(*scalar_type)
                     .ok_or_else(|| LoweringError::unsupported_control_flow(machine))
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -875,7 +875,7 @@ pub(crate) mod call_signature {
             declaration
                 .scalar_result()
                 .map(|scalar_type| {
-                    crate::target_lowering::scalar_abi::fixed_native_scalar_shape(scalar_type)
+                    ValueShape::for_internal_scalar(scalar_type)
                         .ok_or_else(|| LoweringError::unsupported_control_flow(machine))
                 })
                 .transpose()?
@@ -951,7 +951,6 @@ pub(crate) mod calls {
     };
     use crate::target_lowering::scalar::byte_views::is_byte_parameter;
     use crate::target_lowering::scalar::element_views::is_element_view_parameter;
-    use crate::target_lowering::scalar_abi::fixed_native_scalar_shape;
     use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
     use crate::target_lowering::unit::roster_arguments::lower_structural_argument;
     use abstract_operations::{
@@ -1472,9 +1471,10 @@ pub(crate) mod calls {
             return Err(unsupported());
         }
         let callee_result = callee_function.result.scalar().ok_or_else(unsupported)?;
-        let result_shape = fixed_native_scalar_shape(result.scalar_type).ok_or(
-            LoweringError::UnitScalarCallIntegerTypeUnsupported(result.value),
-        )?;
+        let result_shape = calling_conventions::ValueShape::for_internal_scalar(result.scalar_type)
+            .ok_or(LoweringError::UnitScalarCallIntegerTypeUnsupported(
+                result.value,
+            ))?;
         if result.scalar_type != callee_result.scalar_type {
             return Err(LoweringError::UnitScalarCallResultTypeMismatch {
                 callee,
@@ -1485,7 +1485,8 @@ pub(crate) mod calls {
             .parameters
             .iter()
             .map(|parameter| {
-                fixed_native_scalar_shape(parameter.scalar_type).ok_or_else(unsupported)
+                calling_conventions::ValueShape::for_internal_scalar(parameter.scalar_type)
+                    .ok_or_else(unsupported)
             })
             .collect::<Result<Vec<_>, _>>()?;
         let call_plan =

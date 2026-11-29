@@ -3,13 +3,16 @@ mod program;
 #[path = "../support/mod.rs"]
 mod support;
 
+mod captured_array_cells;
 mod constant_domain_qualifications;
 mod content_projection_domains;
 mod copied_invocation_contracts;
 mod domain_access_field_observations;
+mod evaluated_array_lengths;
 mod indexed_slice_reads;
 mod lifetime_callback_contracts;
 mod proof_goal_form_coverage;
 mod proof_only_contract_identity;
 mod retained_cast_membership;
+mod returned_record_fields;
 mod short_circuit_match;

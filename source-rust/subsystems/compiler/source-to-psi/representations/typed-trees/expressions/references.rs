@@ -1374,6 +1374,8 @@ pub trait TypedReferences: Extend<SymbolHandle> {
     fn expands_nominal_callback_binders(&self) -> bool {
         true
     }
+    /// Inspect the concrete member operands required by an application occurrence.
+    fn applied_data_members(&mut self, _: &TypedTrees, _: TypeReferenceHandle) {}
     /// Whether to visit this exact source view, before reporting or walking it.
     fn callable_signature_contents(
         &mut self,
@@ -2277,6 +2279,16 @@ impl Extend<SymbolHandle> for TypeOccurrences {
 }
 
 impl TypedReferences for TypeOccurrences {
+    fn applied_data_members(&mut self, program: &TypedTrees, reference: TypeReferenceHandle) {
+        if self.operand_owners_only
+            && let Some(data) = program.data_application_definition(reference)
+        {
+            for field in program.data_member_fields(program.data_members(data)) {
+                visit_type_reference(program, self, field.type_reference);
+            }
+        }
+    }
+
     // Occurrences and owners are types, expressions and applications;
     // `extend` drops every symbol.
     fn collects_symbols(&self) -> bool {
@@ -4043,6 +4055,7 @@ fn visit_type_reference_with_described_head<R: TypedReferences>(
     {
         return;
     }
+    retained.applied_data_members(program, type_reference);
     let extent_argument = program
         .type_reference_table
         .array_extent_argument(type_reference);

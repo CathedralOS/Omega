@@ -720,6 +720,7 @@ impl<'a> Storage<'a> {
             OperationKind::PrimitiveScalarRead { .. }
             | OperationKind::StorageAddress { .. }
             | OperationKind::StorageAlignment { .. }
+            | OperationKind::FixedArrayLength { .. }
             | OperationKind::ByteSequenceLength { .. }
             | OperationKind::ElementViewLength { .. }
             | OperationKind::ByteSequenceRead { .. }

@@ -108,10 +108,19 @@ fn shared_reading(typed: &TypedTrees) -> SharedReading {
         exact_toolchain_sources: Default::default(),
         calling_catalogs: Default::default(),
         declaration_references: Default::default(),
+        width_parameter_types: Default::default(),
     })
 }
 
+type WidthParameterTypes = std::collections::HashMap<
+    (semantic_vocabulary::IntegerSign, symbols::SymbolHandle),
+    crate::source_state::types::TypeReferenceHandle,
+>;
+
 pub(crate) struct SharedProgram {
+    /// Plain integer source types indexed by the declaration that supplies
+    /// the width. Each generic reading uses its own machine/value bindings.
+    width_parameter_types: std::sync::OnceLock<WidthParameterTypes>,
     incomplete_scopes: arena::HandleKeyMap<SymbolHandle, ()>,
     layout_plans: Vec<(
         crate::source_state::type_identity::NormalizedTypeIdentity,
@@ -2666,31 +2675,25 @@ fn storage_plan(
         // A linear value lost on an edge with no written position (the
         // end of a body) is reported where the value was made: the call
         // whose result `_ =` drops, or the construction a local holds.
-        let lost_at = match error {
-            terminal_semantics::plain_affine::Error::Unconsumed { place, .. } => {
-                origin.and_then(|origin| origin.span()).or_else(|| {
-                    let (producer, _) = machine
-                        .structural_place(place)?
-                        .kind
-                        .as_operation_result()?;
-                    sources.get(machine.id)?.operations.get(producer)?.span()
-                })
-            }
-            _ => None,
-        };
+        let source_span = origin.and_then(|origin| origin.span()).or_else(|| {
+            let terminal_semantics::plain_affine::Error::Unconsumed { place, .. } = error else {
+                return None;
+            };
+            let (producer, _) = machine
+                .structural_place(place)?
+                .kind
+                .as_operation_result()?;
+            sources.get(machine.id)?.operations.get(producer)?.span()
+        });
         let detail = refusal.detail;
         terminal_check_tables::Refusal {
             reason: refusal.reason,
             site: terminal_check_tables::RefusalSite::Machine(machine.id, refusal.concerns),
-            source_span: lost_at,
+            source_span,
             detail: {
-                let detail = match (operation, origin.and_then(|origin| origin.span())) {
-                    (Some(operation), Some(span)) => format!(
-                        "while checking {operation} at source {} bytes {}..{}: {detail}",
-                        span.source_id.0, span.span.start, span.span.end,
-                    ),
-                    (Some(operation), _) => format!("while checking {operation}: {detail}"),
-                    (None, _) => detail.to_owned(),
+                let detail = match operation {
+                    Some(operation) => format!("while checking {operation}: {detail}"),
+                    None => detail.to_owned(),
                 };
                 match names.get(machine.id) {
                     Some(name) => {

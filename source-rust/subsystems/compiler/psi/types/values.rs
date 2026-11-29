@@ -277,6 +277,7 @@ pub(crate) mod places {
                 | Self::SplitActivationClaim { source, .. }
                 | Self::StorageAddress { source }
                 | Self::StorageAlignment { source }
+                | Self::FixedArrayLength { source }
                 | Self::UpgradeMutability { source }
                 | Self::GlobalDescriptorTable { source, .. }
                 | Self::MoveStructuralValue { source }
@@ -512,7 +513,8 @@ pub(crate) mod places {
                         }),
                     );
                 }
-                Self::ElementViewLength { source }
+                Self::FixedArrayLength { source }
+                | Self::ElementViewLength { source }
                 | Self::ByteSequenceLength { source }
                 | Self::ByteSequenceSubslice { source, .. }
                 | Self::ElementViewSubslice { source, .. }
@@ -851,6 +853,7 @@ pub(crate) mod places {
                 | Self::SplitActivationClaim { source, .. }
                 | Self::StorageAddress { source }
                 | Self::StorageAlignment { source }
+                | Self::FixedArrayLength { source }
                 | Self::UpgradeMutability { source }
                 | Self::GlobalDescriptorTable { source, .. }
                 | Self::MoveStructuralValue { source }

@@ -853,6 +853,7 @@ fn adapt_flow(
                 | OperationKind::ReadScalarApplication { .. }
                 | OperationKind::StorageAddress { .. }
                 | OperationKind::StorageAlignment { .. }
+                | OperationKind::FixedArrayLength { .. }
                 | OperationKind::StructuralLeafCopy { .. }
                 | OperationKind::StructuralCaseLeafCopy { .. }
                 | OperationKind::EstablishStructuralLocal { .. }

@@ -85,33 +85,42 @@ struct Exchange<'a> {
 
 impl<'a> Exchange<'a> {
     fn read(law: &'a ContentConservation) -> Option<Self> {
-        let (
-            ContentTerm::Projection {
-                projection,
-                subject,
-            },
-            ContentTerm::Separate(parts),
-        ) = (law.left(), law.right())
+        if !is_interval_partition(law) {
+            return None;
+        }
+        fn terms(term: &ContentTerm) -> Option<&[ContentTerm]> {
+            match term {
+                ContentTerm::Separate(parts) if parts.len() >= 2 => Some(parts),
+                ContentTerm::Separate(_) => None,
+                one => Some(std::slice::from_ref(one)),
+            }
+        }
+        let left = terms(law.left())?;
+        let ContentTerm::Projection {
+            projection,
+            subject,
+        } = left.first()?
         else {
             return None;
         };
-        if !is_interval_partition(law) || parts.len() < 2 {
-            return None;
-        }
-        let pieces = parts
-            .iter()
-            .map(|term| match term {
-                ContentTerm::Projection {
-                    projection: id,
-                    subject: piece,
-                } if id == projection && piece.version != subject.version => Some(piece),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let (inputs, outputs) = match subject.version {
-            ContentPlaceVersion::Entry => (vec![subject], pieces),
-            ContentPlaceVersion::Current => (pieces, vec![subject]),
+        let subjects = |side: &'a [ContentTerm], version| {
+            side.iter()
+                .map(|term| match term {
+                    ContentTerm::Projection {
+                        projection: owner,
+                        subject,
+                    } if owner == projection && subject.version == version => Some(subject),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
         };
+        let right = terms(law.right())?;
+        let (entries, results) = match subject.version {
+            ContentPlaceVersion::Entry => (left, right),
+            ContentPlaceVersion::Current => (right, left),
+        };
+        let inputs = subjects(entries, ContentPlaceVersion::Entry)?;
+        let outputs = subjects(results, ContentPlaceVersion::Current)?;
         inputs
             .iter()
             .all(|place| place.segments.is_empty())

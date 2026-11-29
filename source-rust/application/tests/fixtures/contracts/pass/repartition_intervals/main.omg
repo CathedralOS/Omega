@@ -1,0 +1,25 @@
+use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/content.omg as content;
+use {omega}/language/core/nat.omg as nat;
+
+data Pieces {
+    low: |extent|::Extent in |extent|::Extent::Granted;
+    high: |extent|::Extent in |extent|::Extent::Granted;
+}
+machine redistribute(left: |extent|::Extent in |extent|::Extent::Granted, right: |extent|::Extent in |extent|::Extent::Granted) -> Pieces
+requires
+    left.base == 0, left.length == 4u64,
+    right.base == 4, right.length == 4u64
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    separate(|extent|::Granted::content(old(@left)), |extent|::Granted::content(old(@right))),
+    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))
+{
+    let { base as left_base, length as left_length } = left;
+    let { base as right_base, length as right_length } = right;
+    Pieces {
+        low: |extent|::Extent { base: left_base, length: 2u64 } as + |extent|::Extent::Granted,
+        high: |extent|::Extent { base: 2, length: 6u64 } as + |extent|::Extent::Granted,
+    }
+}
+machine main() {}

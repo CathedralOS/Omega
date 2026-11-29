@@ -1016,6 +1016,7 @@ pub(crate) mod callable_identity {
 }
 pub(crate) mod constraint_identity {
     use crate::source_state::TypedTrees;
+    use crate::source_state::expression::ExpressionNode;
     use crate::source_state::type_identity::substitution;
     use crate::source_state::type_system::type_identity::identity_context::{
         TypeIdentityContext, TypeIdentityQualification, normalize_type_reference,
@@ -1223,9 +1224,29 @@ pub(crate) mod constraint_identity {
 
     pub(crate) fn normalize_array_length(
         program: &TypedTrees,
+        reference: TypeReferenceHandle,
         length: &FixedArrayLength,
         context: &TypeIdentityContext<'_>,
     ) -> String {
+        if context.formation_source
+            && let FixedArrayLength::Literal(length) = length
+        {
+            let extent = program
+                .type_reference_table
+                .array_extent_argument(reference);
+            if extent.is_valid() {
+                let TypeReferenceNode::ConstExpression(expression) =
+                    program.type_reference_table.type_reference(extent)
+                else {
+                    return substitution::rejected(context);
+                };
+                if !matches!(program.expression_table.expression(*expression), ExpressionNode::Integer(value) if value.value_u64().and_then(|n|usize::try_from(n).ok()) == Some(*length))
+                {
+                    return substitution::rejected(context);
+                }
+                return substitution::array_length_expression(program, *expression, context);
+            }
+        }
         match length {
             FixedArrayLength::Expression(value) => {
                 let TypeReferenceNode::ConstExpression(expression) =
@@ -2150,6 +2171,8 @@ pub(crate) mod identity_context {
         pub(crate) portable_machine_applications:
             Option<&'binders super::portable_machine_applications::PortableMachineApplications>,
         pub(crate) storage_value_indices: bool,
+        // A formed member keeps the source computation that produced its settled argument.
+        pub(crate) formation_source: bool,
         pub(crate) declared_carrier: bool,
         // Leave out the domains of every constrained type and keep everything
         // else, lifetimes included: the identity of the carrier a qualified
@@ -2303,6 +2326,24 @@ pub(crate) mod identity_context {
     }
 
     impl TypeIdentityContext<'_> {
+        pub(super) fn index_source(
+            &self,
+            program: &TypedTrees,
+            expression: ExpressionHandle,
+        ) -> Option<ExpressionHandle> {
+            if !self.formation_source {
+                return Some(expression);
+            }
+            let source = program.expression_table.materialization_source(expression);
+            if source.is_valid() {
+                program
+                    .expression_table
+                    .expression_is_valid(source)
+                    .then_some(source)
+            } else {
+                Some(expression)
+            }
+        }
         pub(crate) fn enter_type_operand(
             &self,
             program: &TypedTrees,
@@ -3280,7 +3321,12 @@ pub(crate) mod identity_context {
                         *element_type,
                         context,
                     )),
-                    IdentityPart::Text(normalize_array_length(program, length, context)),
+                    IdentityPart::Text(normalize_array_length(
+                        program,
+                        type_reference,
+                        length,
+                        context,
+                    )),
                 ],
             )
             .intern(program),
@@ -3384,11 +3430,46 @@ pub(crate) mod identity_context {
         }
     }
 
+    fn formation_call_target(
+        program: &TypedTrees,
+        call: &crate::source_state::expression::TableCallExpression,
+    ) -> SymbolHandle {
+        // Preparation may replace the entry of a source application with a specialized
+        // entry. Its original selection and explicit arguments still form the member.
+        let Some(authored) = call.authored_call_binding else {
+            return call.target_symbol;
+        };
+        let Some((machine, _)) = program.machine_by_entry_state_symbol(call.target_symbol) else {
+            return call.target_symbol;
+        };
+        let Some(instance) = program.machine_specialization(machine.symbol) else {
+            return call.target_symbol;
+        };
+        if let Some((selected, _)) = program.machine_by_entry_state_symbol(authored.selected)
+            && instance.template == selected.symbol
+            && program.specialization_binding_declaration(instance) == Ok(selected.symbol)
+            && instance.conformance_arguments.is_empty()
+            && instance.conformance_applications.is_empty()
+            && program
+                .expression_table
+                .static_machine_application_is_valid(call.authored_machine_application)
+            && program.static_machine_application_arguments(instance.binding_application)
+                == program.static_machine_application_arguments(call.authored_machine_application)
+        {
+            authored.selected
+        } else {
+            call.target_symbol
+        }
+    }
+
     pub(crate) fn normalize_index_expression(
         program: &TypedTrees,
         expression: ExpressionHandle,
         context: &TypeIdentityContext<'_>,
     ) -> String {
+        let Some(expression) = context.index_source(program, expression) else {
+            return substitution::rejected(context);
+        };
         match program.expression_table.expression(expression) {
             ExpressionNode::Name(path) => {
                 if context.structural_callable_identity
@@ -3610,7 +3691,15 @@ pub(crate) mod identity_context {
                 IndexForm::Call,
                 std::iter::once(atom(
                     Label::Target,
-                    &context.name(program, call.target_symbol, call.target.as_str()),
+                    &context.name(
+                        program,
+                        if context.formation_source {
+                            formation_call_target(program, call)
+                        } else {
+                            call.target_symbol
+                        },
+                        call.target.as_str(),
+                    ),
                 ))
                 .chain({
                     let arguments =
@@ -8721,16 +8810,18 @@ pub(crate) mod substitution {
         expression: crate::source_state::expression::ExpressionHandle,
         context: &TypeIdentityContext<'_>,
     ) -> String {
-        if let ExpressionNode::Integer(value) = program.expression_table.expression(expression) {
+        let Some(source) = context.index_source(program, expression) else {
+            return rejected(context);
+        };
+        if let ExpressionNode::Integer(value) = program.expression_table.expression(source) {
             return value.value_bignum().map_or_else(
                 || rejected(context),
                 |value| literal_array_length(value, context),
             );
         }
-        if let Some(value) = crate::source_state::const_integer::closed_literal(
-            &program.expression_table,
-            expression,
-        ) {
+        if let Some(value) =
+            crate::source_state::const_integer::closed_literal(&program.expression_table, source)
+        {
             return value.value_bignum().map_or_else(
                 || rejected(context),
                 |value| literal_array_length(value, context),
@@ -10527,6 +10618,39 @@ impl TypedTrees {
             SubstitutionSemantics::Simultaneous,
             &[],
         )
+    }
+
+    /// The member formed by applying the declaration's own telescope. Its const operands
+    /// retain their source computations even after compile-time execution supplies a value.
+    pub fn same_formed_member_type(
+        &self,
+        declared: TypeReferenceHandle,
+        actual: TypeReferenceHandle,
+        substitutions: &[(SymbolHandle, TypeReferenceHandle)],
+    ) -> bool {
+        if self.type_identity_with_simultaneous_substitutions(TypeIdentityRequest {
+            substitutions,
+            ..TypeIdentityRequest::ordinary(declared)
+        }) == self.normalized_type_identity(actual)
+        {
+            return true;
+        }
+        let invalid = Cell::new(false);
+        let identity = |reference, bindings| {
+            normalize_type_identity(
+                self,
+                reference,
+                &TypeIdentityContext {
+                    substitutions: bindings,
+                    substitution_semantics: SubstitutionSemantics::Simultaneous,
+                    formation_source: true,
+                    invalid_index_argument: Some(&invalid),
+                    ..Default::default()
+                },
+            )
+        };
+        let expected = identity(declared, substitutions);
+        expected == identity(actual, &[]) && !invalid.get()
     }
 
     pub fn scoped_type_identity(

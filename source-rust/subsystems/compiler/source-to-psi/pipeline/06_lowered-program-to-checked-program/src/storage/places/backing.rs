@@ -1023,6 +1023,62 @@ impl<'a> Storage<'a> {
             .map(Some)
     }
 
+    /// A borrowed element and a read or write through a view can select the
+    /// same inline array cell. Resolve the original selection only when every
+    /// offset has one fixed value in this machine.
+    pub(super) fn fixed_array_cell(
+        &self,
+        source: PlaceId,
+        projection: &terminal_semantics::borrowed_storage::Projection,
+        concerns: Construct,
+    ) -> Checked<Option<(Lineage, StructuralTypeId)>> {
+        if projection.is_native_enclosing_storage() {
+            return Ok(None);
+        }
+        let Some(path) = projection.fixed_storage_path_with(|at, value| {
+            let (block, position) = at;
+            if usize::try_from(position).ok()? > self.block(block).ok()?.operations.len() {
+                return None;
+            }
+            let expressions = self.read_selectors.get_or_init(|| {
+                terminal_semantics::descriptor_results::TerminalScalarExpressions::new(self.lowered)
+            });
+            let (_, literal) = expressions.expression(value)?.integer_value()?;
+            super::read_selectors::fixed_index(literal)
+        }) else {
+            return Ok(None);
+        };
+        let Some((StructuralPathSegment::FixedIndex(position), prefix)) = path.split_last() else {
+            return Ok(None);
+        };
+        if !prefix.iter().all(|step| {
+            matches!(
+                step,
+                StructuralPathSegment::Field(_)
+                    | StructuralPathSegment::Case(_)
+                    | StructuralPathSegment::FixedIndex(_)
+            )
+        }) {
+            return Ok(None);
+        }
+        let mut array = self.stored_at(source, prefix, concerns)?;
+        let Some(array_type) = self.projection_type(&array, concerns) else {
+            return Ok(None);
+        };
+        let StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(length),
+        } = self.declaration(array_type, concerns)?.shape
+        else {
+            return Ok(None);
+        };
+        if *position >= length {
+            return Ok(None);
+        }
+        array.segments.push(Segment::FixedIndex(*position));
+        Ok(Some((array, element)))
+    }
+
     /// Ordinary uses and cleanup actions interpret the same authenticated
     /// addresses; only the replay point that supplies them differs.
     pub(super) fn captured_backing(
@@ -1041,20 +1097,28 @@ impl<'a> Storage<'a> {
                     "reference backing is not an original storage address",
                 ));
             };
-            let (resolved, place_is_exact) = match projection
+            let retained = projection
                 .validate_captured_storage_address(|_| true)
-                .map_err(|detail| self.unsupported(concerns, detail))?
-            {
-                Some(path) => (self.stored_beneath(*source, &path, suffix, concerns)?, true),
-                None => {
-                    let owner = projection.enclosing_storage().ok_or_else(|| {
-                        self.unsupported(concerns, "a captured window has no enclosing storage")
-                    })?;
-                    (
-                        self.stored_beneath(*source, &owner.path, &[], concerns)?,
-                        false,
-                    )
-                }
+                .map_err(|detail| self.unsupported(concerns, detail))?;
+            let cell = if retained.is_none() || projection.index_captures().next().is_some() {
+                self.fixed_array_cell(*source, projection, concerns)?
+            } else {
+                None
+            };
+            let (resolved, place_is_exact) = if let Some((mut cell, _)) = cell {
+                cell.segments.extend_from_slice(suffix);
+                self.shape(&cell, concerns)?;
+                (cell, true)
+            } else if let Some(path) = retained {
+                (self.stored_beneath(*source, &path, suffix, concerns)?, true)
+            } else {
+                let owner = projection.enclosing_storage().ok_or_else(|| {
+                    self.unsupported(concerns, "a captured window has no enclosing storage")
+                })?;
+                (
+                    self.stored_beneath(*source, &owner.path, &[], concerns)?,
+                    false,
+                )
             };
             let mut index_can_change_on_reentry = false;
             for (selector, (block, _)) in projection.index_captures() {

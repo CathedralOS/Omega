@@ -1689,6 +1689,11 @@ mod selected_forms {
             Kind::MaterializeBooleanI64LessThan => (Fam::MaterializeBooleanI64LessThan, S::Cset(enc::LT)),
             Kind::MaterializeBooleanU64LessOrEqual => (Fam::MaterializeBooleanU64LessOrEqual, S::Cset(enc::LS)),
             Kind::MaterializeBooleanI64LessOrEqual => (Fam::MaterializeBooleanI64LessOrEqual, S::Cset(enc::LE)),
+            Kind::ExtendIntegerWord(extension) => {
+                // SBFM/UBFM extract and extend bits [0, bits) from the source.
+                let base = if extension.is_signed() { 0x9340_0000 } else { 0xd340_0000 };
+                (Fam::ExtendIntegerWord, S::Rr(base | (u32::from(extension.bits() - 1) << 10)))
+            }
             Kind::ZeroExtendU8 => (Fam::ZeroExtendU8, S::Rr(0xd340_1c00)),
             Kind::ZeroExtendU16 => (Fam::ZeroExtendU16, S::Rr(0xd340_3c00)),
             Kind::ZeroExtendU32 => (Fam::ZeroExtendU32, S::Rr(0xd340_7c00)),
@@ -4186,6 +4191,14 @@ mod tests {
 
     #[test]
     fn scalar_forms_match_golden_words_and_reject_bit_flips() {
+        let extend_thirteen = |sign| {
+            let integer = semantic_vocabulary::ClosedIntegerType::new(sign, 13).unwrap();
+            Kind::ExtendIntegerWord(
+                selected_instructions::IntegerWordExtension::for_integer(integer).unwrap(),
+            )
+        };
+        use semantic_vocabulary::IntegerSign::{Signed, Unsigned};
+
         let p = phys();
         #[rustfmt::skip]
         let cases: Vec<(Kind, Fam, &[&str], &[u32], bool)> = vec![
@@ -4212,6 +4225,8 @@ mod tests {
             (Kind::ZeroExtendU8, Fam::ZeroExtendU8, &["x1", "x2"], &[0xd340_1c22], false),
             (Kind::ZeroExtendU16, Fam::ZeroExtendU16, &["x1", "x2"], &[0xd340_3c22], false),
             (Kind::ZeroExtendU32, Fam::ZeroExtendU32, &["x1", "x2"], &[0xd340_7c22], false),
+            (extend_thirteen(Unsigned), Fam::ExtendIntegerWord, &["x1", "x2"], &[0xd340_3022], false),
+            (extend_thirteen(Signed), Fam::ExtendIntegerWord, &["x1", "x1"], &[0x9340_3021], false),
             (Kind::SignExtendI8, Fam::SignExtendI8, &["x1", "x2"], &[0x9340_1c22], false),
             (Kind::SignExtendI16, Fam::SignExtendI16, &["x1", "x2"], &[0x9340_3c22], false),
             (Kind::SignExtendI32, Fam::SignExtendI32, &["x1", "x2"], &[0x9340_7c22], false),

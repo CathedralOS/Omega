@@ -626,7 +626,6 @@ fn validate_applied_members(
     scope: &std::sync::Arc<crate::source_state::SourceTypeScope>,
 ) -> Checked<()> {
     use crate::source_state::data::{DataField, DataMember};
-    use crate::source_state::type_identity::TypeIdentityRequest;
     // Views keep authored handles; nominal instances own fresh children.
     // Both must retain the exact source member and its selected owner.
     let has_borrow = substitutions
@@ -673,12 +672,11 @@ fn validate_applied_members(
                 .type_reference_table
                 .contains_type_reference(actual.type_reference)
             && same_regions(expected.type_reference, actual.type_reference)
-            && typed.type_identity_with_simultaneous_substitutions(TypeIdentityRequest {
-                type_reference: expected.type_reference,
-                binders: &[],
+            && typed.same_formed_member_type(
+                expected.type_reference,
+                actual.type_reference,
                 substitutions,
-                ..TypeIdentityRequest::ordinary(expected.type_reference)
-            }) == typed.normalized_type_identity(actual.type_reference)
+            )
     };
     let expected = typed.data_members(template);
     let actual = typed.data_members(selected);
