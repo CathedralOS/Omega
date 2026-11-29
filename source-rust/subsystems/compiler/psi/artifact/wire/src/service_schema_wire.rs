@@ -134,7 +134,7 @@ wire_enum! {
         2 => Service(name: Text),
         3 => ProjectedParameter { parameter: crate::wire_fields::U32, path: List<psi_declaration_encoding::dispatch::InvocationPathSegment> },
     }
-    MembershipSubject: ServiceMembershipSubject, "ServiceMembershipSubject" { 1 => NormalResult, 2 => Input(index: crate::wire_fields::U32) }
+    MembershipSubject: ServiceMembershipSubject, "ServiceMembershipSubject" { 1 => NormalResult, 2 => Input(index: crate::wire_fields::U32), 3 => NormalInput(index: crate::wire_fields::U32) }
     ProgressSubject: ServiceProgressSubject, "ServiceProgressSubject" {
         1 => Parameter(index: Count),
     }
@@ -309,6 +309,11 @@ mod tests {
                         subject: ServiceMembershipSubject::NormalResult,
                         path: Vec::new(),
                         domain: "ResultDomain".into(),
+                    },
+                    ServiceDomainMembership {
+                        subject: ServiceMembershipSubject::NormalInput(0),
+                        path: Vec::new(),
+                        domain: "Stamped".into(),
                     },
                 ],
                 result_claims: vec![ServiceResultClaim {

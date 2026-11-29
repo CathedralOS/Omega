@@ -62,17 +62,6 @@ fn bind(
     }
     let machine = arguments.map(|args| args.machine.id);
     validate_roster(machine, rows)?;
-    let invalid = || {
-        unavailable(
-            machine,
-            "input membership must name its exact supplied formal",
-        )
-    };
-    if arguments
-        .is_some_and(|args| args.values.len() != values.len() || args.places.len() != places.len())
-    {
-        return Err(invalid());
-    }
     rows.iter()
         .map(|row| {
             let (_, _, binding) = formal_binding(module, values, places, row, arguments)?;
@@ -95,6 +84,11 @@ pub(super) fn formal_binding(
             "input membership must name its exact supplied formal",
         )
     };
+    if arguments
+        .is_some_and(|args| args.values.len() != values.len() || args.places.len() != places.len())
+    {
+        return Err(invalid());
+    }
     match row {
         RuntimeDomainMembership::Scalar {
             subject: ScalarTerm::Value { id, .. },

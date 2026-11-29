@@ -215,34 +215,14 @@ impl<'t> Program<'t> {
             .map(|(clause, _)| clause)
             .collect::<Vec<_>>();
         if nominal {
-            let admitted_subject = match (&subject, scope.result) {
+            // An ensures names either the result or the same formal storage at
+            // normal completion. Match each by its local identity before the
+            // service surface assigns portable parameter positions.
+            let result_subject = match (&subject, scope.result) {
                 (
                     crate::body::RuntimeMembershipSubject::Scalar(ScalarTerm::Value { id, .. }),
                     ResultTerm::Named(result, ..),
                 ) => *id == result,
-                (
-                    crate::body::RuntimeMembershipSubject::Scalar(
-                        ScalarTerm::BooleanField { root, .. }
-                        | ScalarTerm::IntegerField { root, .. }
-                        | ScalarTerm::IeeeFloatField { root, .. },
-                    ),
-                    ResultTerm::Structural(result, _),
-                ) => *root == result,
-                (
-                    crate::body::RuntimeMembershipSubject::Structural { root, .. },
-                    ResultTerm::Structural(result, _),
-                ) => *root == result,
-                (
-                    crate::body::RuntimeMembershipSubject::Scalar(ScalarTerm::Value {
-                        id: value,
-                        ..
-                    }),
-                    ResultTerm::Absent(_),
-                ) => scope
-                    .slots
-                    .iter()
-                    .zip(scope.values)
-                    .any(|(slot, formal)| !slot.erased && *formal == Some(*value)),
                 (
                     crate::body::RuntimeMembershipSubject::Structural { root, .. }
                     | crate::body::RuntimeMembershipSubject::Scalar(
@@ -250,7 +230,24 @@ impl<'t> Program<'t> {
                         | ScalarTerm::IntegerField { root, .. }
                         | ScalarTerm::IeeeFloatField { root, .. },
                     ),
-                    ResultTerm::Absent(_),
+                    ResultTerm::Structural(result, _),
+                ) => *root == result,
+                _ => false,
+            };
+            let formal_subject = match &subject {
+                crate::body::RuntimeMembershipSubject::Scalar(ScalarTerm::Value {
+                    id: value,
+                    ..
+                }) => scope
+                    .slots
+                    .iter()
+                    .zip(scope.values)
+                    .any(|(slot, formal)| !slot.erased && *formal == Some(*value)),
+                crate::body::RuntimeMembershipSubject::Structural { root, .. }
+                | crate::body::RuntimeMembershipSubject::Scalar(
+                    ScalarTerm::BooleanField { root, .. }
+                    | ScalarTerm::IntegerField { root, .. }
+                    | ScalarTerm::IeeeFloatField { root, .. },
                 ) => scope.slots.iter().enumerate().any(|(index, slot)| {
                     !slot.erased
                         && (slot.borrowed.is_some()
@@ -260,9 +257,9 @@ impl<'t> Program<'t> {
                 }),
                 _ => false,
             };
-            if !admitted_subject {
+            if !result_subject && !formal_subject {
                 return Err(unavailable(
-                    "routed membership must name a declared input in requires or the normal result in ensures",
+                    "routed membership must name a declared input or the normal result",
                 ));
             }
         }
