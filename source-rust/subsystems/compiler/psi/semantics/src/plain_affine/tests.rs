@@ -653,6 +653,50 @@ fn partial_moves_cannot_retire_an_intrinsic_linear_claim_even_after_all_fields_m
 }
 
 #[test]
+fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
+    use terminal_psi::{StructuralAffineDiscard, StructuralFieldType, TerminalIdentityIndex};
+
+    let mut types = reconvergence_types();
+    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+        unreachable!()
+    };
+    fields[0].field_type = StructuralFieldType::Structural(id(3));
+    let StructuralTypeShape::Record { fields, .. } = &mut types[1].shape else {
+        unreachable!()
+    };
+    fields.clear();
+    for index in [0, 2] {
+        types[index].no_code_affine_cleanup = false;
+        types[index].descriptor_cleanup = false;
+    }
+    let mut analysis = owned_analysis(&types);
+    analysis.dispositions = vec![Some(false), Some(true), Some(false)];
+    let mut residual = Region::new(true);
+    residual.set(&[field(1)], false);
+    assert_eq!(
+        analysis.dispose(id(1), &residual, 1).unwrap(),
+        vec![
+            TerminalAffineCleanupAction::DiscardResidual(StructuralAffineDiscard {
+                place: id(1),
+                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(2))],
+                structural_type: id(2),
+            }),
+            TerminalAffineCleanupAction::RetireHome(id(1)),
+        ]
+    );
+
+    let mut retained = Region::new(true);
+    retained.set(&[field(2)], false);
+    assert!(matches!(
+        analysis.dispose(id(1), &retained, 1),
+        Err(Error::Unsupported {
+            detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
+            ..
+        })
+    ));
+}
+
+#[test]
 fn a_join_cannot_discard_a_live_transfer_only_residual() {
     let types = transfer_only_types(true);
     let mut analysis = owned_analysis(&types);
@@ -1439,6 +1483,38 @@ fn reading_a_sum_tag_after_moving_a_payload_still_requires_the_sum_itself() {
     assert!(!record.tag_available(&sum));
     record.set(&sum, true);
     assert!(record.tag_available(&sum));
+}
+
+#[test]
+fn a_qualified_payload_survives_only_in_its_selected_case() {
+    let outer = [field(1)];
+    let inner = [field(1), Segment::Case(id(1)), field(2)];
+    let payload = [inner.as_slice(), &[Segment::Case(id(2)), field(3)]].concat();
+    let mut held = Region::new(true);
+    let active = |prefix: &[Segment]| {
+        if prefix == outer {
+            Ok(id(1))
+        } else {
+            assert_eq!(prefix, inner);
+            Ok(id(2))
+        }
+    };
+    assert!(held.qualification_survives(&payload, active).unwrap());
+    assert!(
+        !held
+            .qualification_survives(&payload, |_| Ok(id(3)))
+            .unwrap()
+    );
+    assert!(
+        held.qualification_survives(&payload, |_| Err(Error::malformed("unknown case")))
+            .is_err()
+    );
+    held.set(&inner, false);
+    assert!(
+        !held
+            .qualification_survives(&payload, |_| panic!("the qualified ancestor moved"))
+            .unwrap()
+    );
 }
 
 #[test]

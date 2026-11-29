@@ -294,6 +294,26 @@ impl Region {
         }
     }
 
+    /// Only a qualification on the selected payload can survive its parent's cleanup.
+    /// An unresolved case still needs its normal branch before disposal.
+    fn qualification_survives(
+        &self,
+        path: &[Segment],
+        mut active_case: impl FnMut(&[Segment]) -> Result<semantic_vocabulary::StructuralCaseId, Error>,
+    ) -> Result<bool, Error> {
+        if self.moved_whole(path) {
+            return Ok(false);
+        }
+        for (index, segment) in path.iter().enumerate() {
+            if let Segment::Case(case) = segment
+                && active_case(&path[..index])? != *case
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn view(&self, path: &[Segment]) -> Region {
         let Some((head, tail)) = path.split_first() else {
             return self.clone();
@@ -529,13 +549,18 @@ struct Root {
 }
 
 impl Root {
-    /// A partially moved sum can still hold disposable fields in its selected
-    /// case. A claim on the wrapper itself needs its own disposition.
-    fn disposes_selected_fields(&self, declaration: &StructuralTypeDeclaration) -> bool {
+    /// Moving one field leaves the other record or active payload fields with
+    /// their own dispositions. A claim on the wrapper still needs its owner.
+    fn can_dispose_remaining_fields(&self, declaration: &StructuralTypeDeclaration) -> bool {
         self.multiplicity != terminal_psi::StructuralMultiplicity::Linear
             && !declaration.owns_linear_claim
             && declaration.nominal_cleanup.is_none()
-            && declaration.shape.sum_cases().is_some()
+            && matches!(
+                declaration.shape,
+                StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+            )
     }
 }
 
@@ -4316,7 +4341,7 @@ impl<'a> Analysis<'a> {
         }
         if region.contains_partition(&[])
             || region.whole
-            || info.disposes_selected_fields(declaration)
+            || info.can_dispose_remaining_fields(declaration)
         {
             return self.components_need_disposition(
                 place,
@@ -4409,7 +4434,8 @@ impl<'a> Analysis<'a> {
         if !region.contains_partition(&[]) && self.can_dispose(structural_type)? {
             return Ok(false);
         }
-        if !region.contains_partition(&[])
+        if region.whole
+            && !region.contains_partition(&[])
             && matches!(declaration.shape, StructuralTypeShape::Record { .. })
         {
             // An intact record still needs its declared disposal or an
@@ -4540,7 +4566,7 @@ impl<'a> Analysis<'a> {
         }
         if !region.contains_partition(&[])
             && !region.whole
-            && !info.disposes_selected_fields(declaration)
+            && !info.can_dispose_remaining_fields(declaration)
             && (info.multiplicity == terminal_psi::StructuralMultiplicity::Linear
                 || !self.can_dispose(info.structural_type)?)
         {
@@ -4565,12 +4591,28 @@ impl<'a> Analysis<'a> {
                     ));
                 }
                 Decomposition::QualifiedFields(fields) => {
-                    if !region.moved_whole(&[])
-                        && fields.iter().any(|field| !region.moved_whole(field))
-                    {
-                        return Err(Error::unsupported(
-                            "component cleanup cannot settle a surviving qualified field",
-                        ));
+                    for field in fields.iter() {
+                        let survives = region.qualification_survives(field, |prefix| {
+                            let mut path = Vec::with_capacity(prefix.len());
+                            let sum = crate::structural::static_path::canonical_projection_type(
+                                self.types.iter(),
+                                info.structural_type,
+                                prefix,
+                                Some(&mut path),
+                            )
+                            .ok_or(Error::malformed(
+                                "qualification has no typed sum projection",
+                            ))?;
+                            self.components(place, sum, &path)?
+                                .and_then(|components| components.case)
+                                .map(|case| case.id)
+                                .ok_or(Error::malformed("qualification names a case outside a sum"))
+                        })?;
+                        if survives {
+                            return Err(Error::unsupported(
+                                "component cleanup cannot settle a surviving qualified field",
+                            ));
+                        }
                     }
                     if region.mode != Mode::Components && self.vacant_region(place, region, &[])? {
                         return Ok(vec![TerminalAffineCleanupAction::RetireHome(place)]);
