@@ -690,6 +690,49 @@ machine entry(path: @mutable [u16; 2] in Claimed) {{ {body} }}
 }
 
 #[test]
+fn a_mutable_reference_that_keeps_its_domain_checks_each_store() {
+    let program = |value: u32| {
+        format!(
+            "domain u32::Small requires self <= 100u32;
+        data Cell {{ value: u32 in Small; }}
+        machine write(cell: @mutable Cell) {{
+            let view: @mutable u32 in Small = @mutable cell.value as =Small;
+            $view = {value}u32 as +Small;
+        }}
+        machine entry() {{
+            let mutable cell: Cell = Cell {{ value: 0u32 as +Small }};
+            write(@mutable cell);
+        }}"
+        )
+    };
+    let at_limit = invocation(&program(100)).unwrap();
+    assert!(
+        at_limit
+            .module
+            .types
+            .scalar_qualifications
+            .primitives
+            .iter()
+            .any(|home| {
+                home.value_type.qualifications
+                    != semantic_vocabulary::ScalarQualificationSetId::ZERO
+            })
+    );
+    let accepted = judge(Ok(at_limit)).unwrap();
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "{accepted:?}"
+    );
+    let rejected = judge(invocation(&program(101))).unwrap();
+    assert!(
+        matches!(&rejected, RouteVerdict::Rejected { unproved, .. }
+            if unproved.iter().any(|failure| matches!(failure.kind, ObligationKind::ArrivalInvariant { .. })
+                && failure.statement.contains("domain `u32::Small` requires `self <= 100`"))),
+        "{rejected:?}"
+    );
+}
+
+#[test]
 fn mutable_scalar_domain_removal_keeps_its_reference_type() {
     let text = format!(
         r#"
@@ -936,7 +979,7 @@ requires packet.before == 11 && packet.after == 37
 ensures packet.before == 11 && packet.after == 37
 {{
     let view: @mutable [u16; 8] = @mutable packet.bytes as -Terminated;
-    view = [0, 0, 0, 0, 0, 0, 0, {last}];
+    $view = [0, 0, 0, 0, 0, 0, 0, {last}];
 }}
 "#
         )

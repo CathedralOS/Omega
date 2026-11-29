@@ -1323,9 +1323,22 @@ impl Records<'_> {
         // this transport path neither erases membership nor proves its bytes.
         // A reference's source qualification belongs to its referent. The
         // same path also carries the referent's field qualifications.
-        if let StorageShape::Reference { referent, .. } = declaration.shape
-            && !self.is_primitive_home(referent)
-        {
+        if let StorageShape::Reference { referent, .. } = declaration.shape {
+            if let Some((value_type, _)) = self.primitive_types().find(|(_, id)| *id == referent) {
+                // The scalar qualification catalog publishes the complete
+                // referent type. A structural domain would name a different
+                // carrier; accept the scalar row only on exact type agreement.
+                if value_type.qualification() != qualification {
+                    return Err(refuse(
+                        machine,
+                        Construct::Machine,
+                        Unserved::Type(
+                            "scalar reference differs from its qualified referent storage",
+                        ),
+                    ));
+                }
+                return Ok(());
+            }
             prefix.push(StructuralPathSegment::Referent);
             self.collect_memberships(
                 referent,
@@ -3373,18 +3386,9 @@ impl<'a> Lowering<'a> {
                     )?,
                     access: lent.argument.2,
                 };
-                // Scalar homes carry their own qualification. A record
-                // descriptor publishes the qualification at its referent.
-                let qualification = match place.result {
-                    Some(ValueType::Record(..)) => qualification,
-                    _ => Qualification::NONE,
-                };
-                let reference_type = value_type.qualified(qualification).ok_or_else(|| {
-                    self.internal("a reference has no qualified structural carrier")
-                })?;
                 let (root, place) = self.produce(
                     operation,
-                    reference_type,
+                    value_type,
                     OperationKind::EstablishReference { source, storage },
                 )?;
                 self.write(

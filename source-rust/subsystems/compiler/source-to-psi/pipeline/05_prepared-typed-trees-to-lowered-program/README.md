@@ -1417,6 +1417,11 @@ Lowering reads the materialized initializer on that declaration and keeps the
 use's source location. A target-dependent constant whose evaluation is pending
 retains its target observation.
 
+A scalar reference identifies the complete type of its referent's storage.
+For example, retaining `Small` on a mutable borrow of `u32 in Small` publishes
+the qualifier on the primitive storage row. The reference keeps its own lifetime.
+A domain on a record referent is carried at the path through the reference.
+
 ## How identity is fixed
 
 - **Types** are scalar only through `SymbolTable::builtin_type_atom` on the

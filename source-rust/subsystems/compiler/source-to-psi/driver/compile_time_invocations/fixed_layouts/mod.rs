@@ -258,79 +258,6 @@ impl<'scope> Layouts<'scope> {
             .closed_data_definition(self.demands[value].storage.semantic_type)
             .map(|data| data.name.to_string())
     }
-
-    /// Build target- and schema-independent layout-policy plans across all
-    /// demanded rounds and targets for policies that do not depend on unsettled
-    /// non-layout constants. Each invocation still supplies and checks its own
-    /// concrete Schema and LayoutTarget values when executed.
-    pub(super) fn precompile_plans(
-        &self,
-        typed: &TypedTrees,
-        program: &PreparedBuildMachineProgram,
-        non_layout_holders: &[SymbolHandle],
-        dependencies: &ComputationDependencyRows,
-    ) -> Vec<PlannedCall> {
-        let Some(facts) = self.scopes.iter().find_map(|scope| scope.facts.as_ref()) else {
-            return Vec::new();
-        };
-        let Ok(dummy_schema) = schema::record_argument(&[], &[]) else {
-            return Vec::new();
-        };
-        let arguments: Arc<[BuildTimeValue]> =
-            Arc::new([dummy_schema, BuildTimeValue::LayoutTarget(facts.clone())]);
-        let sym_key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
-        let mut holders = non_layout_holders.to_vec();
-        holders.sort_unstable_by_key(|&symbol| sym_key(symbol));
-        holders.dedup_by_key(|symbol| sym_key(*symbol));
-
-        let rows = dependencies.rows();
-        let mut plans = Vec::new();
-        for demand in &self.demands {
-            let policy_roots = collect_type_symbol_dependencies(typed, demand.storage.policy);
-            if !holders.is_empty() {
-                let mut pending = policy_roots;
-                let mut seen = Vec::new();
-                let mut depends_on_non_layout = false;
-                while let Some(symbol) = pending.pop() {
-                    if !typed.symbols.symbols().nodes().is_valid(symbol) {
-                        continue;
-                    }
-                    let symbol = typed.refusal_declaration(symbol);
-                    let k = sym_key(symbol);
-                    if holders.binary_search_by_key(&k, |&h| sym_key(h)).is_ok() {
-                        depends_on_non_layout = true;
-                        break;
-                    }
-                    if let Err(pos) = seen.binary_search_by_key(&k, |&s| sym_key(s)) {
-                        seen.insert(pos, symbol);
-                        if let Ok(idx) = rows.binary_search_by_key(&k, |(s, _)| sym_key(*s)) {
-                            pending.extend(rows[idx].1.iter().copied());
-                        }
-                    }
-                }
-                if depends_on_non_layout {
-                    continue;
-                }
-            }
-            let Ok(policy) = typed.static_operand_from_type_reference(demand.storage.policy) else {
-                continue;
-            };
-            let Ok(requirement_symbol) = demand.storage.plan_requirement(typed, demand.requester)
-            else {
-                continue;
-            };
-            if let Ok(plan) = program.plan_selected_with_arguments(
-                demand.requester,
-                demand.requester,
-                &policy,
-                requirement_symbol,
-                Arc::clone(&arguments),
-            ) {
-                plans.push(plan);
-            }
-        }
-        plans
-    }
 }
 
 impl DemandedValues for Layouts<'_> {
@@ -482,12 +409,12 @@ fn layout_call(
     // The public call entrance checks the selected plan and its body using
     // this exact policy application.
     let plan = program
-        .plan_selected_with_arguments(
+        .plan_selected(
             requester,
             requester,
             &policy,
             requirement_symbol,
-            Arc::new([argument, BuildTimeValue::LayoutTarget(facts.clone())]),
+            [argument, BuildTimeValue::LayoutTarget(facts.clone())],
         )?
         .for_target(facts);
     Ok(LayoutCall {
