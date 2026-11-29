@@ -75,7 +75,7 @@ fn a_generic_default_helper_keeps_the_public_service_ceiling_of_a_pure_implement
             }
         }
         Numbers satisfies Relay { machine next(value: u64) -> u64 reaches none { value } }
-        machine main() -> u64 reaches Console { Numbers::run() }
+        machine main() reaches Console { _ = Numbers::run(); }
     ";
     let (output, report) =
         program::invoke(&source.replace("HELPER_REACH", "Console"), &["--check"]);
