@@ -16,8 +16,8 @@ target-vocabulary = { path = "../../target-operations/target-vocabulary" }
 calling-conventions = { path = "../../../targets/calling-conventions" }
 machine-code = { path = ".." }
 post-allocation-machine = { path = "../../post-allocation-machine" }
-isa-aarch64 = { path = "../../../pipeline/11_bound-framed-machine-to-selected-form-encoding/isa-aarch64" }
-isa-x86_64 = { path = "../../../pipeline/11_bound-framed-machine-to-selected-form-encoding/isa-x86_64" }
+isa-aarch64 = { path = "../../../targets/isa-aarch64" }
+isa-x86_64 = { path = "../../../targets/isa-x86_64" }
 register-model = { path = "../../../targets/register-model" }
 selected-instructions = { path = "../../selected-instructions" }
 target = { path = "../../../targets/target" }
