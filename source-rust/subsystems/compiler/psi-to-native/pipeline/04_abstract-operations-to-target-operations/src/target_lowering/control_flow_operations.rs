@@ -336,16 +336,6 @@ pub(crate) mod operations {
         let operation = resolved
             .as_ref()
             .map_or(operation, |(operation, _)| operation);
-        let boundary_arguments: &[terminal_psi::StructuralArgument] = match operation {
-            AbstractOperation::BoundaryCall {
-                structural_arguments,
-                ..
-            } => structural_arguments.as_slice(),
-            _ => &[],
-        };
-        if !super::references::moved_argument_leaves(site.live, boundary_arguments).is_empty() {
-            return Err(LoweringError::unsupported_control_flow(function.machine));
-        }
         let first_output = site.operations.len();
         match operation {
             AbstractOperation::EstablishActivationClaim {
@@ -1072,10 +1062,27 @@ pub(crate) mod operations {
                     site.provenance,
                 )
             }
-            AbstractOperation::BoundaryCall { boundary, .. } => {
+            AbstractOperation::BoundaryCall {
+                boundary,
+                structural_arguments,
+                ..
+            } => {
                 let Some(settlement) = settlements.get(boundary) else {
                     return Err(LoweringError::unsupported_control_flow(function.machine));
                 };
+                let moved = super::references::moved_argument_leaves(site.live, structural_arguments);
+                // The checked worker takes the argument by value. Its stack adapter
+                // copies the reference fields into the worker or the returned value.
+                if !moved.is_empty()
+                    && !matches!(
+                        settlement.execution,
+                        target_operations::BoundaryExecutionBinding::CompilerBuiltin(
+                            target_operations::CompilerBuiltinExecution::FixedActivation(_)
+                        )
+                    )
+                {
+                    return Err(LoweringError::unsupported_control_flow(function.machine));
+                }
                 match &settlement.realization {
                     BoundarySettlementRealization::Builtin(
                         BoundaryRealization::EmptyRunRelease,
@@ -1280,7 +1287,9 @@ pub(crate) mod operations {
                         Ok(())
                     }
                     _ => Err(LoweringError::unsupported_control_flow(function.machine)),
-                }
+                }?;
+                super::references::commit_argument_moves(site.live, &moved);
+                Ok(())
             }
             AbstractOperation::ByteSequenceLength { .. }
             | abstract_operations::byte_read_predicate_equal_pattern!(..)
