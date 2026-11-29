@@ -1286,7 +1286,7 @@ impl Program<'_> {
     }
 
     /// The position of the field `symbol` names in `record`'s declaration.
-    fn field_position(
+    pub(super) fn field_position(
         &self,
         id: MachineId,
         record: StructuralTypeId,
@@ -1858,74 +1858,8 @@ impl Program<'_> {
                 package_witnesses.push(self.storage_type(id, ty, value)?);
             }
         }
-        let applications = [
-            literal.application_type,
-            self.typed
-                .expression_table
-                .constructed_value_type_reference(expression),
-            self.typed
-                .expression_const_declaration(expression)
-                .map_err(spelling)?
-                .map_or_else(
-                    crate::source_state::types::TypeReferenceHandle::invalid,
-                    |constant| constant.declared_type,
-                ),
-        ];
-        let result = match applications
-            .iter()
-            .copied()
-            .find(|reference| reference.is_valid())
-        {
-            Some(reference) => {
-                // A layout storage application holds its semantic record's
-                // fields; the literal names that record and builds the
-                // storage representation.
-                let semantic = self.semantic_reference(reference, id)?;
-                let selected = self
-                    .typed
-                    .data_application_definition(semantic)
-                    .or_else(|| self.typed.closed_data_definition(semantic))
-                    .ok_or_else(|| {
-                        unserved("literal without its exact retained record application")
-                    })?;
-                if self
-                    .typed
-                    .data_constructor_definition(semantic, literal.type_symbol)
-                    != Some(selected)
-                {
-                    return Err(typing("literal application changed its declared owner"));
-                }
-                self.record_at(id, reference)?
-            }
-            None => self.record(id, literal.type_symbol)?,
-        };
-        // A literal constructs the bare carrier: "Constructing a fresh valid
-        // carrier precedes establishing its qualification" (domains.md).
-        let ValueType::Record(record, Qualification::NONE, _) = result else {
-            return Err(typing("record literal of a scalar or a qualified type"));
-        };
-        if matches!(
-            self.data_type(id, record)?.shape,
-            crate::StorageShape::Opaque
-        ) {
-            return Err(typing(
-                "opaque literal requires its checked representation and supplied contents",
-            ));
-        }
-        let result = literal_value_type(result, expected);
+        let (result, record) = self.record_literal_type(id, expression, literal, expected)?;
         let regions = result.regions();
-        for reference in applications {
-            if reference.is_valid() {
-                self.record_application(id, record, reference)?;
-            }
-        }
-        // Stage 03 also records the literal's type as a type reference; it
-        // must be this same record, or the literal applies a generic.
-        if literal.application_type.is_valid()
-            && self.value_type(id, literal.application_type)?.erased() != result.erased()
-        {
-            return Err(unserved("record literal of an applied type"));
-        }
         // The literal constructs this carrier, so it names its fields and
         // cases without asking any domain (`authority::Opened::constructing`).
         let constructed = Opened::constructing(record);
@@ -2087,6 +2021,88 @@ impl Program<'_> {
             result: Some(result),
             source,
         })
+    }
+
+    /// A literal in an executable body and a record returned to a predicate
+    /// name the same constructed record, including its selected application.
+    pub(super) fn record_literal_type(
+        &mut self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        literal: &TableStructLiteral,
+        expected: Option<ValueType>,
+    ) -> Checked<(ValueType, StructuralTypeId)> {
+        let unserved = |what| refuse_at(id, Unserved::Expression(what));
+        let typing = |what| refuse_at(id, Unserved::Typing(what));
+        let spelling = |what| refuse_at(id, Unserved::Spelling(what));
+        let applications = [
+            literal.application_type,
+            self.typed
+                .expression_table
+                .constructed_value_type_reference(expression),
+            self.typed
+                .expression_const_declaration(expression)
+                .map_err(spelling)?
+                .map_or_else(
+                    crate::source_state::types::TypeReferenceHandle::invalid,
+                    |constant| constant.declared_type,
+                ),
+        ];
+        let result = match applications
+            .iter()
+            .copied()
+            .find(|reference| reference.is_valid())
+        {
+            Some(reference) => {
+                // A layout storage application holds its semantic record's
+                // fields; the literal names that record and builds the
+                // storage representation.
+                let semantic = self.semantic_reference(reference, id)?;
+                let selected = self
+                    .typed
+                    .data_application_definition(semantic)
+                    .or_else(|| self.typed.closed_data_definition(semantic))
+                    .ok_or_else(|| {
+                        unserved("literal without its exact retained record application")
+                    })?;
+                if self
+                    .typed
+                    .data_constructor_definition(semantic, literal.type_symbol)
+                    != Some(selected)
+                {
+                    return Err(typing("literal application changed its declared owner"));
+                }
+                self.record_at(id, reference)?
+            }
+            None => self.record(id, literal.type_symbol)?,
+        };
+        // A literal constructs the bare carrier: "Constructing a fresh valid
+        // carrier precedes establishing its qualification" (domains.md).
+        let ValueType::Record(record, Qualification::NONE, _) = result else {
+            return Err(typing("record literal of a scalar or a qualified type"));
+        };
+        if matches!(
+            self.data_type(id, record)?.shape,
+            crate::StorageShape::Opaque
+        ) {
+            return Err(typing(
+                "opaque literal requires its checked representation and supplied contents",
+            ));
+        }
+        let result = literal_value_type(result, expected);
+        for reference in applications {
+            if reference.is_valid() {
+                self.record_application(id, record, reference)?;
+            }
+        }
+        // Stage 03 also records the literal's type as a type reference; it
+        // must be this same record, or the literal applies a generic.
+        if literal.application_type.is_valid()
+            && self.value_type(id, literal.application_type)?.erased() != result.erased()
+        {
+            return Err(unserved("record literal of an applied type"));
+        }
+        Ok((result, record))
     }
 
     /// The term a literal supplies for the erased field at `position` of
