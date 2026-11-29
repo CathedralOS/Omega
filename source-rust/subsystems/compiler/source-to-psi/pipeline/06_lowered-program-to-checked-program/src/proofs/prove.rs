@@ -1035,6 +1035,37 @@ fn proposition_subjects(proposition: &Proposition) -> Vec<ScalarTerm> {
     subjects
 }
 
+/// The modular ring decision applies to equalities with wrapping arithmetic.
+fn wrapping_equality_terms(goal: &Proposition) -> Option<(&ScalarTerm, &ScalarTerm)> {
+    let (left, right) = goal.as_equal()?;
+    let wrapping = |term: &ScalarTerm| {
+        matches!(
+            term,
+            ScalarTerm::WrappingIntegerAdd { .. }
+                | ScalarTerm::WrappingIntegerSubtract { .. }
+                | ScalarTerm::WrappingIntegerMultiply { .. }
+        )
+    };
+    (wrapping(left) || wrapping(right)).then_some((left, right))
+}
+
+/// The equation still needed to connect the goal's endpoints through this fact,
+/// and whether that fact comes first in the transitivity proof.
+fn missing_equality<'a>(
+    left: &'a ScalarTerm,
+    right: &'a ScalarTerm,
+    fact: &'a Proposition,
+) -> Option<(&'a ScalarTerm, &'a ScalarTerm, bool)> {
+    let (first, second) = fact.as_equal()?;
+    if second == right && first != left {
+        Some((left, first, false))
+    } else if first == left && second != right {
+        Some((second, right, true))
+    } else {
+        None
+    }
+}
+
 fn term_shares_value(term: &ScalarTerm, targets: &[ValueId]) -> bool {
     if let ScalarTerm::Value { id, .. } = term {
         return targets.contains(id);
@@ -2640,34 +2671,14 @@ impl<'a> Prover<'a> {
     /// An equality with one known endpoint may need the arithmetic at the other
     /// endpoint evaluated under checked scalar definitions or literal bounds.
     fn equivalent_integer_equality(&mut self, goal: &Proposition) -> Option<ProofNode> {
-        let Proposition::Equal(left, right) = goal else {
-            return None;
-        };
-        // A value alias or an ordinary integer comparison has its own rules.
-        // Only a selected wrapping polynomial asks the kernel for equality
-        // modulo its fixed carrier width.
-        let wrapping = |term: &ScalarTerm| {
-            matches!(
-                term,
-                ScalarTerm::WrappingIntegerAdd { .. }
-                    | ScalarTerm::WrappingIntegerSubtract { .. }
-                    | ScalarTerm::WrappingIntegerMultiply { .. }
-            )
-        };
-        if !wrapping(left) && !wrapping(right) {
-            return None;
-        }
+        let (left, right) = wrapping_equality_terms(goal)?;
         for index in 0..self.facts.len() {
-            let Proposition::Equal(first, second) = self.facts[index].proposition() else {
+            let Some((first, second, known_first)) =
+                missing_equality(left, right, self.facts[index].proposition())
+            else {
                 continue;
             };
-            let (bridge, known_first) = if second == right && first != left {
-                (Proposition::Equal(left.clone(), first.clone()), false)
-            } else if first == left && second != right {
-                (Proposition::Equal(second.clone(), right.clone()), true)
-            } else {
-                continue;
-            };
+            let bridge = Proposition::Equal(first.clone(), second.clone());
             let Some(bridge) = self
                 .closed(bridge.clone())
                 .or_else(|| self.landed_transport(&bridge, true))
@@ -2689,6 +2700,92 @@ impl<'a> Prover<'a> {
             ));
         }
         None
+    }
+
+    /// A checked constant difference can refute an equality even when a loop
+    /// formal has no single value. Evaluating free integers at zero proposes
+    /// an offset. The kernel must prove that offset for all permitted values
+    /// and check the equality that connects it to the original goal.
+    pub(crate) fn proves_modular_offset(&mut self, goal: &Proposition) -> bool {
+        let Some((left, right)) = wrapping_equality_terms(goal) else {
+            return false;
+        };
+        let Some(carrier) = left.scalar_type().as_integer() else {
+            return false;
+        };
+        if carrier.is_address()
+            || carrier.bits().is_none()
+            || right.scalar_type() != left.scalar_type()
+            || !self.assumptions.local.is_empty()
+        {
+            return false;
+        }
+        let zero = ScalarTerm::Integer {
+            scalar_type: carrier,
+            value: carrier.zero(),
+        };
+        for index in 0..self.facts.len() {
+            let Some((first, second, _)) =
+                missing_equality(left, right, self.facts[index].proposition())
+            else {
+                continue;
+            };
+            let difference = ScalarTerm::WrappingIntegerSubtract {
+                scalar_type: carrier,
+                left: Box::new(first.clone()),
+                right: Box::new(second.clone()),
+            };
+            let trial = Proposition::Equal(difference.clone(), zero.clone());
+            let normalized = self.transported_goal(&trial).unwrap_or(trial);
+            let Some((first, second)) = normalized.as_equal() else {
+                continue;
+            };
+            let residual = if first == &zero {
+                second
+            } else if second == &zero {
+                first
+            } else {
+                continue;
+            };
+            let Some((_, offset)) =
+                terminal_semantics::inhabitation::known_scalar_value_with(residual, |id| {
+                    let ty = self.values.scalar_type(id)?;
+                    Some((ty, ty.as_integer()?.zero()))
+                })
+            else {
+                continue;
+            };
+            if offset == carrier.zero() {
+                continue;
+            }
+            let relation = Proposition::Equal(
+                difference,
+                ScalarTerm::Integer {
+                    scalar_type: carrier,
+                    value: offset,
+                },
+            );
+            let Some(proof) = self
+                .closed(relation.clone())
+                .or_else(|| self.landed_transport(&relation, true))
+            else {
+                continue;
+            };
+            let fact = self.facts[index].proof(&self.facts);
+            if [&proof, &fact].into_iter().all(|node| {
+                proof_admission::accept_certificate(
+                    self.context,
+                    &node.conclusion,
+                    self.assumptions.original,
+                    self.axioms,
+                    node,
+                )
+                .is_ok()
+            }) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Mixed comparisons are mathematical orders. A fixed-carrier obligation
