@@ -4,6 +4,25 @@
     `traversal` walks every expression a statement, signature or contract owns.
 */
 
+/// Resolution may visit an arm again after it has added a membership test.
+pub(super) fn leading_domain_membership(
+    table: &crate::source_resolved::expression::ExpressionTable,
+    mut condition: crate::source_resolved::expression::ExpressionHandle,
+    domain: symbols::SymbolHandle,
+) -> Option<&crate::source_resolved::expression::TableMembershipExpression> {
+    use crate::source_resolved::expression::{BinaryOperator, ExpressionNode};
+    while table.expression_is_valid(condition) {
+        match table.expression(condition) {
+            ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::And => {
+                condition = binary.left;
+            }
+            ExpressionNode::Membership(test) if test.domain_symbol == domain => return Some(test),
+            _ => break,
+        }
+    }
+    None
+}
+
 mod references {
     use crate::source_symbols::{JoinedPath, SymbolTable};
     use symbols::{SymbolHandle, SymbolKind};
@@ -500,6 +519,12 @@ mod references {
                     crate::resolution::names::membership_selection(symbols, &joined, reference)
                 {
                     symbol = domain;
+                    member_symbols = super::super::paths::qualified_declaration_owners(
+                        symbols,
+                        members,
+                        head_symbol,
+                    );
+                    member_symbols.push(domain);
                 }
             }
         }
@@ -530,7 +555,7 @@ mod references {
             symbol = path.symbol;
             let members = expression_table.name_path_members(path.members);
             member_symbols =
-                super::super::paths::constant_owner_path(symbols, members, head_symbol);
+                super::super::paths::qualified_declaration_owners(symbols, members, head_symbol);
             member_symbols.push(symbol);
         }
         if symbol.is_valid()
@@ -742,8 +767,6 @@ mod traversal {
     use crate::source_resolved::expression::ExpressionTable;
     use crate::source_resolved::expression::MatchPattern;
     use crate::source_resolved::expression::StaticMachineArgument;
-    use crate::source_resolved::expression::TableMatchArm;
-    use crate::source_resolved::expression::TableMatchExpression;
     use crate::source_resolved::signature::StateParameter;
     use crate::source_resolved::types::TypeReference;
 
@@ -1075,45 +1098,53 @@ mod traversal {
                 // statements and final value once the enclosing body has
                 // its symbols.
                 ExpressionNode::Block(_) => {}
-                ExpressionNode::Match(mut dispatch) => {
-                    self.assign_expression_table_symbols(dispatch.subject);
+                ExpressionNode::Match(dispatch) => {
+                    let captures = self.expression_table.match_captures(dispatch).to_vec();
+                    for &capture in &captures {
+                        self.assign_expression_table_symbols(
+                            self.expression_table.match_subject(capture).subject,
+                        );
+                    }
                     for offset in 0..dispatch.arms.count() {
-                        let mut arm =
-                            self.expression_table.match_arms(dispatch.arms)[offset as usize];
-                        let dependencies = self
-                            .expression_table
-                            .match_pattern_dependencies(arm.pattern)
-                            .collect::<Vec<_>>();
-                        // A guard is an ordinary condition, not a pattern head.
-                        let head = match arm.pattern {
-                            MatchPattern::Value(head) => head,
-                            MatchPattern::Destructure(pattern) => pattern.head,
-                            MatchPattern::Guard(_) | MatchPattern::Wildcard => Default::default(),
-                        };
-                        for pattern in dependencies {
-                            if pattern == head {
-                                self.assign_pattern_head(pattern);
-                            } else {
-                                self.assign_expression_table_symbols(pattern);
+                        let arm = self.expression_table.match_arms(dispatch.arms)[offset as usize];
+                        let mut patterns =
+                            self.expression_table.match_patterns(arm.patterns).to_vec();
+                        for (component, &capture) in patterns.iter_mut().zip(&captures) {
+                            let dependencies = self
+                                .expression_table
+                                .match_pattern_dependencies(*component)
+                                .collect::<Vec<_>>();
+                            // A guard is an ordinary condition, not a pattern head.
+                            let head = match *component {
+                                MatchPattern::Value(head) => head,
+                                MatchPattern::Destructure(pattern) => pattern.head,
+                                MatchPattern::Wildcard => Default::default(),
+                            };
+                            for pattern in dependencies {
+                                if pattern == head {
+                                    self.assign_pattern_head(pattern);
+                                } else {
+                                    self.assign_expression_table_symbols(pattern);
+                                }
+                            }
+                            self.normalize_payload_free_case_pattern(component);
+                            self.normalize_domain_pattern(capture, component);
+                            if let MatchPattern::Destructure(pattern) = *component {
+                                self.reassign_type_reference(pattern.application_type);
+                                assign_pattern_field_symbols(
+                                    self.symbols,
+                                    self.expression_table,
+                                    pattern,
+                                );
                             }
                         }
-                        self.normalize_payload_free_case_pattern(&mut dispatch, &mut arm);
-                        self.normalize_domain_pattern(&mut dispatch, &mut arm);
+                        let patterns = self.expression_table.insert_match_patterns(patterns);
                         self.expression_table
                             .match_arm_mut(dispatch.arms.handle_at(offset))
-                            .pattern = arm.pattern;
-                        if let MatchPattern::Destructure(pattern) = arm.pattern {
-                            self.reassign_type_reference(pattern.application_type);
-                            assign_pattern_field_symbols(
-                                self.symbols,
-                                self.expression_table,
-                                pattern,
-                            );
-                        }
+                            .patterns = patterns;
+                        self.assign_expression_table_symbols(arm.guard);
                         self.assign_expression_table_symbols(arm.value);
                     }
-                    *self.expression_table.expression_mut(expression) =
-                        ExpressionNode::Match(dispatch);
                 }
                 ExpressionNode::SavedSubject(saved) => {
                     if self.expression_table.match_subject(saved.capture).purpose
@@ -1279,15 +1310,11 @@ mod traversal {
         /// and its real payload are known, before typing consumes the pattern.
         /// Value calls and applied heads keep their own representation; no
         /// spelling lookup or implicit waiver can substitute for this selection.
-        fn normalize_payload_free_case_pattern(
-            &mut self,
-            dispatch: &mut TableMatchExpression,
-            arm: &mut TableMatchArm,
-        ) {
+        fn normalize_payload_free_case_pattern(&mut self, component: &mut MatchPattern) {
             use crate::source_resolved::expression::{
                 ExpressionHandle, ExpressionNode, MatchPattern, TableDestructurePattern,
             };
-            let MatchPattern::Value(head) = arm.pattern else {
+            let MatchPattern::Value(head) = *component else {
                 return;
             };
             let (head, application) =
@@ -1309,9 +1336,6 @@ mod traversal {
             {
                 return;
             }
-            if !dispatch.capture.is_valid() {
-                dispatch.capture = self.expression_table.insert_match_subject(dispatch.subject);
-            }
             let condition = self.expression_table.insert(ExpressionNode::Boolean(true));
             self.expression_table
                 .set_source_span(condition, self.expression_table.source_span(head));
@@ -1323,7 +1347,7 @@ mod traversal {
                 self.expression_table
                     .set_compiler_selection_partition(condition, partition);
             }
-            arm.pattern = MatchPattern::Destructure(TableDestructurePattern {
+            *component = MatchPattern::Destructure(TableDestructurePattern {
                 subject_binding: Default::default(),
                 application_type: application,
                 head,
@@ -1344,18 +1368,18 @@ mod traversal {
         */
         fn normalize_domain_pattern(
             &mut self,
-            dispatch: &mut TableMatchExpression,
-            arm: &mut TableMatchArm,
+            capture: arena::Handle<crate::source_resolved::expression::MatchSubjectCapture>,
+            component: &mut MatchPattern,
         ) {
             use crate::source_resolved::expression::{
                 BinaryOperator, ExpressionHandle, ExpressionNode, MatchPattern,
                 TableBinaryExpression, TableDestructurePattern, TableMembershipExpression,
                 TableSavedSubject,
             };
-            let (head, previous) = match arm.pattern {
+            let (head, previous) = match *component {
                 MatchPattern::Value(head) => (head, None),
                 MatchPattern::Destructure(pattern) => (pattern.head, Some(pattern)),
-                MatchPattern::Guard(_) | MatchPattern::Wildcard => return,
+                MatchPattern::Wildcard => return,
             };
             let Some(path) = self.expression_table.name_path_node(head).cloned() else {
                 return;
@@ -1370,26 +1394,18 @@ mod traversal {
                 Err(_) => SymbolHandle::invalid(),
                 _ => return,
             };
-            if let Some(previous) = previous {
-                let mut condition = previous.condition;
-                while let ExpressionNode::Binary(binary) =
-                    self.expression_table.expression(condition)
-                {
-                    if binary.operator != BinaryOperator::And {
-                        break;
-                    }
-                    condition = binary.left;
-                }
-                if let ExpressionNode::Membership(membership) =
-                    self.expression_table.expression(condition)
-                    && membership.domain_symbol == domain
-                    && let ExpressionNode::SavedSubject(saved) =
-                        self.expression_table.expression(membership.value)
-                    && saved.capture == dispatch.capture
-                    && saved.pattern_head == head
-                {
-                    return;
-                }
+            if let Some(previous) = previous
+                && let Some(membership) = super::leading_domain_membership(
+                    self.expression_table,
+                    previous.condition,
+                    domain,
+                )
+                && let ExpressionNode::SavedSubject(saved) =
+                    self.expression_table.expression(membership.value)
+                && saved.capture == capture
+                && saved.pattern_head == head
+            {
+                return;
             }
             if let ExpressionNode::Name(path) = self.expression_table.expression_mut(head) {
                 path.symbol = domain;
@@ -1401,14 +1417,11 @@ mod traversal {
                     domain,
                 );
             }
-            if !dispatch.capture.is_valid() {
-                dispatch.capture = self.expression_table.insert_match_subject(dispatch.subject);
-            }
             let saved =
                 self.expression_table
                     .insert(ExpressionNode::SavedSubject(TableSavedSubject {
                         component: Default::default(),
-                        capture: dispatch.capture,
+                        capture,
                         pattern_head: head,
                     }));
             let condition = self.expression_table.insert(ExpressionNode::Membership(
@@ -1432,7 +1445,7 @@ mod traversal {
                 self.expression_table
                     .set_compiler_selection_partition(condition, partition);
             }
-            arm.pattern = MatchPattern::Destructure(if let Some(previous) = previous {
+            *component = MatchPattern::Destructure(if let Some(previous) = previous {
                 let condition =
                     self.expression_table
                         .insert(ExpressionNode::Binary(TableBinaryExpression {
@@ -1537,13 +1550,13 @@ mod case_pattern_tests {
             let program = resolved(&source);
             let matched = dispatch(&program);
             let table = &program.tables.bodies.expressions;
-            assert!(matched.capture.is_valid());
-            assert_eq!(
-                table.match_subject(matched.capture).subject,
-                matched.subject
-            );
+            let &[capture] = table.match_captures(matched) else {
+                panic!("one subject")
+            };
+            assert!(table.match_subject(capture).subject.is_valid());
             for arm in table.match_arms(matched.arms) {
-                let MatchPattern::Destructure(pattern) = arm.pattern else {
+                let [MatchPattern::Destructure(pattern)] = table.match_patterns(arm.patterns)
+                else {
                     panic!("case pattern")
                 };
                 assert!(pattern.fields.is_empty() && !pattern.has_rest);
@@ -1577,7 +1590,9 @@ mod case_pattern_tests {
         );
         let table = &program.tables.bodies.expressions;
         let matched = dispatch(&program);
-        let MatchPattern::Destructure(pattern) = table.match_arms(matched.arms)[0].pattern else {
+        let [MatchPattern::Destructure(pattern)] =
+            table.match_patterns(table.match_arms(matched.arms)[0].patterns)
+        else {
             panic!("selected foreign case")
         };
         let selected = table.name_path_node(pattern.head).unwrap().symbol;
@@ -1600,11 +1615,11 @@ mod case_pattern_tests {
             let program = resolved(source);
             let table = &program.tables.bodies.expressions;
             let matched = dispatch(&program);
-            assert!(!matched.capture.is_valid());
+            assert_eq!(table.match_captures(matched).len(), 1);
             assert!(
                 matches!(
-                    table.match_arms(matched.arms)[0].pattern,
-                    MatchPattern::Value(_)
+                    table.match_patterns(table.match_arms(matched.arms)[0].patterns),
+                    [MatchPattern::Value(_)]
                 ),
                 "a payload or value computation cannot become an empty case observation"
             );

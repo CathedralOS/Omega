@@ -1278,23 +1278,38 @@ pub(crate) mod capture_product_operands {
                     .with_source_span(span));
                 }
                 Source::Match(value) => {
-                    let subject = self.expression(value.subject)?;
-                    let capture = self.capture_subject(value.capture)?;
+                    let table = resolved_expressions(source);
+                    if table.match_captures(*value).is_empty() {
+                        return Err(Diagnostic::error(
+                            "a match without a subject cannot be a designated static operand",
+                        )
+                        .with_source_span(span));
+                    }
+                    let captures = table
+                        .match_captures(*value)
+                        .iter()
+                        .map(|&capture| self.capture_subject(capture))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let subjects = self.graph.match_captures.insert_many(captures);
                     let arms = resolved_expressions(source)
                         .match_arms(value.arms)
                         .iter()
                         .map(|arm| {
-                            let pattern = self.pattern(arm.pattern)?;
+                            let patterns = table
+                                .match_patterns(arm.patterns)
+                                .iter()
+                                .map(|&pattern| self.pattern(pattern))
+                                .collect::<Result<Vec<_>, _>>()?;
                             Ok(ProductMatchArm {
-                                pattern,
+                                patterns: self.graph.match_patterns.insert_many(patterns),
+                                guard: self.expression(arm.guard)?,
                                 value: self.expression(arm.value)?,
                                 source_span: arm.source_span,
                             })
                         })
                         .collect::<Result<Vec<_>, Diagnostic>>()?;
                     ProductExpressionKind::Match {
-                        subject,
-                        capture,
+                        subjects,
                         arms: self.graph.match_arms.insert_many(arms),
                     }
                 }
@@ -1319,11 +1334,10 @@ pub(crate) mod capture_product_operands {
                 source_expression::MatchPattern::Value(value) => {
                     ProductMatchPattern::Value(self.expression(value)?)
                 }
-                source_expression::MatchPattern::Guard(condition) => {
-                    return Err(Diagnostic::error(
-                        "a match without a subject cannot be a designated static operand",
-                    )
-                    .with_source_span(source.tables.bodies.expressions.source_span(condition)));
+                source_expression::MatchPattern::Destructure(value)
+                    if value.subject_binding.is_valid() =>
+                {
+                    ProductMatchPattern::Wildcard
                 }
                 source_expression::MatchPattern::Destructure(value) => {
                     let head = self.expression(value.head)?;
@@ -1557,9 +1571,9 @@ pub(crate) mod construction_destinations {
                 }
             }
             for state in program.machine_states(machine) {
-                let statements = program.statement_table.statements(state.statement_nodes);
-                for (statement_index, statement) in statements.iter().enumerate() {
-                    match statement {
+                let state_result = state.statement_nodes.handles().last();
+                for statement in program.body_statement_handles(state.statement_nodes) {
+                    match program.statement_table.statement(statement) {
                         StatementNode::Assembly(_) => {}
                         StatementNode::LocalData(local)
                             if local.initial_value.is_valid()
@@ -1576,11 +1590,7 @@ pub(crate) mod construction_destinations {
                                 && local.initial_value.is_valid()
                                 && local.role.has_ordinary_initializer() =>
                         {
-                            inferred_locals.push((
-                                state.statement_nodes.handle_at(statement_index as u32),
-                                state.symbol,
-                                local.initial_value,
-                            ));
+                            inferred_locals.push((statement, state.symbol, local.initial_value));
                         }
                         StatementNode::Assignment(assignment) => {
                             if needs_destination(program, assignment.value) {
@@ -1612,8 +1622,7 @@ pub(crate) mod construction_destinations {
                             &mut calls,
                         ),
                         StatementNode::Expression(value)
-                            if state.return_type.is_valid()
-                                && statement_index + 1 == statements.len() =>
+                            if state.return_type.is_valid() && Some(statement) == state_result =>
                         {
                             destinations.push((*value, state.return_type, machine.symbol));
                         }

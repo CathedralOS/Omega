@@ -39,6 +39,15 @@ The remaining source is grouped by the work it owns:
   [source continuation tests](../../driver/resolve_and_type/tests.rs)
   check their exact pairings.
 
+An uninvoked data application used as an expression, such as
+`Ledger::<u32>`, becomes a `TypeExpression` carrying its complete type
+reference. A member selection such as `Ledger::<u32>::balance` retains the
+selected member and its owning application. [Expression lowering](src/expressions/expression_lowering.rs)
+
+When checking type arguments, typed trees consult the declared sort of a
+generic binder. For example, `Option<A>` accepts `A: |proof|::Type<u>`
+and refuses an ordinary value supplied for the same argument.
+
 ## Data patterns
 
 A positional pattern, `(first, _, ..)`, names no field, and a final `..` in

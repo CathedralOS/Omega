@@ -1,14 +1,15 @@
 //! Plan every reachable private native body before physical resource planning begins.
-use provider_realization::native_execution::PreparedNativeExecution;
-use verified_optimization_input::TerminalNativeRealizationProposal;
 use crate::driver::compile_body::NativeBodyPlanningError;
 use artifact_lowering::admit_prepared_native_realization;
 use diagnostics::Diagnostic;
 use provider_admission::realization_error;
 use provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal;
+use provider_realization::native_execution::PreparedNativeExecution;
 use std::sync::Arc;
+use verified_optimization_input::TerminalNativeRealizationProposal;
 
 pub struct NativeProgramPlanningRequest<'request, 'contract> {
+    pub(crate) clock: &'request crate::driver::observations::NativeTimings,
     pub proposal: &'contract TerminalNativeRealizationProposal,
     pub execution: &'contract PreparedNativeExecution,
     pub scalar_applications: Option<&'contract psi_scalar_applications::AdmittedScalarApplications>,
@@ -39,11 +40,13 @@ pub(super) fn plan_callable(
     budget: optimization_core::OptimizationWorkBudget,
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     retain_native_stage_inputs: bool,
+    clock: &crate::driver::observations::NativeTimings,
 ) -> Result<(CallableTargetProduct, CallableAdmission), Vec<Diagnostic>> {
-    let observation = crate::driver::observations::NativePipelineObservation::new(
+    let mut observation = crate::driver::observations::NativePipelineObservation::new(
         admission.providers.profile,
         crate::driver::observations::NativePipelineUnit::Callable,
     );
+    observation.timings = clock.clone();
     let callable_entry = admitted.input.plan().entry;
     let host = crate::driver::runtime::plan_host_provisions(
         admitted
@@ -211,9 +214,7 @@ impl<'contract> PlannedProgramBodies<'contract> {
     fn from_root(
         root: target_lowering::NativeBodyPlan,
         request: &NativeProgramPlanningRequest<'_, 'contract>,
-        program_provider_context: &Arc<
-            provider_admission::AdmittedProgramProviderContext,
-        >,
+        program_provider_context: &Arc<provider_admission::AdmittedProgramProviderContext>,
     ) -> Result<Self, Vec<Diagnostic>> {
         let occurrences = &request.proposal.occurrences().callbacks;
         let placement_count = occurrences.len();
@@ -338,9 +339,7 @@ pub fn inspect_private_body_demand(
 fn plan_callback_target(
     request: &NativeProgramPlanningRequest<'_, '_>,
     occurrence: &TerminalCallbackOccurrenceProposal,
-    program_provider_context: &Arc<
-        provider_admission::AdmittedProgramProviderContext,
-    >,
+    program_provider_context: &Arc<provider_admission::AdmittedProgramProviderContext>,
 ) -> Result<CallableTargetProduct, Vec<Diagnostic>> {
     let body = occurrence.callback_thunk_artifact();
     let artifact = body.artifact();
@@ -354,7 +353,10 @@ fn plan_callback_target(
         ..*request.admission
     };
     let callable = provider_realization::native_execution::BoundNativeCallable::prepare(
-        request.proposal, request.execution, artifact, admission.entry,
+        request.proposal,
+        request.execution,
+        artifact,
+        admission.entry,
     )?;
     let (input, boundary_coverage) = artifact_lowering::lower_native_callable(
         callable,
@@ -374,6 +376,7 @@ fn plan_callback_target(
         request.budget,
         artifact,
         request.retain_native_stage_inputs,
+        request.clock,
     )
     .map(|(target, _)| target)
 }

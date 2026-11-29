@@ -16,7 +16,7 @@ use terminal_check_tables::Checked;
 
 use super::authority::Access;
 use super::{Program, Slot, symbol_kind};
-use crate::body::{CaseSelector, Expression, ExpressionKind, Policy, Selector, Strict, ValueType};
+use crate::body::{Expression, ExpressionKind, Policy, Selector, Strict, ValueType};
 use crate::{SourceOrigin, Unserved, reject};
 
 impl<'t> Program<'t> {
@@ -917,7 +917,7 @@ impl<'t> Program<'t> {
             }
             ExpressionNode::TypeExpression(_) => return unserved("type expression"),
             ExpressionNode::Match(matched) => {
-                return self.match_expression(id, slots, matched, expected, source);
+                return self.match_expression(id, slots, handle, matched, expected, source);
             }
             // The subject of the enclosing `match`, named by the capture
             // identity stage 03 gave both; any other saved subject is
@@ -1268,623 +1268,6 @@ impl<'t> Program<'t> {
         }
         self.observed(id, value, expected)
     }
-
-    /// A match retains one completed subject capture. Lowering evaluates a
-    /// computed subject once and keeps its owned storage through the selected
-    /// arm, just as a stored subject keeps its exact projected place. Each
-    /// arm is a case pattern or the wildcard, which must be
-    /// last; an arm for a case an earlier arm selects can never run and is
-    /// refused. Coverage is not decided here: lowering builds the
-    /// terminator from the declaration's case table and reports a missing
-    /// case there.
-    fn match_expression(
-        &mut self,
-        id: MachineId,
-        slots: &[Slot],
-        matched: &crate::source_state::expression::TableMatchExpression,
-        expected: Option<ValueType>,
-        source: SourceOrigin,
-    ) -> Checked<Expression> {
-        let unserved = |what| refuse_at(id, Unserved::Expression(what));
-        if !self
-            .typed
-            .expression_table
-            .expression_is_valid(matched.subject)
-        {
-            return self.guarded_match(id, slots, matched, expected, source);
-        }
-        let subject = self.expression(id, slots, matched.subject, None)?;
-        if !self
-            .typed
-            .expression_table
-            .contains_value_capture(matched.capture)
-            || !matches!(
-                self.typed
-                    .expression_table
-                    .value_capture(matched.capture)
-                    .owner,
-                crate::source_state::expression::ValueCaptureOwner::Match
-            )
-            || self
-                .typed
-                .expression_table
-                .value_capture(matched.capture)
-                .subject
-                != matched.subject
-        {
-            return Err(unserved(
-                "match without its exact completed subject capture",
-            ));
-        }
-        // An unconditional arm captures its subject without inspecting its
-        // representation. Its value may read the capture through the ordinary
-        // access checks for those operations.
-        if let [arm] = self.typed.expression_table.match_arms(matched.arms)
-            && matches!(
-                arm.pattern,
-                crate::source_state::expression::MatchPattern::Wildcard
-            )
-        {
-            self.captures.push((matched.capture, subject.clone()));
-            let value = self.arm_value(id, slots, arm.value, &mut ArmsDeliver::expected(expected));
-            self.captures.pop();
-            let value = value?;
-            self.label_arm(id, &value, &arm.pattern);
-            return Ok(Expression {
-                call_context: None,
-                result: value.result,
-                kind: ExpressionKind::Match {
-                    capture: Some(matched.capture),
-                    subject: Box::new(subject),
-                    arms: Vec::new(),
-                    default: Some(Box::new(value)),
-                },
-                source,
-            });
-        }
-        let record = self.opened(id, subject.result, Access::Read)?;
-        // A scalar subject is compared with value patterns, which
-        // "Explicit dereference" lists among the places no dereference is
-        // inserted: `match $v { 0 -> ... }`, not `match v`.
-        if record.is_none() {
-            self.require_explicit_operand(id, slots, matched.subject, &subject)?;
-        }
-        self.captures.push((matched.capture, subject.clone()));
-        let Some(record) = record else {
-            let result = self.scalar_match(id, slots, matched, subject, expected, source);
-            self.captures.pop();
-            return result;
-        };
-        let saved = Expression {
-            call_context: None,
-            kind: ExpressionKind::SavedSubject(matched.capture),
-            result: subject.result,
-            source: subject.source,
-        };
-        let read = self.match_arms(id, slots, matched, record, &saved, expected);
-        self.captures.pop();
-        let (arms, default, result) = read?;
-        Ok(Expression {
-            call_context: None,
-            kind: ExpressionKind::Match {
-                capture: Some(matched.capture),
-                subject: Box::new(subject),
-                arms,
-                default,
-            },
-            result,
-            source,
-        })
-    }
-
-    #[allow(clippy::type_complexity)]
-    fn match_arms(
-        &mut self,
-        id: MachineId,
-        slots: &[Slot],
-        matched: &crate::source_state::expression::TableMatchExpression,
-        record: super::authority::Opened,
-        subject: &Expression,
-        expected: Option<ValueType>,
-    ) -> Checked<(
-        Vec<(Selector, Expression)>,
-        Option<Box<Expression>>,
-        Option<ValueType>,
-    )> {
-        use crate::source_state::expression::MatchPattern;
-        let unserved = |what| refuse_at(id, Unserved::Expression(what));
-        let mut arms: Vec<(Selector, Expression)> = Vec::new();
-        let mut default = None;
-        let mut result = ArmsDeliver::expected(expected);
-        let mut wildcard = None;
-        let mut full_cases = vec![None; self.data_type(id, record.record())?.cases().len()];
-        for arm in self.typed.expression_table.match_arms(matched.arms) {
-            let selector = match &arm.pattern {
-                MatchPattern::Wildcard => None,
-                MatchPattern::Guard(_) => {
-                    return Err(unserved("a condition arm in a match with a subject"));
-                }
-                MatchPattern::Value(head) => {
-                    if !self.typed.expression_table.expression_is_valid(*head) {
-                        return Err(unserved("match value pattern has no retained head"));
-                    }
-                    // A payload-free case value tests exactly that case.
-                    // The shared pattern reader verifies its nominal owner
-                    // and refuses a case whose payload would be omitted.
-                    Some(Selector::Case(CaseSelector::tag(self.case_pattern(
-                        id,
-                        record,
-                        &crate::source_state::expression::TableDestructurePattern {
-                            head: *head,
-                            ..Default::default()
-                        },
-                        SourceOrigin::of(arm.source_span),
-                    )?)))
-                }
-                MatchPattern::Destructure(pattern) if full_cases.is_empty() => self
-                    .record_arm(
-                        id,
-                        slots,
-                        record,
-                        pattern,
-                        SourceOrigin::of(arm.source_span),
-                    )?
-                    .map(Selector::Guard),
-                MatchPattern::Destructure(pattern) => Some(Selector::Case(self.case_selector(
-                    id,
-                    slots,
-                    record,
-                    pattern,
-                    subject,
-                    SourceOrigin::of(arm.source_span),
-                )?)),
-            };
-            let value = self.arm_value(id, slots, arm.value, &mut result)?;
-            self.label_arm(id, &value, &arm.pattern);
-            // Read and type every authored arm before omitting a branch
-            // whose earlier unconditional pattern already selects its values.
-            if let Some(earlier) = wildcard.or_else(|| {
-                selector
-                    .as_ref()
-                    .and_then(Selector::case)
-                    .and_then(|case| full_cases[case])
-            }) {
-                if let Some(names) = self.machine_names_mut(id) {
-                    names.shadowed_patterns.push((arm.source_span, earlier));
-                }
-                continue;
-            }
-            match selector {
-                Some(selector) => {
-                    if let Selector::Case(case) = &selector
-                        && case.condition.is_none()
-                    {
-                        full_cases[case.case] = Some(arm.source_span);
-                    }
-                    arms.push((selector, value));
-                }
-                None => {
-                    wildcard = Some(arm.source_span);
-                    default = Some(Box::new(value));
-                }
-            }
-        }
-        let result = result
-            .result()
-            .ok_or_else(|| unserved("match without an arm"))?;
-        Ok((arms, default, result))
-    }
-
-    /// Each returning arm transfers the destination's exact type, including
-    /// its domains and regions. Structural arrival parameters carry those
-    /// memberships into the match continuation.
-    ///
-    /// patterns.md, "Coverage and domain tests": "An intentional Unit
-    /// completion is explicit" and "A result-producing context still
-    /// requires a compatible result". So every arm of a `match` completes
-    /// with Unit, such as a call of a Unit machine or `{}`, or every arm
-    /// delivers the one value type; an arm that never returns joins either.
-    fn arm_value(
-        &mut self,
-        id: MachineId,
-        slots: &[Slot],
-        value: ExpressionHandle,
-        result: &mut ArmsDeliver,
-    ) -> Checked<Expression> {
-        let unserved = |what| refuse_at(id, Unserved::Expression(what));
-        // An earlier arm that produces no value supplies no expected type
-        // for a later, returning arm. Its own expression remains unchanged.
-        let expected = match *result {
-            ArmsDeliver::Value(value_type) if !self.type_excludes_values(value_type) => {
-                Some(value_type)
-            }
-            _ => None,
-        };
-        let value = self.expression(id, slots, value, expected)?;
-        if value.diverges()
-            || value
-                .result
-                .is_some_and(|value_type| self.type_excludes_values(value_type))
-        {
-            if let (ArmsDeliver::Unread, Some(value_type)) = (*result, value.result) {
-                *result = ArmsDeliver::Value(value_type);
-            }
-            return Ok(value);
-        }
-        let earlier = match *result {
-            ArmsDeliver::Value(value_type) if self.type_excludes_values(value_type) => {
-                ArmsDeliver::Unread
-            }
-            earlier => earlier,
-        };
-        let value_type = match value.result {
-            // Every returning arm supplies the one result type, policy and
-            // domains included; the join's parameter carries that type.
-            Some(value_type @ (ValueType::Scalar(..) | ValueType::Record(..))) => value_type,
-            Some(ValueType::Rigid(_)) => {
-                return Err(unserved("match with a result of a rigid type"));
-            }
-            None => {
-                if let ArmsDeliver::Value(_) = earlier {
-                    return Err(reject(
-                        id,
-                        delivered_at(&value),
-                        String::from(
-                            "this match arm completes with Unit, but the match produces a \
-                             value: every arm of a match must deliver the same result",
-                        ),
-                    ));
-                }
-                *result = ArmsDeliver::Unit;
-                return Ok(value);
-            }
-        };
-        match earlier {
-            ArmsDeliver::Unread => {}
-            ArmsDeliver::Unit => {
-                return Err(reject(
-                    id,
-                    delivered_at(&value),
-                    String::from(
-                        "this match arm produces a value, but an earlier arm completes with \
-                         Unit: every arm of a match must deliver the same result",
-                    ),
-                ));
-            }
-            ArmsDeliver::Value(earlier) => {
-                if !self.agrees(Some(value_type), Some(earlier)) {
-                    return Err(self.mistyped(
-                        id,
-                        delivered_at(&value),
-                        super::rejections::Destination::MatchArm,
-                        Some(earlier),
-                        value.result,
-                        "match arm value type",
-                    ));
-                }
-            }
-        }
-        *result = ArmsDeliver::Value(value_type);
-        Ok(value)
-    }
-
-    /// How a warning about one value `match` arm names it: its pattern as
-    /// authored, or `_`, keyed by the span of the arm's value, which is how
-    /// lowering knows the arm when it records the arm as an authored branch
-    /// (`MachineNames::arms`). An arm whose value has no authored span is
-    /// named "an arm".
-    fn label_arm(
-        &mut self,
-        id: MachineId,
-        value: &Expression,
-        pattern: &crate::source_state::expression::MatchPattern,
-    ) {
-        use crate::source_state::expression::MatchPattern;
-        let SourceOrigin::Authored(span) = value.source else {
-            return;
-        };
-        let table = &self.typed.expression_table;
-        let label = match pattern {
-            MatchPattern::Wildcard => String::from("_"),
-            MatchPattern::Value(head) | MatchPattern::Guard(head) => table.display_name(*head),
-            MatchPattern::Destructure(pattern) => table.display_name(pattern.head),
-        };
-        if let Some(names) = self.machine_names_mut(id) {
-            names
-                .arms
-                .push((span, format!("the `{label}` arm of a match")));
-        }
-    }
-
-    /// Value-position `match` over a scalar: `match code { 0 -> a, 1 -> b,
-    /// _ -> c }` or `match flag { true -> a, false -> b }`.
-    ///
-    /// patterns.md: "Scalars use value patterns", and a dispatch "evaluates
-    /// its subject once, tests alternatives in authored order, and executes
-    /// only the selected arm". So the subject may be any scalar expression,
-    /// evaluated once by lowering; each value arm is an equality test of that
-    /// one value against a literal of the subject's carrier, and the
-    /// wildcard, which must be last, is the default.
-    ///
-    /// Coverage ("Missing runtime coverage is a compile error"): a wildcard
-    /// closes it, and so do Boolean arms naming both `true` and `false`
-    /// ("Boolean coverage includes true/false"). In that case the last arm
-    /// becomes the default: when every earlier test failed, the subject is
-    /// the one value the earlier arms left, which is the last arm's. Any
-    /// other ladder without a wildcard is rejected ("Other value/comparison
-    /// ladders ... require a wildcard").
-    ///
-    /// A pattern that is not a literal (a named constant, a range, a
-    /// destructure) and a subject that is not a plain integer or Boolean are
-    /// refused by name.
-    fn scalar_match(
-        &mut self,
-        id: MachineId,
-        slots: &[Slot],
-        matched: &crate::source_state::expression::TableMatchExpression,
-        subject: Expression,
-        expected: Option<ValueType>,
-        source: SourceOrigin,
-    ) -> Checked<Expression> {
-        use crate::source_state::expression::MatchPattern;
-        let unserved = |what| refuse_at(id, Unserved::Expression(what));
-        let carrier = match subject.result {
-            Some(ValueType::Scalar(
-                carrier @ (ScalarType::Integer(_) | ScalarType::Boolean),
-                qualification,
-            )) if qualification.domains.is_empty() => carrier,
-            Some(ValueType::Scalar(ScalarType::IeeeFloat(_), _)) => {
-                return Err(unserved("match on a float subject"));
-            }
-            Some(ValueType::Scalar(..)) => {
-                return Err(unserved("match on a subject that carries a domain"));
-            }
-            Some(ValueType::Rigid(_)) => {
-                return Err(unserved("match on a subject of a rigid type"));
-            }
-            Some(ValueType::Record(_, _, _)) | None => {
-                return Err(unserved(
-                    "match on a subject that is neither data nor scalar",
-                ));
-            }
-        };
-        let mut arms: Vec<(Selector, Expression)> = Vec::new();
-        let mut default = None;
-        let mut result = ArmsDeliver::expected(expected);
-        for arm in self.typed.expression_table.match_arms(matched.arms) {
-            if default.is_some() {
-                return Err(unserved("match arm after the wildcard"));
-            }
-            let pattern = match &arm.pattern {
-                MatchPattern::Wildcard => None,
-                MatchPattern::Guard(_) => {
-                    return Err(unserved("a condition arm in a match with a subject"));
-                }
-                MatchPattern::Value(head) => {
-                    if !self.typed.expression_table.expression_is_valid(*head) {
-                        return Err(unserved("match value pattern has no retained head"));
-                    }
-                    let pattern = self.expression(
-                        id,
-                        slots,
-                        *head,
-                        Some(ValueType::Scalar(carrier, Qualification::NONE)),
-                    )?;
-                    let literal = matches!(
-                        (&pattern.kind, carrier),
-                        (ExpressionKind::Integer(_), ScalarType::Integer(_))
-                            | (ExpressionKind::Boolean(_), ScalarType::Boolean)
-                    );
-                    if !literal
-                        || !matches!(pattern.result,
-                            Some(ValueType::Scalar(found, _)) if found == carrier)
-                    {
-                        return Err(unserved("scalar match pattern that is not a literal"));
-                    }
-                    Some(pattern)
-                }
-                MatchPattern::Destructure(_) => {
-                    return Err(unserved("destructuring pattern on a scalar subject"));
-                }
-            };
-            let value = self.arm_value(id, slots, arm.value, &mut result)?;
-            self.label_arm(id, &value, &arm.pattern);
-            match pattern {
-                Some(pattern) => arms.push((Selector::Value(pattern), value)),
-                None => default = Some(Box::new(value)),
-            }
-        }
-        if default.is_none() {
-            let named = |truth: bool| {
-                arms.iter().any(|(selector, _)| {
-                    matches!(selector, Selector::Value(Expression {
-                        kind: ExpressionKind::Boolean(value), ..
-                    }) if *value == truth)
-                })
-            };
-            if carrier != ScalarType::Boolean || !named(true) || !named(false) {
-                return Err(reject(
-                    id,
-                    source,
-                    String::from(
-                        "this match does not cover every value of its scalar subject: \
-                         add a `_` arm (only `true` and `false` together cover a `bool`)",
-                    ),
-                ));
-            }
-            default = arms.pop().map(|(_, value)| Box::new(value));
-        }
-        let result = result
-            .result()
-            .ok_or_else(|| unserved("match without an arm"))?;
-        Ok(Expression {
-            call_context: None,
-            kind: ExpressionKind::Match {
-                capture: Some(matched.capture),
-                subject: Box::new(subject),
-                arms,
-                default,
-            },
-            result,
-            source,
-        })
-    }
-}
-
-impl Program<'_> {
-    /// `match { a > b -> a, _ -> b }`: no subject, and each arm but the last
-    /// is a Boolean condition over existing values, tested in authored order
-    /// (patterns.md, "Bare names in dispatch arms": "In a dispatch without a
-    /// subject, an arm condition such as `ready -> 1` reads the existing
-    /// value of `ready`"; "Value-position `match` | Subject once; first
-    /// matching arm only").
-    ///
-    /// Without a wildcard, the final guard must hold on every remaining
-    /// arrival. Lowering records that obligation on the edge into its arm.
-    fn guarded_match(
-        &mut self,
-        id: MachineId,
-        slots: &[Slot],
-        matched: &crate::source_state::expression::TableMatchExpression,
-        expected: Option<ValueType>,
-        source: SourceOrigin,
-    ) -> Checked<Expression> {
-        use crate::source_state::expression::MatchPattern;
-        let unserved = |what| refuse_at(id, Unserved::Expression(what));
-        let boolean = ValueType::Scalar(ScalarType::Boolean, Qualification::NONE);
-        let mut arms: Vec<(Selector, Expression)> = Vec::new();
-        let mut default = None;
-        let mut result = ArmsDeliver::expected(expected);
-        for arm in self.typed.expression_table.match_arms(matched.arms) {
-            if default.is_some() {
-                return Err(unserved("match arm after the wildcard"));
-            }
-            let condition = match &arm.pattern {
-                MatchPattern::Wildcard => None,
-                MatchPattern::Guard(condition) => {
-                    let condition = self.expression(id, slots, *condition, Some(boolean))?;
-                    if !matches!(
-                        condition.result,
-                        Some(ValueType::Scalar(ScalarType::Boolean, _))
-                    ) {
-                        return Err(reject(
-                            id,
-                            condition.source,
-                            String::from(
-                                "the condition of an arm of a match without a subject must be a `bool`",
-                            ),
-                        ));
-                    }
-                    Some(condition)
-                }
-                MatchPattern::Value(_) | MatchPattern::Destructure(_) => {
-                    return Err(unserved("a pattern in a match without a subject"));
-                }
-            };
-            let value = self.arm_value(id, slots, arm.value, &mut result)?;
-            self.label_arm(id, &value, &arm.pattern);
-            match condition {
-                Some(condition) => arms.push((Selector::Guard(condition), value)),
-                None => default = Some(Box::new(value)),
-            }
-        }
-        if arms.is_empty() && default.is_none() {
-            return Err(reject(
-                id,
-                source,
-                String::from(
-                    "this match has no `_` arm: when every condition is false no arm applies, so add a `_ ->` arm",
-                ),
-            ));
-        }
-        let result = result
-            .result()
-            .ok_or_else(|| unserved("match without an arm"))?;
-        Ok(Expression {
-            call_context: None,
-            kind: ExpressionKind::Match {
-                capture: None,
-                subject: Box::new(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Boolean(true),
-                    result: Some(boolean),
-                    source,
-                }),
-                arms,
-                default,
-            },
-            result,
-            source,
-        })
-    }
-}
-
-/// What the arms of a `match` read so far deliver: nothing read yet, Unit,
-/// or one value type (which may be the expected type of the context).
-#[derive(Clone, Copy)]
-enum ArmsDeliver {
-    Unread,
-    Unit,
-    Value(ValueType),
-}
-
-impl ArmsDeliver {
-    fn expected(expected: Option<ValueType>) -> Self {
-        expected.map_or(Self::Unread, Self::Value)
-    }
-
-    /// The match's result: `Some(None)` for a Unit match, `None` when no
-    /// arm was read.
-    fn result(self) -> Option<Option<ValueType>> {
-        match self {
-            Self::Unread => None,
-            Self::Unit => Some(None),
-            Self::Value(value_type) => Some(Some(value_type)),
-        }
-    }
-}
-
-/// Where an arm delivers its value: a block's final value, at any depth.
-fn delivered_at(value: &Expression) -> SourceOrigin {
-    match &value.kind {
-        ExpressionKind::Block {
-            value: Some(inner), ..
-        } => delivered_at(inner),
-        _ => value.source,
-    }
-}
-
-/// `subject in case`, the test of a case arm, as the reader reads it.
-pub(super) fn case_test_of(subject: &Expression, case: usize) -> Expression {
-    Expression {
-        call_context: None,
-        kind: ExpressionKind::IsCase {
-            subject: Box::new(subject.clone()),
-            case,
-        },
-        result: Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
-        source: subject.source,
-    }
-}
-
-/// `subject in case && true`: the condition stage 03 records on a case
-/// pattern with no guard of its own.
-pub(super) fn case_condition(subject: &Expression, case: usize) -> Expression {
-    Expression {
-        call_context: None,
-        kind: ExpressionKind::ShortCircuit {
-            conjunction: true,
-            left: Box::new(case_test_of(subject, case)),
-            right: Box::new(Expression {
-                call_context: None,
-                kind: ExpressionKind::Boolean(true),
-                result: Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
-                source: subject.source,
-            }),
-        },
-        result: Some(ValueType::Scalar(ScalarType::Boolean, Qualification::NONE)),
-        source: subject.source,
-    }
 }
 
 /// Address arithmetic keeps the offset's u64 carrier independent of its result.
@@ -1988,7 +1371,7 @@ fn address_arithmetic_result(
 /// operator bound to a declared machine reaches the typed trees as a call.
 /// `anonymous` says which operands are wholly anonymous in the source: a
 /// literal that landed in its partner's carrier.
-fn binary_expression(
+pub(super) fn binary_expression(
     id: MachineId,
     operator: BinaryOperator,
     left: Expression,
@@ -2282,7 +1665,36 @@ pub(super) fn binary_selection(
 /// equal slots, literal values, operators and callee identities, ignoring
 /// only where each came from. Nothing here is text.
 pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
-    let both = |a: &Expression, b: &Expression| same_computation(a, b);
+    same_under_captures(left, right, None)
+}
+
+type Capture = arena::Handle<crate::source_state::expression::CompletedValueCapture>;
+
+/// Two reads of a predicate allocate separate names for the value it saves.
+/// Only the arms of the corresponding match can equate those bound names.
+struct CaptureScope<'a> {
+    pairs: Vec<(Capture, Capture)>,
+    outer: Option<&'a CaptureScope<'a>>,
+}
+
+fn same_capture(left: Capture, right: Capture, mut scope: Option<&CaptureScope<'_>>) -> bool {
+    while let Some(bindings) = scope {
+        for &(a, b) in &bindings.pairs {
+            if left == a || right == b {
+                return left == a && right == b;
+            }
+        }
+        scope = bindings.outer;
+    }
+    left == right
+}
+
+fn same_under_captures(
+    left: &Expression,
+    right: &Expression,
+    scope: Option<&CaptureScope<'_>>,
+) -> bool {
+    let both = |a: &Expression, b: &Expression| same_under_captures(a, b, scope);
     left.result == right.result
         && match (&left.kind, &right.kind) {
             (ExpressionKind::TheoremApplication { .. } | ExpressionKind::Applied { .. }, _) => false,
@@ -2305,8 +1717,8 @@ pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
             (
                 ExpressionKind::TestMembership { subject: a, domain: ad, predicate: ap },
                 ExpressionKind::TestMembership { subject: b, domain: bd, predicate: bp },
-            ) => ad == bd && same_computation(a, b) && same_computation(ap, bp),
-            (ExpressionKind::SavedSubject(a), ExpressionKind::SavedSubject(b)) => a == b,
+            ) => ad == bd && both(a, b) && both(ap, bp),
+            (ExpressionKind::SavedSubject(a), ExpressionKind::SavedSubject(b)) => same_capture(*a, *b, scope),
             (
                 ExpressionKind::Strict {
                     operation: a,
@@ -2432,20 +1844,25 @@ pub(super) fn same_computation(left: &Expression, right: &Expression) -> bool {
             ) => a_case == b_case && both(a, b),
             (
                 ExpressionKind::Match {
-                    capture: a_capture,
-                    subject: a,
+                    subjects: a,
                     arms: a_arms,
                     default: a_default,
                 },
                 ExpressionKind::Match {
-                    capture: b_capture,
-                    subject: b,
+                    subjects: b,
                     arms: b_arms,
                     default: b_default,
                 },
             ) => {
-                a_capture == b_capture && both(a, b)
-                    && a_arms.len() == b_arms.len()
+                if a.len() != b.len() || !a.iter().zip(b).all(|(a, b)| both(&a.value, &b.value)) {
+                    return false;
+                }
+                let bindings = CaptureScope {
+                    pairs: a.iter().zip(b).map(|(a, b)| (a.capture, b.capture)).collect(),
+                    outer: scope,
+                };
+                let both = |a: &Expression, b: &Expression| same_under_captures(a, b, Some(&bindings));
+                a_arms.len() == b_arms.len()
                     && a_arms
                         .iter()
                         .zip(b_arms)
@@ -2525,7 +1942,7 @@ impl Program<'_> {
     /// `$v + 1u8` is right. The operand was read without a receiving type,
     /// so the reader recognizes the two implicit routes here: a borrowed
     /// formal named whole, and a held reference crossed to its scalar.
-    fn require_explicit_operand(
+    pub(super) fn require_explicit_operand(
         &mut self,
         id: MachineId,
         slots: &[Slot],
@@ -2711,6 +2128,27 @@ mod tests {
 
     fn carrier() -> ScalarType {
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap())
+    }
+
+    #[test]
+    fn match_captures_only_correspond_in_their_binding_scope() {
+        let local = |index| super::Capture::from_parts(index, 1);
+        let outer = super::CaptureScope {
+            pairs: vec![(local(1), local(2)), (local(6), local(7))],
+            outer: None,
+        };
+        let inner = super::CaptureScope {
+            pairs: vec![(local(3), local(4))],
+            outer: Some(&outer),
+        };
+        assert!(super::same_capture(local(1), local(2), Some(&inner)));
+        assert!(super::same_capture(local(3), local(4), Some(&inner)));
+        assert!(super::same_capture(local(6), local(7), Some(&inner)));
+        assert!(!super::same_capture(local(1), local(7), Some(&inner)));
+        assert!(!super::same_capture(local(3), local(2), Some(&inner)));
+        assert!(!super::same_capture(local(1), local(1), Some(&inner)));
+        assert!(!super::same_capture(local(3), local(4), Some(&outer)));
+        assert!(super::same_capture(local(5), local(5), Some(&inner)));
     }
 
     #[test]

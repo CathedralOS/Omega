@@ -48,8 +48,8 @@ mod canonical;
 mod compilation;
 mod components;
 mod declare;
-mod lower;
 mod identity_tables;
+mod lower;
 mod mathematics;
 mod policy;
 mod publication;
@@ -76,6 +76,34 @@ pub use publication::{
 type SharedReading = std::sync::Arc<SharedProgram>;
 fn shared_reading(typed: &TypedTrees) -> SharedReading {
     std::sync::Arc::new(SharedProgram {
+        incomplete_scopes: {
+            use crate::source_state::machine::MachineBodyStatus;
+            let mut incomplete_scopes = arena::HandleKeyMap::<SymbolHandle, _>::default();
+            for machine in typed.machines().iter() {
+                if machine.body_status != MachineBodyStatus::Deferred {
+                    continue;
+                }
+                let mut scope = typed.symbols.get(machine.symbol).parent;
+                while let Some(enclosing) = typed.machine_by_symbol(scope) {
+                    if incomplete_scopes.insert(scope, ()).is_some() {
+                        break;
+                    }
+                    scope = typed.symbols.get(enclosing.symbol).parent;
+                }
+            }
+            incomplete_scopes
+        },
+        layout_plans: {
+            let mut plans: Vec<_> = typed
+                .plan_laid_layouts
+                .iter()
+                .enumerate()
+                .filter(|(_, plan)| plan.application.is_valid())
+                .map(|(index, plan)| (typed.normalized_type_identity(plan.application), index))
+                .collect();
+            plans.sort_unstable();
+            plans
+        },
         captures: crate::source_state::NamedConformanceCaptureIndex::new(typed),
         exact_toolchain_sources: Default::default(),
         calling_catalogs: Default::default(),
@@ -84,6 +112,11 @@ fn shared_reading(typed: &TypedTrees) -> SharedReading {
 }
 
 pub(crate) struct SharedProgram {
+    incomplete_scopes: arena::HandleKeyMap<SymbolHandle, ()>,
+    layout_plans: Vec<(
+        crate::source_state::type_identity::NormalizedTypeIdentity,
+        usize,
+    )>,
     pub captures: crate::source_state::NamedConformanceCaptureIndex,
     exact_toolchain_sources:
         std::sync::OnceLock<Result<Vec<(source_text::SourceId, [u8; 32])>, String>>,
@@ -169,8 +202,8 @@ pub use body::outcome::Outcome;
 #[cfg(any(test, feature = "test-support"))]
 pub use body::{
     ArmGuard, Axis, Body, Borrowed, BorrowedReferent, CaseSelector, CaseType, Ceiling,
-    CrashCeiling, DomainInstance, Expression, ExpressionKind, Policy, Qualification, Ranking,
-    RecordField, RecordType, Selector, Signature, Statement, StorageShape, Strict, Target,
+    CrashCeiling, DomainInstance, Expression, ExpressionKind, MatchOperand, Policy, Qualification,
+    Ranking, RecordField, RecordType, Selector, Signature, Statement, StorageShape, Strict, Target,
     Termination, ValueType, self_place,
 };
 #[cfg(not(any(test, feature = "test-support")))]
@@ -1196,7 +1229,7 @@ fn finish_logical_witness<'source>(
             theorems: &program.theorem_parameters,
             machines: &program.signatures,
             boundaries: &program.boundaries,
-            declarations: &program.declaration_signatures,
+            declarations: &program.declarations,
             declaration_aliases: None,
         },
         &program.records,
@@ -1463,7 +1496,7 @@ fn finish_reading_into<'source>(
             theorems: &program.theorem_parameters,
             machines: &program.signatures,
             boundaries: &program.boundaries,
-            declarations: &program.declaration_signatures,
+            declarations: &program.declarations,
             declaration_aliases: Some(&program.declaration_aliases),
         },
         &program.records,
@@ -1953,7 +1986,12 @@ fn lower_program_with_parallel<'source>(
         signatures
             .machines
             .values()
-            .chain(signatures.declarations.values())
+            .chain(
+                signatures
+                    .declarations
+                    .values()
+                    .map(|contract| &contract.signature),
+            )
             .chain(
                 callables
                     .contracts
@@ -2067,40 +2105,24 @@ fn lower_program_with_parallel<'source>(
     let mut declaration_envelopes = Vec::new();
     if let Some(source) = declarations {
         for (id, original) in source.declaration_representatives.iter() {
-            let envelope = source.declaration_envelopes.get(*original).ok_or_else(|| {
-                refuse(
-                    diagnostic,
-                    Construct::Machine,
-                    Unserved::Declaration(
-                        "public contract lost its completed declaration envelope",
-                    ),
-                )
-            })?;
+            let contract = terminal_check_tables::row(
+                &source.declarations,
+                *original,
+                diagnostic,
+                Construct::Machine,
+            )?;
             declaration_envelopes.push(terminal_psi::TerminalDeclarationEnvelope {
                 contract: id,
-                envelope: services.envelope(diagnostic, envelope)?,
+                envelope: services.envelope(diagnostic, &contract.envelope)?,
             });
-            let signature = source
-                .declaration_signatures
-                .get(*original)
-                .ok_or_else(|| {
-                    refuse(
-                        diagnostic,
-                        Construct::Machine,
-                        Unserved::Declaration("public contract lost its representative signature"),
-                    )
-                })?;
             module
                 .execution
                 .declaration_contracts
                 .push(lower::declaration_contract(
                     diagnostic,
                     id,
-                    signature,
-                    source
-                        .declaration_selections
-                        .get(*original)
-                        .and_then(|selected| selected.as_ref().map(|(_, body, _, _, _)| *body)),
+                    &contract.signature,
+                    contract.selection.as_ref().map(|selection| selection.body),
                     signatures,
                     &outcomes,
                     &declared.records,
@@ -2440,6 +2462,25 @@ fn lower_program_with_parallel<'source>(
                 ));
             }
         }
+    }
+    // Private result facts reach a portable program only at a surviving
+    // direct call. Invocation products also publish private result evidence.
+    let mut local_summaries = local_summaries;
+    if publication == terminal_codec::TerminalPublication::Portable
+        && let Some(local) = &mut local_summaries
+    {
+        let mut called = arena::IdSet::new();
+        for machine in tables.machines.values() {
+            for invocation in machine.invocations.values() {
+                if let terminal_check_tables::edges::Callee::Declared(
+                    semantic_vocabulary::TargetMachineCallable::Machine(callee),
+                ) = invocation.callee
+                {
+                    called.insert(callee);
+                }
+            }
+        }
+        local.result_contracts.retain(|&id| called.contains(id));
     }
     let mut prepared = PreparedProgram {
         outcomes,

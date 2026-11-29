@@ -1,18 +1,8 @@
-//! Freeze the callers of one evaluation round together.
-//!
-//! Every call a compile-time value makes is judged in a copy of the round's
-//! program with one generated caller added. Copying the program and
-//! preparing it for lowering (stage 04) cost the same for every call, and the
-//! values of one round do not read each other's results. So the round adds
-//! every caller it can name in advance to one copy and freezes that copy
-//! once. Each call is still lowered, checked, published, executed and
-//! charged alone, with only its own caller as the entry
-//! (`PreparedBuildMachineProgram::planned_judgment`).
-//!
-//! Sharing is only a saving, never a different answer. A caller that cannot
-//! be added, a copy that does not freeze, or a call whose shared judgment
-//! fails is judged again alone, exactly as it would have been without the
-//! round, so every refusal keeps its own message and its place in the order.
+//! Calls in a round see the same declarations. Freeze one source per deployment.
+//! Reflected layouts share a checked policy and its published code. Each
+//! generated caller keeps its own input values, requester, and execution account.
+//! If the group fails to lower or check, judging each call alone preserves the
+//! source diagnostic for the first failed request.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -53,6 +43,26 @@ pub(crate) struct PlannedCall {
 }
 
 impl PlannedCall {
+    fn policy_publication(
+        &self,
+        source: &TypedTrees,
+    ) -> Option<terminal_codec::TerminalPublication> {
+        use language_core::core_vocabulary::CoreVocabulary;
+        use terminal_codec::TerminalPublication;
+        let PlannedCallee::Requirement(symbol) = self.callee else {
+            return None;
+        };
+        self.selected.as_ref()?;
+        let template = source
+            .closed_requirement_application(symbol)
+            .map_or(symbol, |application| application.template);
+        match source.core_vocabulary(template)? {
+            CoreVocabulary::AccessPolicyPlan => Some(TerminalPublication::Invocation),
+            CoreVocabulary::FixedLayoutPlan => Some(TerminalPublication::LayoutPolicyInvocation),
+            _ => None,
+        }
+    }
+
     /// This call made for `target`'s deployment.
     pub(crate) fn for_target(mut self, target: &layout_plans::LayoutTargetFacts) -> Self {
         self.target = Some(target.clone());
@@ -82,7 +92,20 @@ pub(super) struct RoundCallers {
     groups: Vec<CallerGroup>,
 }
 
+#[derive(Clone)]
+pub(super) struct PolicyProgram {
+    pub accepted: std::sync::Arc<checked_program_to_psi::AcceptedTerminalSource>,
+    pub produced: std::sync::Arc<checked_program_to_psi::ProducedTerminalProgram>,
+}
+
+pub(super) enum CallerProgram {
+    Frozen(PreparedTypedTrees),
+    Checked(PolicyProgram),
+}
+
 struct CallerGroup {
+    checked: Option<PolicyProgram>,
+    publication: Option<terminal_codec::TerminalPublication>,
     target: Option<layout_plans::LayoutTargetFacts>,
     frozen: PreparedTypedTrees,
     callers: Vec<SharedCaller>,
@@ -108,19 +131,23 @@ impl RoundCallers {
         plans: Vec<PlannedCall>,
         mut add: impl FnMut(&mut TypedTrees, &PlannedCall) -> Result<TypedCall, Vec<Diagnostic>>,
     ) -> Self {
-        let mut partitions: Vec<(Option<layout_plans::LayoutTargetFacts>, Vec<PlannedCall>)> =
-            Vec::new();
+        let mut partitions = Vec::<(
+            Option<layout_plans::LayoutTargetFacts>,
+            Option<terminal_codec::TerminalPublication>,
+            Vec<PlannedCall>,
+        )>::new();
         for plan in plans {
+            let publication = plan.policy_publication(source);
             match partitions
                 .iter_mut()
-                .find(|(target, _)| *target == plan.target)
+                .find(|(target, mode, _)| *target == plan.target && *mode == publication)
             {
-                Some((_, members)) => members.push(plan),
-                None => partitions.push((plan.target.clone(), vec![plan])),
+                Some((_, _, members)) => members.push(plan),
+                None => partitions.push((plan.target.clone(), publication, vec![plan])),
             }
         }
         let mut groups = Vec::with_capacity(partitions.len());
-        for (target, mut members) in partitions {
+        for (target, publication, mut members) in partitions {
             while members.len() > 1 {
                 let mut probe = source.clone();
                 let mut typed = Vec::with_capacity(members.len());
@@ -139,6 +166,8 @@ impl RoundCallers {
                 // alone, where each one reports its own preparation refusal.
                 if let Ok(frozen) = SettledSource::materialized_call(probe).freeze() {
                     groups.push(CallerGroup {
+                        checked: None,
+                        publication,
                         target,
                         frozen: frozen.program,
                         callers: members
@@ -158,25 +187,66 @@ impl RoundCallers {
         Self { groups }
     }
 
+    /// The entries in a policy group share code and retain separate admission
+    /// and execution receipts. A failed group leaves its callers available alone.
+    pub(super) fn judge_policies(
+        &mut self,
+        mut judge: impl FnMut(
+            PreparedTypedTrees,
+            &[SymbolHandle],
+            terminal_codec::TerminalPublication,
+        ) -> Option<PolicyProgram>,
+    ) {
+        for group in &mut self.groups {
+            let Some(publication) = group.publication else {
+                continue;
+            };
+            let entries: Vec<_> = group
+                .callers
+                .iter()
+                .map(|caller| caller.typed.caller)
+                .collect();
+            if entries.len() > 1 {
+                group.checked = judge(group.frozen.clone(), &entries, publication);
+            }
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.groups.is_empty()
     }
 
     /// Takes the frozen caller planned for `plan`, if the round froze one
     /// that no other value has taken.
-    pub(super) fn take(&self, plan: &PlannedCall) -> Option<(PreparedTypedTrees, TypedCall)> {
-        let group = self
+    pub(super) fn take(
+        &self,
+        plan: &PlannedCall,
+        publication: terminal_codec::TerminalPublication,
+    ) -> Option<(CallerProgram, TypedCall)> {
+        let (group, caller) = self
             .groups
             .iter()
-            .find(|group| group.target == plan.target)?;
-        let caller = group.callers.iter().find(|caller| {
-            caller.plan == *plan
-                && caller
-                    .taken
-                    .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
-                    .is_ok()
-        })?;
-        Some((group.frozen.clone(), caller.typed.clone()))
+            .filter(|group| group.target == plan.target)
+            .find_map(|group| {
+                group
+                    .callers
+                    .iter()
+                    .find(|caller| {
+                        caller.plan == *plan
+                            && caller
+                                .taken
+                                .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+                                .is_ok()
+                    })
+                    .map(|caller| (group, caller))
+            })?;
+        let program = match &group.checked {
+            Some(checked) if group.publication == Some(publication) => {
+                CallerProgram::Checked(checked.clone())
+            }
+            _ => CallerProgram::Frozen(group.frozen.clone()),
+        };
+        Some((program, caller.typed.clone()))
     }
 
     /// How many callers each frozen copy holds, in the order the copies were

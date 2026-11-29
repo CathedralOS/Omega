@@ -7,7 +7,7 @@ question over `ProgramPoint`s.
 */
 
 use semantic_vocabulary::{
-    BlockId, EdgeId, EvidenceTermId, OperationId, PropositionId, ScalarType, StructuralCaseId,
+    BlockId, EdgeId, EvidenceTermId, OperationId, ScalarType, StructuralCaseId,
 };
 
 use crate::{ExactPlaceId, InvocationId, KnowledgeId, ProgramPoint};
@@ -111,7 +111,7 @@ impl ValueOrigin {
 /// the crate README, "Open".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnowledgeRow {
-    pub proposition: PropositionId,
+    pub proposition: super::FactId,
     pub available_from: ProgramPoint,
     pub justification: Justification,
     pub premises: Vec<KnowledgeId>,

@@ -17,17 +17,20 @@ fn subtree_copy_rejoins_saved_subject_aliases_without_merging_dispatches() {
             capture,
             pattern_head: head,
         }));
+    let subjects = source.expressions.insert_match_captures([capture]);
+    let patterns = source
+        .expressions
+        .insert_match_patterns([MatchPattern::Destructure(TableDestructurePattern {
+            head,
+            ..Default::default()
+        })]);
     let arms = source.expressions.insert_match_arms([
         TableMatchArm {
-            pattern: MatchPattern::Destructure(TableDestructurePattern {
-                head,
-                ..Default::default()
-            }),
+            patterns,
             value: alias,
             ..Default::default()
         },
         TableMatchArm {
-            pattern: MatchPattern::Wildcard,
             value: alias,
             ..Default::default()
         },
@@ -35,8 +38,7 @@ fn subtree_copy_rejoins_saved_subject_aliases_without_merging_dispatches() {
     let root = source
         .expressions
         .insert(ExpressionNode::Match(TableMatchExpression {
-            subject,
-            capture,
+            subjects,
             arms,
         }));
     let mut destination = crate::SyntaxTrees::default();
@@ -47,28 +49,31 @@ fn subtree_copy_rejoins_saved_subject_aliases_without_merging_dispatches() {
         let ExpressionNode::Match(dispatch) = destination.expressions.expression(copied) else {
             panic!("copied dispatch");
         };
-        assert_eq!(
-            destination
-                .expressions
-                .match_subject(dispatch.capture)
-                .subject,
-            dispatch.subject
-        );
+        let &[capture] = destination.expressions.match_captures(*dispatch) else {
+            panic!("one copied subject");
+        };
+        let subject = destination.expressions.match_subject(capture).subject;
+        assert!(matches!(
+            destination.expressions.expression(subject),
+            ExpressionNode::Boolean(true)
+        ));
         let arms = destination.expressions.match_arms(dispatch.arms);
         assert_eq!(
             arms[0].value, arms[1].value,
             "one source occurrence stays one copied occurrence"
         );
-        let MatchPattern::Destructure(pattern) = arms[0].pattern else {
+        let [MatchPattern::Destructure(pattern)] =
+            destination.expressions.match_patterns(arms[0].patterns)
+        else {
             panic!("copied pattern");
         };
         let ExpressionNode::SavedSubject(saved) = destination.expressions.expression(arms[0].value)
         else {
             panic!("copied saved read");
         };
-        assert_eq!(saved.capture, dispatch.capture);
+        assert_eq!(saved.capture, capture);
         assert_eq!(saved.pattern_head, pattern.head);
-        captures.push(dispatch.capture);
+        captures.push(capture);
     }
     assert_ne!(
         captures[0], captures[1],
@@ -87,29 +92,33 @@ fn match_arms_preserve_order_source_and_nonnumeric_values() {
     let fallback = table.insert(ExpressionNode::String("fallback".as_bytes().into()));
     let source_span =
         source_text::SourceSpan::new(source_text::SourceId(7), source_text::Span::new(11, 29));
+    let capture = table.insert_match_subject(subject);
+    let subjects = table.insert_match_captures([capture]);
+    let patterns = table.insert_match_patterns([MatchPattern::Value(pattern)]);
     let arms = table.insert_match_arms([
         TableMatchArm {
-            pattern: MatchPattern::Value(pattern),
+            patterns,
+            guard: Default::default(),
             value: first,
             source_span,
         },
         TableMatchArm {
-            pattern: MatchPattern::Wildcard,
+            patterns: Default::default(),
+            guard: Default::default(),
             value: fallback,
             source_span,
         },
     ]);
     let expression = table.insert(ExpressionNode::Match(TableMatchExpression {
-        subject,
+        subjects,
         arms,
-        ..Default::default()
     }));
     table.set_source_span(expression, source_span);
     assert_eq!(
-        table.match_arms(arms)[0].pattern,
-        MatchPattern::Value(pattern)
+        table.match_patterns(table.match_arms(arms)[0].patterns),
+        &[MatchPattern::Value(pattern)]
     );
-    assert_eq!(table.match_arms(arms)[1].pattern, MatchPattern::Wildcard);
+    assert!(table.match_arms(arms)[1].patterns.is_empty());
     assert_eq!(table.match_arms(arms)[0].source_span, source_span);
     assert_eq!(
         syntax.display_expression_name(expression),

@@ -54,6 +54,7 @@ pub(crate) fn admit(
     lowered: &TerminalMachine,
     tables: &MachineTables,
     invariant: &ScalarBlockInvariant,
+    graph: &crate::graph::Graph,
 ) -> Checked<()> {
     let header = invariant.header;
     let refuse = |detail: &str| {
@@ -78,19 +79,28 @@ pub(crate) fn admit(
     if !scoped {
         return Err(refuse("a block invariant names a value outside its scope"));
     }
-    for (edge, row) in tables.edges.iter() {
-        if row.destination != Destination::Block(header) {
-            continue;
-        }
-        let owed = invariant
+    // Lowering issues arrivals in edge order. Accept any ordering that names
+    // every actual incoming edge exactly once, including independently formed rows.
+    let incoming = graph.incoming_edges(header)?;
+    if !invariant
+        .arrivals
+        .iter()
+        .map(|row| row.edge)
+        .eq(incoming.iter().copied())
+    {
+        let mut declared = invariant
             .arrivals
             .iter()
-            .filter(|arrival| arrival.edge == edge)
-            .count();
-        if owed != 1 {
-            return Err(refuse(
-                "an edge into a block owes its invariant not exactly once",
-            ));
+            .map(|row| row.edge)
+            .collect::<Vec<_>>();
+        declared.sort_unstable();
+        for edge in incoming {
+            let start = declared.partition_point(|candidate| candidate < edge);
+            if declared.get(start) != Some(edge) || declared.get(start + 1) == Some(edge) {
+                return Err(refuse(
+                    "an edge into a block owes its invariant not exactly once",
+                ));
+            }
         }
     }
     for arrival in &invariant.arrivals {

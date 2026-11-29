@@ -1,0 +1,11 @@
+use {signals}/main.omg as signals;
+
+machine main() reaches |signals|::Respond crashes none {
+    let mutable request: |signals|::Signal;
+    let mutable reply: |signals|::Signal;
+    request.word.store(0, Publish);
+    reply.word.store(0, Publish);
+    request.word.store(1, Publish);
+    |signals|::Respond::run(@request, @reply);
+    |signals|::await_message(@reply, 2);
+}

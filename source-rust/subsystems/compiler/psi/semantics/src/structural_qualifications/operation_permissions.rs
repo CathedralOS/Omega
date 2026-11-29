@@ -205,15 +205,11 @@ impl<'a> Permissions<'a> {
                 return Ok(());
             }
             let relative = if prefix.len() <= selected.len()
-                && StructuralPathQualification::selected_suffix(
-                    prefix,
-                    &selected[..prefix.len()],
-                )
-                .is_some()
+                && StructuralPathQualification::selected_suffix(prefix, &selected[..prefix.len()])
+                    .is_some()
             {
                 selected[prefix.len()..].to_vec()
-            } else if StructuralPathQualification::selected_suffix(prefix, &selected).is_some()
-            {
+            } else if StructuralPathQualification::selected_suffix(prefix, &selected).is_some() {
                 // Observing a whole value also observes its governed parts.
                 Vec::new()
             } else {
@@ -376,13 +372,17 @@ impl<'a> Permissions<'a> {
         }
         let current = self.machine(subject.machine)?;
         Ok(current.declaration.as_ref().is_some_and(|declaration| {
-            self.module.interfaces.callback_applications.iter().any(|application| {
-                declaration.same_identity_as(
-                    &self.module.identities,
-                    &application.body,
-                    &self.module.identities,
-                )
-            })
+            self.module
+                .interfaces
+                .callback_applications
+                .iter()
+                .any(|application| {
+                    declaration.same_identity_as(
+                        &self.module.identities,
+                        &application.body,
+                        &self.module.identities,
+                    )
+                })
         }))
     }
     // Check one rule independently. Only two facts travel through each
@@ -442,7 +442,9 @@ impl<'a> Permissions<'a> {
                     .block(at.machine, at.position.0)?
                     .operations
                     .get(at.position.1 as usize)
-                    .ok_or_else(|| failure(at.machine, "memory access has no original operation"))?;
+                    .ok_or_else(|| {
+                        failure(at.machine, "memory access has no original operation")
+                    })?;
                 return Err(StructuralQualificationError {
                     machine: Some(at.machine),
                     detail: rule.denial,
@@ -526,7 +528,9 @@ impl<'a> Permissions<'a> {
             // An inaccessible field permits no observation by any caller.
             // An erased field has no storage path that an operation can touch.
             for ((_, path), demand) in &plan.observations {
-                if demand.is_none() && let Some(path) = path {
+                if demand.is_none()
+                    && let Some(path) = path
+                {
                     enforce(path, &[], "this field is inaccessible")?;
                 }
             }

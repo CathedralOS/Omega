@@ -64,10 +64,7 @@ fn differently_bound_edges_to_one_target_remain_distinct() {
             (position(3), step(&[])),
             (position(4), step(&[])),
         ]),
-        predicates: BTreeMap::from([(
-            position(2),
-            vec![selected(1, true), selected(1, false)],
-        )]),
+        predicates: BTreeMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
         bindings: BTreeMap::from([(
             position(1),
             vec![
@@ -125,10 +122,7 @@ fn pre_definition_and_post_definition_queries_observe_different_instances() {
             (position(2), step(&[])),
             (position(3), step(&[])),
         ]),
-        predicates: BTreeMap::from([(
-            after,
-            vec![selected(1, true), selected(1, false)],
-        )]),
+        predicates: BTreeMap::from([(after, vec![selected(1, true), selected(1, false)])]),
         definitions: BTreeMap::from([(before, vec![value(1)])]),
         ..Default::default()
     };
@@ -177,10 +171,7 @@ fn query_keeps_backedges_and_retires_new_scalar_instances() {
             (position(4), step(&[2])),
             (position(5), step(&[])),
         ]),
-        predicates: BTreeMap::from([(
-            position(2),
-            vec![selected(1, true), selected(1, false)],
-        )]),
+        predicates: BTreeMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
         parameters: BTreeMap::from([(position(2).0, vec![value(1)])]),
         bindings: BTreeMap::from([
             (
@@ -222,10 +213,7 @@ fn conflicting_unknown_successors_weaken_demands_and_reopen_predecessors() {
             (position(6), step(&[5])),
             (position(5), step(&[])),
         ]),
-        predicates: BTreeMap::from([(
-            position(2),
-            vec![selected(1, true), selected(1, false)],
-        )]),
+        predicates: BTreeMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
         parameters: BTreeMap::from([(position(2).0, vec![value(1)])]),
         bindings: BTreeMap::from([(
             position(1),

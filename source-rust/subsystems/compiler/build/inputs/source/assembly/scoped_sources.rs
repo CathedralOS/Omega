@@ -21,13 +21,13 @@ impl super::ImmutableSourceParseCheckpoint {
         &self,
         inputs: &crate::source::source_imports::ProductQueryInputs,
         timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<ReselectedSources, Vec<Diagnostic>> {
         let checkpoint = self;
         checkpoint.validate_child(inputs.original())?;
         let mut storage = checkpoint.source_storage.as_ref().clone();
         inputs.admit_source_owner(&mut storage)?;
-        let loaded = storage.reselect_current_sources(catalogue)?;
+        let loaded = storage.reselect_current_sources(&mut catalogue.admission)?;
         inputs.mount(&mut storage)?;
         let build_source = checkpoint
             .build_source
@@ -44,7 +44,12 @@ impl super::ImmutableSourceParseCheckpoint {
                     })
             })
             .transpose()?;
-        let parsed = parse_admitted(&mut storage, loaded.into_iter().collect(), timings)?;
+        let parsed = parse_admitted(
+            &mut storage,
+            loaded.into_iter().collect(),
+            timings,
+            catalogue,
+        )?;
         let discovered = inputs.discover(&parsed, &mut storage)?;
         storage.attach_parsed(parsed);
         let mut imports = ImportQueue::default();
@@ -79,7 +84,7 @@ impl DeferredProductSources {
         &self,
         inputs: &crate::source_imports::ProductQueryInputs,
         timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<
         (
             source_compiler::ProductDeclarationSource,
@@ -117,7 +122,7 @@ impl DeferredProductSources {
         &self,
         inputs: &crate::source::source_imports::ProductQueryInputs,
         timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<source_compiler::ProductDeclarationSource, Vec<Diagnostic>> {
         let checkpoint = &self.checkpoint;
         let ReselectedSources {
@@ -180,7 +185,8 @@ impl DeferredProductSources {
             catalogue,
         )?;
         bindings.extend(crate::source::source_imports::retain_import_bindings(
-            &storage, Some(inputs),
+            &storage,
+            Some(inputs),
         )?);
         let root_sources = storage.root_sources();
         let build_scope_sources = storage
@@ -217,7 +223,7 @@ impl super::ImmutableSourceParseCheckpoint {
         libraries: Arc<[crate::source_imports::SuppliedBuildLibrary]>,
         providers: &crate::InterpretedProviderSelections,
         timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<AssembledSyntax, Vec<Diagnostic>> {
         let root = self.source_storage.default_package_root();
         for library in libraries.iter() {
@@ -255,7 +261,7 @@ impl super::ImmutableSourceParseCheckpoint {
         inputs: &crate::source::source_imports::ProductQueryInputs,
         providers: &crate::InterpretedProviderSelections,
         timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+        catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(usize, AssembledSyntax), Vec<Diagnostic>> {
         let checkpoint = self;
         let ReselectedSources {

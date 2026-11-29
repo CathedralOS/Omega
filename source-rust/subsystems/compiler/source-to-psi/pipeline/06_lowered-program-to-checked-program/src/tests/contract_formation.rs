@@ -98,7 +98,11 @@ fn a_bodyless_contract_is_not_exempt_from_formation() {
         lower(vec![machine(vec![u32_type()], vec![returns(unsigned(0))])]).unwrap();
     let mut declared = elaboration.module.machines[0].contract.clone();
     declared.requires = vec![nonnegative(subtract(formal(1, u32_type()), number(1)))];
-    elaboration.module.execution.declaration_contracts.push(declared);
+    elaboration
+        .module
+        .execution
+        .declaration_contracts
+        .push(declared);
     let mut activity = crate::ProofSearchActivity::default();
     assert_eq!(
         crate::prepare_replay(&mut elaboration, &mut activity)
@@ -117,7 +121,8 @@ fn predicate_definitions_form_without_assuming_their_bodies() {
     module.identities = identities.build();
     let input = formal(1, u32_type());
     module
-        .scalars.scalar_predicate_definitions
+        .scalars
+        .scalar_predicate_definitions
         .push(terminal_psi::ScalarPredicateDefinition {
             declaration,
             parameters: vec![terminal_psi::ValueDeclaration {
@@ -520,7 +525,10 @@ machine build_entry() {}
 "#,
     );
     let module = &mut accepted.elaboration.module;
-    let predicate = module.types.structural_domains[0].predicate.as_mut().unwrap();
+    let predicate = module.types.structural_domains[0]
+        .predicate
+        .as_mut()
+        .unwrap();
     let number_field = ScalarTerm::integer_field_path(
         id(7),
         vec![CanonicalStructuralPathSegment::Field(id(1))],
@@ -801,7 +809,8 @@ machine build_entry() {
     };
     let predicate = record_domain.predicate.as_ref().unwrap();
     let reading = module
-        .types.structural_types
+        .types
+        .structural_types
         .iter()
         .find(|row| row.id == record_domain.carrier)
         .unwrap();

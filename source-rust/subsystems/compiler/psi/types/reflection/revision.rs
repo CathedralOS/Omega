@@ -25,7 +25,11 @@ fn query_authority(hash: &mut Fnv1a, authority: &SchemaQueryAuthority) {
     hash.string_framed(requester_identity);
 }
 
-pub(super) fn graph_revision(authority: &SchemaQueryAuthority, nodes: &[SchemaNode]) -> u64 {
+pub(super) fn graph_revision(
+    authority: &SchemaQueryAuthority,
+    nodes: &[SchemaNode],
+    source_revision: &[u8],
+) -> u64 {
     fn handle(hash: &mut Fnv1a, value: SchemaNodeHandle) {
         hash.u64(value.0 as u64);
     }
@@ -110,6 +114,9 @@ pub(super) fn graph_revision(authority: &SchemaQueryAuthority, nodes: &[SchemaNo
                 hash.string_framed(&reference.application_identity);
             }
         }
+    }
+    if !source_revision.is_empty() {
+        hash.bytes_framed(source_revision);
     }
     hash.finish_or(1)
 }

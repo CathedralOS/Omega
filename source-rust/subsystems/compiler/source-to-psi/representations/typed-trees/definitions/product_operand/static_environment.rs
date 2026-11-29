@@ -18,19 +18,15 @@ pub fn capture_static_environment(
     }
     if !specialization.binding_application.is_valid() {
         return Err(
-            "Build helper specialization lost its original static binding application"
-                .into(),
+            "Build helper specialization lost its original static binding application".into(),
         );
     }
     let binding_declaration = program
         .specialization_binding_declaration(specialization)
         .map_err(str::to_owned)?;
-    let application =
-        program.static_machine_application(specialization.binding_application);
+    let application = program.static_machine_application(specialization.binding_application);
     if application.binding_declaration != binding_declaration {
-        return Err(
-            "Build helper specialization changed its exact binding declaration".into(),
-        );
+        return Err("Build helper specialization changed its exact binding declaration".into());
     }
     let owner = program
         .symbols
@@ -90,8 +86,7 @@ pub fn capture_static_environment(
                 declared_type,
             });
     }
-    for binding in
-        program.static_machine_application_lifetimes(specialization.binding_application)
+    for binding in program.static_machine_application_lifetimes(specialization.binding_application)
     {
         let ordinal = template
             .lifetime_parameters
@@ -195,10 +190,9 @@ impl Capture<'_> {
             && argument.application.is_none()
             && argument.const_literal.is_none()
             && argument.path.len() == 1
-            && let Some(value) =
-                application_identity::const_value::CanonicalConstValue::from_atom(
-                    argument.path[0].as_str(),
-                )
+            && let Some(value) = application_identity::const_value::CanonicalConstValue::from_atom(
+                argument.path[0].as_str(),
+            )
         {
             return Ok(self
                 .environment
@@ -312,26 +306,37 @@ impl Capture<'_> {
         reference: types::TypeReferenceHandle,
     ) -> Result<Handle<ProductOperandType>, String> {
         let program = self.program;
-        for alias in program.type_reference_table.type_alias_applications(reference) {
+        for alias in program
+            .type_reference_table
+            .type_alias_applications(reference)
+        {
             // A helper environment receives the value of an ordinary Build call.
             // Its checked specialization owns the alias use and every supplied
             // argument, including arguments absent from the expanded type.
             // A closed Product snapshot has no such Build application owner.
             if self.environment.lexical_owner.is_none() {
-                return Err("a retained Product application cannot yet carry transparent alias obligations".into());
+                return Err(
+                    "a retained Product application cannot yet carry transparent alias obligations"
+                        .into(),
+                );
             }
             if alias.instance == alias.application
-                || !program.type_reference_table.contains_type_reference(alias.application)
+                || !program
+                    .type_reference_table
+                    .contains_type_reference(alias.application)
                 || matches!(
-                    program.type_reference_table.operand_origin(alias.application),
+                    program
+                        .type_reference_table
+                        .operand_origin(alias.application),
                     types::TypeOperandOrigin::ProductInput(_)
                 )
             {
-                return Err("a Build helper type alias lost its ordinary source application".into());
+                return Err(
+                    "a Build helper type alias lost its ordinary source application".into(),
+                );
             }
         }
-        if let Some((_, value)) = self.types.iter().find(|(source, _)| *source == reference)
-        {
+        if let Some((_, value)) = self.types.iter().find(|(source, _)| *source == reference) {
             return Ok(*value);
         }
         if self.active_types.contains(&reference) {
@@ -466,9 +471,9 @@ impl Capture<'_> {
         value: &types::TypeConstraintNode,
     ) -> Result<ProductOperandConstraint, String> {
         Ok(match value {
-            types::TypeConstraintNode::Named(name) => ProductOperandConstraint::Named(
-                self.name(name.as_str(), SymbolHandle::invalid()),
-            ),
+            types::TypeConstraintNode::Named(name) => {
+                ProductOperandConstraint::Named(self.name(name.as_str(), SymbolHandle::invalid()))
+            }
             types::TypeConstraintNode::ArithmeticDomain(policy) => {
                 ProductOperandConstraint::Arithmetic(*policy)
             }
@@ -510,8 +515,7 @@ impl Capture<'_> {
                 .map_err(|reason| reason.to_string())?;
             if rejoined != occurrence {
                 return Err(
-                    "Build static actual changed its exact source selection association"
-                        .into(),
+                    "Build static actual changed its exact source selection association".into(),
                 );
             }
             selections.push(ProductOperandSelection {
@@ -544,12 +548,8 @@ impl Capture<'_> {
                 ProductExpressionKind::Integer(literal.clone())
             }
             expr::ExpressionNode::Boolean(value) => ProductExpressionKind::Boolean(*value),
-            expr::ExpressionNode::Float(value) => {
-                ProductExpressionKind::Float(value.clone())
-            }
-            expr::ExpressionNode::String(value) => {
-                ProductExpressionKind::Text(value.to_vec())
-            }
+            expr::ExpressionNode::Float(value) => ProductExpressionKind::Float(value.clone()),
+            expr::ExpressionNode::String(value) => ProductExpressionKind::Text(value.to_vec()),
             expr::ExpressionNode::Name(path) => {
                 let members = program.expression_table.name_path_members(path.members);
                 let values = members
@@ -567,15 +567,14 @@ impl Capture<'_> {
                         self.environment.graph.names.get(h).clone()
                     })
                     .collect::<Vec<_>>();
-                ProductExpressionKind::Name(
-                    self.environment.graph.names.insert_many(values),
-                )
+                ProductExpressionKind::Name(self.environment.graph.names.insert_many(values))
             }
             expr::ExpressionNode::StructLiteral(literal) => {
                 let name = self.name(literal.type_name.as_str(), literal.type_symbol);
-                let case = literal.case_name.as_ref().map(|name| {
-                    self.name(name.as_str(), literal.case_symbol.unwrap_or_default())
-                });
+                let case = literal
+                    .case_name
+                    .as_ref()
+                    .map(|name| self.name(name.as_str(), literal.case_symbol.unwrap_or_default()));
                 let fields = program
                     .expression_table
                     .struct_fields(literal.fields)
@@ -629,9 +628,7 @@ impl Capture<'_> {
                 left: self.expression(binary.left)?,
                 right: self.expression(binary.right)?,
                 operator: match binary.operator {
-                    expr::BinaryOperator::CaseMembership => {
-                        ProductBinaryOperator::CaseMembership
-                    }
+                    expr::BinaryOperator::CaseMembership => ProductBinaryOperator::CaseMembership,
                     expr::BinaryOperator::Add => ProductBinaryOperator::Add,
                     expr::BinaryOperator::And => ProductBinaryOperator::And,
                     expr::BinaryOperator::BitwiseAnd => ProductBinaryOperator::BitwiseAnd,
@@ -640,9 +637,7 @@ impl Capture<'_> {
                     expr::BinaryOperator::Divide => ProductBinaryOperator::Divide,
                     expr::BinaryOperator::Equal => ProductBinaryOperator::Equal,
                     expr::BinaryOperator::Greater => ProductBinaryOperator::Greater,
-                    expr::BinaryOperator::GreaterOrEqual => {
-                        ProductBinaryOperator::GreaterOrEqual
-                    }
+                    expr::BinaryOperator::GreaterOrEqual => ProductBinaryOperator::GreaterOrEqual,
                     expr::BinaryOperator::Less => ProductBinaryOperator::Less,
                     expr::BinaryOperator::LessOrEqual => ProductBinaryOperator::LessOrEqual,
                     expr::BinaryOperator::Modulo => ProductBinaryOperator::Modulo,
@@ -668,8 +663,7 @@ impl Capture<'_> {
                     .iter()
                     .map(|reference| self.ty(*reference))
                     .collect::<Result<Vec<_>, _>>()?;
-                let domain_arguments =
-                    self.environment.graph.type_arguments.insert_many(arguments);
+                let domain_arguments = self.environment.graph.type_arguments.insert_many(arguments);
                 let members = program
                     .expression_table
                     .name_path_members(cast.semantic_domain);
@@ -702,14 +696,16 @@ impl Capture<'_> {
                         .get(occurrence)
                         .ok_or("Build static call lost its authored Call occurrence")?;
                     if selection.kind()
-                != crate::declaration_selection::AuthoredDeclarationSelectionKind::Call
-                || !program
-                    .expression_table
-                    .authored_selection_occurrences(expression)
-                    .any(|attached| attached == occurrence)
-            {
-                return Err("Build static call changed its source-owned Call association".into());
-            }
+                        != crate::declaration_selection::AuthoredDeclarationSelectionKind::Call
+                        || !program
+                            .expression_table
+                            .authored_selection_occurrences(expression)
+                            .any(|attached| attached == occurrence)
+                    {
+                        return Err(
+                            "Build static call changed its source-owned Call association".into(),
+                        );
+                    }
                     self.environment.graph.names.get_mut(target).source_span =
                         selection.source_span();
                 }
@@ -752,8 +748,8 @@ impl Capture<'_> {
             }
             _ => {
                 return Err(
-            "Build specialization has a non-static or unmaterialized selected value".into(),
-        );
+                    "Build specialization has a non-static or unmaterialized selected value".into(),
+                );
             }
         };
         let authored_selections = self.expression_selections(expression)?;

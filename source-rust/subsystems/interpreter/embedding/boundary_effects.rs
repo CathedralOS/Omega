@@ -424,7 +424,11 @@ pub(crate) mod boundary_predicates {
                         _ => self.read(*root, &selected, *scalar_type)?,
                     }
                 }
-                ScalarTerm::ByteSequencePredicate { predicate, root, path } => {
+                ScalarTerm::ByteSequencePredicate {
+                    predicate,
+                    root,
+                    path,
+                } => {
                     let Some(position) = self.observed_argument(*root)? else {
                         return Ok(());
                     };
@@ -445,7 +449,9 @@ pub(crate) mod boundary_predicates {
                     );
                     source.access = terminal_psi::StructuralAccess::SharedBorrow;
                     let bytes = self.execution.observed_byte_sequence(&source)?;
-                    Some(TerminalScalarValue::Boolean(predicate.holds_for(bytes.bytes())))
+                    Some(TerminalScalarValue::Boolean(
+                        predicate.holds_for(bytes.bytes()),
+                    ))
                 }
                 ScalarTerm::ViewExtent {
                     root,
@@ -2702,7 +2708,8 @@ pub(crate) mod normal_qualifications {
                             )?
                             .ok_or(malformed())?
                             .value;
-                        let actual = self.case_at(&StructuralRuntimePlace::from(&carrier))
+                        let actual = self
+                            .case_at(&StructuralRuntimePlace::from(&carrier))
                             .ok_or(malformed())?;
                         if actual.structural_type != carrier.structural_type {
                             return Err(malformed());
@@ -4664,7 +4671,6 @@ impl From<&psi_provider_selections::AdmittedProviderSelections> for TerminalRunt
                 .map(|(boundary, machine)| {
                     (boundary, AdmittedBoundarySupply::CheckedProvider(machine))
                 })
-
                 .collect(),
             folded_constant_target: selected.folded_constant_target().map(str::to_owned),
             target_machines: None,
@@ -4687,7 +4693,12 @@ impl TerminalRuntimeSupplies {
         code: terminal_codec::TerminalExecutionView<'_>,
         admission: &build_model::admission::AdmittedCompilerEvaluation,
         scalars: Option<&psi_scalar_applications::AdmittedScalarApplications>,
-    ) -> Result<(), String> {
+    ) -> Result<terminal_psi::TargetMachineCallable, String> {
+        let entry = self
+            .entry
+            .or(code.module().entry)
+            .ok_or("compiler evaluation has no selected callable")?;
+        admission.require_invocation(code, admission.target(), entry)?;
         if self.code_identity != code.custody_identity()
             || self.provider_selections.as_ref() != Some(admission.providers())
             || self.target_machines.as_ref().is_some_and(|targets| {
@@ -4698,9 +4709,6 @@ impl TerminalRuntimeSupplies {
                 layouts.terminal_psi() != code.identity()
                     || Some(layouts.target()) != admission.target()
             })
-            || self
-                .entry
-                .is_some_and(|entry| Some(entry) != code.module().entry)
             || self
                 .supplies
                 .values()
@@ -4724,7 +4732,7 @@ impl TerminalRuntimeSupplies {
                 );
             }
         }
-        Ok(())
+        Ok(entry)
     }
 
     pub fn with_component_provider(
@@ -4752,7 +4760,6 @@ impl TerminalRuntimeSupplies {
     pub const fn terminal_psi(&self) -> terminal_psi::TerminalPsiIdentity {
         self.code_identity.semantic()
     }
-
 }
 
 impl TerminalEffectRejection {

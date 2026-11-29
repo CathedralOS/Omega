@@ -14,7 +14,7 @@ pub(super) fn admit_generated_files(
     frozen: GeneratedFiles<'_>,
     routing: SourceRouting<'_>,
     timings: &mut CompileTimings,
-    catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+    catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<Vec<(source_text::SourceId, build_output::PackageGeneratedSource)>, Vec<Diagnostic>> {
     let entries = frozen.entries;
     let mut retained = Vec::with_capacity(entries.len());
@@ -30,7 +30,7 @@ pub(super) fn admit_generated_files(
             },
             Some(SourceOrigin::User),
             entry.stratum,
-            catalogue,
+            &mut catalogue.admission,
         )?;
         retained.push((admitted.source_id, entry.source.clone()));
         files.push(admitted);

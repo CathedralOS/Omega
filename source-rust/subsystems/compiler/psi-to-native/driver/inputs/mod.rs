@@ -6,11 +6,11 @@ pub(crate) mod components;
 pub(crate) mod published_application;
 pub(crate) mod scalars;
 
-use provider_realization::native_execution::PreparedNativeExecution;
-use verified_optimization_input::{RetainedTerminalArtifact, TerminalNativeRealizationProposal};
 use super::request::NativeCompileRequest;
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
+use provider_realization::native_execution::PreparedNativeExecution;
+use verified_optimization_input::{RetainedTerminalArtifact, TerminalNativeRealizationProposal};
 
 pub(crate) struct PreparedNativeCompilation<'input> {
     pub(crate) retained: &'input RetainedTerminalArtifact,
@@ -50,11 +50,7 @@ pub(crate) fn prepare<'input>(
 ) -> Result<PreparedNativeCompilation<'input>, Vec<Diagnostic>> {
     let artifact = retained.shared_artifact();
     let proposal = retained.native_realization_proposal();
-    validate_installation_environment_inputs(
-        artifact,
-        proposal,
-        request.installation_assumptions,
-    )?;
+    validate_installation_environment_inputs(artifact, proposal, request.installation_assumptions)?;
     let CheckedTargetInputs { execution, scalars } =
         check_target_inputs(retained, request.scalar_receipts)?;
     let entry = proposal.scope_source().root().semantic_entry();
@@ -62,7 +58,8 @@ pub(crate) fn prepare<'input>(
     for initializer in request.private_entry_ram {
         let row = artifact
             .semantic_module()
-            .access.access_view_inputs
+            .access
+            .access_view_inputs
             .iter()
             .find(|row| row.machine == entry && row.position == initializer.position)
             .ok_or_else(|| {
@@ -124,7 +121,8 @@ fn validate_installation_environment_inputs(
             ));
         }
         if !module
-            .interfaces.installed_interrupt_registrations
+            .interfaces
+            .installed_interrupt_registrations
             .iter()
             .any(|row| row.operation == assumption.installation())
         {

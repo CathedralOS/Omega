@@ -156,3 +156,53 @@ machine main() {{ choose(true, {argument}); }}
         "{report}"
     );
 }
+
+#[test]
+fn a_value_match_reads_a_borrowed_case_only_on_the_selected_row() {
+    const COMMAND: &str = include_str!("fixtures/patterns/run/borrowed_command_match/main.omg");
+    program::assert_silent_return(COMMAND);
+    let last = "(_, Command::Operation::CountUsers) -> 1u64,";
+    assert_eq!(COMMAND.matches(last).count(), 1);
+    let uncovered = COMMAND.replace(last, "");
+    let (output, report) = program::invoke(&uncovered, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove the last guard covers every remaining arrival")
+            && report.contains("main.omg:11:9"),
+        "{report}"
+    );
+}
+
+#[test]
+fn dispatch_in_a_value_and_a_transition_evaluates_the_same_subjects_once() {
+    let source = MULTI_SUBJECT
+        .replace("transition (", "match (")
+        .replace("    machine answer(v: u64) -> u64 { v }", "")
+        .replace("    machine answer(value: u64) -> u64 { value }", "");
+    program::assert_silent_return(&source.replace("answer(", "("));
+}
+
+#[test]
+fn each_computed_subject_releases_its_owner_after_the_selected_value() {
+    const SOURCE: &str = include_str!("fixtures/patterns/run/computed_case_subjects/main.omg");
+    program::assert_silent_return(SOURCE);
+    let remaining = "(_, Flag::Off) -> 17u32,";
+    assert_eq!(SOURCE.matches(remaining).count(), 1);
+    let uncovered = SOURCE.replace(remaining, "(Flag::Off, Flag::Off) -> 17u32,");
+    let (output, report) = program::invoke(&uncovered, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove the last guard covers every remaining arrival"),
+        "{report}"
+    );
+}
+
+#[test]
+fn record_domain_patterns_test_membership_in_both_dispatch_forms() {
+    let source = include_str!("fixtures/patterns/run/record_domain/main.omg");
+    program::assert_silent_return(source);
+    let wrong_carrier = source.replace("Header::Selected ->", "Other::Selected ->");
+    let (output, report) = program::invoke(&wrong_carrier, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(report.contains("requires carrier `Other`"), "{report}");
+}

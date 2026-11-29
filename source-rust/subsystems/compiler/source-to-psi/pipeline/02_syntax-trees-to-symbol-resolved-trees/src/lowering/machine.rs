@@ -1055,6 +1055,9 @@ fn compiler_owned_boundary(
 ) -> bool {
     matches!(
         sealed_intrinsic(lowerer, syntax, machine),
-        Some(language_core::sealed_intrinsics::SealedIntrinsic::StaticInterrupt(_))
+        Some(
+            language_core::sealed_intrinsics::SealedIntrinsic::StaticInterrupt(_)
+                | language_core::sealed_intrinsics::SealedIntrinsic::EmptyRunRelease
+        )
     )
 }

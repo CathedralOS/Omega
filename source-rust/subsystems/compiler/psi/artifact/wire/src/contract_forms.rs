@@ -84,6 +84,15 @@ pub fn conjunction(conjuncts: Vec<Proposition>) -> Result<Proposition, String> {
     })
 }
 
+pub fn disjunction(alternatives: Vec<Proposition>) -> Result<Proposition, String> {
+    let mut ordered = clauses(alternatives, RepeatedClauses::Merge)?;
+    Ok(match ordered.len() {
+        0 => Proposition::Falsehood,
+        1 => ordered.remove(0),
+        _ => Proposition::Disjunction(ordered),
+    })
+}
+
 pub fn routes(
     alternatives: impl IntoIterator<Item = (CrashCause, CrashRouteGuard)>,
 ) -> Vec<CrashRouteBucket> {
@@ -274,18 +283,12 @@ pub fn canonical_clause(proposition: Proposition) -> Result<Proposition, String>
                 .map(canonical_clause)
                 .collect::<Result<Vec<_>, _>>()?,
         ),
-        Proposition::Disjunction(parts) => {
-            let parts = parts
+        Proposition::Disjunction(parts) => disjunction(
+            parts
                 .into_iter()
                 .map(canonical_clause)
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut parts = clauses(parts, RepeatedClauses::Merge)?;
-            Ok(match parts.len() {
-                0 => Proposition::Falsehood,
-                1 => parts.remove(0),
-                _ => Proposition::Disjunction(parts),
-            })
-        }
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         Proposition::Implication {
             premise,
             conclusion,

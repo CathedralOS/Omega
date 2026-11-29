@@ -339,12 +339,12 @@ fn indexed_addresses<'a>(
     rows.sort_unstable_by_key(|(machine, _)| *machine);
     // Repeated ownership, even by an empty or identical instance, cannot
     // establish that an invocation's address ends at this call.
-    let unique = rows.chunk_by(|left, right| left.0 == right.0).filter_map(|group| {
-        match group {
+    let unique = rows
+        .chunk_by(|left, right| left.0 == right.0)
+        .filter_map(|group| match group {
             [row] if !row.1.is_empty() => Some(*row),
             _ => None,
-        }
-    });
+        });
     IdTable::from_rows_with_gaps(unique, machine_count).unwrap_or_default()
 }
 

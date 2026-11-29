@@ -1,0 +1,11 @@
+use {omega}/language/core/foundation.omg as proof;
+public data Option<T> { case None; case Some(value: T); }
+let map<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(f: A -> B, x: Option<A>): Option<B> =
+    match x {
+        Option::None -> Option::None,
+        Option::Some { value } -> Option::Some { value: f(value) }
+    };
+
+let nested_map<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<v>>(
+    f: A -> B, x: Option<Option<A>>
+): Option<Option<B>> = map::<Option<A>, Option<B>>(map::<A, B>(f), x);

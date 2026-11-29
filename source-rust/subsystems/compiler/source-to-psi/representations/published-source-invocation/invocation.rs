@@ -10,6 +10,7 @@ use typed_trees::{ProductSourceIdentity, source_state};
 /// Source facts captured for a generated invocation and its accepted lowering.
 pub struct SourceInvocationSite<'a> {
     pub source: &'a Arc<source_state::FrozenTypedTrees>,
+    pub entry: MachineId,
     pub request_source: &'a Arc<source_state::TypedTrees>,
     pub machine: symbols::SymbolHandle,
     pub requester: symbols::SymbolHandle,
@@ -18,6 +19,7 @@ pub struct SourceInvocationSite<'a> {
 
 #[derive(Debug, Clone)]
 pub struct CheckedSourceCall {
+    entry: MachineId,
     source: ProductSourceIdentity,
     request: std::sync::Weak<source_state::TypedTrees>,
     requester: SymbolHandle,
@@ -29,6 +31,10 @@ pub struct CheckedSourceCall {
 }
 
 impl CheckedSourceCall {
+    pub const fn entry(&self) -> MachineId {
+        self.entry
+    }
+
     pub fn requesting_source(&self) -> &std::sync::Weak<source_state::TypedTrees> {
         &self.request
     }
@@ -49,7 +55,8 @@ impl CheckedSourceCall {
     }
 
     pub fn require_site(&self, current: &SourceInvocationSite<'_>) -> Result<(), String> {
-        if self.source.is_for(current.source)
+        if self.entry == current.entry
+            && self.source.is_for(current.source)
             && self.request.ptr_eq(&Arc::downgrade(current.request_source))
             && self.requester == current.requester
             && self.machine == current.machine
@@ -98,6 +105,7 @@ impl SourceInvocationSite<'_> {
         template: Option<SymbolHandle>,
     ) -> PublishedSourceInvocation<'a> {
         let call = CheckedSourceCall {
+            entry: self.entry,
             source: ProductSourceIdentity::new(self.source),
             request: Arc::downgrade(self.request_source),
             requester: self.requester,

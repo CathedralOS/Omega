@@ -1,0 +1,12 @@
+use {omega}/language/core/foundation.omg as proof;
+
+let compose<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
+            A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(
+    f: B -> C, g: A -> B, x: A
+): C = f(g(x));
+
+let then_apply<A, B, C>(g: A -> B, f: B -> C): A -> C =
+    compose::<A, B, C>(f, g);
+
+let apply_composition<A, B, C>(g: A -> B, f: B -> C, x: A): C =
+    then_apply::<A, B, C>(g, f, x);

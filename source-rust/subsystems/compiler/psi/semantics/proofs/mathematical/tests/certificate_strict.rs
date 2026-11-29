@@ -124,3 +124,23 @@ fn a_dependent_premise_requires_its_own_full_interpretation() {
         Err(StrictCertificateError::DependentPremise(1))
     ));
 }
+
+#[test]
+fn a_certificate_binding_is_checked_under_its_own_prefix() {
+    use mathematical_kernel::{CoreError, Level, Sort, verify_mathematical_certificate};
+
+    let mut arena = TermArena::new();
+    let universe = arena.insert(Term::Sort(Sort::Type(Level::Constant(0))));
+    let latest = arena.insert(Term::Variable(0));
+    let zero = arena.insert(Term::TwoZero);
+    let two = arena.insert(Term::Two);
+    // With A in scope, the second binding introduces x of type A. The same
+    // variable now names x, which cannot serve as the type of a third binding.
+    let accepted = MathematicalCertificate::closed(vec![universe, latest], zero, two);
+    verify_mathematical_certificate(&mut arena, &accepted, &mut Budget::default()).unwrap();
+    let refused = MathematicalCertificate::closed(vec![universe, latest, latest], zero, two);
+    assert!(matches!(
+        verify_mathematical_certificate(&mut arena, &refused, &mut Budget::default()),
+        Err(CoreError::NotASort { .. })
+    ));
+}

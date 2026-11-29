@@ -1,0 +1,338 @@
+//! A machine's knowledge rows refer to immutable proposition nodes. Each
+//! operator stores child numbers. Source contracts and evidence use the owned
+//! vocabulary at the boundary, while repeated subexpressions share one row.
+mod arena;
+mod operands;
+mod scalar;
+
+use self::arena::{Rows, Slices, Span, postorder};
+use self::operands::{Identities, Identity, Mathematics};
+use self::scalar::{TermId, Terms};
+use numerics::float_projection::FloatProjectionContractIdentity;
+use numerics::float_semantics::FloatSemanticContractIdentity;
+use semantic_vocabulary::{
+    ContentConservation, FloatIntegerConversion, IeeeFloatComparisonKind, IeeeFloatFormat,
+    IeeeFloatStructuralField, IntegerType, PlaceId, Proposition, PropositionId, StructuralCaseId,
+    StructuralCaseSubject, StructuralTypeId, ValueId,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FactId(u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Node {
+    Truth,
+    Falsehood,
+    Atom(PropositionId),
+    Equal(TermId, TermId),
+    LessThan(TermId, TermId),
+    LessOrEqual(TermId, TermId),
+    MathEqual(u32, u32),
+    MathLessThan(u32, u32),
+    MathLessOrEqual(u32, u32),
+    FloatFields(IeeeFloatComparisonKind, IeeeFloatFormat, u32, u32),
+    FloatScalars(IeeeFloatComparisonKind, IeeeFloatFormat, TermId, TermId),
+    Case(u32, StructuralCaseId),
+    Conjunction(Span),
+    Disjunction(Span),
+    Implication(FactId, FactId),
+    Content(u32),
+    Conversion(u32),
+    FloatIntegerExact(TermId, IntegerType),
+    IntegerFloatExact(TermId, IeeeFloatFormat),
+    Identity(Identity),
+    IsMere(FactId),
+    Squash(FactId),
+    Boxed(FactId),
+    Universal(StructuralTypeId, PlaceId, FactId),
+}
+
+type Conversion = (
+    TermId,
+    TermId,
+    FloatProjectionContractIdentity,
+    FloatSemanticContractIdentity,
+);
+
+#[derive(Debug, Clone, Default)]
+pub struct MachinePropositions {
+    rows: Rows<Node>,
+    // Only a proposition asserted as a knowledge row needs a dependency list.
+    inputs: Vec<Option<(Span, bool)>>,
+    input_values: Slices<ValueId>,
+    members: Slices<FactId>,
+    terms: Terms,
+    math: Mathematics,
+    identities: Identities,
+    subjects: Rows<StructuralCaseSubject>,
+    float_fields: Rows<IeeeFloatStructuralField>,
+    contents: Rows<ContentConservation>,
+    conversions: Rows<Conversion>,
+}
+
+impl MachinePropositions {
+    pub fn share_body(&mut self) {
+        self.rows.share_body();
+        self.input_values.share_body();
+        self.members.share_body();
+        self.terms.share_body();
+        self.math.share_body();
+        self.identities.share_body();
+        self.subjects.share_body();
+        self.float_fields.share_body();
+        self.contents.share_body();
+        self.conversions.share_body();
+    }
+
+    pub fn intern(&mut self, value: Proposition) -> FactId {
+        self.intern_ref(&value)
+    }
+
+    pub fn intern_ref(&mut self, value: &Proposition) -> FactId {
+        use Proposition as P;
+        let id = postorder(
+            value,
+            |term, work| match term {
+                P::Conjunction(parts) | P::Disjunction(parts) => work.extend(parts),
+                P::Implication {
+                    premise,
+                    conclusion,
+                } => work.extend([premise.as_ref(), conclusion.as_ref()]),
+                P::IsMere(p) | P::Squash(p) | P::Boxed(p) | P::Universal { body: p, .. } => {
+                    work.push(p)
+                }
+                _ => {}
+            },
+            |term, output, count| {
+                let start = output.len() - count;
+                let parts = &output[start..];
+                let node = match term {
+                    P::Truth => Node::Truth,
+                    P::Falsehood => Node::Falsehood,
+                    P::Atom(id) => Node::Atom(*id),
+                    P::Equal(a, b) => Node::Equal(self.terms.intern(a), self.terms.intern(b)),
+                    P::LessThan(a, b) => Node::LessThan(self.terms.intern(a), self.terms.intern(b)),
+                    P::LessOrEqual(a, b) => {
+                        Node::LessOrEqual(self.terms.intern(a), self.terms.intern(b))
+                    }
+                    P::IntegerMathEqual(a, b) => Node::MathEqual(
+                        self.math.intern(a, &mut self.terms),
+                        self.math.intern(b, &mut self.terms),
+                    ),
+                    P::IntegerMathLessThan(a, b) => Node::MathLessThan(
+                        self.math.intern(a, &mut self.terms),
+                        self.math.intern(b, &mut self.terms),
+                    ),
+                    P::IntegerMathLessOrEqual(a, b) => Node::MathLessOrEqual(
+                        self.math.intern(a, &mut self.terms),
+                        self.math.intern(b, &mut self.terms),
+                    ),
+                    P::IeeeFloatComparison {
+                        kind,
+                        format,
+                        left,
+                        right,
+                    } => Node::FloatFields(
+                        *kind,
+                        *format,
+                        self.float_fields.intern(left.clone()),
+                        self.float_fields.intern(right.clone()),
+                    ),
+                    P::ScalarIeeeFloatComparison {
+                        kind,
+                        format,
+                        left,
+                        right,
+                    } => Node::FloatScalars(
+                        *kind,
+                        *format,
+                        self.terms.intern(left),
+                        self.terms.intern(right),
+                    ),
+                    P::StructuralCaseMembership { subject, case } => {
+                        Node::Case(self.subjects.intern(subject.clone()), *case)
+                    }
+                    P::Conjunction(_) => Node::Conjunction(self.members.intern(parts)),
+                    P::Disjunction(_) => Node::Disjunction(self.members.intern(parts)),
+                    P::Implication { .. } => Node::Implication(parts[0], parts[1]),
+                    P::ContentConservation(content) => {
+                        Node::Content(self.contents.intern(content.clone()))
+                    }
+                    P::FloatIntegerConversion(c) => Node::Conversion(self.conversions.intern((
+                        self.terms.intern(&c.source),
+                        self.terms.intern(&c.result),
+                        c.projection,
+                        c.operation,
+                    ))),
+                    P::IeeeFloatIntegerExact { source, target } => {
+                        Node::FloatIntegerExact(self.terms.intern(source), *target)
+                    }
+                    P::IntegerIeeeFloatExact { source, target } => {
+                        Node::IntegerFloatExact(self.terms.intern(source), *target)
+                    }
+                    P::DeclarationIdentity(identity) => {
+                        Node::Identity(self.identities.intern(identity, &mut self.terms))
+                    }
+                    P::IsMere(_) => Node::IsMere(parts[0]),
+                    P::Squash(_) => Node::Squash(parts[0]),
+                    P::Boxed(_) => Node::Boxed(parts[0]),
+                    P::Universal {
+                        carrier, binder, ..
+                    } => Node::Universal(*carrier, *binder, parts[0]),
+                };
+                output.truncate(start);
+                FactId(self.rows.intern(node))
+            },
+        );
+        let slot = id.0 as usize;
+        if self.inputs.len() <= slot {
+            self.inputs.resize(slot + 1, None);
+        }
+        if self.inputs[slot].is_none() {
+            let mut values = Vec::new();
+            let complete = value.visit_value_ids(|id| values.push(id));
+            values.sort_unstable();
+            values.dedup();
+            self.inputs[slot] = Some((self.input_values.intern(&values), complete));
+        }
+        id
+    }
+
+    pub fn value_inputs(&self, id: FactId) -> Option<(&[ValueId], bool)> {
+        let (span, complete) = self.inputs.get(id.0 as usize).copied().flatten()?;
+        Some((self.input_values.get(span), complete))
+    }
+
+    pub fn get(&self, id: FactId) -> Option<Proposition> {
+        use Proposition as P;
+        if id.0 as usize >= self.rows.len() {
+            return None;
+        }
+        Some(postorder(
+            id,
+            |id, work| match *self.rows.get(id.0) {
+                Node::Conjunction(span) | Node::Disjunction(span) => {
+                    work.extend(self.members.get(span))
+                }
+                Node::Implication(a, b) => work.extend([a, b]),
+                Node::IsMere(a) | Node::Squash(a) | Node::Boxed(a) | Node::Universal(_, _, a) => {
+                    work.push(a)
+                }
+                _ => {}
+            },
+            |id, output, count| {
+                let start = output.len() - count;
+                let mut children = output.drain(start..);
+                let mut child = || Box::new(children.next().expect("proposition child"));
+                match *self.rows.get(id.0) {
+                    Node::Truth => P::Truth,
+                    Node::Falsehood => P::Falsehood,
+                    Node::Atom(id) => P::Atom(id),
+                    Node::Equal(a, b) => P::Equal(self.terms.term(a), self.terms.term(b)),
+                    Node::LessThan(a, b) => P::LessThan(self.terms.term(a), self.terms.term(b)),
+                    Node::LessOrEqual(a, b) => {
+                        P::LessOrEqual(self.terms.term(a), self.terms.term(b))
+                    }
+                    Node::MathEqual(a, b) => P::IntegerMathEqual(
+                        self.math.term(a, &self.terms),
+                        self.math.term(b, &self.terms),
+                    ),
+                    Node::MathLessThan(a, b) => P::IntegerMathLessThan(
+                        self.math.term(a, &self.terms),
+                        self.math.term(b, &self.terms),
+                    ),
+                    Node::MathLessOrEqual(a, b) => P::IntegerMathLessOrEqual(
+                        self.math.term(a, &self.terms),
+                        self.math.term(b, &self.terms),
+                    ),
+                    Node::FloatFields(kind, format, a, b) => P::IeeeFloatComparison {
+                        kind,
+                        format,
+                        left: self.float_fields.get(a).clone(),
+                        right: self.float_fields.get(b).clone(),
+                    },
+                    Node::FloatScalars(kind, format, a, b) => P::ScalarIeeeFloatComparison {
+                        kind,
+                        format,
+                        left: self.terms.term(a),
+                        right: self.terms.term(b),
+                    },
+                    Node::Case(subject, case) => P::StructuralCaseMembership {
+                        subject: self.subjects.get(subject).clone(),
+                        case,
+                    },
+                    Node::Conjunction(_) => P::Conjunction(children.collect()),
+                    Node::Disjunction(_) => P::Disjunction(children.collect()),
+                    Node::Implication(..) => P::Implication {
+                        premise: child(),
+                        conclusion: child(),
+                    },
+                    Node::Content(id) => P::ContentConservation(self.contents.get(id).clone()),
+                    Node::Conversion(id) => {
+                        let (source, result, projection, operation) = *self.conversions.get(id);
+                        P::FloatIntegerConversion(Box::new(FloatIntegerConversion {
+                            source: self.terms.term(source),
+                            result: self.terms.term(result),
+                            projection,
+                            operation,
+                        }))
+                    }
+                    Node::FloatIntegerExact(id, target) => P::IeeeFloatIntegerExact {
+                        source: self.terms.term(id),
+                        target,
+                    },
+                    Node::IntegerFloatExact(id, target) => P::IntegerIeeeFloatExact {
+                        source: self.terms.term(id),
+                        target,
+                    },
+                    Node::Identity(identity) => {
+                        P::DeclarationIdentity(self.identities.value(identity, &self.terms))
+                    }
+                    Node::IsMere(_) => P::IsMere(child()),
+                    Node::Squash(_) => P::Squash(child()),
+                    Node::Boxed(_) => P::Boxed(child()),
+                    Node::Universal(carrier, binder, _) => P::Universal {
+                        carrier,
+                        binder,
+                        body: child(),
+                    },
+                }
+            },
+        ))
+    }
+
+    pub fn is_declaration_identity(&self, id: FactId) -> bool {
+        (id.0 as usize) < self.rows.len() && matches!(self.rows.get(id.0), Node::Identity(_))
+    }
+
+    /// Preserve conjunct order while extracting just the premises consumed by
+    /// entry inference. Parent conjunctions stay in the arena.
+    pub fn conjuncts(&self, id: FactId, output: &mut Vec<Proposition>) -> bool {
+        if id.0 as usize >= self.rows.len() {
+            return false;
+        }
+        let mut pending = vec![id];
+        while let Some(id) = pending.pop() {
+            match *self.rows.get(id.0) {
+                Node::Conjunction(span) => pending.extend(self.members.get(span).iter().rev()),
+                _ => output.push(self.get(id).expect("interned conjunct")),
+            }
+        }
+        true
+    }
+
+    pub fn checked(
+        &self,
+        fact: FactId,
+        machine: super::MachineId,
+        concerns: super::Construct,
+    ) -> super::Checked<Proposition> {
+        self.get(fact).ok_or_else(|| super::Refusal {
+            reason: super::RefusalReason::ForeignIdentity,
+            site: crate::RefusalSite::Machine(machine, concerns),
+            source_span: None,
+            detail: String::from("identity is past the end of this machine's table"),
+            obligation: None,
+        })
+    }
+}

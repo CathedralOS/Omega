@@ -7,8 +7,7 @@ pub(crate) fn adapt(
     analysis: &mut DescriptorAnalysis<'_>,
     relevant: &payload_reachability::Reachability,
     observation: DescriptorPosition,
-) -> Result<BTreeMap<DescriptorPosition, DescriptorFlowStep>, &'static str>
-{
+) -> Result<BTreeMap<DescriptorPosition, DescriptorFlowStep>, &'static str> {
     let identity = machine.id;
     let mut flow = BTreeMap::new();
     for (&position, original) in &machine.flow {
@@ -51,9 +50,7 @@ pub(crate) fn adapt(
                     completed: None,
                 } = target
                 else {
-                    return Err(
-                        "value identity payload write may reach unknown incoming storage",
-                    );
+                    return Err("value identity payload write may reach unknown incoming storage");
                 };
                 step.definitions.push(target);
             }

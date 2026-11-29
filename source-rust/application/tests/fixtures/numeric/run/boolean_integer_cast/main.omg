@@ -1,0 +1,16 @@
+machine take(flag: @mutable bool) -> bool {
+    let old: bool = $flag;
+    $flag = !old;
+    old
+}
+
+machine main() crashes Trap {
+    let mutable flag: bool = false;
+    let first: i8 = take(@mutable flag) as i8;
+    let second: u64 in Wrapping = (take(@mutable flag) as u64) as +Wrapping;
+    transition first == 0i8 && (second as -Wrapping) == 1u64 && !flag {
+        true -> done(), false -> wrong(),
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}

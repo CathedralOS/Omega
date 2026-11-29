@@ -238,10 +238,12 @@ pub fn arm_roster(trees: &TypedTrees) -> (Vec<Row>, bool) {
             _ => None,
         })
         .flat_map(|matched| trees.expression_table.match_arms(matched.arms))
-        .filter_map(|arm| match &arm.pattern {
-            MatchPattern::Destructure(pattern) => Some(pattern),
-            _ => None,
-        });
+        .filter_map(
+            |arm| match trees.expression_table.match_patterns(arm.patterns) {
+                [MatchPattern::Destructure(pattern)] => Some(pattern),
+                _ => None,
+            },
+        );
     let pattern = arms.next().expect("the program has a destructuring arm");
     assert!(arms.next().is_none(), "the program has one such arm");
     (

@@ -3,12 +3,18 @@
 /// A node's interval in the immediate-dominator forest. The graph adapter owns
 /// the association between these local slots and its validated block identities.
 pub struct DominanceInterval {
+    parent: Option<std::num::NonZeroUsize>,
     traversal_start: usize,
     traversal_end: usize,
     depth: usize,
 }
 
 impl DominanceInterval {
+    /// The original local slot of the parent. Each virtual entry has no parent.
+    pub fn immediate_dominator(&self) -> Option<usize> {
+        self.parent.map(|slot| slot.get() - 1)
+    }
+
     pub fn dominates(&self, used: &Self) -> bool {
         self.traversal_start <= used.traversal_start && used.traversal_start < self.traversal_end
     }
@@ -131,6 +137,7 @@ pub fn dominance_forest(
     }
     let mut nodes: Vec<_> = (0..count)
         .map(|_| DominanceInterval {
+            parent: None,
             traversal_start: 0,
             traversal_end: 0,
             depth: 0,
@@ -154,6 +161,9 @@ pub fn dominance_forest(
             nodes[ordered[*parent - 1]].depth + 1
         };
         let node = &mut nodes[ordered[position - 1]];
+        node.parent = parent
+            .checked_sub(1)
+            .and_then(|rank| std::num::NonZeroUsize::new(ordered[rank] + 1));
         node.traversal_start = clock;
         node.depth = depth;
         clock += 1;

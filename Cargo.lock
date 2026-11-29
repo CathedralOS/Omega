@@ -581,6 +581,7 @@ dependencies = [
 name = "compiler"
 version = "0.1.0"
 dependencies = [
+ "artifacts",
  "build-providers",
  "component-description",
  "diagnostics",
@@ -1452,6 +1453,7 @@ dependencies = [
  "abstract-operations-to-target-operations",
  "admitted-native-inputs-to-target-bound-program",
  "arena",
+ "artifacts",
  "bound-framed-machine",
  "bound-installations",
  "boundary-applications",
@@ -1497,6 +1499,7 @@ dependencies = [
  "psi-scalar-applications",
  "psi-to-admitted-native-inputs",
  "published-object-verification",
+ "rayon",
  "register-environment",
  "register-homes",
  "register-homes-to-post-allocation-machine",
@@ -1516,6 +1519,7 @@ dependencies = [
  "terminal-semantics",
  "verified-optimization-input",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
@@ -2787,6 +2791,7 @@ dependencies = [
  "calling-conventions",
  "operation-evidence",
  "optimization-core",
+ "rayon",
  "register-environment",
  "register-homes",
  "register-model",
@@ -2799,6 +2804,7 @@ dependencies = [
  "target-x86_64",
  "terminal-psi",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
@@ -3406,6 +3412,7 @@ dependencies = [
  "psi-entry-memory",
  "psi-scalar-applications",
  "psi-target-layouts",
+ "rayon",
  "runtime-abi",
  "semantic-vocabulary",
  "target",
@@ -3415,6 +3422,7 @@ dependencies = [
  "terminal-psi",
  "terminal-semantics",
  "verified-optimization-input",
+ "worker-budget",
 ]
 
 [[package]]
@@ -3544,9 +3552,11 @@ name = "terminal-check-tables"
 version = "0.1.0"
 dependencies = [
  "arena",
+ "bignum",
  "diagnostics",
  "language-core",
  "mathematical-kernel",
+ "numerics",
  "semantic-vocabulary",
  "source-admission",
  "source-text",

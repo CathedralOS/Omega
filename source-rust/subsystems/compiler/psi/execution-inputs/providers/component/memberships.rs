@@ -463,6 +463,7 @@ mod tests {
             SchemaQueryAuthority::OwningScope {
                 requester_identity: "test::Cell::Controlled".into(),
             },
+            Vec::new(),
         )
         .unwrap();
         module.types.structural_domains[0].access_policy =
@@ -514,6 +515,7 @@ mod tests {
                     nodes,
                     plan.schema.root(),
                     plan.schema.authority().clone(),
+                    plan.schema.source_revision().to_vec(),
                 )
                 .unwrap();
             };

@@ -22,7 +22,7 @@ use terminal_check_tables::{Checked, Refusal};
 use super::clause_terms::ClauseUse;
 use super::{
     Program,
-    clause_calls::{Unfolded, callee_scope},
+    clause_calls::{Unfolded, Unfolding, callee_scope},
     contracts::ClauseScope,
 };
 
@@ -505,7 +505,8 @@ impl Program<'_> {
         let mut unfolded = self.meaning_definition(id, call.target_symbol, machine)?;
         self.verify_meaning_wrapper(id, &unfolded)?;
         self.bind_call_arguments(id, scope, call, &mut unfolded.bound)?;
-        let (slot, _) = self.within_unfolding(id, machine, unfolded.bound.len(), |program| {
+        let frame = Unfolding::new(machine, unfolded.bound.len(), Vec::new());
+        let (slot, _) = self.within_unfolding(id, frame, |program| {
             let actual = callee_scope(&unfolded.bound, machine);
             program.meaning_term(id, &actual, unfolded.body, values, None)
         })?;
@@ -524,7 +525,8 @@ impl Program<'_> {
         if self.admitted_bodies.contains(unfolded.machine) {
             return Ok(());
         }
-        self.within_unfolding(id, unfolded.machine, unfolded.bound.len(), |program| {
+        let frame = Unfolding::new(unfolded.machine, unfolded.bound.len(), Vec::new());
+        self.within_unfolding(id, frame, |program| {
             let body_scope = callee_scope(&unfolded.bound, unfolded.machine);
             let nested = ClauseScope {
                 owner: unfolded.result.0,

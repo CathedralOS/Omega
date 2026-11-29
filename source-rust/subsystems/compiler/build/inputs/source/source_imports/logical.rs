@@ -16,7 +16,7 @@ use diagnostics::Diagnostic;
 use source_acquisition::capture::SourceFileSystem;
 use source_admission::LoadedSource;
 use source_compiler::RetainedSourceParse;
-use source_compiler::{CompileTimings, SourceInput};
+use source_compiler::{CompilationSources, CompileTimings};
 use source_provenance::DependencyScope;
 use source_text::SourceId;
 use std::path::{Path, PathBuf};
@@ -47,6 +47,7 @@ pub(crate) trait LogicalSourceDiscovery {
         source: &Path,
         filesystem: &SourceFileSystem,
         excluded_paths: Vec<PathBuf>,
+        catalogue: &mut CompilationSources,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>>;
 }
 
@@ -57,13 +58,14 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
         source: &Path,
         filesystem: &SourceFileSystem,
         excluded_paths: Vec<PathBuf>,
+        catalogue: &mut CompilationSources,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
         // A Product may explicitly select one of its own Build files. It must
         // acquire the same operator homes as any other admitted Product unit.
         let selected_build = self
             .iter()
             .any(|owner| owner.root == root && owner.build_files.contains(source));
-        let inventory = owner_inventory(self, root, filesystem, excluded_paths)?;
+        let inventory = owner_inventory(self, root, filesystem, excluded_paths, catalogue)?;
         if !selected_build && inventory.retained(source).is_none() {
             return Ok(Vec::new());
         }
@@ -85,6 +87,7 @@ fn owner_inventory<'a>(
     root: &Path,
     filesystem: &SourceFileSystem,
     mut excluded_paths: Vec<PathBuf>,
+    catalogue: &mut CompilationSources,
 ) -> Result<&'a LogicalSourceInventory, Vec<Diagnostic>> {
     let owner = RegisteredPackageRoot::for_root(owners, root);
     excluded_paths.extend(owner.build_files.iter().cloned());
@@ -97,6 +100,7 @@ fn owner_inventory<'a>(
             root,
             filesystem,
             &excluded_paths,
+            catalogue,
         )?);
     }
     Ok(owner
@@ -110,6 +114,7 @@ impl LogicalSourceInventory {
         root: &Path,
         filesystem: &SourceFileSystem,
         excluded_paths: &[PathBuf],
+        catalogue: &mut CompilationSources,
     ) -> Result<Self, Vec<Diagnostic>> {
         let inventory = filesystem.captured_files(root).map_err(|error| {
             vec![Diagnostic::error(format!(
@@ -160,8 +165,7 @@ impl LogicalSourceInventory {
         // loaded units before returning diagnostics. A private source ID or
         // page generation never reaches the checked-source cohort: adoption
         // moves the retained page to admitted coordinates first.
-        let parsed = SourceInput(loaded.into_iter().collect())
-            .into_parsed_units(&mut CompileTimings::default())?;
+        let parsed = catalogue.parsed_units(&loaded, &mut CompileTimings::default())?;
         let mut result = Self {
             filesystem: filesystem.clone(),
             excluded_paths: excluded_paths.to_vec(),
@@ -173,7 +177,7 @@ impl LogicalSourceInventory {
             result.units.push(LogicalSourceUnit {
                 path,
                 declares_operator_family,
-                syntax: Arc::new(unit),
+                syntax: unit,
             });
         }
         let count = u32::try_from(result.units.len()).map_err(|_| {
@@ -191,7 +195,7 @@ impl LogicalSourceInventory {
         Ok(result)
     }
 
-    fn retained(&self, path: &Path) -> Option<&RetainedSourceParse> {
+    fn retained(&self, path: &Path) -> Option<&Arc<RetainedSourceParse>> {
         let position = self
             .by_path
             .binary_search_by(|unit| self.units[*unit as usize].path.as_path().cmp(path))
@@ -206,7 +210,7 @@ impl LogicalSourceInventory {
 pub(crate) fn retained_unit<'a>(
     owners: &'a [RegisteredPackageRoot],
     path: &Path,
-) -> Option<&'a RetainedSourceParse> {
+) -> Option<&'a Arc<RetainedSourceParse>> {
     owners
         .iter()
         .filter(|owner| path.starts_with(&owner.root))
@@ -278,6 +282,7 @@ mod tests {
                 &capture_root().join("api/renamed.omg"),
                 &filesystem,
                 vec![],
+                &mut CompilationSources::default(),
             )
             .unwrap();
         let retained = retained_unit(&discovery, &capture_root().join("api/renamed.omg"))
@@ -315,6 +320,7 @@ mod tests {
                         &root.join(selected),
                         &filesystem,
                         vec![root.join("child")],
+                        &mut CompilationSources::default(),
                     )
                     .unwrap(),
                 ["operations/operators.omg"].map(|path| root.join(path)),
@@ -345,7 +351,14 @@ mod tests {
             ),
             (&second, vec![], "child/three.omg", "one.omg"),
         ] {
-            let inventory = owner_inventory(&mut owners, root, filesystem, excluded).unwrap();
+            let inventory = owner_inventory(
+                &mut owners,
+                root,
+                filesystem,
+                excluded,
+                &mut CompilationSources::default(),
+            )
+            .unwrap();
             assert!(inventory.retained(&root.join(present)).is_some());
             assert!(inventory.retained(&root.join(absent)).is_none());
         }
@@ -366,6 +379,7 @@ mod tests {
             &capture_root(),
             &filesystem,
             &[capture_root().join("child")],
+            &mut CompilationSources::default(),
         )
         .unwrap();
         assert!(
@@ -383,7 +397,13 @@ mod tests {
     #[test]
     fn discovery_coordinates_do_not_escape_into_checked_source_ids() {
         let filesystem = captured(&[("bad.omg", "machine")]);
-        let errors = LogicalSourceInventory::parse(&capture_root(), &filesystem, &[]).unwrap_err();
+        let errors = LogicalSourceInventory::parse(
+            &capture_root(),
+            &filesystem,
+            &[],
+            &mut CompilationSources::default(),
+        )
+        .unwrap_err();
         assert!(errors.iter().all(|error| error.source_span.is_none()));
         assert!(errors.iter().any(|error| {
             error

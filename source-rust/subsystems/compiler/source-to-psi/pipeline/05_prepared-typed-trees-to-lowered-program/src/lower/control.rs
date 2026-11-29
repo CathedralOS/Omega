@@ -73,8 +73,9 @@ impl Lowering<'_> {
         destination: Destination,
         source: SourceOrigin,
     ) -> Checked<EdgeId> {
+        let block = self.current()?;
         let edge = self.tables.edges.push(EdgeRow {
-            source: self.current()?,
+            source: block,
             destination,
             dispositions: Vec::new(),
         });
@@ -536,7 +537,19 @@ impl Lowering<'_> {
                 guard: ArmGuard::When(guard),
                 target,
                 source,
-            } => self.guarded_arm(guard, target, *source),
+            } => {
+                self.fallthrough = None;
+                let decided_in = continuing!(self.guarded_path(guard, *source, |lowering| {
+                    lowering.complete(target, *source)
+                }));
+                self.fallthrough = self.owns_body.then_some(crate::Branch {
+                    block: self.current()?,
+                    decided_in,
+                    arm: (*source).into(),
+                    condition: guard.source.into(),
+                });
+                Ok(Reached::Value(()))
+            }
             Statement::Arm {
                 guard: ArmGuard::Final(guard),
                 target,
@@ -544,16 +557,9 @@ impl Lowering<'_> {
             } => {
                 let path_len = self.path.len();
                 let decided_in = self.current()?;
-                for test in logical_operands(guard, true) {
-                    let condition = match self.scalar(test)? {
-                        Reached::Value(value) => value,
-                        Reached::Ended(call) => {
-                            self.path.truncate(path_len);
-                            return Ok(Reached::Ended(call));
-                        }
-                    };
-                    self.establish_final_test(condition, test)?;
-                    self.path.push(self.decision(condition, true)?);
+                if let Reached::Ended(call) = self.establish_final_guard(guard)? {
+                    self.path.truncate(path_len);
+                    return Ok(Reached::Ended(call));
                 }
                 self.authored_arm(self.current()?, decided_in, *source, guard.source);
                 let completed = self.complete(target, *source);
@@ -615,8 +621,7 @@ impl Lowering<'_> {
             };
         }
         if let ExpressionKind::Match {
-            capture,
-            subject,
+            subjects,
             arms,
             default,
         } = &expression.kind
@@ -626,11 +631,10 @@ impl Lowering<'_> {
             // than create a continuation after its recursive call.
             let bound = self.slots.clone();
             self.dispatch_match(
-                subject,
+                subjects,
                 arms,
                 default.as_deref(),
                 expression.source,
-                *capture,
                 |lowering, value, _temporary| {
                     lowering.complete_value(value)?;
                     lowering.slots.clone_from(&bound);
@@ -672,12 +676,12 @@ impl Lowering<'_> {
     /// Branch directly on each conjunct. A successful arm is dominated by
     /// the actual membership tests that make its payload reads valid. Every
     /// first-false edge continues at the next arm with the observed result.
-    fn guarded_arm(
+    fn guarded_path(
         &mut self,
         guard: &Expression,
-        target: &Target,
         source: SourceOrigin,
-    ) -> Evaluation<()> {
+        finish: impl FnOnce(&mut Self) -> Checked<()>,
+    ) -> Evaluation<BlockId> {
         let mut tests = logical_operands(guard, true);
         let mut test = tests.next().expect("a guard has at least one operand");
         let mut condition = continuing!(self.scalar(test));
@@ -710,13 +714,6 @@ impl Lowering<'_> {
         let continuation = |condition| (rest, joined.map(|_| condition).into_iter().collect());
         let not_taken = self.decision(joined.unwrap_or(condition), false)?;
         let path_len = self.path.len();
-        let fallthrough = self.owns_body.then_some(crate::Branch {
-            block: rest,
-            decided_in,
-            arm: source.into(),
-            condition: guard.source.into(),
-        });
-        self.fallthrough = None;
         loop {
             self.branch(
                 condition,
@@ -729,7 +726,7 @@ impl Lowering<'_> {
             let Some(next_test) = next else {
                 self.authored_arm(destination, decided_in, source, guard.source);
                 let bound = self.slots.clone();
-                self.complete(target, source)?;
+                finish(self)?;
                 self.slots = bound;
                 break;
             };
@@ -742,10 +739,9 @@ impl Lowering<'_> {
             destination = self.block(destination_source(next.is_some()));
         }
         self.path.truncate(path_len);
-        self.fallthrough = fallthrough;
         self.enter(rest);
         self.path.push(not_taken);
-        Ok(Reached::Value(()))
+        Ok(Reached::Value(decided_in))
     }
 
     /// One branch decision on the path: the branch value equal to the Boolean
@@ -795,8 +791,9 @@ impl Lowering<'_> {
                 ));
             }
         }
+        let block = self.current()?;
         let edge = self.tables.edges.push(EdgeRow {
-            source: self.current()?,
+            source: block,
             destination: Destination::NoNormal,
             dispositions,
         });
@@ -874,16 +871,15 @@ impl Lowering<'_> {
     /// with Unit.
     pub(super) fn match_value(
         &mut self,
-        subject: &Expression,
+        subjects: &[crate::body::MatchOperand],
         arms: &[(Selector, Expression)],
         default: Option<&Expression>,
         result_type: Option<ValueType>,
         source: SourceOrigin,
-        capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
     ) -> Evaluation<Value> {
         let before = BeforeArms::capture(self);
         let mut arrivals = Arrivals::default();
-        self.match_arrivals(subject, arms, default, source, capture, &mut arrivals)?;
+        self.match_arrivals(subjects, arms, default, source, &mut arrivals)?;
         self.join(
             arrivals,
             result_type,
@@ -898,28 +894,25 @@ impl Lowering<'_> {
     /// reaching storage writes on one actual incoming edge.
     fn match_arrivals(
         &mut self,
-        subject: &Expression,
+        subjects: &[crate::body::MatchOperand],
         arms: &[(Selector, Expression)],
         default: Option<&Expression>,
         source: SourceOrigin,
-        capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
         arrivals: &mut Arrivals,
     ) -> Checked<()> {
         let first = arrivals.values.len();
         if let Reached::Ended(call) = self.dispatch_match(
-            subject,
+            subjects,
             arms,
             default,
             source,
-            capture,
-            |lowering, value, temporary| {
-                if let Some(home) = temporary {
-                    arrivals.temporaries.push((home, value.source));
-                }
+            |lowering, value, temporaries| {
+                let outer = arrivals.temporaries.len();
+                arrivals
+                    .temporaries
+                    .extend(temporaries.iter().map(|&home| (home, value.source)));
                 let result = lowering.arm(value, arrivals);
-                if temporary.is_some() {
-                    arrivals.temporaries.pop();
-                }
+                arrivals.temporaries.truncate(outer);
                 result
             },
         )? {
@@ -940,71 +933,56 @@ impl Lowering<'_> {
     /// completes the invocation; dispatch itself introduces no continuation.
     fn dispatch_match(
         &mut self,
-        subject: &Expression,
+        subjects: &[crate::body::MatchOperand],
         arms: &[(Selector, Expression)],
         default: Option<&Expression>,
         source: SourceOrigin,
-        capture: Option<arena::Handle<crate::source_state::expression::CompletedValueCapture>>,
-        mut finish: impl FnMut(&mut Self, &Expression, Option<PlaceId>) -> Checked<()>,
+        mut finish: impl FnMut(&mut Self, &Expression, &[PlaceId]) -> Checked<()>,
     ) -> Evaluation<()> {
-        if let Some(ValueType::Scalar(subject_type, _)) = subject.result {
-            // A match without a subject tests only its conditions.
-            let tested = if capture.is_none()
-                && arms
-                    .iter()
-                    .all(|(selector, _)| matches!(selector, Selector::Guard(_)))
-            {
-                None
-            } else {
-                Some(continuing!(self.scalar(subject)))
-            };
-            if let (Some(capture), Some(tested)) = (capture, tested) {
-                self.scalar_subjects.push((capture, tested));
-            }
-            let result = self.ordered_match(
-                tested.map(|value| (value, subject_type)),
-                arms,
-                default,
-                finish,
-            );
-            if capture.is_some() && tested.is_some() {
-                self.scalar_subjects.pop();
-            }
-            return result;
-        }
-        if arms
-            .iter()
-            .any(|(selector, _)| matches!(selector, Selector::Guard(_)))
+        if let [subject] = subjects
+            && arms
+                .iter()
+                .any(|(selector, _)| matches!(selector, Selector::Case(_)))
         {
-            let (_, selected) =
-                continuing!(self.select(subject, &[], Some(source), source, capture));
-            let (block, chosen) =
-                selected.ok_or_else(|| self.internal("record dispatch lost its subject"))?;
-            self.enter(block);
-            let temporary = chosen.temporary();
-            self.selected.push(chosen);
-            let read = self.ordered_match(None, arms, default, |lowering, value, _| {
-                finish(lowering, value, temporary)
-            });
-            self.selected.pop();
-            return read;
+            let cases = arms
+                .iter()
+                .map(|(selector, value)| match selector {
+                    Selector::Case(selector) => Ok((selector, value, value.source)),
+                    _ => Err(self.internal("a tag dispatch also contains a non-case selector")),
+                })
+                .collect::<Checked<Vec<_>>>()?;
+            return self.case_decisions(
+                &subject.value,
+                cases,
+                default.map(|value| (value, value.source)),
+                source,
+                Some(subject.capture),
+                |lowering, value, _, temporary| finish(lowering, value, temporary.as_slice()),
+            );
         }
-        let cases = arms
-            .iter()
-            .map(|(selector, value)| match selector {
-                Selector::Case(selector) => Ok((selector, value, value.source)),
-                Selector::Value(_) => Err(self.internal("a value pattern on a sum subject")),
-                Selector::Guard(_) => Err(self.internal("a condition arm on a sum subject")),
+        let outer_scalars = self.scalar_subjects.len();
+        let outer_places = self.selected.len();
+        let result = (|| {
+            let mut tested = None;
+            let mut temporaries = Vec::new();
+            for operand in subjects {
+                if let Some(ValueType::Scalar(carrier, _)) = operand.value.result {
+                    let value = continuing!(self.scalar(&operand.value));
+                    self.scalar_subjects.push((operand.capture, value));
+                    if subjects.len() == 1 {
+                        tested = Some((value, carrier));
+                    }
+                } else if let Some(home) = continuing!(self.capture_match_place(operand)) {
+                    temporaries.push(home);
+                }
+            }
+            self.ordered_match(tested, arms, default, |lowering, value| {
+                finish(lowering, value, &temporaries)
             })
-            .collect::<Checked<Vec<_>>>()?;
-        self.case_decisions(
-            subject,
-            cases,
-            default.map(|value| (value, value.source)),
-            source,
-            capture,
-            |lowering, value, _source, temporary| finish(lowering, value, temporary),
-        )
+        })();
+        self.scalar_subjects.truncate(outer_scalars);
+        self.selected.truncate(outer_places);
+        result
     }
 
     /// Select a tag before touching its payload, then test that case's
@@ -1175,15 +1153,41 @@ impl Lowering<'_> {
         tested: Option<(ValueId, ScalarType)>,
         arms: &[(Selector, Expression)],
         default: Option<&Expression>,
-        mut finish: impl FnMut(&mut Self, &Expression, Option<PlaceId>) -> Checked<()>,
+        mut finish: impl FnMut(&mut Self, &Expression) -> Checked<()>,
     ) -> Evaluation<()> {
         let initial_path_len = self.path.len();
         let mut decided_in = None;
         let mut remaining = arms.iter().peekable();
         while let Some((selector, value)) = remaining.next() {
+            let final_arm = remaining.peek().is_none() && default.is_none();
             let (condition, pattern) = match (selector, tested) {
-                // A condition arm is its own branch condition.
-                (Selector::Guard(guard), _) => (continuing!(self.scalar(guard)), guard),
+                (Selector::Guard(guard), _) => {
+                    if final_arm {
+                        let here = self.current()?;
+                        if let Reached::Ended(call) = self.establish_final_guard(guard)? {
+                            self.path.truncate(initial_path_len);
+                            return Ok(Reached::Ended(call));
+                        }
+                        self.authored_arm(
+                            self.current()?,
+                            decided_in.unwrap_or(here),
+                            value.source,
+                            guard.source,
+                        );
+                        let bound = self.slots.clone();
+                        let result = finish(self, value);
+                        self.path.truncate(initial_path_len);
+                        self.slots = bound;
+                        result?;
+                        return Ok(Reached::Value(()));
+                    }
+                    decided_in = Some(continuing!(self.guarded_path(
+                        guard,
+                        value.source,
+                        |lowering| { finish(lowering, value) }
+                    )));
+                    continue;
+                }
                 (Selector::Value(pattern), Some((tested, subject_type))) => {
                     let expected = continuing!(self.scalar(pattern));
                     let Value::Scalar(condition) = self.strict(
@@ -1197,6 +1201,7 @@ impl Lowering<'_> {
                     else {
                         return Err(self.internal("an equality test without a value"));
                     };
+                    self.qualify(condition, crate::body::Qualification::NONE)?;
                     (condition, pattern)
                 }
                 (Selector::Value(_), None) => {
@@ -1206,14 +1211,21 @@ impl Lowering<'_> {
                     return Err(self.internal("a case pattern on a scalar subject"));
                 }
             };
-            if remaining.peek().is_none() && default.is_none() {
+            if final_arm {
                 let here = self.current()?;
-                self.establish_final_test(condition, pattern)?;
-                self.authored_arm(self.current()?, here, value.source, pattern.source);
+                self.establish_final_test(condition, pattern.source)?;
+                // The final test proves coverage on arrivals left by the
+                // preceding decision. Record where those arrivals first
+                // become impossible so the authored arm retains its warning.
+                let (entry, decision) = match decided_in {
+                    Some(previous) => (here, previous),
+                    None => (self.current()?, here),
+                };
+                self.authored_arm(entry, decision, value.source, pattern.source);
                 let taken = self.decision(condition, true)?;
                 let bound = self.slots.clone();
                 self.path.push(taken);
-                let result = finish(self, value, None);
+                let result = finish(self, value);
                 self.path.truncate(initial_path_len);
                 self.slots = bound;
                 result?;
@@ -1237,7 +1249,7 @@ impl Lowering<'_> {
             let path_len = self.path.len();
             self.enter(arm);
             self.path.push(taken);
-            let result = finish(self, value, None);
+            let result = finish(self, value);
             self.path.truncate(path_len);
             self.slots = bound;
             result?;
@@ -1251,19 +1263,34 @@ impl Lowering<'_> {
             self.authored_arm(block, decided_in, default.source, default.source);
         }
         let bound = self.slots.clone();
-        let result = finish(self, default, None);
+        let result = finish(self, default);
         self.path.truncate(initial_path_len);
         self.slots = bound;
         result?;
         Ok(Reached::Value(()))
     }
 
-    /// On the last row each remaining arrival must satisfy every conjunct.
-    /// Prove one test on its incoming edge before evaluating the next.
-    fn establish_final_test(&mut self, condition: ValueId, guard: &Expression) -> Checked<()> {
-        let Some(ValueType::Scalar(ScalarType::Boolean, qualification)) = guard.result else {
-            return Err(self.internal("a final dispatch guard without a Boolean result"));
+    /// Establish each conjunct on the remaining arrivals before inspecting
+    /// the next one, including payload reads that require a selected case.
+    fn establish_final_guard(&mut self, guard: &Expression) -> Evaluation<()> {
+        for test in logical_operands(guard, true) {
+            let condition = continuing!(self.scalar(test));
+            self.establish_final_test(condition, test.source)?;
+            self.path.push(self.decision(condition, true)?);
+        }
+        Ok(Reached::Value(()))
+    }
+
+    /// Prove the final Boolean test on its incoming edge. A value pattern's
+    /// test is the equality result, whose carrier can differ from the pattern's.
+    fn establish_final_test(&mut self, condition: ValueId, source: SourceOrigin) -> Checked<()> {
+        let Some(row) = self.tables.values.get(condition) else {
+            return Err(self.internal("final dispatch test has no value"));
         };
+        if row.rigid.is_some() || row.scalar_type != ScalarType::Boolean {
+            return Err(self.internal("a final dispatch guard without a Boolean result"));
+        }
+        let qualification = self.declared_qualification(condition)?;
         let formal = ValueId::new(1).expect("first scalar formal");
         self.establish_predicates(
             condition,
@@ -1271,7 +1298,7 @@ impl Lowering<'_> {
             qualification,
             &[self.decision(formal, true)?],
             Some(&terminal_check_tables::program::EstablishedCondition::DispatchCoverage),
-            guard.source,
+            source,
         )?;
         Ok(())
     }
@@ -1318,18 +1345,16 @@ impl Lowering<'_> {
                 value = tail;
             }
             if let ExpressionKind::Match {
-                subject,
+                subjects,
                 arms,
                 default,
-                capture,
             } = &value.kind
             {
                 return self.match_arrivals(
-                    subject,
+                    subjects,
                     arms,
                     default.as_deref(),
                     value.source,
-                    *capture,
                     arrivals,
                 );
             }
@@ -1498,12 +1523,7 @@ impl Lowering<'_> {
             },
         );
         self.parameter(established, result, scalar_type)?;
-        let original = self
-            .value_qualifications
-            .get((operand.get() - 1) as usize)
-            .copied()
-            .flatten()
-            .ok_or_else(|| self.internal("cast operand has no declared qualification"))?;
+        let original = self.declared_qualification(operand)?;
         let only_removes_qualifications = original != qualification
             && qualification.domains.is_subset_of(&original.domains)
             && (qualification.policy.is_none() || qualification.policy == original.policy);
@@ -1548,6 +1568,14 @@ impl Lowering<'_> {
         }
         self.enter(established);
         Ok(result)
+    }
+
+    fn declared_qualification(&self, value: ValueId) -> Checked<crate::body::Qualification> {
+        self.value_qualifications
+            .get((value.get() - 1) as usize)
+            .copied()
+            .flatten()
+            .ok_or_else(|| self.internal("scalar operand has no declared qualification"))
     }
 
     /// Declares `value` as the next scalar parameter of `block`.

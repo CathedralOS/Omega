@@ -19,31 +19,35 @@ pub mod expression {
             pub fn display_name(&self, table: &ExpressionTable) -> String {
                 match self {
                     Self::Match(dispatch) => {
-                        let arms = table
-                            .match_arms(dispatch.arms)
-                            .iter()
-                            .map(|arm| {
-                                let pattern = match arm.pattern {
-                                    crate::source_resolved::expression::MatchPattern::Value(value)
-                                    | crate::source_resolved::expression::MatchPattern::Guard(value) => {
-                                        table.display_name(value)
-                                    }
-                                    crate::source_resolved::expression::MatchPattern::Destructure(pattern) => {
-                                        display_destructure_pattern(table, pattern)
-                                    }
-                                    crate::source_resolved::expression::MatchPattern::Wildcard => "_".to_owned(),
-                                };
-                                format!("{pattern} -> {}", table.display_name(arm.value))
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        if dispatch.subject.is_valid() {
-                            format!(
-                                "match {} {{ {arms} }}",
-                                table.display_name(dispatch.subject)
-                            )
-                        } else {
+                        let subjects = table.match_captures(*dispatch);
+                        let arms = table.match_arms(dispatch.arms).iter().map(|arm| {
+                    let components = table.match_patterns(arm.patterns);
+                    let mut head = match components {
+                        [] if subjects.is_empty() && arm.guard.is_valid() => {
+                            table.display_name(arm.guard)
+                        }
+                        [] => "_".to_owned(),
+                        _ => display_match_list(components.iter().map(|pattern| match *pattern {
+                            crate::source_resolved::expression::MatchPattern::Value(value) => {
+                                table.display_name(value)
+                            }
+                            crate::source_resolved::expression::MatchPattern::Destructure(pattern) => display_destructure_pattern(table, pattern),
+                            crate::source_resolved::expression::MatchPattern::Wildcard => "_".to_owned(),
+                        })),
+                    };
+                    if !subjects.is_empty() && arm.guard.is_valid() {
+                        head.push_str(" if ");
+                        head.push_str(&table.display_name(arm.guard));
+                    }
+                    format!("{head} -> {}", table.display_name(arm.value))
+                }).collect::<Vec<_>>().join(", ");
+                        if subjects.is_empty() {
                             format!("match {{ {arms} }}")
+                        } else {
+                            let subjects = display_match_list(subjects.iter().map(|&capture| {
+                                table.display_name(table.match_subject(capture).subject)
+                            }));
+                            format!("match {subjects} {{ {arms} }}")
                         }
                     }
                     Self::Block(block) => {
@@ -127,6 +131,14 @@ pub mod expression {
                     Self::TypeExpression(_) => "type".to_owned(),
                     Self::ZeroValue(_) => "zero_value::<type>()".to_owned(),
                 }
+            }
+        }
+
+        fn display_match_list(items: impl Iterator<Item = String>) -> String {
+            let values: Vec<_> = items.collect();
+            match values.as_slice() {
+                [single] => single.clone(),
+                _ => format!("({})", values.join(", ")),
             }
         }
 
@@ -766,29 +778,32 @@ pub mod expression {
                 source_text::SourceId(7),
                 source_text::Span::new(11, 29),
             );
+            let capture = table.insert_match_subject(subject);
+            let subjects = table.insert_match_captures([capture]);
+            let patterns = table.insert_match_patterns([MatchPattern::Value(pattern)]);
             let arms = table.insert_match_arms([
                 TableMatchArm {
-                    pattern: MatchPattern::Value(pattern),
+                    patterns,
                     value: first,
                     source_span,
+                    ..Default::default()
                 },
                 TableMatchArm {
-                    pattern: MatchPattern::Wildcard,
                     value: fallback,
                     source_span,
+                    ..Default::default()
                 },
             ]);
             let expression = table.insert(ExpressionNode::Match(TableMatchExpression {
-                subject,
+                subjects,
                 arms,
-                ..Default::default()
             }));
             table.set_source_span(expression, source_span);
             assert_eq!(
-                table.match_arms(arms)[0].pattern,
-                MatchPattern::Value(pattern)
+                table.match_patterns(table.match_arms(arms)[0].patterns),
+                [MatchPattern::Value(pattern)]
             );
-            assert_eq!(table.match_arms(arms)[1].pattern, MatchPattern::Wildcard);
+            assert!(table.match_arms(arms)[1].patterns.is_empty());
             assert_eq!(table.match_arms(arms)[0].source_span, source_span);
             assert_eq!(
                 table.display_name(expression),
@@ -822,6 +837,9 @@ pub mod expression {
             name_path_member_symbols: usize,
             struct_fields: usize,
             match_arms: usize,
+            match_patterns: usize,
+            match_subjects: usize,
+            match_capture_handles: usize,
         }
 
         impl RowFrontier {
@@ -842,6 +860,9 @@ pub mod expression {
                         .len(),
                     struct_fields: table.spans.struct_fields.storage_slice().len(),
                     match_arms: table.spans.match_arms.storage_slice().len(),
+                    match_patterns: table.spans.match_patterns.storage_slice().len(),
+                    match_subjects: table.spans.match_subjects.storage_slice().len(),
+                    match_capture_handles: table.spans.match_capture_handles.storage_slice().len(),
                 }
             }
         }
@@ -903,6 +924,24 @@ pub mod expression {
                 "arm",
                 table.spans.match_arms.storage_slice(),
                 frontier.match_arms,
+            );
+            push_rows_past(
+                &mut lines,
+                "pattern",
+                table.spans.match_patterns.storage_slice(),
+                frontier.match_patterns,
+            );
+            push_rows_past(
+                &mut lines,
+                "subject",
+                table.spans.match_subjects.storage_slice(),
+                frontier.match_subjects,
+            );
+            push_rows_past(
+                &mut lines,
+                "capture",
+                table.spans.match_capture_handles.storage_slice(),
+                frontier.match_capture_handles,
             );
             shorten_handles(&lines.join("\n"))
         }
@@ -1163,27 +1202,32 @@ pub mod expression {
                 arena::Handle::from_arena_index(13),
             ));
 
+            let capture = table.insert_match_subject(call);
+            let subjects = table.insert_match_captures([capture]);
+            let ranges = table.insert_match_patterns([MatchPattern::Value(range)]);
+            let atomics = table.insert_match_patterns([MatchPattern::Value(atomic)]);
             let arms = table.insert_match_arms([
                 TableMatchArm {
-                    pattern: MatchPattern::Value(range),
+                    patterns: ranges,
                     value: literal,
                     source_span: span(70),
+                    ..Default::default()
                 },
                 TableMatchArm {
-                    pattern: MatchPattern::Value(atomic),
+                    patterns: atomics,
                     value: membership,
                     source_span: span(80),
+                    ..Default::default()
                 },
                 TableMatchArm {
-                    pattern: MatchPattern::Wildcard,
                     value: zero_value,
                     source_span: span(90),
+                    ..Default::default()
                 },
             ]);
             let root = table.insert(ExpressionNode::Match(TableMatchExpression {
-                subject: call,
+                subjects,
                 arms,
-                ..Default::default()
             }));
             table.set_source_span(root, span(20));
             table.attach_authored_selection_occurrences(root, [root_occurrence]);
@@ -1239,7 +1283,7 @@ expression #50 = Atomic(TableAtomicExpression { value: #48, result: #49, orderin
 expression #51 = UndeterminedNaN(F32) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #52 = Membership(TableMembershipExpression { is_pattern: false, value: #51, domain: #16+1, domain_arguments: #0@0+0, domain_symbol: #14, case_type_symbol: #0@0, case_symbol: #0@0 }) at 0:0..0 exposure None partition None occurrences #0@0+0
 expression #53 = ZeroValue(#13) at 0:0..0 exposure None partition None occurrences #0@0+0
-expression #54 = Match(TableMatchExpression { subject: #35, capture: #0@0, arms: #4+3 }) at 7:20..25 exposure None partition Some(CompilerDerivedSelectionPartition(4)) occurrences #8+1
+expression #54 = Match(TableMatchExpression { subjects: #2+1, arms: #4+3 }) at 7:20..25 exposure None partition Some(CompilerDerivedSelectionPartition(4)) occurrences #8+1
 occurrence #5 = AuthoredDeclarationSelectionOccurrenceId(0)
 occurrence #6 = AuthoredDeclarationSelectionOccurrenceId(1)
 occurrence #7 = AuthoredDeclarationSelectionOccurrenceId(0)
@@ -1263,9 +1307,13 @@ member symbol #8 = #4
 field #4 = TableStructLiteralField { name: "name", field_symbol: #8, value: #38 }
 field #5 = TableStructLiteralField { name: "proof", field_symbol: #9, value: #41 }
 field #6 = TableStructLiteralField { name: "size", field_symbol: #10, value: #44 }
-arm #4 = TableMatchArm { pattern: Value(#37), value: #45, source_span: SourceSpan { source_id: SourceId(7), span: Span { start: 70, end: 75 } } }
-arm #5 = TableMatchArm { pattern: Value(#50), value: #52, source_span: SourceSpan { source_id: SourceId(7), span: Span { start: 80, end: 85 } } }
-arm #6 = TableMatchArm { pattern: Wildcard, value: #53, source_span: SourceSpan { source_id: SourceId(7), span: Span { start: 90, end: 95 } } }
+arm #4 = TableMatchArm { patterns: #3+1, guard: #0@0, value: #45, source_span: SourceSpan { source_id: SourceId(7), span: Span { start: 70, end: 75 } } }
+arm #5 = TableMatchArm { patterns: #4+1, guard: #0@0, value: #52, source_span: SourceSpan { source_id: SourceId(7), span: Span { start: 80, end: 85 } } }
+arm #6 = TableMatchArm { patterns: #0@0+0, guard: #0@0, value: #53, source_span: SourceSpan { source_id: SourceId(7), span: Span { start: 90, end: 95 } } }
+pattern #3 = Value(#37)
+pattern #4 = Value(#50)
+subject #2 = MatchSubjectCapture { purpose: Match, subject: #35 }
+capture #2 = #2
 "#;
 
         #[test]
@@ -1342,6 +1390,8 @@ arm #6 = TableMatchArm { pattern: Wildcard, value: #53, source_span: SourceSpan 
         name_path_member_symbols: Arena<SymbolHandle>,
         struct_fields: Arena<TableStructLiteralField>,
         match_arms: Arena<TableMatchArm>,
+        match_patterns: Arena<MatchPattern>,
+        match_capture_handles: Arena<Handle<MatchSubjectCapture>>,
         match_fields: Arena<TableMatchField>,
         match_subjects: Arena<MatchSubjectCapture>,
         static_members: Arena<StaticMachineArgument>,
@@ -1406,6 +1456,33 @@ arm #6 = TableMatchArm { pattern: Wildcard, value: #53, source_span: SourceSpan 
             }
         }
 
+        pub fn insert_match_patterns(
+            &mut self,
+            patterns: impl IntoIterator<Item = MatchPattern>,
+        ) -> HandleSpan<MatchPattern> {
+            self.spans.match_patterns.insert_many(patterns)
+        }
+
+        pub fn match_patterns(&self, patterns: HandleSpan<MatchPattern>) -> &[MatchPattern] {
+            self.spans.match_patterns.span_or_empty(patterns)
+        }
+
+        pub fn insert_match_captures(
+            &mut self,
+            captures: impl IntoIterator<Item = Handle<MatchSubjectCapture>>,
+        ) -> HandleSpan<Handle<MatchSubjectCapture>> {
+            self.spans.match_capture_handles.insert_many(captures)
+        }
+
+        pub fn match_captures(
+            &self,
+            dispatch: TableMatchExpression,
+        ) -> &[Handle<MatchSubjectCapture>] {
+            self.spans
+                .match_capture_handles
+                .span_or_empty(dispatch.subjects)
+        }
+
         pub fn insert_match_arms(
             &mut self,
             arms: impl IntoIterator<Item = TableMatchArm>,
@@ -1432,6 +1509,25 @@ arm #6 = TableMatchArm { pattern: Wildcard, value: #53, source_span: SourceSpan 
             self.spans.match_fields.span_or_empty(fields)
         }
 
+        pub fn match_subject_values(
+            &self,
+            dispatch: TableMatchExpression,
+        ) -> impl Iterator<Item = ExpressionHandle> + '_ {
+            self.match_captures(dispatch)
+                .iter()
+                .map(|&capture| self.match_subject(capture).subject)
+        }
+
+        pub fn match_row_dependencies(
+            &self,
+            arm: &TableMatchArm,
+        ) -> impl Iterator<Item = ExpressionHandle> + '_ {
+            self.match_patterns(arm.patterns)
+                .iter()
+                .flat_map(|&pattern| self.match_pattern_dependencies(pattern))
+                .chain(arm.guard.is_valid().then_some(arm.guard))
+        }
+
         pub fn match_pattern_dependencies(
             &self,
             pattern: MatchPattern,
@@ -1440,7 +1536,6 @@ arm #6 = TableMatchArm { pattern: Wildcard, value: #53, source_span: SourceSpan 
             // condition. Traverse that graph once, not its retained source fields too.
             let roots = match pattern {
                 MatchPattern::Value(value) => [value, ExpressionHandle::invalid()],
-                MatchPattern::Guard(condition) => [condition, ExpressionHandle::invalid()],
                 MatchPattern::Destructure(pattern) => [pattern.head, pattern.condition],
                 MatchPattern::Wildcard => [ExpressionHandle::invalid(); 2],
             };
@@ -1506,6 +1601,8 @@ arm #6 = TableMatchArm { pattern: Wildcard, value: #53, source_span: SourceSpan 
                     name_path_member_symbols: Arena::new(),
                     struct_fields: Arena::new(),
                     match_arms: Arena::new(),
+                    match_patterns: Arena::new(),
+                    match_capture_handles: Arena::new(),
                     match_fields: Arena::new(),
                     match_subjects: Arena::new(),
                     static_members: Arena::new(),
@@ -2081,10 +2178,9 @@ arm #6 = TableMatchArm { pattern: Wildcard, value: #53, source_span: SourceSpan 
                     .map(|field| field.value)
                     .for_each(visit),
                 ExpressionNode::Match(dispatch) => {
-                    visit(dispatch.subject);
+                    self.match_subject_values(*dispatch).for_each(&mut visit);
                     for arm in self.match_arms(dispatch.arms) {
-                        self.match_pattern_dependencies(arm.pattern)
-                            .for_each(&mut visit);
+                        self.match_row_dependencies(arm).for_each(&mut visit);
                         visit(arm.value);
                     }
                 }
@@ -2490,8 +2586,7 @@ arm #6 = TableMatchArm { pattern: Wildcard, value: #53, source_span: SourceSpan 
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
     pub struct TableMatchExpression {
-        pub subject: ExpressionHandle,
-        pub capture: Handle<MatchSubjectCapture>,
+        pub subjects: HandleSpan<Handle<MatchSubjectCapture>>,
         pub arms: HandleSpan<TableMatchArm>,
     }
 
@@ -2530,20 +2625,17 @@ arm #6 = TableMatchArm { pattern: Wildcard, value: #53, source_span: SourceSpan 
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
     pub struct TableMatchArm {
-        pub pattern: MatchPattern,
+        pub patterns: HandleSpan<MatchPattern>,
+        pub guard: ExpressionHandle,
         pub value: ExpressionHandle,
         pub source_span: SourceSpan,
     }
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
-    /// What an arm tests. `Guard` is the arm of a `match` without a subject: its
-    /// condition reads existing values, and the arm is taken when it is true
-    /// (`wiki/spec/language/patterns.md`, "In a dispatch without a subject, an
-    /// arm condition such as `ready -> 1` reads the existing value of `ready`").
+    /// A component tests one captured subject. The row owns its guard.
     pub enum MatchPattern {
         Value(ExpressionHandle),
         Destructure(TableDestructurePattern),
-        Guard(ExpressionHandle),
         #[default]
         Wildcard,
     }

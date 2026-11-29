@@ -415,6 +415,102 @@ impl Program<'_> {
         })
     }
 
+    /// Higher-order propositions quantify over mathematical functions. Their
+    /// definitions and erased theorems share the kernel's dependent functions.
+    pub(crate) fn higher_order_proposition(
+        &self,
+        definition: &crate::source_state::mathematical::MathematicalDefinition,
+    ) -> bool {
+        use crate::source_state::mathematical::{MathematicalBody, MathematicalType};
+        let MathematicalBody::DependentArrow { binders, .. } = definition.body else {
+            return false;
+        };
+        if !self.typed.mathematical_types.is_valid(definition.result) {
+            return false;
+        }
+        let MathematicalType::Ordinary(reference) = self.typed.mathematical_type(definition.result)
+        else {
+            return false;
+        };
+        self.typed
+            .mathematical_sort_argument(*reference)
+            .is_some_and(|(sort, _)| sort == symbols::FixedCoreDeclaration::Type)
+            && self
+                .typed
+                .mathematical_parameters(binders)
+                .iter()
+                .any(|parameter| {
+                    matches!(
+                        self.typed.mathematical_type(parameter.ty),
+                        MathematicalType::Arrow { .. }
+                    )
+                })
+    }
+
+    pub(super) fn mathematical_binder(
+        &self,
+        parameter: &crate::source_state::data::TypeParameter,
+    ) -> bool {
+        match parameter.kind {
+            crate::source_state::data::TypeParameterKind::Type => true,
+            crate::source_state::data::TypeParameterKind::Value { type_reference } => {
+                super::mathematics::is_level_type_reference(self.typed, type_reference)
+                    || self
+                        .typed
+                        .mathematical_sort_argument(type_reference)
+                        .is_some()
+            }
+            _ => false,
+        }
+    }
+
+    /// A nested step of a finite theorem inherits its mathematical type
+    /// binders even when the step states no clause of its own.
+    pub(super) fn in_named_law(&self, machine: &Machine) -> bool {
+        self.named_law_clause(machine).is_some()
+            || self
+                .enclosing_machine(machine.symbol)
+                .and_then(|enclosing| self.typed.machine_by_symbol(enclosing))
+                .is_some_and(|outer| self.in_named_law(outer))
+    }
+
+    pub(crate) fn named_law_clause(
+        &self,
+        machine: &Machine,
+    ) -> Option<crate::source_state::expression::ExpressionHandle> {
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::signature::SignatureContractKind;
+        let typed = self.typed;
+        let state = typed.machine_states(machine).first()?;
+        if state.return_type.is_valid()
+            || typed
+                .state_parameters
+                .span_or_empty(state.parameters)
+                .iter()
+                .any(|formal| formal.relevance != language_core::BindingRelevance::Erased)
+        {
+            return None;
+        }
+        let contracts = typed.signature_contracts.span(machine.contracts)?;
+        if contracts.len() != 1 {
+            return None;
+        }
+        let contract = contracts.iter().next()?;
+        let facts = typed.proof_facts.span(contract.facts)?;
+        if facts.len() != 1 {
+            return None;
+        }
+        let fact = facts.iter().next()?;
+        let expression = *fact.as_expression()?;
+        let ExpressionNode::Call(call) = typed.expression_table.expression(expression) else {
+            return None;
+        };
+        let (_, definition) = self.mathematical_definition(call.target_symbol)?;
+        (contract.kind == SignatureContractKind::Ensures
+            && self.higher_order_proposition(definition))
+        .then_some(expression)
+    }
+
     /// The trait a machine satisfies a requirement of, with the data each of
     /// the trait's type arguments names and the name after `as`, if any:
     /// which conformance the machine is a part of. Read from the declaration
@@ -475,6 +571,7 @@ impl Program<'_> {
                 formal.relevance == language_core::BindingRelevance::Erased
             };
             self.proof_only_type(entry.return_type)
+                || self.named_law_clause(machine).is_some()
                 || formals.as_ref().is_some_and(|formals| {
                     formals.iter().any(|formal| {
                         !erased(formal) && self.proof_only_type(formal.type_reference)

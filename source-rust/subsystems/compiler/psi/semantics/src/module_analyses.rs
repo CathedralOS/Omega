@@ -650,6 +650,33 @@ impl<'m> ModuleAnalyses<'m> {
         })
     }
 
+    /// Generic calls use the nominal bindings of the current source compilation.
+    /// Adapt their reachable rows against this module's existing type and machine
+    /// indices, retaining the ordinary shared family for fully concrete calls.
+    pub fn borrowed_storage_closure(
+        &self,
+        roots: impl IntoIterator<Item = MachineId>,
+        nominal: &[terminal_psi::generic_calls::NominalCallType],
+        scoped: &arena::IdTable<MachineId, &[usize]>,
+    ) -> Result<DescriptorRows<'_>, DescriptorGraphError> {
+        let kind = DescriptorSlotKind::BorrowedStorage;
+        if nominal.is_empty() && scoped.values().all(|positions| positions.is_empty()) {
+            return self.descriptor_closure(kind, roots);
+        }
+        self.closure_rows(
+            kind,
+            roots,
+            &[],
+            GenericCallInputs {
+                nominal,
+                scoped: Some(scoped),
+            },
+        )
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .map(DescriptorRows::Owned)
+    }
+
     /// A descriptor analysis of one closure's rows that reads this bundle's
     /// type index.
     ///
@@ -702,6 +729,39 @@ impl<'m> ModuleAnalyses<'m> {
             )
             .collect();
         self.readapt_dynamic(kind, rows, selected_calls, generic_calls)
+    }
+
+    /// The callable projection requests every machine, so adaptation can run
+    /// independently in table order. Absent callees follow body errors in
+    /// the same identity order as a closure walk.
+    pub(crate) fn callable_reference_rows(&self) -> Vec<RowResult> {
+        let kind = DescriptorSlotKind::References;
+        let adapt = |slot| self.adapt(kind, slot, &[], GenericCallInputs::default(), None);
+        let slots = 0..self.module.machines.len();
+        let mut rows: Vec<_> = if slots.len() > 1 && worker_budget::current_workers() > 1 {
+            use rayon::prelude::*;
+            slots.into_par_iter().map(adapt).collect()
+        } else {
+            slots.map(adapt).collect()
+        };
+        let mut missing = Vec::new();
+        let mut callees = Vec::new();
+        for row in rows.iter().flatten() {
+            push_callees(row, &mut callees);
+            missing.extend(
+                callees
+                    .drain(..)
+                    .filter(|&id| self.machine_slots.slot(id).is_none()),
+            );
+        }
+        missing.sort_unstable();
+        missing.dedup();
+        rows.extend(
+            missing
+                .into_iter()
+                .map(|id| Err(DescriptorGraphError::MissingOrAmbiguousMachine(id))),
+        );
+        self.readapt_dynamic(kind, rows, &[], GenericCallInputs::default())
     }
 
     /// Every machine's row for these inputs, or `None` when any row fails.

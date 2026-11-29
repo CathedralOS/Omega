@@ -753,58 +753,65 @@ pub(crate) mod expression {
                         dispatch: resolved::expression::TableMatchExpression,
                     ) -> Result<typed::expression::ExpressionHandle, Diagnostic>
                     {
-                        let subject = self.lower_value(dispatch.subject)?;
-                        // Even a fieldless case match owns one completed
-                        // subject for dispatch and cleanup. Resolution needs a
-                        // saved-subject name only when an arm refers to it. A
-                        // match without a subject captures nothing.
-                        let capture = if subject.is_valid() {
-                            self.target().insert_match_subject(subject)
-                        } else {
-                            Handle::invalid()
-                        };
                         let outer_captures = self.match_captures.len();
-                        if dispatch.capture.is_valid() {
-                            self.match_captures.push((dispatch.capture, capture));
-                        }
                         let lowered = (|| {
+                            let mut captures = Vec::new();
+                            for &authored in self.source.match_captures(dispatch) {
+                                let subject = self.source.match_subject(authored).subject;
+                                let value = self.lower_value(subject)?;
+                                let capture = self.target().insert_match_subject(value);
+                                captures.push((authored, subject, capture));
+                            }
+                            self.match_captures.extend(
+                                captures
+                                    .iter()
+                                    .map(|&(authored, _, capture)| (authored, capture)),
+                            );
+                            let subjects = self.target().insert_match_captures(
+                                captures.iter().map(|&(_, _, capture)| capture),
+                            );
                             let mut arms = Vec::new();
                             for arm in self.source.match_arms(dispatch.arms) {
-                                let pattern = match arm.pattern {
-                                    resolved::expression::MatchPattern::Value(value) => {
-                                        typed::expression::MatchPattern::Value(
-                                            self.lower_value(value)?,
-                                        )
-                                    }
-                                    resolved::expression::MatchPattern::Guard(condition) => {
-                                        typed::expression::MatchPattern::Guard(
-                                            self.lower_value(condition)?,
-                                        )
-                                    }
-                                    resolved::expression::MatchPattern::Wildcard => {
-                                        typed::expression::MatchPattern::Wildcard
-                                    }
-                                    resolved::expression::MatchPattern::Destructure(pattern)
-                                        if pattern.subject_binding.is_valid()
-                                            && !pattern.guard.is_valid() =>
-                                    {
-                                        typed::expression::MatchPattern::Wildcard
-                                    }
-                                    resolved::expression::MatchPattern::Destructure(pattern) => {
-                                        typed::expression::MatchPattern::Destructure(
+                                let components = self.source.match_patterns(arm.patterns);
+                                if !components.is_empty() && components.len() != captures.len() {
+                                    return Err(Diagnostic::error(
+                                        "resolved match row lost a subject",
+                                    ));
+                                }
+                                let mut patterns = Vec::with_capacity(components.len());
+                                for (&component, &(_, subject, capture)) in
+                                    components.iter().zip(&captures)
+                                {
+                                    let pattern = match component {
+                                        resolved::expression::MatchPattern::Value(value) => {
+                                            typed::expression::MatchPattern::Value(
+                                                self.lower_value(value)?,
+                                            )
+                                        }
+                                        resolved::expression::MatchPattern::Wildcard => {
+                                            typed::expression::MatchPattern::Wildcard
+                                        }
+                                        resolved::expression::MatchPattern::Destructure(
+                                            pattern,
+                                        ) if pattern.subject_binding.is_valid() => {
+                                            // Uses of a whole-value binding already name this capture.
+                                            // Binding the subject performs no run-time test.
+                                            typed::expression::MatchPattern::Wildcard
+                                        }
+                                        resolved::expression::MatchPattern::Destructure(
+                                            pattern,
+                                        ) => typed::expression::MatchPattern::Destructure(
                                             self.lower_destructure_pattern(
-                                                pattern,
-                                                dispatch.subject,
-                                                capture,
-                                                None,
+                                                pattern, subject, capture, None,
                                             )?,
-                                        )
-                                    }
-                                };
-                                let value = self.lower(arm.value)?;
+                                        ),
+                                    };
+                                    patterns.push(pattern);
+                                }
                                 arms.push(typed::expression::TableMatchArm {
-                                    pattern,
-                                    value,
+                                    patterns: self.target().insert_match_patterns(patterns),
+                                    guard: self.lower_value(arm.guard)?,
+                                    value: self.lower(arm.value)?,
                                     source_span: arm.source_span,
                                 });
                             }
@@ -812,11 +819,7 @@ pub(crate) mod expression {
                             Ok(self
                                 .target()
                                 .insert(typed::expression::ExpressionNode::Match(
-                                    typed::expression::TableMatchExpression {
-                                        subject,
-                                        capture,
-                                        arms,
-                                    },
+                                    typed::expression::TableMatchExpression { subjects, arms },
                                 )))
                         })();
                         self.match_captures.truncate(outer_captures);
@@ -2196,12 +2199,7 @@ pub(crate) mod expression {
                             {
                                 return Ok(substitution);
                             }
-                            let mut lowered = lower_table_name_path_node_into_table(
-                                self.source,
-                                self.target(),
-                                path,
-                            );
-                            if path.static_application.is_valid() {
+                            let static_application = if path.static_application.is_valid() {
                                 let selected = self
                                     .source
                                     .static_member(path.static_application)
@@ -2220,9 +2218,31 @@ pub(crate) mod expression {
                                         .authored_selection_occurrences(expression)
                                         .collect::<Vec<_>>(),
                                 )?;
-                                lowered.static_application =
-                                    self.target().insert_static_member(selected);
-                            }
+                                // An uninvoked data application already has its complete
+                                // type reference. Publish it as a type operand while it
+                                // still has the constructor's source and substitutions.
+                                if selected.type_reference.is_valid()
+                                    && !selected.symbol.is_valid()
+                                    && selected.application.is_none()
+                                    && selected.const_literal.is_none()
+                                    && selected.evidence_projection.is_none()
+                                {
+                                    return Ok(self.target().insert(
+                                        typed::expression::ExpressionNode::TypeExpression(
+                                            selected.type_reference,
+                                        ),
+                                    ));
+                                }
+                                self.target().insert_static_member(selected)
+                            } else {
+                                arena::Handle::invalid()
+                            };
+                            let mut lowered = lower_table_name_path_node_into_table(
+                                self.source,
+                                self.target(),
+                                path,
+                            );
+                            lowered.static_application = static_application;
                             Ok(self
                                 .target()
                                 .insert(typed::expression::ExpressionNode::Name(lowered)))
@@ -2996,8 +3016,7 @@ pub(crate) mod expression {
                     arguments: &[typed::types::TypeReferenceHandle],
                 ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
                     use typed::expression::{
-                        ExpressionNode, MatchPattern, TableMatchArm, TableMatchExpression,
-                        TableSavedSubject,
+                        ExpressionNode, TableMatchArm, TableMatchExpression, TableSavedSubject,
                     };
                     if self.pending_blocks.is_none()
                         || matches!(
@@ -3038,16 +3057,17 @@ pub(crate) mod expression {
                         carrier,
                         arguments,
                     )?;
+                    let subjects = self.target().insert_match_captures([capture]);
                     let arms = self.target().insert_match_arms([TableMatchArm {
-                        pattern: MatchPattern::Wildcard,
+                        patterns: Default::default(),
+                        guard: Default::default(),
                         value: predicate,
                         source_span,
                     }]);
                     Ok(self
                         .target()
                         .insert(ExpressionNode::Match(TableMatchExpression {
-                            subject: value,
-                            capture,
+                            subjects,
                             arms,
                         })))
                 }

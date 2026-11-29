@@ -165,8 +165,7 @@ fn a_dependency_body_does_not_silently_publish_nonreturn() {
             }
             None => {
                 syntax = Some(
-                    crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
-                        .unwrap(),
+                    crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap(),
                 )
             }
         }
