@@ -19,26 +19,26 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 // Baselines measured on `main` (2026-11-29) on cold
 // `public_values/build.omg --target linux_x86_64`:
-//   kernel_verifications   = 20_359
-//   join_prepares          =  3_139
-//   join_plan_discards     =  1_357
+//   kernel_verifications   = 19_750
+//   join_prepares          =  2_906
+//   join_plan_discards     =    952
 //   result_summary_evals   =  1_640
 //   compile_time_judgments =      2
 //   lowered_machines       =  1_247
 const BUDGETS: [(&str, u64, &str); 6] = [
     (
         "kernel_verifications",
-        23_500,
+        22_500,
         "proof-search or cyclic-join fact blowup in Stage 06",
     ),
     (
         "join_prepares",
-        3_600,
+        3_350,
         "join-plan cache misses or repeated join replay in Stage 06",
     ),
     (
         "join_plan_discards",
-        1_600,
+        1_150,
         "over-broad join-plan invalidation in Stage 06 formation",
     ),
     (
