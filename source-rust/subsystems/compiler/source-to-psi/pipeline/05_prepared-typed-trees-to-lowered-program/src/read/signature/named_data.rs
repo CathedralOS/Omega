@@ -307,6 +307,21 @@ impl Converter<'_, '_> {
             &mut Default::default(),
         )
         .map_err(|_| unserved(id, "mathematical match needs the type of its subject"))?;
+        let result_sort = mathematical_kernel::infer_sort(
+            &mut self.signature.arena,
+            &context,
+            result,
+            &mut Default::default(),
+        )
+        .map_err(|_| unserved(id, "mathematical match needs a well-formed result type"))?;
+        // Data recursors return Type. Box a strict result at its own level
+        // while computing the branches, then open the result for the caller.
+        let strict = matches!(result_sort, Sort::Strict(_));
+        let motive_result = if strict {
+            self.signature.arena.insert(Term::Box { ty: result })
+        } else {
+            result
+        };
         let sum = self.applied_sum(id, ty)?;
         let count = self.generic[sum.shape].2.cases();
         let mut branches = vec![None; count];
@@ -417,12 +432,13 @@ impl Converter<'_, '_> {
                         subject: scope.len() - 1 - i as usize,
                         field: scope.len() + field,
                         parameters: scope.len(),
+                        strict,
                     },
                     _ => NamedBinding::Parameter,
                 };
                 let ty = shift(
                     &mut self.signature.arena,
-                    result,
+                    motive_result,
                     0,
                     index(id, under_case.len() - scope.len())?,
                 );
@@ -440,6 +456,12 @@ impl Converter<'_, '_> {
                 index(id, added.len())?,
             );
             let mut body = self.named_term(id, &under_case, levels, arm.value, Some(arm_type))?;
+            if strict {
+                body = self.signature.arena.insert(Term::BoxIntro {
+                    ty: arm_type,
+                    value: body,
+                });
+            }
             for binder in added.iter().rev() {
                 body = self.signature.arena.insert(Term::Lambda {
                     domain: binder.ty,
@@ -448,7 +470,7 @@ impl Converter<'_, '_> {
             }
             branches[at] = Some(body);
         }
-        let motive_body = shift(&mut self.signature.arena, result, 0, 1);
+        let motive_body = shift(&mut self.signature.arena, motive_result, 0, 1);
         let motive = self.signature.arena.insert(Term::Lambda {
             domain: ty,
             body: motive_body,
@@ -461,14 +483,17 @@ impl Converter<'_, '_> {
             );
         }
         arguments.push(subject);
-        let domains = scope.iter().map(|binder| binder.ty).collect::<Vec<_>>();
-        let motive_level = self.domain_level(id, index(id, levels.len())?, &domains, result)?;
         let mut eliminator_levels = sum.levels;
-        eliminator_levels.push(motive_level);
+        eliminator_levels.push(result_sort.level());
         let eliminator = self.signature.arena.insert(Term::Constant {
             declaration: sum.first + 1 + count as u32,
             levels: eliminator_levels,
         });
-        Ok(self.signature.arena.apply_arguments(eliminator, &arguments))
+        let application = self.signature.arena.apply_arguments(eliminator, &arguments);
+        Ok(if strict {
+            self.open_strict_result(result, motive_result, application)
+        } else {
+            application
+        })
     }
 }
