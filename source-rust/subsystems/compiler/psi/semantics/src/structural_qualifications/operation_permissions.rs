@@ -242,59 +242,37 @@ impl<'a> Permissions<'a> {
         machine: MachineId,
         origin: &DescriptorSourceOrigin,
     ) -> Judged<DescriptorContentsQuery> {
-        match origin {
+        let storage;
+        let (query, projection) = match origin {
             DescriptorSourceOrigin::IncomingSlot(location) => {
-                Ok(DescriptorContentsQuery::from_location(location))
+                return Ok(DescriptorContentsQuery::from_location(location));
             }
-            DescriptorSourceOrigin::IncomingContents { query, projection } => {
-                let root = *self
-                    .descriptor(machine)?
-                    .place_types
-                    .get(&query.root)
-                    .ok_or_else(|| {
-                        failure(
-                            machine,
-                            "the compiler cannot identify this argument's value type",
-                        )
-                    })?;
-                query
-                    .projected(&self.module.types.structural_types, root, projection)
-                    .ok_or_else(|| {
-                        failure(
-                            machine,
-                            "the compiler cannot identify which part of this argument is used",
-                        )
-                    })
-            }
+            DescriptorSourceOrigin::IncomingContents { query, projection } => (query, projection),
             DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
                 source,
                 projection,
-            }) if projection.exact
-                && !projection.indirect
-                && projection.window.is_none()
-                && projection.captured_at.is_none() =>
-            {
-                let root = *self
-                    .descriptor(machine)?
-                    .place_types
-                    .get(source)
-                    .ok_or_else(|| {
-                        failure(machine, "memory access backing has no declared carrier")
-                    })?;
-                crate::descriptor_results::descriptor_contents_query(
-                    &self.module.types.structural_types,
-                    *source,
-                    root,
-                    &projection.path,
-                    None,
-                )
-                .ok_or_else(|| failure(machine, "memory access backing path is unresolved"))
+            }) => {
+                storage = DescriptorContentsQuery {
+                    root: *source,
+                    steps: Vec::new(),
+                };
+                (&storage, projection)
             }
-            _ => Err(failure(
-                machine,
-                "memory access backing or invocation scope is unresolved",
-            )),
-        }
+            _ => {
+                return Err(failure(
+                    machine,
+                    "memory access backing or invocation scope is unresolved",
+                ));
+            }
+        };
+        let root = *self
+            .descriptor(machine)?
+            .place_types
+            .get(&query.root)
+            .ok_or_else(|| failure(machine, "memory access backing has no declared carrier"))?;
+        query
+            .projected(&self.module.types.structural_types, root, projection)
+            .ok_or_else(|| failure(machine, "memory access backing path is unresolved"))
     }
 
     fn callers(&mut self, subject: &Subject) -> Judged<Vec<Subject>> {

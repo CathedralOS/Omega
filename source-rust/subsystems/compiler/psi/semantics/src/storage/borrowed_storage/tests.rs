@@ -25,7 +25,16 @@ fn case_write_addresses_remain_exact_without_narrowing_alias_bounds() {
         "case payloads overlay the same storage"
     );
     assert_eq!(left.written_storage_path(), path(1));
+    assert_eq!(
+        left.projection.static_access_path().as_deref(),
+        Some(path(1).as_slice())
+    );
+    assert_eq!(
+        right.projection.static_access_path().as_deref(),
+        Some(path(2).as_slice())
+    );
     left.projection.forget_address();
+    assert!(left.projection.static_access_path().is_none());
     assert_eq!(
         left.written_storage_path(),
         left.projection.path,

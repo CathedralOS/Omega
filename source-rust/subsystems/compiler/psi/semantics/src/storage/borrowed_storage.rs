@@ -476,6 +476,31 @@ impl Projection {
         Some(result)
     }
 
+    /// Access rules name the field that an operation uses. A case payload
+    /// retains this address even though its alias bound includes the whole sum.
+    pub(crate) fn static_access_path(
+        &self,
+    ) -> Option<std::borrow::Cow<'_, [StructuralPathSegment]>> {
+        if self.indirect || self.window.is_some() || self.captured_at.is_some() {
+            return None;
+        }
+        if self.exact {
+            return Some(std::borrow::Cow::Borrowed(&self.path));
+        }
+        let path = self.captured_storage_path()?;
+        path.iter()
+            .all(|step| {
+                matches!(
+                    step,
+                    StructuralPathSegment::Field(_)
+                        | StructuralPathSegment::Case(_)
+                        | StructuralPathSegment::FixedIndex(_)
+                        | StructuralPathSegment::RepresentationView { .. }
+                )
+            })
+            .then_some(std::borrow::Cow::Owned(path))
+    }
+
     /// A window changes the origin of an index but preserves its element
     /// type. Its selections can inventory carriers without identifying a
     /// physical location. The depth of the last window distinguishes a
