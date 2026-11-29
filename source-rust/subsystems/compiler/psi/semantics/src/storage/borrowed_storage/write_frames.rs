@@ -41,18 +41,23 @@ pub fn inferred_write_frames(
     derive_write_frames(module, &|_| true, &|_| Ok(()))
 }
 
-/// Infer write frames only for machines whose signature can receive borrowed
-/// storage or native addresses. Callers never consult a published write frame
-/// for a machine with no structural parameters and no tracked native addresses.
+/// Borrowed storage and native addresses need write frames at executable
+/// calls. A contract applying a selected operation also needs a frame: the
+/// receiver checks that the operation writes nothing, even for scalar inputs.
 pub fn inferred_published_write_frames(
     module: &terminal_psi::TerminalModule,
+    selected_operations: impl Iterator<Item = MachineId>,
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
+    let mut operations: Vec<_> = selected_operations.collect();
+    operations.sort_unstable();
+    operations.dedup();
     let tracks_native_addresses = crate::storage::native_borrows::tracks_native_addresses(module);
     derive_write_frames(
         module,
         &|machine| {
             !machine.structural_parameters.is_empty()
                 || (tracks_native_addresses && !machine.parameters.is_empty())
+                || operations.binary_search(&machine.id).is_ok()
         },
         &|_| Ok(()),
     )
