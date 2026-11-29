@@ -15,7 +15,7 @@ use terminal_psi::{
 pub fn checked_returns(
     module: &TerminalModule,
     machine: &TerminalMachine,
-) -> Result<Vec<(usize, Vec<ClaimId>)>, &'static str> {
+) -> Result<Vec<(usize, Vec<ClaimId>)>, super::ConservationRefusal> {
     checked_returns_with(module, None, machine)
 }
 
@@ -25,7 +25,7 @@ pub fn checked_returns(
 pub fn checked_returns_in(
     analyses: &crate::module_analyses::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
-) -> Result<Vec<(usize, Vec<ClaimId>)>, &'static str> {
+) -> Result<Vec<(usize, Vec<ClaimId>)>, super::ConservationRefusal> {
     checked_returns_with(analyses.module(), Some(analyses), machine)
 }
 
@@ -33,13 +33,15 @@ fn checked_returns_with(
     module: &TerminalModule,
     analyses: Option<&crate::module_analyses::ModuleAnalyses<'_>>,
     machine: &TerminalMachine,
-) -> Result<Vec<(usize, Vec<ClaimId>)>, &'static str> {
+) -> Result<Vec<(usize, Vec<ClaimId>)>, super::ConservationRefusal> {
     let mut proved = Vec::new();
     let mut origins = ancestry::OriginTraversal::unchanged_content().with_analyses(analyses);
     for (ordinal, clause) in machine.ensures.iter().enumerate() {
         if let Proposition::ContentConservation(law) = &clause.proposition {
             let input = if super::partition::is_partition(law) {
-                super::partition::checked_return(module, machine, law)?.inputs
+                super::partition::checked_return(module, machine, law)
+                    .map_err(|failure| failure.at(clause.obligation))?
+                    .inputs
             } else {
                 vec![forwarded_projection(module, machine, law, &mut origins)?]
             };

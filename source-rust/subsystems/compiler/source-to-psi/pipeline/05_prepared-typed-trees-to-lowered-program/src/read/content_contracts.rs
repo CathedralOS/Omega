@@ -68,6 +68,7 @@ impl Program<'_> {
             algebra,
             left,
             right,
+            text: self.clause_text(scope.slots, *expression),
         }))
     }
 

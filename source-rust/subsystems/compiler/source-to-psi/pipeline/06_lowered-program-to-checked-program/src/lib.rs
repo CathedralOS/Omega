@@ -1151,7 +1151,15 @@ fn check_prepared_machine(
         terminal_semantics::content_transformations::forwarding::checked_returns_in(
             analyses, lowered,
         )
-        .map_err(|detail| refusal(RefusalReason::Unestablished, id, Construct::Machine, detail))?;
+        .map_err(|failure| match failure.unproved {
+            Some(obligation) => unproved_conservation(id, obligation, failure.detail),
+            None => refusal(
+                RefusalReason::Unestablished,
+                id,
+                Construct::Machine,
+                failure.detail,
+            ),
+        })?;
     let mut knowledge = KnowledgeIndex::new(graph, tables)?;
     let has_call_congruence = tables
         .knowledge
@@ -3218,6 +3226,15 @@ fn goal<'a>(
     )?;
     concrete(tables, id, Construct::Obligation(obligation), &goal)?;
     Ok(goal)
+}
+
+fn unproved_conservation(machine: MachineId, obligation: ObligationId, detail: &str) -> Refusal {
+    refusal(
+        RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
+        machine,
+        Construct::Obligation(obligation),
+        detail,
+    )
 }
 
 /// Refuses a proposition that names a value of a type parameter.

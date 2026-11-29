@@ -219,12 +219,44 @@ fn two_input_extents_can_be_repartitioned_into_two_new_extents() {
     let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
     assert_eq!(saved.to_bytes(), bytes);
 
+    // Remove the geometric premises in the received machine. Its ordinary
+    // return proof must identify the same law that its checked casts require.
+    let mut module = saved.semantic_module().clone();
+    let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = module.entry else {
+        panic!("redistribute has a machine entry")
+    };
+    let machine = module
+        .machines
+        .iter_mut()
+        .find(|machine| machine.id == entry)
+        .unwrap();
+    let obligation = machine
+        .ensures
+        .iter()
+        .find(|clause| {
+            matches!(
+                clause.proposition,
+                semantic_vocabulary::Proposition::ContentConservation(_)
+            )
+        })
+        .unwrap()
+        .obligation;
+    machine.contract.requires.clear();
+    let refusal = terminal_semantics::content_transformations::forwarding::checked_returns(
+        &module,
+        module.machine(entry).unwrap(),
+    )
+    .unwrap_err();
+    assert_eq!(refusal.unproved, Some(obligation));
+
     for start in [1, 3] {
         let changed = source.replace("base: 2, length: 6", &format!("base: {start}, length: 6"));
         let (output, report) =
             program::invoke(&changed, &["psi", "inspect", "--machine", "redistribute"]);
         assert!(
-            !output.status.success() && report.contains("interval pieces"),
+            !output.status.success()
+                && report.contains("interval pieces")
+                && report.contains("no proof found"),
             "{report}"
         );
     }
@@ -560,11 +592,29 @@ fn counted_exchange_preserves_the_total_and_the_distinct_claims() {
     let (output, report) = program::invoke(source, &inspect);
     assert!(output.status.success(), "{report}");
 
+    // The content law is written first, while the published contract holds
+    // ordinary guarantees before content laws. Refusals name the authored law.
+    let mixed = source
+        .replace("ensures |proof|", "ensures\n    |proof|")
+        .replace(
+            "Owned::measure(@result.high)))",
+            "Owned::measure(@result.high))),\n    result.low.count == 2u64",
+        );
+    let (output, report) = program::invoke(&mixed, &inspect);
+    assert!(output.status.success(), "{report}");
+    let law_line = mixed
+        .lines()
+        .position(|line| line.contains("|proof|::Identity"))
+        .unwrap()
+        + 1;
     for magnitude in [5, 7] {
-        let wrong = source.replace("count: 6u64", &format!("count: {magnitude}u64"));
+        let wrong = mixed.replace("count: 6u64", &format!("count: {magnitude}u64"));
         let (output, report) = program::invoke(&wrong, &inspect);
         assert!(
-            !output.status.success() && report.contains("total magnitude"),
+            !output.status.success()
+                && report.contains("total magnitude")
+                && report.contains("no proof found")
+                && report.contains(&format!("main.omg:{law_line}:")),
             "{report}"
         );
     }

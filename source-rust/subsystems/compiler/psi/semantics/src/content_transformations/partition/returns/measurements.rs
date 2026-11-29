@@ -1,6 +1,6 @@
 //! Project the owned occurrences on either side of a conservation law.
 use super::{Bounds, Checked, Flow, Record, Term, checked};
-use crate::content_transformations::partition::intervals::Interval;
+use crate::content_transformations::partition::{Failure, intervals::Interval};
 use semantic_vocabulary::{ContentProjectionExpression, ContentProjectionScalar, IntegerValue};
 use std::cmp::Ordering;
 use terminal_psi::TerminalModule;
@@ -53,7 +53,7 @@ impl<'a> Measurements<'a> {
         Ok(())
     }
 
-    pub(super) fn conserve(&self, returned: &Self, bounds: &Bounds) -> Checked<()> {
+    pub(super) fn conserve(&self, returned: &Self, bounds: &Bounds) -> Result<(), Failure> {
         match (self, returned) {
             (
                 Self::Intervals { values: inputs, .. },
@@ -71,19 +71,24 @@ impl<'a> Measurements<'a> {
                     let zero = Term::literal(IntegerValue::Unsigned(0));
                     values.iter().try_fold(zero.clone(), |total, magnitude| {
                         if !natural(bounds, magnitude, &zero)? {
-                            return Err("counted content requires a proof-natural magnitude for each occurrence");
+                            return Err(Failure::Unproved(
+                                "counted content requires a proof-natural magnitude for each occurrence",
+                            ));
                         }
                         checked(Term::Add(Box::new(total), Box::new(magnitude.clone())))
+                            .map_err(Failure::from)
                     })
                 };
                 if bounds.compare(&sum(inputs)?, &sum(outputs)?)? != Some(Ordering::Equal) {
-                    return Err(
+                    return Err(Failure::Unproved(
                         "counted content does not preserve the total magnitude in its unit",
-                    );
+                    ));
                 }
                 Ok(())
             }
-            _ => Err("partition changes content algebra across the return"),
+            _ => Err(Failure::Invalid(
+                "partition changes content algebra across the return",
+            )),
         }
     }
 }

@@ -1,4 +1,5 @@
 //! Prove equality of disjoint unions of half-open intervals.
+use super::Failure;
 use semantic_vocabulary::IntegerMathTerm as Term;
 use std::collections::{BTreeMap, BTreeSet};
 use std::{cell::Cell, cmp::Ordering, rc::Rc};
@@ -122,11 +123,11 @@ impl Bounds {
         Ok(false)
     }
 
-    fn nonempty<'a>(&self, intervals: &'a [Interval]) -> Result<Vec<&'a Interval>, &'static str> {
+    fn nonempty<'a>(&self, intervals: &'a [Interval]) -> Result<Vec<&'a Interval>, Failure> {
         let mut result = Vec::new();
         for interval @ (start, end) in intervals {
             if !self.ordered(start, end)? {
-                return Err("interval endpoints are not ordered");
+                return Err(Failure::Unproved("interval endpoints are not ordered"));
             }
             // An empty interval contributes no points, whatever its stored base.
             if self.compare(start, end)? != Some(Ordering::Equal) {
@@ -151,7 +152,7 @@ impl Bounds {
         &self,
         inputs: &[Interval],
         outputs: &[Interval],
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), Failure> {
         let inputs = self.nonempty(inputs)?;
         let outputs = self.nonempty(outputs)?;
         let (shorter, longer) = if inputs.len() <= outputs.len() {
@@ -161,7 +162,9 @@ impl Bounds {
         };
         // Equal coverage multiplicities transfer disjointness from either side.
         if !self.disjoint(shorter)? && !self.disjoint(longer)? {
-            return Err("interval pieces overlap or leave an unproved gap");
+            return Err(Failure::Unproved(
+                "interval pieces overlap or leave an unproved gap",
+            ));
         }
         // Coverage rises by one at a start and falls by one at an end. Match the
         // signed endpoints of input minus output. Every match cancels exactly
@@ -187,7 +190,9 @@ impl Bounds {
             if let Some(index) = matched {
                 falls.swap_remove(index);
             } else if unmatched {
-                return Err("interval pieces overlap or leave an unproved gap");
+                return Err(Failure::Unproved(
+                    "interval pieces overlap or leave an unproved gap",
+                ));
             } else {
                 unmatched = true;
             }
@@ -199,7 +204,9 @@ impl Bounds {
             && self.compare(&total_length(&inputs)?, &total_length(&outputs)?)?
                 != Some(Ordering::Equal)
         {
-            return Err("interval pieces do not reach the whole endpoint");
+            return Err(Failure::Unproved(
+                "interval pieces do not reach the whole endpoint",
+            ));
         }
         Ok(())
     }

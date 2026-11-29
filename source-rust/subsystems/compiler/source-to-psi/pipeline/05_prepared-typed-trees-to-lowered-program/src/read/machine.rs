@@ -626,7 +626,29 @@ impl<'t> Program<'t> {
         elaboration.names = Default::default();
         elaboration.value_parameters = Default::default();
         elaboration.value_arguments = Default::default();
-        for (_, row) in self.machine_rows.iter_mut() {
+        for (id, row) in self.machine_rows.iter_mut() {
+            // Content guarantees follow ordinary ones in the published contract.
+            // Assemble their source text once from the final signature, then bind
+            // every published guarantee obligation to its authored source span.
+            if let Some(signature) = self.signatures.get(id) {
+                row.context.names.ensures.extend(
+                    signature
+                        .content_ensures
+                        .iter()
+                        .map(|equation| equation.text.clone()),
+                );
+            }
+            if let Some(machine) = elaboration.module.machine(id)
+                && let Some(sources) = elaboration.sources.get_mut(id)
+            {
+                for (guarantee, text) in machine.ensures.iter().zip(&row.context.names.ensures) {
+                    if let Some(span) = text.source
+                        && let Some(origin) = sources.obligations.get_mut(guarantee.obligation)
+                    {
+                        *origin = terminal_check_tables::program::SourceOrigin::of(span);
+                    }
+                }
+            }
             elaboration
                 .names
                 .push(std::mem::take(&mut row.context.names));

@@ -130,6 +130,34 @@ impl<'a> Exchange<'a> {
     }
 }
 
+/// A conservation proof can be well formed without establishing its equation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Failure {
+    Unproved(&'static str),
+    Invalid(&'static str),
+}
+
+impl Failure {
+    pub(super) fn at(
+        self,
+        obligation: semantic_vocabulary::ObligationId,
+    ) -> super::ConservationRefusal {
+        match self {
+            Self::Unproved(detail) => super::ConservationRefusal {
+                detail,
+                unproved: Some(obligation),
+            },
+            Self::Invalid(detail) => detail.into(),
+        }
+    }
+}
+
+impl From<&'static str> for Failure {
+    fn from(detail: &'static str) -> Self {
+        Self::Invalid(detail)
+    }
+}
+
 pub(crate) type Casts = std::collections::BTreeSet<(EdgeId, PlaceId, StructuralDomainId)>;
 
 pub(super) struct Proof {
@@ -142,13 +170,14 @@ pub(super) struct Proof {
 pub(crate) fn checked_casts(
     module: &TerminalModule,
     machine: &TerminalMachine,
-) -> Result<Casts, &'static str> {
+) -> Result<Casts, super::ConservationRefusal> {
     let mut casts = Casts::new();
     for clause in &machine.ensures {
         if let Proposition::ContentConservation(law) = &clause.proposition
             && is_partition(law)
         {
-            let proof = checked_return(module, machine, law)?;
+            let proof = checked_return(module, machine, law)
+                .map_err(|failure| failure.at(clause.obligation))?;
             casts.extend(
                 proof
                     .arrivals
@@ -169,7 +198,7 @@ pub(super) fn checked_return(
     module: &TerminalModule,
     machine: &TerminalMachine,
     law: &ContentConservation,
-) -> Result<Proof, &'static str> {
+) -> Result<Proof, Failure> {
     let exchange = Exchange::read(law)
         .ok_or("partition requires one owned projection between inputs and returned pieces")?;
     let projection = exchange.projection;
@@ -213,7 +242,7 @@ pub(super) fn checked_return(
     if inputs.windows(2).any(|pair| pair[0] == pair[1])
         || claims.windows(2).any(|pair| pair[0] == pair[1])
     {
-        return Err("partition consumes the same entry claim more than once");
+        return Err("partition consumes the same entry claim more than once".into());
     }
     let owner = domain
         .content_projection
@@ -227,7 +256,7 @@ pub(super) fn checked_return(
     let mut canonical = std::collections::BTreeSet::new();
     for subject in exchange.outputs {
         if subject.root != result.place {
-            return Err("partition changes its returned subject");
+            return Err("partition changes its returned subject".into());
         }
         let path = super::structural_path(
             module.types.structural_types.iter(),
@@ -243,7 +272,7 @@ pub(super) fn checked_return(
         )
         .ok_or("partition output must be a static structural place")?;
         if carrier.id != domain.carrier || !canonical.insert(field) {
-            return Err("partition requires distinct results of the exact input carrier");
+            return Err("partition requires distinct results of the exact input carrier".into());
         }
         output.push(path);
     }
@@ -267,7 +296,7 @@ pub(super) fn checked_return(
             .collect::<std::collections::BTreeSet<_>>()
             != declared
     {
-        return Err("partition must cover every returned occurrence of its domain");
+        return Err("partition must cover every returned occurrence of its domain".into());
     }
     let arrivals = returns::check(module, machine, &inputs, &output, &owner.expression)?;
     Ok(Proof {
