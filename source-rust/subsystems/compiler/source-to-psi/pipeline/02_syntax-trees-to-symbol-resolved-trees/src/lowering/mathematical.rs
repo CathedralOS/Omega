@@ -164,7 +164,9 @@ fn lower_mathematical_type(
             domain,
             codomain,
         } => MathematicalType::Arrow {
-            binder: binder.as_ref().map(|value| lower_name(syntax, value)),
+            binder: binder
+                .as_ref()
+                .map(|value| (lower_name(syntax, value), SymbolHandle::invalid())),
             domain: lower_mathematical_type(lowerer, syntax, *domain)?,
             codomain: lower_mathematical_type(lowerer, syntax, *codomain)?,
         },

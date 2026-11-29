@@ -322,3 +322,33 @@ fn induction_uses_the_named_law_at_its_recursive_child() {
         );
     }
 }
+
+#[test]
+fn a_strict_result_fold_uses_the_proof_at_its_recursive_child() {
+    let source = include_str!(
+        "../../tests/fixtures/named_mathematical_definitions/pass/strict_fold/main.omg"
+    );
+    verified_law(source, "fold_cons", 2);
+
+    // Proof irrelevance concerns the two proofs of P. It cannot identify
+    // arbitrary observations of those proofs with a chosen data value.
+    let false_law = source.replace(
+        "observe(step(head, fold::<A, P>(base, step, tail)))",
+        "head",
+    );
+    let verdicts = judged(&false_law, &[]);
+    let law = super::seq_laws::unproved(&verdicts);
+    assert_eq!(law.machine, "fold_cons");
+    assert!(law.detail.contains("no available equality"));
+
+    // Boxing cannot turn a value at an unrelated type into evidence of P.
+    let invalid = source.replace("step(head, fold::<A, P>(base, step, tail))\n", "head\n");
+    let verdicts = judged(&invalid, &[]);
+    let law = super::seq_laws::unproved(&verdicts);
+    assert_eq!(law.machine, "fold");
+    assert_eq!(
+        law.cause,
+        terminal_check_tables::UnprovedCause::KernelRefused
+    );
+    assert!(law.detail.contains("TypeMismatch"));
+}

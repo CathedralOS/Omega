@@ -20,6 +20,37 @@ fn copy_directory(source: &Path, destination: &Path) {
 }
 
 #[test]
+fn check_prints_each_activations_log_once_in_order() {
+    let sample = support::repository_root().join("samples/cli/probes/build_log_observability");
+    let output = project::omega(
+        &sample,
+        &[
+            "--check",
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "--build-input",
+            "dependency",
+            "build.omg",
+        ],
+    );
+    let (success, stderr) = project::status(&output);
+    assert!(success, "{stderr}");
+    let observed: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.ends_with("activation observed"))
+        .collect();
+    assert_eq!(
+        observed,
+        [
+            "requester: activation observed",
+            "dependency: activation observed"
+        ]
+    );
+}
+
+#[test]
 fn build_files_retain_their_paths_aliases_and_checked_scope() {
     let temp = TemporaryDirectory::create("installed-build-files", false).unwrap();
     let project = temp.path().join("app");
@@ -46,11 +77,12 @@ machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "checks" };
     transition |left|::score() == 3u32 && |right|::score() == 18u32 {
         true -> BuildLog::write_line(@mutable builder.log, "read both"),
-        _ -> duplicate(builder)
+        _ -> different_score(builder)
     }
 }
-machine duplicate(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Package { name: "duplicate" };
+machine different_score(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "different" };
+    BuildLog::write_line(@mutable builder.log, "different score");
 }"#;
     let main = "public machine answer() -> u32 { 42 }";
     let check = |build: &str, main: &str| {
@@ -69,8 +101,18 @@ machine duplicate(builder: @mutable BuildPlan) {
     };
     let (ok, reason) = check(build, main);
     assert!(ok, "{reason}");
+    assert_eq!(
+        reason.lines().filter(|line| *line == "read both").count(),
+        1,
+        "{reason}"
+    );
     let (ok, reason) = check(&build.replace("== 18u32", "== 17u32"), main);
-    assert!(!ok && reason.contains("more than once"), "{reason}");
+    assert!(ok, "{reason}");
+    assert!(
+        reason.lines().any(|line| line == "different score"),
+        "{reason}"
+    );
+    assert!(!reason.lines().any(|line| line == "read both"), "{reason}");
     let (ok, reason) = check(&build.replace("|right|::score()", "inner_value()"), main);
     assert!(
         !ok && reason.contains("no visible declaration in its source scope"),

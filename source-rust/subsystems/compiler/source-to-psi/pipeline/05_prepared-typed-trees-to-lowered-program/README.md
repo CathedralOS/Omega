@@ -11,6 +11,8 @@ what it supports is refused. To check a source program without running its
 Build, see
 [Running the checker on a source program](../06_lowered-program-to-checked-program/README.md#running-the-checker-on-a-source-program).
 
+A mathematical proof parameter may take dependent arguments. Lowering binds the resolved arrow symbol while reading the codomain and applies a relation to the authored terms in order. The kernel checks each premise against that relation at those exact arguments.
+
 A conformance witness can call a mutable helper whose body also belongs to the
 Product root. When the helper has fixed entry conditions and ordinary
 loan-free writable storage, lowering can keep its body in the root alone.
@@ -48,6 +50,11 @@ it calls itself on the field at the same universe, type and remaining arguments.
 Recursion follows the fields of the original data declaration. Instantiating
 a payload with the same sum at a smaller type argument, as in
 `Option<Option<T>>`, preserves each layer’s constructor and payload type.
+
+When a match returns a proof of a strict proposition, its constructor branches
+produce boxed proofs at the proposition's declared level. A recursive branch
+opens the boxed hypothesis to obtain the proof for its child. The match opens
+the final box to return the original strict result. [Strict elimination](../../../../../../wiki/spec/proofs/inductive_profile.md#primitive-rules)
 
 A theorem can inspect an erased sum to prove that two inductive values are
 equal or to prove a proposition about arbitrary mathematical functions.

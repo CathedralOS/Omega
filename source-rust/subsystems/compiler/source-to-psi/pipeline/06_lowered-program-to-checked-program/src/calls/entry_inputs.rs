@@ -92,6 +92,8 @@ pub(crate) fn infer(
                 scope.require(id, predicate, &sites, activity)?;
             }
         }
+        let (reusable, invalidated) = scope.take_reusable_analyses();
+        let reusable_slot = std::sync::Mutex::new(Some((reusable, invalidated)));
         let analyses = std::sync::OnceLock::new();
         let width = if workers > 1 && activity.has_full_search_allowance() {
             wave_len
@@ -104,6 +106,7 @@ pub(crate) fn infer(
             let result = describe_calls(
                 scope,
                 &analyses,
+                &reusable_slot,
                 *id,
                 &sites,
                 false,
@@ -118,6 +121,13 @@ pub(crate) fn infer(
         } else {
             batch.par_iter().with_max_len(1).map(describe).collect()
         };
+        if let Some(Ok(analyses)) = analyses.into_inner() {
+            scope.put_reusable_analyses(analyses.into_reusable());
+        } else if let Some((reusable, invalidated)) =
+            reusable_slot.into_inner().expect("unpoisoned")
+        {
+            scope.restore_reusable_analyses(reusable, invalidated);
+        }
         for (_, searched) in &mut results {
             activity.record_continuation_work(searched);
         }
@@ -161,6 +171,12 @@ fn input_requirement(
 fn describe_calls<'module>(
     scope: &'module crate::ReplayScope<'_>,
     analyses: &std::sync::OnceLock<crate::InferenceAnalyses<'module>>,
+    reusable_slot: &std::sync::Mutex<
+        Option<(
+            Option<terminal_semantics::ReusableModuleAnalyses>,
+            Vec<usize>,
+        )>,
+    >,
     id: MachineId,
     sites: &CallSites,
     recursive: bool,
@@ -197,7 +213,19 @@ fn describe_calls<'module>(
     let mut tables = original.clone();
     let (_, arrivals) = with_prepared_machine(
         scope.formed(),
-        Some(analyses.get_or_init(|| scope.formed().analyses())),
+        Some(analyses.get_or_init(|| {
+            let (reusable, invalidated) = reusable_slot
+                .lock()
+                .expect("unpoisoned")
+                .take()
+                .unwrap_or((None, Vec::new()));
+            crate::ReplayScope::build_analyses(
+                &elaboration.module,
+                &elaboration.nominal_calls,
+                reusable,
+                &invalidated,
+            )
+        })),
         id,
         &mut tables,
         inhabitation,
@@ -1399,11 +1427,11 @@ pub(crate) fn require(
     predicate: Proposition,
     sites: &CallSites,
     activity: &mut crate::ProofSearchActivity,
-) -> Checked<()> {
+) -> Checked<Vec<MachineId>> {
     // An inferred condition becomes a premise for later callers in this
     // pass. Its arithmetic must form before publishing that new contract.
     let Some(predicate) = formed(elaboration, callee, predicate, activity)? else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     // Formation can retain a subset of the proposed conjunction. Publish its
     // wire order even when proof search grouped candidates in structural order.
@@ -1450,8 +1478,10 @@ pub(crate) fn require(
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
     keyed.dedup_by(|left, right| left.0 == right.0);
     let clauses: Vec<_> = keyed.into_iter().map(|(_, clause)| clause).collect();
+    let mut changed = Vec::new();
     if clauses != previous {
         changed_contracts.insert(callee);
+        changed.push(callee);
         target.contract.requires.clone_from(&clauses);
     }
     // Only a newly inserted clause belongs to this inference. An identical
@@ -1721,7 +1751,7 @@ pub(crate) fn require(
     // and the existing arrival judgment checks every edge before using it.
     let heads = terminal_check_tables::row(&sites.heads, callee, callee, Construct::Machine)?;
     if heads.is_empty() {
-        return Ok(());
+        return Ok(changed);
     }
     let invariants = &mut elaboration.module.proofs.scalar_block_invariants;
     invariants.sort_by_key(|row| (row.machine, row.header));
@@ -1795,10 +1825,12 @@ pub(crate) fn require(
             )?;
             if combined != invariant.predicate {
                 changed_contracts.insert(head.caller);
+                changed.push(head.caller);
                 invariant.predicate = combined;
             }
         } else {
             changed_contracts.insert(head.caller);
+            changed.push(head.caller);
             added.push(terminal_psi::ScalarBlockInvariant {
                 machine: head.caller,
                 header: head.block,
@@ -1809,5 +1841,5 @@ pub(crate) fn require(
     }
     invariants.extend(added);
     invariants.sort_by_key(|row| (row.machine, row.header));
-    Ok(())
+    Ok(changed)
 }

@@ -57,12 +57,23 @@ for a user-selected comparison.
 The reference primitive decision can establish equality of polynomials over
 one fixed wrapping carrier by reconstructing their difference modulo
 `2^width`. Every value, literal, and wrapping addition, subtraction, or
-multiplication retains that exact carrier. The bounded decision accepts only
+multiplication retains that exact carrier. Complement of a word is the residue
+`-1 - x` in this ring. The bounded decision accepts only
 a zero polynomial; a nonzero form establishes neither disequality nor order.
 It cannot erase a policy, cancel a nonunit coefficient, or supply a ranking
 argument. Its independently re-decided conclusion uses the existing primitive
 decision bridge into the mathematical core; wrapping operations retain their
 policy-specific denotation.
+
+## Bounded bitwise equality
+
+A primitive equality decision can establish same-width AND, OR, XOR and
+complement equations over a single fixed integer carrier. Each bit of the
+result depends only on the input bits at that position. The receiver checks
+all Boolean assignments to distinct terms, evaluating the whole word on each
+row so every position retains its literal mask. Repeated occurrences of an
+atom must name the same typed term. The decision can prove equality only when
+both results agree at all positions on every row within its work limit.
 
 ## Canonical scalar goals
 

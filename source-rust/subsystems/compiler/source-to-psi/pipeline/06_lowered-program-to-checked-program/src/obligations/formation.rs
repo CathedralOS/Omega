@@ -31,6 +31,8 @@ pub struct ReplayScope<'a> {
     pub(crate) changed_contracts: arena::IdSet<MachineId>,
     callers: arena::IdTable<MachineId, Vec<MachineId>>,
     structures: Option<crate::MachineStructures>,
+    reusable_analyses: Option<terminal_semantics::ReusableModuleAnalyses>,
+    invalidated_analyses: Vec<usize>,
     elaboration: &'a mut terminal_check_tables::program::Elaboration,
     pub(crate) inferred_calls: crate::entry_inputs::InferredCalls,
     pub(crate) inferred_results: Vec<(MachineId, u32, terminal_psi::ContractClause)>,
@@ -253,6 +255,8 @@ pub fn prepare_replay<'source>(
         callers,
         changed_contracts: arena::IdSet::new(),
         structures: Some(structures),
+        reusable_analyses: None,
+        invalidated_analyses: Vec::new(),
         elaboration,
         inferred_calls: Default::default(),
         inferred_results: Vec::new(),
@@ -294,8 +298,7 @@ impl<'a> FormedModule<'a> {
     }
 
     pub(crate) fn analyses(self) -> crate::InferenceAnalyses<'a> {
-        terminal_semantics::ModuleAnalyses::new(self.module)
-            .map(|analyses| analyses.with_nominal_calls(self.nominal_calls))
+        ReplayScope::build_analyses(self.module, self.nominal_calls, None, &[])
     }
 
     pub(crate) fn nominal_calls(self) -> &'a [terminal_psi::generic_calls::NominalCallType] {
@@ -324,6 +327,18 @@ impl ReplayScope<'_> {
         self.callers.get(machine).map_or(&[], Vec::as_slice)
     }
 
+    fn discard_contract_facts_for_machine(&mut self, id: MachineId) {
+        if let Some(structures) = &mut self.structures
+            && let Some(Ok(row)) = structures.get_mut(id)
+        {
+            row.inputs.take();
+            row.structure.join_plan.discard_checked();
+        }
+        if let Ok(slot) = usize::try_from(id.get() - 1) {
+            self.invalidated_analyses.push(slot);
+        }
+    }
+
     /// A contract can change the scalar facts of a borrowed slice, even across
     /// several calls. A copied loop head can also acquire a new invariant after
     /// its call became a jump. Recheck both against the new module.
@@ -336,6 +351,9 @@ impl ReplayScope<'_> {
                     row.inputs.take();
                     row.structure.join_plan.discard_checked();
                 }
+                if let Ok(slot) = usize::try_from(id.get() - 1) {
+                    self.invalidated_analyses.push(slot);
+                }
             }
         }
     }
@@ -347,8 +365,55 @@ impl ReplayScope<'_> {
                     row.inputs.take();
                     row.structure.join_plan.discard_checked();
                 }
+                if let Ok(slot) = usize::try_from(id.get() - 1) {
+                    self.invalidated_analyses.push(slot);
+                }
             }
         }
+    }
+
+    pub(crate) fn take_reusable_analyses(
+        &mut self,
+    ) -> (
+        Option<terminal_semantics::ReusableModuleAnalyses>,
+        Vec<usize>,
+    ) {
+        let reusable = self.reusable_analyses.take();
+        let mut invalidated = std::mem::take(&mut self.invalidated_analyses);
+        invalidated.sort_unstable();
+        invalidated.dedup();
+        (reusable, invalidated)
+    }
+
+    pub(crate) fn put_reusable_analyses(
+        &mut self,
+        reusable: terminal_semantics::ReusableModuleAnalyses,
+    ) {
+        self.reusable_analyses = Some(reusable);
+    }
+
+    pub(crate) fn restore_reusable_analyses(
+        &mut self,
+        reusable: Option<terminal_semantics::ReusableModuleAnalyses>,
+        invalidated: Vec<usize>,
+    ) {
+        self.reusable_analyses = reusable;
+        self.invalidated_analyses.extend(invalidated);
+    }
+
+    pub(crate) fn build_analyses<'m>(
+        module: &'m TerminalModule,
+        nominal_calls: &'m [terminal_psi::generic_calls::NominalCallType],
+        reusable: Option<terminal_semantics::ReusableModuleAnalyses>,
+        invalidated: &[usize],
+    ) -> crate::InferenceAnalyses<'m> {
+        match reusable {
+            Some(reusable) => {
+                terminal_semantics::ModuleAnalyses::from_reusable(module, reusable, invalidated)
+            }
+            None => terminal_semantics::ModuleAnalyses::new(module),
+        }
+        .map(|analyses| analyses.with_nominal_calls(nominal_calls))
     }
 
     pub(crate) fn source(&self) -> &terminal_check_tables::program::Elaboration {
@@ -409,9 +474,11 @@ impl ReplayScope<'_> {
         sites: &crate::entry_inputs::CallSites,
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
-        // This publisher forms the proposed contract before changing it.
-        self.discard_contract_facts_for(callee);
-        crate::entry_inputs::require(
+        // Adding a callee `requires` clause only changes the callee's entry
+        // knowledge and any copied loop head that receives a new
+        // `ScalarBlockInvariant`. Ordinary callers only gain a `CallRequirement`
+        // obligation and keep their cached `MachineProofInputs` and `JoinPlan`.
+        let changed = crate::entry_inputs::require(
             self.elaboration,
             &mut self.inferred_calls,
             &mut self.changed_contracts,
@@ -419,7 +486,11 @@ impl ReplayScope<'_> {
             predicate,
             sites,
             activity,
-        )
+        )?;
+        for id in changed {
+            self.discard_contract_facts_for_machine(id);
+        }
+        Ok(())
     }
 
     pub(crate) fn summarize(
@@ -469,8 +540,16 @@ impl ReplayScope<'_> {
         crate::entry_inputs::InferredCalls,
         Vec<(MachineId, u32, terminal_psi::ContractClause)>,
         Option<crate::MachineStructures>,
+        Option<terminal_semantics::ReusableModuleAnalyses>,
+        Vec<usize>,
     ) {
-        (self.inferred_calls, self.inferred_results, self.structures)
+        (
+            self.inferred_calls,
+            self.inferred_results,
+            self.structures,
+            self.reusable_analyses,
+            self.invalidated_analyses,
+        )
     }
 
     pub(crate) fn finalize_callable_refinements(
