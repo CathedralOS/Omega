@@ -22,6 +22,15 @@ struct Subject {
     /// A preparation can identify the caller's storage after its activation
     /// has returned. That caller is then no longer an executing principal.
     active_principal: bool,
+    /// The public input selected at this caller's invocation. Its policy
+    /// applies to this argument even if the realization uses a bare formal.
+    public_input: Option<PublicInput>,
+}
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct PublicInput {
+    contract: semantic_vocabulary::ContractId,
+    ordinal: usize,
+    selected: Vec<StructuralPathSegment>,
 }
 type Caller = (
     schema_reflection::CallableDescription,
@@ -37,7 +46,10 @@ struct RuleJudgment<'a> {
 }
 
 enum IncomingAccess<'a> {
-    Direct(Judged<terminal_psi::ModuleInvocationInputs<'a>>),
+    Direct(
+        Judged<Option<&'a terminal_psi::MachineContract>>,
+        DescriptorActualInputs<'a>,
+    ),
     Prepared(DescriptorActualInputs<'a>),
 }
 
@@ -198,6 +210,23 @@ impl<'a> Permissions<'a> {
                 "the compiler cannot match this access to its declared field",
             )
         })?;
+        self.policy_requirements(
+            machine,
+            &selected,
+            &contract.qualifications,
+            contract.projected_qualifications.iter(),
+            requirements,
+        )
+    }
+
+    fn policy_requirements<'input>(
+        &self,
+        machine: MachineId,
+        selected: &[StructuralPathSegment],
+        whole: &[StructuralDomainId],
+        projected: impl Iterator<Item = &'input StructuralPathQualification>,
+        requirements: &mut Vec<(StructuralDomainId, Vec<StructuralPathSegment>)>,
+    ) -> Judged<()> {
         let mut add = |id, prefix: &[StructuralPathSegment]| -> Judged<()> {
             let row = domain(self.module, id)
                 .ok_or_else(|| failure(machine, "memory access names an absent domain"))?;
@@ -209,7 +238,7 @@ impl<'a> Permissions<'a> {
                     .is_some()
             {
                 selected[prefix.len()..].to_vec()
-            } else if StructuralPathQualification::selected_suffix(prefix, &selected).is_some() {
+            } else if StructuralPathQualification::selected_suffix(prefix, selected).is_some() {
                 // Observing a whole value also observes its governed parts.
                 Vec::new()
             } else {
@@ -227,10 +256,10 @@ impl<'a> Permissions<'a> {
             requirements.push((id, relative));
             Ok(())
         };
-        for id in &contract.qualifications {
+        for id in whole {
             add(*id, &[])?;
         }
-        for row in &contract.projected_qualifications {
+        for row in projected {
             add(row.domain, &row.path)?;
         }
         requirements.sort();
@@ -275,6 +304,47 @@ impl<'a> Permissions<'a> {
             .ok_or_else(|| failure(machine, "memory access backing path is unresolved"))
     }
 
+    fn public_input(
+        &self,
+        public: &terminal_psi::MachineContract,
+        callee: MachineId,
+        query: &DescriptorContentsQuery,
+    ) -> Judged<PublicInput> {
+        let body = self.machine(callee)?;
+        let ordinal = body
+            .structural_parameters
+            .iter()
+            .position(|formal| formal.place == query.root)
+            .ok_or_else(|| failure(callee, "the accessed input has no realization formal"))?;
+        let realized = &body.structural_parameters[ordinal];
+        let formal = public
+            .structural_parameters
+            .get(ordinal)
+            .filter(|formal| {
+                formal.position == realized.position
+                    && formal.structural_type == realized.structural_type
+                    && formal.access == realized.access
+                    && formal.multiplicity == realized.multiplicity
+            })
+            .ok_or_else(|| {
+                failure(
+                    callee,
+                    "the public input does not match the accessed realization formal",
+                )
+            })?;
+        let selected = contents_membership_path(
+            &self.module.types.structural_types,
+            formal.structural_type,
+            &query.steps,
+        )
+        .ok_or_else(|| failure(callee, "the public input has no exact accessed field"))?;
+        Ok(PublicInput {
+            contract: public.id,
+            ordinal,
+            selected,
+        })
+    }
+
     fn callers(&mut self, subject: &Subject) -> Judged<Vec<Subject>> {
         let current = self.descriptor(subject.machine)?;
         let query = self.query(subject.machine, &subject.source)?;
@@ -291,27 +361,32 @@ impl<'a> Permissions<'a> {
         let mut result = Vec::new();
         for index in range {
             let (_, caller, position, owner, ref invocation) = self.incoming[index];
-            let (actuals, active_principal) = match invocation {
-                IncomingAccess::Direct(invocation) => {
-                    if invocation
+            let (actuals, active_principal, public_input) = match invocation {
+                IncomingAccess::Direct(public, arguments) => {
+                    let public_input = public
                         .as_ref()
                         .map_err(Clone::clone)?
-                        .required_contract
-                        .is_some()
-                    {
-                        return Err(failure(
-                            caller,
-                            "the compiler cannot check this helper's public call contract yet",
-                        ));
-                    }
+                        .map(|contract| self.public_input(contract, subject.machine, &query))
+                        .transpose()?;
                     (
-                        self.analysis.substitute_call_source_at(
-                            caller,
-                            position,
-                            owner,
-                            &subject.source,
-                        ),
+                        if public_input.is_some() {
+                            self.analysis.substitute_input_source(
+                                caller,
+                                position,
+                                subject.machine,
+                                *arguments,
+                                &subject.source,
+                            )
+                        } else {
+                            self.analysis.substitute_call_source_at(
+                                caller,
+                                position,
+                                owner,
+                                &subject.source,
+                            )
+                        },
                         subject.active_principal,
+                        public_input,
                     )
                 }
                 IncomingAccess::Prepared(inputs) => (
@@ -323,6 +398,7 @@ impl<'a> Permissions<'a> {
                         &subject.source,
                     ),
                     false,
+                    None,
                 ),
             };
             let actuals = actuals
@@ -338,6 +414,7 @@ impl<'a> Permissions<'a> {
                 position,
                 source,
                 active_principal,
+                public_input: public_input.clone(),
             }));
         }
         Ok(result)
@@ -363,6 +440,98 @@ impl<'a> Permissions<'a> {
                 })
         }))
     }
+    fn caller_matches(&self, subject: &Subject, caller: &Caller) -> Judged<bool> {
+        let (description, route) = caller;
+        let (owner, callable) = match route {
+            StructuralEstablishmentRoute::ExactMachine { .. } => {
+                return caller_matches_machine(self.module, subject.machine, caller);
+            }
+            StructuralEstablishmentRoute::BoundaryRequirement { .. } => return Ok(false),
+            StructuralEstablishmentRoute::CheckedRequirement {
+                declaration,
+                requirement_identity,
+            } => (declaration, *requirement_identity),
+        };
+        // Only this invocation through the selected public requirement lends
+        // its authority. A direct call to the same implementation cannot.
+        let Some(input) = &subject.public_input else {
+            return Ok(false);
+        };
+        let public = self
+            .module
+            .declaration_contract(input.contract)
+            .ok_or_else(|| {
+                failure(
+                    subject.machine,
+                    "the selected caller lost its public contract",
+                )
+            })?;
+        let dispatch = public
+            .selected_application
+            .as_ref()
+            .ok_or_else(|| failure(subject.machine, "the selected caller lost its application"))?;
+        let declaration = public.declaration.as_ref().ok_or_else(|| {
+            failure(
+                subject.machine,
+                "the selected caller lost its checked declaration",
+            )
+        })?;
+        let (entry, semantic) = match &declaration.specialization {
+            Some(applied) => (
+                &applied.template_entry,
+                applied.template_semantic_declaration,
+            ),
+            None => (&declaration.state, declaration.semantic_declaration),
+        };
+        if entry != owner
+            || (callable != dispatch.public_requirement_identity
+                && callable != dispatch.requirement_identity)
+        {
+            return Ok(false);
+        }
+        let identities = &self.module.identities;
+        if !description.0
+            || identities.text(semantic).map(str::as_bytes) != Some(description.1[0].as_slice())
+            || identities.text(callable).map(str::as_bytes) != Some(description.1[1].as_slice())
+        {
+            return Err(failure(
+                subject.machine,
+                "the public caller description does not name its selected requirement",
+            ));
+        }
+        let exact = identities.text(owner.identity()).ok_or_else(|| {
+            failure(
+                subject.machine,
+                "the selected requirement has no source identity",
+            )
+        })?;
+        let mut nominal = MachineCallerDescription {
+            remaining: exact.len().saturating_mul(3),
+            ..Default::default()
+        };
+        visit_type_identity_package_owners(exact, &mut nominal).map_err(|_| {
+            failure(
+                subject.machine,
+                "the selected requirement has an invalid source identity",
+            )
+        })?;
+        let [source] = nominal.machine.as_slice() else {
+            return Err(failure(
+                subject.machine,
+                "the selected requirement has no unique source owner",
+            ));
+        };
+        Ok(match source.0 {
+            OwnerForm::Package => source.1.is_some(),
+            OwnerForm::ToolchainSource => {
+                source.1
+                    == Some(source_provenance::toolchain_source_revision_digest(
+                        &description.1[2],
+                    ))
+            }
+            _ => false,
+        })
+    }
     // Check one rule independently. Only two facts travel through each
     // actual subject context: this occurrence was reached, and a live
     // function on that lineage is explicitly permitted by this rule.
@@ -376,17 +545,10 @@ impl<'a> Permissions<'a> {
         rule: &mut RuleJudgment<'_>,
     ) -> Judged<bool> {
         encountered |= subject == *rule.target;
-        let current = self.machine(subject.machine)?;
-        if current.selected_application.is_some() {
-            return Err(failure(
-                subject.machine,
-                "the compiler cannot check the selected public caller's access yet",
-            ));
-        }
         if !granted && subject.active_principal {
             let mut unavailable = None;
             for caller in rule.allowed {
-                match caller_matches_machine(self.module, subject.machine, caller) {
+                match self.caller_matches(&subject, caller) {
                     Ok(true) => {
                         granted = true;
                         break;
@@ -558,6 +720,25 @@ impl<'a> Permissions<'a> {
             let query = self.query(subject.machine, &subject.source)?;
             let mut requirements = Vec::new();
             self.requirements(subject.machine, subject.position, &query, &mut requirements)?;
+            if let Some(input) = &subject.public_input {
+                let formal = self
+                    .module
+                    .declaration_contract(input.contract)
+                    .and_then(|contract| contract.structural_parameters.get(input.ordinal))
+                    .ok_or_else(|| {
+                        failure(subject.machine, "the selected access has no public input")
+                    })?;
+                self.policy_requirements(
+                    subject.machine,
+                    &input.selected,
+                    &formal.qualifications,
+                    formal
+                        .projected_qualifications
+                        .iter()
+                        .chain(&formal.additional_input_qualifications),
+                    &mut requirements,
+                )?;
+            }
             self.rules(&original, &subject, operation, requirements)?;
             pending.extend(self.callers(&subject)?);
         }
@@ -630,6 +811,7 @@ impl<'a> Permissions<'a> {
                     position,
                     source,
                     active_principal: true,
+                    public_input: None,
                 },
                 operation,
                 requirements.clone(),
@@ -645,6 +827,24 @@ pub(super) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
             .and_then(|row| row.access_policy.as_ref())
             .is_some_and(|plan| plan.has_operation_rules())
     };
+    let mut governed_public_inputs: Vec<_> = module
+        .execution
+        .declaration_contracts
+        .iter()
+        .filter(|contract| {
+            contract.selected_application.is_some()
+                && contract.structural_parameters.iter().any(|parameter| {
+                    parameter.qualifications.iter().copied().any(has_rules)
+                        || parameter
+                            .projected_qualifications
+                            .iter()
+                            .chain(&parameter.additional_input_qualifications)
+                            .any(|qualification| has_rules(qualification.domain))
+                })
+        })
+        .map(|contract| contract.id)
+        .collect();
+    governed_public_inputs.sort_unstable();
     let mut roots = Vec::new();
     for machine in &module.machines {
         let declarations = Declared::new(machine)?;
@@ -655,7 +855,14 @@ pub(super) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
             matches!(&operation.kind, OperationKind::EstablishByteSequenceLiteral { qualifications, .. }
                 if qualifications.iter().any(|id| has_rules(*id)))
         });
-        if governed {
+        if governed
+            || (!governed_public_inputs.is_empty()
+                && machine.module_invocations().any(|call| {
+                    call.inputs
+                        .required_contract
+                        .is_some_and(|id| governed_public_inputs.binary_search(&id).is_ok())
+                }))
+        {
             roots.push(machine.id);
         }
     }
@@ -742,27 +949,55 @@ pub(super) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
         declarations,
         incoming: Vec::new(),
     };
+    let applications = std::cell::OnceCell::new();
     for caller in &by_id {
         for (position, call) in caller.known_invocations() {
-            if let Some(callee) = call.callee() {
-                let invocation = permissions
-                    .original_call(caller.id, *position, call.owner)
-                    .and_then(|invocation| {
-                        if invocation.callee == callee {
-                            Ok(invocation)
-                        } else {
-                            Err(failure(
+            let original = permissions.original_call(caller.id, *position, call.owner);
+            // A public result is described by its requirement, but a selected
+            // call still executes one concrete body on these actual arguments.
+            let selected = original
+                .as_ref()
+                .ok()
+                .filter(|call| call.required_contract.is_some());
+            if let Some(callee) = call.callee().or_else(|| selected.map(|call| call.callee)) {
+                let invocation = original.and_then(|invocation| {
+                    if invocation.callee != callee {
+                        return Err(failure(
+                            caller.id,
+                            "memory access call has a different source target",
+                        ));
+                    }
+                    let Some(id) = invocation.required_contract else {
+                        return Ok(None);
+                    };
+                    let public = module
+                        .invocation_machine_contract(callee, Some(id))
+                        .ok_or_else(|| {
+                            failure(
                                 caller.id,
-                                "memory access call has a different source target",
-                            ))
-                        }
-                    });
+                                "selected access has no public contract for this realization",
+                            )
+                        })?;
+                    let dispatch = public.selected_application.as_ref().ok_or_else(|| {
+                        failure(caller.id, "the selected access has no public application")
+                    })?;
+                    crate::calls::closed_conformances::dispatch_application(
+                        applications.get_or_init(|| {
+                            crate::calls::closed_conformances::dispatch_applications(module)
+                        }),
+                        caller.id,
+                        dispatch,
+                        callee,
+                    )
+                    .map_err(|detail| failure(caller.id, detail))?;
+                    Ok(Some(public))
+                });
                 permissions.incoming.push((
                     callee,
                     caller.id,
                     *position,
                     call.owner,
-                    IncomingAccess::Direct(invocation),
+                    IncomingAccess::Direct(invocation, call.actual_inputs()),
                 ));
             } else if let Some(ActivationAccess::Prepare(worker)) =
                 caller.activation_access(*position, call.owner)
@@ -820,6 +1055,10 @@ pub(super) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
                 roots.push(worker);
             } else if let Some(callee) = call.callee() {
                 roots.push(callee);
+            } else if let Ok(source) = permissions.original_call(identity, *position, call.owner)
+                && source.required_contract.is_some()
+            {
+                roots.push(source.callee);
             }
         }
     }
