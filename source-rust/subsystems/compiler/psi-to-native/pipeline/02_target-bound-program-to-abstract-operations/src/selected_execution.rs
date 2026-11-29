@@ -1,10 +1,16 @@
 //! Lower the selected root or callable to abstract operations.
 use diagnostics::Diagnostic;
-use provider_realization::native_execution::PreparedNativeExecution;
+use target_bound_program::{BoundNativeCallable, PreparedNativeExecution};
 use verified_optimization_input::TerminalNativeRealizationProposal;
 
+/// Lower one independently bound callable to abstract operations.
+///
+/// Only stage 01 imports the target-binding issuer.
+/// ```compile_fail,E0432
+/// use target_bound_program_issuer::BINDER;
+/// ```
 pub fn lower_native_callable(
-    callable: provider_realization::native_execution::BoundNativeCallable<'_>,
+    callable: BoundNativeCallable<'_, TerminalNativeRealizationProposal>,
     scalar_applications: Option<crate::NativeScalarApplications<'_>>,
 ) -> Result<
     (
