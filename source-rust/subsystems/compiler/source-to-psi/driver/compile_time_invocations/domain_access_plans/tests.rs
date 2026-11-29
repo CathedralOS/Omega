@@ -149,6 +149,65 @@ fn typed_source(source: &str) -> crate::source_state::TypedTrees {
 }
 
 #[test]
+fn access_plans_can_describe_issuers_that_take_each_others_domains() {
+    let source = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+public data First { number: u32; }
+public data Second { number: u32; }
+public domain First::Ready access FirstIssuance;
+public domain Second::Done access SecondIssuance;
+FirstIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none crashes none terminates {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(make_first)] })
+    }
+}
+SecondIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none crashes none terminates {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(make_second)] })
+    }
+}
+public machine make_first(source: Second in Done) -> First in Ready {
+    First { number: source.number } as +First::Ready
+}
+public machine make_second(source: First in Ready) -> Second in Done {
+    Second { number: source.number } as +Second::Done
+}
+machine main() {}
+"#;
+    let mut typed = schema_customer_source::source_with_core(
+        &fixture_repository::root().join("source/library"),
+        source,
+        semantic_vocabulary::PackageKeyIdentity::from_digest([0xA1; 32]).unwrap(),
+        &[],
+    )
+    .unwrap();
+    let entries = [
+        typed.realized_machine_named("make_first").unwrap().symbol,
+        typed.realized_machine_named("make_second").unwrap().symbol,
+    ];
+    evaluate(
+        &mut typed,
+        production::TerminalSourceCompilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("both access policies describe the issuers without running them");
+}
+
+#[test]
 fn only_the_checked_issuer_can_make_a_pair_of_funded_reply_handles() {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("pipeline/06_lowered-program-to-checked-program/tests/fixtures/owned_activation");

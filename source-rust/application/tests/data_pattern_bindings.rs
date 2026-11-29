@@ -17,8 +17,6 @@
 
 #[path = "support/program.rs"]
 mod program;
-#[path = "support/project.rs"]
-mod project;
 mod support;
 
 /// The forms, each a directory under `run` and under `fail`.
@@ -63,44 +61,27 @@ const FORMS: [&str; 12] = [
     "inferred_subject",
 ];
 
-fn invoke(arguments: &[&str], tier: &str, form: &str) -> (bool, String) {
-    let project = support::repository_root()
+fn pattern_fixture(tier: &str, form: &str) -> std::path::PathBuf {
+    support::repository_root()
         .join("source-rust/application/tests/fixtures/patterns")
         .join(tier)
-        .join(form);
-    let output = project::observe(&project, &[arguments, &["main.omg"][..]].concat());
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    let _ = std::fs::remove_dir_all(project.join("build"));
-    let _ = std::fs::remove_file(project.join("omega.lock"));
-    (output.status.success(), report)
+        .join(form)
 }
 
 #[test]
 fn each_pattern_form_binds_the_fields_it_selects_when_interpreted_and_built() {
     for form in FORMS {
-        for command in ["run", "build"] {
-            let (success, report) = invoke(&[command], "run", form);
-            assert!(success, "{form}: {report}");
-        }
+        program::assert_fixture_silent_return(&pattern_fixture("run", form));
     }
 }
 
 #[test]
 fn each_twin_is_refused_at_its_pattern() {
     for form in FORMS {
-        let expected = std::fs::read_to_string(
-            support::repository_root()
-                .join("source-rust/application/tests/fixtures/patterns/fail")
-                .join(form)
-                .join("expected.txt"),
-        )
-        .unwrap();
-        let (success, report) = invoke(&["--check"], "fail", form);
-        assert!(!success, "{form}: {report}");
+        let fixture = pattern_fixture("fail", form);
+        let expected = std::fs::read_to_string(fixture.join("expected.txt")).unwrap();
+        let (output, report) = program::check_fixture(&fixture);
+        assert!(!output.status.success(), "{form}: {report}");
         assert!(
             !report.contains("Psi exit"),
             "{form}: a refused program must not run: {report}"

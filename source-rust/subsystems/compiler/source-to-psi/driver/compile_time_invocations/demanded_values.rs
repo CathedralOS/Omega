@@ -291,28 +291,54 @@ fn key(symbol: SymbolHandle) -> (u32, u32) {
     (symbol.arena_index(), symbol.generation())
 }
 
-/// Every declaration reachable from `start` through the declarations each
-/// one names (`rows`, sorted by declaration), sorted.
-fn reached(
+/// Read every reached declaration for source attribution, and record which
+/// ones the computation uses. A reflected declaration contributes its identity;
+/// its body and signature do not order the caller after their evaluated values.
+fn computation_reach(
     program: &TypedTrees,
-    rows: &[(SymbolHandle, Vec<SymbolHandle>)],
+    dependencies: &ComputationDependencyRows,
     start: &[SymbolHandle],
-) -> Vec<SymbolHandle> {
+) -> (Vec<SymbolHandle>, Vec<SymbolHandle>) {
+    let rows = dependencies.rows();
     let mut pending = start.to_vec();
-    let mut reached = Vec::new();
-    while let Some(symbol) = pending.pop() {
+    let mut described = Vec::new();
+    let mut source = Vec::new();
+    let mut executed = Vec::new();
+    // Drain executed dependencies before described ones. A declaration reached
+    // both ways is visited once, with all of its computational dependencies.
+    while let Some((symbol, executes)) = pending
+        .pop()
+        .map(|symbol| (symbol, true))
+        .or_else(|| described.pop().map(|symbol| (symbol, false)))
+    {
         if !program.symbols.symbols().nodes().is_valid(symbol) {
             continue;
         }
         let symbol = program.refusal_declaration(symbol);
-        if let Err(position) = reached.binary_search_by_key(&key(symbol), |symbol| key(*symbol)) {
-            reached.insert(position, symbol);
-            if let Ok(index) = rows.binary_search_by_key(&key(symbol), |(symbol, _)| key(*symbol)) {
-                pending.extend(rows[index].1.iter().copied());
+        let Err(position) = source.binary_search_by_key(&key(symbol), |symbol| key(*symbol)) else {
+            continue;
+        };
+        source.insert(position, symbol);
+        if executes {
+            executed.push(symbol);
+        }
+        if let Ok(index) = rows.binary_search_by_key(&key(symbol), |(symbol, _)| key(*symbol)) {
+            let only_described = dependencies.described_dependencies(symbol);
+            for &edge in &rows[index].1 {
+                if executes
+                    && only_described
+                        .binary_search_by_key(&key(edge), |symbol| key(*symbol))
+                        .is_err()
+                {
+                    pending.push(edge);
+                } else {
+                    described.push(edge);
+                }
             }
         }
     }
-    reached
+    executed.sort_unstable_by_key(|symbol| key(*symbol));
+    (source, executed)
 }
 
 /// Evaluates every value of `kinds` once, each after the values it waits for.
@@ -341,9 +367,10 @@ fn settle_in_demand_order(
     }
     let mut reads = Vec::with_capacity(places.len());
     for &(kind, value) in &places {
-        let reached = reached(program, dependencies.rows(), kinds[kind].roots(value));
-        kinds[kind].reaches(program, value, &reached);
-        reads.push(reached);
+        let (source, executed) =
+            computation_reach(program, &dependencies, kinds[kind].roots(value));
+        kinds[kind].reaches(program, value, &source);
+        reads.push(executed);
     }
     drop(dependencies);
     let mut order = {
