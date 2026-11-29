@@ -17,6 +17,7 @@ use product_publication::CompletedProduct;
 use project_build::PlannedProduct;
 use std::cell::RefCell;
 use std::fmt::Write as _;
+use std::io::Write as _;
 use target::TargetProfile;
 
 struct Timeline {
@@ -209,6 +210,7 @@ fn compile_targets(
                     arguments.timings,
                     &base,
                     root_inputs,
+                    &|bytes| std::io::stderr().lock().write_all(bytes),
                 )
             });
             match subjects {
