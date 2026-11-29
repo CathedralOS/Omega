@@ -2876,6 +2876,16 @@ pub(crate) mod direct {
         type_reference: &resolved::types::TypeReference,
         exposure: Option<AuthoredDeclarationSelectionExposure>,
     ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
+        lower_operand_with_context(source_trees, typed_trees, type_reference, exposure, None)
+    }
+
+    pub(crate) fn lower_operand_with_context(
+        source_trees: &SymbolResolvedTrees,
+        typed_trees: &mut typed::TypedTrees,
+        type_reference: &resolved::types::TypeReference,
+        exposure: Option<AuthoredDeclarationSelectionExposure>,
+        parameter: Option<&resolved::data::TypeParameter>,
+    ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
         // Pinned rustfmt's --file-lines mode repeatedly reindents this nested macro.
         #[rustfmt::skip]
         macro_rules! lower {
@@ -2937,7 +2947,12 @@ pub(crate) mod direct {
                 if generic.opens_bare_package() =>
             {
                 super::lower_named_type_reference(
-                    source_trees, typed_trees, generic.base_symbol, &generic.base_name, exposure,
+                    source_trees,
+                    typed_trees,
+                    generic.base_symbol,
+                    &generic.base_name,
+                    exposure,
+                    None,
                 )
             }
             resolved::types::TypeReference::Generic(generic) => {
@@ -3008,6 +3023,7 @@ pub(crate) mod direct {
                     *symbol,
                     name,
                     exposure,
+                    parameter,
                 )
             }
             resolved::types::TypeReference::AliasUse {
@@ -4141,6 +4157,7 @@ pub(crate) mod table {
                     *symbol,
                     name,
                     exposure,
+                    None,
                 )
             }
             resolved::types::TypeReferenceNode::AliasUse {
@@ -4246,25 +4263,27 @@ pub(crate) fn lower_type_reference_into_table(
     lowerer: &mut Lowerer,
     type_reference: &resolved::types::TypeReference,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
-    lower_declared_type(
+    lower_declared_operand(
         lowerer.source_trees,
         &mut lowerer.typed_trees,
         lowerer.source_owner,
         lowerer.type_reference_exposure,
         type_reference,
+        None,
     )
 }
 
-pub(crate) fn lower_declared_type(
+pub(crate) fn lower_declared_operand(
     source: &resolved::SymbolResolvedTrees,
     target: &mut typed::TypedTrees,
     owner: symbols::SymbolHandle,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
     reference: &resolved::types::TypeReference,
+    parameter: Option<&resolved::data::TypeParameter>,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     let first = target.type_reference_table.type_reference_count();
     let reference =
-        lower_type_reference_into_trees_with_exposure(source, target, reference, exposure)?;
+        direct::lower_operand_with_context(source, target, reference, exposure, parameter)?;
     retain_new_type_owners(target, owner, first)?;
     Ok(reference)
 }
@@ -4528,6 +4547,7 @@ pub(crate) fn lower_named_type_reference(
     symbol: SymbolHandle,
     name: &resolved::name::DiagnosticName,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
+    parameter: Option<&resolved::data::TypeParameter>,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     /*
         A builtin type spelling in type position names only a builtin type
@@ -4549,7 +4569,16 @@ pub(crate) fn lower_named_type_reference(
         exposure,
         AuthoredDeclarationSelectionKind::TypeReference,
     )?;
-    if source_trees.symbols.symbols().nodes().is_valid(symbol)
+    // A machine-identity argument selects the declaration itself. In a type
+    // position the same requirement supplies a runtime callable contract.
+    let names_declaration = matches!(
+        parameter.map(|parameter| &parameter.kind),
+        Some(resolved::data::TypeParameterKind::Machine {
+            contract: resolved::data::MachineParameterContract::RequirementIdentity,
+        })
+    );
+    if !names_declaration
+        && source_trees.symbols.symbols().nodes().is_valid(symbol)
         && source_trees.symbols.get(symbol).kind == symbols::SymbolKind::State
         && let owner = source_trees.symbols.get(symbol).parent
         && source_trees.symbols.symbols().nodes().is_valid(owner)
