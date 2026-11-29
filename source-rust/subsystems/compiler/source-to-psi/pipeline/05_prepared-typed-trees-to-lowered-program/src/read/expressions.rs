@@ -2228,6 +2228,19 @@ pub(super) fn binary_selection(
         {
             boolean
         }
+        Operands::Equality
+            if left_type == ScalarType::Boolean || right_type == ScalarType::Boolean =>
+        {
+            return Err(reject(
+                id,
+                right_source,
+                format!(
+                    "built-in equality cannot compare {} with {}",
+                    super::rejections::scalar_named(left_type),
+                    super::rejections::scalar_named(right_type),
+                ),
+            ));
+        }
         Operands::Arithmetic
             if left_type.as_ieee_float().is_some()
                 && right_type.as_ieee_float().is_some()
