@@ -1788,6 +1788,8 @@ mod value_expressions {
         `declared` gives the applied declaration's own parameters.
     */
     pub(in crate::resolution::names) fn bind_binder_value_arguments(
+        symbols: &SymbolTable,
+        expressions: &mut ExpressionTable,
         declared: &dyn Fn(SymbolHandle) -> Option<Vec<crate::source_resolved::data::TypeParameter>>,
         child_types: &mut crate::source_resolved::types::TypeReferenceArena,
         binders: &[crate::source_resolved::data::TypeParameter],
@@ -1796,6 +1798,15 @@ mod value_expressions {
         let TypeReference::Generic(generic) = type_reference else {
             return;
         };
+        if super::super::mathematical::bind_sort_level(
+            symbols,
+            child_types,
+            expressions,
+            binders,
+            type_reference,
+        ) {
+            return;
+        }
         if let Some(parameters) = declared(generic.base_symbol) {
             bind_named_value_arguments(&parameters, child_types, generic.arguments, |name| {
                 binders
@@ -1809,7 +1820,14 @@ mod value_expressions {
         }
         for handle in generic.arguments.handles() {
             let nested = child_types.get(handle).clone();
-            bind_binder_value_arguments(declared, child_types, binders, &nested);
+            bind_binder_value_arguments(
+                symbols,
+                expressions,
+                declared,
+                child_types,
+                binders,
+                &nested,
+            );
         }
     }
 
@@ -1886,6 +1904,15 @@ mod value_expressions {
                 type_reference,
                 declaration_references,
             );
+        }
+        if super::super::mathematical::bind_sort_level(
+            symbols,
+            child_types,
+            expressions,
+            machine.type_parameters,
+            type_reference,
+        ) {
+            return;
         }
         let mut child = |handle: Handle<TypeReference>| {
             let mut reference = child_types.get(handle).clone();

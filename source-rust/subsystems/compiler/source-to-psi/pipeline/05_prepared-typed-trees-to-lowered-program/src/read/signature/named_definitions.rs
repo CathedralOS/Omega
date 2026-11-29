@@ -2,7 +2,7 @@
 //! signature as data and proofs. The kernel checks its body against the
 //! written result even when no other declaration applies the function.
 use super::*;
-use crate::read::mathematics::{closed_level, is_level_type_reference};
+use crate::read::mathematics::{is_level_type_reference, sort_level};
 use crate::source_state::data::TypeParameterKind;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
 use crate::source_state::mathematical::{
@@ -157,14 +157,8 @@ impl Converter<'_, '_> {
     ) -> Checked<TermHandle> {
         let typed = self.program.typed;
         if let Some((sort, argument)) = typed.mathematical_sort_argument(reference) {
-            let level = match argument {
-                TypeReferenceNode::Named { symbol, .. } => levels
-                    .iter()
-                    .position(|s| s == symbol)
-                    .map(|i| Level::Parameter(i as u32)),
-                _ => closed_level(typed, argument).map(Level::Constant),
-            }
-            .ok_or_else(|| unserved(id, "unbound mathematical universe level"))?;
+            let level = sort_level(typed, argument, levels)
+                .ok_or_else(|| unserved(id, "unbound mathematical universe level"))?;
             return Ok(self.signature.arena.insert(Term::Sort(
                 if sort == FixedCoreDeclaration::Type {
                     Sort::Type(level)
@@ -403,16 +397,9 @@ impl Converter<'_, '_> {
                         unserved(id, "cannot infer mathematical universe from type argument")
                     })?
                     .level();
-                    if applied_levels[position]
-                        .as_ref()
-                        .is_some_and(|prior| *prior != actual)
-                    {
-                        return Err(unserved(
-                            id,
-                            "incompatible inferred mathematical universe levels",
-                        ));
-                    }
-                    applied_levels[position] = Some(actual);
+                    // The first carrier fixes the substitution. The kernel checks every
+                    // argument against it using the calculus's equality of levels.
+                    applied_levels[position].get_or_insert(actual);
                 }
             }
         }
