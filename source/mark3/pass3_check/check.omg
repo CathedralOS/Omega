@@ -1343,7 +1343,7 @@ public machine check_machine(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, c
         let entry: BlockOutcome = check_linear_block(prog, ir, 1, cs);
         transition {
             !entry.ok      -> false,
-            entry.branched -> check_arms(prog, ir, entry, cs),
+            entry.branched -> check_arms(prog, ir, entry, 0, cs),
             _              -> mark_ok(cs)
         }
     }
@@ -1353,27 +1353,26 @@ public machine check_machine(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, c
         true
     }
 
-    machine check_arms(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, br: BlockOutcome, cs: @mutable CheckState) -> bool {
+    machine check_arms(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, br: BlockOutcome, depth: u64, cs: @mutable CheckState) -> bool {
         let mutable alt_cs: CheckState;
         copy_check_state(cs, @mutable alt_cs);
         tighten_branch(ir, br.cond_val, true, cs);
         let t_res: BlockOutcome = check_linear_block(prog, ir, br.true_blk, cs);
-        transition t_res.ok && !t_res.branched {
-            true -> check_false_arm(prog, ir, br, @mutable alt_cs, cs),
+        transition t_res.ok && !t_res.branched && depth < 16 {
+            true -> check_false_arm(prog, ir, br, depth, @alt_cs, cs),
             _ -> false
         }
     }
 
-    machine check_false_arm(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, br: BlockOutcome, alt_cs: @mutable CheckState, out_cs: @mutable CheckState) -> bool {
-        tighten_branch(ir, br.cond_val, false, alt_cs);
-        let f_res: BlockOutcome = check_linear_block(prog, ir, br.false_blk, alt_cs);
-        transition f_res.ok && !f_res.branched {
-            true -> mark_ok(out_cs),
-            _ -> copy_err(alt_cs, out_cs)
+    machine check_false_arm(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, br: BlockOutcome, depth: u64, alt_cs: @CheckState, cs: @mutable CheckState) -> bool
+    requires depth < 16 {
+        copy_check_state(alt_cs, cs);
+        tighten_branch(ir, br.cond_val, false, cs);
+        let f_res: BlockOutcome = check_linear_block(prog, ir, br.false_blk, cs);
+        transition {
+            !f_res.ok      -> false,
+            f_res.branched -> check_arms(prog, ir, f_res, depth + 1, cs),
+            _              -> mark_ok(cs)
         }
-    }
-
-    machine copy_err(src: @CheckState, dst: @mutable CheckState) -> bool {
-        reject(dst, src.err_kind, src.err_inst, src.err_pos)
     }
 }

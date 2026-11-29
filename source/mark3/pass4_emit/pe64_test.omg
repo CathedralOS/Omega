@@ -171,6 +171,26 @@ machine test_pe64_strings_and_wrapping(
     ok1 && ok2 && ok_n
 }
 
+machine test_pe64_multi_arm_transition(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive twin: 3-arm subjectless `transition` where the default arm relies on `!g1 && !g2` (`x >= 20`) for `x - 20`!
+    let pos: [u8; 129] = "machine classify(x: u8) -> u8 { transition { x < 10 -> 1, x < 20 -> x - 10, _ -> x - 20 } } machine main() -> u8 { classify(35) }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 5120;
+
+    // Negative twin: default arm subtracts 25 when only `x >= 20` is proved -> MUST REJECT (underflow)!
+    let neg: [u8; 129] = "machine classify(x: u8) -> u8 { transition { x < 10 -> 1, x < 20 -> x - 10, _ -> x - 25 } } machine main() -> u8 { classify(35) }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -188,4 +208,5 @@ public machine run_all(
         && test_elf64_same_output_buffer(ts, prog, ir, cs, out, img)
         && test_pe64_mutable_borrow_param(ts, prog, ir, cs, out, img)
         && test_pe64_strings_and_wrapping(ts, prog, ir, cs, out, img)
+        && test_pe64_multi_arm_transition(ts, prog, ir, cs, out, img)
 }
