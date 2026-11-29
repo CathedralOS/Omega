@@ -327,3 +327,55 @@ machine main() reaches Dispatch + Output invokes Dispatch crashes none {
     assert!(!output.status.success(), "{report}");
     assert!(report.contains("authored service ceiling"), "{report}");
 }
+
+const FORWARDED_CALLBACK: &str = r#"
+data Step<T> = machine(value: T) -> T reaches none crashes none;
+machine apply<T, const Action: Step<T>>(value: T) -> T reaches none crashes none {
+    Action(value)
+}
+machine forward<T, const Selected: Step<T>>(value: T) -> T reaches none crashes none {
+    apply::<T, Selected>(value)
+}
+machine again<T, const Selected: Step<T>>(value: T) -> T reaches none crashes none {
+    forward::<T, Selected>(value)
+}
+"#;
+
+#[test]
+fn generic_helpers_forward_each_authored_callback_selection() {
+    let source = [
+        FORWARDED_CALLBACK,
+        r#"
+machine invert(value: bool) -> bool reaches none crashes none { !value }
+machine keep<T>(value: T) -> T reaches none crashes none { value }
+machine main() crashes Trap {
+    let inverted: bool = again::<bool, invert>(false);
+    let unchanged: bool = again::<bool, keep<bool>>(false);
+    transition inverted && !unchanged { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#,
+    ]
+    .concat();
+    program::assert_silent_return(&source);
+}
+
+#[test]
+fn forwarding_a_callback_preserves_its_precondition() {
+    let source = [
+        FORWARDED_CALLBACK,
+        r#"
+machine restricted(value: bool) -> bool requires value reaches none crashes none { value }
+machine main() { let result: bool = again::<bool, restricted>(false); }
+"#,
+    ]
+    .concat();
+    let (output, report) = program::invoke(&source, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove requires contract for call restricted from apply")
+            && !report.contains("not supported yet"),
+        "{report}"
+    );
+}
