@@ -31,6 +31,8 @@ const ALLOCATION_ISSUER: &str = native!("/representations/register-homes/publish
 const MACHINE_BODY: &str = native!("/representations/post-allocation-machine/published");
 const MACHINE_BODY_ISSUER: &str =
     native!("/representations/post-allocation-machine/published/issuer");
+const ENCODED_BODY: &str = native!("/representations/machine-code/encoded");
+const ENCODED_BODY_ISSUER: &str = native!("/representations/machine-code/encoded/issuer");
 /// Program forms instruction selection consumes. Later stages read the facts
 /// they need from the target vocabulary and the physical program instead.
 const EARLIER_FORMS: [&str; 5] = [
@@ -174,6 +176,27 @@ pub(super) fn rules() -> Vec<Rule> {
         allowed: vec![Allowance {
             owner: stages[7],
             dependency: MACHINE_BODY_ISSUER,
+        }],
+    });
+    rules.push(Rule {
+        owners: vec![stages[10]],
+        forbidden: vec![stages[9]],
+        forbidden_packages: vec![],
+        reason: "layout resolution consumes the issued encoded representation, not selected-form encoding",
+        except_package: None,
+        except_owners: vec![],
+        allowed: vec![],
+    });
+    rules.push(Rule {
+        owners: vec![""],
+        forbidden: vec![],
+        forbidden_packages: vec![ENCODED_BODY_ISSUER],
+        reason: "only selected-form encoding may issue encoded bodies and entries",
+        except_package: Some(ENCODED_BODY),
+        except_owners: vec![],
+        allowed: vec![Allowance {
+            owner: stages[9],
+            dependency: ENCODED_BODY_ISSUER,
         }],
     });
     rules.push(Rule {
@@ -348,6 +371,29 @@ mod tests {
             (DRIVER, MACHINE_BODY_ISSUER, false),
             (NATIVE_STAGES[7], MACHINE_BODY_ISSUER, true),
             (MACHINE_BODY, MACHINE_BODY_ISSUER, true),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg("reader", owner, &[("dependency", dependency, None)])],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {dependency}: {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn layout_resolution_reads_the_encoded_product_without_its_producer_or_issuer() {
+        for (owner, dependency, permitted) in [
+            (NATIVE_STAGES[10], ENCODED_BODY, true),
+            (NATIVE_STAGES[10], NATIVE_STAGES[9], false),
+            (NATIVE_STAGES[10], ENCODED_BODY_ISSUER, false),
+            (DRIVER, ENCODED_BODY_ISSUER, false),
+            (NATIVE_STAGES[9], ENCODED_BODY_ISSUER, true),
+            (ENCODED_BODY, ENCODED_BODY_ISSUER, true),
         ] {
             let metadata = Metadata {
                 workspace_root: "/repo".into(),

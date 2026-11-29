@@ -719,6 +719,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "encoded-body"
+version = "0.1.0"
+dependencies = [
+ "encoded-body-issuer",
+ "function-identity",
+ "machine-code",
+ "physical-recipes",
+]
+
+[[package]]
+name = "encoded-body-issuer"
+version = "0.1.0"
+
+[[package]]
 name = "encoded-scalar-plan"
 version = "0.1.0"
 dependencies = [
@@ -1544,6 +1558,8 @@ dependencies = [
  "bound-framed-machine",
  "calling-conventions",
  "diagnostics",
+ "encoded-body",
+ "encoded-body-issuer",
  "encoding-admission",
  "entry-planning",
  "frame-admission",
@@ -2783,12 +2799,12 @@ name = "selected-form-encoding-to-resolved-layout"
 version = "0.1.0"
 dependencies = [
  "diagnostics",
+ "encoded-body",
  "encoding-admission",
  "function-identity",
  "isa-aarch64",
  "isa-x86_64",
  "machine-code",
- "native-encoding",
  "optimization-core",
  "physical-recipes",
  "post-allocation-machine",

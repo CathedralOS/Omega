@@ -11,13 +11,11 @@ use encoding_admission::{
     counts_of, exit_requirements, frame_address, layout_requirements, program_context,
     validate_current_selected_form_encoding,
 };
-use machine_code::{
-    SelectedFormEncodedRowStore, SelectedFormEncoding, SelectedFormEncodingCounts,
-    SelectedFormEncodingRow, TargetFrameLayoutPlan,
-};
-use post_allocation_machine::PostAllocationMachinePlan;
+use machine_code::{SelectedFormEncodedRowStore, SelectedFormEncoding, TargetFrameLayoutPlan};
 use selected_instructions::terminator_instruction;
 use std::sync::Arc;
+
+pub use encoded_body::EncodedFunctionBody;
 
 /// Only a body with bound installation resources can reach encoding.
 /// ```compile_fail,E0308
@@ -62,7 +60,7 @@ pub fn encode_bound_function_body<FrameOrigin, ImportOrigin, Installations, Publ
         Publication,
     >,
 ) -> Result<
-    StagedOptimizedSelectedFormEncoding<machine_code::layout::EncodedBodyPublication<Publication>>,
+    EncodedFunctionBody<machine_code::layout::EncodedBodyPublication<Publication>>,
     FunctionBodyEncodingError,
 > {
     let (program, requirements) = body.into_encoding_parts();
@@ -73,7 +71,11 @@ pub fn encode_bound_function_body<FrameOrigin, ImportOrigin, Installations, Publ
     let contracts = requirements
         .finish(&current, original)
         .map_err(FunctionBodyEncodingError::BodyContracts)?;
-    Ok(StagedOptimizedSelectedFormEncoding { current, contracts })
+    Ok(EncodedFunctionBody::from_encoding(
+        encoded_body_issuer::ENCODER,
+        current,
+        contracts,
+    ))
 }
 
 /// Encode every row and publish the encoded program.
@@ -115,50 +117,6 @@ fn encode_program(
         protocol: input.protocol,
         encoding: program,
     })
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StagedOptimizedSelectedFormEncoding<Contracts> {
-    current: machine_code::EncodedMachineProgram,
-    contracts: machine_code::layout::EncodedBodyContracts<Contracts>,
-}
-
-impl<Contracts> StagedOptimizedSelectedFormEncoding<Contracts> {
-    pub fn into_parts(
-        self,
-    ) -> (
-        machine_code::EncodedMachineProgram,
-        machine_code::layout::EncodedBodyContracts<Contracts>,
-    ) {
-        (self.current, self.contracts)
-    }
-
-    pub fn current(&self) -> &machine_code::EncodedMachineProgram {
-        &self.current
-    }
-    pub fn program(&self) -> &SelectedFormEncoding {
-        &self.current.encoding
-    }
-
-    pub fn shared_program(&self) -> Arc<SelectedFormEncoding> {
-        Arc::clone(&self.current.encoding)
-    }
-
-    pub fn machine(&self) -> &Arc<PostAllocationMachinePlan> {
-        &self.current.encoding.machine
-    }
-
-    pub fn rows(&self) -> &[SelectedFormEncodingRow] {
-        &self.current.encoding.rows
-    }
-
-    pub fn encoded(&self) -> &SelectedFormEncodedRowStore {
-        self.current.encoding.encoded()
-    }
-
-    pub fn counts(&self) -> SelectedFormEncodingCounts {
-        self.current.encoding.counts
-    }
 }
 
 fn compute(

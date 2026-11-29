@@ -103,7 +103,7 @@ impl ResolvedForeignAdapter {
 }
 
 pub fn resolve_foreign_adapter(
-    adapter: native_encoding::native_foreign_bridge::EncodedForeignAdapter,
+    adapter: encoded_body::entries::EncodedForeignAdapter,
 ) -> Result<ResolvedForeignAdapter, BridgePlacementError> {
     let ForeignAdapterParts {
         bridge,
@@ -111,14 +111,12 @@ pub fn resolve_foreign_adapter(
         locator,
         application,
     } = adapter.into_parts();
-    Ok(ResolvedForeignAdapter(
-        ForeignAdapterParts {
-            bridge: resolve_native_foreign_bridge(bridge)?,
-            imports,
-            locator,
-            application,
-        },
-    ))
+    Ok(ResolvedForeignAdapter(ForeignAdapterParts {
+        bridge: resolve_native_foreign_bridge(bridge)?,
+        imports,
+        locator,
+        application,
+    }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,14 +136,11 @@ impl ResolvedCallableEntry {
 }
 
 pub fn resolve_callable_entry(
-    encoded: native_encoding::callable_entry::CallableEntryTransport,
+    encoded: encoded_body::entries::CallableEntryTransport,
 ) -> Result<ResolvedCallableEntry, BridgePlacementError> {
     let (context, bridge) = encoded.into_parts();
     let bridge = bridge.map(resolve_native_entry_bridge).transpose()?;
-    Ok(ResolvedCallableEntry {
-        context,
-        bridge,
-    })
+    Ok(ResolvedCallableEntry { context, bridge })
 }
 
 pub struct ResolvedPrivateEntry {
@@ -164,7 +159,7 @@ impl ResolvedPrivateEntry {
 }
 
 pub fn resolve_private_entry(
-    encoded: native_encoding::callable_entry::EncodedPrivateEntry,
+    encoded: encoded_body::entries::EncodedPrivateEntry,
 ) -> Result<ResolvedPrivateEntry, BridgePlacementError> {
     let (identity, transport) = encoded.into_parts();
     Ok(ResolvedPrivateEntry {

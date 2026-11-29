@@ -1,19 +1,9 @@
 //! Encode the selected adapter with its unresolved foreign-call field.
-use machine_code::import_code::EncodedImportProgram;
+pub use encoded_body::entries::EncodedForeignAdapter;
 use physical_recipes::native_foreign_bridge::ForeignAdapterParts;
 use physical_recipes::native_foreign_bridge::{
     NativeForeignBridgeCode, NativeForeignBridgeError as Error, NativeForeignBridgePlan,
 };
-
-pub struct EncodedForeignAdapter(
-    ForeignAdapterParts<NativeForeignBridgeCode, EncodedImportProgram>,
-);
-
-impl EncodedForeignAdapter {
-    pub fn into_parts(self) -> ForeignAdapterParts<NativeForeignBridgeCode, EncodedImportProgram> {
-        self.0
-    }
-}
 
 /// An encoder cannot wrap its own recipe as a bound entry.
 /// ```compile_fail,E0308
@@ -34,12 +24,15 @@ pub fn encode_foreign_adapter<Origin>(
         locator,
         application,
     } = plan.into_parts();
-    Ok(EncodedForeignAdapter(ForeignAdapterParts {
-        bridge: encode_native_foreign_bridge(bridge)?.into_code(),
-        imports: crate::imports::encode_import_program(imports),
-        locator,
-        application,
-    }))
+    Ok(EncodedForeignAdapter::from_encoding(
+        encoded_body_issuer::ENCODER,
+        ForeignAdapterParts {
+            bridge: encode_native_foreign_bridge(bridge)?.into_code(),
+            imports: crate::imports::encode_import_program(imports),
+            locator,
+            application,
+        },
+    ))
 }
 
 pub fn encode_native_foreign_bridge<Origin>(

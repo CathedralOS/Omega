@@ -19,6 +19,8 @@ physical-recipes = { path = "../../representations/selected-instructions/physica
 encoding-admission = { path = "../../representations/machine-code/encoding-admission" }
 calling-conventions = { path = "../../targets/calling-conventions" }
 machine-code = { path = "../../representations/machine-code" }
+encoded-body = { path = "../../representations/machine-code/encoded" }
+encoded-body-issuer = { path = "../../representations/machine-code/encoded/issuer" }
 post-allocation-machine = { path = "../../representations/post-allocation-machine" }
 isa-aarch64 = { path = "../../targets/isa-aarch64" }
 isa-x86_64 = { path = "../../targets/isa-x86_64" }

@@ -55,8 +55,12 @@ pub struct LayoutResolution<Contracts> {
 ///     let _ = selected_form_encoding_to_resolved_layout::resolve_program(raw);
 /// }
 /// ```
+/// Only stage 11 imports the encoding issuer.
+/// ```compile_fail,E0432
+/// use encoded_body_issuer::ENCODER;
+/// ```
 pub fn resolve_program<Contracts>(
-    issued: native_encoding::StagedOptimizedSelectedFormEncoding<Contracts>,
+    issued: encoded_body::EncodedFunctionBody<Contracts>,
 ) -> Result<LayoutResolution<Contracts>, LayoutError> {
     let (encoding, contracts) = issued.into_parts();
     let program = baseline(encoding).map_err(LayoutError::Baseline)?;
@@ -153,6 +157,4 @@ pub mod entry_layout;
 pub mod program_entry_layout;
 
 /// The immutable local activation routine issued by selected-form encoding.
-pub type IssuedFixedActivationCall = machine_code::fixed_activation::EncodedFixedActivationCall<
-    native_encoding::fixed_activation::FixedActivationEncoderOrigin,
->;
+pub type IssuedFixedActivationCall = encoded_body::entries::IssuedFixedActivationCall;
