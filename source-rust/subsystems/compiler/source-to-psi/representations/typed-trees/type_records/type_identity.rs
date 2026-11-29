@@ -2902,7 +2902,7 @@ pub(crate) mod identity_context {
                         matches!(
                             parameter.kind,
                             crate::source_state::data::TypeParameterKind::Machine { .. }
-                        )
+                        ) && program.trait_argument_uses_index_value(&parameter.kind, *argument)
                     })
                 {
                     return IdentityPart::Text(
