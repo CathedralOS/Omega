@@ -145,7 +145,10 @@ signature declares each such type as a native inductive declaration
 child with an induction hypothesis, and any other field is a payload of its own
 kernel type. A fixed-width payload or formal is the integer it holds, read in
 the integer vocabulary; a definition only passes such a value along, so a
-result of that type is still refused. Generic data is declared once, from its
+result of that type is still refused. When a machine over recursive data takes
+type parameters, the compiler checks its body with a fresh opaque type for each
+source binder. An application in a contract uses the selected machine and its
+exact types, including types supplied by another generic proof. Generic data is declared once, from its
 template, as one block whose former takes a uniform `Type 0` parameter per type
 parameter (`GenericPlainData`). An application such as `Seq<u64>` is that block
 at the argument types: definitions laid out as plain data, so laws over the

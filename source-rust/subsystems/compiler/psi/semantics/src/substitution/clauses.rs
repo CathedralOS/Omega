@@ -539,7 +539,8 @@ pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
                     semantic_vocabulary::ClauseOperand::Formal(_) => {
                         return Err(Error::from("a schema formal has no applied value"));
                     }
-                    semantic_vocabulary::ClauseOperand::Application { .. } => {}
+                    semantic_vocabulary::ClauseOperand::Application { .. }
+                    | semantic_vocabulary::ClauseOperand::MathematicalApplication { .. } => {}
                     semantic_vocabulary::ClauseOperand::FloatMeaning(_) => {
                         return Err(Error::from(
                             "a float meaning outside a FloatMeaning Identity",

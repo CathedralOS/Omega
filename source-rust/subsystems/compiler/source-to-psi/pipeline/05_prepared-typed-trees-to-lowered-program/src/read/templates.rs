@@ -92,9 +92,19 @@ impl<'t> Program<'t> {
             })
     }
 
+    /// Each declared type parameter can stand for a fresh kernel type.
+    pub(crate) fn open_type_template(&self, machine: &Machine) -> bool {
+        self.type_template(machine)
+            && self
+                .typed
+                .machine_type_parameters(machine)
+                .iter()
+                .all(|parameter| matches!(parameter.kind, TypeParameterKind::Type))
+    }
+
     /// A type parameter is fixed when typed preparation generates the closed
     /// machine, along with any statically selected callbacks over that type.
-    /// Only those specialized declarations belong in the mathematical signature.
+    /// Mixed type and callback applications require that selection.
     pub(crate) fn type_template(&self, machine: &Machine) -> bool {
         let parameters = self.typed.machine_type_parameters(machine);
         self.mathematical
