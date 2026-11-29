@@ -328,7 +328,7 @@ fn one_portable_program_carries_the_four_selected_entry_contracts() {
 
 #[test]
 fn private_entry_requires_the_target_of_its_parent() {
-    use provider_realization::native_execution::{BoundNativeCallable, prepare_program};
+    use provider_realization::native_execution::{prepare_callable, prepare_program};
     let project = platform_custody::temporary_directory::TemporaryDirectory::create(
         "native-entry-target",
         false,
@@ -421,7 +421,7 @@ machine build(builder: @mutable BuildPlan) {
         errors[0].message,
         "native proposal belongs to another canonical artifact"
     );
-    let errors = BoundNativeCallable::prepare(
+    let errors = prepare_callable(
         x64.native_realization_proposal(),
         &parent,
         republished.artifact(),
@@ -436,7 +436,7 @@ machine build(builder: @mutable BuildPlan) {
             .unwrap_err()
             .to_string()
     );
-    let errors = BoundNativeCallable::prepare(
+    let errors = prepare_callable(
         arm64.native_realization_proposal(),
         &parent,
         x64.artifact(),
@@ -703,7 +703,7 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
                 })
         })
         .expect("the native program reaches its empty done arm");
-    let callable = provider_realization::native_execution::BoundNativeCallable::prepare(
+    let callable = provider_realization::native_execution::prepare_callable(
         proposal,
         &execution,
         original.artifact(),
@@ -839,7 +839,7 @@ fn root_and_private_callable_enforce_the_selected_process_exit() {
         RetainedNativeProviderInputs, admit_prepared_native_realization, lower_native_callable,
         test_support::{lower_native_execution, prepare_native_providers},
     };
-    use provider_realization::native_execution::{BoundNativeCallable, prepare_program};
+    use provider_realization::native_execution::{prepare_callable, prepare_program};
 
     let workspace =
         platform_custody::temporary_directory::TemporaryDirectory::create("exit-scope", false)
@@ -1000,8 +1000,7 @@ machine main() reaches |process_exit|::ProcessExit crashes none terminates {{ ex
             }
             let coverage;
             let input = if let Some(entry) = entry {
-                let callable =
-                    BoundNativeCallable::prepare(proposal, &execution, artifact, entry).unwrap();
+                let callable = prepare_callable(proposal, &execution, artifact, entry).unwrap();
                 let (input, callable_coverage) = lower_native_callable(callable, None).unwrap();
                 coverage = callable_coverage;
                 request.entry = entry;

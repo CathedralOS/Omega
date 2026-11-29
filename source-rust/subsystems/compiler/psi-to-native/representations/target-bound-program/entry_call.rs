@@ -36,7 +36,9 @@ impl SelectedProgramEntryCall {
     pub const fn source_signature(&self) -> [u8; 32] {
         self.entry.source_signature_identity()
     }
-    pub const fn provider_plan(&self) -> semantic_vocabulary::provider_identity::ProviderPlanDigest {
+    pub const fn provider_plan(
+        &self,
+    ) -> semantic_vocabulary::provider_identity::ProviderPlanDigest {
         self.provider_plan
     }
 }

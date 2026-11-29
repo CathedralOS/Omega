@@ -1526,7 +1526,11 @@ mod tests {
     #[test]
     fn shared_receipt_consumers_preserve_stage_boundaries() {
         for (owner, dependency, permitted) in [
-            (linear_pipeline::NATIVE_STAGES[2], linear_pipeline::NATIVE_STAGES[1], true),
+            (
+                linear_pipeline::NATIVE_STAGES[2],
+                linear_pipeline::NATIVE_STAGES[1],
+                false,
+            ),
             (
                 linear_pipeline::NATIVE_STAGES[3],
                 linear_pipeline::NATIVE_STAGES[1],

@@ -25,6 +25,7 @@ provider-correspondence = { path = "../../verification/provider-correspondence" 
 boundary-applications = { path = "../operation-evidence/boundary-applications" }
 calling-conventions = { path = "../../targets/calling-conventions" }
 native-execution-reach = { path = "execution-reach" }
+target-bound-program-issuer = { path = "issuer" }
 psi-target-layouts = { path = "../../../psi/execution-inputs/target-layouts" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 target = { path = "../../targets/target" }

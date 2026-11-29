@@ -347,7 +347,7 @@ fn plan_callback_target(
         },
         ..*request.admission
     };
-    let callable = provider_realization::native_execution::BoundNativeCallable::prepare(
+    let callable = provider_realization::native_execution::prepare_callable(
         request.proposal,
         request.execution,
         artifact,

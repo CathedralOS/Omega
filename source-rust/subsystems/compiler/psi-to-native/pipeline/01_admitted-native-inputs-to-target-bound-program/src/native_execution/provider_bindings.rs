@@ -241,7 +241,8 @@ pub(super) fn bind(
         }
         eprint!("{}", &text[..end]);
     }
-    PreparedNativeExecution::from_scoped_providers(
+    PreparedNativeExecution::from_binding(
+        target_bound_program_issuer::BINDER,
         checked,
         ScopedProviderBindings {
             external_bindings,

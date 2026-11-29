@@ -109,6 +109,7 @@ dependencies = [
  "service-surface",
  "target",
  "target-bound-program",
+ "target-bound-program-issuer",
  "target-provider-admission",
  "terminal-codec",
  "terminal-interpreter",
@@ -3492,6 +3493,7 @@ dependencies = [
  "runtime-abi",
  "semantic-vocabulary",
  "target",
+ "target-bound-program-issuer",
  "target-provider-admission",
  "terminal-codec",
  "terminal-psi",
@@ -3499,11 +3501,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "target-bound-program-issuer"
+version = "0.1.0"
+
+[[package]]
 name = "target-bound-program-to-abstract-operations"
 version = "0.1.0"
 dependencies = [
  "abstract-operations",
- "admitted-native-inputs-to-target-bound-program",
  "boundary-applications",
  "build-providers",
  "diagnostics",

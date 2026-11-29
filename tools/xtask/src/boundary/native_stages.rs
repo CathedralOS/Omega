@@ -21,6 +21,8 @@ pub(super) const IMAGE_EMISSION: &str = native!("/pipeline/15_objects-to-image/i
 pub(super) const NATIVE_ARTIFACT: &str = native!("/pipeline/15_objects-to-image/native-artifact");
 pub(super) const OBJECT_REPLAY: &str = native!("/verification/published-objects");
 pub(super) const PRODUCT_PUBLICATION: &str = "source-rust/subsystems/compiler/build/publication";
+const TARGET_BOUND_PROGRAM: &str = native!("/representations/target-bound-program");
+const TARGET_BOUND_PROGRAM_ISSUER: &str = native!("/representations/target-bound-program/issuer");
 const BODY_PLAN: &str = native!("/representations/target-operations/body-plan");
 const PLAN_ISSUER: &str = native!("/representations/target-operations/body-plan/issuer");
 const SELECTION_BODY: &str = native!("/representations/selected-instructions/selection");
@@ -101,6 +103,27 @@ pub(super) fn rules() -> Vec<Rule> {
             allowed,
         });
     }
+    rules.push(Rule {
+        owners: vec![stages[2]],
+        forbidden: vec![stages[1]],
+        forbidden_packages: vec![],
+        reason: "abstract lowering consumes the issued target-bound-program representation, not target binding",
+        except_package: None,
+        except_owners: vec![],
+        allowed: vec![],
+    });
+    rules.push(Rule {
+        owners: vec![""],
+        forbidden: vec![],
+        forbidden_packages: vec![TARGET_BOUND_PROGRAM_ISSUER],
+        reason: "only target binding may issue prepared native executions and bound callables",
+        except_package: Some(TARGET_BOUND_PROGRAM),
+        except_owners: vec![],
+        allowed: vec![Allowance {
+            owner: stages[1],
+            dependency: TARGET_BOUND_PROGRAM_ISSUER,
+        }],
+    });
     rules.push(Rule {
         owners: vec![stages[4]],
         forbidden: vec![stages[3]],
@@ -314,6 +337,29 @@ mod tests {
     use super::*;
     use crate::boundary::tests::pkg;
     use crate::boundary::{Metadata, forbidden_dependency_violations};
+
+    #[test]
+    fn abstract_lowering_reads_target_bound_program_without_stage_01_or_issuer() {
+        for (owner, dependency, permitted) in [
+            (NATIVE_STAGES[2], TARGET_BOUND_PROGRAM, true),
+            (NATIVE_STAGES[2], NATIVE_STAGES[1], false),
+            (NATIVE_STAGES[2], TARGET_BOUND_PROGRAM_ISSUER, false),
+            (DRIVER, TARGET_BOUND_PROGRAM_ISSUER, false),
+            (NATIVE_STAGES[1], TARGET_BOUND_PROGRAM_ISSUER, true),
+            (TARGET_BOUND_PROGRAM, TARGET_BOUND_PROGRAM_ISSUER, true),
+        ] {
+            let metadata = Metadata {
+                workspace_root: "/repo".into(),
+                packages: vec![pkg("reader", owner, &[("dependency", dependency, None)])],
+            };
+            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
+            assert_eq!(
+                violations.is_empty(),
+                permitted,
+                "{owner} -> {dependency}: {violations:?}"
+            );
+        }
+    }
 
     #[test]
     fn selection_can_read_the_plan_and_use_lowering_for_test_fixtures() {

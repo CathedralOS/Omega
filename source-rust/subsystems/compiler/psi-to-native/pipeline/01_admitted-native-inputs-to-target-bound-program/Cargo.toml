@@ -11,6 +11,7 @@ build-model = { path = "../../../build/model" }
 service-surface = { path = "../../../psi/interfaces/service-surface" }
 component-description = { path = "../../verification/component-description" }
 target-bound-program = { path = "../../representations/target-bound-program" }
+target-bound-program-issuer = { path = "../../representations/target-bound-program/issuer" }
 optimization-core = { path = "../../representations/optimization-records" }
 boundary-applications = { path = "../../representations/operation-evidence/boundary-applications" }
 native-execution-scope = { path = "execution-scope" }

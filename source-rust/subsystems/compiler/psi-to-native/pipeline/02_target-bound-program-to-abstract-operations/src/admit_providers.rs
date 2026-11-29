@@ -7,9 +7,9 @@ use provider_admission::{
     ProviderAdmissionRequest, TerminalAuthorityPermissionPolicy, TerminalAuthorityPolicy,
     admit_native_providers, prepare_source_evaluated_bindings, realization_error,
 };
-use provider_realization::native_execution::PreparedNativeExecution;
 use semantic_vocabulary::BoundaryMachineId;
 use std::collections::BTreeSet;
+use target_bound_program::PreparedNativeExecution;
 use terminal_codec::CanonicalTerminalArtifact;
 use verified_optimization_input::TerminalNativeRealizationProposal;
 
@@ -46,9 +46,7 @@ impl PreparedRetainedNativeProviders<'_> {
         settlements: &'request [NativeProviderSettlement<'request>],
         terminal_authority_policy: &'request TerminalAuthorityPolicy,
         receiving_permissions: &'request Option<TerminalAuthorityPermissionPolicy>,
-        isolated_execution_grant: Option<
-            &'request provider_admission::IsolatedExecutionGrant,
-        >,
+        isolated_execution_grant: Option<&'request provider_admission::IsolatedExecutionGrant>,
         installation_assumptions: &'request [installation_conditions::InstallationEnvironmentAssumption],
     ) -> crate::NativeAdmissionRequest<'request, 'request> {
         let proposal = self.proposal;
@@ -154,8 +152,7 @@ pub struct NativeAdmissionRequest<'request, 'execution> {
     pub providers: ProviderAdmissionRequest<'request, 'execution>,
     pub boundary_application_coverage: Option<&'request TerminalBoundaryApplicationCoverage>,
     pub behavior_exclusions: &'request native_behavior_exclusions::BehaviorExclusions,
-    pub isolated_execution_grant:
-        Option<&'request provider_admission::IsolatedExecutionGrant>,
+    pub isolated_execution_grant: Option<&'request provider_admission::IsolatedExecutionGrant>,
 }
 
 pub struct AdmittedNativeRealization<'execution> {
@@ -189,7 +186,8 @@ pub fn admit_prepared_native_realization<'execution>(
             let mut matching = input
                 .context()
                 .module()
-                .interfaces.boundary_machines
+                .interfaces
+                .boundary_machines
                 .iter()
                 .filter(|boundary| {
                     request
@@ -213,10 +211,7 @@ pub fn admit_prepared_native_realization<'execution>(
                 || matching.any(|boundary| executed_boundaries.contains(&boundary.id))
         })
         .collect::<Vec<_>>();
-    let (native_callbacks, installed_interrupts) = if request
-        .providers
-        .native_callbacks
-        .is_empty()
+    let (native_callbacks, installed_interrupts) = if request.providers.native_callbacks.is_empty()
         && request.providers.installed_interrupts.is_empty()
     {
         (Vec::new(), Vec::new())
@@ -260,9 +255,7 @@ pub fn admit_prepared_native_realization<'execution>(
             .providers
             .native_callbacks
             .iter()
-            .filter(|callback| {
-                in_scope(callback.registrar_machine, callback.terminal_operation)
-            })
+            .filter(|callback| in_scope(callback.registrar_machine, callback.terminal_operation))
             .cloned()
             .collect::<Vec<_>>();
         let mut callback_occurrences = vec![None; request.providers.callback_occurrences.len()];
@@ -295,8 +288,7 @@ pub fn admit_prepared_native_realization<'execution>(
                                 && occurrence.terminal_operation() == entry.operation
                                 && occurrence.application_index()
                                     == entry.placement.application_index
-                                && occurrence.callback_thunk_identity()
-                                    == entry.callback_function
+                                && occurrence.callback_thunk_identity() == entry.callback_function
                         })
             })
             .cloned()

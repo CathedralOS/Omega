@@ -16,9 +16,11 @@ pub use native_execution_scope::{
 pub use provider_bindings::{
     SelectedProviderAdapter, SelectedProviderAdapters, retain_selected_provider_adapters,
 };
+mod prepared_execution;
 mod provider_bindings;
 mod scalar_demand;
 
+pub use prepared_execution::{BoundNativeCallable, PreparedNativeExecution};
 pub use provider_bindings::ScopedProviderBindings;
 
 use native_execution_reach::ExecutionReach;

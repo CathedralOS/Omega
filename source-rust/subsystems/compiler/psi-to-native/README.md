@@ -69,7 +69,7 @@ rows so it can independently check the placed bytes. [Placement](pipeline/13_res
 | Stage | Lines | Produces | Read by |
 | --- | --- | --- | --- |
 | 00 admitted inputs | 919 | `AdmittedProviderDemand` (checks the authorization matches the artifact) | 01 only |
-| 01 target-bound program | 9,742 | `PublishedSelection`, `PreparedNativeExecution` | 02 and driver runtime, components, callables |
+| 01 target-bound program | 9,742 | `PublishedSelection`, `PreparedNativeExecution`, `BoundNativeCallable` | 02 reads target-bound-program; driver runtime, components, callables |
 | 02 abstract operations | 6,418 | `VerifiedPsiOptimizationInput` | 04 and driver |
 | 04 target operations | 33,812 | `NativeBodyPlan` | 05, driver closure, `TargetOperationCorrespondence` |
 | 05 instruction selection | 47,046 | `SelectedInstructionBody` | 06 only |
