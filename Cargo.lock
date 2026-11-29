@@ -874,6 +874,8 @@ dependencies = [
  "layout-plans",
  "machine-code",
  "optimization-core",
+ "placed-body",
+ "placed-body-issuer",
  "post-allocation-machine",
  "register-environment",
  "register-homes",
@@ -1762,12 +1764,12 @@ dependencies = [
  "diagnostics",
  "encoded-body",
  "function-identity",
- "function-layout",
  "installation-admission",
  "machine-code",
  "optimization-core",
  "physical-program",
  "physical-recipes",
+ "placed-body",
  "resolved-layout",
  "runtime-abi",
  "selected-instructions",
@@ -2029,6 +2031,21 @@ dependencies = [
  "target-x86_64",
  "terminal-psi",
 ]
+
+[[package]]
+name = "placed-body"
+version = "0.1.0"
+dependencies = [
+ "machine-code",
+ "optimization-core",
+ "placed-body-issuer",
+ "selected-instructions",
+ "semantic-vocabulary",
+]
+
+[[package]]
+name = "placed-body-issuer"
+version = "0.1.0"
 
 [[package]]
 name = "platform-custody"
@@ -2501,6 +2518,7 @@ dependencies = [
  "encoding-admission",
  "frame-admission",
  "function-identity",
+ "function-layout",
  "image-emission",
  "installation-admission",
  "machine-code",

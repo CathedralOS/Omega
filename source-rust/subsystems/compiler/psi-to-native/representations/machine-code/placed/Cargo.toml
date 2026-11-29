@@ -1,0 +1,12 @@
+[package]
+name = "placed-body"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+machine-code = { path = ".." }
+optimization-core = { path = "../../optimization-records" }
+placed-body-issuer = { path = "issuer" }
+selected-instructions = { path = "../../selected-instructions" }
+semantic-vocabulary = { path = "../../../../foundation/semantic-records" }

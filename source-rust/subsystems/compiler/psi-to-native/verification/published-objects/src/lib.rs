@@ -204,13 +204,17 @@ pub fn verify_body_fixed_frame(
     })?;
     verify_physical_origins(artifact, replay)?;
     let current = replay.fragment_source().frame_application_for_audit();
+    function_layout::validate_optimized_fixed_frame_text_section(
+        replay.fragment_source().source(),
+        current,
+    )
+    .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))?;
     let layout = current.relaxed_layout();
     let requirements =
         physical::verify_originals(originals, &encoded.physical, layout).map_err(|error| {
             diagnostics::Diagnostic::error(format!("fixed-frame original replay failed: {error:?}"))
         })?;
-    current
-        .verify_frame_requirements(&requirements)
+    function_layout::verify_frame_requirements(current, &requirements)
         .map_err(|error| diagnostics::Diagnostic::error(error.to_string()))?;
     let original = retained_target(replay, "fixed-frame")?;
     let expected = original

@@ -20,65 +20,8 @@ pub(super) struct FrameBranchOrigin {
     pub(super) branch: FunctionFragmentBranchEvidence,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RelativeBranchError {
-    MissingFunction(MachineId),
-    SourceShapeMismatch(MachineId),
-    MissingTargetBlock(SelectedBlockId),
-    BranchFallthroughMismatch(SelectedInstructionId),
-    BranchEffectsMismatch(SelectedInstructionId),
-    BranchBytes(SelectedInstructionId),
-    OffsetOverflow,
-    ArtifactMismatch,
-}
-
-impl std::fmt::Display for RelativeBranchError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "function-fragment frame application failed: {self:?}")
-    }
-}
-
-impl std::error::Error for RelativeBranchError {}
-
-/// Instruction identities and exact bytes proven to branch within this function.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CheckedFunctionBranches {
-    function_length: usize,
-    rows: Vec<CheckedBranchSpan>,
-    bytes: Vec<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CheckedBranchSpan {
-    instruction: SelectedInstructionId,
-    offset: usize,
-    checked_bytes: std::ops::Range<usize>,
-}
-
-impl CheckedFunctionBranches {
-    pub fn verify_bytes(&self, actual: &[u8]) -> Result<(), &'static str> {
-        if actual.len() != self.function_length {
-            return Err("installed function length differs from its checked placement");
-        }
-        for row in &self.rows {
-            let expected = &self.bytes[row.checked_bytes.clone()];
-            if actual
-                .get(row.offset..)
-                .and_then(|tail| tail.get(..expected.len()))
-                != Some(expected)
-            {
-                return Err("installed branch bytes differ from the checked placement");
-            }
-        }
-        Ok(())
-    }
-
-    pub fn contains(&self, instruction: SelectedInstructionId) -> bool {
-        self.rows
-            .binary_search_by_key(&instruction, |row| row.instruction)
-            .is_ok()
-    }
-}
+pub use placed_body::{CheckedBranchSpan, CheckedFunctionBranches, RelativeBranchError};
+use placed_body_issuer::PLACER;
 
 /// Read each placed branch using the instruction form and target block that belong to it.
 pub(super) fn validate_published_relative_branches(
@@ -93,11 +36,8 @@ pub(super) fn validate_published_relative_branches(
     if u64::try_from(bytes.len()) != Ok(function.byte_count) {
         return Err(RelativeBranchError::ArtifactMismatch);
     }
-    let mut checked = CheckedFunctionBranches {
-        function_length: bytes.len(),
-        rows: Vec::new(),
-        bytes: Vec::new(),
-    };
+    let mut rows = Vec::new();
+    let mut checked_bytes = Vec::new();
     validate_rows(
         fragments,
         origins,
@@ -110,18 +50,22 @@ pub(super) fn validate_published_relative_branches(
         |row, decoded| {
             let offset =
                 usize::try_from(row.offset).map_err(|_| RelativeBranchError::OffsetOverflow)?;
-            let start = checked.bytes.len();
-            checked.bytes.extend_from_slice(decoded);
-            checked.rows.push(CheckedBranchSpan {
+            let start = checked_bytes.len();
+            checked_bytes.extend_from_slice(decoded);
+            rows.push(CheckedBranchSpan {
                 instruction: row.instruction,
                 offset,
-                checked_bytes: start..checked.bytes.len(),
+                checked_bytes: start..checked_bytes.len(),
             });
             Ok(())
         },
     )?;
-    checked.rows.sort_unstable_by_key(|row| row.instruction);
-    Ok(checked)
+    Ok(CheckedFunctionBranches::from_placement(
+        PLACER,
+        bytes.len(),
+        rows,
+        checked_bytes,
+    ))
 }
 
 fn validate_rows<'a, 'bytes>(

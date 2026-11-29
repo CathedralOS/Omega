@@ -79,7 +79,7 @@ rows so it can independently check the placed bytes. [Placement](pipeline/13_res
 | 09 frame and installation binding | 10,630 | `FramedNativeBody`, `PreparedFunctionBody`, then `BoundFunctionBody` | driver entry planning and handler measurement, then 11 |
 | 11 encoding | 23,475 | `EncodedFunctionBody` and issued entry records | 12 and validator replay |
 | 12 layout | 4,396 | `ResolvedFunctionLayout` and resolved entry records | 13 and 14 |
-| 13 function placement | 10,004 | `FunctionPlacement` | 14 only |
+| 13 function placement | 10,004 | `FunctionPlacement` (`PlacedFunctionText` and optional `RetainedFrameApplication`) | 14 reads placed text; `FixedFrameCorrespondence` replays retained frame application |
 | 14 relocation-free object | 5,776 | `PublishedFunctionObject` | 15 |
 | 15 objects and image | 51,561 | `FinishedNativeImage` | Build publication |
 

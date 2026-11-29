@@ -3,24 +3,25 @@ We publish each body's relocation-free object (`publish_function_object`) and,
 when a validator asks for it, retain the placed fixed-frame text section beside
 it (`StagedOptimizedRelocationFreeObjectContainer`). Normal compilation trusts the
 freshly constructed object. The validator
-(`validate_optimized_relocation_free_object_container`) checks the placement and
-frame, then rebuilds the object from the placed text and compares the two.
+(`validate_optimized_relocation_free_object_container`) checks object placement
+custody, then rebuilds the object from the placed text and compares the two.
 */
 
 use crate::{
     RelocationFreeObjectError, RelocationFreeObjectFromTextError, RelocationFreeObjectPlan,
     construct_relocation_free_object_from_text, validate_relocation_free_object_from_text,
 };
-use function_layout::{
-    RelocationFreeTextSectionPlacementError, validate_optimized_fixed_frame_text_section,
-};
 use machine_code::code_layout::{NativeCodeLayout, NativeCodeLayoutError};
+use placed_body::{
+    FunctionPlacement, PlacedBodyEvidence, PlacedFunctionText as IssuedPlacedText,
+    RetainedFrameApplication,
+};
 use std::sync::Arc;
 
 type BodyPublication = machine_code::layout::EncodedBodyPublication<
     physical_program::BodyPublication<Arc<physical_program::BoundBodyContracts>>,
 >;
-type PlacedFunctionText = function_layout::StagedOptimizedFixedFrameTextSection<BodyPublication>;
+type PlacedFunctionText = IssuedPlacedText<BodyPublication>;
 
 impl crate::ObjectPlan {
     /// Each encoded import needs exactly one object symbol. A callback or
@@ -64,15 +65,26 @@ impl crate::ObjectPlan {
     }
 }
 
+/// Publish one placed body as a relocation-free object.
+///
+/// ```compile_fail,E0308
+/// fn skip_placement(raw: machine_code::RelocationFreeTextSectionPlacement) {
+///     let _ = object_file::publish_function_object(raw);
+/// }
+/// ```
+/// Only stage 13 imports the placement issuer.
+/// ```compile_fail,E0432
+/// use placed_body_issuer::PLACER;
+/// ```
 pub fn publish_function_object(
-    placement: function_layout::FunctionPlacement<BodyPublication>,
+    placement: FunctionPlacement<BodyPublication>,
 ) -> Result<PublishedFunctionObject, RelocationFreeObjectContainerError> {
     publish_function_object_with_activations(placement, Vec::new())
 }
 
 /// Publish the local routines issued for this body's fixed activation calls.
 pub fn publish_function_object_with_activations(
-    placement: function_layout::FunctionPlacement<BodyPublication>,
+    placement: FunctionPlacement<BodyPublication>,
     fixed_activations: Vec<encoded_body::entries::IssuedFixedActivationCall>,
 ) -> Result<PublishedFunctionObject, RelocationFreeObjectContainerError> {
     let (source, frame_application) = placement.into_parts();
@@ -154,8 +166,6 @@ pub fn validate_optimized_relocation_free_object_container(
     staged: &StagedOptimizedRelocationFreeObjectContainer,
 ) -> Result<(), RelocationFreeObjectContainerError> {
     staged.verify_placement(&staged.source)?;
-    validate_optimized_fixed_frame_text_section(&staged.source, &staged.frame_application)
-        .map_err(RelocationFreeObjectContainerError::Source)?;
     validate_relocation_free_object_from_text(
         &staged.source.shared_text_section(),
         staged.source.selections(),
@@ -187,7 +197,7 @@ pub struct StagedOptimizedRelocationFreeObjectContainer {
     sections: Arc<crate::FunctionObjectSections>,
     publication: ObjectPublication,
     source: PlacedFunctionText,
-    frame_application: function_layout::StagedFunctionFragmentFrameApplication,
+    frame_application: RetainedFrameApplication,
 }
 
 impl StagedOptimizedRelocationFreeObjectContainer {
@@ -213,9 +223,7 @@ impl StagedOptimizedRelocationFreeObjectContainer {
         self.publication.clone()
     }
 
-    pub fn frame_application_for_audit(
-        &self,
-    ) -> &function_layout::StagedFunctionFragmentFrameApplication {
+    pub fn frame_application_for_audit(&self) -> &RetainedFrameApplication {
         &self.frame_application
     }
 
@@ -272,7 +280,7 @@ pub struct ObjectPublication {
     object: Arc<RelocationFreeObjectPlan>,
     text: Arc<machine_code::RelocationFreeTextSectionPlacement>,
     native_layouts: Result<Arc<[NativeCodeLayout]>, NativeCodeLayoutError>,
-    body: Arc<function_layout::PlacedBodyEvidence>,
+    body: Arc<PlacedBodyEvidence>,
     fixed_activations: Arc<[encoded_body::entries::IssuedFixedActivationCall]>,
 }
 
@@ -300,7 +308,7 @@ impl ObjectPublication {
         &self.body.bindings
     }
 
-    pub fn body(&self) -> &function_layout::PlacedBodyEvidence {
+    pub fn body(&self) -> &PlacedBodyEvidence {
         &self.body
     }
     pub fn object(&self) -> &RelocationFreeObjectPlan {
@@ -323,7 +331,6 @@ impl ObjectPublication {
 pub enum RelocationFreeObjectContainerError {
     Sections(crate::body_object::Error),
     PublicationMismatch,
-    Source(RelocationFreeTextSectionPlacementError),
     InvalidObject(RelocationFreeObjectError),
     LengthOverflow,
     MissingSemanticEntry,

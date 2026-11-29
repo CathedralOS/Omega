@@ -20,16 +20,17 @@ pub use exit_contract::{
     WholeFunctionReturnValueEvidence,
 };
 pub use frame_application::{
-    CheckedFunctionBranches, FunctionAppliedFrameEpilogue, FunctionAppliedFrameProtocol,
-    FunctionFragmentFrameApplication, FunctionFragmentFrameApplicationError, PlacedBodyEvidence,
-    StagedFunctionFragmentFrameApplication,
+    FunctionAppliedFrameEpilogue, FunctionAppliedFrameProtocol, FunctionFragmentFrameApplication,
+    FunctionFragmentFrameApplicationError, verify_frame_requirements,
 };
 pub use function_realization::FunctionRelativeOptimizationRealizationError;
 pub use machine_code::fragment_origins::ResolvedFragmentEmissionError as FunctionFragmentEmissionError;
-
+pub use placed_body::{
+    CheckedFunctionBranches, FunctionPlacement, PlacedBodyEvidence, PlacedFunctionText,
+    RelativeBranchError, RetainedFrameApplication,
+};
 pub use text_placement::{
-    FunctionPlacement, RelocationFreeTextSectionPlacementError,
-    StagedOptimizedFixedFrameTextSection, validate_optimized_fixed_frame_text_section,
+    RelocationFreeTextSectionPlacementError, validate_optimized_fixed_frame_text_section,
 };
 
 /// Place the function-relative alternatives and their carried frame bytes into
@@ -66,7 +67,7 @@ pub fn place_function_text<Contracts>(
         contracts.check_installed_branches,
     )?;
     let application = Arc::new(application);
-    let body = Arc::new(PlacedBodyEvidence::capture(
+    let body = Arc::new(frame_application::capture_placed_body_evidence(
         program,
         &application,
         &branches,
@@ -75,23 +76,29 @@ pub fn place_function_text<Contracts>(
     let section = text_placement::place_fixed_frame(&application.fragments).map_err(Placement)?;
     let native_layouts =
         code_layout::requested_native_code_layouts(&section, &application.functions);
-    let text = StagedOptimizedFixedFrameTextSection {
-        contracts: contracts.publication,
-        encoded: contracts.encoded,
-        body: Arc::clone(&body),
-        text_section: Arc::new(section),
+    let text = PlacedFunctionText::from_placement(
+        placed_body_issuer::PLACER,
+        contracts.publication,
+        contracts.encoded,
+        Arc::clone(&body),
+        Arc::new(section),
         native_layouts,
         selections,
-    };
-    Ok(FunctionPlacement {
-        text,
-        frame_application: unframed.map(|unframed| StagedFunctionFragmentFrameApplication {
+    );
+    let frame_application = unframed.map(|unframed| {
+        RetainedFrameApplication::from_placement(
+            placed_body_issuer::PLACER,
             layout,
             exits,
             unframed,
-            placed_body: body,
-        }),
-    })
+            body,
+        )
+    });
+    Ok(FunctionPlacement::from_placement(
+        placed_body_issuer::PLACER,
+        text,
+        frame_application,
+    ))
 }
 
 #[derive(Debug)]
