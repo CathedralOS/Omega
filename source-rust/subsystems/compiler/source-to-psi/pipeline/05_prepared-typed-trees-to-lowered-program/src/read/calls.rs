@@ -4182,21 +4182,16 @@ impl<'t> Program<'t> {
                 if borrowed.as_ref().is_some_and(|borrowed| {
                     borrowed.referent == crate::body::BorrowedReferent::Slice
                 }) && let ExpressionKind::Borrow { access, place, .. } = &actual.kind
-                    && self.byte_array_element(place.result).is_some()
-                    && self.is_borrowed_view(formal)
-                {
-                    let borrow = if *access == ReferenceAccess::Mutable {
-                        "@mutable array[..]"
-                    } else {
-                        "@array[..]"
-                    };
-                    return Err(crate::reject(
+                    && let Some(place_type) = place.result
+                    && let Some(rejection) = self.fixed_array_slice_rejection(
                         id,
                         place.source,
-                        format!(
-                            "a reference to a fixed array is not a byte view; use `{borrow}` to borrow an explicit view of the array"
-                        ),
-                    ));
+                        formal,
+                        place_type,
+                        Some(*access),
+                    )
+                {
+                    return Err(rejection);
                 }
                 return Err(self.mistyped(
                     id,
@@ -4670,6 +4665,18 @@ impl<'t> Program<'t> {
                         && formal.referent == crate::body::BorrowedReferent::Value
                         && self.same_type(place.result, expected))
                 {
+                    if formal.referent == crate::body::BorrowedReferent::Slice
+                        && let Some(actual) = place.result
+                        && let Some(rejection) = self.fixed_array_slice_rejection(
+                            id,
+                            place.source,
+                            expected,
+                            actual,
+                            Some(formal.access),
+                        )
+                    {
+                        return Err(rejection);
+                    }
                     return unserved("argument for a borrowed formal that is not a borrow");
                 }
                 if access.is_exclusive() && lender.borrowed.is_none() && !lender.assignable {

@@ -54,7 +54,24 @@ impl Program<'_> {
         }
         let expected = self.substitute(declared, &bound);
         if !self.same_type(base.result, expected) {
-            return Err(unavailable(
+            if let ExpressionKind::Borrow { access, place, .. } = &base.kind
+                && let Some(place_type) = place.result
+                && let Some(rejection) = self.fixed_array_slice_rejection(
+                    id,
+                    place.source,
+                    expected,
+                    place_type,
+                    Some(*access),
+                )
+            {
+                return Err(rejection);
+            }
+            return Err(self.mistyped(
+                id,
+                base.source,
+                super::rejections::Destination::Parameter,
+                Some(expected),
+                base.result,
                 "byte observation argument differs from its shared byte-view formal",
             ));
         }

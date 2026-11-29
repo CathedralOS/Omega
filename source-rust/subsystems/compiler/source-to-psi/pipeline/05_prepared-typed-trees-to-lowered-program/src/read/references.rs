@@ -255,6 +255,25 @@ impl Program<'_> {
             return Ok(view);
         }
         let Some((referent, access)) = self.reference_referent(machine, expected)? else {
+            if let Some(borrow) = self.typed.expression_table.borrow_expression(argument)
+                && let Ok(place) = self.place(
+                    machine,
+                    slots,
+                    borrow.target,
+                    None,
+                    super::authority::Access::Borrow,
+                )
+                && let Some(actual) = place.result
+                && let Some(rejection) = self.fixed_array_slice_rejection(
+                    machine,
+                    source,
+                    expected,
+                    actual,
+                    Some(borrow.access),
+                )
+            {
+                return Err(rejection);
+            }
             return Err(refuse_at(
                 machine,
                 Unserved::Typing("borrow without a reference destination"),

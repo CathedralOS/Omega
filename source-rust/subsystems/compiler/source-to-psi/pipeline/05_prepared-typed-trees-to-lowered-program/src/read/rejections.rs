@@ -113,6 +113,11 @@ impl Program<'_> {
         let (Some(expected), Some(found)) = (expected, found) else {
             return refused;
         };
+        if destination != Destination::Parameter
+            && let Some(rejection) = self.fixed_array_slice_rejection(id, at, expected, found, None)
+        {
+            return rejection;
+        }
         let array_length = |ty| {
             let ValueType::Record(row, _, _) = ty else {
                 return None;
@@ -248,6 +253,111 @@ impl Program<'_> {
             );
         }
         refused
+    }
+
+    /// Whether `value` is a slice view (`@[T]` or `@mutable [T]`, including a
+    /// direct slice formal whose access is recorded on `Borrowed`), returning
+    /// `(is_byte_view, typed_element, declared_access)`.
+    fn slice_view_shape(
+        &self,
+        value: ValueType,
+    ) -> Option<(
+        bool,
+        Option<(semantic_vocabulary::StructuralTypeId, Qualification)>,
+        Option<terminal_psi::StructuralAccess>,
+    )> {
+        let ValueType::Record(row, _, _) = value else {
+            return None;
+        };
+        match self.records.get(row)?.shape {
+            crate::StorageShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView { access },
+            ) => Some((true, None, access)),
+            crate::StorageShape::ElementView {
+                element,
+                qualification,
+                access,
+            } => Some((false, Some((element, qualification)), access)),
+            _ => None,
+        }
+    }
+
+    /// Whether `value` is a fixed array `[T; N]` or a reference `@[T; N]` /
+    /// `@mutable [T; N]` to one, returning `(array_row, reference_access)`.
+    fn fixed_array_or_reference(
+        &self,
+        value: ValueType,
+    ) -> Option<(
+        semantic_vocabulary::StructuralTypeId,
+        Option<terminal_psi::StructuralAccess>,
+    )> {
+        let ValueType::Record(row, _, _) = value else {
+            return None;
+        };
+        match self.records.get(row)?.shape {
+            crate::StorageShape::FixedArray { .. } => Some((row, None)),
+            crate::StorageShape::Reference { referent, access } => matches!(
+                self.records.get(referent)?.shape,
+                crate::StorageShape::FixedArray { .. }
+            )
+            .then_some((referent, Some(access))),
+            _ => None,
+        }
+    }
+
+    /// `wiki/spec/language/expressions.md`, "Views of a fixed array": a
+    /// reference to a fixed array retains its array type at every receiving
+    /// position. Forming an element view requires explicit range syntax when
+    /// the array's element matches the destination slice's element.
+    pub(super) fn fixed_array_slice_rejection(
+        &self,
+        id: MachineId,
+        at: SourceOrigin,
+        expected: ValueType,
+        found: ValueType,
+        access: Option<language_core::ReferenceAccess>,
+    ) -> Option<Refusal> {
+        let (byte_view, expected_element, expected_access) = self.slice_view_shape(expected)?;
+        let (array_row, found_access) = self.fixed_array_or_reference(found)?;
+        let crate::StorageShape::FixedArray {
+            element: actual_element,
+            qualification: actual_qualification,
+            ..
+        } = self.records.get(array_row)?.shape
+        else {
+            return None;
+        };
+        let element_matches = match expected_element {
+            None => self
+                .byte_array_element(Some(ValueType::record(array_row)))
+                .is_some(),
+            Some((element, qualification)) => {
+                actual_element == element && actual_qualification == qualification
+            }
+        };
+        if !element_matches {
+            return None;
+        }
+        let mutable = matches!(
+            expected_access,
+            Some(terminal_psi::StructuralAccess::MutableBorrow)
+        ) || matches!(
+            found_access,
+            Some(terminal_psi::StructuralAccess::MutableBorrow)
+        ) || access == Some(language_core::ReferenceAccess::Mutable);
+        let borrow = if mutable {
+            "@mutable array[..]"
+        } else {
+            "@array[..]"
+        };
+        let view = if byte_view { "byte view" } else { "slice view" };
+        Some(reject(
+            id,
+            at,
+            format!(
+                "a reference to a fixed array is not a {view}; use `{borrow}` to borrow an explicit view of the array"
+            ),
+        ))
     }
 
     /// Compare closed arguments of the same declaration in their supplying scopes.

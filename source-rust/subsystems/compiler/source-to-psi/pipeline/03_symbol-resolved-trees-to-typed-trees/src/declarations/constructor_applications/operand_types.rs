@@ -82,6 +82,12 @@ pub(super) fn unify(
                 }
             }
             (
+                TypeReferenceNode::Slice { element_type: left },
+                TypeReferenceNode::Slice {
+                    element_type: right,
+                },
+            ) => pending.push((*left, *right)),
+            (
                 TypeReferenceNode::Reference { referee: left, .. },
                 TypeReferenceNode::Reference { referee: right, .. },
             ) => pending.push((*left, *right)),
