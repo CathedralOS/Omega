@@ -9,4 +9,5 @@ mod mixed_integer_order;
 mod order_case_splits;
 mod out_of_reach_bound_search;
 mod right_shift_tokens;
+mod word_saturation;
 mod wrapping_shift_counts;
