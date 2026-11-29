@@ -70,7 +70,14 @@ impl Program<'_> {
     /// fields of other declarations. The declarations it so reaches and that
     /// reach it again are one mutual block with it (`signature::record_block`).
     pub(crate) fn contains_itself(&self, data: &DataDefinition) -> bool {
-        self.reaches(data, data.symbol, &mut Vec::new())
+        // Instantiated fields can mention the same constructor at a smaller
+        // type argument, as in Option<Option<A>>. Recursion is a property of
+        // the declared field types.
+        let declaration = self
+            .typed
+            .unique_data_definition_by_symbol(data.symbol)
+            .unwrap_or(data);
+        self.reaches(declaration, declaration.symbol, &mut Vec::new())
     }
 
     /// Each declaration a field of `data`, or of one of its cases, names.
