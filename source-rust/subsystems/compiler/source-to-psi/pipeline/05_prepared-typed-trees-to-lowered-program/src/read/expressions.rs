@@ -1899,6 +1899,7 @@ fn same_under_captures(
             }
             (
                 ExpressionKind::Atomic(_)
+                | ExpressionKind::RegisterAccess { .. }
                 | ExpressionKind::TestMembership { .. }
                 | ExpressionKind::SavedSubject(_)
                 | ExpressionKind::Integer(_)

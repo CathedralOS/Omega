@@ -910,6 +910,9 @@ impl<'t> Program<'t> {
                 terminal_psi::StorageLocationQuery::Address,
             );
         }
+        if let Some(assembly) = self.assembly_call_expression(id, slots, call, source)? {
+            return Ok(assembly);
+        }
         let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
         if let Some(read) = self.read_call_mode(
             id,
@@ -5129,6 +5132,14 @@ impl Touches<'_> {
             ExpressionKind::Atomic(operation) => {
                 for operand in operation.inputs() {
                     if self.expression(operand, false, captures)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            ExpressionKind::RegisterAccess { inputs, .. } => {
+                for input in inputs {
+                    if self.expression(input, false, captures)? {
                         return Ok(true);
                     }
                 }

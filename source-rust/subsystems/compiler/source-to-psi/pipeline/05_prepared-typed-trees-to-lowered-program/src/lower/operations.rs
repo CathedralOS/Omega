@@ -461,6 +461,44 @@ impl Lowering<'_> {
                     .map(Reached::Value)
                 }
             },
+            ExpressionKind::RegisterAccess {
+                operation,
+                inputs,
+                service,
+                ..
+            } => {
+                use language_core::inline_assembly::AsmRegisterOperation;
+                let mut lowered = Vec::with_capacity(inputs.len());
+                for input in inputs {
+                    lowered.push(continuing!(self.scalar(input)));
+                }
+                let event = match (*operation, lowered.as_slice()) {
+                    (AsmRegisterOperation::SystemRead(register), []) => {
+                        terminal_psi::RegisterAccessEvent::Read { register }
+                    }
+                    (AsmRegisterOperation::PortRead, [port]) => {
+                        terminal_psi::RegisterAccessEvent::PortRead { port: *port }
+                    }
+                    (AsmRegisterOperation::ModelSpecificRead, [index]) => {
+                        terminal_psi::RegisterAccessEvent::ModelSpecificRead { index: *index }
+                    }
+                    _ => {
+                        return Err(self.internal(
+                            "expression register access disagrees with its catalog inputs",
+                        ));
+                    }
+                };
+                let id = self.operation_identity(source);
+                self.emit(
+                    id,
+                    result,
+                    OperationKind::RegisterAccess {
+                        service: *service,
+                        event,
+                    },
+                )
+                .map(Reached::Value)
+            }
             ExpressionKind::Zero => {
                 let scalar = self.result_type(expression)?;
                 self.zero(scalar, source)

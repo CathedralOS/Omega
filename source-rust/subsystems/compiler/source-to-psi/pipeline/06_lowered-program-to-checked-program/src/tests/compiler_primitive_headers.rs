@@ -1212,3 +1212,86 @@ machine main() crashes Trap {
         )), "a missing replacement bound or invalid prior cell must not restore the array: {verdicts:?}");
     }
 }
+
+#[test]
+fn checked_inline_assembly_register_and_gdt_operations_publish_and_enforce_authority() {
+    const ASSEMBLY_CORE: &str =
+        include_str!("../../../../../../../../source/library/core/assembly.omg");
+    let check_source = |source: &str| {
+        let typed = super::build_purpose::frontier_with_core(
+            source,
+            "machine build_entry() {}",
+            source_provenance::DependencyScope::Product,
+            &[("assembly.omg", "assembly", ASSEMBLY_CORE)],
+        );
+        judge_observed(&typed)
+    };
+
+    let positive = r#"use {omega}/language/core/assembly.omg;
+
+machine main() -> u64
+reaches |assembly|::PortIo + |assembly|::MachineControl
+{
+    let mutable status: u8 = 0;
+    asm { out 1019, 128 }
+    asm { in status, 1021 }
+    let mutable cr0: u64 = 0;
+    let mutable cr3: u64 = 0;
+    let mutable efer: u64 = 0;
+    let mutable saved: u64 = 0;
+    let msr: u32 = 3221225600;
+    asm { cli }
+    asm { read_cr0 cr0 }
+    asm { read_cr3 cr3 }
+    asm { write_cr3 cr3 }
+    asm { rdmsr efer, msr }
+    asm clobbers r10, r15 { pushfq saved }
+    let mutable gdtr: [u8; 10];
+    asm clobbers r10 { sgdt @write gdtr }
+    asm clobbers r10 { lgdt @gdtr }
+    asm { hlt }
+    cr0 ^ cr3 ^ efer ^ saved ^ (status as u64)
+}
+"#;
+    let verdicts = check_source(positive);
+    assert!(!verdicts.is_empty());
+    for verdict in verdicts {
+        let Ok(crate::RouteVerdict::Accepted(accepted)) = verdict else {
+            panic!("cataloged register and GDT assembly operations must pass: {verdict:?}");
+        };
+        let _publication = accepted
+            .publish_invocation()
+            .expect("published module with RegisterAccess and GlobalDescriptorTable must validate");
+    }
+
+    // Negative twin 1: missing `PortIo` reach on `asm { in ... }` must reject.
+    let missing_port = positive.replace(
+        "reaches |assembly|::PortIo + |assembly|::MachineControl",
+        "reaches |assembly|::MachineControl",
+    );
+    let verdicts = check_source(&missing_port);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| matches!(v, Ok(crate::RouteVerdict::Rejected { .. }))),
+        "port I/O without PortIo reach must reject: {verdicts:?}"
+    );
+
+    // Negative twin 2: missing `MachineControl` reach on control/GDT instructions must reject.
+    let missing_machine_control = r#"use {omega}/language/core/assembly.omg;
+
+machine main()
+reaches |assembly|::PortIo
+{
+    let mutable gdtr: [u8; 10];
+    asm clobbers r10 { sgdt @write gdtr }
+}
+"#;
+    let verdicts = check_source(missing_machine_control);
+    assert!(
+        verdicts
+            .iter()
+            .any(|v| matches!(v, Ok(crate::RouteVerdict::Rejected { .. }))),
+        "sgdt without MachineControl reach must reject: {verdicts:?}"
+    );
+}

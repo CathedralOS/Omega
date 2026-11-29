@@ -838,12 +838,15 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
             | Statement::Evaluate {
                 expression: value, ..
             } => expression(value, false, sites),
-            Statement::PortWrite {
-                port: destination,
-                byte: value,
-                ..
+            Statement::RegisterAccess { inputs, .. } => {
+                for input in inputs {
+                    expression(input, false, sites);
+                }
             }
-            | Statement::Store {
+            Statement::GlobalDescriptorTable { operand, .. } => {
+                expression(operand, false, sites);
+            }
+            Statement::Store {
                 destination, value, ..
             } => {
                 expression(destination, false, sites);
@@ -975,6 +978,11 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
         ExpressionKind::Atomic(operation) => {
             for operand in operation.inputs() {
                 expression(operand, false, sites);
+            }
+        }
+        ExpressionKind::RegisterAccess { inputs, .. } => {
+            for input in inputs {
+                expression(input, false, sites);
             }
         }
         ExpressionKind::SavedSubject(_)

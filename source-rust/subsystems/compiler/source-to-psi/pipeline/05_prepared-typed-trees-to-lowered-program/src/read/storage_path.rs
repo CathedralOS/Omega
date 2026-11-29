@@ -38,6 +38,7 @@ pub(super) fn walk<'a, E>(
                 None => return Ok(place),
             },
             ExpressionKind::Atomic(_)
+            | ExpressionKind::RegisterAccess { .. }
             | ExpressionKind::Slot(_)
             | ExpressionKind::OwnedTemporary { .. }
             | ExpressionKind::Borrow { .. }

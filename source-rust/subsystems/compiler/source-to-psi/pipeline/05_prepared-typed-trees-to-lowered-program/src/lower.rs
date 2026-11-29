@@ -1202,7 +1202,8 @@ impl<'a> Lowering<'a> {
                 | Statement::Evaluate {
                     expression: value, ..
                 } => Some(value.source),
-                Statement::PortWrite { source, .. }
+                Statement::RegisterAccess { source, .. }
+                | Statement::GlobalDescriptorTable { source, .. }
                 | Statement::AssemblyAdjacent { source, .. }
                 | Statement::Declare { source, .. }
                 | Statement::Store { source, .. }
