@@ -1,9 +1,11 @@
-//! Read normal-return interval endpoints from the actual SSA values and record fields.
-use super::intervals::{Bounds, Interval};
+//! Follow owned records and read the declared content projection on every normal return.
+mod measurements;
+use super::intervals::Bounds;
+use measurements::Measurements;
 use semantic_vocabulary::{
-    BlockId, CanonicalStructuralPathSegment as Segment, ContentProjectionScalar, EdgeId,
-    IntegerMathTerm as Term, IntegerSign, IntegerValue, PlaceId, Proposition, ScalarTerm,
-    ScalarType, StructuralFieldId, StructuralTypeId, ValueId,
+    BlockId, CanonicalStructuralPathSegment as Segment, ContentProjectionExpression,
+    ContentProjectionScalar, EdgeId, IntegerMathTerm as Term, IntegerSign, IntegerValue, PlaceId,
+    Proposition, ScalarTerm, ScalarType, StructuralFieldId, StructuralTypeId, ValueId,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -69,18 +71,18 @@ impl Record {
         let mut slot = Slot::Record(self.clone());
         for step in path {
             let (Slot::Record(record), Path::Field(identity)) = (slot, step) else {
-                return Err("interval projection requires a named record field");
+                return Err("content projection requires a named record field");
             };
             let field = module
                 .structural_type(record.ty)
                 .and_then(|ty| ty.shape.direct_fields())
                 .and_then(|fields| fields.iter().find(|field| field.identity == *identity))
-                .ok_or("interval projection selects an absent field")?;
+                .ok_or("content projection selects an absent field")?;
             slot = match &record.fields {
                 Fields::Built(_, fields) => fields
                     .get(&field.id)
                     .cloned()
-                    .ok_or("returned record has no initializer for an interval field")?,
+                    .ok_or("returned record has no initializer for an projected field")?,
                 Fields::Entry(root, path) => {
                     let mut path = path.clone();
                     path.push(Segment::Field(field.id));
@@ -94,7 +96,7 @@ impl Record {
                             fields: Fields::Entry(*root, path),
                         })
                     } else {
-                        return Err("interval projection selects a noninteger field");
+                        return Err("content projection selects a noninteger field");
                     }
                 }
             };
@@ -104,12 +106,12 @@ impl Record {
 }
 
 fn embed(term: ScalarTerm) -> Checked<Term> {
-    Term::embed(term).ok_or("interval endpoint is not an integer observation")
+    Term::embed(term).ok_or("projected value is not an integer observation")
 }
 
 fn checked(term: Term) -> Checked<Term> {
     closed_predicates::check_integer_math_term_size(&term, &term)
-        .map_err(|_| "interval endpoint expression exceeds its proof budget")?;
+        .map_err(|_| "projected expression exceeds its proof budget")?;
     Ok(term)
 }
 
@@ -167,14 +169,14 @@ impl Flow {
         self.values
             .get(&id)
             .cloned()
-            .ok_or("interval field has no checked scalar origin")
+            .ok_or("projected field has no checked scalar origin")
     }
 
     fn record(&self, module: &TerminalModule, root: PlaceId, path: &[Path]) -> Checked<Record> {
         let slot = self
             .storage
             .get(&root)
-            .ok_or("interval field has no original record")?
+            .ok_or("projected field has no original record")?
             .select(module, path)?;
         match slot {
             Slot::Record(r) => Ok(r),
@@ -184,7 +186,7 @@ impl Flow {
 
     fn argument(&self, module: &TerminalModule, arg: &StructuralArgument) -> Checked<Record> {
         if arg.access != StructuralAccess::Owned {
-            return Err("interval partition crosses a borrowed result");
+            return Err("content partition crosses a borrowed result");
         }
         self.record(module, arg.place, &arg.path)
     }
@@ -313,7 +315,7 @@ impl Flow {
                 self.storage.insert(out.place, record)?;
                 Ok(())
             }
-            _ => Err("interval partition has an operation with unproved custody or geometry"),
+            _ => Err("content partition has an operation with unproved custody or geometry"),
         }
     }
 
@@ -356,7 +358,7 @@ impl Flow {
     ) -> Checked<Term> {
         use ContentProjectionScalar as Expr;
         if depth > 128 {
-            return Err("interval projection expression is too deep");
+            return Err("content projection expression is too deep");
         }
         let next = |flow: &mut Self, x| flow.coordinate(module, record, x, depth + 1).map(Box::new);
         checked(match expr {
@@ -367,12 +369,12 @@ impl Flow {
                     record.ty,
                     names,
                 )
-                .ok_or("interval owner projection has an unknown scalar field")?;
+                .ok_or("content owner projection has an unknown scalar field")?;
                 let ScalarType::Integer(integer) = ty else {
-                    return Err("interval owner projection is not integer-valued");
+                    return Err("content owner projection is not integer-valued");
                 };
                 if integer.sign() != IntegerSign::Unsigned {
-                    return Err("interval owner projection needs an unsigned observation");
+                    return Err("content owner projection needs an unsigned observation");
                 }
                 let path = names
                     .iter()
@@ -381,18 +383,18 @@ impl Flow {
                             .identities
                             .index_of(name)
                             .map(Path::Field)
-                            .ok_or("interval owner projection has an unknown field identity")
+                            .ok_or("content owner projection has an unknown field identity")
                     })
                     .collect::<Checked<Vec<_>>>()?;
                 let Slot::Scalar(term) = record.select(module, &path)? else {
-                    return Err("interval owner projection did not read a scalar");
+                    return Err("content owner projection did not read a scalar");
                 };
                 self.bounds.nonnegative(term.clone());
                 term
             }
             Expr::Natural(lit) => Term::literal(IntegerValue::Unsigned(
                 lit.parse::<u128>()
-                    .map_err(|_| "interval literal exceeds the supported projection budget")?,
+                    .map_err(|_| "projection literal exceeds the supported projection budget")?,
             )),
             Expr::Successor(a) => Term::Add(
                 next(self, a)?,
@@ -402,21 +404,9 @@ impl Flow {
             Expr::Subtract(a, b) => Term::Subtract(next(self, a)?, next(self, b)?),
             Expr::Multiply(a, b) => Term::Multiply(next(self, a)?, next(self, b)?),
             Expr::SubjectField(_) => {
-                return Err("interval partition requires an evaluated natural field");
+                return Err("content partition requires an evaluated natural field");
             }
         })
-    }
-
-    fn interval(
-        &mut self,
-        module: &TerminalModule,
-        record: &Record,
-        shape: &(ContentProjectionScalar, ContentProjectionScalar),
-    ) -> Checked<Interval> {
-        Ok((
-            self.coordinate(module, record, &shape.0, 0)?,
-            self.coordinate(module, record, &shape.1, 0)?,
-        ))
     }
 }
 
@@ -429,11 +419,11 @@ fn assume(
     remaining: &mut usize,
 ) -> Checked<Vec<Flow>> {
     if depth > 128 {
-        return Err("interval precondition exceeds its nesting budget");
+        return Err("partition precondition exceeds its nesting budget");
     }
     *remaining = remaining
         .checked_sub(1 + flow.bounds.len() + flow.storage.0.len())
-        .ok_or("interval partition exceeds its receiving work budget")?;
+        .ok_or("content partition exceeds its receiving work budget")?;
     match p {
         Proposition::Falsehood => Ok(Vec::new()),
         Proposition::Disjunction(arms) => {
@@ -472,7 +462,7 @@ pub(super) fn check(
     machine: &TerminalMachine,
     inputs: &[PlaceId],
     paths: &[Vec<Path>],
-    shape: &(ContentProjectionScalar, ContentProjectionScalar),
+    projection: &ContentProjectionExpression,
 ) -> Checked<BTreeSet<(EdgeId, PlaceId)>> {
     let mut initial = Flow::default();
     for param in &machine.parameters {
@@ -497,10 +487,10 @@ pub(super) fn check(
             },
         )?;
     }
-    let mut originals = Vec::new();
+    let mut originals = Measurements::new(projection)?;
     for input in inputs {
         let record = initial.record(module, *input, &[])?;
-        originals.push(initial.interval(module, &record, shape)?);
+        originals.observe(&mut initial, module, &record)?;
     }
     let mut remaining = 65_536usize;
     let mut pending = assume_all(vec![initial], &machine.requires, 0, &mut remaining)?
@@ -512,14 +502,14 @@ pub(super) fn check(
     let mut lost = BTreeSet::new();
     while let Some((current, mut flow, mut visited)) = pending.pop() {
         if !visited.insert(current) {
-            return Err("interval partition requires a loop invariant");
+            return Err("content partition requires a loop invariant");
         }
         let block = machine
             .block(&current)
             .ok_or("partition path names a missing block")?;
         remaining = remaining
             .checked_sub(block.operations.len() + 1)
-            .ok_or("interval partition exceeds its receiving work budget")?;
+            .ok_or("content partition exceeds its receiving work budget")?;
         for op in &block.operations {
             flow.operation(module, op, inputs)?;
         }
@@ -528,7 +518,7 @@ pub(super) fn check(
             .cleanup_rosters()
             .any(|(_, actions)| actions.iter().any(|a| a.invoked_machine().is_some()))
         {
-            return Err("interval partition crosses an unexamined cleanup call");
+            return Err("content partition crosses an unexamined cleanup call");
         }
         match &block.terminator {
             Terminator::ReturnStructural {
@@ -537,9 +527,9 @@ pub(super) fn check(
                 ..
             } => {
                 if inputs.iter().any(|input| !flow.opened.contains(*input)) {
-                    return Err("interval partition did not consume its promised original input");
+                    return Err("content partition did not consume its promised original input");
                 }
-                let mut pieces = Vec::new();
+                let mut pieces = Measurements::new(projection)?;
                 let mut origins = BTreeSet::new();
                 for path in paths {
                     if crate::exactly_one::exactly_one(returned_claims.iter(), |r| r.path == *path)
@@ -554,9 +544,9 @@ pub(super) fn check(
                     if !origins.insert(*origin) {
                         return Err("partition returns the same constructed child more than once");
                     }
-                    pieces.push(flow.interval(module, &record, shape)?);
+                    pieces.observe(&mut flow, module, &record)?;
                 }
-                flow.bounds.conserve(&originals, &pieces)?;
+                originals.conserve(&pieces, &flow.bounds)?;
                 for (arrival, origin) in &flow.arrivals {
                     if origins.contains(origin) {
                         retained.insert(*arrival);
@@ -607,7 +597,7 @@ pub(super) fn check(
                                 + visited.len()
                                 + flow.bounds.len(),
                         )
-                        .ok_or("interval partition exceeds its receiving work budget")?;
+                        .ok_or("content partition exceeds its receiving work budget")?;
                     let mut next = flow.clone();
                     if let Terminator::Conditional {
                         condition,
@@ -643,11 +633,11 @@ pub(super) fn check(
                     pending.push((target, next, visited.clone()));
                 }
             }
-            _ => return Err("interval partition has an unsupported normal control transfer"),
+            _ => return Err("content partition has an unsupported normal control transfer"),
         }
     }
     if !returned {
-        return Err("interval partition has no checked normal return");
+        return Err("content partition has no checked normal return");
     }
     retained.retain(|arrival| !lost.contains(arrival));
     Ok(retained)

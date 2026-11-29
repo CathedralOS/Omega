@@ -38,7 +38,7 @@ fn checked_returns_with(
     let mut origins = ancestry::OriginTraversal::unchanged_content().with_analyses(analyses);
     for (ordinal, clause) in machine.ensures.iter().enumerate() {
         if let Proposition::ContentConservation(law) = &clause.proposition {
-            let input = if super::partition::is_interval_partition(law) {
+            let input = if super::partition::is_partition(law) {
                 super::partition::checked_return(module, machine, law)?.inputs
             } else {
                 vec![forwarded_projection(module, machine, law, &mut origins)?]

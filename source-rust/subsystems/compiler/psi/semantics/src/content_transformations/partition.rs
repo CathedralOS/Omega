@@ -3,9 +3,8 @@ mod intervals;
 mod returns;
 
 use semantic_vocabulary::{
-    ClaimId, ContentAlgebraKind, ContentConservation, ContentPlaceVersion,
-    ContentProjectionExpression, ContentProjectionIdentity, ContentStructuralPlace, ContentTerm,
-    EdgeId, PlaceId, Proposition, StructuralDomainId,
+    ClaimId, ContentConservation, ContentPlaceVersion, ContentProjectionIdentity,
+    ContentStructuralPlace, ContentTerm, EdgeId, PlaceId, Proposition, StructuralDomainId,
 };
 use terminal_psi::{StructuralAccess, StructuralArgument, TerminalMachine, TerminalModule};
 
@@ -70,9 +69,8 @@ pub(crate) fn require_decomposition_laws(
     Ok(())
 }
 
-pub(super) fn is_interval_partition(law: &ContentConservation) -> bool {
-    law.algebra().kind == ContentAlgebraKind::IntervalSet
-        && matches!(law.right(), ContentTerm::Separate(_))
+pub(super) fn is_partition(law: &ContentConservation) -> bool {
+    matches!(law.right(), ContentTerm::Separate(_))
 }
 
 /// The term order is canonical. Entry/current ownership determines the
@@ -85,7 +83,7 @@ struct Exchange<'a> {
 
 impl<'a> Exchange<'a> {
     fn read(law: &'a ContentConservation) -> Option<Self> {
-        if !is_interval_partition(law) {
+        if !is_partition(law) {
             return None;
         }
         fn terms(term: &ContentTerm) -> Option<&[ContentTerm]> {
@@ -148,7 +146,7 @@ pub(crate) fn checked_casts(
     let mut casts = Casts::new();
     for clause in &machine.ensures {
         if let Proposition::ContentConservation(law) = &clause.proposition
-            && is_interval_partition(law)
+            && is_partition(law)
         {
             let proof = checked_return(module, machine, law)?;
             casts.extend(
@@ -172,9 +170,8 @@ pub(super) fn checked_return(
     machine: &TerminalMachine,
     law: &ContentConservation,
 ) -> Result<Proof, &'static str> {
-    let exchange = Exchange::read(law).ok_or(
-        "partition requires an interval projection between owned inputs and returned pieces",
-    )?;
+    let exchange = Exchange::read(law)
+        .ok_or("partition requires one owned projection between inputs and returned pieces")?;
     let projection = exchange.projection;
     let carrier = machine
         .structural_parameter(exchange.inputs[0].root)
@@ -187,7 +184,7 @@ pub(super) fn checked_return(
                     owner.identity == projection && owner.algebra == *law.algebra()
                 })
         })
-        .ok_or("partition input has no exact owner interval projection")?;
+        .ok_or("partition input has no exact owner projection")?;
     let mut inputs = Vec::with_capacity(exchange.inputs.len());
     let mut claims = Vec::with_capacity(exchange.inputs.len());
     for entry in exchange.inputs {
@@ -218,16 +215,10 @@ pub(super) fn checked_return(
     {
         return Err("partition consumes the same entry claim more than once");
     }
-    let Some(ContentProjectionExpression::IntervalSet(intervals)) = domain
+    let owner = domain
         .content_projection
         .as_ref()
-        .map(|owner| &owner.expression)
-    else {
-        return Err("partition requires an interval-set owner");
-    };
-    let [interval] = intervals.as_slice() else {
-        return Err("partition requires a single input interval");
-    };
+        .ok_or("partition domain has no content projection")?;
     let result = machine
         .result
         .structural()
@@ -278,7 +269,7 @@ pub(super) fn checked_return(
     {
         return Err("partition must cover every returned occurrence of its domain");
     }
-    let arrivals = returns::check(module, machine, &inputs, &output, interval)?;
+    let arrivals = returns::check(module, machine, &inputs, &output, &owner.expression)?;
     Ok(Proof {
         inputs: claims,
         domain: domain.id,

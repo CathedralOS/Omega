@@ -1,0 +1,22 @@
+use {omega}/language/core/content.omg as algebra;
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/nat.omg as nat;
+data Bytes {}
+data Bundle [linear] { count: u64; }
+domain Bundle::Owned;
+machine Owned::measure(subject: @Bundle) -> |algebra|::CountedQuantity<Bytes>
+satisfies |algebra|::Content<Bundle, |algebra|::CountedQuantity<Bytes>>::project {
+    |algebra|::CountedQuantity { magnitude: embed(subject.count) as |nat|::Nat }
+}
+data Pieces { low: Bundle in Owned; high: Bundle in Owned; }
+machine redistribute(left: Bundle in Owned, right: Bundle in Owned) -> Pieces
+requires left.count == 4u64, right.count == 4u64
+ensures |proof|::Identity::<|algebra|::CountedQuantity<Bytes>>(
+    separate(Owned::measure(old(@left)), Owned::measure(old(@right))),
+    separate(Owned::measure(@result.low), Owned::measure(@result.high)))
+{
+    let { count as previous_left } = left;
+    let { count as previous_right } = right;
+    Pieces { low: Bundle { count: 2u64 } as +Owned, high: Bundle { count: 6u64 } as +Owned }
+}
+machine main() {}
