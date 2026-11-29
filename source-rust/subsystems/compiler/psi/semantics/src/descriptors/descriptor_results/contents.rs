@@ -525,18 +525,28 @@ impl DescriptorContentsQuery {
         types: &[StructuralTypeDeclaration],
         root_type: StructuralTypeId,
         projection: &Projection,
+        through_contents: bool,
     ) -> Option<Self> {
         let path = projection.static_access_path()?;
         if path.is_empty() {
             self.validate(types, root_type)?;
             return Some(self.clone());
         }
-        let selected = self.selected_type_using(types, root_type, |carrier, path, _| {
-            descriptor_path(types, carrier, path)?;
-            Some(descriptor_location_type(types, carrier, path))
-        })??;
-        let suffix = descriptor_contents_query(types, self.root, selected, &path, None)?;
         let mut query = self.clone();
+        let mut selected = self.selected_type(types, root_type)??;
+        // A projected incoming reference supplies its pointee's address.
+        // Keep the slot holding the reference in the path so its enclosing
+        // policies and the referent's field policies both apply.
+        if through_contents
+            && let StructuralTypeShape::Reference { referent, .. } =
+                terminal_psi::find_structural_type(types, selected)?.shape
+        {
+            query.steps.push(DescriptorContentsStep::Address(
+                DescriptorPathSegment::Referent,
+            ));
+            selected = referent;
+        }
+        let suffix = descriptor_contents_query(types, self.root, selected, &path, None)?;
         query.steps.extend(suffix.steps);
         query.validate(types, root_type)?;
         Some(query)
@@ -579,13 +589,14 @@ impl DescriptorContentsQuery {
         types: &[StructuralTypeDeclaration],
         root_type: StructuralTypeId,
         projection: &Projection,
+        through_contents: bool,
         position_exists: impl FnMut(DescriptorPosition) -> bool,
     ) -> Option<Self> {
-        if let Some(exact) = self.projected(types, root_type, projection) {
+        if let Some(exact) = self.projected(types, root_type, projection, through_contents) {
             return Some(exact);
         }
         let input = projection.captured_window_input_path(position_exists)?;
-        let array = self.projected(types, root_type, &Projection::new(input))?;
+        let array = self.projected(types, root_type, &Projection::new(input), through_contents)?;
         let ty = array.selected_type(types, root_type)??;
         matches!(
             terminal_psi::find_structural_type(types, ty)?.shape,
