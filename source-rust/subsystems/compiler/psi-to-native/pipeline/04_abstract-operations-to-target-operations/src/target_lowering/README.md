@@ -10,6 +10,8 @@ For a primitive store, the selected storage path includes every reference
 crossing. A write through a reference field uses that field's address and
 preserves the containing owner's claims.
 
+A selected cleanup takes its subject by value. Its call carries each claim the source checker assigned to that subject, with the argument index and field path. Lowering preserves these transfers on the call selected by its edge and action ordinal.
+
 ## The stage's output is one execution plan
 
 `lower_native_body` prepares the plan with
