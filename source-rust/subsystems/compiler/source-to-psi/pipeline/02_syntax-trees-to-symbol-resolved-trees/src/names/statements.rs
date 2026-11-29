@@ -436,6 +436,7 @@ mod routing {
                 } else {
                     crate::resolution::names::targets::normalize_statement_module_call(
                         symbols,
+                        machine.type_parameters,
                         statement_path_members,
                         call,
                     )
