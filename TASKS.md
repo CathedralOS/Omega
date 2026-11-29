@@ -196,7 +196,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Replace syntax-based predicate approximation in [static argument canonicalization](source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/const_evaluation/values.rs) with evidence for the selected operator, substitutions and receiving domain. Preserve literal decoding and primitive normalization.
 
 - **UNIVERSAL-INTERPRETER-CLOSURE.** Complete standalone [Psi execution](wiki/spec/build/embedding.md#standalone-interpretation) with the admitted, target-specific host services.
-  - Implement [Psi runtime directory mappings](wiki/spec/build/command_line.md#runtime-directory-mappings). Exercise mixed read-only and read-write roots, a fresh read after a host change, rejected writes and confinement, and a Build that cannot read a Product-only grant.
   - Exercise the Linux kernel-import result chain through the [host adapters](source-rust/subsystems/interpreter/host) and process exit. Validate the selected syscall plan, propagate its result to the next operation and refuse an unavailable adapter before issuing it.
 
 ## Immediate product closure
@@ -312,10 +311,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - On native and Psi, run two tests that each exclusively create the same path, write and read different bytes, and leave a pre-existing host file there untouched. A child must observe writes through its delegated view. Reject a child's request for an ungranted raw host backing before test effects. Keep the service-free group runnable and check that application roots retain their original provider.
 
 ## Embedding and interpreted components
-
-<a id="psi-untrusted-interpretation"></a>
-
-- **PSI-UNTRUSTED-INTERPRETATION.** Remove the standalone interpreter’s fallback to the host filesystem. Enforce the [directory grants](wiki/spec/build/command_line.md#runtime-directory-mappings) on Windows and the other affected targets. Refuse a required provider that cannot honor them before guest effects. Verify on Windows that a run can read and write inside the caller’s working directory and cannot access a file outside it. [Containment audit](wiki/drafts/designs/psi_containment_audit.md#remaining)
 
 - **EMBEDDING-SOURCE-TO-HOST.** (covers **INTERPRETED-CATHEDRAL**) Finish [embedding](wiki/spec/build/embedding.md), evidence-bearing qualified host inputs, and interpreted Cathedral.
   - Exercise an [explicitly installed or embedded entry](wiki/spec/build/entry_roots.md#entry-shape-and-arrival-bridge) that lends a protected record. Check handback against the [original backing bytes](samples/cli/probes/placed_entry_ram/README.md). Reject missing arguments, forged backing and a mutable byte view of a protected field. Exercise the [Linux argument view](wiki/drafts/designs/structured_program_entry.md#how-linux-supplies-the-editors-pathname) through a static ELF entry. Check the indexed pathname, an empty argument, and refusal of a fabricated view or an out-of-range projection.

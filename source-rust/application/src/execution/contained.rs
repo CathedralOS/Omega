@@ -34,15 +34,11 @@ pub(crate) const CONTAINED_LIVE_WAIT_NANOSECONDS: u64 = 60_000_000_000;
 /// The standalone Product grant (`wiki/spec/build/command_line.md#runtime-directory-mappings`):
 /// the caller's working directory read/write at `/`, unless explicit run
 /// directory mappings replace it. Mapped directories confine every path
-/// beneath their retained handles; a host without that namespace gets
-/// standard streams alone.
+/// beneath their retained handles across every supported host.
 pub(super) fn standalone_filesystem(
     mut directories: platform_custody::directory_mappings::DirectoryMappings,
 ) -> Result<TerminalFilesystemDelegation, TerminalRuntimeError> {
     if directories.is_empty() {
-        if !cfg!(target_os = "linux") {
-            return Ok(TerminalFilesystemDelegation::StandardStreamsOnly);
-        }
         let unavailable = |error: std::io::Error| TerminalRuntimeError::MissingProvision {
             capability: "working directory mount",
             reason: error.to_string(),
@@ -66,9 +62,8 @@ pub(super) fn execute(
     provisions: Option<&published_runtime_input::RuntimeExecutionProvisions>,
     input: Option<Box<dyn std::io::Read + Send>>,
     psi_work_budget: u64,
-    directories: platform_custody::directory_mappings::DirectoryMappings,
+    filesystem: TerminalFilesystemDelegation,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
-    let filesystem = standalone_filesystem(directories)?;
     let refused =
         |_| TerminalRuntimeError::InvalidProvision("contained run limits are not admissible");
     let measurement = EvaluationMeasurementIdentity::TerminalPsi {

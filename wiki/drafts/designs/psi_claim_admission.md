@@ -4,9 +4,11 @@ Psi consumers reuse a trusted producer's checked judgments. Interpretation keeps
 concrete operation checks, while native lowering requires trusted input. The
 [product decision](../../spec/terminal-psi/product.md#publication-and-separate-consumption)
 replaces receiver proof rediscovery with explicit host trust and a separately
-audited route for untrusted interpretation. Its five steps, guest discard and
-the embedding's contained interpretation route have landed; what remains is
-**PSI-UNTRUSTED-INTERPRETATION** in [TASKS.md](../../../TASKS.md).
+audited route for untrusted interpretation. Its five steps, guest discard,
+the embedding's contained interpretation route and standalone CLI directory
+grants on Linux and Windows have landed; see the
+[containment audit](psi_containment_audit.md#remaining) for the remaining
+macOS mapped-filesystem adapter.
 
 ## Existing implementation and scope
 

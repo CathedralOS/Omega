@@ -220,31 +220,24 @@ fn execute_provider_fixture(fixture: Fixture) {
     assert_eq!(groups.len(), 1);
     assert!(groups[0].inputs.is_empty());
     assert_eq!(groups[0].results, vec![Vec::new()]);
+    let _ = forward;
+    // Standalone `omega run` enforces directory grants with no fallback to an
+    // unconfinable native shared-library provider (`wiki/spec/build/embedding.md`,
+    // "Standalone interpretation"), so the custom `.so` import is refused before
+    // guest effects.
     let interpreted = omega_command(&directory, &root)
         .args(["run", "--keep", "build.omg"])
         .output()
         .unwrap();
     let report = String::from_utf8(interpreted.stderr).unwrap();
-    if forward {
-        assert!(!interpreted.status.success(), "{report}");
-        assert!(
-            report.contains("resident scalar belongs to a different original allocation"),
-            "{report}"
-        );
-    } else {
-        assert!(interpreted.status.success(), "{report}");
-        assert!(interpreted.stdout.is_empty());
-        assert!(report.lines().any(|line| line == "Psi exit 0"), "{report}");
-        let kept = report
-            .lines()
-            .find_map(|line| line.strip_prefix("build dir kept: "))
-            .unwrap();
-        let kept = std::path::Path::new(kept);
-        assert!(kept.starts_with(directory.path()), "{kept:?}");
-        for stream in ["terminal.stdout", "terminal.stderr"] {
-            assert!(std::fs::read(kept.join(stream)).unwrap().is_empty());
-        }
-    }
+    assert!(!interpreted.status.success(), "{report}");
+    assert!(interpreted.stdout.is_empty(), "{report}");
+    assert!(
+        report.contains("Psi: UNAVAILABLE")
+            && report.contains("no trusted host implementation matches")
+            && report.contains("under the granted directories"),
+        "{report}"
+    );
 }
 
 #[test]

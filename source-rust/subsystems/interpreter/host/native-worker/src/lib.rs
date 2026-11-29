@@ -27,6 +27,8 @@ mod channel;
 mod host_clock;
 pub use host_clock::read_host_clock_nanoseconds;
 mod host_filesystem;
+#[cfg(windows)]
+pub use host_filesystem::WindowsFilesystem;
 pub use host_filesystem::{KernelOperand, KernelResult, LINUX_AT_FDCWD, LinuxFilesystem};
 mod private_filesystem;
 pub use private_filesystem::PrivateLinuxFilesystem;

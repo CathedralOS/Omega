@@ -65,6 +65,10 @@ pub fn filesystem_object_identity(path: &Path) -> io::Result<(u64, u64)> {
     link_custody::filesystem_object_identity(path)
 }
 
+pub fn filesystem_handle_identity(file: &File) -> io::Result<(u64, u64)> {
+    link_custody::filesystem_handle_identity(file)
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use super::SymbolicLinkBehavior;
@@ -218,10 +222,15 @@ mod platform {
 
 #[cfg(unix)]
 mod link_custody {
-    use std::{io, os::unix::fs::MetadataExt, path::Path};
+    use std::{fs::File, io, os::unix::fs::MetadataExt, path::Path};
 
     pub(super) fn filesystem_object_identity(path: &Path) -> io::Result<(u64, u64)> {
         let metadata = path.metadata()?;
+        Ok((metadata.dev(), metadata.ino()))
+    }
+
+    pub(super) fn filesystem_handle_identity(file: &File) -> io::Result<(u64, u64)> {
+        let metadata = file.metadata()?;
         Ok((metadata.dev(), metadata.ino()))
     }
 }
@@ -266,8 +275,7 @@ mod link_custody {
             .open(path)
     }
 
-    fn information(path: &Path) -> io::Result<ByHandleFileInformation> {
-        let entry = open_for_metadata(path)?;
+    fn information_by_handle(entry: &File) -> io::Result<ByHandleFileInformation> {
         let mut information = ByHandleFileInformation {
             file_attributes: 0,
             creation_time: [0; 2],
@@ -289,19 +297,30 @@ mod link_custody {
         Ok(information)
     }
 
-    pub(super) fn filesystem_object_identity(path: &Path) -> io::Result<(u64, u64)> {
-        let information = information(path)?;
+    pub(super) fn filesystem_handle_identity(entry: &File) -> io::Result<(u64, u64)> {
+        let information = information_by_handle(entry)?;
         let index =
             (u64::from(information.file_index_high) << 32) | u64::from(information.file_index_low);
         Ok((u64::from(information.volume_serial_number), index))
+    }
+
+    pub(super) fn filesystem_object_identity(path: &Path) -> io::Result<(u64, u64)> {
+        filesystem_handle_identity(&open_for_metadata(path)?)
     }
 }
 
 #[cfg(not(any(unix, windows)))]
 mod link_custody {
-    use std::{io, path::Path};
+    use std::{fs::File, io, path::Path};
 
     pub(super) fn filesystem_object_identity(_path: &Path) -> io::Result<(u64, u64)> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "filesystem object identity is not implemented on this platform",
+        ))
+    }
+
+    pub(super) fn filesystem_handle_identity(_file: &File) -> io::Result<(u64, u64)> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "filesystem object identity is not implemented on this platform",
