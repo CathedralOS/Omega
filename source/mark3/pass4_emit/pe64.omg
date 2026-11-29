@@ -48,8 +48,8 @@ use pass3_check/check.omg as chk;
 use pass4_emit/emit.omg as emit;
 
 public data Pe64Image {
-    bytes: [u8; 5120]; // Fixed 10-sector PE32+ image: 512B hdr + 4096B .text + 512B .idata (0x1400 B).
-    len: u64;          // Always 5120 when ok == true, 0 when ok == false.
+    bytes: [u8; 9216]; // Fixed 18-sector PE32+ image: 512B hdr + 8192B .text + 512B .idata (+ 64 KiB .bss).
+    len: u64;          // Always 9216 when ok == true, 0 when ok == false.
     ok: bool;
 }
 
@@ -58,31 +58,31 @@ public machine reset_pe64(img: @mutable Pe64Image) {
     img.ok = false;
     zero(img, 0);
     machine zero(img: @mutable Pe64Image, i: u64) {
-        transition i < 5120 {
+        transition i < 9216 {
             true -> step(img, i),
             _ -> {}
         }
     }
     machine step(img: @mutable Pe64Image, i: u64)
-    requires i < 5120 {
+    requires i < 9216 {
         img.bytes[i] = 0;
         transition { _ -> zero(img, i + 1) }
     }
 }
 
 machine put_u8(img: @mutable Pe64Image, pos: u64, v: u8)
-requires pos < 5120 {
+requires pos < 9216 {
     img.bytes[pos] = v;
 }
 
 machine put_u16(img: @mutable Pe64Image, pos: u64, v: u16)
-requires pos < 5119 {
+requires pos < 9215 {
     img.bytes[pos]     = (v & 255) as u8;
     img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
 }
 
 machine put_u32(img: @mutable Pe64Image, pos: u64, v: u32)
-requires pos < 5117 {
+requires pos < 9213 {
     img.bytes[pos]     = (v & 255) as u8;
     img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
     img.bytes[pos + 2] = ((v >> 16) & 255) as u8;
@@ -90,7 +90,7 @@ requires pos < 5117 {
 }
 
 machine put_u64(img: @mutable Pe64Image, pos: u64, v: u64)
-requires pos < 5113 {
+requires pos < 9209 {
     put_u32(img, pos, (v & 4294967295) as u32);
     put_u32(img, pos + 4, ((v >> 32) & 4294967295) as u32);
 }
@@ -98,13 +98,13 @@ requires pos < 5113 {
 machine copy_slice(img: @mutable Pe64Image, dst_pos: u64, src: @[u8]) {
     walk(img, dst_pos, src, 0);
     machine walk(img: @mutable Pe64Image, dst_pos: u64, src: @[u8], i: u64) {
-        transition i < src.length && dst_pos < 5120 && i < 5120 - dst_pos {
+        transition i < src.length && dst_pos < 9216 && i < 9216 - dst_pos {
             true -> step(img, dst_pos, src, i),
             _ -> {}
         }
     }
     machine step(img: @mutable Pe64Image, dst_pos: u64, src: @[u8], i: u64)
-    requires i < src.length, dst_pos < 5120, i < 5120 - dst_pos {
+    requires i < src.length, dst_pos < 9216, i < 9216 - dst_pos {
         img.bytes[dst_pos + i] = src[i];
         transition { _ -> walk(img, dst_pos, src, i + 1) }
     }
@@ -122,14 +122,15 @@ machine write_headers(img: @mutable Pe64Image) {
 
     // COFF File Header at 0x84 (20 bytes)
     put_u16(img, 132, 34404); // 0x8664 = IMAGE_FILE_MACHINE_AMD64
-    put_u16(img, 134, 2);     // NumberOfSections = 2 (.text, .idata)
+    put_u16(img, 134, 3);     // NumberOfSections = 3 (.text, .idata, .bss)
     put_u16(img, 148, 240);   // SizeOfOptionalHeader = 0xF0 (PE32+)
     put_u16(img, 150, 34);    // 0x0022 = EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
 
     // Optional Header (PE32+) at 0x98 (152..392)
     put_u16(img, 152, 523);          // 0x020B = PE32+ magic
-    put_u32(img, 156, 4096);         // SizeOfCode = 4 KiB (8 sectors)
+    put_u32(img, 156, 8192);         // SizeOfCode = 8 KiB (16 sectors)
     put_u32(img, 160, 512);          // SizeOfInitializedData
+    put_u32(img, 164, 65536);        // SizeOfUninitializedData (.bss = 64 KiB)
     put_u32(img, 168, 4096);         // AddressOfEntryPoint = 0x1000
     put_u32(img, 172, 4096);         // BaseOfCode = 0x1000
     put_u64(img, 176, 5368709120);   // ImageBase = 0x140000000
@@ -137,95 +138,204 @@ machine write_headers(img: @mutable Pe64Image) {
     put_u32(img, 188, 512);          // FileAlignment = 0x200
     put_u16(img, 192, 6);            // MajorOperatingSystemVersion = 6
     put_u16(img, 200, 6);            // MajorSubsystemVersion = 6
-    put_u32(img, 208, 12288);        // SizeOfImage = 0x3000 (3 pages)
+    put_u32(img, 208, 81920);        // SizeOfImage = 0x14000 (hdr 0x1000 + .text 0x2000 + .idata 0x1000 + .bss 0x10000)
     put_u32(img, 212, 512);          // SizeOfHeaders = 0x200
     put_u16(img, 220, 3);            // Subsystem = 3 (WINDOWS_CUI)
     put_u16(img, 222, 33120);        // DllCharacteristics = 0x8160
     put_u64(img, 224, 1048576);      // SizeOfStackReserve = 1 MiB
-    put_u64(img, 232, 4096);         // SizeOfStackCommit = 4 KiB
+    put_u64(img, 232, 65536);        // SizeOfStackCommit = 64 KiB
     put_u64(img, 240, 1048576);      // SizeOfHeapReserve = 1 MiB
     put_u64(img, 248, 4096);         // SizeOfHeapCommit = 4 KiB
     put_u32(img, 260, 16);           // NumberOfRvaAndSizes = 16
 
-    // DataDirectory[1] (Import Table) at 0x98 + 112 + 8 = 272 (0x110)
-    put_u32(img, 272, 8192);         // RVA 0x2000
+    // DataDirectory[1] (Import Table) at 0x110 (272)
+    put_u32(img, 272, 12288);        // RVA 0x3000
     put_u32(img, 276, 40);           // Size = 2 entries (40 bytes)
-    // DataDirectory[12] (IAT) at 0x98 + 112 + 96 = 360 (0x168)
-    put_u32(img, 360, 8248);         // RVA 0x2038
-    put_u32(img, 364, 16);           // Size = 16 bytes
+    // DataDirectory[12] (IAT) at 0x168 (360)
+    put_u32(img, 360, 12376);        // RVA 0x3058
+    put_u32(img, 364, 48);           // Size = 6 QWORDs (5 imports + null)
 
-    // Section 1: ".text" at 0x188 (392..432) — 8 sectors (4 KiB)
+    // Section 1: ".text" at 0x188 (392..432) — 16 sectors (8 KiB), RVA 0x1000
     let s_text: [u8; 5] = ".text";
     copy_slice(img, 392, @s_text[..]);
-    put_u32(img, 400, 4096);         // VirtualSize = 0x1000
+    put_u32(img, 400, 8192);         // VirtualSize = 0x2000
     put_u32(img, 404, 4096);         // VirtualAddress = 0x1000
-    put_u32(img, 408, 4096);         // SizeOfRawData = 0x1000
+    put_u32(img, 408, 8192);         // SizeOfRawData = 0x2000
     put_u32(img, 412, 512);          // PointerToRawData = 0x200
     put_u32(img, 428, 1610612768);   // 0x60000020 = CODE | EXECUTE | READ
 
-    // Section 2: ".idata" at 0x1B0 (432..472) — file offset 0x1200 (4608), RVA 0x2000
+    // Section 2: ".idata" at 0x1B0 (432..472) — file offset 0x2200 (8704), RVA 0x3000
     let s_idata: [u8; 6] = ".idata";
     copy_slice(img, 432, @s_idata[..]);
     put_u32(img, 440, 512);          // VirtualSize
-    put_u32(img, 444, 8192);         // VirtualAddress = 0x2000
+    put_u32(img, 444, 12288);        // VirtualAddress = 0x3000
     put_u32(img, 448, 512);          // SizeOfRawData = 0x200
-    put_u32(img, 452, 4608);         // PointerToRawData = 0x1200
+    put_u32(img, 452, 8704);         // PointerToRawData = 0x2200
     put_u32(img, 468, 3221225536);   // 0xC0000040 = INITIALIZED_DATA | READ | WRITE
+
+    // Section 3: ".bss" at 0x1D8 (472..512) — 64 KiB zero-on-disk buffers at RVA 0x4000
+    let s_bss: [u8; 4] = ".bss";
+    copy_slice(img, 472, @s_bss[..]);
+    put_u32(img, 480, 65536);        // VirtualSize = 0x10000 (in_buf 0x4000, out_buf 0x8000, work 0xC000)
+    put_u32(img, 484, 16384);        // VirtualAddress = 0x4000
+    put_u32(img, 488, 0);            // SizeOfRawData = 0
+    put_u32(img, 492, 0);            // PointerToRawData = 0
+    put_u32(img, 508, 3221225600);   // 0xC0000080 = UNINITIALIZED_DATA | READ | WRITE
 }
 
 machine write_idata(img: @mutable Pe64Image) {
-    // Sector 9 starts at file offset 0x1200 (4608), RVA 0x2000 (8192).
+    // Sector 17 starts at file offset 0x2200 (8704), RVA 0x3000 (12288).
     // Import Directory Entry 0 (KERNEL32.dll):
-    put_u32(img, 4608, 8232);        // OriginalFirstThunk (ILT) = 0x2028
-    put_u32(img, 4620, 8264);        // Name RVA = 0x2048
-    put_u32(img, 4624, 8248);        // FirstThunk (IAT) = 0x2038
+    put_u32(img, 8704, 12328);       // OriginalFirstThunk (ILT) = 0x3028
+    put_u32(img, 8716, 12424);       // Name RVA = 0x3088
+    put_u32(img, 8720, 12376);       // FirstThunk (IAT) = 0x3058
 
-    // ILT at 0x1228 (4648, RVA 0x2028) & IAT at 0x1238 (4664, RVA 0x2038):
-    put_u64(img, 4648, 8280);        // Hint/Name RVA = 0x2058
-    put_u64(img, 4664, 8280);        // Hint/Name RVA = 0x2058
+    // ILT at 0x2228 (8744, RVA 0x3028) & IAT at 0x2258 (8792, RVA 0x3058):
+    put_u64(img, 8744, 12440); put_u64(img, 8792, 12440); // [0] ExitProcess  (0x3058)
+    put_u64(img, 8752, 12456); put_u64(img, 8800, 12456); // [1] CreateFileA  (0x3060)
+    put_u64(img, 8760, 12472); put_u64(img, 8808, 12472); // [2] ReadFile     (0x3068)
+    put_u64(img, 8768, 12488); put_u64(img, 8816, 12488); // [3] WriteFile    (0x3070)
+    put_u64(img, 8776, 12504); put_u64(img, 8824, 12504); // [4] CloseHandle  (0x3078)
 
-    // DLL Name at 0x1248 (4680, RVA 0x2048):
+    // DLL Name at 0x2288 (8840, RVA 0x3088):
     let dll_name: [u8; 12] = "KERNEL32.dll";
-    copy_slice(img, 4680, @dll_name[..]);
+    copy_slice(img, 8840, @dll_name[..]);
 
-    // Hint/Name at 0x1258 (4696, RVA 0x2058): u16(0) + "ExitProcess\0"
-    let fn_name: [u8; 11] = "ExitProcess";
-    copy_slice(img, 4698, @fn_name[..]);
+    // Hint/Name entries at 0x3098..0x30E8 (2-byte zero hint + ASCII + NUL):
+    let fn0: [u8; 11] = "ExitProcess"; copy_slice(img, 8858, @fn0[..]);
+    let fn1: [u8; 11] = "CreateFileA"; copy_slice(img, 8874, @fn1[..]);
+    let fn2: [u8; 8]  = "ReadFile";    copy_slice(img, 8890, @fn2[..]);
+    let fn3: [u8; 9]  = "WriteFile";   copy_slice(img, 8906, @fn3[..]);
+    let fn4: [u8; 11] = "CloseHandle"; copy_slice(img, 8922, @fn4[..]);
+
+    // Fixed I/O paths at RVA 0x3100 (file 8960) and RVA 0x3110 (file 8976):
+    let p_in: [u8; 6]  = "in.omg";  copy_slice(img, 8960, @p_in[..]);
+    let p_out: [u8; 7] = "out.exe"; copy_slice(img, 8976, @p_out[..]);
+}
+
+// Helper: emit `48 8D <modrm> <disp32>` (7 bytes, lea reg, [rip + disp32] -> tgt_rva).
+machine put_lea_rip(img: @mutable Pe64Image, pos: u64, modrm: u8, tgt_rva: u64)
+requires pos >= 512, pos <= 1024, tgt_rva >= 12288, tgt_rva <= 65536 {
+    put_u8(img, pos, 72); put_u8(img, pos + 1, 141); put_u8(img, pos + 2, modrm);
+    put_u32(img, pos + 3, (tgt_rva - (pos + 3591)) as u32);
+}
+
+// Helper: emit `FF 15 <disp32>` (6 bytes, call [rip + disp32] -> iat_rva).
+machine put_call_iat(img: @mutable Pe64Image, pos: u64, iat_rva: u64)
+requires pos >= 512, pos <= 1024, iat_rva >= 12288, iat_rva <= 16384 {
+    put_u8(img, pos, 255); put_u8(img, pos + 1, 21);
+    put_u32(img, pos + 2, (iat_rva - (pos + 3590)) as u32);
+}
+
+// Helper: emit `48 C7 44 24 <off> <imm32>` (9 bytes, mov qword [rsp + off], imm32).
+machine put_mov_rsp_imm(img: @mutable Pe64Image, pos: u64, off: u8, imm: u32)
+requires pos <= 1024 {
+    put_u8(img, pos, 72); put_u8(img, pos + 1, 199); put_u8(img, pos + 2, 68);
+    put_u8(img, pos + 3, 36); put_u8(img, pos + 4, off); put_u32(img, pos + 5, imm);
+}
+
+// Emit Win32 I/O runtime stubs at RVA 0x1020..0x1150 (file offsets 544..848).
+machine write_rt_stubs(img: @mutable Pe64Image) {
+    // 1. __rt_read_in at RVA 0x1020 (file 544): reads "in.omg" into in_buf (0x4000, max 16384B) -> rax=nread.
+    put_u8(img, 544, 83);                                                   // push rbx
+    put_u8(img, 545, 72); put_u8(img, 546, 131); put_u8(img, 547, 236); put_u8(img, 548, 64); // sub rsp, 64
+    put_lea_rip(img, 549, 13, 12544);                                       // lea rcx, ["in.omg" @ 0x3100] (7B -> 556)
+    put_u8(img, 556, 186); put_u32(img, 557, 2147483648);                   // mov edx, GENERIC_READ (5B -> 561)
+    put_u8(img, 561, 65); put_u8(img, 562, 184); put_u32(img, 563, 1);      // mov r8d, FILE_SHARE_READ (6B -> 567)
+    put_u8(img, 567, 69); put_u8(img, 568, 49); put_u8(img, 569, 201);      // xor r9d, r9d (3B -> 570)
+    put_mov_rsp_imm(img, 570, 32, 3);                                       // [rsp+32] = OPEN_EXISTING (9B -> 579)
+    put_mov_rsp_imm(img, 579, 40, 128);                                     // [rsp+40] = FILE_ATTRIBUTE_NORMAL (9B -> 588)
+    put_mov_rsp_imm(img, 588, 48, 0);                                       // [rsp+48] = NULL (9B -> 597)
+    put_call_iat(img, 597, 12384);                                          // call IAT[CreateFileA=0x3060] (6B -> 603)
+    put_u8(img, 603, 72); put_u8(img, 604, 137); put_u8(img, 605, 195);     // mov rbx, rax (3B -> 606)
+    put_mov_rsp_imm(img, 606, 56, 0);                                       // [rsp+56] = 0 (&nread) (9B -> 615)
+    put_u8(img, 615, 72); put_u8(img, 616, 137); put_u8(img, 617, 217);     // mov rcx, rbx (3B -> 618)
+    put_lea_rip(img, 618, 21, 16384);                                       // lea rdx, [in_buf @ 0x4000] (7B -> 625)
+    put_u8(img, 625, 65); put_u8(img, 626, 184); put_u32(img, 627, 16384);  // mov r8d, 16384 (6B -> 631)
+    put_u8(img, 631, 76); put_u8(img, 632, 141); put_u8(img, 633, 76); put_u8(img, 634, 36); put_u8(img, 635, 56); // lea r9, [rsp+56] (5B -> 636)
+    put_mov_rsp_imm(img, 636, 32, 0);                                       // [rsp+32] = NULL (9B -> 645)
+    put_call_iat(img, 645, 12392);                                          // call IAT[ReadFile=0x3068] (6B -> 651)
+    put_u8(img, 651, 72); put_u8(img, 652, 137); put_u8(img, 653, 217);     // mov rcx, rbx (3B -> 654)
+    put_call_iat(img, 654, 12408);                                          // call IAT[CloseHandle=0x3078] (6B -> 660)
+    put_u8(img, 660, 139); put_u8(img, 661, 68); put_u8(img, 662, 36); put_u8(img, 663, 56); // mov eax, [rsp+56]
+    put_u8(img, 664, 72); put_u8(img, 665, 131); put_u8(img, 666, 196); put_u8(img, 667, 64); // add rsp, 64
+    put_u8(img, 668, 91); put_u8(img, 669, 195);                            // pop rbx; ret
+
+    // 2. __rt_write_out at RVA 0x10A0 (file 672): writes rdi bytes of out_buf (0x8000) to "out.exe" -> rax=nwritten.
+    put_u8(img, 672, 83); put_u8(img, 673, 86);                             // push rbx; push rsi
+    put_u8(img, 674, 72); put_u8(img, 675, 131); put_u8(img, 676, 236); put_u8(img, 677, 72); // sub rsp, 72
+    put_u8(img, 678, 72); put_u8(img, 679, 137); put_u8(img, 680, 254);     // mov rsi, rdi (3B -> 681)
+    put_lea_rip(img, 681, 13, 12560);                                       // lea rcx, ["out.exe" @ 0x3110] (7B -> 688)
+    put_u8(img, 688, 186); put_u32(img, 689, 1073741824);                   // mov edx, GENERIC_WRITE (5B -> 693)
+    put_u8(img, 693, 69); put_u8(img, 694, 49); put_u8(img, 695, 192);      // xor r8d, r8d (3B -> 696)
+    put_u8(img, 696, 69); put_u8(img, 697, 49); put_u8(img, 698, 201);      // xor r9d, r9d (3B -> 699)
+    put_mov_rsp_imm(img, 699, 32, 2);                                       // [rsp+32] = CREATE_ALWAYS (9B -> 708)
+    put_mov_rsp_imm(img, 708, 40, 128);                                     // [rsp+40] = FILE_ATTRIBUTE_NORMAL (9B -> 717)
+    put_mov_rsp_imm(img, 717, 48, 0);                                       // [rsp+48] = NULL (9B -> 726)
+    put_call_iat(img, 726, 12384);                                          // call IAT[CreateFileA=0x3060] (6B -> 732)
+    put_u8(img, 732, 72); put_u8(img, 733, 137); put_u8(img, 734, 195);     // mov rbx, rax (3B -> 735)
+    put_mov_rsp_imm(img, 735, 56, 0);                                       // [rsp+56] = 0 (&nwritten) (9B -> 744)
+    put_u8(img, 744, 72); put_u8(img, 745, 137); put_u8(img, 746, 217);     // mov rcx, rbx (3B -> 747)
+    put_lea_rip(img, 747, 21, 32768);                                       // lea rdx, [out_buf @ 0x8000] (7B -> 754)
+    put_u8(img, 754, 65); put_u8(img, 755, 137); put_u8(img, 756, 240);     // mov r8d, esi (3B -> 757)
+    put_u8(img, 757, 76); put_u8(img, 758, 141); put_u8(img, 759, 76); put_u8(img, 760, 36); put_u8(img, 761, 56); // lea r9, [rsp+56] (5B -> 762)
+    put_mov_rsp_imm(img, 762, 32, 0);                                       // [rsp+32] = NULL (9B -> 771)
+    put_call_iat(img, 771, 12400);                                          // call IAT[WriteFile=0x3070] (6B -> 777)
+    put_u8(img, 777, 72); put_u8(img, 778, 137); put_u8(img, 779, 217);     // mov rcx, rbx (3B -> 780)
+    put_call_iat(img, 780, 12408);                                          // call IAT[CloseHandle=0x3078] (6B -> 786)
+    put_u8(img, 786, 139); put_u8(img, 787, 68); put_u8(img, 788, 36); put_u8(img, 789, 56); // mov eax, [rsp+56]
+    put_u8(img, 790, 72); put_u8(img, 791, 131); put_u8(img, 792, 196); put_u8(img, 793, 72); // add rsp, 72
+    put_u8(img, 794, 94); put_u8(img, 795, 91); put_u8(img, 796, 195);      // pop rsi; pop rbx; ret
+
+    // 3. __rt_in_get at RVA 0x1120 (file 800): rax = in_buf[rdi]
+    put_lea_rip(img, 800, 13, 16384);                                       // lea rcx, [in_buf @ 0x4000]
+    put_u8(img, 807, 72); put_u8(img, 808, 15); put_u8(img, 809, 182); put_u8(img, 810, 4); put_u8(img, 811, 57); // movzx rax, byte [rcx+rdi]
+    put_u8(img, 812, 195);                                                  // ret
+
+    // 4. __rt_out_set at RVA 0x1130 (file 816): out_buf[rdi] = sil
+    put_lea_rip(img, 816, 13, 32768);                                       // lea rcx, [out_buf @ 0x8000]
+    put_u8(img, 823, 64); put_u8(img, 824, 136); put_u8(img, 825, 52); put_u8(img, 826, 57); // mov [rcx+rdi], sil
+    put_u8(img, 827, 195);                                                  // ret
+
+    // 5. __rt_out_get at RVA 0x1140 (file 832): rax = out_buf[rdi]
+    put_lea_rip(img, 832, 13, 32768);                                       // lea rcx, [out_buf @ 0x8000]
+    put_u8(img, 839, 72); put_u8(img, 840, 15); put_u8(img, 841, 182); put_u8(img, 842, 4); put_u8(img, 843, 57); // movzx rax, byte [rcx+rdi]
+    put_u8(img, 844, 195);                                                  // ret
 }
 
 machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off: u64) -> bool {
-    transition out.ok && out.len <= 4078 && main_off < out.len {
+    transition out.ok && out.len <= 7856 && main_off < out.len {
         true -> do_write(img, out, main_off),
         _ -> false
     }
     machine do_write(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off: u64) -> bool
-    requires out.len <= 4078, main_off < out.len {
+    requires out.len <= 7856, main_off < out.len {
         // 18-byte `_start` stub at 0x200 (RVA 0x1000):
-        //   0..4:  48 83 EC 28          sub rsp, 40
-        //   4..9:  E8 <rel32>           call main (target = 18 + main_off, next_pc = 9 => rel = 9 + main_off)
-        //   9..11: 89 C1                mov ecx, eax
-        //  11..17: FF 15 27 10 00 00    call [rip + 0x1027]  (0x1011 + 0x1027 = 0x2038 = IAT[ExitProcess])
-        //  17:     CC                   int3
+        //   0..4:  48 83 EC 28       sub rsp, 40
+        //   4..9:  E8 <rel32>        call main (target = 0x1150 + main_off, next_rip = 0x1009 => rel = 327 + main_off)
+        //   9..11: 89 C1             mov ecx, eax
+        //  11..17: FF 15 <disp32>    call [IAT[ExitProcess] @ 0x3058]
+        //  17:     CC                int3
         put_u8(img, 512, 72); put_u8(img, 513, 131); put_u8(img, 514, 236); put_u8(img, 515, 40);
         put_u8(img, 516, 232);
-        put_u32(img, 517, (9 + main_off) as u32);
+        put_u32(img, 517, (327 + main_off) as u32);
         put_u8(img, 521, 137); put_u8(img, 522, 193);
-        put_u8(img, 523, 255); put_u8(img, 524, 21);
-        put_u32(img, 525, 4135); // 0x1027 = 0x2038 - 0x1011
-        put_u8(img, 529, 204);   // 0xCC = int3
+        put_call_iat(img, 523, 12376); // IAT[ExitProcess] = 0x3058
+        put_u8(img, 529, 204);         // int3
+        write_rt_stubs(img);
         copy_code(img, out, 0);
         true
     }
     machine copy_code(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 4078 {
-        transition i < out.len && i < 4078 {
+    requires out.len <= 7856 {
+        transition i < out.len && i < 7856 {
             true -> step(img, out, i),
             _ -> {}
         }
     }
     machine step(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 4078, i < 4078 {
-        img.bytes[530 + i] = out.bytes[i];
+    requires out.len <= 7856, i < 7856 {
+        img.bytes[848 + i] = out.bytes[i];
         transition { _ -> copy_code(img, out, i + 1) }
     }
 }
@@ -252,7 +362,7 @@ public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mu
         }
     }
     machine mark_ok(img: @mutable Pe64Image) -> bool {
-        img.len = 5120;
+        img.len = 9216;
         img.ok = true;
         true
     }
@@ -363,5 +473,5 @@ public machine lifecycle_example() -> bool {
     let mutable img: Pe64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     compile_program_to_pe64(@src[..], @mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out, @mutable img)
-        && img.ok && img.len == 5120 && img.bytes[0] == 77 && img.bytes[1] == 90
+        && img.ok && img.len == 9216 && img.bytes[0] == 77 && img.bytes[1] == 90
 }

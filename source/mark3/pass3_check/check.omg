@@ -1220,6 +1220,46 @@ machine check_deref_field_read_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u
     }
 }
 
+machine check_io_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
+    transition {
+        ins.dst == 0 || ins.dst >= 128 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
+        ins.imm == |fir|::IO_READ_IN   -> record(ins.dst, 0, 16384, cs),
+        ins.imm == |fir|::IO_WRITE_OUT && ins.arg0 > 0 && ins.arg0 < 128 -> check_write(ins, idx, ins.dst, ins.arg0, cs),
+        (ins.imm == |fir|::IO_IN_GET || ins.imm == |fir|::IO_OUT_GET) && ins.arg0 > 0 && ins.arg0 < 128 -> check_get(ins, idx, ins.dst, ins.arg0, cs),
+        ins.imm == |fir|::IO_OUT_SET && ins.arg0 > 0 && ins.arg0 < 128 && ins.arg1 > 0 && ins.arg1 < 128 -> check_set(ins, idx, ins.arg0, ins.arg1, cs),
+        _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine check_write(ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, a0 < 128 {
+        transition cs.val_known[a0] == 1 && cs.val_hi[a0] <= 16384 {
+            true -> record(dst, 0, 16384, cs),
+            _ -> reject(cs, CHK_INDEX_OOB, idx, ins.src_tok)
+        }
+    }
+    machine check_get(ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, a0 < 128 {
+        transition cs.val_known[a0] == 1 && cs.val_hi[a0] < 16384 {
+            true -> record(dst, 0, 255, cs),
+            _ -> reject(cs, CHK_INDEX_OOB, idx, ins.src_tok)
+        }
+    }
+    machine check_set(ins: |fir|::Inst, idx: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
+    requires a0 < 128, a1 < 128 {
+        transition {
+            cs.val_known[a0] != 1 || cs.val_hi[a0] >= 16384 -> reject(cs, CHK_INDEX_OOB, idx, ins.src_tok),
+            cs.val_known[a1] == 1 && cs.val_hi[a1] <= 255 -> true,
+            _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok)
+        }
+    }
+    machine record(dst: u64, lo: u64, hi: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128 {
+        cs.val_lo[dst] = lo;
+        cs.val_hi[dst] = hi;
+        cs.val_known[dst] = 1;
+        true
+    }
+}
+
 machine check_deref_field_write_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition ins.dst > 0 && ins.dst <= ir.place_count && ins.dst < 64 && ins.arg0 > 0 && ins.arg0 < 128 {
         true -> verify(ir, ins, idx, ins.dst, ins.arg0, cs),
@@ -1323,6 +1363,7 @@ machine check_linear_block(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, blk
             ins.op == |fir|::OP_LOG_NOT           -> check_log_not_inst(ins, idx, cs),
             ins.op == |fir|::OP_DEREF_FIELD_READ  -> check_deref_field_read_inst(ir, ins, idx, cs),
             ins.op == |fir|::OP_DEREF_FIELD_WRITE -> check_deref_field_write_inst(ir, ins, idx, cs),
+            ins.op == |fir|::OP_IO_CALL            -> check_io_inst(ins, idx, cs),
             ins.op == |fir|::OP_RETURN            -> check_return_inst(ir, ins, idx, cs),
             _                             -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
         }

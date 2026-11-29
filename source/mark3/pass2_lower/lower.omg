@@ -739,13 +739,95 @@ machine lower_call_by_id(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::T
     }
 }
 
+// Builtin Win32 I/O intrinsics for standalone PE32+ self-hosting executables.
+machine match_io_builtin(src: @[u8], pos: u64, len: u64) -> u64 {
+    let s1: [u8; 12] = "__io_read_in";
+    let s2: [u8; 14] = "__io_write_out";
+    let s3: [u8; 11] = "__io_in_get";
+    let s4: [u8; 12] = "__io_out_set";
+    let s5: [u8; 12] = "__io_out_get";
+    transition {
+        span_eq(src, pos, len, @s1[..]) -> |fir|::IO_READ_IN,
+        span_eq(src, pos, len, @s2[..]) -> |fir|::IO_WRITE_OUT,
+        span_eq(src, pos, len, @s3[..]) -> |fir|::IO_IN_GET,
+        span_eq(src, pos, len, @s4[..]) -> |fir|::IO_OUT_SET,
+        span_eq(src, pos, len, @s5[..]) -> |fir|::IO_OUT_GET,
+        _ -> 0
+    }
+}
+
+machine lower_io_call(src: @[u8], ts: @|lex|::TokenStream, arg_i: u64, io_id: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+requires arg_i < 512 {
+    transition {
+        io_id == |fir|::IO_READ_IN   -> do_0arg(ts, arg_i, io_id, |fir|::TY_U64, pos, expected_ty, ir),
+        io_id == |fir|::IO_WRITE_OUT -> do_1arg(src, ts, arg_i, io_id, |fir|::TY_U64, pos, base, expected_ty, ir),
+        io_id == |fir|::IO_IN_GET    -> do_1arg(src, ts, arg_i, io_id, |fir|::TY_U8, pos, base, expected_ty, ir),
+        io_id == |fir|::IO_OUT_GET   -> do_1arg(src, ts, arg_i, io_id, |fir|::TY_U8, pos, base, expected_ty, ir),
+        io_id == |fir|::IO_OUT_SET   -> do_2arg(src, ts, arg_i, io_id, pos, base, expected_ty, ir),
+        _ -> err_expr(ir, pos)
+    }
+    machine do_0arg(ts: @|lex|::TokenStream, arg_i: u64, io_id: u64, rty: u16, pos: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        transition arg_i < 511 && tok_kind(ts, arg_i) == |lex|::TOK_RPAREN && (expected_ty == |fir|::TY_NONE || expected_ty == rty) {
+            true -> emit_io(arg_i + 1, io_id, 0, 0, rty, pos, ir),
+            _ -> err_expr(ir, pos)
+        }
+    }
+    machine do_1arg(src: @[u8], ts: @|lex|::TokenStream, arg_i: u64, io_id: u64, rty: u16, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let a0: ExprResult = lower_arg_expr(src, ts, arg_i, base, |fir|::TY_U64, ir);
+        transition a0.val_id > 0 && a0.next_tok < 511 && tok_kind(ts, a0.next_tok) == |lex|::TOK_RPAREN && (expected_ty == |fir|::TY_NONE || expected_ty == rty) {
+            true -> emit_io(a0.next_tok + 1, io_id, a0.val_id, 0, rty, pos, ir),
+            _ -> err_expr(ir, pos)
+        }
+    }
+    machine do_2arg(src: @[u8], ts: @|lex|::TokenStream, arg_i: u64, io_id: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let a0: ExprResult = lower_arg_expr(src, ts, arg_i, base, |fir|::TY_U64, ir);
+        transition a0.val_id > 0 && a0.next_tok < 510 && tok_kind(ts, a0.next_tok) == |lex|::TOK_COMMA {
+            true -> do_2arg_b(src, ts, a0.next_tok + 1, io_id, a0.val_id, pos, base, expected_ty, ir),
+            _ -> err_expr(ir, pos)
+        }
+    }
+    machine do_2arg_b(src: @[u8], ts: @|lex|::TokenStream, arg2_i: u64, io_id: u64, v0: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let a1: ExprResult = lower_arg_expr(src, ts, arg2_i, base, |fir|::TY_U8, ir);
+        transition a1.val_id > 0 && a1.next_tok < 511 && tok_kind(ts, a1.next_tok) == |lex|::TOK_RPAREN && (expected_ty == |fir|::TY_NONE || expected_ty == |fir|::TY_UNIT) {
+            true -> emit_io(a1.next_tok + 1, io_id, v0, a1.val_id, |fir|::TY_UNIT, pos, ir),
+            _ -> err_expr(ir, pos)
+        }
+    }
+    machine emit_io(next_i: u64, io_id: u64, v0: u64, v1: u64, rty: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let cur_ic: u64 = ir.inst_count;
+        transition cur_ic < 127 {
+            true -> push_io(next_i, cur_ic + 1, io_id, v0, v1, rty, pos, ir),
+            _ -> err_expr(ir, pos)
+        }
+    }
+    machine push_io(next_i: u64, next_inst_id: u64, io_id: u64, v0: u64, v1: u64, rty: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult {
+        let vid: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: rty, def_inst: next_inst_id, src_tok: pos }, pos);
+        let iid: u64 = match vid > 0 {
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IO_CALL, type_id: rty, dst: vid, arg0: v0, arg1: v1, imm: io_id, src_tok: pos }, pos),
+            _ -> 0
+        };
+        transition iid > 0 {
+            true -> ExprResult { val_id: vid, type_id: rty, next_tok: next_i },
+            _ -> ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+        }
+    }
+}
+
 // Direct machine call `callee(arg0, arg1, ...)` using expression arguments (acyclic).
 machine lower_call(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
 requires i < 510 {
     let pos: u64 = tok_abs_start(ts, i, base);
     let len: u64 = tok_len(ts, i);
-    let callee_id: u64 = lookup_machine_decl(src, prog, ir.decl_id, pos, len);
-    lower_call_by_id(src, prog, ts, i + 2, callee_id, pos, base, expected_ty, ir)
+    let io_id: u64 = match_io_builtin(src, pos, len);
+    transition io_id > 0 {
+        true -> lower_io_call(src, ts, i + 2, io_id, pos, base, expected_ty, ir),
+        _ -> lower_user_call(src, prog, ts, i, pos, len, base, expected_ty, ir)
+    }
+    machine lower_user_call(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, i: u64, pos: u64, len: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult
+    requires i < 510 {
+        let callee_id: u64 = lookup_machine_decl(src, prog, ir.decl_id, pos, len);
+        lower_call_by_id(src, prog, ts, i + 2, callee_id, pos, base, expected_ty, ir)
+    }
 }
 
 // Standalone field read `var.field` -> OP_FIELD_READ.

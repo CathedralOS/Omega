@@ -51,8 +51,8 @@ public data Fixup [copy] {
 }
 
 public data OutputBuffer {
-    bytes: [u8; 4096];        // Flat emitted machine code bytes (0..len).
-    len: u64;                 // Always <= 4096.
+    bytes: [u8; 8192];        // Flat emitted machine code bytes (0..len).
+    len: u64;                 // Always <= 8192.
     block_offsets: [u64; 16]; // Start byte offset in bytes[] per BlockId (current machine).
     decl_offsets: [u64; 64];  // Start byte offset in bytes[] per emitted DeclId (1..63).
     decl_emitted: [u8; 64];   // 1 if DeclId has been emitted into bytes[].
@@ -100,12 +100,12 @@ public machine lifecycle_example() -> bool {
 // --- Low-level byte writers (little-endian) ---
 
 machine push_u8(out: @mutable OutputBuffer, b: u8) -> bool {
-    transition out.len < 4096 {
+    transition out.len < 8192 {
         true -> write_b(out, b),
         _ -> fail_out(out)
     }
     machine write_b(out: @mutable OutputBuffer, b: u8) -> bool
-    requires out.len < 4096 {
+    requires out.len < 8192 {
         let pos: u64 = out.len;
         out.bytes[pos] = b;
         out.len = pos + 1;
@@ -608,8 +608,52 @@ machine emit_call(ir: @|fir|::FlatIR, p_cnt: u64, ins: |fir|::Inst, out: @mutabl
     }
 }
 
+// Win32 I/O runtime call to fixed PE32+ runtime stubs at RVA 0x1020..0x1140.
+// User code starts at RVA 0x1150 (4432), so next_rip after `E8 rel32` is 4432 + out.len + 5.
+machine emit_io_call(out: @mutable OutputBuffer, p_slots: u64, ins: |fir|::Inst) -> bool {
+    let tgt_rva: u64 = match ins.imm == |fir|::IO_READ_IN {
+        true -> 4128, // 0x1020
+        _ -> match ins.imm == |fir|::IO_WRITE_OUT {
+            true -> 4256, // 0x10A0
+            _ -> match ins.imm == |fir|::IO_IN_GET {
+                true -> 4384, // 0x1120
+                _ -> match ins.imm == |fir|::IO_OUT_SET {
+                    true -> 4400, // 0x1130
+                    _ -> match ins.imm == |fir|::IO_OUT_GET { true -> 4416, _ -> 0 }
+                }
+            }
+        }
+    };
+    transition p_slots <= 64 && tgt_rva > 0 && ins.arg0 <= 128 && ins.arg1 <= 128 && ins.dst <= 128 {
+        true -> do_io(out, p_slots, ins, tgt_rva),
+        _ -> false
+    }
+    machine do_io(out: @mutable OutputBuffer, p_slots: u64, ins: |fir|::Inst, tgt_rva: u64) -> bool
+    requires p_slots <= 64, ins.arg0 <= 128, ins.arg1 <= 128, ins.dst <= 128, tgt_rva <= 65536 {
+        let ok0: bool = match ins.arg0 > 0 { true -> emit_rbp_reg_op(out, 139, 189, p_slots + ins.arg0), _ -> true };
+        let ok1: bool = match ins.arg1 > 0 { true -> emit_rbp_reg_op(out, 139, 181, p_slots + ins.arg1), _ -> true };
+        let cur_len: u64 = out.len;
+        transition ok0 && ok1 && cur_len <= 8180 {
+            true -> emit_call_rel(out, p_slots, ins, tgt_rva, cur_len),
+            _ -> false
+        }
+    }
+    machine emit_call_rel(out: @mutable OutputBuffer, p_slots: u64, ins: |fir|::Inst, tgt_rva: u64, cur_len: u64) -> bool
+    requires p_slots <= 64, ins.dst <= 128, tgt_rva <= 65536, cur_len <= 8180 {
+        let next_rva: u32 in Wrapping = ((4437 + cur_len) as u32) as +Wrapping;
+        let tgt: u32 in Wrapping = (tgt_rva as u32) as +Wrapping;
+        let rel: u32 = (tgt - next_rva) as u32;
+        let ok_c: bool = push_u8(out, 232) && push_u32_le(out, rel);
+        let ok_s: bool = match ins.dst > 0 && ins.type_id != |fir|::TY_UNIT {
+            true -> emit_rbp_op(out, 137, p_slots + ins.dst),
+            _ -> true
+        };
+        ok_c && ok_s
+    }
+}
+
 machine write_rel32_at(out: @mutable OutputBuffer, pos: u64, target_off: u64) -> bool
-requires pos <= 4092, target_off <= 4096 {
+requires pos <= 8188, target_off <= 8192 {
     let tgt: u32 in Wrapping = (target_off as u32) as +Wrapping;
     let next_pc: u32 in Wrapping = ((pos + 4) as u32) as +Wrapping;
     let rel: u32 = (tgt - next_pc) as u32;
@@ -634,14 +678,14 @@ machine patch_block_fixups(out: @mutable OutputBuffer, start_fixup: u64) -> bool
         let f: Fixup = out.fixups[i];
         transition {
             f.kind != FIXUP_BLOCK -> walk(out, i + 1),
-            f.target_id < 16 && f.patch_pos <= 4092 && f.patch_pos + 4 <= out.len -> load_target(out, i, f.patch_pos, f.target_id),
+            f.target_id < 16 && f.patch_pos <= 8188 && f.patch_pos + 4 <= out.len -> load_target(out, i, f.patch_pos, f.target_id),
             _ -> false
         }
     }
     machine load_target(out: @mutable OutputBuffer, i: u64, pos: u64, tblk: u64) -> bool
-    requires i < 128, pos <= 4092, tblk < 16 {
+    requires i < 128, pos <= 8188, tblk < 16 {
         let tgt_off: u64 = out.block_offsets[tblk];
-        transition tgt_off <= 4096 && write_rel32_at(out, pos, tgt_off) {
+        transition tgt_off <= 8192 && write_rel32_at(out, pos, tgt_off) {
             true -> walk(out, i + 1),
             _ -> false
         }
@@ -673,14 +717,14 @@ public machine patch_call_fixups(out: @mutable OutputBuffer) -> bool {
         let f: Fixup = out.fixups[i];
         transition {
             f.kind != FIXUP_CALL -> walk(out, i + 1),
-            f.target_id > 0 && f.target_id < 64 && f.patch_pos <= 4092 && f.patch_pos + 4 <= out.len -> load_decl(out, i, f.patch_pos, f.target_id),
+            f.target_id > 0 && f.target_id < 64 && f.patch_pos <= 8188 && f.patch_pos + 4 <= out.len -> load_decl(out, i, f.patch_pos, f.target_id),
             _ -> false
         }
     }
     machine load_decl(out: @mutable OutputBuffer, i: u64, pos: u64, did: u64) -> bool
-    requires i < 128, pos <= 4092, did < 64 {
+    requires i < 128, pos <= 8188, did < 64 {
         let tgt_off: u64 = out.decl_offsets[did];
-        transition out.decl_emitted[did] == 1 && tgt_off <= 4096 && write_rel32_at(out, pos, tgt_off) {
+        transition out.decl_emitted[did] == 1 && tgt_off <= 8192 && write_rel32_at(out, pos, tgt_off) {
             true -> walk(out, i + 1),
             _ -> false
         }
@@ -823,6 +867,7 @@ public machine emit_x64_append(ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out: 
             ins.op == |fir|::OP_LOG_NOT           -> emit_log_not(out, p_slots, ins.dst, ins.arg0),
             ins.op == |fir|::OP_DEREF_FIELD_READ  -> emit_deref_field_read(ir, out, p_slots, ins.dst, ins.arg0, ins.imm),
             ins.op == |fir|::OP_DEREF_FIELD_WRITE -> emit_deref_field_write(ir, out, p_slots, ins.dst, ins.arg0, ins.imm),
+            ins.op == |fir|::OP_IO_CALL            -> emit_io_call(out, p_slots, ins),
             ins.op == |fir|::OP_RETURN            -> emit_return(out, p_slots, ins.arg0),
             _                               -> false
         }

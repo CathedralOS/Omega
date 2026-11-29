@@ -10,18 +10,18 @@ use pass4_emit/pe64.omg as pe64;
 use pass4_emit/elf64.omg as elf64;
 
 machine images_equal(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image) -> bool {
-    transition a.ok && b.ok && a.len == 5120 && b.len == 5120 {
+    transition a.ok && b.ok && a.len == 9216 && b.len == 9216 {
         true -> walk(a, b, 0),
         _ -> false
     }
     machine walk(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, i: u64) -> bool {
-        transition i < 5120 {
+        transition i < 9216 {
             true -> step(a, b, i),
             _ -> true
         }
     }
     machine step(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, i: u64) -> bool
-    requires i < 5120 {
+    requires i < 9216 {
         transition a.bytes[i] == b.bytes[i] {
             true -> walk(a, b, i + 1),
             _ -> false
@@ -42,7 +42,7 @@ machine test_pe64_multi_machine_and_determinism(
     let ok1: bool = |pe64|::compile_program_to_pe64(@src[..], ts, prog, ir, cs, out, img1);
     let ok2: bool = ok1 && |pe64|::compile_program_to_pe64(@src[..], ts, prog, ir, cs, out, @mutable img2);
     ok2
-        && img1.ok && img1.len == 5120
+        && img1.ok && img1.len == 9216
         && img1.bytes[0] == 77 && img1.bytes[1] == 90       // "MZ"
         && img1.bytes[128] == 80 && img1.bytes[129] == 69   // "PE"
         && img1.bytes[512] == 72 && img1.bytes[516] == 232  // sub rsp, 40; call main
@@ -78,7 +78,7 @@ machine test_pe64_multi_file_modules(
         && |index|::scan_file_append(@pos[..], 8, 8, 103, 58, ts, prog)
         && prog.file_count == 2
         && |pe64|::compile_indexed_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
-        && img.ok && img.len == 5120;
+        && img.ok && img.len == 9216;
 
     // Negative twin: calling non-public `secret` across module boundary via `|m|::secret(42)` -> MUST FAIL!
     let neg: [u8; 108] = "math.omgmain.omgmachine secret(a: u8) -> u8 { a }use math.omg as m; machine main() -> u8 { |m|::secret(42) }";
@@ -104,7 +104,7 @@ machine test_pe64_nested_tail_loop_and_match(
     |pe64|::compile_program_to_pe64(@src[..], ts, prog, ir, cs, out, img)
         && prog.decl_count == 2
         && prog.decls[2].parent_decl == 1
-        && img.ok && img.len == 5120
+        && img.ok && img.len == 9216
 }
 
 machine test_elf64_same_output_buffer(
@@ -120,7 +120,7 @@ machine test_elf64_same_output_buffer(
     let ok: bool = |pe64|::compile_program_to_pe64(@src[..], ts, prog, ir, cs, out, img)
         && |elf64|::emit_elf64(out, 2, @mutable elf);
     ok
-        && img.ok && img.len == 5120
+        && img.ok && img.len == 9216
         && out.len <= 512 && elf.ok && elf.len == 134 + out.len
         && elf.bytes[0] == 127 && elf.bytes[1] == 69 && elf.bytes[2] == 76 && elf.bytes[3] == 70 // \x7FELF
         && elf.bytes[132] == 15 && elf.bytes[133] == 5 // syscall (SYS_exit)
@@ -137,7 +137,7 @@ machine test_pe64_mutable_borrow_param(
     // Positive twin: mutating caller's Point.x through `@mutable Point` across a call + releasing the call loan!
     let pos: [u8; 183] = "data Point { x: u8; y: u8; } machine set_x(p: @mutable Point, v: u8) { p.x = v; } machine main() -> u8 { let mutable pt: Point = Point { x: 10, y: 20 }; set_x(@mutable pt, 77); pt.x }";
     let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
-        && img.ok && img.len == 5120;
+        && img.ok && img.len == 9216;
 
     // Negative twin: writing through shared `@Point` -> MUST REJECT!
     let neg: [u8; 155] = "data Point { x: u8; y: u8; } machine bad(p: @Point, v: u8) { p.x = v; } machine main() -> u8 { let pt: Point = Point { x: 10, y: 20 }; bad(@pt, 77); pt.x }";
@@ -157,12 +157,12 @@ machine test_pe64_strings_and_wrapping(
     // Positive 1: string-literal byte array initialization and constant-index read.
     let pos1: [u8; 55] = "machine main() -> u8 { let s: [u8; 5] = \"hello\"; s[1] }";
     let ok1: bool = |pe64|::compile_program_to_pe64(@pos1[..], ts, prog, ir, cs, out, img)
-        && img.ok && img.len == 5120;
+        && img.ok && img.len == 9216;
 
     // Positive 2: Wrapping arithmetic (0 - 1 + 2 == 1 mod 2^32) + parenthesized subexpr.
     let pos2: [u8; 130] = "machine main() -> u8 { let w: u32 in Wrapping = 0 as +Wrapping - 1 as +Wrapping; let z: u32 in Wrapping = w + 2; (z & 255) as u8 }";
     let ok2: bool = |pe64|::compile_program_to_pe64(@pos2[..], ts, prog, ir, cs, out, img)
-        && img.ok && img.len == 5120;
+        && img.ok && img.len == 9216;
 
     // Negative twin: out-of-bounds index 5 on 5-byte string array -> MUST REJECT!
     let neg: [u8; 55] = "machine main() -> u8 { let s: [u8; 5] = \"hello\"; s[5] }";
@@ -182,10 +182,30 @@ machine test_pe64_multi_arm_transition(
     // Positive twin: 3-arm subjectless `transition` where the default arm relies on `!g1 && !g2` (`x >= 20`) for `x - 20`!
     let pos: [u8; 129] = "machine classify(x: u8) -> u8 { transition { x < 10 -> 1, x < 20 -> x - 10, _ -> x - 20 } } machine main() -> u8 { classify(35) }";
     let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
-        && img.ok && img.len == 5120;
+        && img.ok && img.len == 9216;
 
     // Negative twin: default arm subtracts 25 when only `x >= 20` is proved -> MUST REJECT (underflow)!
     let neg: [u8; 129] = "machine classify(x: u8) -> u8 { transition { x < 10 -> 1, x < 20 -> x - 10, _ -> x - 25 } } machine main() -> u8 { classify(35) }";
+    let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
+
+    ok_p && ok_n
+}
+
+machine test_pe64_win32_io_intrinsics(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer,
+    img: @mutable |pe64|::Pe64Image
+) -> bool {
+    // Positive twin: read in.omg -> copy to out.exe -> write out.exe -> return nwritten & 255.
+    let pos: [u8; 413] = "machine finish(n: u64) -> u8 requires n <= 16384 { let w: u64 = __io_write_out(n); (w & 255) as u8 } machine step(i: u64, n: u64) -> u8 requires i < 16384, n <= 16384 { let b: u8 = __io_in_get(i); __io_out_set(i, b); copy(i + 1, n) } machine copy(i: u64, n: u64) -> u8 requires n <= 16384 { transition i < n { true -> step(i, n), _ -> finish(n) } } machine main() -> u8 { let n: u64 = __io_read_in(); copy(0, n) }";
+    let ok_p: bool = |pe64|::compile_program_to_pe64(@pos[..], ts, prog, ir, cs, out, img)
+        && img.ok && img.len == 9216;
+
+    // Negative twin: __io_in_get(16384) is out of bounds -> MUST REJECT!
+    let neg: [u8; 43] = "machine main() -> u8 { __io_in_get(16384) }";
     let ok_n: bool = !|pe64|::compile_program_to_pe64(@neg[..], ts, prog, ir, cs, out, img) && !img.ok;
 
     ok_p && ok_n
@@ -209,4 +229,5 @@ public machine run_all(
         && test_pe64_mutable_borrow_param(ts, prog, ir, cs, out, img)
         && test_pe64_strings_and_wrapping(ts, prog, ir, cs, out, img)
         && test_pe64_multi_arm_transition(ts, prog, ir, cs, out, img)
+        && test_pe64_win32_io_intrinsics(ts, prog, ir, cs, out, img)
 }

@@ -100,6 +100,13 @@ public const OP_SUB_WRAP: u8 = 34;    // dst = ValId, wrapping sub (no underflow
 public const OP_SLICE_LEN: u8 = 35;   // dst = ValId (u64), arg0 = slice PlaceId
 public const OP_SLICE_READ: u8 = 36;  // dst = ValId (u8), arg0 = slice PlaceId, arg1 = idx ValId
 public const OP_MAKE_SLICE: u8 = 37;  // dst = ValId (ptr to 2-slot hdr), arg0 = arr PlaceId, imm = len
+public const OP_IO_CALL: u8 = 38;     // dst = ValId, arg0 = ValId0 (or 0), arg1 = ValId1 (or 0), imm = IO_*
+
+public const IO_READ_IN: u64 = 1;     // __io_read_in() -> u64 (0..=16384)
+public const IO_WRITE_OUT: u64 = 2;   // __io_write_out(len: u64) -> u64 (requires len <= 16384)
+public const IO_IN_GET: u64 = 3;      // __io_in_get(idx: u64) -> u8 (requires idx < 16384)
+public const IO_OUT_SET: u64 = 4;     // __io_out_set(idx: u64, val: u8) -> Unit (requires idx < 16384)
+public const IO_OUT_GET: u64 = 5;     // __io_out_get(idx: u64) -> u8 (requires idx < 16384)
 
 // --- Flat POD records ---
 
