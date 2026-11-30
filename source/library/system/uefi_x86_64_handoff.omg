@@ -1,4 +1,7 @@
 use {omega}/language/core/never.omg;
+use {omega}/language/core/uefi_handoff_termination.omg as handoff_termination;
+use calling.omg as abi;
+use targets/uefi_x86_64/calling.omg as uefi_calling;
 use targets/uefi_x86_64/tables.omg;
 use targets/uefi_x86_64/handoff.omg as legs;
 
@@ -23,12 +26,10 @@ public const UEFI_OS_HANDOFF_ATTEMPT_BOUND: u64 = 4;
 public const UEFI_OS_HANDOFF_EXHAUSTION_STATUS: u64 = EFI_INVALID_PARAMETER;
 // The narrowly contracted Boot Services leaves the authored cycle drives.
 // `this` borrows the exact Boot Services table retained beneath the boundary
-// edge. A native supplier reads the leaf's function from that table, so `this`
-// is for dispatch only; firmware receives the remaining arguments, without a
-// fabricated protocol receiver. No package binds these requirements yet; the
-// Build-owned table binding that will supply them
-// (wiki/spec/build/foreign_bindings.md#function-table-bindings) is pending.
-public boundary trait UefiBootServices {
+// edge. `UefiBootServicesCalling` marks `this` dispatch-only so firmware
+// receives only the remaining arguments; `system/build.omg` binds each slot
+// through `FunctionFieldBinding`.
+public boundary trait UefiBootServices: |abi|::Calling<|uefi_calling|::UefiBootServicesCalling> {
     machine allocate_pages(
         this: @|tables|::EfiBootServicesTable,
         allocate_type: u32,
@@ -55,22 +56,8 @@ public boundary trait UefiBootServices {
         reaches UefiBootServices
         crashes none;
 }
-// The compiler-owned terminal edges of the handoff invocation. `transfer`
-// consumes the bound image custody into the nonreturning entry/stack
-// transition that selects and enters the loaded OS entry; `firmware_return`
-// performs the invocation's physical return with a status. Both are
-// generated mechanics, declared as requirements so no authored body can
-// borrow their machinery. They are compiler-supplied primitives
-// (wiki/spec/language/machines.md#supply), so no package declares a machine
-// for them; the compiler's catalog has no entry for them yet.
-public boundary trait UefiOsHandoffTermination {
-    machine transfer() -> |never|::Never
-        reaches UefiOsHandoffTermination
-        crashes none;
-    machine firmware_return(status: u64) -> |never|::Never
-        reaches UefiOsHandoffTermination
-        crashes none;
-}
+// The compiler-owned terminal edges (`transfer` and `firmware_return`) live
+// in bundled core `uefi_handoff_termination.omg` under sealed catalog custody.
 // The cycle's Boot Services custody storage; its legs call `UefiBootServices`
 // directly. `table`/`image` are the adapter-established Boot Services
 // table borrow and image handle. `map`, `map_capacity`, and `map_pages` retain
@@ -97,16 +84,16 @@ public data UefiOsHandoffLegs<'table> {
 // `UefiOsHandoffTermination` edges directly.
 public data UefiOsHandoffTerminal { }
 public machine uefi_os_handoff_terminal_firmware_return(uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal, status: u64) -> |never|::Never
-    reaches UefiOsHandoffTermination
-    invokes UefiOsHandoffTermination
+    reaches |handoff_termination|::UefiOsHandoffTermination
+    invokes |handoff_termination|::UefiOsHandoffTermination
 {
-    UefiOsHandoffTermination::firmware_return(status);
+    |handoff_termination|::UefiOsHandoffTermination::firmware_return(status);
 }
 public machine uefi_os_handoff_terminal_transfer(uefi_os_handoff_terminal: @mutable UefiOsHandoffTerminal) -> |never|::Never
-    reaches UefiOsHandoffTermination
-    invokes UefiOsHandoffTermination
+    reaches |handoff_termination|::UefiOsHandoffTermination
+    invokes |handoff_termination|::UefiOsHandoffTermination
 {
-    UefiOsHandoffTermination::transfer();
+    |handoff_termination|::UefiOsHandoffTermination::transfer();
 }
 // The bound handoff cycle: the legs record performs every scalar-returning
 // Boot Services call, and this state graph owns the bounded retry policy —
@@ -307,9 +294,9 @@ public machine uefi_os_handoff_cycle_complete_boot_services(uefi_os_handoff_cycl
 // cycle can also be exercised by a controlled provider without pretending to
 // execute a firmware return or an OS entry.
 public machine uefi_os_handoff_cycle_run(uefi_os_handoff_cycle: @mutable UefiOsHandoffCycle) -> |never|::Never
-    reaches UefiBootServices + UefiOsHandoffTermination
+    reaches UefiBootServices + |handoff_termination|::UefiOsHandoffTermination
     invokes UefiBootServices
-    invokes UefiOsHandoffTermination
+    invokes |handoff_termination|::UefiOsHandoffTermination
 {
     let disposition: UefiOsHandoffDisposition = uefi_os_handoff_cycle_complete_boot_services(uefi_os_handoff_cycle);
     transition disposition {

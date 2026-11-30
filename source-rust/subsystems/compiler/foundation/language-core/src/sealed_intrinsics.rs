@@ -71,6 +71,8 @@ pub enum SealedIntrinsic {
     FixedImageRequirement(FixedImageOperation),
     /// The bundled `uefi_x86_64` realization of a fixed-image requirement.
     FixedImageRealization(FixedImageOperation),
+    /// A compiler-owned UEFI x86-64 OS handoff terminal edge in bundled core source.
+    UefiHandoffTermination(UefiHandoffOperation),
 }
 
 impl SealedIntrinsic {
@@ -313,6 +315,20 @@ pub enum FixedImageOperation {
 
 impl FixedImageOperation {
     /// The target with the physical fixed-image entry and residency contract.
+    pub const TARGET: &'static str = "uefi_x86_64";
+}
+
+/// The compiler-owned terminal edges of a UEFI x86-64 OS handoff invocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum UefiHandoffOperation {
+    /// Nonreturning transfer into the loaded OS entry after Boot Services exit.
+    Transfer,
+    /// Physical return to UEFI firmware with an `EFI_STATUS` code.
+    FirmwareReturn,
+}
+
+impl UefiHandoffOperation {
+    /// The target with the physical UEFI OS handoff termination contract.
     pub const TARGET: &'static str = "uefi_x86_64";
 }
 
@@ -968,6 +984,18 @@ const ROWS: &[SealedIntrinsicRow] = &[
         source: BundledFile::CoreTask,
         intrinsic: SealedIntrinsic::TaskRuntimeTryStart,
     },
+    row(
+        "uefi_handoff_termination.omg",
+        "UefiOsHandoffTermination::transfer",
+        BundledFile::CoreUefiHandoffTermination,
+        SealedIntrinsic::UefiHandoffTermination(UefiHandoffOperation::Transfer),
+    ),
+    row(
+        "uefi_handoff_termination.omg",
+        "UefiOsHandoffTermination::firmware_return",
+        BundledFile::CoreUefiHandoffTermination,
+        SealedIntrinsic::UefiHandoffTermination(UefiHandoffOperation::FirmwareReturn),
+    ),
 ];
 
 /// Coordinates of a declaration known to the shared catalog.

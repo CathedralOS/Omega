@@ -295,3 +295,20 @@ fn windows_console_emits_with_its_authored_imports() {
         );
     }
 }
+
+/// `uefi_hello` exercises firmware console output (also-passed `this`) alongside
+/// the bundled `system` package's four dispatch-only `UefiBootServices` bindings.
+#[test]
+fn uefi_hello_checks_with_console_and_boot_services_function_field_bindings() {
+    let directory = support::repository_root().join("samples/uefi/uefi_hello");
+    let output = project::omega(
+        &directory,
+        &["--check", "--target", "uefi_x86_64", "build.omg"],
+    );
+    assert!(
+        output.status.success(),
+        "uefi_hello must check cleanly on uefi_x86_64:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
