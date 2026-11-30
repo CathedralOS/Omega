@@ -51,7 +51,8 @@ pub(crate) mod access_views {
     ) -> Result<BTreeMap<TerminalAccessViewInput, AccessViewOccurrence>, TerminalInterpretError>
     {
         let entry_rows = module
-            .access.access_view_inputs
+            .access
+            .access_view_inputs
             .iter()
             .filter(|row| row.machine == entry)
             .map(|row| input_parameter(module, row).map(|_| row))
@@ -188,7 +189,8 @@ pub(crate) mod access_views {
             let mut bound: BTreeMap<TerminalAccessViewInput, AccessViewOccurrence> =
                 BTreeMap::new();
             for row in module
-                .access.access_view_inputs
+                .access
+                .access_view_inputs
                 .iter()
                 .filter(|row| row.machine == callee)
             {
@@ -206,7 +208,8 @@ pub(crate) mod access_views {
                 let occurrence = if let Some(mut ram) = ram {
                     self.validate_access_backing(&ram)?;
                     let plan = module
-                        .access.access_view_plans
+                        .access
+                        .access_view_plans
                         .iter()
                         .find(|plan| plan.carrier == ram.carrier())
                         .ok_or(malformed())?;
@@ -904,16 +907,16 @@ pub(crate) mod byte_arrays {
         mod tests {
             use super::*;
             use crate::boundary::effects::TerminalEffectRejection;
-            use std::cell::Cell;
+            use std::cell::RefCell;
 
             #[derive(Debug)]
-            struct OriginalByte(Cell<TerminalScalarValue>);
+            struct OriginalByte(RefCell<TerminalScalarValue>);
             impl TerminalScalarBacking for OriginalByte {
                 fn read(&self) -> Result<TerminalScalarValue, TerminalEffectRejection> {
-                    Ok(self.0.get())
+                    Ok(self.0.borrow().clone())
                 }
                 fn write(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
-                    self.0.set(value);
+                    *self.0.borrow_mut() = value;
                     Ok(())
                 }
             }
@@ -930,7 +933,8 @@ pub(crate) mod byte_arrays {
                     )
                 };
                 let mut owner = make(&[7, 23]);
-                let original = Rc::new(OriginalByte(Cell::new(unsigned_byte_scalar(7).unwrap())));
+                let original =
+                    Rc::new(OriginalByte(RefCell::new(unsigned_byte_scalar(7).unwrap())));
                 let backing: Rc<dyn TerminalScalarBacking> = original.clone();
                 let resident =
                     ScalarCell::resident(unsigned_byte_scalar(7).unwrap(), backing.clone())
@@ -945,7 +949,7 @@ pub(crate) mod byte_arrays {
                 let incoming = make(&[31, 41]);
                 let prepared = owner.prepare_replacement(&incoming).unwrap().unwrap();
                 assert_eq!(
-                    original.0.get(),
+                    original.0.borrow().clone(),
                     unsigned_byte_scalar(7).unwrap(),
                     "staging cannot publish writes"
                 );
@@ -954,13 +958,16 @@ pub(crate) mod byte_arrays {
                     &replaced.capture_scalar(0).unwrap().1.unwrap(),
                     &backing
                 ));
-                assert_eq!(original.0.get(), unsigned_byte_scalar(31).unwrap());
+                assert_eq!(
+                    original.0.borrow().clone(),
+                    unsigned_byte_scalar(31).unwrap()
+                );
                 assert_eq!(replaced.read(0).unwrap(), 31);
                 assert_eq!(replaced.read(1).unwrap(), 41);
                 assert_eq!(owner.read(0).unwrap(), 31);
                 assert_eq!(owner.read(1).unwrap(), 23);
                 assert_eq!(snapshot.bytes(), &[7, 23]);
-                original.0.set(unsigned_byte_scalar(47).unwrap());
+                original.0.replace(unsigned_byte_scalar(47).unwrap());
                 assert_eq!(replaced.read_view().unwrap().read(0).unwrap(), 47);
                 assert_eq!(owner.read(0).unwrap(), 47);
                 assert_eq!(snapshot.bytes(), &[7, 23]);
@@ -2124,7 +2131,8 @@ pub(crate) mod case_membership {
                         else {
                             return Err(malformed());
                         };
-                        let contents = self.case_at(&StructuralRuntimePlace::from(&leaf))
+                        let contents = self
+                            .case_at(&StructuralRuntimePlace::from(&leaf))
                             .ok_or(malformed())?;
                         if contents.structural_type != leaf.structural_type
                             || contents.case != *case
@@ -2202,7 +2210,8 @@ pub(crate) mod case_membership {
             }
             let selected =
                 self.resolve_live_projection(source, path, StructuralAccess::SharedBorrow)?;
-            let contents = self.case_at(&StructuralRuntimePlace::from(&selected))
+            let contents = self
+                .case_at(&StructuralRuntimePlace::from(&selected))
                 .ok_or(TerminalInterpretError::VerifiedStructuralPlaceMissing(
                     source,
                 ))?;
@@ -2851,7 +2860,8 @@ pub(crate) mod contents {
                 Arc::get_mut(&mut program)
                     .unwrap()
                     .fixture_module_mut()
-                    .types.structural_types
+                    .types
+                    .structural_types
                     .extend([
                         declaration(
                             record,
@@ -3323,7 +3333,7 @@ pub(crate) mod scalar_fields {
             if values
                 .insert(
                     StructuralScalarRuntimeField::member(parent, argument.field),
-                    argument.value,
+                    argument.value.clone(),
                 )?
                 .is_some()
             {
@@ -3427,7 +3437,7 @@ pub(crate) mod scalar_fields {
             parent.path.extend_from_slice(&argument.path);
             let replaced = values.insert(
                 StructuralScalarRuntimeField::member(parent, argument.field),
-                argument.value,
+                argument.value.clone(),
             )?;
             if replaced.is_none() {
                 return Err(invalid());

@@ -191,7 +191,7 @@ impl TerminalScalarBacking for Backing {
         if self.stale.get() {
             return Err(TerminalEffectRejection::new("backing retired"));
         }
-        Ok(*self.value.borrow())
+        Ok(self.value.borrow().clone())
     }
     fn write(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
         *self.value.borrow_mut() = value;
@@ -225,7 +225,7 @@ fn resident(
                         |(path, value, stored_scalar, _)| TerminalBoundaryStorageValue {
                             path: path.clone(),
                             contents: TerminalStorageContents::Scalar {
-                                value: *value,
+                                value: value.clone(),
                                 stored_scalar: *stored_scalar,
                             },
                         },

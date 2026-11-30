@@ -1524,8 +1524,9 @@ pub(crate) mod placed {
                             .ok_or(malformed())?,
                         );
                         let value = self.read_primitive_home(home, &path, scalar)?;
-                        if !crate::engine::scalar_operations::terminal_scalar_belongs_to_type(value)
-                        {
+                        if !crate::engine::scalar_operations::terminal_scalar_belongs_to_type(
+                            &value,
+                        ) {
                             return Err(malformed());
                         }
                     }
@@ -1964,7 +1965,7 @@ pub(crate) mod placed {
                             if value.scalar_type() == source.logical_scalar
                                 && value.satisfies_field(&value_type) =>
                         {
-                            Some(*value)
+                            Some(value.clone())
                         }
                         _ => return Err(malformed()),
                     };

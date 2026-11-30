@@ -65,7 +65,7 @@ impl Invocations {
         // or forwards it again on this path.
         let descriptor = *values.descriptors.get(arm)?;
         let body = catalog.descriptor(descriptor)?;
-        let value = crate::entry_values::TerminalScalarValue::Callable {
+        let value = crate::synchronization::Scalar::Callable {
             contract: body.contract,
             descriptor,
         };

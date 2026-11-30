@@ -22,7 +22,7 @@ use super::facts::Facts;
 use cases::CaseValue;
 use language_core::atomic::AtomicCompareExchangeOutcomeCase as Attempt;
 
-use crate::entry_values::TerminalScalarValue as Scalar;
+use crate::synchronization::Scalar;
 use semantic_vocabulary::{BlockId, OperationId, PlaceId, ScalarType, ValueId};
 use terminal_psi::{
     AtomicAccessEvent, Operation, OperationKind, OperationResult, StructuralArgument,

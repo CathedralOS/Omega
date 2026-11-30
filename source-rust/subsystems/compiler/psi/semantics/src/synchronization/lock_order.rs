@@ -12,7 +12,7 @@ use super::facts::Facts;
 use super::progress::{PrivateWaitFailure, ProgressFailure};
 use super::selected::{SelectedCall, Summaries};
 use super::spin::{CellUpdate, SpinCondition, SpinWait, constant};
-use crate::entry_values::TerminalScalarValue as Scalar;
+use crate::synchronization::Scalar;
 use language_core::inline_assembly::AsmInterruptControlKind;
 use language_core::sealed_intrinsics::ActivationOperation;
 use semantic_vocabulary::{BlockId, BoundaryMachineId, MachineId, OperationId, PlaceId, ValueId};
@@ -148,10 +148,10 @@ pub(in crate::synchronization) enum ProtocolEvent<R = LockSubject> {
 
 /// Returned owned guard whose cleanup releases one or more formal locks.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReturnedGuardLock {
-    pub cleanup: MachineId,
-    pub references: Vec<ReturnedGuardReference>,
-    pub cleanup_stores: Vec<(LockSubject, Scalar)>,
+pub(in crate::synchronization) struct ReturnedGuardLock {
+    pub(in crate::synchronization) cleanup: MachineId,
+    pub(in crate::synchronization) references: Vec<ReturnedGuardReference>,
+    pub(in crate::synchronization) cleanup_stores: Vec<(LockSubject, Scalar)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,7 +180,7 @@ pub struct LockOrderSummary {
     /// Whether this machine definitely leaves maskable interrupts disabled on normal return.
     pub masks_on_return: bool,
     /// If this machine returns an owned guard, the locks its cleanup releases.
-    pub returned_guard: Option<ReturnedGuardLock>,
+    pub(in crate::synchronization) returned_guard: Option<ReturnedGuardLock>,
     /// Ordered read-only signal waits and literal atomic signal publications.
     pub(in crate::synchronization) protocol_events: Vec<ProtocolEvent<LockSubject>>,
     /// First unresolved call encountered while a lock may be held.

@@ -1425,7 +1425,7 @@ pub(crate) mod field_access {
                 (TerminalAccessorKind::Write, [value])
                     if value.scalar_type() == scalar && value.satisfies_field(&value_type) =>
                 {
-                    Some(*value)
+                    Some(value.clone())
                 }
                 _ => return Err(malformed()),
             };
@@ -1515,8 +1515,9 @@ pub(crate) mod field_access {
                 )?
             };
             let member = layout.entries.first().ok_or(malformed())?.member_identity;
-            let result = if let Some(value) = write {
-                let bits = crate::storage::primitive_storage::encoding::encode(scalar, value)?;
+            let result = if let Some(value) = write.as_ref() {
+                let bits =
+                    crate::storage::primitive_storage::encoding::encode(scalar, value.clone())?;
                 let bits = u64::try_from(bits).map_err(|_| {
                     TerminalInterpretError::UnsupportedSemanticVariant(
                         "resident scalar codec exceeds its 64-bit materialization carrier",

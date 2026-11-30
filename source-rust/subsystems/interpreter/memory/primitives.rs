@@ -1068,10 +1068,10 @@ pub(crate) mod primitive_storage {
                     .find(|write| write.endpoint == storage.endpoint)
                 {
                     return if let Some(codec) = storage.encoding {
-                        let bits = encoding::encode(codec.source, write.value)?;
+                        let bits = encoding::encode(codec.source, write.value.clone())?;
                         encoding::convert_scalar(encoding::decode(codec.view, bits)?, logical)
                     } else {
-                        encoding::convert_scalar(write.value, logical)
+                        encoding::convert_scalar(write.value.clone(), logical)
                     };
                 }
                 execution.read_primitive_storage(
@@ -1176,9 +1176,12 @@ pub(crate) mod primitive_storage {
             }
         }
 
-        pub(crate) fn scalar_fits_storage(stored: ScalarType, scalar: TerminalScalarValue) -> bool {
+        pub(crate) fn scalar_fits_storage(
+            stored: ScalarType,
+            scalar: &TerminalScalarValue,
+        ) -> bool {
             reference_storage_view_is_compatible(stored, scalar.scalar_type())
-                && encode(stored, scalar).is_ok()
+                && encode(stored, scalar.clone()).is_ok()
         }
 
         impl TerminalExecution<'_> {
@@ -1689,7 +1692,7 @@ pub(crate) mod primitive_storage {
                     ),
                 )?
                 .read()?;
-                if !terminal_scalar_belongs_to_type(value) {
+                if !terminal_scalar_belongs_to_type(&value) {
                     return Err(malformed());
                 }
                 Ok(value)
@@ -1820,7 +1823,7 @@ pub(crate) mod primitive_storage {
             value: TerminalScalarValue,
             target: ScalarType,
         ) -> Result<TerminalScalarValue, TerminalInterpretError> {
-            if !terminal_scalar_belongs_to_type(value) {
+            if !terminal_scalar_belongs_to_type(&value) {
                 return Err(malformed());
             }
             if value.scalar_type() == target {
@@ -1830,13 +1833,13 @@ pub(crate) mod primitive_storage {
                 return super::scalar_reference_observation(value, target);
             }
             if let (TerminalScalarValue::Integer { scalar_type, value }, ScalarType::Boolean) =
-                (value, target)
+                (&value, target)
                 && let Some(pair) = terminal_semantics::ScalarRepresentationViewPair::classify(
-                    ScalarType::Integer(scalar_type),
+                    ScalarType::Integer(*scalar_type),
                     target,
                 )
                 && let Some(terminal_semantics::ScalarViewValue::Boolean(value)) =
-                    pair.view(terminal_semantics::ScalarViewValue::Integer(value))
+                    pair.view(terminal_semantics::ScalarViewValue::Integer(*value))
             {
                 return Ok(TerminalScalarValue::Boolean(value));
             }
@@ -1893,6 +1896,7 @@ pub(crate) mod primitive_storage {
                     value: IntegerValue::Signed(value),
                     ..
                 } => value as u128,
+                TerminalScalarValue::WideInteger { .. } => return Err(malformed()),
                 TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(bits)) => u128::from(bits),
                 TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(bits)) => u128::from(bits),
             };
@@ -1944,7 +1948,7 @@ pub(crate) mod primitive_storage {
                     IeeeFloatValue::Binary64(u64::try_from(bits).map_err(|_| malformed())?),
                 ),
             };
-            terminal_scalar_belongs_to_type(result)
+            terminal_scalar_belongs_to_type(&result)
                 .then_some(result)
                 .ok_or(malformed())
         }
@@ -1979,7 +1983,7 @@ pub(crate) mod primitive_storage {
                     scalar_type: logical,
                     value: IntegerValue::Signed(-128),
                 };
-                assert_eq!(encode(stored, negative).expect("signed byte"), 128);
+                assert_eq!(encode(stored, negative.clone()).expect("signed byte"), 128);
                 assert_eq!(
                     convert_scalar(
                         decode(stored, 128).expect("decode byte"),
@@ -1991,7 +1995,7 @@ pub(crate) mod primitive_storage {
                 for value in [-129, 128] {
                     assert!(!scalar_fits_storage(
                         stored,
-                        TerminalScalarValue::Integer {
+                        &TerminalScalarValue::Integer {
                             scalar_type: logical,
                             value: IntegerValue::Signed(value)
                         }
@@ -1999,7 +2003,7 @@ pub(crate) mod primitive_storage {
                 }
                 assert!(scalar_fits_storage(
                     stored,
-                    TerminalScalarValue::Integer {
+                    &TerminalScalarValue::Integer {
                         scalar_type: logical,
                         value: IntegerValue::Signed(127)
                     }
@@ -2062,7 +2066,7 @@ pub(crate) mod primitive_storage {
                     TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(0xfff8_0000_0000_0123));
                 let stored = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
                 assert_eq!(
-                    decode(stored, encode(stored, float).expect("IEEE encode"))
+                    decode(stored, encode(stored, float.clone()).expect("IEEE encode"))
                         .expect("IEEE decode"),
                     float
                 );
@@ -2292,7 +2296,7 @@ pub(crate) mod primitive_storage {
             scalar_type: ScalarType,
             value: TerminalScalarValue,
         ) -> Result<(), TerminalInterpretError> {
-            if value.scalar_type() != scalar_type || !terminal_scalar_belongs_to_type(value) {
+            if value.scalar_type() != scalar_type || !terminal_scalar_belongs_to_type(&value) {
                 return Err(malformed());
             }
             match &storage.endpoint {
@@ -4049,7 +4053,7 @@ pub(crate) mod primitive_storage {
                 .get(&result.structural_type)
                 .and_then(|declaration| declaration.scalar_restriction.as_ref());
             if scalar.scalar_type() != *expected
-                || !terminal_scalar_belongs_to_type(scalar)
+                || !terminal_scalar_belongs_to_type(&scalar)
                 || restriction.is_some_and(|restriction| !scalar.satisfies_field(restriction))
             {
                 return Err(malformed());
@@ -4292,7 +4296,7 @@ pub(crate) mod primitive_storage {
                 return Ok(value);
             }
             if let Some(value) = self.scalar_field_read(source, path, expected)? {
-                if !terminal_scalar_belongs_to_type(value) {
+                if !terminal_scalar_belongs_to_type(&value) {
                     return Err(malformed());
                 }
                 return Ok(value);
@@ -4460,7 +4464,7 @@ pub(crate) mod primitive_storage {
                     })
                 }
             }?;
-            if expected != scalar_type || !terminal_scalar_belongs_to_type(scalar) {
+            if expected != scalar_type || !terminal_scalar_belongs_to_type(&scalar) {
                 return Err(malformed());
             }
             if scalar.scalar_type() == scalar_type {
@@ -4490,10 +4494,10 @@ pub(crate) mod primitive_storage {
                 path,
             )?;
             if plan.validates_utf8 {
-                self.validate_utf8_primitive_write(destination, plan.root, path, scalar)?;
+                self.validate_utf8_primitive_write(destination, plan.root, path, scalar.clone())?;
             }
             if let Some(restriction) = &plan.restriction
-                && (!crate::engine::scalar_operations::terminal_scalar_belongs_to_type(scalar)
+                && (!crate::engine::scalar_operations::terminal_scalar_belongs_to_type(&scalar)
                     || !scalar.satisfies_field(restriction))
             {
                 return Err(malformed());
@@ -4762,7 +4766,7 @@ pub(crate) mod primitive_storage {
         if stored.scalar_type() == target {
             return Ok(stored);
         }
-        let input = crate::boundary::values::scalar_view_value(stored)?;
+        let input = crate::boundary::values::scalar_view_value(&stored)?;
         let observed =
             terminal_semantics::scalar_reference_view_value(stored.scalar_type(), target, input)
                 .ok_or(malformed())?;
@@ -5429,7 +5433,7 @@ pub(crate) mod scalar_storage {
     impl crate::TerminalScalarBacking for CheckedReferenceScalar {
         fn read(&self) -> Result<TerminalScalarValue, crate::TerminalEffectRejection> {
             let value = self.backing.read()?;
-            self.validate(value)?;
+            self.validate(&value)?;
             Ok(value)
         }
         fn write(&self, value: TerminalScalarValue) -> Result<(), crate::TerminalEffectRejection> {
@@ -5438,20 +5442,20 @@ pub(crate) mod scalar_storage {
                     "shared provider reference cannot be written",
                 ));
             }
-            self.validate(value)?;
+            self.validate(&value)?;
             self.backing.write(value)
         }
     }
     impl CheckedReferenceScalar {
         fn validate(
             &self,
-            value: TerminalScalarValue,
+            value: &TerminalScalarValue,
         ) -> Result<(), crate::TerminalEffectRejection> {
             crate::storage::structural_storage::contents::validate_scalar_contents(
                 self.scalar,
                 self.restriction.as_ref(),
                 self.stored_scalar,
-                value,
+                value.clone(),
                 self.stored_scalar,
             )
             .map_err(crate::TerminalEffectRejection::new)
@@ -5479,7 +5483,7 @@ pub(crate) mod scalar_storage {
         }
 
         pub fn new(value: TerminalScalarValue) -> Result<Self, TerminalEffectRejection> {
-            if value.literal().is_none() || !terminal_scalar_belongs_to_type(value) {
+            if value.literal().is_none() || !terminal_scalar_belongs_to_type(&value) {
                 return Err(TerminalEffectRejection::new(
                     "invocation scalar requires a literal value",
                 ));
@@ -5492,7 +5496,7 @@ pub(crate) mod scalar_storage {
         fn read(&self) -> Result<TerminalScalarValue, TerminalEffectRejection> {
             self.0
                 .lock()
-                .map(|value| *value)
+                .map(|value| value.clone())
                 .map_err(|_| TerminalEffectRejection::new("invocation scalar lock was poisoned"))
         }
 
@@ -5503,7 +5507,7 @@ pub(crate) mod scalar_storage {
                 .map_err(|_| TerminalEffectRejection::new("invocation scalar lock was poisoned"))?;
             if value.scalar_type() != cell.scalar_type()
                 || value.literal().is_none()
-                || !terminal_scalar_belongs_to_type(value)
+                || !terminal_scalar_belongs_to_type(&value)
             {
                 return Err(TerminalEffectRejection::new(
                     "invocation scalar write changed its literal carrier",
@@ -5575,7 +5579,7 @@ pub(crate) mod scalar_storage {
         }
         pub(crate) fn read(&self) -> Result<TerminalScalarValue, TerminalInterpretError> {
             match self {
-                Self::Local(value) => Ok(*value),
+                Self::Local(value) => Ok(value.clone()),
                 Self::Resident {
                     scalar_type,
                     backing,
@@ -5584,7 +5588,7 @@ pub(crate) mod scalar_storage {
                         .read()
                         .map_err(TerminalInterpretError::ResidentStorage)?;
                     if value.scalar_type() != *scalar_type
-                        || !terminal_scalar_belongs_to_type(value)
+                        || !terminal_scalar_belongs_to_type(&value)
                     {
                         return Err(malformed());
                     }
@@ -5604,7 +5608,7 @@ pub(crate) mod scalar_storage {
                     backing,
                 } => {
                     if value.scalar_type() != *scalar_type
-                        || !terminal_scalar_belongs_to_type(value)
+                        || !terminal_scalar_belongs_to_type(&value)
                     {
                         return Err(malformed());
                     }
@@ -5799,7 +5803,7 @@ pub(crate) mod scalar_storage {
                 if self.faulted.get() {
                     return Err(TerminalEffectRejection::new("original home is faulted"));
                 }
-                Ok(*self.value.borrow())
+                Ok(self.value.borrow().clone())
             }
             fn write(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
                 if self.faulted.get() {
@@ -5826,8 +5830,8 @@ pub(crate) mod scalar_storage {
         #[test]
         fn checked_reference_preserves_the_invocation_cell_identity_and_access() {
             let value = word(37);
-            let cell = TerminalInvocationScalar::new(value).unwrap();
-            let other = TerminalInvocationScalar::new(value).unwrap();
+            let cell = TerminalInvocationScalar::new(value.clone()).unwrap();
+            let other = TerminalInvocationScalar::new(value.clone()).unwrap();
             let view = CheckedReferenceScalar {
                 access: terminal_psi::StructuralAccess::SharedBorrow,
                 backing: Rc::new(cell.clone()),
@@ -7640,7 +7644,7 @@ pub(crate) mod storage_addresses {
                         encoding: None,
                     },
                     ScalarType::Integer(scalar_type),
-                    replacement,
+                    replacement.clone(),
                 )
                 .unwrap();
             assert_eq!(

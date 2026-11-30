@@ -20,7 +20,7 @@ use terminal_semantics::entry_values::TerminalScalarValue;
 impl ScalarApplicationValues {
     pub fn value(&self, application: ScalarApplicationId) -> Option<TerminalScalarValue> {
         let position = usize::try_from(application.get() - 1).ok()?;
-        self.0.storage_slice().get(position)?.value
+        self.0.storage_slice().get(position)?.value.clone()
     }
 
     pub fn observed(
@@ -31,7 +31,7 @@ impl ScalarApplicationValues {
             .iter()
             .enumerate()
             .filter_map(|(position, row)| {
-                let value = row.value?;
+                let value = row.value.clone()?;
                 let application =
                     ScalarApplicationId::new(u64::try_from(position).ok()?.checked_add(1)?)?;
                 Some((application, value))
@@ -334,7 +334,11 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
         &self,
         application: ScalarApplicationId,
     ) -> Result<Option<TerminalScalarValue>, String> {
-        Ok(self.applications.storage_slice()[self.position(application)?].value)
+        Ok(
+            self.applications.storage_slice()[self.position(application)?]
+                .value
+                .clone(),
+        )
     }
 
     pub fn entry(&self, application: ScalarApplicationId) -> Result<MachineId, String> {
@@ -393,14 +397,15 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
             .declaration(application)
             .and_then(|row| row.scalar_type())
             .ok_or("scalar application has no carrier")?;
-        validate_value(value, expected)?;
+        validate_value(&value, expected)?;
         let extending = self.extends_completed_application(application);
         if extending
             && self
                 .inherited
                 .as_ref()
                 .and_then(|scope| scope.values.value(application))
-                != Some(value)
+                .as_ref()
+                != Some(&value)
         {
             return Err("scalar completion extension changed a previously observed value".into());
         }
@@ -448,7 +453,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
                 _ => None,
             })
             .ok_or("scalar observation answers no retained entry result")?;
-        validate_value(value, expected)?;
+        validate_value(&value, expected)?;
         let position = self.position(application)?;
         let extending = self.extends_completed_application(application);
         let applications = std::sync::Arc::make_mut(&mut self.applications);
@@ -464,7 +469,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
                 EntryResult::Observed {
                     result: observed,
                     value,
-                } if *observed == result => Some(*value),
+                } if *observed == result => Some(value.clone()),
                 _ => None,
             })
         {
@@ -501,11 +506,11 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
                 EntryResult::Observed {
                     result: observed,
                     value,
-                } if *observed == result => Some(*value),
+                } if *observed == result => Some(value.clone()),
                 _ => None,
             })
             .ok_or("scalar condition has an unobserved entry result")?;
-        validate_value(value, scalar_type)?;
+        validate_value(&value, scalar_type)?;
         Ok(value)
     }
 
@@ -596,7 +601,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
                 LayoutMeasurement::Alignment => alignment,
             })),
         };
-        self.store_value(application, value)
+        self.store_value(application, value.clone())
             .map_err(ScalarLayoutObservationError::Invalid)?;
         Ok(value)
     }
@@ -801,14 +806,20 @@ impl std::fmt::Display for ScalarLayoutObservationError {
 }
 impl std::error::Error for ScalarLayoutObservationError {}
 
-fn validate_value(value: TerminalScalarValue, expected: ScalarType) -> Result<(), String> {
+fn validate_value(value: &TerminalScalarValue, expected: ScalarType) -> Result<(), String> {
     if value.scalar_type() != expected {
         return Err("scalar observation has a different carrier".into());
     }
-    if let TerminalScalarValue::Integer { scalar_type, value } = value
-        && !scalar_type.admits(value)
-    {
-        return Err("scalar observation does not fit its integer carrier".into());
+    match value {
+        TerminalScalarValue::Integer { scalar_type, value } if !scalar_type.admits(*value) => {
+            return Err("scalar observation does not fit its integer carrier".into());
+        }
+        TerminalScalarValue::WideInteger { scalar_type, value }
+            if !scalar_type.admits_big(value) =>
+        {
+            return Err("scalar observation does not fit its integer carrier".into());
+        }
+        _ => {}
     }
     Ok(())
 }

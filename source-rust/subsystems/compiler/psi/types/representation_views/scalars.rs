@@ -140,7 +140,7 @@ pub fn reference_storage_byte_width(stored: ScalarType) -> Option<u8> {
     match stored {
         ScalarType::Integer(integer) if !integer.is_address() => {
             let bits = integer.bits()?;
-            (bits % 8 == 0)
+            (bits <= 128 && bits % 8 == 0)
                 .then(|| u8::try_from(bits / 8).ok())
                 .flatten()
         }

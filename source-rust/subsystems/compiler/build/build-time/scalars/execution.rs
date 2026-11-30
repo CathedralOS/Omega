@@ -235,7 +235,7 @@ pub(crate) fn evaluate_accounted_scope<'artifact>(
                 captures: job.results.clone(),
                 outcome: result
                     .as_ref()
-                    .map(|observed| observed.value)
+                    .map(|observed| observed.value.clone())
                     .map_err(Clone::clone),
                 usage: meter.into_usage(),
             });

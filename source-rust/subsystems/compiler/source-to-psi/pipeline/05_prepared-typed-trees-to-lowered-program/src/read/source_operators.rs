@@ -629,11 +629,43 @@ impl Program<'_> {
                 ));
             }
         }
+        // A specialized generic body can carry a policy-qualified fixed integer
+        // (`u<N> in Wrapping`) whose concrete `CoreIntegerOperatorSignature`
+        // becomes known only after width specialization.
+        let core_integer_policy_builtin = matches!(
+            node,
+            ExpressionNode::Binary(binary)
+                if binary.policy == numerics::arithmetic::ArithmeticDomain::Exact
+                    && matches!(operands, [Some(left), Some(right)] if {
+                        use numerics::intrinsics::{CoreIntegerOperand, CoreIntegerOperatorSignature};
+                        let read = |reference| {
+                            let (_, BuiltinTypeAtom::Integer(carrier), policy) =
+                                crate::source_state::operator::core_integer_operand(typed, reference)?
+                            else {
+                                return None;
+                            };
+                            Some(CoreIntegerOperand { carrier, policy })
+                        };
+                        binary
+                            .operator
+                            .scalar_operation()
+                            .zip(read(*left).zip(read(*right)))
+                            .and_then(|(operation, (left, right))| {
+                                CoreIntegerOperatorSignature::select(operation, [left, right])
+                            })
+                            .is_some()
+                    })
+        ) && spelling.is_none_or(|spelling| {
+            !crate::source_state::operator::has_scoped_operator_meaning(
+                typed, owner, spelling, operands,
+            )
+        });
         // The static evaluator supplies exact type-equality receipts; typed
         // byte-range formation retains its already selected builtin meaning.
         // Every other bare operation still resolves its actual operand types.
         if !suffixed
             && !known_intrinsic
+            && !core_integer_policy_builtin
             && let Some(spelling) = spelling
             && !crate::source_state::operator::has_builtin_spelled_expression_meaning(
                 typed, owner, expression, spelling, operands,

@@ -430,10 +430,12 @@ fn observe_case(
     let crate::TerminalStorageContents::Scalar {
         value: scalar,
         stored_scalar: actual_stored,
-    } = field_value.contents
+    } = &field_value.contents
     else {
         return Err(malformed().into());
     };
+    let scalar = scalar.clone();
+    let actual_stored = *actual_stored;
     let declaration = execution.structural_declaration(value.structural_type)?;
     let StructuralTypeShape::Sum { cases } = &declaration.shape else {
         return Err(malformed().into());
@@ -499,7 +501,7 @@ fn observe_array(
     if remaining != 1 {
         return Err(malformed().into());
     }
-    let scalar = *value.elements().get(offset).ok_or(malformed())?;
+    let scalar = value.elements().get(offset).cloned().ok_or(malformed())?;
     if scalar.scalar_type() != scalar_type {
         return Err(malformed().into());
     }

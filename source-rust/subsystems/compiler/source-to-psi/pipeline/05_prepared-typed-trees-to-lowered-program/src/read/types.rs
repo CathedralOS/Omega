@@ -63,12 +63,21 @@ pub(super) enum Reading {
 }
 use crate::Unserved;
 
-/// The checker's integer for a source carrier. The checker states integer
-/// values as host 128-bit integers, so a wider carrier is refused by name.
+/// The checker's integer for a source carrier. Widths exceeding the bounded
+/// realization limit reject as a resource refusal rather than truncating or
+/// claiming the feature is unfinished.
 fn integer(carrier: FixedInteger, machine: MachineId) -> Checked<ScalarType> {
-    IntegerType::from_fixed(carrier)
-        .map(ScalarType::Integer)
-        .ok_or_else(|| refuse_at(machine, Unserved::Type("integer width")))
+    if let Some(integer) = IntegerType::from_fixed(carrier) {
+        return Ok(ScalarType::Integer(integer));
+    }
+    Err(crate::reject(
+        machine,
+        crate::SourceOrigin::of(source_text::SourceSpan::default()),
+        format!(
+            "fixed-width integer `{carrier}` exceeds the compiler resource limit of {} bits",
+            semantic_vocabulary::MAXIMUM_FIXED_INTEGER_WIDTH
+        ),
+    ))
 }
 
 /// The scalar type of a builtin atom, by its compiler-installed slot.
@@ -2083,35 +2092,103 @@ impl Program<'_> {
                 ),
             ));
         }
-        let landed = match integer.sign() {
-            IntegerSign::Signed => value
-                .to_i64()
-                .map(|value| IntegerValue::Signed(i128::from(value))),
-            IntegerSign::Unsigned => value
-                .to_u64()
-                .map(|value| IntegerValue::Unsigned(u128::from(value))),
-        };
-        match landed {
-            Some(landed) if integer.admits(landed) => Ok(AnonymousValue {
+        if let Some(landed) = integer.compact_literal(&value) {
+            return Ok(AnonymousValue {
                 value: landed,
                 integer,
                 operators,
-            }),
-            // The reader holds integers of at most 64 bits, so a value it cannot
-            // hold for a wider destination says nothing about the program.
-            None if integer.bits().is_none_or(|bits| bits > 64) => {
-                unserved("anonymous value beyond the reader's 64-bit integers")
-            }
-            // "computational integer landing requires an integral result,
-            // destination range where bounded".
-            Some(_) | None => Err(crate::reject(
+            });
+        }
+        if integer.admits_big(&value) {
+            return unserved("anonymous value beyond compact 128-bit integer");
+        }
+        // "computational integer landing requires an integral result,
+        // destination range where bounded".
+        Err(crate::reject(
+            id,
+            at(expression),
+            format!(
+                "this anonymous calculation has the exact value {value}, which does not fit in {destination}"
+            ),
+        ))
+    }
+
+    /// Lands a wholly anonymous calculation as either a compact or wide
+    /// fixed-width integer expression.
+    pub(super) fn anonymous_expression_value(
+        &self,
+        id: MachineId,
+        expression: ExpressionHandle,
+        expected: Option<ScalarType>,
+        landing: AnonymousLanding,
+    ) -> Checked<(
+        crate::body::ExpressionKind,
+        IntegerType,
+        Vec<ExpressionHandle>,
+    )> {
+        let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
+        let typed = self.typed;
+        let (evaluated, operators) = self.anonymous_calculation(id, expression)?;
+        let Some(ScalarType::Integer(integer)) = expected else {
+            return match evaluated.value.to_integer_exact() {
+                None => unserved("fractional anonymous value"),
+                Some(_) if evaluated.fractional_origin.is_valid() => {
+                    unserved("anonymous value with a fractional intermediate")
+                }
+                Some(_) => unserved("anonymous value without an expected integer type"),
+            };
+        };
+        let destination = semantic_vocabulary::fixed_integer_type(integer).map_or_else(
+            |_| "its integer type".to_owned(),
+            |fixed| format!("`{fixed}`"),
+        );
+        let at =
+            |expression| crate::SourceOrigin::of(typed.expression_table.source_span(expression));
+        let Some(value) = evaluated.value.to_integer_exact() else {
+            return Err(crate::reject(
                 id,
                 at(expression),
                 format!(
-                    "this anonymous calculation has the exact value {value}, which does not fit in {destination}"
+                    "this anonymous calculation has the exact value {} and lands in {destination}, which holds only integers; typing a computational integer operand asks for integer quotient, typing only the destination does not",
+                    evaluated.value
                 ),
-            )),
+            ));
+        };
+        if evaluated.fractional_origin.is_valid() && landing == AnonymousLanding::Implicit {
+            return Err(crate::reject(
+                id,
+                at(evaluated.fractional_origin),
+                format!(
+                    "this part of an anonymous calculation is fractional, and the calculation lands its exact value {value} in {destination} without `as`: write `as` around the whole calculation to land its exact value, or type an operand if integer arithmetic was intended"
+                ),
+            ));
         }
+        if let Some(landed) = integer.compact_literal(&value) {
+            return Ok((
+                crate::body::ExpressionKind::Integer(landed),
+                integer,
+                operators,
+            ));
+        }
+        if integer.width().is_some() && integer.admits_big(&value) {
+            return Ok((
+                crate::body::ExpressionKind::WideInteger(Box::new(value)),
+                integer,
+                operators,
+            ));
+        }
+        if integer.width().is_none() && integer.admits_big(&value) {
+            return unserved(
+                "integer literal requires an admitted unbounded runtime representation",
+            );
+        }
+        Err(crate::reject(
+            id,
+            at(expression),
+            format!(
+                "this anonymous calculation has the exact value {value}, which does not fit in {destination}"
+            ),
+        ))
     }
 
     /// A wholly anonymous calculation has one exact rational value. Its float
@@ -2237,6 +2314,34 @@ impl Program<'_> {
     ) -> Checked<(IntegerValue, IntegerType)> {
         Self::require_exact_integer_literal(id, literal)?;
         self.integer_literal_value(id, literal, expected)
+    }
+
+    pub(super) fn integer_literal_expression(
+        &self,
+        id: MachineId,
+        literal: &numeric_literals::IntegerLiteral,
+        expected: Option<ScalarType>,
+    ) -> Checked<(crate::body::ExpressionKind, IntegerType)> {
+        let unserved = |what| Err(refuse_at(id, Unserved::Expression(what)));
+        let integer = self.literal_carrier(id, literal, expected)?;
+        let exact = literal
+            .value_bignum()
+            .ok_or_else(|| refuse_at(id, Unserved::Expression("invalid integer literal")))?;
+        if let Some(value) = integer.compact_literal(&exact) {
+            return Ok((crate::body::ExpressionKind::Integer(value), integer));
+        }
+        if integer.width().is_some() && integer.admits_big(&exact) {
+            return Ok((
+                crate::body::ExpressionKind::WideInteger(Box::new(exact)),
+                integer,
+            ));
+        }
+        if integer.width().is_none() {
+            return unserved(
+                "integer literal requires an admitted unbounded runtime representation",
+            );
+        }
+        unserved("integer literal outside its type")
     }
 
     pub(super) fn integer_literal_value(

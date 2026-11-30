@@ -592,9 +592,7 @@ enum IntegerRelation {
     LessOrEqual { left: TermHandle, right: TermHandle },
 }
 
-fn round_trip_endpoints(
-    ty: IntegerType,
-) -> Result<[Option<IntegerValue>; 2], BoundedDenotationError> {
+fn round_trip_endpoints(ty: IntegerType) -> Result<[Option<BigInt>; 2], BoundedDenotationError> {
     if ty.is_address()
         || matches!(
             ty.width(),
@@ -605,7 +603,7 @@ fn round_trip_endpoints(
             "unresolved computational integer bounds",
         ));
     }
-    Ok([ty.minimum_value(), ty.maximum_value()])
+    Ok([ty.minimum_big(), ty.maximum_big()])
 }
 
 fn magnitude_bits(value: &BigInt) -> impl Iterator<Item = bool> + '_ {
@@ -997,7 +995,7 @@ struct DenotationTables {
     numeral_ctors: [Option<u32>; 3],
     numeral_prefixes: BTreeMap<(NumeralCtor, u32), u32>,
     laws: BTreeMap<CoreLaw, u32>,
-    numeral_equations: BTreeMap<(BinaryOp, IntegerValue, IntegerValue, IntegerValue), u32>,
+    numeral_equations: BTreeMap<(BinaryOp, BigInt, BigInt, BigInt), u32>,
     numeral_quotients: BTreeMap<(IntegerType, IntegerValue, IntegerValue, IntegerValue), u32>,
     math_terms: BTreeMap<MathTermKey, u32>,
     closed_math_values: Vec<Option<BigInt>>,
@@ -1371,13 +1369,14 @@ impl Denotation {
                 )?;
                 let mut result = self.id(int, numeric, x);
                 // Only representable mathematical integers round-trip through T.
-                let endpoints = round_trip_endpoints(ty)?;
-                for (lower, endpoint) in [(false, endpoints[1]), (true, endpoints[0])] {
+                let [min_ep, max_ep] = round_trip_endpoints(ty)?;
+                for (lower, endpoint) in [(false, max_ep), (true, min_ep)] {
                     let Some(endpoint) = endpoint else {
                         continue;
                     };
-                    let (negative, magnitude) = integer_parts(endpoint);
-                    let endpoint = self.binary_term(negative, magnitude)?;
+                    let endpoint =
+                        self.binary_digits(endpoint.is_negative(), magnitude_bits(&endpoint))?;
+                    let endpoint = self.constant(endpoint);
                     let bound = if lower {
                         self.order_term(false, endpoint, x)?
                     } else {
@@ -1930,13 +1929,16 @@ impl Denotation {
                     self.carrier_bound(subject, lower, &ty)?.1
                 }
                 ScalarTerm::WideInteger { value, .. }
-                    if lower && !value.is_negative() && endpoint == ty.zero() =>
+                    if lower && !value.is_negative() && endpoint.is_zero() =>
                 {
                     self.positive_wide_lower_bound(value)?
                 }
                 literal @ ScalarTerm::Integer { .. }
                     if let Some((_, exact)) = literal.integer_value() =>
                 {
+                    let Some(endpoint) = ty.compact_literal(&endpoint) else {
+                        return Ok(None);
+                    };
                     let proof = if lower {
                         self.integer_le_numeral(endpoint, exact)?
                     } else {
@@ -2404,14 +2406,14 @@ impl Denotation {
         ity: &IntegerType,
     ) -> Result<(ScalarTerm, TermHandle), BoundedDenotationError> {
         let v = if lower {
-            ity.minimum_value()
+            ity.minimum_big()
         } else {
-            ity.maximum_value()
+            ity.maximum_big()
         }
         .ok_or(BoundedDenotationError::Unsupported(
             "the requested integer endpoint is not a known literal",
         ))?;
-        let ep = ScalarTerm::integer(*ity, v).expect("carrier endpoint is representable");
+        let ep = ScalarTerm::integer_literal(*ity, v).expect("carrier endpoint is representable");
         let p = self.interned_keyed(
             |s| &mut s.tables.carrier_bounds,
             (op.clone(), lower),
@@ -3117,7 +3119,28 @@ impl Denotation {
         rt: TermHandle,
         rest: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        if op.eval_big(&unbounded_integer(l), &unbounded_integer(r)) != unbounded_integer(res) {
+        self.numeral_binary_equation_big(
+            op,
+            unbounded_integer(l),
+            unbounded_integer(r),
+            unbounded_integer(res),
+            lt,
+            rt,
+            rest,
+        )
+    }
+
+    fn numeral_binary_equation_big(
+        &mut self,
+        op: BinaryOp,
+        l: BigInt,
+        r: BigInt,
+        res: BigInt,
+        lt: TermHandle,
+        rt: TermHandle,
+        rest: TermHandle,
+    ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if op.eval_big(&l, &r) != res {
             return Ok(None);
         }
         let p = self.interned_keyed(
@@ -5506,18 +5529,17 @@ impl Denotation {
             [(true, ls, lr, lt, rs), (false, rs, rr, rt, lr)]
         {
             if !self.arena.structurally_equal(sum, target) {
-                let iv = |t| {
-                    self.closed_math_value(t)
-                        .as_ref()
-                        .and_then(integer_value_of)
-                };
-                let (Some(a), Some(b), Some(c)) = (iv(orig), iv(at), iv(target)) else {
+                let (Some(a), Some(b), Some(c)) = (
+                    self.closed_math_value(orig),
+                    self.closed_math_value(at),
+                    self.closed_math_value(target),
+                ) else {
                     return Err(BoundedDenotationError::Unsupported(
                         "translated numeral exceeds existing numeral evidence",
                     ));
                 };
                 let eq = self
-                    .numeral_binary_equation(BinaryOp::Add, a, b, c, orig, at, target)?
+                    .numeral_binary_equation_big(BinaryOp::Add, a, b, c, orig, at, target)?
                     .ok_or(BoundedDenotationError::Unsupported(
                         "translated numeral lacks exact addition evidence",
                     ))?;

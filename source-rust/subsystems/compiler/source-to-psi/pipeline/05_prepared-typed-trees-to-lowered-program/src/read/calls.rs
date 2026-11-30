@@ -2611,6 +2611,7 @@ impl<'t> Program<'t> {
                     ExpressionKind::Slot(slot)
                 }
                 ScalarTerm::Integer { value, .. } => ExpressionKind::Integer(*value),
+                ScalarTerm::WideInteger { value, .. } => ExpressionKind::WideInteger(value.clone()),
                 ScalarTerm::Boolean(value) => ExpressionKind::Boolean(*value),
                 _ => {
                     return Err(refuse_at(
@@ -2929,6 +2930,7 @@ impl<'t> Program<'t> {
                         || !matches!(
                             expression.kind,
                             ExpressionKind::Integer(_)
+                                | ExpressionKind::WideInteger(_)
                                 | ExpressionKind::Boolean(_)
                                 | ExpressionKind::Slot(_)
                         )
@@ -5430,6 +5432,7 @@ impl Touches<'_> {
             | ExpressionKind::ByteElement { .. }
             | ExpressionKind::Referent(_) => self.place(expression, changes, false, captures),
             ExpressionKind::Integer(_)
+            | ExpressionKind::WideInteger(_)
             | ExpressionKind::Float(_)
             | ExpressionKind::ErasedApplication(_)
             | ExpressionKind::ScalarApplication { .. }

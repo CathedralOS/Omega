@@ -113,8 +113,8 @@ pub(super) fn admit(
     }))
 }
 
-fn signed(value: TerminalScalarValue) -> Result<i64, TerminalEffectRejection> {
-    match value {
+fn signed(value: &TerminalScalarValue) -> Result<i64, TerminalEffectRejection> {
+    match *value {
         TerminalScalarValue::Integer {
             value: IntegerValue::Signed(value),
             ..
@@ -125,8 +125,8 @@ fn signed(value: TerminalScalarValue) -> Result<i64, TerminalEffectRejection> {
     }
 }
 
-fn handle_bits(value: TerminalScalarValue) -> Result<i64, TerminalEffectRejection> {
-    match value {
+fn handle_bits(value: &TerminalScalarValue) -> Result<i64, TerminalEffectRejection> {
+    match *value {
         TerminalScalarValue::Integer {
             value: IntegerValue::Unsigned(value),
             ..
@@ -137,8 +137,8 @@ fn handle_bits(value: TerminalScalarValue) -> Result<i64, TerminalEffectRejectio
     }
 }
 
-fn scalar(value: TerminalScalarValue, expected: i128) -> bool {
-    match value {
+fn scalar(value: &TerminalScalarValue, expected: i128) -> bool {
+    match *value {
         TerminalScalarValue::Integer {
             value: IntegerValue::Signed(value),
             ..
@@ -156,14 +156,14 @@ fn directory_arguments(effect: Effect, arguments: &[TerminalScalarValue]) -> boo
         return false;
     };
     arguments.len() == 9
-        && scalar(arguments[1], 0)
-        && scalar(arguments[2], 0)
-        && scalar(arguments[3], 0)
-        && scalar(arguments[4], i128::from(bytes))
-        && scalar(arguments[5], i128::from(class))
-        && scalar(arguments[6], 1)
-        && scalar(arguments[7], 0)
-        && (scalar(arguments[8], 0) || class == 1 && scalar(arguments[8], 1))
+        && scalar(&arguments[1], 0)
+        && scalar(&arguments[2], 0)
+        && scalar(&arguments[3], 0)
+        && scalar(&arguments[4], i128::from(bytes))
+        && scalar(&arguments[5], i128::from(class))
+        && scalar(&arguments[6], 1)
+        && scalar(&arguments[7], 0)
+        && (scalar(&arguments[8], 0) || class == 1 && scalar(&arguments[8], 1))
 }
 
 fn translate_attributes(
@@ -262,71 +262,71 @@ impl Call {
         let safe = match self.symbol {
             b"CreateFileW" => {
                 arguments.len() == 6
-                    && scalar(arguments[2], 0)
-                    && scalar(arguments[5], 0)
+                    && scalar(&arguments[2], 0)
+                    && scalar(&arguments[5], 0)
                     && matches!(arguments[4], TerminalScalarValue::Integer { value: IntegerValue::Unsigned(flags), .. } if flags & 0x40000000 == 0)
             }
             b"DuplicateHandle" => {
                 arguments.len() == 6
-                    && scalar(arguments[0], -1)
-                    && scalar(arguments[2], -1)
-                    && scalar(arguments[3], 0)
-                    && scalar(arguments[4], 0)
-                    && scalar(arguments[5], 2)
+                    && scalar(&arguments[0], -1)
+                    && scalar(&arguments[2], -1)
+                    && scalar(&arguments[3], 0)
+                    && scalar(&arguments[4], 0)
+                    && scalar(&arguments[5], 2)
             }
             // system reopens a pinned original with exactly its read or write
             // ceiling, full sharing and no flags; its granted mask came from
             // NtQueryObject's ObjectBasicInformation (class 0, 56 bytes).
             b"ReOpenFile" => {
                 arguments.len() == 4
-                    && (scalar(arguments[1], 1048577) || scalar(arguments[1], 1048578))
-                    && scalar(arguments[2], 7)
-                    && scalar(arguments[3], 0)
+                    && (scalar(&arguments[1], 1048577) || scalar(&arguments[1], 1048578))
+                    && scalar(&arguments[2], 7)
+                    && scalar(&arguments[3], 0)
             }
             b"NtQueryObject" => {
-                arguments.len() == 3 && scalar(arguments[1], 0) && scalar(arguments[2], 56)
+                arguments.len() == 3 && scalar(&arguments[1], 0) && scalar(&arguments[2], 56)
             }
             b"ReadFile" | b"WriteFile" | b"SetFileTime" | b"GetFileTime" => {
-                arguments.len() == 2 && scalar(arguments[1], 0)
+                arguments.len() == 2 && scalar(&arguments[1], 0)
             }
             b"NtQueryInformationFile" => {
-                arguments.len() == 3 && scalar(arguments[1], 4) && scalar(arguments[2], 16)
+                arguments.len() == 3 && scalar(&arguments[1], 4) && scalar(&arguments[2], 16)
             }
             b"CreatePipe" => {
-                arguments.len() == 2 && scalar(arguments[0], 0) && scalar(arguments[1], 0)
+                arguments.len() == 2 && scalar(&arguments[0], 0) && scalar(&arguments[1], 0)
             }
             b"GetFileInformationByHandleEx" => matches!(self.effect, Effect::Query { class, bytes }
-                if arguments.len() == 3 && scalar(arguments[1], i128::from(class)) && scalar(arguments[2], i128::from(bytes))),
+                if arguments.len() == 3 && scalar(&arguments[1], i128::from(class)) && scalar(&arguments[2], i128::from(bytes))),
             b"NtQueryDirectoryFile" => directory_arguments(self.effect, arguments),
             b"NtOpenFile" => {
                 arguments.len() == 3
-                    && (scalar(arguments[0], 1114240) || scalar(arguments[0], 1114241))
-                    && scalar(arguments[1], 7)
-                    && scalar(arguments[2], 2113568)
+                    && (scalar(&arguments[0], 1114240) || scalar(&arguments[0], 1114241))
+                    && scalar(&arguments[1], 7)
+                    && scalar(&arguments[2], 2113568)
             }
             b"SetFileInformationByHandle" => match self.effect {
                 Effect::Disposition => {
-                    arguments.len() == 3 && scalar(arguments[1], 4) && scalar(arguments[2], 1)
+                    arguments.len() == 3 && scalar(&arguments[1], 4) && scalar(&arguments[2], 1)
                 }
                 Effect::SetInformation { class, bytes } => {
                     arguments.len() == 3
-                        && scalar(arguments[1], i128::from(class))
-                        && scalar(arguments[2], i128::from(bytes))
+                        && scalar(&arguments[1], i128::from(class))
+                        && scalar(&arguments[2], i128::from(bytes))
                 }
                 _ => false,
             },
             b"SetFilePointerEx" => {
-                arguments.len() == 3 && (0..=2).any(|method| scalar(arguments[2], method))
+                arguments.len() == 3 && (0..=2).any(|method| scalar(&arguments[2], method))
             }
             b"GetFinalPathNameByHandleW" => matches!(
                 (self.effect, arguments),
                 (
                     Effect::FinalPath { units },
                     [_, TerminalScalarValue::Integer { value: IntegerValue::Unsigned(capacity), .. }, flags],
-                ) if *capacity > 0 && *capacity <= u128::from(units) && scalar(*flags, 0)
+                ) if *capacity > 0 && *capacity <= u128::from(units) && scalar(flags, 0)
             ),
             b"CloseHandle" | b"GetFileType" | b"FlushFileBuffers" => arguments.len() == 1,
-            b"CreateDirectoryW" => arguments.len() == 1 && scalar(arguments[0], 0),
+            b"CreateDirectoryW" => arguments.len() == 1 && scalar(&arguments[0], 0),
             b"SetFileAttributesW" => arguments.len() == 1,
             b"MoveFileExW" => {
                 arguments.len() == 1
@@ -352,8 +352,8 @@ impl Call {
             .context
             .windows
             .borrow()
-            .translate(signed(result[index])?)?;
-        result[index] = replace_handle(result[index], native)?;
+            .translate(signed(&result[index])?)?;
+        result[index] = replace_handle(result[index].clone(), native)?;
         Ok(result)
     }
 
@@ -363,17 +363,17 @@ impl Call {
         value: TerminalScalarValue,
     ) -> Result<TerminalScalarValue, TerminalEffectRejection> {
         match self.effect {
-            Effect::Acquire | Effect::Reopen => replace_handle(
-                value,
-                self.context.windows.borrow_mut().acquire(signed(value)?)?,
-            ),
+            Effect::Acquire | Effect::Reopen => {
+                let acquired = self.context.windows.borrow_mut().acquire(signed(&value)?)?;
+                replace_handle(value, acquired)
+            }
             Effect::Close => {
                 let guest =
-                    signed(*arguments.first().ok_or_else(|| {
+                    signed(arguments.first().ok_or_else(|| {
                         rejection("closed Windows handle lost its guest identity")
                     })?)?;
                 if guest != 0 {
-                    if signed(value)? != 0 {
+                    if signed(&value)? != 0 {
                         self.context.windows.borrow_mut().entries.remove(&guest);
                     } else {
                         self.context
@@ -398,10 +398,12 @@ impl Call {
         if matches!(self.effect, Effect::OpenRelative)
             && argument == 0
             && signed(
-                result.ok_or_else(|| rejection("NT acquisition lost its completion status"))?,
+                result
+                    .as_ref()
+                    .ok_or_else(|| rejection("NT acquisition lost its completion status"))?,
             )? == 0
         {
-            let native = handle_bits(value)?;
+            let native = handle_bits(&value)?;
             if native == 0 || native == -1 {
                 return Err(rejection(
                     "successful NT acquisition returned no owned HANDLE",
@@ -413,11 +415,11 @@ impl Call {
         if (matches!(self.effect, Effect::Duplicate) && argument == 0)
             || (matches!(self.effect, Effect::Pipe) && argument < 2)
         {
-            let status = signed(result.ok_or_else(|| {
+            let status = signed(result.as_ref().ok_or_else(|| {
                 rejection("HANDLE acquisition lost its native completion status")
             })?)?;
             if status != 0 {
-                let native = handle_bits(value)?;
+                let native = handle_bits(&value)?;
                 if native == 0 || native == -1 {
                     return Err(rejection(
                         "successful acquisition returned no owned native HANDLE",
@@ -489,11 +491,17 @@ mod tests {
 
         for units in [4, 4096, 32768] {
             call.effect = Effect::FinalPath { units };
-            assert!(call.arguments(&[handle, word(units), word(0)]).is_ok());
-            assert!(call.arguments(&[handle, word(1), word(0)]).is_ok());
-            assert!(call.arguments(&[handle, word(units + 1), word(0)]).is_err());
-            assert!(call.arguments(&[handle, word(0), word(0)]).is_err());
-            assert!(call.arguments(&[handle, word(1), word(1)]).is_err());
+            assert!(
+                call.arguments(&[handle.clone(), word(units), word(0)])
+                    .is_ok()
+            );
+            assert!(call.arguments(&[handle.clone(), word(1), word(0)]).is_ok());
+            assert!(
+                call.arguments(&[handle.clone(), word(units + 1), word(0)])
+                    .is_err()
+            );
+            assert!(call.arguments(&[handle.clone(), word(0), word(0)]).is_err());
+            assert!(call.arguments(&[handle.clone(), word(1), word(1)]).is_err());
         }
     }
 

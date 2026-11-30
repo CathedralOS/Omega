@@ -171,11 +171,12 @@ fn require_formed_scalar(term: &ScalarTerm) -> Result<bool, String> {
             ..
         } => {
             if let Some((_, count)) = count.integer_value() {
-                let minimum = value_type.minimum_value().ok_or(
+                let minimum = value_type.minimum_big().ok_or(
                     "the checked crash guard exact-shift count requires a concrete integer width",
                 )?;
+                let count_big = semantic_vocabulary::IntegerType::big_from_compact(count);
                 if value_type
-                    .exact_shift_right(minimum, *count_type, count)
+                    .exact_shift_right_big(&minimum, *count_type, &count_big)
                     .is_none()
                 {
                     return Err(
@@ -187,9 +188,10 @@ fn require_formed_scalar(term: &ScalarTerm) -> Result<bool, String> {
         _ => (),
     }
     match term {
-        ScalarTerm::Integer { .. } | ScalarTerm::Boolean(_) | ScalarTerm::IeeeFloatLiteral(_) => {
-            Ok(true)
-        }
+        ScalarTerm::Integer { .. }
+        | ScalarTerm::WideInteger { .. }
+        | ScalarTerm::Boolean(_)
+        | ScalarTerm::IeeeFloatLiteral(_) => Ok(true),
         ScalarTerm::Application { .. }
         | ScalarTerm::DeclarationApplication { .. }
         | ScalarTerm::Value { .. }

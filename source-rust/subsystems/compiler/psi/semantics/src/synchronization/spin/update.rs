@@ -20,7 +20,7 @@ impl CellUpdate {
             Self::Observe => prior,
             Self::Replace(value) => value,
             Self::BitwiseAnd(mask) => condition::masked(prior, Some(mask))?,
-            Self::BitwiseOr(mask) => crate::atomic_read_modify_write(
+            Self::BitwiseOr(mask) => Scalar::atomic_read_modify_write(
                 terminal_psi::AtomicReadModifyWrite::FetchOr,
                 prior,
                 mask,

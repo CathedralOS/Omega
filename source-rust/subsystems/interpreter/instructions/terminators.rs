@@ -1941,7 +1941,7 @@ pub(crate) mod completion {
                     let TerminalExecutionResult::Scalar(value) = &completed.value else {
                         return Err(malformed());
                     };
-                    self.values.insert(destination, *value)?;
+                    self.values.insert(destination, value.clone())?;
                     self.observe_completed_entry_result(destination)
                 }
                 ReturnDestination::Structural {
@@ -3072,7 +3072,10 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let actual = self.scalar_value(arguments[0])?;
-        crate::engine::custody::bind_boundary_arguments(&declaration.scalar_parameters, &[actual])?;
+        crate::engine::custody::bind_boundary_arguments(
+            &declaration.scalar_parameters,
+            std::slice::from_ref(&actual),
+        )?;
         crate::engine::custody::validate_boundary_requirements(declaration, |_| None)?;
         if let Some(callee) = crate::engine::calls::boundary_calls::completion_callee(
             &self.program,
@@ -3086,7 +3089,7 @@ impl TerminalExecution<'_> {
                 callee,
                 *boundary,
                 *edge,
-                &[actual],
+                std::slice::from_ref(&actual),
                 structural_arguments,
             )?;
             return Ok(TerminatorFlow::Continue);

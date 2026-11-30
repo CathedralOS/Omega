@@ -1549,6 +1549,8 @@ pub enum ExpressionKind {
         predicate: Box<Expression>,
     },
     Integer(IntegerValue),
+    /// Concrete fixed-width integer literal whose value exceeds compact `i128`/`u128`.
+    WideInteger(Box<bignum::BigInt>),
     /// Exact IEEE representation after one rounding at the landing boundary.
     Float(semantic_vocabulary::IeeeFloatValue),
     Boolean(bool),

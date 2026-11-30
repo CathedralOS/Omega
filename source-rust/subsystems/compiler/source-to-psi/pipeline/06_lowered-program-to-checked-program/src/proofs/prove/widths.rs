@@ -41,24 +41,28 @@ use super::{
     Direction, ProofNode, Prover, Unproven, chain_math, ends, flip, node, primitive, translate,
 };
 
-/// Whether `term` names a parameter width: a value of a parameter-width
-/// carrier, or `2^N`/`2^(N-1)` for a width binder `N` (`width`). A shift of
-/// another value by an open count is an ordinary shift, not a width.
+/// Whether `integer` expresses its carrier endpoints as `2^N - 1` /
+/// `±2^(N-1)` width-power terms (a parameter width `u<N>`/`i<N>` or a wide
+/// fixed width `N > 128` whose endpoint exceeds compact `IntegerValue`).
+fn has_width_power_endpoint(integer: IntegerType) -> bool {
+    integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
+        && (integer.minimum_value().is_none() || integer.maximum_value().is_none())
+}
+
+/// Whether `term` names a parameter width or a wide fixed carrier whose
+/// endpoints are width-power terms: a value of such a carrier, or
+/// `2^N`/`2^(N-1)` for a width binder `N` (`width`). A shift of another value
+/// by an open count is an ordinary shift, not a width.
 pub(super) fn mentions_parameter_width(
     term: &IntegerMathTerm,
     width: &dyn Fn(ValueId) -> bool,
 ) -> bool {
     match term {
-        IntegerMathTerm::MathValue { source_type, .. } => matches!(
-            source_type.width(),
-            Some(semantic_vocabulary::IntegerWidth::Parameter(_))
-        ),
-        IntegerMathTerm::Embed(term) => term.scalar_type().as_integer().is_some_and(|integer| {
-            matches!(
-                integer.width(),
-                Some(semantic_vocabulary::IntegerWidth::Parameter(_))
-            )
-        }),
+        IntegerMathTerm::MathValue { source_type, .. } => has_width_power_endpoint(*source_type),
+        IntegerMathTerm::Embed(term) => term
+            .scalar_type()
+            .as_integer()
+            .is_some_and(has_width_power_endpoint),
         IntegerMathTerm::ShiftLeft { value, count }
             if **value == IntegerMathTerm::literal(IntegerValue::Unsigned(1))
                 && width_exponent(count).is_some_and(width) =>

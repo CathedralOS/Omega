@@ -214,7 +214,9 @@ impl TerminalExecution<'_> {
                 }
                 let snapshot = self
                     .snapshot_scalar_case(&value, |cell| match cell {
-                        crate::storage::scalar_storage::ScalarCell::Local(value) => Ok(*value),
+                        crate::storage::scalar_storage::ScalarCell::Local(value) => {
+                            Ok(value.clone())
+                        }
                         crate::storage::scalar_storage::ScalarCell::Resident { .. } => {
                             Err(unsupported())
                         }

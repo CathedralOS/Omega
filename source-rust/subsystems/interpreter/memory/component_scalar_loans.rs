@@ -6,7 +6,7 @@ use crate::boundary::values::TerminalScalarValue;
 use crate::engine::scalar_operations::terminal_scalar_belongs_to_type;
 use crate::storage::scalar_storage::{ScalarCell, TerminalScalarBacking};
 use semantic_vocabulary::ScalarType;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use terminal_psi::StructuralAccess;
 
@@ -52,7 +52,7 @@ impl ScalarLoanScope {
         if let ScalarCell::Local(value) = original {
             let scalar_type = value.scalar_type();
             let backing = Rc::new(GuestScalarHome {
-                value: Cell::new(*value),
+                value: RefCell::new(value.clone()),
                 scalar_type,
             });
             *original = ScalarCell::Resident {
@@ -95,18 +95,18 @@ impl ScalarLoanScope {
 
 #[derive(Debug)]
 struct GuestScalarHome {
-    value: Cell<TerminalScalarValue>,
+    value: RefCell<TerminalScalarValue>,
     scalar_type: ScalarType,
 }
 
 impl TerminalScalarBacking for GuestScalarHome {
     fn read(&self) -> Result<TerminalScalarValue, TerminalEffectRejection> {
-        Ok(self.value.get())
+        Ok(self.value.borrow().clone())
     }
 
     fn write(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
-        validate_scalar(self.scalar_type, value)?;
-        self.value.set(value);
+        validate_scalar(self.scalar_type, &value)?;
+        *self.value.borrow_mut() = value;
         Ok(())
     }
 }
@@ -120,11 +120,11 @@ struct ComponentScalarView {
 }
 
 impl ComponentScalarView {
-    fn validate(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
+    fn validate(&self, value: &TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
         validate_scalar(self.scalar_type, value)?;
         if let Some(semantic_vocabulary::AtomicCellType::BoundedInteger(bounds)) =
             self.access.atomic
-            && !matches!(value, TerminalScalarValue::Integer { value, .. } if bounds.contains(value))
+            && !matches!(value, TerminalScalarValue::Integer { value, .. } if bounds.contains(*value))
         {
             return Err(TerminalEffectRejection::new(
                 "component atomic value exceeds its declared bounds",
@@ -144,7 +144,7 @@ impl TerminalScalarBacking for ComponentScalarView {
     fn read(&self) -> Result<TerminalScalarValue, TerminalEffectRejection> {
         let _lifetime = self.live()?;
         let value = self.original.read()?;
-        self.validate(value)?;
+        self.validate(&value)?;
         Ok(value)
     }
 
@@ -155,14 +155,14 @@ impl TerminalScalarBacking for ComponentScalarView {
                 "shared component scalar loan cannot mutate its original home",
             ));
         }
-        self.validate(value)?;
+        self.validate(&value)?;
         self.original.write(value)
     }
 }
 
 fn validate_scalar(
     expected: ScalarType,
-    value: TerminalScalarValue,
+    value: &TerminalScalarValue,
 ) -> Result<(), TerminalEffectRejection> {
     if value.scalar_type() != expected || !terminal_scalar_belongs_to_type(value) {
         return Err(TerminalEffectRejection::new(

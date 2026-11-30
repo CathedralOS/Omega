@@ -1,11 +1,9 @@
 use semantic_vocabulary::{
-    ClosedIntegerType, IntegerCarrier, IntegerMathLiteral, IntegerMathTerm, IntegerSign,
-    IntegerType, IntegerValue, Proposition, ScalarTerm, ScalarType,
+    ClosedIntegerType, IntegerCarrier, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue,
+    Proposition, ScalarTerm, ScalarType,
 };
 
 use crate::{OperationSemanticError, ScalarLeafGoalShape};
-
-use std::cmp::Ordering;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CanonicalScalarGoal {
@@ -204,7 +202,7 @@ fn exact_multiply_representability_proposition(
     integer_type: IntegerType,
     expression: &ScalarTerm,
 ) -> Result<Proposition, OperationSemanticError> {
-    let known_integer_type = concrete_integer(integer_type)?;
+    let _known_integer_type = concrete_integer(integer_type)?;
     if integer_type.carrier() != IntegerCarrier::Fixed {
         return Err(OperationSemanticError::ExactArithmeticRequiresFixedInteger(
             integer_type,
@@ -252,13 +250,15 @@ fn exact_multiply_representability_proposition(
     let mut bounds = Vec::with_capacity(2);
     if integer_type.sign() == IntegerSign::Signed && !embedded_negative_one {
         bounds.push(Proposition::IntegerMathLessOrEqual(
-            IntegerMathTerm::literal(known_integer_type.minimum_value()),
+            IntegerMathTerm::carrier_minimum(integer_type)
+                .ok_or(OperationSemanticError::UnresolvedIntegerWidth(integer_type))?,
             product.clone(),
         ));
     }
     bounds.push(Proposition::IntegerMathLessOrEqual(
         product,
-        IntegerMathTerm::literal(known_integer_type.maximum_value()),
+        IntegerMathTerm::carrier_maximum(integer_type)
+            .ok_or(OperationSemanticError::UnresolvedIntegerWidth(integer_type))?,
     ));
     Ok(canonical_conjunction(bounds))
 }
@@ -475,7 +475,7 @@ fn exact_shift_left_representability_proposition(
     value: &ScalarTerm,
     count: &ScalarTerm,
 ) -> Result<Proposition, OperationSemanticError> {
-    let known_value_type = concrete_integer(value_type)?;
+    let _known_value_type = concrete_integer(value_type)?;
     let count_proposition = exact_shift_count_proposition(value_type, count_type, count)?;
     let mathematical_value = integer_math_operand(value_type, value, |actual| {
         OperationSemanticError::ExactShiftLeftValueTypeMismatch {
@@ -514,13 +514,15 @@ fn exact_shift_left_representability_proposition(
     };
     if value_type.sign() == IntegerSign::Signed {
         conjuncts.push(Proposition::IntegerMathLessOrEqual(
-            IntegerMathTerm::literal(known_value_type.minimum_value()),
+            IntegerMathTerm::carrier_minimum(value_type)
+                .ok_or(OperationSemanticError::UnresolvedIntegerWidth(value_type))?,
             shifted.clone(),
         ));
     }
     conjuncts.push(Proposition::IntegerMathLessOrEqual(
         shifted,
-        IntegerMathTerm::literal(known_value_type.maximum_value()),
+        IntegerMathTerm::carrier_maximum(value_type)
+            .ok_or(OperationSemanticError::UnresolvedIntegerWidth(value_type))?,
     ));
     Ok(canonical_conjunction(conjuncts))
 }
@@ -555,6 +557,15 @@ fn exact_cast_representability_proposition(
             source_type.exact_cast_value_to(target_type, *value),
         ));
     }
+    if let ScalarTerm::WideInteger { value, .. } = operand {
+        return Ok(
+            if source_type.exact_cast_big_to(target_type, value).is_some() {
+                Proposition::Truth
+            } else {
+                Proposition::Falsehood
+            },
+        );
+    }
     let ScalarTerm::Value { id, .. } = operand else {
         return Err(OperationSemanticError::ExactCastRequiresValueOrLiteralOperand);
     };
@@ -562,21 +573,23 @@ fn exact_cast_representability_proposition(
         source_type,
         value: *id,
     };
-    let source_minimum = IntegerMathLiteral::from_integer_value(known_source_type.minimum_value());
-    let source_maximum = IntegerMathLiteral::from_integer_value(known_source_type.maximum_value());
-    let target_minimum = IntegerMathLiteral::from_integer_value(known_target_type.minimum_value());
-    let target_maximum = IntegerMathLiteral::from_integer_value(known_target_type.maximum_value());
+    let source_minimum = known_source_type.minimum_big();
+    let source_maximum = known_source_type.maximum_big();
+    let target_minimum = known_target_type.minimum_big();
+    let target_maximum = known_target_type.maximum_big();
     let mut bounds = Vec::with_capacity(2);
-    if compare_math_literals(target_minimum, source_minimum).is_gt() {
+    if target_minimum > source_minimum {
         bounds.push(Proposition::IntegerMathLessOrEqual(
-            IntegerMathTerm::IntegerLiteral(target_minimum),
+            IntegerMathTerm::carrier_minimum(target_type)
+                .ok_or(OperationSemanticError::UnresolvedIntegerWidth(target_type))?,
             value.clone(),
         ));
     }
-    if compare_math_literals(target_maximum, source_maximum).is_lt() {
+    if target_maximum < source_maximum {
         bounds.push(Proposition::IntegerMathLessOrEqual(
             value,
-            IntegerMathTerm::IntegerLiteral(target_maximum),
+            IntegerMathTerm::carrier_maximum(target_type)
+                .ok_or(OperationSemanticError::UnresolvedIntegerWidth(target_type))?,
         ));
     }
     Ok(match bounds.len() {
@@ -632,15 +645,6 @@ fn exact_cast_to_parameter_width(
     Ok(canonical_conjunction(bounds))
 }
 
-fn compare_math_literals(left: IntegerMathLiteral, right: IntegerMathLiteral) -> Ordering {
-    match (left.negative(), right.negative()) {
-        (true, false) => Ordering::Less,
-        (false, true) => Ordering::Greater,
-        (false, false) => left.magnitude().cmp(&right.magnitude()),
-        (true, true) => right.magnitude().cmp(&left.magnitude()),
-    }
-}
-
 fn exact_shift_count_proposition(
     value_type: IntegerType,
     count_type: IntegerType,
@@ -691,7 +695,7 @@ fn exact_shift_count_proposition(
     };
     if let Some(maximum) = maximum
         && count_type.admits(maximum)
-        && known_count_type.maximum_value() != maximum
+        && known_count_type.maximum_value() != Some(maximum)
     {
         bounds.push(Proposition::LessOrEqual(
             count.clone(),
@@ -780,14 +784,9 @@ fn exact_division_defined_proposition(
         ));
     }
 
-    let minimum_plus_one = match known_integer_type.minimum_value() {
-        IntegerValue::Signed(minimum) => IntegerValue::Signed(
-            minimum
-                .checked_add(1)
-                .expect("fixed signed minimum has a successor"),
-        ),
-        IntegerValue::Unsigned(_) => unreachable!("signed carrier has a signed minimum"),
-    };
+    let minimum_plus_one = known_integer_type
+        .minimum_big()
+        .add(&bignum::BigInt::from_u64(1));
     let minus_one_case = Proposition::Conjunction(vec![
         Proposition::LessOrEqual(
             right.clone(),
@@ -795,7 +794,7 @@ fn exact_division_defined_proposition(
                 .map_err(OperationSemanticError::InvalidProposition)?,
         ),
         Proposition::LessOrEqual(
-            ScalarTerm::integer(integer_type, minimum_plus_one)
+            ScalarTerm::integer_literal(integer_type, minimum_plus_one)
                 .map_err(OperationSemanticError::InvalidProposition)?,
             left.clone(),
         ),

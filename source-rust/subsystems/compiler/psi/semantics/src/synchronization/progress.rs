@@ -7,7 +7,7 @@ pub(super) mod condition;
 
 use super::facts::BranchFacts;
 use super::spin::{CellUpdate, Operand, SpinCondition};
-use crate::entry_values::TerminalScalarValue as Scalar;
+use crate::synchronization::Scalar;
 use semantic_vocabulary::{
     IntegerValue, MachineId, OperationId, Proposition, ScalarTerm, ScalarType,
 };

@@ -351,6 +351,7 @@ impl FrameTypeMap {
             }
             ExpressionKind::SavedSubject(_)
             | ExpressionKind::Integer(_)
+            | ExpressionKind::WideInteger(_)
             | ExpressionKind::Float(_)
             | ExpressionKind::Boolean(_)
             | ExpressionKind::Zero

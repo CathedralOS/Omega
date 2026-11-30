@@ -964,9 +964,10 @@ pub use identity::{
 pub use proposition::{
     CanonicalStructuralPathSegment, IeeeFloatComparisonKind, IeeeFloatFormat,
     IeeeFloatStructuralField, IeeeFloatValue, IntegerCarrier, IntegerMathLiteral, IntegerMathTerm,
-    IntegerSign, IntegerType, IntegerValue, IntegerWidth, MathematicalArgument, ProofFormalScope,
-    ProofTerm, ProofTermField, Proposition, PropositionContext, PropositionError,
-    ScalarReadProjection, ScalarTerm, ScalarType, StructuralCaseSubject, WidthParameter,
+    IntegerSign, IntegerType, IntegerValue, IntegerWidth, MAXIMUM_FIXED_INTEGER_WIDTH,
+    MathematicalArgument, ProofFormalScope, ProofTerm, ProofTermField, Proposition,
+    PropositionContext, PropositionError, ScalarReadProjection, ScalarTerm, ScalarType,
+    StructuralCaseSubject, WidthParameter,
 };
 pub use scalars::bounded_integer_type::BoundedIntegerType;
 pub use storage::authored_storage::{

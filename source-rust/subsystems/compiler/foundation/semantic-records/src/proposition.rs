@@ -116,7 +116,7 @@ mod integer_types {
             }
 
             fn bit_range_mask(self) -> Option<u128> {
-                Some(super::bit_width_mask(self.bits()?))
+                super::bit_width_mask(self.bits()?)
             }
 
             fn bit_range_value(self, bits: u128) -> Option<IntegerValue> {
@@ -225,6 +225,12 @@ mod integer_types {
     /* The sign belongs to the one integer carrier identity in `numerics`. */
     use numerics::integer_carrier::FixedInteger;
     pub use numerics::integer_carrier::IntegerSign;
+
+    /// Bounded realization resource limit for concrete fixed-width integer
+    /// carriers across checking, Psi execution, and native multiword lowering.
+    /// Aligns with the predicate bit budget (4096 bits = 64 limbs = 512 bytes)
+    /// while remaining strictly below the `0xFFFF` parameter sentinel on wire.
+    pub const MAXIMUM_FIXED_INTEGER_WIDTH: u16 = 4096;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
     pub enum IntegerCarrier {
@@ -386,7 +392,7 @@ mod integer_types {
             pub fn $name(self, left: IntegerValue, right: IntegerValue) -> Option<IntegerValue> {
                 self.admits_both(left, right)?;
                 let width = self.bits()?;
-                let mask = bit_width_mask(width);
+                let mask = bit_width_mask(width)?;
                 self.dispatch_sign(
                     left,
                     right,
@@ -518,28 +524,62 @@ mod integer_types {
             }
         }
 
-        /// The least value of a closed width; `None` at a parameter width.
+        /// The least value of a closed width that fits a compact `IntegerValue`;
+        /// `None` at a parameter width or when the signed minimum exceeds `i128`.
         pub fn minimum_value(self) -> Option<IntegerValue> {
             if self.kind == IntegerKind::Unbounded && self.sign == IntegerSign::Unsigned {
                 return Some(self.zero());
             }
             let bits = self.bits()?;
-            Some(match self.sign {
-                IntegerSign::Signed if bits == 128 => IntegerValue::Signed(i128::MIN),
-                IntegerSign::Signed => IntegerValue::Signed(-(1_i128 << (bits - 1))),
-                IntegerSign::Unsigned => IntegerValue::Unsigned(0),
-            })
+            match self.sign {
+                IntegerSign::Unsigned => Some(IntegerValue::Unsigned(0)),
+                IntegerSign::Signed if bits == 128 => Some(IntegerValue::Signed(i128::MIN)),
+                IntegerSign::Signed if bits < 128 => {
+                    Some(IntegerValue::Signed(-(1_i128 << (bits - 1))))
+                }
+                IntegerSign::Signed => None,
+            }
         }
 
-        /// The greatest value of a closed width; `None` at a parameter width.
+        /// The greatest value of a closed width that fits a compact `IntegerValue`;
+        /// `None` at a parameter width or when the maximum exceeds 128 bits.
         pub fn maximum_value(self) -> Option<IntegerValue> {
             let bits = self.bits()?;
+            if bits > 128 {
+                return None;
+            }
             Some(match self.sign {
                 IntegerSign::Signed if bits == 128 => IntegerValue::Signed(i128::MAX),
                 IntegerSign::Signed => IntegerValue::Signed((1_i128 << (bits - 1)) - 1),
                 IntegerSign::Unsigned if bits == 128 => IntegerValue::Unsigned(u128::MAX),
                 IntegerSign::Unsigned => IntegerValue::Unsigned((1_u128 << bits) - 1),
             })
+        }
+
+        /// The least value of any concrete integer type as an exact `BigInt`.
+        pub fn minimum_big(self) -> Option<bignum::BigInt> {
+            if self.kind == IntegerKind::Unbounded {
+                return (self.sign == IntegerSign::Unsigned).then(bignum::BigInt::zero);
+            }
+            let bits = usize::from(self.bits()?);
+            Some(match self.sign {
+                IntegerSign::Unsigned => bignum::BigInt::zero(),
+                IntegerSign::Signed => bignum::BigInt::from_u64(1).shl_bits(bits - 1).negate(),
+            })
+        }
+
+        /// The greatest value of any concrete integer type as an exact `BigInt`.
+        pub fn maximum_big(self) -> Option<bignum::BigInt> {
+            let bits = usize::from(self.bits()?);
+            let exponent = match self.sign {
+                IntegerSign::Unsigned => bits,
+                IntegerSign::Signed => bits - 1,
+            };
+            Some(
+                bignum::BigInt::from_u64(1)
+                    .shl_bits(exponent)
+                    .sub(&bignum::BigInt::from_u64(1)),
+            )
         }
 
         /// Whether every value of this type is one of `target`'s, decided
@@ -577,7 +617,7 @@ mod integer_types {
         }
 
         pub fn new(sign: IntegerSign, bits: u16) -> Result<Self, PropositionError> {
-            if !(1..=128).contains(&bits) {
+            if !(1..=MAXIMUM_FIXED_INTEGER_WIDTH).contains(&bits) {
                 return Err(PropositionError::InvalidIntegerWidth(bits));
             }
             Ok(Self {
@@ -704,15 +744,31 @@ mod integer_types {
             };
             match (self.sign, value) {
                 (IntegerSign::Signed, IntegerValue::Signed(value)) => {
-                    bits == 128 || {
+                    bits >= 128 || {
                         let limit = 1_i128 << (bits - 1);
                         (-limit..limit).contains(&value)
                     }
                 }
                 (IntegerSign::Unsigned, IntegerValue::Unsigned(value)) => {
-                    bits == 128 || value < (1_u128 << bits)
+                    bits >= 128 || value < (1_u128 << bits)
                 }
                 _ => false,
+            }
+        }
+
+        /// Whether `value` belongs to this carrier at any concrete or unbounded width.
+        pub fn admits_big(self, value: &bignum::BigInt) -> bool {
+            match self.kind {
+                IntegerKind::Unbounded => self.sign == IntegerSign::Signed || !value.is_negative(),
+                IntegerKind::Fixed(IntegerWidth::Parameter(_)) => false,
+                IntegerKind::Fixed(IntegerWidth::Bits(bits)) => {
+                    FixedInteger::new(self.sign, u64::from(bits))
+                        .is_some_and(|carrier| carrier.admits(value))
+                }
+                IntegerKind::Address(bits) => {
+                    FixedInteger::new(IntegerSign::Unsigned, u64::from(bits))
+                        .is_some_and(|carrier| carrier.admits(value))
+                }
             }
         }
         fn admits_both(self, left: IntegerValue, right: IntegerValue) -> Option<()> {
@@ -791,7 +847,7 @@ mod integer_types {
                     Some(IntegerValue::Signed(!operand))
                 }
                 (IntegerSign::Unsigned, IntegerValue::Unsigned(operand)) => {
-                    let mask = bit_width_mask(self.bits()?);
+                    let mask = bit_width_mask(self.bits()?)?;
                     Some(IntegerValue::Unsigned(!operand & mask))
                 }
                 _ => None,
@@ -848,11 +904,15 @@ mod integer_types {
             right: i128,
 
             op: impl Fn(i128, i128) -> Option<i128>,
-            on_overflow: IntegerValue,
+            on_overflow: Option<IntegerValue>,
         ) -> Option<IntegerValue> {
+            if self.bits()? > 128 {
+                let result = IntegerValue::Signed(op(left, right)?);
+                return self.admits(result).then_some(result);
+            }
             let minimum = self.signed_minimum()?;
             if left == minimum && right == -1 {
-                Some(on_overflow)
+                on_overflow
             } else {
                 let result = IntegerValue::Signed(op(left, right)?);
                 self.admits(result).then_some(result)
@@ -878,8 +938,9 @@ mod integer_types {
                 |left, right| Some(IntegerValue::Unsigned(left.checked_rem(right)?)),
                 |left, right| {
                     Some({
-                        let minimum = self.signed_minimum()?;
-                        if left == minimum && right == -1 {
+                        if self.signed_minimum().is_some_and(|minimum| left == minimum)
+                            && right == -1
+                        {
                             return None;
                         }
                         IntegerValue::Signed(left.checked_rem(right)?)
@@ -900,7 +961,7 @@ mod integer_types {
                         left,
                         right,
                         |left, right| left.checked_div(right),
-                        IntegerValue::Signed(self.signed_minimum()?),
+                        self.signed_minimum().map(IntegerValue::Signed),
                     )
                 },
             )
@@ -917,7 +978,7 @@ mod integer_types {
                         left,
                         right,
                         |left, right| left.checked_rem(right),
-                        IntegerValue::Signed(0),
+                        Some(IntegerValue::Signed(0)),
                     )
                 },
             )
@@ -938,7 +999,7 @@ mod integer_types {
                         left,
                         right,
                         |left, right| left.checked_div(right),
-                        self.maximum_value()?,
+                        self.maximum_value(),
                     )
                 },
             )
@@ -1121,12 +1182,12 @@ mod integer_types {
         }
 
         fn bit_mask(self) -> Option<u128> {
-            Some(bit_width_mask(self.bits()?))
+            bit_width_mask(self.bits()?)
         }
 
         fn signed_from_bits(self, bits: u128) -> Option<i128> {
             let width = self.bits()?;
-            let mask = bit_width_mask(width);
+            let mask = bit_width_mask(width)?;
             Some(if width == 128 || bits & (1_u128 << (width - 1)) == 0 {
                 bits as i128
             } else {
@@ -1141,6 +1202,9 @@ mod integer_types {
         ) -> Option<IntegerValue> {
             self.admits_both(left, right)?;
             let bits = self.bits()?;
+            if bits > 128 {
+                return None;
+            }
             self.dispatch_sign(
                 left,
                 right,
@@ -1173,6 +1237,9 @@ mod integer_types {
         ) -> Option<IntegerValue> {
             self.admits_both(left, right)?;
             let bits = self.bits()?;
+            if bits > 128 {
+                return None;
+            }
             self.dispatch_sign(
                 left,
                 right,
@@ -1196,6 +1263,9 @@ mod integer_types {
         ) -> Option<IntegerValue> {
             self.admits_both(left, right)?;
             let bits = self.bits()?;
+            if bits > 128 {
+                return None;
+            }
             self.dispatch_sign(
                 left,
                 right,
@@ -1219,6 +1289,460 @@ mod integer_types {
                     Some(IntegerValue::Signed(value))
                 },
             )
+        }
+
+        /// Exact mathematical `BigInt` value of a compact `IntegerValue`.
+        pub fn big_from_compact(value: IntegerValue) -> bignum::BigInt {
+            match value {
+                IntegerValue::Signed(value) => bignum::BigInt::from_i128(value),
+                IntegerValue::Unsigned(value) => bignum::BigInt::from_u128(value),
+            }
+        }
+
+        pub fn compare_big_with(
+            self,
+            left: &bignum::BigInt,
+            right_type: Self,
+            right: &bignum::BigInt,
+        ) -> Option<Ordering> {
+            if !self.admits_big(left)
+                || !right_type.admits_big(right)
+                || (self != right_type && (self.is_address() || right_type.is_address()))
+            {
+                return None;
+            }
+            Some(left.cmp(right))
+        }
+
+        pub fn exact_add_big(
+            self,
+            left_type: Self,
+            left: &bignum::BigInt,
+            right_type: Self,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_exact_add_operands(left_type, right_type)
+                || !left_type.admits_big(left)
+                || !right_type.admits_big(right)
+            {
+                return None;
+            }
+            let result = left.add(right);
+            self.admits_big(&result).then_some(result)
+        }
+
+        pub fn exact_sub_big(
+            self,
+            left_type: Self,
+            left: &bignum::BigInt,
+            right_type: Self,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_exact_subtract_operands(left_type, right_type)
+                || !left_type.admits_big(left)
+                || !right_type.admits_big(right)
+            {
+                return None;
+            }
+            let result = left.sub(right);
+            self.admits_big(&result).then_some(result)
+        }
+
+        pub fn exact_mul_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) {
+                return None;
+            }
+            let result = left.mul(right);
+            self.admits_big(&result).then_some(result)
+        }
+
+        pub fn exact_div_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) || right.is_zero() {
+                return None;
+            }
+            let (quotient, _) = left.div_rem(right)?;
+            self.admits_big(&quotient).then_some(quotient)
+        }
+
+        pub fn exact_rem_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) || right.is_zero() {
+                return None;
+            }
+            if self.sign == IntegerSign::Signed
+                && self.minimum_big().as_ref() == Some(left)
+                && *right == bignum::BigInt::from_i64(-1)
+            {
+                return None;
+            }
+            let (_, remainder) = left.div_rem(right)?;
+            self.admits_big(&remainder).then_some(remainder)
+        }
+
+        pub fn wrap_big(self, value: &bignum::BigInt) -> Option<bignum::BigInt> {
+            let bits = usize::from(self.bits()?);
+            let modulus = bignum::BigInt::from_u64(1).shl_bits(bits);
+            let (_, mut rem) = value.div_rem(&modulus)?;
+            if rem.is_negative() {
+                rem = rem.add(&modulus);
+            }
+            if self.sign == IntegerSign::Signed {
+                let half = bignum::BigInt::from_u64(1).shl_bits(bits - 1);
+                if rem >= half {
+                    rem = rem.sub(&modulus);
+                }
+            }
+            Some(rem)
+        }
+
+        pub fn saturate_big(self, value: &bignum::BigInt) -> Option<bignum::BigInt> {
+            let min = self.minimum_big()?;
+            let max = self.maximum_big()?;
+            Some(if value < &min {
+                min
+            } else if value > &max {
+                max
+            } else {
+                value.clone()
+            })
+        }
+
+        pub fn wrapping_add_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) {
+                return None;
+            }
+            self.wrap_big(&left.add(right))
+        }
+
+        pub fn wrapping_sub_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) {
+                return None;
+            }
+            self.wrap_big(&left.sub(right))
+        }
+
+        pub fn wrapping_mul_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) {
+                return None;
+            }
+            self.wrap_big(&left.mul(right))
+        }
+
+        pub fn wrapping_div_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) || right.is_zero() {
+                return None;
+            }
+            let (quotient, _) = left.div_rem(right)?;
+            if self.admits_big(&quotient) {
+                Some(quotient)
+            } else if self.sign == IntegerSign::Signed
+                && self.minimum_big().as_ref() == Some(left)
+                && *right == bignum::BigInt::from_i64(-1)
+            {
+                self.minimum_big()
+            } else {
+                None
+            }
+        }
+
+        pub fn wrapping_rem_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) || right.is_zero() {
+                return None;
+            }
+            if self.sign == IntegerSign::Signed
+                && self.minimum_big().as_ref() == Some(left)
+                && *right == bignum::BigInt::from_i64(-1)
+            {
+                return Some(bignum::BigInt::zero());
+            }
+            let (_, remainder) = left.div_rem(right)?;
+            self.admits_big(&remainder).then_some(remainder)
+        }
+
+        pub fn saturating_add_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) {
+                return None;
+            }
+            self.saturate_big(&left.add(right))
+        }
+
+        pub fn saturating_sub_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) {
+                return None;
+            }
+            self.saturate_big(&left.sub(right))
+        }
+
+        pub fn saturating_mul_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) {
+                return None;
+            }
+            self.saturate_big(&left.mul(right))
+        }
+
+        pub fn saturating_div_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) || right.is_zero() {
+                return None;
+            }
+            let (quotient, _) = left.div_rem(right)?;
+            if self.admits_big(&quotient) {
+                Some(quotient)
+            } else if self.sign == IntegerSign::Signed
+                && self.minimum_big().as_ref() == Some(left)
+                && *right == bignum::BigInt::from_i64(-1)
+            {
+                self.maximum_big()
+            } else {
+                None
+            }
+        }
+
+        pub fn saturating_rem_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            self.wrapping_rem_big(left, right)
+        }
+
+        pub fn bitwise_and_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) {
+                return None;
+            }
+            let result = left.bitwise(right, bignum::IntegerBitwiseOperation::And);
+            self.admits_big(&result).then_some(result)
+        }
+
+        pub fn bitwise_or_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) {
+                return None;
+            }
+            let result = left.bitwise(right, bignum::IntegerBitwiseOperation::Or);
+            self.admits_big(&result).then_some(result)
+        }
+
+        pub fn bitwise_xor_big(
+            self,
+            left: &bignum::BigInt,
+            right: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(left) || !self.admits_big(right) {
+                return None;
+            }
+            let result = left.bitwise(right, bignum::IntegerBitwiseOperation::Xor);
+            self.admits_big(&result).then_some(result)
+        }
+
+        pub fn bitwise_not_big(self, operand: &bignum::BigInt) -> Option<bignum::BigInt> {
+            if !self.admits_big(operand) {
+                return None;
+            }
+            let result = match self.sign {
+                IntegerSign::Signed => operand.add(&bignum::BigInt::from_u64(1)).negate(),
+                IntegerSign::Unsigned => self.maximum_big()?.sub(operand),
+            };
+            self.admits_big(&result).then_some(result)
+        }
+
+        fn wrapping_shift_count_big(self, count: &bignum::BigInt) -> Option<usize> {
+            let width = bignum::BigInt::from_u64(u64::from(self.bits()?));
+            let (_, mut rem) = count.div_rem(&width)?;
+            if rem.is_negative() {
+                rem = rem.add(&width);
+            }
+            usize::try_from(rem.to_u64()?).ok()
+        }
+
+        fn exact_shift_count_big(self, count: &bignum::BigInt) -> Option<usize> {
+            if count.is_negative() {
+                return None;
+            }
+            let bits = u64::from(self.bits()?);
+            let amount = count.to_u64()?;
+            (amount < bits).then_some(amount as usize)
+        }
+
+        pub fn wrapping_shift_left_big(
+            self,
+            value: &bignum::BigInt,
+            count_type: Self,
+            count: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(value) || !count_type.admits_big(count) {
+                return None;
+            }
+            let count = self.wrapping_shift_count_big(count)?;
+            self.wrap_big(&value.shl_bits(count))
+        }
+
+        pub fn wrapping_shift_right_big(
+            self,
+            value: &bignum::BigInt,
+            count_type: Self,
+            count: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(value) || !count_type.admits_big(count) {
+                return None;
+            }
+            let count = self.wrapping_shift_count_big(count)?;
+            let result = value.shr_bits(count);
+            self.admits_big(&result).then_some(result)
+        }
+
+        pub fn exact_shift_left_big(
+            self,
+            value: &bignum::BigInt,
+            count_type: Self,
+            count: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(value) || !count_type.admits_big(count) {
+                return None;
+            }
+            let count = self.exact_shift_count_big(count)?;
+            let result = value.shl_bits(count);
+            self.admits_big(&result).then_some(result)
+        }
+
+        pub fn exact_shift_right_big(
+            self,
+            value: &bignum::BigInt,
+            count_type: Self,
+            count: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.admits_big(value) || !count_type.admits_big(count) {
+                return None;
+            }
+            let count = self.exact_shift_count_big(count)?;
+            let result = value.shr_bits(count);
+            self.admits_big(&result).then_some(result)
+        }
+
+        pub fn widen_big_to(self, target: Self, value: &bignum::BigInt) -> Option<bignum::BigInt> {
+            if !self.can_widen_to(target) || !self.admits_big(value) {
+                return None;
+            }
+            target.admits_big(value).then(|| value.clone())
+        }
+
+        pub fn exact_cast_big_to(
+            self,
+            target: Self,
+            value: &bignum::BigInt,
+        ) -> Option<bignum::BigInt> {
+            if !self.can_exact_cast_to(target) || !self.admits_big(value) {
+                return None;
+            }
+            target.admits_big(value).then(|| value.clone())
+        }
+
+        /// Encodes a concrete fixed/address integer value into `ceil(bits / 8)`
+        /// little-endian two's-complement bytes (sign-extended in top byte).
+        pub fn to_twos_complement_le_bytes(self, value: &bignum::BigInt) -> Option<Vec<u8>> {
+            let bits = usize::from(self.bits()?);
+            if !self.admits_big(value) {
+                return None;
+            }
+            let byte_len = bits.div_ceil(8);
+            let encoded = if value.is_negative() {
+                value.add(&bignum::BigInt::from_u64(1).shl_bits(byte_len * 8))
+            } else {
+                value.clone()
+            };
+            let mut bytes = vec![0u8; byte_len];
+            for (word_index, &word) in encoded.magnitude_words().iter().enumerate() {
+                let start = word_index * 8;
+                if start >= byte_len {
+                    break;
+                }
+                let count = (byte_len - start).min(8);
+                bytes[start..start + count].copy_from_slice(&word.to_le_bytes()[..count]);
+            }
+            Some(bytes)
+        }
+
+        /// Decodes `ceil(bits / 8)` little-endian two's-complement bytes into
+        /// the exact semantic value of this concrete width, ignoring any
+        /// padding bits above `bits`.
+        pub fn from_twos_complement_le_bytes(self, bytes: &[u8]) -> Option<bignum::BigInt> {
+            let bits = usize::from(self.bits()?);
+            let byte_len = bits.div_ceil(8);
+            if bytes.len() != byte_len {
+                return None;
+            }
+            let word_count = byte_len.div_ceil(8);
+            let mut words = vec![0u64; word_count];
+            for (word_index, slot) in words.iter_mut().enumerate() {
+                let start = word_index * 8;
+                let count = (byte_len - start).min(8);
+                let mut buf = [0u8; 8];
+                buf[..count].copy_from_slice(&bytes[start..start + count]);
+                *slot = u64::from_le_bytes(buf);
+            }
+            let top_bits = bits % 64;
+            if top_bits != 0 {
+                let last = words.last_mut()?;
+                *last &= (1u64 << top_bits) - 1;
+            }
+            while words.last() == Some(&0) {
+                words.pop();
+            }
+            let raw = bignum::BigInt::from_canonical_words(false, words).ok()?;
+            self.wrap_big(&raw)
         }
     }
 
@@ -1379,22 +1903,28 @@ mod integer_types {
             ))
         }
 
-        /// `2^N`, or `2^(N-1)` when `reduced`, for a parameter width `N`.
+        /// `2^N`, or `2^(N-1)` when `reduced`, for a parameter width or a
+        /// wide concrete width whose endpoint exceeds compact `IntegerValue`.
         fn width_power(integer: IntegerType, reduced: bool) -> Option<Self> {
-            let Some(IntegerWidth::Parameter(parameter)) = integer.width() else {
-                return None;
-            };
-            let width = Self::MathValue {
-                source_type: IntegerType::width_binder(),
-                value: parameter.value,
-            };
-            let count = if reduced {
-                Self::Subtract(
-                    Box::new(width),
-                    Box::new(Self::literal(IntegerValue::Unsigned(1))),
-                )
-            } else {
-                width
+            let count = match integer.width()? {
+                IntegerWidth::Parameter(parameter) => {
+                    let width = Self::MathValue {
+                        source_type: IntegerType::width_binder(),
+                        value: parameter.value,
+                    };
+                    if reduced {
+                        Self::Subtract(
+                            Box::new(width),
+                            Box::new(Self::literal(IntegerValue::Unsigned(1))),
+                        )
+                    } else {
+                        width
+                    }
+                }
+                IntegerWidth::Bits(bits) => {
+                    let exponent = if reduced { bits.checked_sub(1)? } else { bits };
+                    Self::literal(IntegerValue::Unsigned(u128::from(exponent)))
+                }
             };
             Some(Self::ShiftLeft {
                 value: Box::new(Self::literal(IntegerValue::Unsigned(1))),
@@ -1467,11 +1997,12 @@ mod integer_types {
         }
     }
 
-    pub(crate) fn bit_width_mask(bits: u16) -> u128 {
-        if bits == 128 {
-            u128::MAX
-        } else {
-            (1_u128 << bits) - 1
+    pub(crate) fn bit_width_mask(bits: u16) -> Option<u128> {
+        match bits {
+            0 => None,
+            1..=127 => Some((1_u128 << bits) - 1),
+            128 => Some(u128::MAX),
+            _ => None,
         }
     }
 
@@ -3357,7 +3888,7 @@ mod value_ids {
 
 pub use integer_types::{
     IntegerCarrier, IntegerMathLiteral, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue,
-    IntegerWidth, WidthParameter,
+    IntegerWidth, MAXIMUM_FIXED_INTEGER_WIDTH, WidthParameter,
 };
 pub use proof_terms::{MathematicalArgument, ProofFormalScope, ProofTerm, ProofTermField};
 pub use propositions::{Proposition, PropositionContext, PropositionError};
