@@ -515,6 +515,9 @@ pub(crate) struct Prover<'a> {
     /// `Prover`'s fixed facts when `local_only == false` and the search did not
     /// exhaust its step budget.
     contradiction_result: Option<Option<Box<ProofNode>>>,
+    /// Pre-reduced row-echelon basis of this `Prover`'s fixed linear equations,
+    /// built lazily once and shared across `linear_equality` and `linear_order`.
+    linear_system: std::cell::OnceCell<Option<Box<arithmetic::linear::CachedLinearSystem>>>,
     /// Whether a failed goal may split over a disjunctive fact. Guard
     /// contradiction search disables this to avoid re-entering itself.
     case_split: bool,
@@ -1128,6 +1131,7 @@ impl<'a> Prover<'a> {
             bound_facts,
             order_contradiction: std::cell::OnceCell::new(),
             contradiction_result: None,
+            linear_system: std::cell::OnceCell::new(),
             case_split: true,
             remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
             case_combinations_exhausted: false,

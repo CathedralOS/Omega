@@ -232,60 +232,159 @@ impl Row {
     }
 }
 
-/// Reduce the target against the same pivots as the equations. If every atom
-/// cancels, returns `(coefficients, residual)` such that
-/// `target == sum(coefficients[i] * equations[i]) + residual` with whole
-/// equation uses.
-fn combination_with_residual(target: &Form, equations: &[Form]) -> Option<(Vec<i128>, i128)> {
+/// Pre-reduced linear system over a `Prover`'s fixed equation facts.
+pub(in crate::proofs::prove) struct CachedLinearSystem {
+    has_math: bool,
+    values: Vec<usize>,
+    equalities: Vec<Proposition>,
+    has_non_value_equality_subject: bool,
+    equality_value_ids: Vec<ValueId>,
+    equations: Vec<Equation>,
+    basis: Vec<(IntegerMathTerm, Row)>,
+    all_atoms: Vec<IntegerMathTerm>,
+}
+
+impl CachedLinearSystem {
+    fn denoted(
+        &self,
+        context: &PropositionContext,
+        proposition: &Proposition,
+    ) -> Option<Proposition> {
+        if self.equalities.is_empty() {
+            return Some(proposition.clone());
+        }
+        if !self.has_non_value_equality_subject && self.is_bare_unaffected_relation(proposition) {
+            return Some(proposition.clone());
+        }
+        check_value_equality_denotation(context, proposition, self.equalities.iter()).ok()
+    }
+
+    fn is_bare_unaffected_relation(&self, proposition: &Proposition) -> bool {
+        let (left, right) = match proposition {
+            Proposition::LessOrEqual(l, r)
+            | Proposition::LessThan(l, r)
+            | Proposition::Equal(l, r) => (l, r),
+            _ => return false,
+        };
+        let unaffected = |term: &ScalarTerm| match term {
+            ScalarTerm::Value { id, .. } => self.equality_value_ids.binary_search(id).is_err(),
+            ScalarTerm::Integer { .. } => true,
+            _ => false,
+        };
+        unaffected(left) && unaffected(right)
+    }
+
+    fn reduce_target(&self, target: &Form) -> Option<(Vec<i128>, i128)> {
+        if !target
+            .atoms
+            .keys()
+            .all(|atom| self.all_atoms.binary_search(atom).is_ok())
+        {
+            return None;
+        }
+        let mut row = Row {
+            form: target.clone(),
+            uses: vec![0; self.equations.len()],
+        };
+        let mut target_scale: i128 = 1;
+        for (pivot, previous) in &self.basis {
+            let Some(&value) = row.form.atoms.get(pivot) else {
+                continue;
+            };
+            let leading = previous.form.atoms[pivot];
+            let (mut a, mut b) = (leading.unsigned_abs(), value.unsigned_abs());
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            let divisor = i128::try_from(a).ok()?;
+            let scale = leading.checked_div(divisor)?;
+            let subtract = value.checked_div(divisor)?;
+            row.form = row
+                .form
+                .scaled(scale)?
+                .plus(&previous.form, subtract.checked_neg()?)?;
+            target_scale = target_scale.checked_mul(scale)?;
+            for (count, other) in row.uses.iter_mut().zip(&previous.uses) {
+                *count = count
+                    .checked_mul(scale)?
+                    .checked_sub(other.checked_mul(subtract)?)?;
+            }
+        }
+        if !row.form.atoms.is_empty() {
+            return None;
+        }
+        if target_scale == 0 || row.form.constant.checked_rem(target_scale)? != 0 {
+            return None;
+        }
+        let residual = row.form.constant.checked_div(target_scale)?;
+        let divisor = target_scale.checked_neg()?;
+        let coefficients = row
+            .uses
+            .into_iter()
+            .map(|count| {
+                if count.checked_rem(divisor)? == 0 {
+                    count.checked_div(divisor)
+                } else {
+                    None
+                }
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some((coefficients, residual))
+    }
+}
+
+/// Build the upper-triangular row-echelon basis of `equations` once so every
+/// subsequent target query only reduces one row against `basis`.
+fn build_basis(equations: &[Form]) -> Option<Vec<(IntegerMathTerm, Row)>> {
     let mut basis: Vec<(IntegerMathTerm, Row)> = Vec::new();
-    for (index, form) in equations.iter().chain([target]).enumerate() {
+    for (index, form) in equations.iter().enumerate() {
         let mut row = Row {
             form: form.clone(),
-            uses: vec![0; equations.len() + 1],
+            uses: vec![0; equations.len()],
         };
         row.uses[index] = 1;
         for (pivot, previous) in &basis {
             row.eliminate(previous, pivot)?;
         }
-        if index == equations.len() {
-            if !row.form.atoms.is_empty() {
-                return None;
-            }
-            let target_scale = row.uses.pop()?;
-            if target_scale == 0 || row.form.constant.checked_rem(target_scale)? != 0 {
-                return None;
-            }
-            let residual = row.form.constant.checked_div(target_scale)?;
-            let divisor = target_scale.checked_neg()?;
-            let coefficients = row
-                .uses
-                .into_iter()
-                .map(|count| {
-                    if count.checked_rem(divisor)? == 0 {
-                        count.checked_div(divisor)
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Option<Vec<_>>>()?;
-            return Some((coefficients, residual));
-        }
         if let Some((pivot, _)) = row.form.atoms.first_key_value() {
             basis.push((pivot.clone(), row));
         }
     }
-    None
+    Some(basis)
 }
 
-/// Reduce the target against the same pivots as the equations. If it reduces
-/// to zero, its column gives the divisor for the other columns. Only whole
-/// equation uses can be replayed by translation.
+#[cfg(test)]
 fn combination(target: &Form, equations: &[Form]) -> Option<Vec<i128>> {
-    let (coefficients, residual) = combination_with_residual(target, equations)?;
+    let basis = build_basis(equations)?;
+    let mut all_atoms: Vec<IntegerMathTerm> = basis
+        .iter()
+        .flat_map(|(_, row)| row.form.atoms.keys().cloned())
+        .collect();
+    all_atoms.sort();
+    all_atoms.dedup();
+    let zero = literal_term(0)?;
+    let system = CachedLinearSystem {
+        has_math: true,
+        values: Vec::new(),
+        equalities: Vec::new(),
+        has_non_value_equality_subject: false,
+        equality_value_ids: Vec::new(),
+        equations: (0..equations.len())
+            .map(|fact| Equation {
+                left: zero.clone(),
+                right: zero.clone(),
+                fact,
+            })
+            .collect(),
+        basis,
+        all_atoms,
+    };
+    let (coefficients, residual) = system.reduce_target(target)?;
     (residual == 0).then_some(coefficients)
 }
 
 /// One mathematical equation and the fact that supplies its proof.
+#[derive(Clone)]
 struct Equation {
     left: IntegerMathTerm,
     right: IntegerMathTerm,
@@ -393,6 +492,80 @@ impl Prover<'_> {
         ))
     }
 
+    fn linear_system(&self) -> Option<&CachedLinearSystem> {
+        self.linear_system
+            .get_or_init(|| self.build_linear_system().map(Box::new))
+            .as_deref()
+    }
+
+    fn build_linear_system(&self) -> Option<CachedLinearSystem> {
+        let mut count = 0;
+        let mut has_math = false;
+        for fact in &self.facts {
+            match fact.proposition() {
+                Proposition::IntegerMathEqual(..) => has_math = true,
+                Proposition::Equal(..) => {}
+                _ => continue,
+            }
+            count += 1;
+            if count > MAX_EQUATIONS {
+                return None;
+            }
+        }
+        if count == 0 {
+            return None;
+        }
+        let values = self.acyclic_value_equalities();
+        let mut has_non_value_equality_subject = false;
+        let mut equality_value_ids = Vec::with_capacity(values.len());
+        let mut equalities = Vec::with_capacity(values.len());
+        for &index in &values {
+            let prop = self.facts[index].proposition();
+            if let Proposition::Equal(ScalarTerm::Value { id, .. }, _) = prop {
+                equality_value_ids.push(*id);
+            } else {
+                has_non_value_equality_subject = true;
+            }
+            equalities.push(prop.clone());
+        }
+        equality_value_ids.sort_unstable();
+        equality_value_ids.dedup();
+        let denoted = |context: &PropositionContext, proposition: &Proposition| {
+            if equalities.is_empty() {
+                return Some(proposition.clone());
+            }
+            check_value_equality_denotation(context, proposition, equalities.iter()).ok()
+        };
+        let equations = self.linear_equations(&denoted);
+        if equations.is_empty() {
+            return None;
+        }
+        let forms: Vec<Form> = equations
+            .iter()
+            .map(|equation| Form::of(&equation.left)?.plus(&Form::of(&equation.right)?, -1))
+            .collect::<Option<_>>()?;
+        let basis = build_basis(&forms)?;
+        if basis.is_empty() {
+            return None;
+        }
+        let mut all_atoms: Vec<IntegerMathTerm> = basis
+            .iter()
+            .flat_map(|(_, row)| row.form.atoms.keys().cloned())
+            .collect();
+        all_atoms.sort();
+        all_atoms.dedup();
+        Some(CachedLinearSystem {
+            has_math,
+            values,
+            equalities,
+            has_non_value_equality_subject,
+            equality_value_ids,
+            equations,
+            basis,
+            all_atoms,
+        })
+    }
+
     /// `goal`, a fixed integer or mathematical equality, from a linear
     /// combination of the equations among the facts. Value equalities among
     /// the facts are substituted into the goal and every equation first, so
@@ -407,79 +580,57 @@ impl Prover<'_> {
         ) {
             return None;
         }
-        // Limit the matrix and substitution work before constructing any proof.
-        // This optional search runs only when there is a mathematical premise.
-        let mut count = 0;
-        let mut has_math = false;
-        for fact in &self.facts {
-            match fact.proposition() {
-                Proposition::IntegerMathEqual(..) => has_math = true,
-                Proposition::Equal(..) => {}
-                _ => continue,
-            }
-            count += 1;
-            if count > MAX_EQUATIONS {
+        let (transported, left, right, selected, values) = {
+            let system = self.linear_system()?;
+            if !system.has_math {
                 return None;
             }
-        }
-        if !has_math {
-            return None;
-        }
-        let values = self.acyclic_value_equalities();
-        let equalities: Vec<Proposition> = values
-            .iter()
-            .map(|&index| self.facts[index].proposition().clone())
-            .collect();
-        let denoted = |context: &PropositionContext, proposition: &Proposition| {
-            if equalities.is_empty() {
-                return Some(proposition.clone());
+            let transported = system.denoted(self.context, goal)?;
+            let (left, right) = match &transported {
+                Proposition::Equal(left, right)
+                    if left.scalar_type() == right.scalar_type()
+                        && left.scalar_type().as_integer().is_some_and(|integer| {
+                            integer.carrier() == IntegerCarrier::Fixed && !integer.is_address()
+                        }) =>
+                {
+                    (
+                        IntegerMathTerm::embed(left.clone())?,
+                        IntegerMathTerm::embed(right.clone())?,
+                    )
+                }
+                Proposition::IntegerMathEqual(left, right) => (left.clone(), right.clone()),
+                _ => return None,
+            };
+            let target = Form::of(&left)?.plus(&Form::of(&right)?, -1)?;
+            if target.is_zero() {
+                return None;
             }
-            check_value_equality_denotation(context, proposition, equalities.iter()).ok()
+            let (coefficients, residual) = system.reduce_target(&target)?;
+            if residual != 0 {
+                return None;
+            }
+            let steps = coefficients
+                .iter()
+                .try_fold(0u128, |sum, c| sum.checked_add(c.unsigned_abs()))?;
+            if steps == 0 || steps > MOST_STEPS {
+                return None;
+            }
+            let selected: Vec<(Equation, i128)> = system
+                .equations
+                .iter()
+                .zip(coefficients)
+                .filter(|(_, coefficient)| *coefficient != 0)
+                .map(|(equation, coefficient)| (equation.clone(), coefficient))
+                .collect();
+            (transported, left, right, selected, system.values.clone())
         };
-        let transported = denoted(self.context, goal)?;
-        let (left, right) = match &transported {
-            Proposition::Equal(left, right)
-                if left.scalar_type() == right.scalar_type()
-                    && left.scalar_type().as_integer().is_some_and(|integer| {
-                        integer.carrier() == IntegerCarrier::Fixed && !integer.is_address()
-                    }) =>
-            {
-                (
-                    IntegerMathTerm::embed(left.clone())?,
-                    IntegerMathTerm::embed(right.clone())?,
-                )
-            }
-            Proposition::IntegerMathEqual(left, right) => (left.clone(), right.clone()),
-            _ => return None,
-        };
-        let target = Form::of(&left)?.plus(&Form::of(&right)?, -1)?;
-        if target.is_zero() {
-            return None;
-        }
-        let equations = self.linear_equations(&denoted);
-        if equations.is_empty() {
-            return None;
-        }
-        let forms: Vec<Form> = equations
-            .iter()
-            .map(|equation| Form::of(&equation.left)?.plus(&Form::of(&equation.right)?, -1))
-            .collect::<Option<_>>()?;
-        let coefficients = combination(&target, &forms)?;
-        let steps = coefficients
-            .iter()
-            .try_fold(0u128, |sum, c| sum.checked_add(c.unsigned_abs()))?;
-        if steps == 0 || steps > MOST_STEPS {
-            return None;
-        }
-        let mut used = Vec::new();
-        for (equation, coefficient) in equations.iter().zip(coefficients) {
-            if coefficient != 0 {
-                used.push((
-                    equation,
-                    coefficient,
-                    self.linear_premise(equation, &values)?,
-                ));
-            }
+        let mut used = Vec::with_capacity(selected.len());
+        for (equation, coefficient) in &selected {
+            used.push((
+                equation,
+                *coefficient,
+                self.linear_premise(equation, &values)?,
+            ));
         }
         let forward = self.linear_chain(&left, &right, &used, 1, false)?;
         let backward = self.linear_chain(&right, &left, &used, -1, false)?;
@@ -537,81 +688,56 @@ impl Prover<'_> {
             Proposition::LessThan(..) | Proposition::IntegerMathLessThan(..) => true,
             _ => return None,
         };
-        let mut count = 0;
-        for fact in &self.facts {
-            if matches!(
-                fact.proposition(),
-                Proposition::IntegerMathEqual(..) | Proposition::Equal(..)
-            ) {
-                count += 1;
-                if count > MAX_EQUATIONS {
+        let (transported, left, right, selected, values) = {
+            let system = self.linear_system()?;
+            let transported = system.denoted(self.context, goal)?;
+            let (left, right) = match &transported {
+                Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right)
+                    if left.scalar_type() == right.scalar_type()
+                        && left.scalar_type().as_integer().is_some_and(|integer| {
+                            integer.carrier() == IntegerCarrier::Fixed && !integer.is_address()
+                        }) =>
+                {
+                    (
+                        IntegerMathTerm::embed(left.clone())?,
+                        IntegerMathTerm::embed(right.clone())?,
+                    )
+                }
+                Proposition::IntegerMathLessOrEqual(left, right)
+                | Proposition::IntegerMathLessThan(left, right) => (left.clone(), right.clone()),
+                _ => return None,
+            };
+            let target = Form::of(&left)?.plus(&Form::of(&right)?, -1)?;
+            let (coefficients, residual) = system.reduce_target(&target)?;
+            if strict {
+                if residual >= 0 {
                     return None;
                 }
-            }
-        }
-        if count == 0 {
-            return None;
-        }
-        let values = self.acyclic_value_equalities();
-        let equalities: Vec<Proposition> = values
-            .iter()
-            .map(|&index| self.facts[index].proposition().clone())
-            .collect();
-        let denoted = |context: &PropositionContext, proposition: &Proposition| {
-            if equalities.is_empty() {
-                return Some(proposition.clone());
-            }
-            check_value_equality_denotation(context, proposition, equalities.iter()).ok()
-        };
-        let transported = denoted(self.context, goal)?;
-        let (left, right) = match &transported {
-            Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right)
-                if left.scalar_type() == right.scalar_type()
-                    && left.scalar_type().as_integer().is_some_and(|integer| {
-                        integer.carrier() == IntegerCarrier::Fixed && !integer.is_address()
-                    }) =>
-            {
-                (
-                    IntegerMathTerm::embed(left.clone())?,
-                    IntegerMathTerm::embed(right.clone())?,
-                )
-            }
-            Proposition::IntegerMathLessOrEqual(left, right)
-            | Proposition::IntegerMathLessThan(left, right) => (left.clone(), right.clone()),
-            _ => return None,
-        };
-        let target = Form::of(&left)?.plus(&Form::of(&right)?, -1)?;
-        let equations = self.linear_equations(&denoted);
-        if equations.is_empty() {
-            return None;
-        }
-        let forms: Vec<Form> = equations
-            .iter()
-            .map(|equation| Form::of(&equation.left)?.plus(&Form::of(&equation.right)?, -1))
-            .collect::<Option<_>>()?;
-        let (coefficients, residual) = combination_with_residual(&target, &forms)?;
-        if strict {
-            if residual >= 0 {
+            } else if residual > 0 {
                 return None;
             }
-        } else if residual > 0 {
-            return None;
-        }
-        let steps = coefficients
-            .iter()
-            .try_fold(0u128, |sum, c| sum.checked_add(c.unsigned_abs()))?;
-        if steps == 0 || steps > MOST_STEPS {
-            return None;
-        }
-        let mut used = Vec::new();
-        for (equation, coefficient) in equations.iter().zip(coefficients) {
-            if coefficient != 0 {
-                used.push((
-                    equation,
-                    coefficient,
-                    self.linear_premise(equation, &values)?,
-                ));
+            let steps = coefficients
+                .iter()
+                .try_fold(0u128, |sum, c| sum.checked_add(c.unsigned_abs()))?;
+            if steps == 0 || steps > MOST_STEPS {
+                return None;
             }
+            let selected: Vec<(Equation, i128)> = system
+                .equations
+                .iter()
+                .zip(coefficients)
+                .filter(|(_, coefficient)| *coefficient != 0)
+                .map(|(equation, coefficient)| (equation.clone(), coefficient))
+                .collect();
+            (transported, left, right, selected, system.values.clone())
+        };
+        let mut used = Vec::with_capacity(selected.len());
+        for (equation, coefficient) in &selected {
+            used.push((
+                equation,
+                *coefficient,
+                self.linear_premise(equation, &values)?,
+            ));
         }
         let proof = self.linear_chain(&left, &right, &used, 1, strict)?;
         let proof = match &transported {
