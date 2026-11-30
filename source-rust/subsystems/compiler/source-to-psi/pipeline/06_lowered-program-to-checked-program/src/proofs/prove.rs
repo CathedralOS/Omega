@@ -59,19 +59,12 @@ use semantic_vocabulary::{
     ScalarTerm, ScalarType, ValueId,
 };
 
-#[path = "prove/counterexample.rs"]
 mod counterexample;
-#[path = "prove/float_integer.rs"]
 mod float_integer;
-#[path = "prove/float_meaning.rs"]
 mod float_meaning;
-#[path = "prove/ieee_float_order.rs"]
 mod ieee_float_order;
-#[path = "prove/linear.rs"]
 mod linear;
-#[path = "prove/mathematical_bounds.rs"]
 mod mathematical_bounds;
-#[path = "prove/premise_order/mod.rs"]
 mod premise_order;
 pub(crate) use premise_order::{CounterexampleSubject, OrderCounterexample};
 mod arithmetic_images;
@@ -79,18 +72,14 @@ mod bounds;
 mod comparison;
 mod fact_tables;
 mod order;
-#[path = "prove/ranges.rs"]
 mod ranges;
-#[path = "prove/reach.rs"]
 mod reach;
 mod splitting;
 mod structural;
 #[cfg(test)]
-#[path = "prove/tests.rs"]
 mod tests;
 mod translation;
 mod transport;
-#[path = "prove/widths.rs"]
 mod widths;
 pub use fact_tables::ProofSearchActivity;
 #[cfg(test)]
