@@ -36,6 +36,7 @@ use {compiler_psi_to_native}/emit_arm64.omg as a64;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 use {omega}/language/core/filesystem_authority.omg as fsauth;
+use diagnostics.omg as diag;
 
 // --- Hosted Targets & Build Error Codes ---
 
@@ -1221,4 +1222,250 @@ public machine cli_host_write_file(path: @[u8] in |fshost|::Path, bytes: @[u8]) 
 blocks
 reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation {
     block |fs|::Filesystem::write_all(path, bytes)
+}
+
+// --- M22 Diagnostic-Wired CLI Check (`cli_check_source_diag`) ---
+
+public machine cli_check_source_diag(
+    file_name: @[u8],
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    diag_out: @mutable |diag|::DiagBuffer
+) -> bool {
+    diag_out.len = 0;
+    diag_out.ok = false;
+    transition cli_check_source(src, ts, prog, ir, cs) {
+        true -> true,
+        _ -> render_err(file_name, src, ts, prog, ir, cs, diag_out)
+    }
+    machine render_err(
+        file_name: @[u8],
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        cs: @|chk|::CheckState,
+        diag_out: @mutable |diag|::DiagBuffer
+    ) -> bool {
+        let code: u8 = match cs.err_kind != 0 {
+            true -> cs.err_kind,
+            _ -> match ir.err_kind != 0 {
+                true -> ir.err_kind,
+                _ -> match prog.err_kind != 0 { true -> prog.err_kind, _ -> 6 }
+            }
+        };
+        let pos: u64 = match cs.err_kind != 0 {
+            true -> cs.err_pos,
+            _ -> match ir.err_kind != 0 {
+                true -> ir.err_pos,
+                _ -> match !prog.ok {
+                    true -> prog.err_pos,
+                    _ -> match !ts.ok { true -> ts.err_pos, _ -> 0 }
+                }
+            }
+        };
+        let _ok: bool = |diag|::format_diagnostic(file_name, src, pos, 1, code, diag_out);
+        false
+    }
+}
+
+// --- M22 Parallel Package Wave Scheduler (`PackageJobQueue` + `WorkerExecutor`) ---
+
+public const MAX_PKG_JOBS: u64 = 64;
+
+public const JOB_PENDING: u8 = 0;
+public const JOB_DONE: u8    = 1;
+public const JOB_FAILED: u8  = 2;
+
+public const WAVE_READY: u8     = 1;
+public const WAVE_COMPLETE: u8  = 2;
+public const WAVE_CYCLE_ERR: u8 = 3;
+
+public data PackageJobQueue {
+    dirty: u8;
+    count: u64;
+    pkg_id: [u32; 64];
+    dep_mask: [u64; 64]; // Bit `k` set => job `k` must finish before this job
+    state: [u8; 64];     // JOB_PENDING / JOB_DONE / JOB_FAILED
+    done_mask: u64;      // Bitmask of completed jobs
+    ok: bool;
+}
+
+public data WaveBatch [copy] {
+    status: u8;          // WAVE_READY / WAVE_COMPLETE / WAVE_CYCLE_ERR
+    count: u64;          // Number of ready jobs in this wave
+    jobs: [u8; 64];      // Ready job indices in deterministic order
+    wave_mask: u64;      // Bitmask of jobs in this wave
+}
+
+public machine reset_job_queue(q: @mutable PackageJobQueue) {
+    let was_dirty: bool = q.dirty != 0;
+    let lim: u64 = q.count;
+    q.dirty = 0;
+    q.count = 0;
+    q.done_mask = 0;
+    q.ok = true;
+    match was_dirty {
+        true -> zero_jobs(q, 0, lim),
+        _ -> {}
+    };
+
+    machine zero_jobs(q: @mutable PackageJobQueue, i: u64, lim: u64) {
+        transition i < lim && i < 64 {
+            true -> step_z(q, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_z(q: @mutable PackageJobQueue, i: u64, lim: u64)
+    requires i < 64 {
+        q.pkg_id[i] = 0;
+        q.dep_mask[i] = 0;
+        q.state[i] = 0;
+        transition { _ -> zero_jobs(q, i + 1, lim) }
+    }
+}
+
+public machine enqueue_pkg_job(q: @mutable PackageJobQueue, pkg_id: u32, dep_mask: u64) -> bool {
+    let idx: u64 = q.count;
+    transition idx < 64 {
+        true -> wr_job(q, idx, pkg_id, dep_mask),
+        _ -> fail_q(q)
+    }
+    machine wr_job(q: @mutable PackageJobQueue, idx: u64, pkg_id: u32, dep_mask: u64) -> bool
+    requires idx < 64 {
+        q.dirty = 1;
+        q.pkg_id[idx] = pkg_id;
+        q.dep_mask[idx] = dep_mask;
+        q.state[idx] = JOB_PENDING;
+        q.count = idx + 1;
+        q.ok = true;
+        true
+    }
+    machine fail_q(q: @mutable PackageJobQueue) -> bool {
+        q.ok = false;
+        false
+    }
+}
+
+public machine job_bit(idx: u64) -> u64 {
+    transition idx < 64 {
+        true -> (1u64 << (idx as u64)),
+        _ -> 0
+    }
+}
+
+// Compute the next maximally-parallel ready wave. Rejects cycles with `WAVE_CYCLE_ERR`.
+public machine schedule_next_wave(q: @PackageJobQueue) -> WaveBatch {
+    let mutable batch: WaveBatch;
+    batch.status = WAVE_COMPLETE;
+    batch.count = 0;
+    batch.wave_mask = 0;
+    let pending: u64 = scan(q, @mutable batch, 0, 0);
+    batch.status = match batch.count > 0 {
+        true -> WAVE_READY,
+        _ -> match pending > 0 { true -> WAVE_CYCLE_ERR, _ -> WAVE_COMPLETE }
+    };
+    batch
+
+    machine scan(q: @PackageJobQueue, batch: @mutable WaveBatch, i: u64, pending: u64) -> u64 {
+        transition i < q.count && i < 64 {
+            true -> step(q, batch, i, pending),
+            _ -> pending
+        }
+    }
+    machine step(q: @PackageJobQueue, batch: @mutable WaveBatch, i: u64, pending: u64) -> u64
+    requires i < 64 {
+        let is_pend: bool = q.state[i] == JOB_PENDING;
+        let next_pend: u64 = match is_pend && pending < 64 { true -> pending + 1, _ -> pending };
+        let ready: bool = is_pend && ((q.dep_mask[i] & (~q.done_mask)) == 0);
+        match ready {
+            true -> push_ready(batch, i),
+            _ -> {}
+        };
+        transition { _ -> scan(q, batch, i + 1, next_pend) }
+    }
+    machine push_ready(batch: @mutable WaveBatch, i: u64)
+    requires i < 64 {
+        let c: u64 = batch.count;
+        match c < 64 {
+            true -> wr_r(batch, c, i),
+            _ -> {}
+        };
+    }
+    machine wr_r(batch: @mutable WaveBatch, c: u64, i: u64)
+    requires c < 64, i < 64 {
+        batch.jobs[c] = i as u8;
+        batch.count = c + 1;
+        batch.wave_mask = batch.wave_mask | job_bit(i);
+    }
+}
+
+public machine mark_wave_complete(q: @mutable PackageJobQueue, wave_mask: u64) {
+    q.done_mask = q.done_mask | wave_mask;
+    walk(q, wave_mask, 0);
+    machine walk(q: @mutable PackageJobQueue, mask: u64, i: u64) {
+        transition i < q.count && i < 64 {
+            true -> step(q, mask, i),
+            _ -> {}
+        }
+    }
+    machine step(q: @mutable PackageJobQueue, mask: u64, i: u64)
+    requires i < 64 {
+        match (mask & job_bit(i)) != 0 {
+            true -> { q.state[i] = JOB_DONE; },
+            _ -> {}
+        };
+        transition { _ -> walk(q, mask, i + 1) }
+    }
+}
+
+// Pluggable executor trait: SequentialExecutor today, zero-change ThreadPoolExecutor
+// drop-in once `{system}` exposes OS threads.
+public trait WorkerExecutor {
+    machine execute_wave(q: @mutable PackageJobQueue, batch: @WaveBatch) -> u64;
+}
+
+public SequentialExecutor satisfies WorkerExecutor {
+    machine execute_wave(q: @mutable PackageJobQueue, batch: @WaveBatch) -> u64 {
+        transition batch.status == WAVE_READY {
+            true -> do_seq(q, batch),
+            _ -> 0
+        }
+        machine do_seq(q: @mutable PackageJobQueue, batch: @WaveBatch) -> u64 {
+            mark_wave_complete(q, batch.wave_mask);
+            batch.count
+        }
+    }
+}
+
+// Run all waves to completion using `SequentialExecutor` (satisfies `WorkerExecutor`).
+// Returns wave count (>0) on success, 0 on cycle.
+public machine run_package_waves(q: @mutable PackageJobQueue) -> u64 {
+    walk(q, 0)
+    machine walk(q: @mutable PackageJobQueue, waves: u64) -> u64 {
+        transition waves < 64 {
+            true -> step(q, waves),
+            _ -> 0
+        }
+    }
+    machine step(q: @mutable PackageJobQueue, waves: u64) -> u64
+    requires waves < 64 {
+        let batch: WaveBatch = schedule_next_wave(q);
+        transition batch.status {
+            1 -> run_one(q, @batch, waves), // WAVE_READY
+            2 -> waves,                     // WAVE_COMPLETE
+            _ -> 0                          // WAVE_CYCLE_ERR
+        }
+    }
+    machine run_one(q: @mutable PackageJobQueue, batch: @WaveBatch, waves: u64) -> u64
+    requires waves < 64 {
+        let ran: u64 = SequentialExecutor::execute_wave(q, batch);
+        transition ran > 0 {
+            true -> walk(q, waves + 1),
+            _ -> 0
+        }
+    }
 }

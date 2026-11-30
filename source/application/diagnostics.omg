@@ -1,0 +1,445 @@
+/*
+Mechanism (Notes Last Updated: 2026-11-30)
+
+This file implements MARK III's human-readable diagnostics renderer
+(`RC-DIAGNOSTICS`, `application/diagnostics.omg`).
+
+It provides:
+  - `resolve_line_col(src, byte_pos) -> LineSpan`: zero-allocation O(N) scan
+    mapping any source byte offset to 1-based `(line, col)` plus exact
+    `(line_start, line_len)` covering both LF (`\n`) and CRLF (`\r\n`).
+  - `chk_message(code: u8) -> @[u8]`: complete human-readable diagnostic table
+    covering every `CHK_*` code from `0..=181`.
+  - `format_diagnostic(...)`: renders `file.omg:line:col: error[E<num>]: <msg>`
+    followed by the source line and `^^^` caret underline into a caller-owned
+    `DiagBuffer` (1024 B).
+  - `print_diagnostic(...)`: leaf console printer using `{system}/console.omg`.
+*/
+
+/*
+Scope Boundary
+
+Owns ONLY source line/column resolution, `CHK_*` error text mapping, diagnostic
+buffer formatting, and leaf console printing. Adds 0 bytes to `CheckState` and
+`CfgStates`.
+*/
+
+/*
+Provenance
+
+Part of MARK III Tier 4 Milestone M22
+(`wiki/drafts/designs/mark3/27_m22_diagnostics_unwind_parallel.md`).
+*/
+
+use {omega}/language/core/process_authority.omg;
+use {system}/console.omg;
+
+public data LineSpan [copy] {
+    line: u32;
+    col: u16;
+    line_start: u64;
+    line_len: u64;
+}
+
+public data DiagBuffer {
+    bytes: [u8; 1024];
+    len: u64;
+    ok: bool;
+}
+
+// --- Zero-Allocation Byte-Offset -> Line/Col Resolver (LF & CRLF) ---
+
+public machine resolve_line_col(src: @[u8], byte_pos: u64) -> LineSpan {
+    let tgt: u64 = match byte_pos <= src.length { true -> byte_pos, _ -> src.length };
+    walk(src, 0, 1, 1, 0, tgt)
+
+    machine walk(src: @[u8], p: u64, ln: u32, cl: u16, lstart: u64, tgt: u64) -> LineSpan
+    requires tgt <= src.length {
+        transition p < tgt {
+            true -> step(src, p, ln, cl, lstart, tgt),
+            _ -> find_end(src, p, ln, cl, lstart)
+        }
+    }
+    machine step(src: @[u8], p: u64, ln: u32, cl: u16, lstart: u64, tgt: u64) -> LineSpan
+    requires tgt <= src.length, p < tgt {
+        let b: u8 = src[p];
+        let next_ln: u32 = match ln < 4294967295 { true -> ln + 1, _ -> ln };
+        let next_cl: u16 = match cl < 65535 { true -> cl + 1, _ -> cl };
+        transition {
+            b == 10 -> walk(src, p + 1, next_ln, 1, p + 1, tgt),
+            b == 13 && p + 1 < tgt && src[p + 1] == 10 -> walk(src, p + 2, next_ln, 1, p + 2, tgt),
+            b == 13 -> walk(src, p + 1, next_ln, 1, p + 1, tgt),
+            _ -> walk(src, p + 1, ln, next_cl, lstart, tgt)
+        }
+    }
+    machine find_end(src: @[u8], p: u64, ln: u32, cl: u16, lstart: u64) -> LineSpan {
+        scan_eol(src, p, ln, cl, lstart)
+    }
+    machine scan_eol(src: @[u8], p: u64, ln: u32, cl: u16, lstart: u64) -> LineSpan {
+        transition p < src.length {
+            true -> chk_eol(src, p, ln, cl, lstart),
+            _ -> make_span(ln, cl, lstart, p)
+        }
+    }
+    machine chk_eol(src: @[u8], p: u64, ln: u32, cl: u16, lstart: u64) -> LineSpan
+    requires p < src.length {
+        let b: u8 = src[p];
+        transition b == 10 || b == 13 {
+            true -> make_span(ln, cl, lstart, p),
+            _ -> scan_eol(src, p + 1, ln, cl, lstart)
+        }
+    }
+    machine make_span(ln: u32, cl: u16, lstart: u64, lend: u64) -> LineSpan {
+        let llen: u64 = match lend >= lstart { true -> (lend - lstart), _ -> 0 };
+        LineSpan { line: ln, col: cl, line_start: lstart, line_len: llen }
+    }
+}
+
+// --- Complete `CHK_*` Diagnostic Message Table (0..=181) ---
+
+public machine chk_message(code: u8) -> @[u8] {
+    transition code {
+        0   -> "no error",
+        1   -> "read of uninitialized place",
+        2   -> "write to immutable place",
+        3   -> "constant out of target integer range",
+        4   -> "integer addition may overflow",
+        5   -> "integer subtraction may underflow",
+        6   -> "malformed lowered IR",
+        7   -> "callee requires precondition not proved",
+        8   -> "array or slice index out of bounds",
+        9   -> "conflicting active borrow on place",
+        10  -> "division or remainder by zero not ruled out",
+        11  -> "shift amount out of valid bit width",
+        12  -> "variant tag mismatch on payload access",
+        13  -> "non-exhaustive transition or match",
+        14  -> "ensures postcondition not proved",
+        15  -> "Never-typed expression cannot return normally",
+        16  -> "use of place after move",
+        17  -> "linear resource not consumed before exit",
+        18  -> "inconsistent linear consumption across branches",
+        19  -> "read through write-only borrow",
+        20  -> "required loan restoration missing",
+        21  -> "inconsistent restoration state across branches",
+        22  -> "borrow of local storage escapes scope",
+        23  -> "lifetime constraint mismatch",
+        24  -> "copy type contains non-copy field",
+        25  -> "generic argument arity mismatch",
+        26  -> "generic trait or domain bound not satisfied",
+        27  -> "cyclic type alias definition",
+        28  -> "monomorphization recursion depth exceeded",
+        29  -> "invalid integer bit width",
+        30  -> "integer bit width exceeds target limit",
+        31  -> "cannot infer generic type argument",
+        32  -> "type equality proof failed",
+        33  -> "trait implementation missing required operation",
+        34  -> "duplicate operation in trait or implementation",
+        35  -> "trait operation signature mismatch",
+        36  -> "trait operation contract mismatch",
+        37  -> "trait implementation does not satisfy requirement",
+        38  -> "open boundary contract cannot be satisfied",
+        39  -> "unbound boundary service",
+        40  -> "direct call to boundary service forbidden",
+        41  -> "callee reaches service not declared by caller",
+        42  -> "callee may crash without caller crashes clause",
+        43  -> "callee suspends without caller suspends clause",
+        44  -> "callee blocks without caller blocks clause",
+        45  -> "callee invokes foreign code without invokes clause",
+        46  -> "missing call-site effect acknowledgement",
+        47  -> "linear resource leaked on crash path",
+        48  -> "trait implementation effect refinement violation",
+        49  -> "domain predicate not proved",
+        50  -> "conflicting domain qualifications",
+        51  -> "domain qualification mismatch",
+        52  -> "domain cleanup obligation failed",
+        53  -> "termination measure not proved non-negative",
+        54  -> "termination measure does not strictly decrease",
+        55  -> "terminating machine calls non-terminating callee",
+        56  -> "recursive machine missing termination measure",
+        57  -> "erased proof value flows into runtime code",
+        58  -> "mathematical type used in runtime position",
+        59  -> "theorem obligation not proved",
+        60  -> "lemma precondition not proved",
+        61  -> "induction step proof failed",
+        62  -> "quantifier instantiation or proof failed",
+        63  -> "invalid atomic memory ordering",
+        64  -> "atomic multiplicity contract violated",
+        65  -> "access policy denied operation",
+        66  -> "unsafe operation not admitted by build plan",
+        67  -> "storage extent conservation violated",
+        68  -> "worst-case stack usage budget exceeded",
+        69  -> "work bound budget exceeded",
+        70  -> "invalid storage layout plan",
+        71  -> "recast size or alignment geometry mismatch",
+        72  -> "recast exposes uninitialized padding bytes",
+        73  -> "recast may produce invalid bit pattern",
+        74  -> "recast lacks required authority",
+        75  -> "byte view access out of bounds",
+        76  -> "wire decode not proved total",
+        77  -> "unknown hosted target in build configuration",
+        78  -> "duplicate ProgramEntry binding for target",
+        79  -> "missing ProgramEntry binding for selected target",
+        80  -> "Wrapping domain forbidden on floating-point type",
+        81  -> "floating-point value not proved finite",
+        82  -> "float-to-integer conversion out of range",
+        83  -> "floating-point division by zero not ruled out",
+        84  -> "floating-point type mismatch",
+        85  -> "SIMD lane index out of bounds",
+        86  -> "SIMD vector shape mismatch",
+        87  -> "SIMD memory access alignment not proved",
+        88  -> "SIMD slice access out of bounds",
+        90  -> "open callable value cannot escape to runtime",
+        91  -> "callable contract refinement violation",
+        92  -> "callable capture not closed",
+        93  -> "existential some return type not uniform",
+        94  -> "explicit type argument forbidden for some parameter",
+        95  -> "existential witness type mismatch",
+        96  -> "opened existential witness escapes scope",
+        97  -> "stale existential witness opening",
+        98  -> "const evaluation is not hermetic",
+        99  -> "const evaluation exceeded step budget",
+        100 -> "const result type is not copy",
+        101 -> "const value is not materializable at runtime",
+        102 -> "invalid reflection selector",
+        103 -> "reflection target violates visibility",
+        104 -> "witnessed loan mutated while active",
+        105 -> "lender domain invariant not restored",
+        106 -> "address operation allowed in proof-only context",
+        107 -> "alignment query on possibly empty slice",
+        108 -> "address arithmetic bound overflow",
+        109 -> "code_layout requires compile-time constant machine",
+        110 -> "active loan cannot cross suspension point",
+        111 -> "suspension affinity contract violated",
+        112 -> "carry across suspension forbidden for type",
+        113 -> "task lacks required authority",
+        114 -> "task execution plan mismatch",
+        115 -> "activation claim ordering violation",
+        116 -> "activation claim bound exceeded",
+        117 -> "run custody obligation violated",
+        118 -> "DMA buffer confinement violated",
+        119 -> "DMA memory ordering role mismatch",
+        120 -> "content projection out of bounds",
+        121 -> "content extent conservation violated",
+        122 -> "storage growth not proved bounded",
+        123 -> "invalid input result contract",
+        124 -> "invalid entry stack configuration",
+        125 -> "entry stack worst-case usage exceeded",
+        126 -> "unknown inline assembly opcode",
+        127 -> "inline assembly clobber list mismatch",
+        128 -> "inline assembly register not initialized",
+        129 -> "inline assembly violates floating-point control state",
+        130 -> "hardware materialization split invalid",
+        131 -> "hardware validator must be pure",
+        132 -> "interrupt mask authority required",
+        133 -> "interrupt acknowledgement custody violated",
+        134 -> "invalid UEFI image configuration",
+        135 -> "foreign binding uses retired via syntax",
+        136 -> "invalid foreign binding declaration",
+        137 -> "dereference of inert foreign pointer forbidden",
+        138 -> "opaque foreign type is unbound",
+        139 -> "opaque foreign type must be inert",
+        140 -> "invalid foreign callback slot",
+        141 -> "foreign callback re-entrancy cycle detected",
+        142 -> "assumed contract feature has been removed",
+        143 -> "duplicate external root registration",
+        144 -> "external root memory fence missing",
+        145 -> "application processor lifecycle violation",
+        146 -> "state plan footprint exceeds budget",
+        147 -> "state plan clobber set violation",
+        148 -> "invalid package identity key",
+        149 -> "invalid lockfile format version",
+        150 -> "stale lockfile input digest",
+        151 -> "lockfile contains assumed binding",
+        152 -> "invalid lockfile control state",
+        153 -> "package dependency graph contains cycle",
+        154 -> "package dependency version conflict",
+        155 -> "package exceeds declared reach ceiling",
+        156 -> "carried type violates package boundary",
+        157 -> "package resolver security policy violation",
+        158 -> "unreviewed dependency blocked before execution",
+        159 -> "native and Psi test comparison mismatch",
+        160 -> "W^X executable placement state violation",
+        161 -> "invalid or mismatched macOS bundle identifier",
+        162 -> "physical authority containment violated",
+        163 -> "invalid OCREQ v1 frame header or bounds",
+        164 -> "excluded behavior invoked",
+        165 -> "invalid optimization pass selection",
+        166 -> "invalid boundary shape",
+        167 -> "invalid quotient type invariant",
+        168 -> "classical proof rule not admitted",
+        169 -> "proof kernel prefix order violated",
+        170 -> "proof kernel strict positivity violated",
+        171 -> "proof kernel step ceiling exceeded",
+        172 -> "Psi module failed admission verification",
+        173 -> "structural predicate not in canonical form",
+        174 -> "arena slab capacity exceeded",
+        175 -> "arena slab conservation invariant violated",
+        176 -> "Psi summary ABI mismatch",
+        177 -> "Psi summary content hash mismatch",
+        178 -> "unresolved symbol during Psi link",
+        179 -> "executable image section overflow",
+        180 -> "build dependency graph contains cycle",
+        181 -> "invalid host filesystem path",
+        _   -> "unknown compiler diagnostic code"
+    }
+}
+
+// --- Diagnostic Formatter (`file.omg:line:col: error[E<num>]: <msg>` + line + `^^^`) ---
+
+machine diag_push_u8(buf: @mutable DiagBuffer, b: u8) -> bool {
+    transition buf.len < 1024 {
+        true -> wr(buf, b),
+        _ -> false
+    }
+    machine wr(buf: @mutable DiagBuffer, b: u8) -> bool
+    requires buf.len < 1024 {
+        buf.bytes[buf.len] = b;
+        buf.len = buf.len + 1;
+        true
+    }
+}
+
+machine diag_push_slice(buf: @mutable DiagBuffer, s: @[u8]) -> bool {
+    walk(buf, s, 0)
+    machine walk(buf: @mutable DiagBuffer, s: @[u8], i: u64) -> bool {
+        transition i < s.length {
+            true -> step(buf, s, i),
+            _ -> true
+        }
+    }
+    machine step(buf: @mutable DiagBuffer, s: @[u8], i: u64) -> bool
+    requires i < s.length {
+        transition diag_push_u8(buf, s[i]) {
+            true -> walk(buf, s, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine diag_push_subslice(buf: @mutable DiagBuffer, s: @[u8], start: u64, len: u64) -> bool {
+    walk(buf, s, start, len, 0)
+    machine walk(buf: @mutable DiagBuffer, s: @[u8], start: u64, len: u64, i: u64) -> bool {
+        transition i < len && start <= s.length && i < s.length - start {
+            true -> step(buf, s, start, len, i),
+            _ -> true
+        }
+    }
+    machine step(buf: @mutable DiagBuffer, s: @[u8], start: u64, len: u64, i: u64) -> bool
+    requires start <= s.length, i < s.length - start {
+        transition diag_push_u8(buf, s[start + i]) {
+            true -> walk(buf, s, start, len, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine diag_push_u64(buf: @mutable DiagBuffer, v: u64) -> bool {
+    let mutable digits: [u8; 20];
+    let n: u64 = extract(v, @mutable digits, 0);
+    emit_rev(buf, @digits, n)
+
+    machine extract(rem: u64, d: @mutable [u8; 20], n: u64) -> u64 {
+        transition n < 20 {
+            true -> step_e(rem, d, n),
+            _ -> n
+        }
+    }
+    machine step_e(rem: u64, d: @mutable [u8; 20], n: u64) -> u64
+    requires n < 20 {
+        d[n] = (48 + (rem % 10)) as u8;
+        let q: u64 = rem / 10;
+        transition q > 0 {
+            true -> extract(q, d, n + 1),
+            _ -> (n + 1)
+        }
+    }
+    machine emit_rev(buf: @mutable DiagBuffer, d: @[u8; 20], rem: u64) -> bool {
+        transition rem > 0 && rem <= 20 {
+            true -> step_r(buf, d, rem - 1),
+            _ -> true
+        }
+    }
+    machine step_r(buf: @mutable DiagBuffer, d: @[u8; 20], idx: u64) -> bool
+    requires idx < 20 {
+        transition diag_push_u8(buf, d[idx]) {
+            true -> emit_rev(buf, d, idx),
+            _ -> false
+        }
+    }
+}
+
+machine diag_push_repeat(buf: @mutable DiagBuffer, b: u8, count: u64) -> bool {
+    walk(buf, b, count)
+    machine walk(buf: @mutable DiagBuffer, b: u8, left: u64) -> bool {
+        transition left > 0 {
+            true -> step(buf, b, left),
+            _ -> true
+        }
+    }
+    machine step(buf: @mutable DiagBuffer, b: u8, left: u64) -> bool
+    requires left > 0 {
+        transition diag_push_u8(buf, b) {
+            true -> walk(buf, b, left - 1),
+            _ -> false
+        }
+    }
+}
+
+public machine format_diagnostic(
+    file_name: @[u8],
+    src: @[u8],
+    byte_pos: u64,
+    span_len: u64,
+    err_code: u8,
+    out: @mutable DiagBuffer
+) -> bool {
+    out.len = 0;
+    out.ok = false;
+    let sp: LineSpan = resolve_line_col(src, byte_pos);
+    let msg: @[u8] = chk_message(err_code);
+    let carets: u64 = match span_len == 0 {
+        true -> 1,
+        _ -> match span_len <= 64 { true -> span_len, _ -> 64 }
+    };
+    let spaces: u64 = match sp.col > 1 { true -> ((sp.col - 1) as u64), _ -> 0 };
+    let line_cap: u64 = match sp.line_len <= 256 { true -> sp.line_len, _ -> 256 };
+    let ok: bool = diag_push_slice(out, file_name)
+        && diag_push_u8(out, 58)                        // ':'
+        && diag_push_u64(out, sp.line as u64)
+        && diag_push_u8(out, 58)                        // ':'
+        && diag_push_u64(out, sp.col as u64)
+        && diag_push_slice(out, ": error[E")
+        && diag_push_u64(out, err_code as u64)
+        && diag_push_slice(out, "]: ")
+        && diag_push_slice(out, msg)
+        && diag_push_u8(out, 10)                        // '\n'
+        && diag_push_slice(out, "  ")
+        && diag_push_subslice(out, src, sp.line_start, line_cap)
+        && diag_push_u8(out, 10)                        // '\n'
+        && diag_push_slice(out, "  ")
+        && diag_push_repeat(out, 32, spaces)            // ' '
+        && diag_push_repeat(out, 94, carets);           // '^'
+    out.ok = ok;
+    ok
+}
+
+// Leaf console printer (allocates DiagBuffer on leaf stack only).
+public machine print_diagnostic(
+    file_name: @[u8],
+    src: @[u8],
+    byte_pos: u64,
+    span_len: u64,
+    err_code: u8
+) reaches |process_authority|::StandardOutput {
+    let mutable buf: DiagBuffer;
+    let ok: bool = format_diagnostic(file_name, src, byte_pos, span_len, err_code, @mutable buf);
+    match ok && buf.len <= 1024 {
+        true -> emit_line(@buf),
+        _ -> {}
+    };
+    machine emit_line(b: @DiagBuffer)
+    requires b.len <= 1024
+    reaches |process_authority|::StandardOutput {
+        |console|::Console::write_line(@b.bytes[0..b.len]);
+    }
+}

@@ -37,10 +37,12 @@ Part of the MARK III ground-up Omega compiler (`wiki/drafts/designs/mark3/`).
 Positive and negative twin tests live in `source/mark3/pass4_emit/emit_test.omg`.
 */
 
+use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/check.omg as chk;
 use regalloc.omg as ra;
+use unwind_debug.omg as ud;
 
 public const ABI_WIN64: u8 = 1;
 public const ABI_SYSV64: u8 = 2;
@@ -4880,4 +4882,200 @@ public machine emit_win64_prologue_checked(out: @mutable OutputBuffer, frame_byt
         true
     }
     machine fail_pr(out: @mutable OutputBuffer) -> bool { out.ok = false; false }
+}
+
+// --- M22 Debug & Unwind Recording Wrapper (`emit_x64_append_debug`) ---
+// Preserves `emit_x64_append` verbatim for Layers 1-14 while recording exact
+// M21 `RegAllocPlan` unwind metadata (handling frameless leaves `prologue_size == 0`
+// and framed prologues) and monotonic block-level source line entries.
+
+public machine emit_x64_append_debug(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    prog: @|arena|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    abi: u8,
+    file_id: u16,
+    out: @mutable OutputBuffer,
+    ut: @mutable |ud|::UnwindTable,
+    lm: @mutable |ud|::LineMapTable
+) -> bool {
+    let start_off: u64 = out.len;
+    let ok_emit: bool = emit_x64_append(prog, ir, cs, abi, out);
+    transition ok_emit && out.len >= start_off {
+        true -> record_meta(src, ts, prog, ir, abi, file_id, start_off, out, ut, lm),
+        _ -> false
+    }
+
+    machine record_meta(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        abi: u8,
+        file_id: u16,
+        start_off: u64,
+        out: @OutputBuffer,
+        ut: @mutable |ud|::UnwindTable,
+        lm: @mutable |ud|::LineMapTable
+    ) -> bool
+    requires out.len >= start_off {
+        let code_len: u64 = out.len - start_off;
+        transition code_len == 0 {
+            true -> true, // Erased theorem/math decl emits 0 bytes
+            _ -> do_record(src, ts, prog, ir, abi, file_id, start_off, code_len, out, ut, lm)
+        }
+    }
+
+    machine do_record(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        abi: u8,
+        file_id: u16,
+        start_off: u64,
+        code_len: u64,
+        out: @OutputBuffer,
+        ut: @mutable |ud|::UnwindTable,
+        lm: @mutable |ud|::LineMapTable
+    ) -> bool {
+        let vb: u64 = val_base(ir);
+        transition vb <= 8192 && ir.val_count <= 512 && start_off <= 65536 && code_len <= 65536 {
+            true -> do_record_bounded(src, ts, prog, ir, abi, file_id, start_off, code_len, vb, out, ut, lm),
+            _ -> false
+        }
+    }
+
+    machine do_record_bounded(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        abi: u8,
+        file_id: u16,
+        start_off: u64,
+        code_len: u64,
+        vb: u64,
+        out: @OutputBuffer,
+        ut: @mutable |ud|::UnwindTable,
+        lm: @mutable |ud|::LineMapTable
+    ) -> bool
+    requires vb <= 8192, ir.val_count <= 512, start_off <= 65536, code_len <= 65536 {
+        let fp: FramePlan = scan_frame_plan(prog, ir, abi);
+        let ret_sz: u64 = type_byte_size(prog, ir.ret_type);
+        let self_sret: bool = needs_sret(abi, ir.ret_type, ret_sz);
+        let arch: u8 = match abi == ABI_WIN64 { true -> |ra|::ARCH_X64_WIN, _ -> |ra|::ARCH_X64_SYSV };
+        let mutable plan: |ra|::RegAllocPlan;
+        |ra|::plan_regalloc(prog, ir, arch, self_sret, @mutable plan);
+        let vals_end: u64 = vb + ir.val_count * 8;
+        let after_self_sret: u64 = match self_sret { true -> (vals_end + 8), _ -> vals_end };
+        let call_ret_al: u64 = match fp.max_call_ret_bytes > 0 && fp.max_call_ret_bytes <= 4096 {
+            true -> (((fp.max_call_ret_bytes + 7) / 8) * 8),
+            _ -> 0
+        };
+        let cs_bytes: u64 = (plan.callee_saved_count as u64) * 8;
+        let out_area: u64 = match fp.has_call && fp.max_stack_slots <= 64 {
+            true -> (abi_shadow_bytes(abi) + fp.max_stack_slots * 8),
+            _ -> 0
+        };
+        let raw_bytes: u64 = after_self_sret + call_ret_al + cs_bytes + out_area + 16;
+        let aligned_bytes: u32 = (((raw_bytes + 15) / 16) * 16) as u32;
+        let is_leaf: u8 = plan.is_leaf_frameless;
+        let prol_sz: u16 = match is_leaf != 0 { true -> 0, _ -> 11 };
+        let alloc_sz: u32 = match is_leaf != 0 { true -> 0, _ -> aligned_bytes };
+        let freg: u8 = match is_leaf != 0 { true -> |ud|::FRAME_REG_NONE, _ -> |ud|::FRAME_REG_X64_RBP };
+        let ok_u: bool = |ud|::record_unwind_fn(
+            ut,
+            (ir.decl_id & 4294967295) as u32,
+            start_off as u32,
+            code_len as u32,
+            prol_sz,
+            alloc_sz,
+            plan.callee_saved_mask,
+            freg,
+            is_leaf
+        );
+        transition ok_u {
+            true -> record_blocks(src, ts, prog, ir, file_id, out, lm, 1, |ud|::line_cursor_init()),
+            _ -> false
+        }
+    }
+
+    machine record_blocks(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        file_id: u16,
+        out: @OutputBuffer,
+        lm: @mutable |ud|::LineMapTable,
+        bi: u64,
+        cur: |ud|::LineCursor
+    ) -> bool {
+        transition bi <= ir.block_count && bi < 32 {
+            true -> step_blk(src, ts, prog, ir, file_id, out, lm, bi, cur),
+            _ -> true
+        }
+    }
+
+    machine step_blk(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        prog: @|arena|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        file_id: u16,
+        out: @OutputBuffer,
+        lm: @mutable |ud|::LineMapTable,
+        bi: u64,
+        cur: |ud|::LineCursor
+    ) -> bool
+    requires bi < 32 {
+        let b: |fir|::Block = ir.blocks[bi];
+        let byte_pos: u64 = find_block_byte_pos(ts, prog, ir, b.first_inst, b.inst_count);
+        let next_cur: |ud|::LineCursor = |ud|::line_cursor_advance(src, cur, byte_pos);
+        let ok_l: bool = |ud|::record_line_entry(lm, (out.block_offsets[bi] & 4294967295) as u32, next_cur.line, next_cur.col, file_id);
+        transition ok_l {
+            true -> record_blocks(src, ts, prog, ir, file_id, out, lm, bi + 1, next_cur),
+            _ -> false
+        }
+    }
+
+    machine find_block_byte_pos(ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, fi: u64, ic: u64) -> u64 {
+        let end_i: u64 = match fi <= 512 && ic <= 512 && fi + ic <= 512 { true -> (fi + ic), _ -> 512 };
+        let tok_pos: u64 = scan_tok(ts, ir, fi, end_i);
+        match tok_pos > 0 {
+            true -> tok_pos,
+            _ -> decl_fallback_pos(prog, ir.decl_id)
+        }
+    }
+
+    machine scan_tok(ts: @|lex|::TokenStream, ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64 {
+        transition i < end_i && i < 512 {
+            true -> check_tok(ts, ir, i, end_i),
+            _ -> 0
+        }
+    }
+
+    machine check_tok(ts: @|lex|::TokenStream, ir: @|fir|::FlatIR, i: u64, end_i: u64) -> u64
+    requires i < 512 {
+        let st: u64 = ir.insts[i].src_tok as u64;
+        transition st > 0 {
+            true -> st,
+            _ -> scan_tok(ts, ir, i + 1, end_i)
+        }
+    }
+
+    machine decl_fallback_pos(prog: @|arena|::ProgramArena, did: u64) -> u64 {
+        transition did > 0 && did < 512 {
+            true -> read_dp(prog, did),
+            _ -> 0
+        }
+    }
+
+    machine read_dp(prog: @|arena|::ProgramArena, did: u64) -> u64
+    requires did < 512 {
+        prog.decls[did].name_start
+    }
 }
