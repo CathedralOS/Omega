@@ -1,0 +1,275 @@
+//! Resulting-value identity for named operation-record implementations:
+//! instantiated trait defaults, generic constructors of one schema application,
+//! and implementations passed as static arguments on calls
+//! (`wiki/spec/language/conformances.md#resulting-value-identity`).
+
+use crate::program;
+
+#[test]
+fn instantiated_trait_defaults_unify_equal_implementations_and_reject_divergent_ones() {
+    let positive = r#"
+trait Metric {
+    machine base() -> u32 reaches none crashes none terminates;
+    machine doubled() -> u32 reaches none crashes none terminates {
+        base() +% base()
+    }
+}
+
+machine seven() -> u32 reaches none crashes none terminates { 7u32 }
+
+First satisfies Metric {
+    Metric::base = seven;
+}
+
+Second satisfies Metric {
+    Metric::base = seven;
+}
+
+data Box<const M: Metric> {
+    value: u32;
+}
+
+machine take_second(b: Box<Second>) -> u32 reaches none crashes none terminates {
+    b.value
+}
+
+machine run_metric<const M: Metric>() -> u32 reaches none crashes none terminates {
+    M::doubled()
+}
+
+machine main() crashes Trap {
+    let first: Box<First> = Box { value: First::doubled() };
+    let from_second: u32 = take_second(first);
+    let from_call: u32 = run_metric::<Second>();
+    transition from_second == 14u32 && from_call == 14u32 {
+        true -> done(),
+        false -> wrong(),
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(positive);
+
+    // Negative twin 1: selecting a different prerequisite machine breaks equality
+    // even though both implementations instantiate the same trait default.
+    let different_base = r#"
+trait Metric {
+    machine base() -> u32 reaches none crashes none terminates;
+    machine doubled() -> u32 reaches none crashes none terminates {
+        base() +% base()
+    }
+}
+
+machine seven() -> u32 reaches none crashes none terminates { 7u32 }
+machine eight() -> u32 reaches none crashes none terminates { 8u32 }
+
+First satisfies Metric { Metric::base = seven; }
+Third satisfies Metric { Metric::base = eight; }
+
+data Box<const M: Metric> { value: u32; }
+machine take_third(b: Box<Third>) -> u32 reaches none crashes none terminates { b.value }
+
+machine main() {
+    let b: Box<First> = Box { value: 14u32 };
+    let _x: u32 = take_third(b);
+}
+"#;
+    let (output, report) = program::invoke(different_base, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Negative twin 2: an inline override declares a distinct machine even if it
+    // computes the same result as the trait default.
+    let inline_override = r#"
+trait Metric {
+    machine base() -> u32 reaches none crashes none terminates;
+    machine doubled() -> u32 reaches none crashes none terminates {
+        base() +% base()
+    }
+}
+
+machine seven() -> u32 reaches none crashes none terminates { 7u32 }
+
+First satisfies Metric { Metric::base = seven; }
+Override satisfies Metric {
+    Metric::base = seven;
+    machine doubled() -> u32 reaches none crashes none terminates { 14u32 }
+}
+
+data Box<const M: Metric> { value: u32; }
+machine take_override(b: Box<Override>) -> u32 reaches none crashes none terminates { b.value }
+
+machine main() {
+    let b: Box<First> = Box { value: 14u32 };
+    let _x: u32 = take_override(b);
+}
+"#;
+    let (output, report) = program::invoke(inline_override, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+}
+
+#[test]
+fn generic_constructors_of_one_schema_application_unify_across_names_order_and_unused_binders() {
+    let positive = r#"
+trait Boxed<T> {}
+First<T> satisfies Boxed<T> {}
+Second<U> satisfies Boxed<U> {}
+Padded<const Unused: u32, V> satisfies Boxed<V> {}
+
+trait Pair<A, B> {}
+Forward<A, B> satisfies Pair<A, B> {}
+Swapped<B, A> satisfies Pair<A, B> {}
+PaddedPair<const Unused: u32, B, A> satisfies Pair<A, B> {}
+
+data Holder<T, const B: Boxed<T>> { value: u32; }
+data PairHolder<A, B, const P: Pair<A, B>> { value: u32; }
+
+machine take_second(h: Holder<u32, Second<u32>>) -> u32 reaches none crashes none terminates {
+    h.value
+}
+
+machine take_padded(h: Holder<u32, Padded<99u32, u32>>) -> u32 reaches none crashes none terminates {
+    h.value
+}
+
+machine take_swapped(p: PairHolder<u32, u64, Swapped<u64, u32>>) -> u32 reaches none crashes none terminates {
+    p.value
+}
+
+machine take_padded_pair(
+    p: PairHolder<u32, u64, PaddedPair<7u32, u64, u32>>
+) -> u32 reaches none crashes none terminates {
+    p.value
+}
+
+machine main() crashes Trap {
+    let h1: Holder<u32, First<u32>> = Holder { value: 11u32 };
+    let h2: Holder<u32, Second<u32>> = Holder { value: 13u32 };
+    let p1: PairHolder<u32, u64, Forward<u32, u64>> = PairHolder { value: 17u32 };
+    let p2: PairHolder<u32, u64, Swapped<u64, u32>> = PairHolder { value: 19u32 };
+    let total: u32 = take_second(h1) +% take_padded(h2) +% take_swapped(p1) +% take_padded_pair(p2);
+    transition total == 60u32 {
+        true -> done(),
+        false -> wrong(),
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(positive);
+
+    // Negative twin 1: actual schema indices still distinguish values.
+    let different_index = r#"
+trait Tag<const N: u32> {}
+Choice<const N: u32> satisfies Tag<N> {}
+
+data Box<const N: u32, const T: Tag<N>> { value: u32; }
+machine take_eight(b: Box<8u32, Choice<8u32>>) -> u32 reaches none crashes none terminates { b.value }
+
+machine main() {
+    let b: Box<0u32, Choice<0u32>> = Box { value: 1u32 };
+    let _x: u32 = take_eight(b);
+}
+"#;
+    let (output, report) = program::invoke(different_index, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Negative twin 2: swapped arguments that construct a different schema application reject.
+    let wrong_swap_order = r#"
+trait Pair<A, B> {}
+Forward<A, B> satisfies Pair<A, B> {}
+Swapped<B, A> satisfies Pair<A, B> {}
+
+data PairHolder<A, B, const P: Pair<A, B>> { value: u32; }
+
+machine main() {
+    let _p: PairHolder<u32, u64, Swapped<u32, u64>> = PairHolder { value: 1u32 };
+}
+"#;
+    let (output, report) = program::invoke(wrong_swap_order, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+}
+
+#[test]
+fn static_call_arguments_unify_equal_implementations_and_unused_constructor_arguments() {
+    let positive = r#"
+trait Tag {}
+First satisfies Tag {}
+Choice<const N: u32> satisfies Tag {}
+
+data Box<const T: Tag> {
+    value: u32;
+}
+
+machine wrap<const T: Tag>(v: u32) -> Box<T> reaches none crashes none terminates {
+    Box { value: v }
+}
+
+machine take_first(b: Box<First>) -> u32 reaches none crashes none terminates {
+    b.value
+}
+
+machine take_choice_zero(b: Box<Choice<0u32>>) -> u32 reaches none crashes none terminates {
+    b.value
+}
+
+machine main() crashes Trap {
+    let from_choice: Box<Choice<0u32>> = wrap::<Choice<8u32>>(23u32);
+    let from_first: Box<Choice<4u32>> = wrap::<First>(19u32);
+    let sum: u32 = take_first(from_choice) +% take_choice_zero(from_first);
+    transition sum == 42u32 {
+        true -> done(),
+        false -> wrong(),
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(positive);
+
+    // Positive twin 2: unused constructor argument works on a call even without
+    // a non-generic peer in scope.
+    let without_non_generic_peer = r#"
+trait Tag {}
+Choice<const N: u32> satisfies Tag {}
+
+data Box<const T: Tag> { value: u32; }
+
+machine wrap<const T: Tag>(v: u32) -> Box<T> reaches none crashes none terminates {
+    Box { value: v }
+}
+
+machine take_zero(b: Box<Choice<0u32>>) -> u32 reaches none crashes none terminates {
+    b.value
+}
+
+machine main() crashes Trap {
+    let boxed: Box<Choice<8u32>> = wrap::<Choice<3u32>>(9u32);
+    transition take_zero(boxed) == 9u32 {
+        true -> done(),
+        false -> wrong(),
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(without_non_generic_peer);
+
+    // Negative twin: passing an implementation of a different schema rejects on a call.
+    let wrong_schema = r#"
+trait Tag {}
+trait Other {}
+Wrong satisfies Other {}
+
+data Box<const T: Tag> { value: u32; }
+machine wrap<const T: Tag>(v: u32) -> Box<T> reaches none crashes none terminates {
+    Box { value: v }
+}
+
+machine main() {
+    let _b: Box<Wrong> = wrap::<Wrong>(1u32);
+}
+"#;
+    let (output, report) = program::invoke(wrong_schema, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+}

@@ -796,25 +796,55 @@ fn generic_reference_identity<'program>(
         |ordinal| !constructed || program.application_lifetime_is_relevant(symbol, ordinal);
     let argument_is_relevant =
         |ordinal| !constructed || program.application_argument_is_relevant(symbol, ordinal);
-    let lifetimes = lifetimes
-        .iter()
-        .enumerate()
-        .filter(|(ordinal, _)| lifetime_is_relevant(*ordinal))
-        .map(|(_, lifetime)| lifetime.clone())
-        .collect::<Vec<_>>();
-    let regions = regions
-        .iter()
-        .enumerate()
-        .filter(|(ordinal, _)| lifetime_is_relevant(*ordinal))
-        .map(|(_, region)| *region)
-        .collect::<Vec<_>>();
+    let (lifetimes, regions) = if constructed
+        && let Some(order) = program.implementation_canonical_lifetime_order(symbol)
+    {
+        (
+            order
+                .iter()
+                .filter_map(|&ordinal| lifetimes.get(ordinal as usize).cloned())
+                .collect::<Vec<_>>(),
+            order
+                .iter()
+                .filter_map(|&ordinal| regions.get(ordinal as usize).copied())
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        (
+            lifetimes
+                .iter()
+                .enumerate()
+                .filter(|(ordinal, _)| lifetime_is_relevant(*ordinal))
+                .map(|(_, lifetime)| lifetime.clone())
+                .collect::<Vec<_>>(),
+            regions
+                .iter()
+                .enumerate()
+                .filter(|(ordinal, _)| lifetime_is_relevant(*ordinal))
+                .map(|(_, region)| *region)
+                .collect::<Vec<_>>(),
+        )
+    };
     let (lifetimes, regions) = (lifetimes.as_slice(), regions.as_slice());
-    let arguments = program
-        .type_reference_handles(arguments)
-        .iter()
-        .enumerate()
-        .filter(|(ordinal, _)| argument_is_relevant(*ordinal))
-        .collect::<Vec<_>>();
+    let handles = program.type_reference_handles(arguments);
+    let arguments = if constructed
+        && let Some(order) = program.implementation_canonical_parameter_order(symbol)
+    {
+        order
+            .iter()
+            .filter_map(|&ordinal| {
+                handles
+                    .get(ordinal as usize)
+                    .map(|argument| (ordinal as usize, argument))
+            })
+            .collect::<Vec<_>>()
+    } else {
+        handles
+            .iter()
+            .enumerate()
+            .filter(|(ordinal, _)| argument_is_relevant(*ordinal))
+            .collect::<Vec<_>>()
+    };
     let parameters = program.declaration_type_parameters(symbol);
     if constructed {
         symbol = program.implementation_value_head(symbol);

@@ -45,7 +45,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **OPERATION-RECORD-IMPLEMENTATIONS.** Make implementations ordinary checked records of callable selections and evidence ([design](wiki/drafts/designs/operation_record_implementations.md)).
   - Finish callable selections, typed/erased fields, constraints, open/closed contracts and static/runtime materialization.
-  - Unify identity for instantiated defaults, generic constructors, call static arguments. Complete general evidence citation, explicit inherited fields and computed Build providers.
+  - Complete general evidence citation, explicit inherited fields and computed Build providers.
 
 - **OWNED-ACTIVATIONS.** Expose activation execution custody with typed replies ([design](wiki/drafts/designs/owned_activations.md)), after the record model.
   - Foundation and core generator, then suspension leases and pause-protocol/per-step progress contracts; rebuild tasks on it.

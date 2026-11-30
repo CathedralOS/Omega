@@ -138,6 +138,72 @@ pub(crate) fn index_argument(
             if !argument.symbol.is_valid() || argument.evidence_projection.is_some() {
                 return rejected(context);
             }
+            if context.identifies_constructed_values()
+                && program.symbols.get(argument.symbol).kind == symbols::SymbolKind::Conformance
+            {
+                let head = program.implementation_value_head(argument.symbol);
+                let Some(application) = &argument.application else {
+                    return index_name(program, head, "", context);
+                };
+                let lifetimes = if let Some(order) =
+                    program.implementation_canonical_lifetime_order(argument.symbol)
+                {
+                    order
+                        .iter()
+                        .filter_map(|&ordinal| application.lifetime_arguments.get(ordinal as usize))
+                        .collect::<Vec<_>>()
+                } else {
+                    application
+                        .lifetime_arguments
+                        .iter()
+                        .enumerate()
+                        .filter(|(ordinal, _)| {
+                            program.application_lifetime_is_relevant(argument.symbol, *ordinal)
+                        })
+                        .map(|(_, lifetime)| lifetime)
+                        .collect::<Vec<_>>()
+                };
+                let arguments = if let Some(order) =
+                    program.implementation_canonical_parameter_order(argument.symbol)
+                {
+                    order
+                        .iter()
+                        .filter_map(|&ordinal| application.arguments.get(ordinal as usize))
+                        .collect::<Vec<_>>()
+                } else {
+                    application
+                        .arguments
+                        .iter()
+                        .enumerate()
+                        .filter(|(ordinal, _)| {
+                            program.application_argument_is_relevant(argument.symbol, *ordinal)
+                        })
+                        .map(|(_, argument)| argument)
+                        .collect::<Vec<_>>()
+                };
+                if lifetimes.is_empty() && arguments.is_empty() {
+                    return index_name(program, head, "", context);
+                }
+                let owner = index_name(program, head, "", context);
+                return compound(
+                    IndexForm::StaticApplication,
+                    std::iter::once(owner)
+                        .chain(lifetimes.into_iter().map(|lifetime| {
+                            if context.invalid_application.is_some() {
+                                context.lifetime(program, lifetime.as_str())
+                            } else {
+                                atom(Label::Lifetime, lifetime.as_str())
+                            }
+                        }))
+                        .chain(arguments.into_iter().map(|argument| {
+                            index_argument(
+                                program,
+                                IndexIdentityArgument::StaticArgument(argument),
+                                context,
+                            )
+                        })),
+                );
+            }
             let owner = index_name(program, argument.symbol, "", context);
             let Some(application) = &argument.application else {
                 return owner;
@@ -289,9 +355,16 @@ pub(crate) fn index_name(
         return atom(IndexForm::Boolean, &value.to_string());
     }
     if let Some(record) = program.conformance_by_symbol(symbol)
-        && record.lifetime_parameters.is_empty()
-        && program.conformance_type_parameters(record).is_empty()
+        && ((record.lifetime_parameters.is_empty()
+            && program.conformance_type_parameters(record).is_empty())
+            || (context.identifies_constructed_values()
+                && program.implementation_is_closed_value(symbol)))
     {
+        let symbol = if context.identifies_constructed_values() {
+            program.implementation_value_head(symbol)
+        } else {
+            symbol
+        };
         return match context.portable_machine_applications {
             Some(projection) => projection.record_value(program, symbol, context),
             None => {
@@ -500,6 +573,12 @@ fn index_reference(
     match program.type_reference_table.type_reference(reference) {
         TypeReferenceNode::Named { symbol, name } => {
             index_name(program, *symbol, name.as_str(), context)
+        }
+        TypeReferenceNode::Generic { base_symbol, .. }
+            if context.identifies_constructed_values()
+                && program.implementation_is_closed_value(*base_symbol) =>
+        {
+            index_name(program, *base_symbol, "", context)
         }
         TypeReferenceNode::ConstExpression(expression) => {
             normalize_index_expression(program, *expression, context)

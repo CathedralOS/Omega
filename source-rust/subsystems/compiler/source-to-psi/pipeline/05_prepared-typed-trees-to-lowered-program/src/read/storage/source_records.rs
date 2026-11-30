@@ -199,23 +199,90 @@ pub(super) fn check_record_operations(
         }
         outer = frame.parent.as_deref();
     }
-    let TypeReferenceNode::Named { symbol, .. } = typed
+    match typed
         .type_reference_table
         .type_reference(argument.reference)
-    else {
-        return Err(unserved(
-            "record operation argument needs its exact named value",
-        ));
-    };
-    require_static_record_schema(typed, &required, *symbol)?;
-    if typed.symbols.get(*symbol).kind == symbols::SymbolKind::TypeParameter
-        && !argument.scope.admits_argument(typed, argument.reference)
     {
-        return Err(unserved(
-            "record operation argument has an unresolved supplying binder",
-        ));
+        TypeReferenceNode::Named { symbol, .. } => {
+            require_static_record_schema(typed, &required, *symbol)?;
+            if typed.symbols.get(*symbol).kind == symbols::SymbolKind::TypeParameter
+                && !argument.scope.admits_argument(typed, argument.reference)
+            {
+                return Err(unserved(
+                    "record operation argument has an unresolved supplying binder",
+                ));
+            }
+            Ok(())
+        }
+        TypeReferenceNode::Generic {
+            base_symbol,
+            lifetime_arguments,
+            arguments,
+            ..
+        } => {
+            let Some(selected) = typed.conformance_by_symbol(*base_symbol) else {
+                return Err(unserved(
+                    "record operation argument needs its exact named value",
+                ));
+            };
+            let parameters = typed.conformance_type_parameters(selected);
+            let supplied_args = typed
+                .type_reference_table
+                .type_reference_handles(*arguments);
+            if lifetime_arguments.len() != selected.lifetime_parameters.len()
+                || supplied_args.len() != parameters.len()
+            {
+                return Err(unserved(
+                    "record operation argument has wrong number of static arguments",
+                ));
+            }
+            let Some(mut actual) =
+                crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
+                    typed, selected,
+                )
+            else {
+                return Err(unserved(
+                    "record operation argument lost its complete schema application",
+                ));
+            };
+            if !parameters.is_empty() || !selected.lifetime_parameters.is_empty() {
+                let substitutions = parameters
+                    .iter()
+                    .zip(supplied_args.iter())
+                    .map(|(parameter, arg)| (parameter.symbol, *arg))
+                    .collect::<Vec<_>>();
+                let lifetime_bindings = selected
+                    .lifetime_parameters
+                    .iter()
+                    .zip(lifetime_arguments.iter())
+                    .map(|(parameter, arg)| {
+                        crate::source_state::static_applications::StaticMachineLifetimeBinding {
+                            parameter: parameter.clone(),
+                            argument: arg.clone(),
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                actual = actual
+                    .under_invocation(
+                        typed,
+                        selected.symbol,
+                        selected.symbol,
+                        &substitutions,
+                        &lifetime_bindings,
+                    )
+                    .ok_or_else(|| unserved("record operation argument lost its applied schema"))?;
+            }
+            if !required.same_application(typed, &actual) {
+                return Err(crate::source_state::static_operand_binding::Stop::Rejected(
+                    "a static record operand has another declared schema".into(),
+                ));
+            }
+            Ok(())
+        }
+        _ => Err(unserved(
+            "record operation argument needs its exact named value",
+        )),
     }
-    Ok(())
 }
 
 fn malformed(machine: MachineId, detail: &'static str) -> Refusal {

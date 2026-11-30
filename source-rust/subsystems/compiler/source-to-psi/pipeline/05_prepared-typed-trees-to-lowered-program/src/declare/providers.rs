@@ -768,7 +768,18 @@ pub(super) fn const_argument(
             .under_invocation(typed, owner, owner, &type_bindings, &[])
             .ok_or("an application's record argument lost its instantiated schema")?;
         let operand = typed.static_operand_from_type_reference(reference)?;
-        if operand.application.is_some()
+        let closed_applied = operand.application.as_ref().is_some_and(|application| {
+            !application.member.is_valid()
+                && typed.implementation_is_closed_value(operand.symbol)
+                && typed
+                    .conformance_by_symbol(operand.symbol)
+                    .is_some_and(|selected| {
+                        application.lifetime_arguments.len() == selected.lifetime_parameters.len()
+                            && application.arguments.len()
+                                == typed.conformance_type_parameters(selected).len()
+                    })
+        });
+        if (operand.application.is_some() && !closed_applied)
             || operand.evidence_projection.is_some()
             || operand.const_literal.is_some()
         {
