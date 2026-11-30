@@ -1373,8 +1373,51 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Publish `TerminalAccessViewPlan` and sorted `TerminalAccessViewInput` rows onto `module`.
-    pub(crate) fn publish_access_views(
+    /// Publish `TerminalAccessViewPlan` rows onto `module` before machine declarations
+    /// derive static-reach operational contracts.
+    pub(crate) fn publish_access_view_plans(&self, module: &mut TerminalModule) {
+        if self.access_views.is_empty() {
+            return;
+        }
+        let mut identities = std::mem::take(&mut module.identities).into_builder();
+        for view in &self.access_views {
+            let policy_identity = identities.intern(&view.policy_identity);
+            let policy_plan_machine_identity =
+                identities.intern(&view.policy_plan_machine_identity);
+            let schema_identity = identities.intern(&view.schema_identity);
+            let view_identity = identities.intern(&view.view_identity);
+            let mut fields = Vec::with_capacity(view.fields.len());
+            for field in &view.fields {
+                let schema_field = identities.intern(&field.schema_field_identity);
+                let view_field = identities.intern(&field.view_field_identity);
+                fields.push(TerminalAccessFieldPlan {
+                    access_slot: field.access_slot,
+                    schema_field,
+                    view_field,
+                    accessor: field.accessor,
+                    operations: field.operations.clone(),
+                });
+            }
+            module
+                .access
+                .access_view_plans
+                .push(TerminalAccessViewPlan {
+                    carrier: view.carrier,
+                    schema: view.schema,
+                    view_identity,
+                    policy_identity,
+                    policy_plan_machine_identity,
+                    schema_identity,
+                    placement: view.placement.clone(),
+                    fields,
+                });
+        }
+        module.identities = identities.build();
+    }
+
+    /// Publish sorted `TerminalAccessViewInput` rows onto `module` after machine declarations
+    /// are attached.
+    pub(crate) fn publish_access_view_inputs(
         &self,
         diagnostic: MachineId,
         module: &mut TerminalModule,
@@ -1391,39 +1434,6 @@ impl Program<'_> {
         };
         let mut identities = std::mem::take(&mut module.identities).into_builder();
         let result = (|| {
-            for view in &self.access_views {
-                let policy_identity = identities.intern(&view.policy_identity);
-                let policy_plan_machine_identity =
-                    identities.intern(&view.policy_plan_machine_identity);
-                let schema_identity = identities.intern(&view.schema_identity);
-                let view_identity = identities.intern(&view.view_identity);
-                let mut fields = Vec::with_capacity(view.fields.len());
-                for field in &view.fields {
-                    let schema_field = identities.intern(&field.schema_field_identity);
-                    let view_field = identities.intern(&field.view_field_identity);
-                    fields.push(TerminalAccessFieldPlan {
-                        access_slot: field.access_slot,
-                        schema_field,
-                        view_field,
-                        accessor: field.accessor,
-                        operations: field.operations.clone(),
-                    });
-                }
-                module
-                    .access
-                    .access_view_plans
-                    .push(TerminalAccessViewPlan {
-                        carrier: view.carrier,
-                        schema: view.schema,
-                        view_identity,
-                        policy_identity,
-                        policy_plan_machine_identity,
-                        schema_identity,
-                        placement: view.placement.clone(),
-                        fields,
-                    });
-            }
-
             // Collect TerminalAccessViewInput rows for every machine formal borrowing an AccessView.
             let mut inputs = Vec::new();
             for machine in &module.machines {

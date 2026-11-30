@@ -549,7 +549,11 @@ impl Program<'_> {
             .and_then(|identity| self.typed.type_identity_text(identity))
             .filter(|identity| !identity.is_empty())
             .ok_or_else(|| unavailable("callable argument lost its exact application identity"))?;
-        let envelope = self.static_envelope(caller, required, false)?;
+        let is_boundary = self
+            .typed
+            .trait_machine_signature(required.symbol)
+            .is_some_and(|(owner, _)| owner.is_boundary);
+        let envelope = self.static_envelope(caller, required, is_boundary)?;
         self.static_contracts.conformances.push(
             crate::callables::static_contracts::SourceConformance {
                 declaration: parameter,

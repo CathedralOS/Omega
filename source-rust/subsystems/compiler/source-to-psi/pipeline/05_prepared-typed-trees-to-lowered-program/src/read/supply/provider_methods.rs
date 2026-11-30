@@ -246,9 +246,19 @@ impl<'program> Program<'program> {
         })?;
         let public_signature = self.callback_requirement_signature(context, required)?;
         let private_signature = self.callback_requirement_signature(context, implementation)?;
+        let required_is_boundary = self
+            .typed
+            .trait_machine_signature(required.symbol)
+            .is_some_and(|(owner, _)| owner.is_boundary);
+        let implementation_is_boundary = self
+            .typed
+            .trait_machine_signature(implementation.symbol)
+            .is_some_and(|(owner, _)| owner.is_boundary);
         if public_signature != private_signature
-            || self.static_envelope(context, required, false)?
-                != self.static_envelope(context, implementation, false)?
+            || required.service_reach_is_installation_bound
+                != implementation.service_reach_is_installation_bound
+            || self.static_envelope(context, required, required_is_boundary)?
+                != self.static_envelope(context, implementation, implementation_is_boundary)?
         {
             return Err(crate::read::unavailable(
                 context,

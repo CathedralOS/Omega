@@ -246,26 +246,33 @@ pub fn direct_with_forwarded(
         }
     }
     for call in machine.boundary_invocations() {
-        let header = module
-            .execution
-            .callables
-            .boundary_envelope(call.boundary)
-            .ok_or("boundary call has no public operational contract")?;
         let boundary = module
             .boundary_machine(call.boundary)
             .ok_or("boundary call has no public contract")?;
         let crashes = crash_flags(&boundary.crash_routes);
-        let may_diverge = !matches!(
-            header.termination,
-            TerminalCallableTermination::Terminates { .. }
-        );
-        include([
-            header.suspends,
-            header.blocks,
-            crashes[0],
-            crashes[1],
-            may_diverge,
-        ]);
+        if let Some(header) = module.execution.callables.boundary_envelope(call.boundary) {
+            let may_diverge = !matches!(
+                header.termination,
+                TerminalCallableTermination::Terminates { .. }
+            );
+            include([
+                header.suspends,
+                header.blocks,
+                crashes[0],
+                crashes[1],
+                may_diverge,
+            ]);
+        } else if crate::static_reach::is_generated_accessor_boundary(module, call.boundary) {
+            include([
+                false,
+                false,
+                crashes[0],
+                crashes[1],
+                !boundary.unconditional_termination,
+            ]);
+        } else {
+            return Err("boundary call has no public operational contract");
+        }
     }
     for call in machine.callable_invocations() {
         let contract = module

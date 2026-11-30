@@ -705,26 +705,34 @@ pub(super) fn close_specialization_wave(
                     }
                 }
                 for call in machine.boundary_invocations() {
-                    let header = closure
-                        .module
-                        .execution
-                        .callables
-                        .boundary_envelope(call.boundary)
-                        .ok_or((owner, "boundary call has no public operational contract"))?;
                     let boundary = closure
                         .module
                         .boundary_machine(call.boundary)
                         .ok_or((owner, "boundary call has no public contract"))?;
                     let crashes =
                         terminal_semantics::static_reach::crash_flags(&boundary.crash_routes);
-                    fixed_ops[0] |= header.suspends;
-                    fixed_ops[1] |= header.blocks;
+                    if let Some(header) = closure
+                        .module
+                        .execution
+                        .callables
+                        .boundary_envelope(call.boundary)
+                    {
+                        fixed_ops[0] |= header.suspends;
+                        fixed_ops[1] |= header.blocks;
+                        fixed_ops[4] |= !matches!(
+                            header.termination,
+                            terminal_psi::TerminalCallableTermination::Terminates { .. }
+                        );
+                    } else if terminal_semantics::static_reach::is_generated_accessor_boundary(
+                        &closure.module,
+                        call.boundary,
+                    ) {
+                        fixed_ops[4] |= !boundary.unconditional_termination;
+                    } else {
+                        return Err((owner, "boundary call has no public operational contract"));
+                    }
                     fixed_ops[2] |= crashes[0];
                     fixed_ops[3] |= crashes[1];
-                    fixed_ops[4] |= !matches!(
-                        header.termination,
-                        terminal_psi::TerminalCallableTermination::Terminates { .. }
-                    );
                 }
                 for call in machine.callable_invocations() {
                     let contract = closure
