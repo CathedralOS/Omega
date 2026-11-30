@@ -1,19 +1,12 @@
 //! Cross-target provider authority on the public source and saved-Psi paths.
-#[path = "provider_publication/conformances.rs"]
 mod conformances;
-#[path = "provider_publication/domains.rs"]
 mod domains;
-#[path = "provider_publication/embedded_entry.rs"]
 mod embedded_entry;
-#[path = "provider_publication/fixed_image.rs"]
 mod fixed_image;
-#[path = "../../../../../tests/support/fixture_repository.rs"]
+#[path = "../../../../../../tests/support/fixture_repository.rs"]
 mod fixture_repository;
-#[path = "provider_publication/function_table.rs"]
 mod function_table;
-#[path = "provider_publication/owned_psi.rs"]
 mod owned_psi;
-#[path = "provider_publication/provider_grants.rs"]
 mod provider_grants;
 
 use compiler::{Artifact, CompileRequest, NativeTarget, Program, TargetProviderInstallation};
