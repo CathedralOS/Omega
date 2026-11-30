@@ -17,7 +17,7 @@ use psi_scalar_applications::AdmittedScalarApplications;
 pub mod borrowed_storage;
 mod emission_admission;
 pub mod hosted_receiver;
-pub use emission_admission::{AdmittedPhysicalEntry, EmissionAdmission};
+pub use emission_admission::{AdmittedPhysicalEntry, EmissionAdmission, admit_physical_entry};
 pub mod publication;
 
 mod callable_bindings;

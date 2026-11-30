@@ -100,6 +100,7 @@ pub(super) fn admit_entries(
             }
             let entry = entries.admit(callback, occurrence)?;
             Ok(AdmittedNativeCallbackArgument::admit(
+                provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
                 proposal.clone(),
                 entry,
             ))
@@ -320,14 +321,15 @@ impl<'a> PreparedEntries<'a> {
                     .ok_or("entry lost a canonical body's semantic formal".to_owned())
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(AdmittedCallbackEntry {
-            contract: std::sync::Arc::new(bound_installations::BoundCallbackEntry {
+        Ok(AdmittedCallbackEntry::issue(
+            provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+            std::sync::Arc::new(bound_installations::BoundCallbackEntry {
                 psi: self.input.plan().psi,
                 target: self.request.target(),
                 machine: body.id,
                 inbound: inbound.plan.plan().clone(),
                 inbound_ordinals,
             }),
-        })
+        ))
     }
 }

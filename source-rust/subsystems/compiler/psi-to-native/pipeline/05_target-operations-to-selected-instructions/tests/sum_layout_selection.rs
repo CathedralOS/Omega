@@ -442,7 +442,7 @@ fn select(name: &str, plan: &AbstractOperationPlan, target: TargetOperationPlan)
     let unit = reconstruct_psi_optimization_unit_seed(plan, WorkScheduleIdentity::new(1).unwrap())
         .unwrap_or_else(|error| panic!("{name}: unit {error:?}"));
     let module = TerminalModule::for_entry(plan.entry);
-    let interrupts = provider_admission::AdmittedInstalledInterruptCohort::empty(plan.psi);
+    let interrupts = provider_cohorts::AdmittedInstalledInterruptCohort::empty(plan.psi);
     let callable_program =
         optimization_unit_semantics::callable_values::optimized_callable_values(&unit)
             .unwrap_or_else(|reason| panic!("{name}: callable projection {reason}"));

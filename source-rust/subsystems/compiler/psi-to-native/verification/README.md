@@ -16,6 +16,9 @@ install a handler. Their callers need the checked records during compilation.
   Its [authority review receipt](provider-admission/authority/receipt.rs) checks the
   reviewed leaves against the physical classification and receiving permission,
   and commits each role-tagged mechanism to the selected provider closure.
+  Its [sealed cohorts](provider-admission/cohorts/src/lib.rs) carry the admitted
+  callback and installed-interrupt cohorts read by installation admission and
+  post-selection stages without linking provider admission or earlier program forms.
   Later stages retain these records through publication.
   [Task activation checks](provider-admission/src/task_activations/mod.rs) match the selected
   runtime, stack geometry and suspension obligations to the published demand.

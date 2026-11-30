@@ -2,7 +2,7 @@
 use bound_installations::BoundInstalledEntry;
 use installation_conditions::InstalledInterruptStackRequirement;
 use legalized_operations::PreparedExecutionPlan;
-use provider_admission::{
+use provider_cohorts::{
     AdmittedInstalledEntryExecution, AdmittedInstalledInterruptCohort, AdmittedNativeCallbackCohort,
 };
 

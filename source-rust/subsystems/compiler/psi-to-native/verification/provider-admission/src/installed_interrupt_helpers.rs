@@ -1,202 +1,23 @@
 //! Answers prepared once from an admitted installed-interrupt cohort.
 //!
-//! Preparation (stage 02) checks the target program against these answers.
-//! Instruction selection (stage 03) cannot depend on admission, so
-//! `bind_installations` projects the same answers, with the scopes, entries,
-//! installed entry and handler stacks selection reads, into the plain
-//! `bound_installations::BoundInstallations` record the driver hands it.
+//! Preparation (stage 04) checks the target program against these answers.
+//! Instruction selection (stage 05) reads the projected cohort checks from
+//! `provider-cohorts` and `bound-installations` without depending on admission.
 
-use crate::{
-    AdmittedInstalledInterruptCohort, AdmittedInstalledInterruptEntry,
-    AdmittedInstalledInterruptHelper, AdmittedInstalledInterruptScope,
-};
+use crate::AdmittedInstalledInterruptCohort;
 use language_core::static_interrupts::StaticInterruptOperation;
-use semantic_vocabulary::{MachineId, OperationId};
-
-type OperationSite = (MachineId, OperationId);
+use provider_cohorts::helpers::{
+    Associations, HelperAnswer, OperationSite, PreparedHelperCohort, require_answer,
+};
+pub use provider_cohorts::helpers::{Rows, checked_helpers};
 use terminal_psi::{OperationKind, TerminalModule, TerminalPsiIdentity};
-
-/// Rows grouped by the operation they belong to, in operation order.
-pub struct Rows<T>(Vec<(OperationSite, Vec<T>)>);
-
-type HelperAnswer = (StaticInterruptOperation, Result<(), &'static str>);
-impl<T> Rows<T> {
-    pub fn new(rows: impl Iterator<Item = (OperationSite, T)>) -> Self {
-        let mut rows: Vec<_> = rows.collect();
-        rows.sort_unstable_by_key(|(operation, _)| *operation);
-        let mut groups: Vec<(OperationSite, Vec<T>)> = Vec::new();
-        for (operation, row) in rows {
-            if let Some((_, values)) = groups.last_mut().filter(|(last, _)| *last == operation) {
-                values.push(row);
-            } else {
-                groups.push((operation, vec![row]));
-            }
-        }
-        Self(groups)
-    }
-    pub fn get(&self, operation: OperationSite) -> &[T] {
-        self.0
-            .binary_search_by_key(&operation, |(id, _)| *id)
-            .map_or(&[], |index| self.0[index].1.as_slice())
-    }
-}
-
-struct Associations<T>(Vec<((OperationSite, u32), T)>);
-impl<T> Associations<T> {
-    fn new(rows: impl Iterator<Item = ((OperationSite, u32), T)>) -> Self {
-        let mut rows: Vec<_> = rows.collect();
-        rows.sort_unstable_by_key(|(key, _)| *key);
-        Self(rows)
-    }
-    fn unique(&self, installation: OperationSite, application: u32) -> Option<&T> {
-        let key = (installation, application);
-        let index = self.0.partition_point(|(candidate, _)| *candidate < key);
-        let (actual, value) = self.0.get(index)?;
-        if *actual != key || self.0.get(index + 1).is_some_and(|(next, _)| *next == key) {
-            return None;
-        }
-        Some(value)
-    }
-}
-
-pub(crate) struct PreparedHelperCohort<'a> {
-    helpers: Rows<&'a AdmittedInstalledInterruptHelper>,
-    scopes: Rows<&'a AdmittedInstalledInterruptScope>,
-    entries: Associations<&'a AdmittedInstalledInterruptEntry>,
-    requirements: Vec<(OperationSite, HelperAnswer)>,
-}
-impl<'a> PreparedHelperCohort<'a> {
-    pub(crate) fn new(cohort: &'a AdmittedInstalledInterruptCohort) -> Self {
-        let mut result = Self {
-            helpers: Rows::new(
-                cohort
-                    .helpers()
-                    .iter()
-                    .map(|row| ((row.machine(), row.operation()), row)),
-            ),
-            scopes: Rows::new(
-                cohort
-                    .scopes()
-                    .iter()
-                    .map(|row| ((row.machine(), row.operation()), row)),
-            ),
-            entries: Associations::new(cohort.entries().iter().map(|row| {
-                (
-                    (
-                        (row.machine, row.operation),
-                        row.placement.application_index,
-                    ),
-                    row,
-                )
-            })),
-            requirements: Vec::new(),
-        };
-        result.requirements = result
-            .helpers
-            .0
-            .iter()
-            .filter_map(|(operation, helpers)| {
-                let first = helpers.first()?;
-                Some((
-                    *operation,
-                    (first.kind(), result.validate(*operation, first.kind())),
-                ))
-            })
-            .collect();
-        result
-    }
-    fn scope(
-        &self,
-        helper: &AdmittedInstalledInterruptHelper,
-    ) -> Result<&'a AdmittedInstalledInterruptScope, &'static str> {
-        let [scope] = self
-            .scopes
-            .get((helper.installation_machine(), helper.installation()))
-        else {
-            return Err("interrupt helper does not have exactly one admitted Scope");
-        };
-        if scope.acknowledgement_application() != helper.callback_application() {
-            return Err("interrupt helper token belongs to another acknowledgement entry");
-        }
-        Ok(scope)
-    }
-    fn entry(
-        &self,
-        helper: &AdmittedInstalledInterruptHelper,
-    ) -> Result<&'a AdmittedInstalledInterruptEntry, &'static str> {
-        self.entries
-            .unique(
-                (helper.installation_machine(), helper.installation()),
-                helper.callback_application(),
-            )
-            .copied()
-            .ok_or("interrupt helper does not have exactly one admitted native entry")
-    }
-    pub(crate) fn require(
-        &self,
-        operation: OperationSite,
-        kind: StaticInterruptOperation,
-    ) -> Result<(), &'static str> {
-        require_answer(&self.requirements, operation, kind)
-    }
-    fn validate(
-        &self,
-        operation: OperationSite,
-        kind: StaticInterruptOperation,
-    ) -> Result<(), &'static str> {
-        if kind == StaticInterruptOperation::Install {
-            return Err("an installation operation is not an arrival token helper");
-        }
-        let helpers = self.helpers.get(operation);
-        if helpers.is_empty() {
-            return Err("interrupt helper has no admitted installation association");
-        }
-        let mut roots: Vec<_> = helpers
-            .iter()
-            .map(|helper| {
-                (
-                    (helper.installation_machine(), helper.installation()),
-                    helper.callback_application(),
-                )
-            })
-            .collect();
-        roots.sort_unstable();
-        if roots.windows(2).any(|pair| pair[0] == pair[1])
-            || helpers.iter().any(|helper| helper.kind() != kind)
-        {
-            return Err("interrupt helper association has a changed kind or duplicate root");
-        }
-        for helper in helpers {
-            self.scope(helper)?;
-            self.entry(helper)?;
-        }
-        Ok(())
-    }
-}
-
-fn require_answer(
-    answers: &[(OperationSite, HelperAnswer)],
-    operation: OperationSite,
-    kind: StaticInterruptOperation,
-) -> Result<(), &'static str> {
-    if kind == StaticInterruptOperation::Install {
-        return Err("an installation operation is not an arrival token helper");
-    }
-    let index = answers
-        .binary_search_by_key(&operation, |(id, _)| *id)
-        .map_err(|_| "interrupt helper has no admitted installation association")?;
-    let (expected, answer) = &answers[index].1;
-    if kind != *expected {
-        return Err("interrupt helper association has a changed kind or duplicate root");
-    }
-    *answer
-}
 
 pub struct PreparedInstalledInterruptHelpers {
     psi: TerminalPsiIdentity,
     cohort_psi: TerminalPsiIdentity,
     answers: Vec<(OperationSite, HelperAnswer)>,
 }
+
 impl PreparedInstalledInterruptHelpers {
     pub fn new(
         psi: TerminalPsiIdentity,
@@ -218,13 +39,15 @@ impl PreparedInstalledInterruptHelpers {
         }));
         let registrations = Rows::new(
             module
-                .interfaces.installed_interrupt_registrations
+                .interfaces
+                .installed_interrupt_registrations
                 .iter()
                 .map(|row| ((row.machine, row.operation), row)),
         );
         let callbacks = Associations::new(
             module
-                .interfaces.installed_interrupt_registrations
+                .interfaces
+                .installed_interrupt_registrations
                 .iter()
                 .flat_map(|row| {
                     row.callbacks.iter().map(move |callback| {
@@ -235,8 +58,8 @@ impl PreparedInstalledInterruptHelpers {
                     })
                 }),
         );
-        let mut answers = Vec::with_capacity(prepared.helpers.0.len());
-        for (operation, helpers) in &prepared.helpers.0 {
+        let mut answers = Vec::with_capacity(prepared.helper_groups().len());
+        for (operation, helpers) in prepared.helper_groups() {
             let Some(first) = helpers.first() else {
                 continue;
             };
@@ -308,6 +131,7 @@ impl PreparedInstalledInterruptHelpers {
             answers,
         }
     }
+
     pub fn verify(
         &self,
         operation: OperationSite,
@@ -318,22 +142,4 @@ impl PreparedInstalledInterruptHelpers {
         }
         require_answer(&self.answers, operation, kind)
     }
-}
-
-/// The entry and scope checks for each admitted helper, in operation order.
-pub fn checked_helpers(
-    cohort: &AdmittedInstalledInterruptCohort,
-) -> Vec<bound_installations::BoundInterruptHelper> {
-    PreparedHelperCohort::new(cohort)
-        .requirements
-        .into_iter()
-        .map(
-            |(operation, (kind, answer))| bound_installations::BoundInterruptHelper {
-                machine: operation.0,
-                operation: operation.1,
-                kind,
-                refusal: answer.err(),
-            },
-        )
-        .collect()
 }

@@ -43,7 +43,7 @@ pub(super) fn prepare(
     ordered_entries.sort_unstable_by_key(|entry| (entry.machine, entry.operation));
     let mut helper_roots = helpers
         .iter()
-        .map(|helper| (helper.installation_machine, helper.installation()))
+        .map(|helper| (helper.installation_machine(), helper.installation()))
         .collect::<Vec<_>>();
     helper_roots.sort_unstable();
     helper_roots.dedup();
@@ -320,8 +320,9 @@ pub(super) fn prepare(
                 return Err("fatal installation requires an explicit interrupt delivery assumption for its installed lifetime".into());
             }
         }
-        scopes.push(AdmittedInstalledInterruptScope {
-            facts: std::sync::Arc::new(bound_installations::BoundInterruptInstallation {
+        scopes.push(AdmittedInstalledInterruptScope::issue(
+            provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+            std::sync::Arc::new(bound_installations::BoundInterruptInstallation {
                 machine: registration.machine,
                 service: registration.service,
                 operation: operation.id,
@@ -337,7 +338,7 @@ pub(super) fn prepare(
                 context_anchor: anchor,
                 installation_assumptions,
             }),
-        });
+        ));
     }
     Ok(scopes)
 }

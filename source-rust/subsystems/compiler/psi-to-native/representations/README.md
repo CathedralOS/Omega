@@ -69,10 +69,12 @@ Other packages separate shared records and preparation from program roots:
   and loans use the [storage queries](structural-storage/queries/src/lib.rs). Input
   preparation measures sequence constructors in the selected machine bodies and
   hands the resulting bounds to the catalog.
-- [Native publication facts](target-operations/target-vocabulary/src/publication/emission.rs)
-  retain each lowered function's parameters, result, source occurrences, value
-  producers and memory obligations. Stage 04 records these facts while lowering
-  the function. Frame planning and installation admission read the issued records.
+- [Native publication facts](target-operations/target-vocabulary/src/publication.rs)
+  retain `EmissionAdmission`, `SemanticEmissionFacts`, and each lowered function's
+  parameters, result, source occurrences, value producers and memory obligations.
+  Stage 04 records these facts while lowering the function; post-selection stages,
+  frame planning, installation admission and object publication read them without
+  linking `verified-optimization-input`, `provider-admission`, or earlier program forms.
 
 Nesting keeps each package separate. It shows an intermediate form's family;
 it does not make the package a module of its parent or producing stage.

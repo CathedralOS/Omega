@@ -4,7 +4,9 @@
 //! it owns the current source function; later forms share the sealed roster
 //! rather than reopening that function to recover an ordinal or quoted bytes.
 
+mod admission;
 mod emission;
+pub use admission::{EmissionAdmission, SemanticEmissionFacts};
 pub use emission::{
     DescriptorProducer, DescriptorProducerFact, EmissionFunctionFacts, EmissionOperationProvenance,
     EmissionProgramFacts, OptimizedProgramProjection, PrimitiveLocalFact, RamObligation, RamSource,

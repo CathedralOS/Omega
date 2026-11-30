@@ -1,6 +1,6 @@
 //! Check that each installed memory obligation has exactly one admitted source.
 
-use provider_admission::{AdmittedInstalledEntryExecution, AdmittedInstalledInterruptCohort};
+use provider_cohorts::{AdmittedInstalledEntryExecution, AdmittedInstalledInterruptCohort};
 use semantic_vocabulary::MachineId;
 use target_vocabulary::publication::{EmissionProgramFacts, RamSource};
 use target_vocabulary::{CallSiteOwner, NativeCallTarget};

@@ -14,7 +14,7 @@ use legalized_operations::{LegalizedOperationPlan, PreparationReceipt, PreparedE
 /// ```
 pub struct SelectionInput {
     pub body: native_body_plan::NativeBodyPlan,
-    pub entry_execution: Option<provider_admission::AdmittedInstalledEntryExecution>,
+    pub entry_execution: Option<provider_cohorts::AdmittedInstalledEntryExecution>,
     pub stack: Vec<installation_conditions::InstalledInterruptStackRequirement>,
 }
 
