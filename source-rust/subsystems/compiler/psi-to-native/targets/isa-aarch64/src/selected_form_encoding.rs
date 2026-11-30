@@ -7,51 +7,21 @@ atomic operations, IEEE floating-point arithmetic, and hosted I/O leaves using
 declarative AArch64 word constructors and canonical byte validation.
 */
 
-mod enc;
+mod calls;
+mod control;
+mod core_encoding;
+mod float_forms;
+mod hosted;
+mod operations;
 
-mod encoding_types;
-
-pub(crate) mod movn_materialization;
-
-mod plan_words;
-
-mod byte_sequences;
-
-mod float_bits;
-
-pub(crate) mod atomic;
-
-pub(crate) mod float_result_policy;
-
-pub(crate) mod ieee_float_arithmetic;
-
-pub(crate) mod trapping_forms;
-
-pub(crate) mod register_access;
-
-mod selected_forms;
-
-mod branch_forms;
-
-mod jump;
-
-pub(crate) mod floating_control;
-
-mod memory;
-
-pub(crate) mod hosted_exit_process;
-
-pub(crate) mod hosted_read_byte;
-
-pub(crate) mod hosted_write_byte;
-
-pub(crate) mod system_call;
-
-pub(crate) mod table_call;
-
-mod normalized_foreign_call;
-
-mod scalar_call;
+pub(crate) use calls::system_call;
+use calls::{normalized_foreign_call, scalar_call, table_call};
+use control::{branch_forms, jump};
+pub(crate) use core_encoding::movn_materialization;
+use core_encoding::{enc, encoding_types, plan_words, selected_forms};
+use float_forms::{float_bits, float_result_policy, floating_control, ieee_float_arithmetic};
+pub(crate) use hosted::{hosted_exit_process, hosted_read_byte, hosted_write_byte};
+use operations::{atomic, byte_sequences, memory, register_access, trapping_forms};
 
 pub use branch_forms::{
     AARCH64_CONDITIONAL_BRANCH_BYTE_REACH, Aarch64ConditionalBranchForm,
