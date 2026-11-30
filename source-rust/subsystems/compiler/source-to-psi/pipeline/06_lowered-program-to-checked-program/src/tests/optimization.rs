@@ -131,3 +131,87 @@ fn boolean_operands_cannot_reach_integer_ordering_in_the_optimizer() {
         "{refusal:?}"
     );
 }
+
+#[test]
+fn six_core_psi_passes_execute_and_recheck_together() {
+    let source = "machine entry(x: u64 in Wrapping) -> u64 in Wrapping {
+        let same: bool = x == x;
+        let dead: u64 in Wrapping = x + 1u64;
+        let a: u64 in Wrapping = x * x;
+        let b: u64 in Wrapping = x * x;
+        transition same {
+            true -> done(a + b),
+            false -> done(dead)
+        }
+        machine done(result: u64 in Wrapping) -> u64 in Wrapping { result }
+    }";
+    let all_six = PsiOptimizationSelections::new([
+        PsiOptimization::ControlFlowCleanup,
+        PsiOptimization::SparseConditionalConstantPropagation,
+        PsiOptimization::CopyPropagation,
+        PsiOptimization::GlobalValueNumbering,
+        PsiOptimization::DeadPureScalarElimination,
+        PsiOptimization::ProofCheckElision,
+    ])
+    .unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, all_six.clone()).unwrap();
+    let record = selected.artifact.optimization();
+    assert_eq!(record.selections(), &all_six);
+    assert_eq!(record.input_semantic(), original.artifact.view().identity());
+    assert_eq!(
+        record.output_semantic(),
+        selected.artifact.view().identity()
+    );
+    assert_eq!(selected.seals.module, record.output_semantic());
+}
+
+#[test]
+fn dead_pure_scalar_elimination_collapses_unused_comparison() {
+    let source = "machine entry(x: u64) -> u64 {
+        let unused: bool = x == 1u64;
+        x
+    }";
+    let selection =
+        PsiOptimizationSelections::new([PsiOptimization::DeadPureScalarElimination]).unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+    let eqs = |artifact: &terminal_codec::CanonicalTerminalArtifact| {
+        artifact
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter(|operation| matches!(operation.kind, OperationKind::IntegerEqual { .. }))
+            .count()
+    };
+    assert_eq!(eqs(&original.artifact), 1);
+    assert_eq!(eqs(&selected.artifact), 0);
+    let record = selected.artifact.optimization();
+    assert_eq!(record.selections(), &selection);
+    assert_ne!(record.input_semantic(), record.output_semantic());
+}
+
+#[test]
+fn proof_check_elision_folds_self_equality_to_true() {
+    let source = "machine entry(x: i32) -> bool { x == x }";
+    let selection = PsiOptimizationSelections::new([PsiOptimization::ProofCheckElision]).unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+    let eqs = |artifact: &terminal_codec::CanonicalTerminalArtifact| {
+        artifact
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter(|operation| matches!(operation.kind, OperationKind::IntegerEqual { .. }))
+            .count()
+    };
+    assert_eq!(eqs(&original.artifact), 1);
+    assert_eq!(eqs(&selected.artifact), 0);
+    let record = selected.artifact.optimization();
+    assert_eq!(record.selections(), &selection);
+    assert_ne!(record.input_semantic(), record.output_semantic());
+}
