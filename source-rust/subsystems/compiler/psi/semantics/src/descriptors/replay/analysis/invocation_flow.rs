@@ -461,7 +461,9 @@ impl<'a> DescriptorAnalysis<'a> {
                         &pair.0.path,
                     )
                     .ok_or_else(incomplete_step)?;
-                    if !DescriptorSlotKind::Views.is_slot(self.replay.types, source_type) {
+                    if !DescriptorSlotKind::Views
+                        .is_slot_indexed(&self.replay.type_index, source_type)
+                    {
                         rules
                             .captures
                             .insert((position, pair.0.clone(), pair.1.clone()));
@@ -491,7 +493,7 @@ impl<'a> DescriptorAnalysis<'a> {
                                         .descriptor_location_type(root, &destination.path);
                                     !leaf.is_some_and(|ty| {
                                         DescriptorSlotKind::References
-                                            .is_slot(self.replay.types, ty)
+                                            .is_slot_indexed(&self.replay.type_index, ty)
                                     })
                                 }
                                 DescriptorSlotKind::Views | DescriptorSlotKind::AccessOrigins => {

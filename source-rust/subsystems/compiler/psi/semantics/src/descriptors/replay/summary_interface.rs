@@ -17,10 +17,10 @@ impl Replay<'_> {
             };
             if !self
                 .slot_kind
-                .writable_slots(self.types, row.place, structural_type, access)?
+                .writable_slots_indexed(&self.type_index, row.place, structural_type, access)?
                 .is_empty()
-                || self.slot_kind.may_write_indirect_contents(
-                    self.types,
+                || self.slot_kind.may_write_indirect_contents_indexed(
+                    &self.type_index,
                     structural_type,
                     &StructuralArgument {
                         place: row.place,

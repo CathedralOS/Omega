@@ -173,7 +173,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .filter_map(|(place, structural_type)| {
                 self.replay
                     .slot_kind
-                    .inventory(self.replay.types, *place, *structural_type)
+                    .inventory_indexed(&self.replay.type_index, *place, *structural_type)
                     .map(|inventory| inventory.slots)
             })
             .flatten()

@@ -1301,8 +1301,9 @@ impl<'a> Replay<'a> {
         };
         let endpoint = self.resolved_location(machine, state, location, depth)?.1?;
         Some(
-            (!self.slot_kind.is_slot(self.types, endpoint) && !self.is_descriptor(endpoint)).then(
-                || DescriptorLocation {
+            (!self.slot_kind.is_slot_indexed(&self.type_index, endpoint)
+                && !self.is_descriptor(endpoint))
+            .then(|| DescriptorLocation {
                     root: location.root,
                     path: path.to_vec(),
                 },
@@ -1357,7 +1358,7 @@ impl<'a> Replay<'a> {
             && !self.is_descriptor(*machine.place_types.get(&location.root)?)
             && !self
                 .slot_kind
-                .is_slot(self.types, *machine.place_types.get(&location.root)?)
+                .is_slot_indexed(&self.type_index, *machine.place_types.get(&location.root)?)
         {
             return state.arrival_backing.get(location)?.clone();
         }
@@ -1391,7 +1392,7 @@ impl<'a> Replay<'a> {
             && self
                 .resolved_location(machine, state, &location, depth)
                 .and_then(|(_, endpoint)| endpoint)
-                .is_some_and(|endpoint| self.slot_kind.is_slot(self.types, endpoint))
+                .is_some_and(|endpoint| self.slot_kind.is_slot_indexed(&self.type_index, endpoint))
         {
             return self.read_contents_with_depth(
                 machine,

@@ -58,7 +58,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 && let Some(slots) =
                     self.replay
                         .slot_kind
-                        .slots(self.replay.types, result.root, *ty)
+                        .slots_indexed(&self.replay.type_index, result.root, *ty)
             {
                 for slot in slots.iter() {
                     if let Some(origins) = self.replay.read(machine, state, slot) {
@@ -246,7 +246,11 @@ impl<'a> DescriptorAnalysis<'a> {
             else {
                 return Ok(false);
             };
-            if !self.replay.slot_kind.is_slot(self.replay.types, selected) {
+            if !self
+                .replay
+                .slot_kind
+                .is_slot_indexed(&self.replay.type_index, selected)
+            {
                 return Ok(false);
             }
             DescriptorLocation {
