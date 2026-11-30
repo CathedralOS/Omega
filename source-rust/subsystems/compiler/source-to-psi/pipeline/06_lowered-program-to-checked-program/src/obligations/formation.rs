@@ -835,10 +835,20 @@ impl Scope<'_, '_> {
         let id = ValueId::new(self.facts.values.len() as u64 + 1)
             .ok_or("contract logical value identity overflow")?;
         let subject = ScalarTerm::value(id, ty);
-        if let Observation::Indexed(_, _, path) = &observation
-            && let Some(bound) = terminal_semantics::structural_observation_bound(path, &subject)
-        {
-            self.facts.equations.push(bound);
+        if let Observation::Indexed(_, root_index, path) = &observation {
+            if let Some(bound) = terminal_semantics::structural_observation_bound(path, &subject) {
+                self.facts.equations.push(bound);
+            }
+            if let Some(root) = self.roots.get(*root_index)
+                && let Some(upper) = terminal_semantics::structural_observation_upper_bound(
+                    &self.module.types.structural_types,
+                    root.ty,
+                    path,
+                    &subject,
+                )
+            {
+                self.facts.equations.push(upper);
+            }
         }
         self.facts.values.push(Value { observation, ty });
         Ok(subject)
@@ -1274,6 +1284,15 @@ impl ClauseBindings for Scope<'_, '_> {
     fn computed(&mut self, term: ScalarTerm) -> Result<ScalarTerm, BindingError> {
         // The result's carrier range is unavailable while proving formation.
         // Only the already formed operands can justify the new computation.
+        term.visit_terms(|subject: &ScalarTerm| {
+            if let Some(bound) = terminal_semantics::layout_observation_bound(
+                &self.module.scalars.scalar_applications,
+                subject,
+            ) && !self.facts.equations.contains(&bound)
+            {
+                self.facts.equations.push(bound);
+            }
+        });
         if let Some(goal) = CanonicalScalarGoal::for_term(&term).map_err(|_| {
             BindingError::Unsupported("contract computation has inconsistent scalar semantics")
         })? {

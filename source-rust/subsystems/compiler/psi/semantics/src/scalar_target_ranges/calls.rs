@@ -61,6 +61,9 @@ fn layout_call_conditions_from(
                 continue;
             };
             for (clause, obligation) in clauses.iter().zip(obligations) {
+                if clause_observes_symbolic_layout(module, clause) {
+                    continue;
+                }
                 let condition = applications.layout_predicate(
                     owner,
                     || {
@@ -79,6 +82,8 @@ fn layout_call_conditions_from(
                                     index: index.get_or_init(|| MachineScalarIndex::new(machine)),
                                     storage: &storage,
                                     dominators: &dominators,
+                                    branches: &branches,
+                                    allow_interval_bounds: false,
                                     active: Vec::new(),
                                     steps: Vec::new(),
                                     remaining: 4096,
@@ -197,6 +202,8 @@ fn array_extent_literal_conditions_from(
                                 index: index.get_or_init(|| MachineScalarIndex::new(machine)),
                                 storage: &storage,
                                 dominators: &dominators,
+                                branches: &branches,
+                                allow_interval_bounds: false,
                                 active: Vec::new(),
                                 steps: Vec::new(),
                                 remaining: 4096,
@@ -215,4 +222,18 @@ fn array_extent_literal_conditions_from(
         }
     }
     Ok(conditions)
+}
+
+fn clause_observes_symbolic_layout(module: &TerminalModule, clause: &Proposition) -> bool {
+    let mut symbolic = false;
+    clause.visit_scalar_terms(|term| {
+        if let ScalarTerm::Application { application, .. } = term
+            && let Some(terminal_psi::ScalarApplication::LayoutObservation { subject, .. }) =
+                module.scalars.scalar_applications.declaration(*application)
+            && crate::layout_is_symbolic(&module.types.structural_types, *subject)
+        {
+            symbolic = true;
+        }
+    });
+    symbolic
 }

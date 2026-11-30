@@ -25,24 +25,27 @@ fn fixture(
             declaring_application: receiver.into(),
             operands: Vec::new(),
         };
-        module.interfaces.calling_abi_signatures.push(CallingAbiDeclaration {
-            id: key.id(),
-            requirement_identity: identities.intern(&key.requirement_identity),
-            declaring_application: identities.intern(&key.declaring_application),
-            operands: Vec::new(),
-            formals: Vec::new(),
-            default_eligible: true,
-            physical_owner: Ok(semantic_vocabulary::CallingDeclarationOwner::BoundaryTrait),
-            storage: Ok(CallingAbiStorage {
-                parameters: Vec::new(),
-                result: with_extents.then(|| StructuralTypeId::new(3).unwrap()),
-                telescope: CallingSignatureTelescope {
+        module
+            .interfaces
+            .calling_abi_signatures
+            .push(CallingAbiDeclaration {
+                id: key.id(),
+                requirement_identity: identities.intern(&key.requirement_identity),
+                declaring_application: identities.intern(&key.declaring_application),
+                operands: Vec::new(),
+                formals: Vec::new(),
+                default_eligible: true,
+                physical_owner: Ok(semantic_vocabulary::CallingDeclarationOwner::BoundaryTrait),
+                storage: Ok(CallingAbiStorage {
                     parameters: Vec::new(),
-                    binders: Vec::new(),
-                    direct_callbacks: Vec::new(),
-                },
-            }),
-        });
+                    result: with_extents.then(|| StructuralTypeId::new(3).unwrap()),
+                    telescope: CallingSignatureTelescope {
+                        parameters: Vec::new(),
+                        binders: Vec::new(),
+                        direct_callbacks: Vec::new(),
+                    },
+                }),
+            });
         keys.push(key);
     }
     if with_extents {
@@ -65,7 +68,8 @@ fn fixture(
         .enumerate()
         {
             module
-                .types.structural_types
+                .types
+                .structural_types
                 .push(terminal_psi::StructuralTypeDeclaration {
                     declaration_identity: Default::default(),
                     requires: Vec::new(),
@@ -83,7 +87,8 @@ fn fixture(
         }
         for measurement in [LayoutMeasurement::Size, LayoutMeasurement::Alignment] {
             module
-                .scalars.scalar_applications
+                .scalars
+                .scalar_applications
                 .insert(ScalarApplication::LayoutObservation {
                     subject: StructuralTypeId::new(1).unwrap(),
                     measurement,
@@ -97,8 +102,12 @@ fn fixture(
         let helper = MachineId::new(1).unwrap();
         let declaration = terminal_psi::ProofDeclarationId(1);
         let identity = identities.intern("extent-helper");
-        module.scalars.scalar_applications.proof_scope.declarations.insert(
-            terminal_psi::ProofScopeDeclaration::Callable(
+        module
+            .scalars
+            .scalar_applications
+            .proof_scope
+            .declarations
+            .insert(terminal_psi::ProofScopeDeclaration::Callable(
                 terminal_psi::CheckedMachineDeclaration {
                     machine: terminal_psi::NominalDeclarationIdentity::new(identity),
                     state: terminal_psi::NominalDeclarationIdentity::new(identity),
@@ -111,27 +120,34 @@ fn fixture(
                     published_may_block: false,
                     specialization: None,
                 },
-            ),
-        );
-        module.scalars.scalar_applications.proof_scope.callables.insert(
-            terminal_psi::ProofCallableAssociation::Callable {
+            ));
+        module
+            .scalars
+            .scalar_applications
+            .proof_scope
+            .callables
+            .insert(terminal_psi::ProofCallableAssociation::Callable {
                 declaration,
                 callable: terminal_psi::TargetMachineCallable::Machine(helper),
-            },
-        );
-        module.scalars.scalar_applications.proof_scope.plan.machines.insert(
-            proof_applications::ProofApplicationMachine {
+            });
+        module
+            .scalars
+            .scalar_applications
+            .proof_scope
+            .plan
+            .machines
+            .insert(proof_applications::ProofApplicationMachine {
                 machine: declaration,
                 product_selected: true,
                 ..Default::default()
-            },
-        );
+            });
         let mut nodes = Arena::new();
         let root = nodes.insert(terminal_psi::ScalarPredicateNode(
             numerics::scalar_predicates::PredicateNode::Value(ScalarValue::Boolean(false)),
         ));
         module
-            .scalars.scalar_applications
+            .scalars
+            .scalar_applications
             .conditions
             .retain_predicate(
                 terminal_psi::ScalarConditionSubject::Declaration(declaration),
@@ -143,7 +159,10 @@ fn fixture(
             .unwrap();
     }
     module.identities = identities.build();
-    module.interfaces.calling_abi_signatures.sort_by_key(|row| row.id);
+    module
+        .interfaces
+        .calling_abi_signatures
+        .sort_by_key(|row| row.id);
     let optimization =
         terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
     (
@@ -405,4 +424,201 @@ fn demand_retains_the_exact_declared_extent_roster_and_artifact() {
     let mut absent = keys[0].clone();
     absent.declaring_application = "Other".into();
     assert!(CallingAbiStorageDemand::new(artifact.view(), demand.target(), &absent).is_err());
+}
+
+#[test]
+fn installation_validates_layout_range_bounds_and_rejects_violating_targets() {
+    use bignum::BigInt;
+    use numerics::integer_bounds::IntegerBoundStep;
+    use terminal_psi::{
+        ScalarConditionSubject, ScalarRangeObservation, ScalarRangeRequirement,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+    };
+
+    let integer = ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .unwrap(),
+    );
+    let build_artifact = |byte_size: u64, byte_alignment: u64, upper_limit: u64| {
+        let mut module = TerminalModule::declarations();
+        let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
+        let subject = StructuralTypeId::new(1).unwrap();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                id: subject,
+                identity: identities.intern("AuthoredRecord"),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                shape: StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: StructuralRecordStorage::Authored(
+                        semantic_vocabulary::AuthoredRecordStorage {
+                            byte_size,
+                            byte_alignment,
+                        },
+                    ),
+                },
+            });
+        let size = module
+            .scalars
+            .scalar_applications
+            .insert(ScalarApplication::LayoutObservation {
+                subject,
+                measurement: LayoutMeasurement::Size,
+                semantics_version: LayoutMeasurement::SEMANTICS_VERSION,
+                scalar_type: integer,
+            })
+            .unwrap();
+        let align = module
+            .scalars
+            .scalar_applications
+            .insert(ScalarApplication::LayoutObservation {
+                subject,
+                measurement: LayoutMeasurement::Alignment,
+                semantics_version: LayoutMeasurement::SEMANTICS_VERSION,
+                scalar_type: integer,
+            })
+            .unwrap();
+        // Retain `size + align <= upper_limit` as a module installation range condition.
+        module
+            .scalars
+            .scalar_applications
+            .conditions
+            .retain_range(
+                ScalarConditionSubject::Module,
+                semantic_vocabulary::ScalarConditionRole::Prerequisite,
+                ScalarRangeRequirement::Fixed {
+                    minimum: BigInt::from_u64(0),
+                    maximum: BigInt::from_u64(upper_limit),
+                },
+                vec![
+                    IntegerBoundStep::Observation(ScalarRangeObservation::Application(size)),
+                    IntegerBoundStep::Observation(ScalarRangeObservation::Application(align)),
+                    IntegerBoundStep::Add,
+                ],
+            )
+            .unwrap();
+        module.identities = identities.build();
+        let optimization =
+            terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
+        (
+            CanonicalTerminalArtifact::from_parts(module, optimization, None).unwrap(),
+            size,
+            align,
+        )
+    };
+
+    // Positive: 16 + 8 == 24 fits within 0..=24.
+    let (valid_artifact, size, align) = build_artifact(16, 8, 24);
+    let targets =
+        psi_target_layouts::terminal_target_context(valid_artifact.view(), "linux_x86_64");
+    let providers =
+        psi_provider_selections::admit_provider_installation(valid_artifact.view(), &[]).unwrap();
+    let mut observations = ScalarApplicationObservations::new(
+        valid_artifact.view(),
+        &targets,
+        &providers,
+        &facts("linux_x86_64"),
+    )
+    .unwrap();
+    observations.observe_layout(size).unwrap();
+    observations.observe_layout(align).unwrap();
+    let conditions = observations.conditions("linux_x86_64", &[]).unwrap();
+    let mut closure = ScalarApplicationClosure::new(valid_artifact.view(), "linux_x86_64");
+    closure
+        .close_scope(observations, conditions, Ok(None))
+        .expect("matching layout bounds pass installation");
+    closure.finish().unwrap();
+
+    // Negative 1: target layout violates retained range (16 + 8 == 24 > 20).
+    let (overflow_artifact, size, align) = build_artifact(16, 8, 20);
+    let targets =
+        psi_target_layouts::terminal_target_context(overflow_artifact.view(), "linux_x86_64");
+    let providers =
+        psi_provider_selections::admit_provider_installation(overflow_artifact.view(), &[])
+            .unwrap();
+    let mut observations = ScalarApplicationObservations::new(
+        overflow_artifact.view(),
+        &targets,
+        &providers,
+        &facts("linux_x86_64"),
+    )
+    .unwrap();
+    observations.observe_layout(size).unwrap();
+    observations.observe_layout(align).unwrap();
+    let conditions = observations.conditions("linux_x86_64", &[]).unwrap();
+    let mut closure = ScalarApplicationClosure::new(overflow_artifact.view(), "linux_x86_64");
+    let error = closure
+        .close_scope(observations, conditions, Ok(None))
+        .unwrap_err();
+    assert!(
+        error.contains("bounds [24, 24] lie outside [0, 20]"),
+        "{error}"
+    );
+
+    // Negative 2: invalid non-power-of-two alignment is rejected during layout observation.
+    let mut module = TerminalModule::declarations();
+    let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
+    let bad_subject = StructuralTypeId::new(1).unwrap();
+    module
+        .types
+        .structural_types
+        .push(StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            id: bad_subject,
+            identity: identities.intern("BadAlignmentRecord"),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            shape: StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Authored(
+                    semantic_vocabulary::AuthoredRecordStorage {
+                        byte_size: 12,
+                        byte_alignment: 3,
+                    },
+                ),
+            },
+        });
+    let bad_align = module
+        .scalars
+        .scalar_applications
+        .insert(ScalarApplication::LayoutObservation {
+            subject: bad_subject,
+            measurement: LayoutMeasurement::Alignment,
+            semantics_version: LayoutMeasurement::SEMANTICS_VERSION,
+            scalar_type: integer,
+        })
+        .unwrap();
+    module.identities = identities.build();
+    let optimization =
+        terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
+    if let Ok(bad_artifact) = CanonicalTerminalArtifact::from_parts(module, optimization, None) {
+        let targets =
+            psi_target_layouts::terminal_target_context(bad_artifact.view(), "linux_x86_64");
+        let providers =
+            psi_provider_selections::admit_provider_installation(bad_artifact.view(), &[]).unwrap();
+        let mut observations = ScalarApplicationObservations::new(
+            bad_artifact.view(),
+            &targets,
+            &providers,
+            &facts("linux_x86_64"),
+        )
+        .unwrap();
+        assert!(observations.observe_layout(bad_align).is_err());
+    }
 }

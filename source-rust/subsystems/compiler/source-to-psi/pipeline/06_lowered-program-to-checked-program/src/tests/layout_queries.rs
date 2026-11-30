@@ -49,7 +49,7 @@ fn alignment_contracts_use_the_borrowed_location_across_a_call() {
     let program = "machine measured(cell: @u64) -> u64
             ensures result == align_of(cell) { align_of(cell) }
         machine forward(first: @u64, second: @u64) -> u64
-            ensures result == align_of(first) { measured(@SUBJECT) }";
+            ensures result == align_of(first) { measured(SUBJECT) }";
     for (subject, same) in [("first", true), ("second", false)] {
         let verdict = super::entryless::judged(&program.replace("SUBJECT", subject), false);
         match verdict {
@@ -126,7 +126,7 @@ fn a_fresh_local_can_meet_an_alignment_requirement_without_a_runtime_query() {
 fn alignment_floors_are_replayed_from_the_consumers_formed_observations() {
     let source = "machine need(value: @u64) requires align_of(value) >= 1u64 {}
         public machine forward(first: @u64, second: @u64) requires true {
-            need(@first); need(@second);
+            need(first); need(second);
         }
         public machine main() {
             let a: u64 = 7u64;
@@ -189,7 +189,7 @@ fn alignment_floors_are_replayed_from_the_consumers_formed_observations() {
 #[test]
 fn only_the_location_alignment_has_an_intrinsic_positive_bound() {
     let source = "machine need(value: @u64) requires align_of(value) >= FLOOR {}
-        public machine forward(value: @u64) requires true { need(@value); }";
+        public machine forward(value: @u64) requires true { need(value); }";
     let strict = super::entryless::judged(
         &source.replace("align_of(value) >= FLOOR", "0u64 < align_of(value)"),
         false,
@@ -202,7 +202,7 @@ fn only_the_location_alignment_has_an_intrinsic_positive_bound() {
     let field_value = super::entryless::judged(
         "public data Cell { word: u64; }
          machine need(cell: @Cell) requires cell.word >= 1u64 {}
-         public machine forward(cell: @Cell) requires true { need(@cell); }",
+         public machine forward(cell: @Cell) requires true { need(cell); }",
         false,
     );
     assert!(
@@ -605,6 +605,174 @@ fn conditional_target_arithmetic_owes_the_range_on_its_own_branch() {
             actual,
             (BigInt::from_u128(expected), BigInt::from_u128(expected)),
             "{guard}"
+        );
+    }
+}
+
+#[test]
+fn unspecialized_generic_layout_queries_require_generic_proof_and_never_defer_symbolics() {
+    // Positive: align_of::<T>() >= 1 proves nonzero division and subtraction by 1 for every T.
+    let valid_generic = r#"
+        public machine mask<T>() -> u64 { align_of::<T>() - 1u64 }
+        public machine slots<T>(x: u64) -> u64 { x / align_of::<T>() }
+        public machine rem<T>(x: u64) -> u64 { x % align_of::<T>() }
+        public machine bounded<T>() -> u64
+            requires size_of::<T>() <= 1024u64, align_of::<T>() <= 64u64
+        { size_of::<T>() + align_of::<T>() }
+    "#;
+    let typed = super::boundary_calls::typed(valid_generic);
+    let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
+    let RouteVerdict::Accepted(closure) = verdict else {
+        panic!("generic alignment floor and bounded generic sum must be proved: {verdict:?}");
+    };
+    assert!(
+        closure
+            .elaboration
+            .module
+            .scalars
+            .scalar_applications
+            .conditions
+            .is_empty(),
+        "unspecialized generic machines must not defer symbolic layout conditions"
+    );
+
+    // Negative twins: unproved overflow, ZST underflow, and alignment underflow must reject.
+    for (name, invalid) in [
+        (
+            "generic size overflow",
+            "public machine broken<T>() -> u64 { size_of::<T>() + 18446744073709551615u64 }",
+        ),
+        (
+            "generic size underflow",
+            "public machine zst<T>() -> u64 { size_of::<T>() - 1u64 }",
+        ),
+        (
+            "generic alignment underflow",
+            "public machine under<T>() -> u64 { align_of::<T>() - 2u64 }",
+        ),
+        (
+            "generic division by size_of",
+            "public machine div_size<T>(x: u64) -> u64 { x / size_of::<T>() }",
+        ),
+    ] {
+        let typed = super::boundary_calls::typed(invalid);
+        let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+        let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
+        assert!(
+            matches!(&verdict, RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty()),
+            "{name} must reject unproved: {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn layout_bounds_carry_through_division_casts_and_bounded_runtime_arithmetic() {
+    use bignum::BigInt;
+    use terminal_psi::ScalarRangeObservation;
+
+    let source = r#"
+        data Row { tag: u8; count: u64; }
+        machine bytes(count: u64) -> u64 requires count <= 100u64 {
+            count * size_of::<Row>()
+        }
+        machine align_up(x: u64) -> u64 requires x <= 1000u64 {
+            let a: u64 = align_of::<Row>();
+            ((x + (a - 1u64)) / a) * a
+        }
+        machine narrow() -> u32 { size_of::<Row>() as u32 }
+        machine div_size(x: u64) -> u64 { x / size_of::<Row>() }
+    "#;
+    let typed = super::boundary_calls::typed(source);
+    let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
+    let RouteVerdict::Accepted(closure) = verdict else {
+        panic!("bounded layout arithmetic must produce installation ranges: {verdict:?}");
+    };
+    let conditions = &closure
+        .elaboration
+        .module
+        .scalars
+        .scalar_applications
+        .conditions;
+    assert!(!conditions.ranges().is_empty());
+    // Every retained range passes when Row is (size = 16, align = 8).
+    let module = &closure.elaboration.module;
+    for range in conditions.ranges() {
+        let terminal_psi::ScalarRangeCondition::Range {
+            requirement: terminal_psi::ScalarRangeRequirement::Fixed { minimum, maximum },
+            ..
+        } = range
+        else {
+            panic!("expected fixed requirement");
+        };
+        let (low, high) = numerics::integer_bounds::evaluate(
+            conditions.steps(range).unwrap(),
+            &mut |observation| match observation {
+                ScalarRangeObservation::Literal(value) => Ok(value.clone()),
+                ScalarRangeObservation::Application(app) => {
+                    let Some(terminal_psi::ScalarApplication::LayoutObservation {
+                        measurement,
+                        ..
+                    }) = module.scalars.scalar_applications.declaration(*app)
+                    else {
+                        return Err("unexpected application".into());
+                    };
+                    Ok(BigInt::from_u64(match measurement {
+                        terminal_psi::LayoutMeasurement::Size => 16,
+                        terminal_psi::LayoutMeasurement::Alignment => 8,
+                    }))
+                }
+                _ => Err("unexpected observation".into()),
+            },
+        )
+        .unwrap();
+        assert!(
+            low >= *minimum && high <= *maximum,
+            "bounds [{low}, {high}] outside [{minimum}, {maximum}]"
+        );
+    }
+}
+
+#[test]
+fn view_location_alignment_bounds_support_arithmetic_and_fresh_slice_views() {
+    let valid = r#"
+        machine bump(view: @[u64]) -> u64 requires view.length > 0u64 {
+            let a: u64 = align_of(view);
+            (a + 1u64) + (a - 1u64) + (16u64 / a)
+        }
+        machine fresh_slice() -> u64 {
+            let arr: [u64; 2] = [1u64, 2u64];
+            let view: @[u64] = @arr[..];
+            align_of(view) - 8u64
+        }
+    "#;
+    let typed = super::boundary_calls::typed(valid);
+    let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    // Negative: unproved underflow below 1 or overflow above u64::MAX must still reject.
+    for (name, invalid) in [
+        (
+            "borrowed view alignment minus 2",
+            "machine bad(view: @[u64]) -> u64 requires view.length > 0u64 { align_of(view) - 2u64 }",
+        ),
+        (
+            "borrowed view alignment overflow",
+            "machine bad(view: @[u64]) -> u64 requires view.length > 0u64 { align_of(view) + 18446744073709551615u64 }",
+        ),
+        (
+            "fresh u32 slice alignment minus 8",
+            "machine bad() -> u64 { let arr: [u32; 2] = [1u32, 2u32]; let view: @[u32] = @arr[..]; align_of(view) - 8u64 }",
+        ),
+    ] {
+        let typed = super::boundary_calls::typed(invalid);
+        let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+        let verdict = super::entryless::judged_typed_result(prepared.trees(), false).unwrap();
+        assert!(
+            matches!(&verdict, RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty()),
+            "{name} must reject: {verdict:?}"
         );
     }
 }

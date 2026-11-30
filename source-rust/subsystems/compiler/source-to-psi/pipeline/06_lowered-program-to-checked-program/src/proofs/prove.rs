@@ -2159,31 +2159,38 @@ impl<'a> Prover<'a> {
         let refutes_local_premise = matches!(goal, Proposition::Falsehood)
             && !self.assumptions.local.is_empty()
             && !self.refuting;
+        let share_conjunction_split =
+            matches!(goal, Proposition::Conjunction(_)) && self.case_combinations_exhausted;
         if direct.is_ok()
             || (!self.case_split && !refutes_local_premise)
-            || !matches!(
-                goal,
-                // A split may establish an integer relation even when direct
-                // arithmetic cannot decide it over the two open operands.
-                Proposition::LessOrEqual(..)
-                    | Proposition::LessThan(..)
-                    | Proposition::Equal(..)
-                    | Proposition::IntegerMathLessOrEqual(..)
-                    | Proposition::IntegerMathLessThan(..)
-                    | Proposition::IntegerMathEqual(..)
-                    // `n == 1 or n == 2` proves `n == 1 or n == 2 or
-                    // n == 3`, although no one alternative holds alone.
-                    | Proposition::Disjunction(_)
-                    // A premise may establish an identity in one arm and
-                    // contradict the available facts in every other arm.
-                    | Proposition::DeclarationIdentity(_)
-                    // Owed where nothing may happen: a crash site whose
-                    // machine publishes no route for its cause. It holds
-                    // only where what is known is contradictory.
-                    | Proposition::Falsehood
-            ) && !covered(goal, &|_| false, &|_| false)
+            || (!share_conjunction_split
+                && !matches!(
+                    goal,
+                    // A split may establish an integer relation even when direct
+                    // arithmetic cannot decide it over the two open operands.
+                    Proposition::LessOrEqual(..)
+                        | Proposition::LessThan(..)
+                        | Proposition::Equal(..)
+                        | Proposition::IntegerMathLessOrEqual(..)
+                        | Proposition::IntegerMathLessThan(..)
+                        | Proposition::IntegerMathEqual(..)
+                        // `n == 1 or n == 2` proves `n == 1 or n == 2 or
+                        // n == 3`, although no one alternative holds alone.
+                        | Proposition::Disjunction(_)
+                        // A premise may establish an identity in one arm and
+                        // contradict the available facts in every other arm.
+                        | Proposition::DeclarationIdentity(_)
+                        // Owed where nothing may happen: a crash site whose
+                        // machine publishes no route for its cause. It holds
+                        // only where what is known is contradictory.
+                        | Proposition::Falsehood
+                )
+                && !covered(goal, &|_| false, &|_| false))
         {
             return direct;
+        }
+        if share_conjunction_split {
+            self.case_combinations_exhausted = false;
         }
         if !self.case_split {
             return self
@@ -2209,15 +2216,19 @@ impl<'a> Prover<'a> {
         if let Some(split) = self.split(goal) {
             return Ok(split);
         }
-        self.unreachable(goal)
-            .or_else(|| self.split_boolean_alternatives(goal))
-            .ok_or(if self.case_combinations_exhausted {
-                "the bounded disjunction search was exhausted"
-            } else if self.steps_exhausted {
-                STEPS_EXHAUSTED
-            } else {
-                direct.err().unwrap_or("no proof")
-            })
+        let fallback = self
+            .unreachable(goal)
+            .or_else(|| self.split_boolean_alternatives(goal));
+        if fallback.is_none() && share_conjunction_split {
+            self.case_combinations_exhausted = true;
+        }
+        fallback.ok_or(if self.case_combinations_exhausted {
+            "the bounded disjunction search was exhausted"
+        } else if self.steps_exhausted {
+            STEPS_EXHAUSTED
+        } else {
+            direct.err().unwrap_or("no proof")
+        })
     }
 
     /// `goal` at a point no execution reaches: what is known there is
@@ -3134,10 +3145,20 @@ impl<'a> Prover<'a> {
             }
             Proposition::Falsehood => Err("the goal is false"),
             Proposition::Conjunction(parts) => {
-                let proofs = parts
-                    .iter()
-                    .map(|part| self.prove(part))
-                    .collect::<Result<Vec<_>, _>>()?;
+                // Failed partial conjunction proofs are discarded; return any
+                // combinations spent by earlier conjuncts so an outer split
+                // can share one case tree across the whole conjunction.
+                let before = self.remaining_case_combinations;
+                let mut proofs = Vec::with_capacity(parts.len());
+                for part in parts {
+                    match self.prove(part) {
+                        Ok(proof) => proofs.push(proof),
+                        Err(reason) => {
+                            self.remaining_case_combinations = before;
+                            return Err(reason);
+                        }
+                    }
+                }
                 Ok(node(
                     goal.clone(),
                     ProofRule::ConjunctionIntroduction(proofs),
@@ -5400,6 +5421,51 @@ impl<'a> Prover<'a> {
             {
                 let other = if left == subject { right } else { left };
                 self.through_fact(index, subject, other, integer, direction, current)
+            }
+            // Transport literal bounds on a layout application or structural
+            // observation (`v == size_of::<T>()` with `size_of::<T>() <= 1024`)
+            // directly onto `v`.
+            (
+                Proposition::Equal(
+                    output,
+                    expression @ (ScalarTerm::Application { .. }
+                    | ScalarTerm::StructuralRead { .. }),
+                ),
+                _,
+            ) if output == subject => {
+                let mut best: Option<Bound> = None;
+                let mut best_literal = current;
+                for fact_index in 0..self.facts.len() {
+                    if fact_index == index {
+                        continue;
+                    }
+                    let Some(bound) = self.literal_bound_from_fact(
+                        fact_index,
+                        expression,
+                        integer,
+                        direction,
+                        best_literal,
+                    ) else {
+                        continue;
+                    };
+                    let eq_proof = self.facts[index].proof(&self.facts);
+                    let transported = match direction {
+                        Direction::Upper => {
+                            let step = weaken(eq_proof).ok()?;
+                            chain(step, bound.proof).ok()?
+                        }
+                        Direction::Lower => {
+                            let step = weaken(flip(eq_proof).ok()?).ok()?;
+                            chain(bound.proof, step).ok()?
+                        }
+                    };
+                    best_literal = Some(bound.literal);
+                    best = Some(Bound {
+                        literal: bound.literal,
+                        proof: transported,
+                    });
+                }
+                best
             }
             // Result equations: the output's bound from its operands' bounds.
             (Proposition::Equal(output, expression), _) if output == subject && axiom.is_some() => {

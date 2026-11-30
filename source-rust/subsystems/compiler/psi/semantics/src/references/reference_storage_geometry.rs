@@ -1538,5 +1538,91 @@ where
     })
 }
 
+/// Report whether a structural type's physical layout depends on an
+/// uninstantiated generic parameter (a type parameter, symbolic array extent,
+/// or symbolic integer width). Pointer and view descriptors have fixed
+/// descriptor geometry independent of their pointee or element type.
+pub fn layout_is_symbolic(types: &[StructuralTypeDeclaration], root: StructuralTypeId) -> bool {
+    fn scalar_is_symbolic(scalar: ScalarType) -> bool {
+        matches!(
+            scalar,
+            ScalarType::Integer(integer) if integer.bits().is_none() && !integer.is_address()
+        )
+    }
+
+    fn visit(
+        types: &[StructuralTypeDeclaration],
+        current: StructuralTypeId,
+        active: &mut Vec<StructuralTypeId>,
+    ) -> bool {
+        if active.contains(&current) {
+            return false;
+        }
+        let Some(declaration) = crate::structural_declaration(types.iter(), current) else {
+            return true;
+        };
+        active.push(current);
+        let symbolic = match &declaration.shape {
+            StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => {
+                true
+            }
+            StructuralTypeShape::PrimitiveScalar(scalar) => scalar_is_symbolic(*scalar),
+            StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::ElementView { .. }
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::AtomicCell(_) => false,
+            StructuralTypeShape::FixedArray { element, length } => {
+                matches!(length, terminal_psi::ArrayExtent::Parameter { .. })
+                    || visit(types, *element, active)
+            }
+            StructuralTypeShape::Record { fields, .. } => fields
+                .iter()
+                .filter(|field| !field.relevance.is_erased())
+                .any(|field| match field.field_type {
+                    StructuralFieldType::Scalar(scalar) => scalar_is_symbolic(scalar),
+                    StructuralFieldType::Structural(child) => visit(types, child, active),
+                    _ => false,
+                }),
+            StructuralTypeShape::Sum { cases } => cases.iter().any(|case| {
+                case.fields
+                    .iter()
+                    .filter(|field| !field.relevance.is_erased())
+                    .any(|field| match field.field_type {
+                        StructuralFieldType::Scalar(scalar) => scalar_is_symbolic(scalar),
+                        StructuralFieldType::Structural(child) => visit(types, child, active),
+                        _ => false,
+                    })
+            }),
+            StructuralTypeShape::Mixed { fields, cases } => {
+                fields
+                    .iter()
+                    .filter(|field| !field.relevance.is_erased())
+                    .any(|field| match field.field_type {
+                        StructuralFieldType::Scalar(scalar) => scalar_is_symbolic(scalar),
+                        StructuralFieldType::Structural(child) => visit(types, child, active),
+                        _ => false,
+                    })
+                    || cases.iter().any(|case| {
+                        case.fields
+                            .iter()
+                            .filter(|field| !field.relevance.is_erased())
+                            .any(|field| match field.field_type {
+                                StructuralFieldType::Scalar(scalar) => scalar_is_symbolic(scalar),
+                                StructuralFieldType::Structural(child) => {
+                                    visit(types, child, active)
+                                }
+                                _ => false,
+                            })
+                    })
+            }
+            StructuralTypeShape::Opaque => false,
+        };
+        active.pop();
+        symbolic
+    }
+
+    visit(types, root, &mut Vec::new())
+}
+
 #[cfg(test)]
 mod tests;

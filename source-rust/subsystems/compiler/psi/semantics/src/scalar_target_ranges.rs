@@ -118,23 +118,85 @@ fn target_scalar_ranges_from(
     let branches = OnceCell::new();
     for block in &machine.blocks {
         let guard_steps = OnceCell::new();
+        let positive_guard_steps = OnceCell::new();
         for (position, operation) in block.operations.iter().enumerate() {
             let Some(semantics) = proof_bearing_scalar_leaf_semantics(operation, types)
                 .map_err(|_| "target arithmetic lost its canonical scalar operation")?
             else {
                 continue;
             };
-            let CanonicalScalarGoal::ExactArithmeticRepresentable {
-                integer_type,
-                expression,
-            } = semantics.canonical_goal()
-            else {
-                continue;
-            };
-            let (Some(minimum), Some(maximum)) =
-                (integer_type.minimum_value(), integer_type.maximum_value())
-            else {
-                continue;
+            let (expression, requirement, zero_admitted) = match semantics.canonical_goal() {
+                CanonicalScalarGoal::ExactArithmeticRepresentable {
+                    integer_type,
+                    expression,
+                } => {
+                    let requirement =
+                        match (integer_type.minimum_value(), integer_type.maximum_value()) {
+                            (Some(minimum), Some(maximum)) => ScalarRangeRequirement::Fixed {
+                                minimum: mathematical_integer(minimum),
+                                maximum: mathematical_integer(maximum),
+                            },
+                            _ if integer_type.is_address() => ScalarRangeRequirement::AddressModel,
+                            _ => continue,
+                        };
+                    (expression, requirement, true)
+                }
+                CanonicalScalarGoal::ExactCastRepresentable {
+                    target_type,
+                    operand,
+                    ..
+                } => {
+                    let requirement =
+                        match (target_type.minimum_value(), target_type.maximum_value()) {
+                            (Some(minimum), Some(maximum)) => ScalarRangeRequirement::Fixed {
+                                minimum: mathematical_integer(minimum),
+                                maximum: mathematical_integer(maximum),
+                            },
+                            _ if target_type.is_address() => ScalarRangeRequirement::AddressModel,
+                            _ => continue,
+                        };
+                    (operand, requirement, true)
+                }
+                CanonicalScalarGoal::ExactDivisionDefined {
+                    integer_type,
+                    right: divisor,
+                    ..
+                }
+                | CanonicalScalarGoal::NonzeroDivisor {
+                    integer_type,
+                    divisor,
+                } => {
+                    if integer_type.sign() != semantic_vocabulary::IntegerSign::Unsigned {
+                        continue;
+                    }
+                    let Some(maximum) = integer_type.maximum_value() else {
+                        continue;
+                    };
+                    (
+                        divisor,
+                        ScalarRangeRequirement::Fixed {
+                            minimum: BigInt::from_u64(1),
+                            maximum: mathematical_integer(maximum),
+                        },
+                        false,
+                    )
+                }
+                CanonicalScalarGoal::ExactShiftCount {
+                    value_type, count, ..
+                } => {
+                    let Some(bits) = value_type.bits().filter(|bits| *bits > 0) else {
+                        continue;
+                    };
+                    (
+                        count,
+                        ScalarRangeRequirement::Fixed {
+                            minimum: BigInt::from_u64(0),
+                            maximum: BigInt::from_u64(u64::from(bits - 1)),
+                        },
+                        true,
+                    )
+                }
+                CanonicalScalarGoal::ExactShiftLeftRepresentable { .. } => continue,
             };
             let mut ground = GroundRange {
                 module,
@@ -142,6 +204,8 @@ fn target_scalar_ranges_from(
                 index: &index,
                 storage: &storage,
                 dominators: &dominators,
+                branches: &branches,
+                allow_interval_bounds: true,
                 active: Default::default(),
                 steps: Vec::new(),
                 remaining: 4096,
@@ -156,20 +220,29 @@ fn target_scalar_ranges_from(
             {
                 continue;
             }
-            // An integer carrier includes zero. Multiplication by each necessary
-            // branch indicator leaves the operation's range on reachable paths.
-            let guards = guard_steps.get_or_init(|| {
-                ground
-                    .guard_indicators(block.id, branches.get_or_init(|| guards::branches(machine)))
-            });
-            ground.steps.extend_from_slice(guards);
+            if zero_admitted {
+                // An integer carrier includes zero. Multiplication by each necessary
+                // branch indicator leaves the operation's range on reachable paths.
+                let guards = guard_steps.get_or_init(|| {
+                    ground.guard_indicators(
+                        block.id,
+                        branches.get_or_init(|| guards::branches(machine)),
+                    )
+                });
+                ground.steps.extend_from_slice(guards);
+            } else {
+                let guards = positive_guard_steps.get_or_init(|| {
+                    ground.positive_guard_indicators(
+                        block.id,
+                        branches.get_or_init(|| guards::branches(machine)),
+                    )
+                });
+                ground.steps.extend_from_slice(guards);
+            }
             ranges.push(TargetScalarRange {
                 obligation: semantics.obligation(),
                 owner: owner.ok_or("target arithmetic has no exact declaration owner")?,
-                requirement: ScalarRangeRequirement::Fixed {
-                    minimum: mathematical_integer(minimum),
-                    maximum: mathematical_integer(maximum),
-                },
+                requirement,
                 steps: ground.steps,
             });
         }
@@ -194,6 +267,8 @@ struct GroundRange<'a, 'machine, 'm> {
     index: &'a MachineScalarIndex<'machine>,
     storage: &'a OnceCell<Option<storage::StorageValues<'a>>>,
     dominators: &'a OnceCell<Option<crate::control_graph::DominatorTree>>,
+    branches: &'a OnceCell<Vec<guards::Branch>>,
+    allow_interval_bounds: bool,
     active: Vec<ValueId>,
     steps: Vec<Step>,
     remaining: usize,
@@ -215,13 +290,17 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                 application,
                 scalar_type,
             } => {
-                if self
+                let declaration = self
                     .module
                     .scalars
                     .scalar_applications
-                    .declaration(*application)?
-                    .scalar_type()
-                    != Some(*scalar_type)
+                    .declaration(*application)?;
+                if declaration.scalar_type() != Some(*scalar_type) {
+                    return None;
+                }
+                if let terminal_psi::ScalarApplication::LayoutObservation { subject, .. } =
+                    declaration
+                    && crate::layout_is_symbolic(&self.module.types.structural_types, *subject)
                 {
                     return None;
                 }
@@ -242,6 +321,39 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                     ScalarTerm::ExactIntegerSubtract { .. } => Step::Subtract,
                     _ => Step::Multiply,
                 }
+            }
+            ScalarTerm::ExactIntegerDivide {
+                scalar_type, left, ..
+            } if self.allow_interval_bounds
+                && scalar_type.sign() == semantic_vocabulary::IntegerSign::Unsigned =>
+            {
+                // For unsigned exact division, the divisor is proved nonzero separately,
+                // so 0 <= left / right <= left.
+                self.steps
+                    .push(Step::Observation(ScalarRangeObservation::Literal(
+                        BigInt::from_u64(0),
+                    )));
+                self.term(left, before, depth + 1)?;
+                Step::Interval
+            }
+            ScalarTerm::ExactIntegerRemainder {
+                scalar_type, right, ..
+            } if self.allow_interval_bounds
+                && scalar_type.sign() == semantic_vocabulary::IntegerSign::Unsigned =>
+            {
+                // For unsigned exact remainder, the divisor is proved nonzero separately,
+                // so 0 <= left % right <= right - 1.
+                self.steps
+                    .push(Step::Observation(ScalarRangeObservation::Literal(
+                        BigInt::from_u64(0),
+                    )));
+                self.term(right, before, depth + 1)?;
+                self.steps
+                    .push(Step::Observation(ScalarRangeObservation::Literal(
+                        BigInt::from_u64(1),
+                    )));
+                self.steps.push(Step::Subtract);
+                Step::Interval
             }
             _ => Step::Observation(ScalarRangeObservation::Literal(mathematical_integer(
                 term.integer_value()?.1,
@@ -297,37 +409,285 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
         if self.index.value_type(id)? != ty {
             return None;
         }
-        if self.index.definition_sites(id).next().is_some() {
+        let exact = if self.index.definition_sites(id).next().is_some() {
             let (block, position) = self.definition(id, before)?;
-            return self.operation(&block.operations[position], block, position, ty, depth);
-        }
-        if let Some(incoming) = self.index.incoming_values(id) {
-            if incoming.is_empty() {
-                return None;
+            let start = self.steps.len();
+            let result = self.operation(&block.operations[position], block, position, ty, depth);
+            if result.is_none() {
+                self.steps.truncate(start);
             }
-            for (ordinal, (source, value)) in incoming.into_iter().enumerate() {
-                self.value(value, ty, (source.id, source.operations.len()), depth + 1)?;
-                if ordinal != 0 {
-                    self.steps.push(Step::Union);
+            result
+        } else if let Some(incoming) = self.index.incoming_values(id) {
+            if incoming.is_empty() {
+                None
+            } else {
+                let start = self.steps.len();
+                let mut ok = true;
+                for (ordinal, (source, value)) in incoming.into_iter().enumerate() {
+                    if self
+                        .value(value, ty, (source.id, source.operations.len()), depth + 1)
+                        .is_none()
+                    {
+                        ok = false;
+                        break;
+                    }
+                    if ordinal != 0 {
+                        self.steps.push(Step::Union);
+                    }
+                }
+                if ok {
+                    Some(())
+                } else {
+                    self.steps.truncate(start);
+                    None
                 }
             }
+        } else {
+            let machine = self.index.machine();
+            let formal = machine
+                .parameters
+                .iter()
+                .find(|parameter| parameter.id == id)?;
+            let name = ScalarTerm::value(formal.id, formal.scalar_type);
+            machine.requires.iter().find_map(|predicate| {
+                self.equated(
+                    predicate,
+                    &name,
+                    &|term| Some(term.clone()),
+                    before,
+                    depth + 1,
+                )
+            })
+        };
+        if exact.is_some() {
             return Some(());
         }
+        if !self.allow_interval_bounds {
+            return None;
+        }
+        self.bounded_value(id, ty, before, depth)
+    }
+
+    fn bounded_value(
+        &mut self,
+        id: ValueId,
+        ty: ScalarType,
+        before: Point,
+        depth: usize,
+    ) -> Option<()> {
+        let (min, max) = carrier_bounds(ty)?;
+        self.steps.push(Step::Bounds {
+            low: min.clone(),
+            high: max.clone(),
+        });
         let machine = self.index.machine();
-        let formal = machine
+        if let Some(formal) = machine
             .parameters
             .iter()
-            .find(|parameter| parameter.id == id)?;
-        let name = ScalarTerm::value(formal.id, formal.scalar_type);
-        machine.requires.iter().find_map(|predicate| {
-            self.equated(
-                predicate,
-                &name,
-                &|term| Some(term.clone()),
-                before,
-                depth + 1,
-            )
-        })
+            .find(|parameter| parameter.id == id)
+        {
+            let name = ScalarTerm::value(formal.id, formal.scalar_type);
+            for predicate in &machine.requires {
+                self.apply_inequalities(
+                    predicate,
+                    &name,
+                    &|term| Some(term.clone()),
+                    before,
+                    &min,
+                    &max,
+                    depth + 1,
+                );
+            }
+        }
+        self.apply_branch_bounds(id, before, &min, &max, depth + 1);
+        Some(())
+    }
+
+    fn apply_branch_bounds(
+        &mut self,
+        id: ValueId,
+        before: Point,
+        min: &BigInt,
+        max: &BigInt,
+        depth: usize,
+    ) {
+        let machine = self.index.machine();
+        if before.0 == machine.entry {
+            return;
+        }
+        let dominating: Vec<(ValueId, Point, bool)> = {
+            let Some(tree) = self.tree() else {
+                return;
+            };
+            let branches = self.branches.get_or_init(|| guards::branches(machine));
+            branches
+                .iter()
+                .filter(|branch| tree.dominates(branch.entered, before.0))
+                .map(|branch| (branch.condition, branch.at, branch.when_true))
+                .collect()
+        };
+        for (condition, at, when_true) in dominating {
+            let Some(guards::Guard::Comparison(test)) = self.guard(condition, at, when_true, 0)
+            else {
+                continue;
+            };
+            let (other, is_upper, strict, equal) = if test.left == id && test.right != id {
+                match (test.comparison, test.positive) {
+                    (guards::Comparison::Equal, true) => (test.right, false, false, true),
+                    (guards::Comparison::Less, true) => (test.right, true, true, false),
+                    (guards::Comparison::Less, false) => (test.right, false, false, false),
+                    _ => continue,
+                }
+            } else if test.right == id && test.left != id {
+                match (test.comparison, test.positive) {
+                    (guards::Comparison::Equal, true) => (test.left, false, false, true),
+                    (guards::Comparison::Less, true) => (test.left, false, true, false),
+                    (guards::Comparison::Less, false) => (test.left, true, false, false),
+                    _ => continue,
+                }
+            } else {
+                continue;
+            };
+            let Some(other_ty) = self.index.value_type(other) else {
+                continue;
+            };
+            let start = self.steps.len();
+            if equal {
+                if self.value(other, other_ty, test.cut, depth + 1).is_some() {
+                    self.steps.push(Step::Intersect);
+                } else {
+                    self.steps.truncate(start);
+                }
+            } else if is_upper {
+                self.steps
+                    .push(Step::Observation(ScalarRangeObservation::Literal(
+                        min.clone(),
+                    )));
+                if self.value(other, other_ty, test.cut, depth + 1).is_some() {
+                    if strict {
+                        self.steps
+                            .push(Step::Observation(ScalarRangeObservation::Literal(
+                                BigInt::from_u64(1),
+                            )));
+                        self.steps.push(Step::Subtract);
+                    }
+                    self.steps.push(Step::Interval);
+                    self.steps.push(Step::Intersect);
+                } else {
+                    self.steps.truncate(start);
+                }
+            } else if self.value(other, other_ty, test.cut, depth + 1).is_some() {
+                if strict {
+                    self.steps
+                        .push(Step::Observation(ScalarRangeObservation::Literal(
+                            BigInt::from_u64(1),
+                        )));
+                    self.steps.push(Step::Add);
+                }
+                self.steps
+                    .push(Step::Observation(ScalarRangeObservation::Literal(
+                        max.clone(),
+                    )));
+                self.steps.push(Step::Interval);
+                self.steps.push(Step::Intersect);
+            } else {
+                self.steps.truncate(start);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_inequalities(
+        &mut self,
+        predicate: &Proposition,
+        name: &ScalarTerm,
+        rename: &impl Fn(&ScalarTerm) -> Option<ScalarTerm>,
+        before: Point,
+        min: &BigInt,
+        max: &BigInt,
+        depth: usize,
+    ) {
+        if self.visit(depth).is_none() {
+            return;
+        }
+        match predicate {
+            Proposition::Conjunction(parts) => {
+                for part in parts {
+                    self.apply_inequalities(part, name, rename, before, min, max, depth + 1);
+                }
+            }
+            Proposition::Equal(lhs, rhs) if lhs == name && lhs != rhs => {
+                let start = self.steps.len();
+                if rename(rhs)
+                    .and_then(|bound| self.term(&bound, before, depth + 1))
+                    .is_some()
+                {
+                    self.steps.push(Step::Intersect);
+                } else {
+                    self.steps.truncate(start);
+                }
+            }
+            Proposition::Equal(lhs, rhs) if rhs == name && lhs != rhs => {
+                let start = self.steps.len();
+                if rename(lhs)
+                    .and_then(|bound| self.term(&bound, before, depth + 1))
+                    .is_some()
+                {
+                    self.steps.push(Step::Intersect);
+                } else {
+                    self.steps.truncate(start);
+                }
+            }
+            Proposition::LessOrEqual(lhs, rhs) | Proposition::LessThan(lhs, rhs) => {
+                let strict = matches!(predicate, Proposition::LessThan(..));
+                if lhs == name && lhs != rhs {
+                    let start = self.steps.len();
+                    self.steps
+                        .push(Step::Observation(ScalarRangeObservation::Literal(
+                            min.clone(),
+                        )));
+                    if rename(rhs)
+                        .and_then(|bound| self.term(&bound, before, depth + 1))
+                        .is_some()
+                    {
+                        if strict {
+                            self.steps
+                                .push(Step::Observation(ScalarRangeObservation::Literal(
+                                    BigInt::from_u64(1),
+                                )));
+                            self.steps.push(Step::Subtract);
+                        }
+                        self.steps.push(Step::Interval);
+                        self.steps.push(Step::Intersect);
+                    } else {
+                        self.steps.truncate(start);
+                    }
+                } else if rhs == name && lhs != rhs {
+                    let start = self.steps.len();
+                    if rename(lhs)
+                        .and_then(|bound| self.term(&bound, before, depth + 1))
+                        .is_some()
+                    {
+                        if strict {
+                            self.steps
+                                .push(Step::Observation(ScalarRangeObservation::Literal(
+                                    BigInt::from_u64(1),
+                                )));
+                            self.steps.push(Step::Add);
+                        }
+                        self.steps
+                            .push(Step::Observation(ScalarRangeObservation::Literal(
+                                max.clone(),
+                            )));
+                        self.steps.push(Step::Interval);
+                        self.steps.push(Step::Intersect);
+                    } else {
+                        self.steps.truncate(start);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     fn operation(
@@ -355,6 +715,23 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                 before,
                 depth + 1,
             ),
+            OperationKind::StorageAlignment { source } => {
+                if !self.allow_interval_bounds {
+                    return None;
+                }
+                let machine = self.index.machine();
+                let (low, high) = crate::storage_alignment_bounds(
+                    &self.module.types.structural_types,
+                    machine,
+                    source.place,
+                    &source.path,
+                );
+                self.steps.push(Step::Bounds {
+                    low: BigInt::from_u64(low),
+                    high: BigInt::from_u64(high.unwrap_or(u64::MAX)),
+                });
+                Some(())
+            }
             OperationKind::PrimitiveScalarRead { .. }
             | OperationKind::ScalarStructuralField { .. } => {
                 let machine = self.index.machine();
@@ -408,9 +785,36 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
                     complete.then_some(expression)
                 };
                 let name = ScalarTerm::value(result.id, ty);
-                callee.ensures.iter().find_map(|clause| {
-                    self.equated(&clause.proposition, &name, &rename, before, depth + 1)
-                })
+                if callee
+                    .ensures
+                    .iter()
+                    .find_map(|clause| {
+                        self.equated(&clause.proposition, &name, &rename, before, depth + 1)
+                    })
+                    .is_some()
+                {
+                    return Some(());
+                }
+                if !self.allow_interval_bounds {
+                    return None;
+                }
+                let (min, max) = carrier_bounds(ty)?;
+                self.steps.push(Step::Bounds {
+                    low: min.clone(),
+                    high: max.clone(),
+                });
+                for clause in &callee.ensures {
+                    self.apply_inequalities(
+                        &clause.proposition,
+                        &name,
+                        &rename,
+                        before,
+                        &min,
+                        &max,
+                        depth + 1,
+                    );
+                }
+                Some(())
             }
             _ => {
                 let semantics =
@@ -458,6 +862,14 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
         }
         found
     }
+}
+
+fn carrier_bounds(ty: ScalarType) -> Option<(BigInt, BigInt)> {
+    let integer = ty.as_integer()?;
+    Some((
+        mathematical_integer(integer.minimum_value()?),
+        mathematical_integer(integer.maximum_value()?),
+    ))
 }
 
 fn mathematical_integer(value: IntegerValue) -> BigInt {

@@ -1768,6 +1768,24 @@ fn form_body_facts<'a>(
                     Justification::OperationSemantics(operation.id),
                 );
             }
+            if let terminal_psi::OperationKind::ReadScalarApplication { application } =
+                operation.kind
+                && let Some(result) = operation.result.scalar_ref()
+                && let Some(bound) = terminal_semantics::layout_observation_bound(
+                    &module.scalars.scalar_applications,
+                    &ScalarTerm::Application {
+                        application,
+                        scalar_type: result.scalar_type,
+                    },
+                )
+            {
+                push_knowledge(
+                    tables,
+                    bound,
+                    ProgramPoint::AfterOperation(operation.id),
+                    Justification::OperationSemantics(operation.id),
+                );
+            }
             // A field read's result is a fresh value; what it equals comes
             // from the write log, not from the operation alone.
             if let Some(equation) = storage.read_equation(references, tables, operation)? {

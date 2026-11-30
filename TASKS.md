@@ -13,8 +13,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
   - Cover full-package checking of generic declarations with lifetimes, bounds, cleanup and computed extents. Preserve the admitted entry's logical contracts and the declaration that owns an unsupported obligation in diagnostics.
 
-  - Carry the checked bounds of `size_of` and `align_of` through arithmetic on them and validate them at installation. Exercise [record geometry](samples/cli/probes/record_geometry), scalar and generic carriers, and the value form `align_of(view)`.
-
   - Require [type annotations on named locals](wiki/spec/language/ownership.md#local-type-annotations) in both source compilers. Migrate authored sources, positive examples and fixtures alongside enforcement. Reject a missing annotation on both an ordinary and a mutable local even with a typed initializer. Accept a typed copy retaining its domain and reject the same destination given a plain value. Preserve constant typing and generic argument inference.
 
   - Preserve the const element argument across two machines in a ranked slice walk. A nested head that passes `@items[1..]` back to `walk::<Capacity>` still fails for `@[Binding<Capacity>]`; the same walk with a concrete element argument passes. The one-machine controller traversal in [Hollow](samples/gui/dungeon_crawler/engine/control/routing/routing.omg) exercises the self-transfer case.

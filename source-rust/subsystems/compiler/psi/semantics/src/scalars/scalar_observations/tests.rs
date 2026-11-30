@@ -212,3 +212,86 @@ fn alignment_selects_only_live_storage_and_uses_the_original_index_bound() {
         None
     );
 }
+
+#[test]
+fn layout_observation_bound_applies_only_to_alignment_queries() {
+    use terminal_psi::{LayoutMeasurement, ScalarApplication};
+
+    let carrier = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let mut applications = ScalarApplications::default();
+    let size = applications
+        .insert(ScalarApplication::LayoutObservation {
+            subject: StructuralTypeId::new(1).unwrap(),
+            measurement: LayoutMeasurement::Size,
+            semantics_version: LayoutMeasurement::SEMANTICS_VERSION,
+            scalar_type: carrier,
+        })
+        .unwrap();
+    let alignment = applications
+        .insert(ScalarApplication::LayoutObservation {
+            subject: StructuralTypeId::new(1).unwrap(),
+            measurement: LayoutMeasurement::Alignment,
+            semantics_version: LayoutMeasurement::SEMANTICS_VERSION,
+            scalar_type: carrier,
+        })
+        .unwrap();
+    let size_term = ScalarTerm::Application {
+        application: size,
+        scalar_type: carrier,
+    };
+    let align_term = ScalarTerm::Application {
+        application: alignment,
+        scalar_type: carrier,
+    };
+    assert_eq!(layout_observation_bound(&applications, &size_term), None);
+    assert_eq!(
+        layout_observation_bound(&applications, &align_term),
+        Some(Proposition::LessOrEqual(
+            ScalarTerm::Integer {
+                scalar_type: carrier.as_integer().unwrap(),
+                value: semantic_vocabulary::IntegerValue::Unsigned(1),
+            },
+            align_term,
+        ))
+    );
+}
+
+#[test]
+fn symbolic_layout_detection_distinguishes_type_parameters_from_descriptors() {
+    let param = StructuralTypeId::new(1).unwrap();
+    let u64_ty = StructuralTypeId::new(2).unwrap();
+    let reference_to_param = StructuralTypeId::new(3).unwrap();
+    let view_of_param = StructuralTypeId::new(4).unwrap();
+    let array_of_param = StructuralTypeId::new(5).unwrap();
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let types = [
+        declaration(param, StructuralTypeShape::TypeParameter),
+        declaration(u64_ty, StructuralTypeShape::PrimitiveScalar(u64_scalar)),
+        declaration(
+            reference_to_param,
+            StructuralTypeShape::Reference {
+                referent: param,
+                access: StructuralAccess::SharedBorrow,
+            },
+        ),
+        declaration(
+            view_of_param,
+            StructuralTypeShape::ElementView {
+                element: param,
+                access: Some(StructuralAccess::SharedBorrow),
+            },
+        ),
+        declaration(
+            array_of_param,
+            StructuralTypeShape::FixedArray {
+                element: param,
+                length: 4.into(),
+            },
+        ),
+    ];
+    assert!(crate::layout_is_symbolic(&types, param));
+    assert!(crate::layout_is_symbolic(&types, array_of_param));
+    assert!(!crate::layout_is_symbolic(&types, u64_ty));
+    assert!(!crate::layout_is_symbolic(&types, reference_to_param));
+    assert!(!crate::layout_is_symbolic(&types, view_of_param));
+}
