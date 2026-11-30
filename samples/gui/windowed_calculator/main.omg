@@ -4,6 +4,7 @@ use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 use {system}/macos_gui.omg;
 use {system}/macos_image.omg;
+use {system}/targets/windows_x86_64/windows_gui_impl.omg;
 use {system}/windows_gui_host.omg;
 
 // A persistent software-rendered windowed calculator.
@@ -25,7 +26,7 @@ public boundary trait Clock {
     machine sleep(milliseconds: u32) reaches ClockObservation + ExecutionDelay invokes |macos_gui|::DarwinClock crashes none;
 }
 public boundary trait Input {
-    machine key_state(virtual_key: u32) -> u64 reaches GlobalInputObservation invokes |macos_gui|::CoreGraphics invokes |windows_gui_host|::WindowsGuiHost crashes none;
+    machine key_state(virtual_key: u32) -> u64 reaches GlobalInputObservation invokes |macos_gui|::CoreGraphics invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
 }
 public boundary trait Gui {
     machine window_create(class_name: [u8; 7], title: [u8; 11], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window
@@ -37,18 +38,18 @@ public boundary trait Gui {
             FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
             DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
             |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_gui|::AppKit invokes |windows_gui_host|::WindowsGuiHost crashes none;
+        invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_gui|::AppKit invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine window_destroy(window: |macos_gui|::Window) reaches
         GlobalInputObservation + NativeCodeExecution + WindowManagement +
         SurfacePresentation + WindowEventObservation + WindowEventDispatch +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |windows_gui_host|::WindowsGuiHost crashes none;
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine get_dc(window_state: @|macos_gui|::Window, window: u64) -> u64 reaches
         SurfacePresentation + FilesystemContentRead + FilesystemContentWrite +
         FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration +
-        FilesystemNamespaceMutation invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost crashes none;
+        FilesystemNamespaceMutation invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine blit(window_state: @|macos_gui|::Window, device: u64, dest_width: u32, dest_height: u32, source_width: u32, source_height: u32, mutable pixels: [i32; 4096], info: [i32; 11]) -> u32
         reaches
             GlobalInputObservation + NativeCodeExecution + WindowManagement +
@@ -57,14 +58,14 @@ public boundary trait Gui {
             FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
             DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
             |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_image|::MacosImageData invokes |macos_image|::MacosImageObjects invokes |windows_gui_host|::WindowsGuiHost crashes none;
+        invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_image|::MacosImageData invokes |macos_image|::MacosImageObjects invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine msg_peek(window_state: @mutable |macos_gui|::Window, mutable message: [u64; 6]) -> u32 reaches
         NativeCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost crashes none;
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine msg_translate(window_state: @|macos_gui|::Window, message: [u64; 6]) -> u32 reaches none crashes none;
     machine msg_dispatch(window_state: @|macos_gui|::Window, message: [u64; 6]) -> u64 reaches
         NativeCodeExecution + WindowManagement + SurfacePresentation +
@@ -79,117 +80,14 @@ public boundary trait Gui {
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost crashes none;
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
     machine foreground_window(window_state: @|macos_gui|::Window) -> u64 reaches
         NativeCodeExecution + WindowManagement + SurfacePresentation +
         WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
         ClockObservation + ExecutionDelay + FilesystemContentRead +
         FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
         DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost crashes none;
-}
-
-// Selection supplies code. The application carries its window as an owned
-// state argument, borrowing it for observations and the event pump.
-CalcGuiProvider satisfies Gui {
-    machine window_create(class_name: [u8; 7], title: [u8; 11], style: u32, x: i32, y: i32, width: i32, height: i32) -> |macos_gui|::Window
-    requires title[10] == 0
-        reaches
-            NativeCodeExecution + WindowManagement + SurfacePresentation +
-            WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
-            ClockObservation + ExecutionDelay + FilesystemContentRead +
-            FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-            DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-            |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_gui|::AppKit invokes |windows_gui_host|::WindowsGuiHost
-    {
-        calc_window_create(class_name, title, style, x, y, width, height)
-    }
-    machine window_destroy(window: |macos_gui|::Window) reaches
-        GlobalInputObservation + NativeCodeExecution + WindowManagement +
-        SurfacePresentation + WindowEventObservation + WindowEventDispatch +
-        ClockObservation + ExecutionDelay + FilesystemContentRead +
-        FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-        DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |windows_gui_host|::WindowsGuiHost
-    {
-        calc_window_destroy(window);
-    }
-    machine get_dc(window_state: @|macos_gui|::Window, window: u64) -> u64 reaches
-        SurfacePresentation + FilesystemContentRead + FilesystemContentWrite +
-        FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration +
-        FilesystemNamespaceMutation invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost
-    {
-        calc_get_dc(window_state, window)
-    }
-    machine blit(window_state: @|macos_gui|::Window, device: u64, dest_width: u32, dest_height: u32, source_width: u32, source_height: u32, mutable pixels: [i32; 4096], info: [i32; 11]) -> u32
-        reaches
-            GlobalInputObservation + NativeCodeExecution + WindowManagement +
-            SurfacePresentation + WindowEventObservation + WindowEventDispatch +
-            ClockObservation + ExecutionDelay + FilesystemContentRead +
-            FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-            DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-            |process_authority|::StandardOutput + |process_exit|::ProcessExit
-        invokes |macos_gui|::ObjectiveC invokes |macos_gui|::CoreGraphics invokes |macos_image|::MacosImageData invokes |macos_image|::MacosImageObjects invokes |windows_gui_host|::WindowsGuiHost
-    {
-        calc_blit(window_state, device, dest_width, dest_height, source_width, source_height, pixels, info)
-    }
-    machine msg_peek(window_state: @mutable |macos_gui|::Window, mutable message: [u64; 6]) -> u32 reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
-        WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
-        ClockObservation + ExecutionDelay + FilesystemContentRead +
-        FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-        DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost
-    {
-        calc_msg_peek(window_state, message)
-    }
-    machine msg_translate(window_state: @|macos_gui|::Window, message: [u64; 6]) -> u32 reaches none
-    {
-        calc_msg_translate(window_state, message)
-    }
-    machine msg_dispatch(window_state: @|macos_gui|::Window, message: [u64; 6]) -> u64 reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
-        WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
-        ClockObservation + ExecutionDelay + FilesystemContentRead +
-        FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-        DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC
-    {
-        calc_msg_dispatch(window_state, message)
-    }
-    machine is_window(window_state: @|macos_gui|::Window, window: u64) -> u32 reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
-        WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
-        ClockObservation + ExecutionDelay + FilesystemContentRead +
-        FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-        DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost
-    {
-        calc_is_window(window_state, window)
-    }
-    machine foreground_window(window_state: @|macos_gui|::Window) -> u64 reaches
-        NativeCodeExecution + WindowManagement + SurfacePresentation +
-        WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
-        ClockObservation + ExecutionDelay + FilesystemContentRead +
-        FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
-        DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost
-    {
-        calc_foreground_window(window_state)
-    }
-}
-CalcInputProvider satisfies Input {
-    machine key_state(virtual_key: u32) -> u64 reaches GlobalInputObservation invokes |macos_gui|::CoreGraphics invokes |windows_gui_host|::WindowsGuiHost
-    {
-        calc_key_state(virtual_key)
-    }
-}
-CalcClockProvider satisfies Clock {
-    machine sleep(milliseconds: u32) reaches ClockObservation + ExecutionDelay invokes |macos_gui|::DarwinClock
-    {
-        calc_sleep(milliseconds);
-    }
+        |process_authority|::StandardOutput + |process_exit|::ProcessExit invokes |macos_gui|::ObjectiveC invokes |windows_gui_host|::WindowsGuiHost invokes |windows_gui_impl|::WindowsGuiIo crashes none;
 }
 
 data Main
@@ -267,7 +165,7 @@ requires
     shade: i32;
 }
 
-machine Main::main(main: @mutable Main) reaches
+machine run_calculator(main: @mutable Main) reaches
     NativeCodeExecution + WindowManagement + SurfacePresentation +
     WindowEventObservation + WindowEventDispatch + GlobalInputObservation +
     ClockObservation + ExecutionDelay + FilesystemContentRead +
@@ -305,9 +203,9 @@ machine Main::main(main: @mutable Main) reaches
     main.info[2] = 0 - 64;
     main.info[3] = 0x00200001;
 
-    main.current = 0;
-    main.accumulator = 0;
-    main.memory = 0;
+    main.current = 0 as +Saturating;
+    main.accumulator = 0 as +Saturating;
+    main.memory = 0 as +Saturating;
     main.pending = 0;
     main.typing = 1;
     main.error = 0;
@@ -481,26 +379,26 @@ machine Main::main(main: @mutable Main) reaches
         transition main.key > 0 { true -> hit_digit9(main, window), _ -> render_prepare(main, window) }
     }
 
-    machine hit_digit0(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_digit(main, 0, 0); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit1(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_digit(main, 1, 1); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit2(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_digit(main, 2, 2); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit3(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_digit(main, 3, 3); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit4(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_digit(main, 4, 4); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit5(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_digit(main, 5, 5); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit6(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_digit(main, 6, 6); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit7(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_digit(main, 7, 7); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit8(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_digit(main, 8, 8); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit9(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_digit(main, 9, 9); transition { _ -> render_prepare(main, window) } }
-    machine hit_plus(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_operator(main, 1, 11); transition { _ -> render_prepare(main, window) } }
-    machine hit_minus(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_operator(main, 2, 12); transition { _ -> render_prepare(main, window) } }
-    machine hit_multiply(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_operator(main, 3, 13); transition { _ -> render_prepare(main, window) } }
-    machine hit_divide(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_operator(main, 4, 14); transition { _ -> render_prepare(main, window) } }
-    machine hit_equals(main: @mutable Main, window: |macos_gui|::Window) { Main::accept_equals(main); transition { _ -> render_prepare(main, window) } }
-    machine hit_clear(main: @mutable Main, window: |macos_gui|::Window) { Main::clear_all(main, 22); transition { _ -> render_prepare(main, window) } }
-    machine hit_backspace(main: @mutable Main, window: |macos_gui|::Window) { Main::backspace(main); transition { _ -> render_prepare(main, window) } }
-    machine hit_sign(main: @mutable Main, window: |macos_gui|::Window) { Main::toggle_sign(main); transition { _ -> render_prepare(main, window) } }
-    machine hit_memory_add(main: @mutable Main, window: |macos_gui|::Window) { Main::memory_add(main); transition { _ -> render_prepare(main, window) } }
-    machine hit_memory_recall(main: @mutable Main, window: |macos_gui|::Window) { Main::memory_recall(main); transition { _ -> render_prepare(main, window) } }
+    machine hit_digit0(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 0, 0); transition { _ -> render_prepare(main, window) } }
+    machine hit_digit1(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 1, 1); transition { _ -> render_prepare(main, window) } }
+    machine hit_digit2(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 2, 2); transition { _ -> render_prepare(main, window) } }
+    machine hit_digit3(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 3, 3); transition { _ -> render_prepare(main, window) } }
+    machine hit_digit4(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 4, 4); transition { _ -> render_prepare(main, window) } }
+    machine hit_digit5(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 5, 5); transition { _ -> render_prepare(main, window) } }
+    machine hit_digit6(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 6, 6); transition { _ -> render_prepare(main, window) } }
+    machine hit_digit7(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 7, 7); transition { _ -> render_prepare(main, window) } }
+    machine hit_digit8(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 8, 8); transition { _ -> render_prepare(main, window) } }
+    machine hit_digit9(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 9, 9); transition { _ -> render_prepare(main, window) } }
+    machine hit_plus(main: @mutable Main, window: |macos_gui|::Window) { accept_operator(main, 1, 11); transition { _ -> render_prepare(main, window) } }
+    machine hit_minus(main: @mutable Main, window: |macos_gui|::Window) { accept_operator(main, 2, 12); transition { _ -> render_prepare(main, window) } }
+    machine hit_multiply(main: @mutable Main, window: |macos_gui|::Window) { accept_operator(main, 3, 13); transition { _ -> render_prepare(main, window) } }
+    machine hit_divide(main: @mutable Main, window: |macos_gui|::Window) { accept_operator(main, 4, 14); transition { _ -> render_prepare(main, window) } }
+    machine hit_equals(main: @mutable Main, window: |macos_gui|::Window) { accept_equals(main); transition { _ -> render_prepare(main, window) } }
+    machine hit_clear(main: @mutable Main, window: |macos_gui|::Window) { clear_all(main, 22); transition { _ -> render_prepare(main, window) } }
+    machine hit_backspace(main: @mutable Main, window: |macos_gui|::Window) { backspace(main); transition { _ -> render_prepare(main, window) } }
+    machine hit_sign(main: @mutable Main, window: |macos_gui|::Window) { toggle_sign(main); transition { _ -> render_prepare(main, window) } }
+    machine hit_memory_add(main: @mutable Main, window: |macos_gui|::Window) { memory_add(main); transition { _ -> render_prepare(main, window) } }
+    machine hit_memory_recall(main: @mutable Main, window: |macos_gui|::Window) { memory_recall(main); transition { _ -> render_prepare(main, window) } }
 
     // Turn the current display value into sign + four decimal digits before
     // the framebuffer loop reads it.
@@ -1013,7 +911,7 @@ machine Main::main(main: @mutable Main) reaches
     }
 }
 
-machine Main::accept_digit(main: @mutable Main, digit: i32, key_code: i32)
+machine accept_digit(main: @mutable Main, digit: i32, key_code: i32)
 requires
     digit >= 0 && digit <= 9
 requires
@@ -1028,7 +926,7 @@ requires
     {
         main.error = 0;
         main.pending = 0;
-        main.accumulator = 0;
+        main.accumulator = 0 as +Saturating;
         main.current = digit as +Saturating;
         main.typing = 1;
     }
@@ -1053,7 +951,7 @@ requires
     }
 }
 
-machine Main::accept_operator(main: @mutable Main, op: i32, key_code: i32)
+machine accept_operator(main: @mutable Main, op: i32, key_code: i32)
 requires
     op >= 0 && op <= 4
 requires
@@ -1072,7 +970,7 @@ requires
     requires op >= 0 && op <= 4
     {
         main.accumulator = main.current;
-        main.current = 0;
+        main.current = 0 as +Saturating;
         main.typing = 0;
         main.pending = op;
     }
@@ -1128,7 +1026,7 @@ requires
     machine finish_operator(main: @mutable Main, op: i32)
     requires op >= 0 && op <= 4
     {
-        main.current = 0;
+        main.current = 0 as +Saturating;
         main.typing = 0;
         main.pending = op;
     }
@@ -1140,7 +1038,7 @@ requires
     machine done(main: @mutable Main) {}
 }
 
-machine Main::accept_equals(main: @mutable Main) {
+machine accept_equals(main: @mutable Main) {
     main.last_key = 16;
     main.cooldown = 6;
     transition main.error > 0 { true -> done(main), _ -> equals_dispatch(main) }
@@ -1192,20 +1090,20 @@ machine Main::accept_equals(main: @mutable Main) {
     machine done(main: @mutable Main) {}
 }
 
-machine Main::clear_all(main: @mutable Main, key_code: i32)
+machine clear_all(main: @mutable Main, key_code: i32)
 requires
     key_code >= 0 && key_code <= 31
 {
     main.last_key = key_code;
     main.cooldown = 6;
-    main.current = 0;
-    main.accumulator = 0;
+    main.current = 0 as +Saturating;
+    main.accumulator = 0 as +Saturating;
     main.pending = 0;
     main.typing = 1;
     main.error = 0;
 }
 
-machine Main::backspace(main: @mutable Main) {
+machine backspace(main: @mutable Main) {
     main.last_key = 23;
     main.cooldown = 6;
     transition main.typing > 0 { true -> trim(main), _ -> done(main) }
@@ -1216,7 +1114,7 @@ machine Main::backspace(main: @mutable Main) {
     machine done(main: @mutable Main) {}
 }
 
-machine Main::toggle_sign(main: @mutable Main) {
+machine toggle_sign(main: @mutable Main) {
     main.last_key = 15;
     main.cooldown = 6;
     transition main.typing > 0 { true -> sign_current(main), _ -> sign_accumulator(main) }
@@ -1229,7 +1127,7 @@ machine Main::toggle_sign(main: @mutable Main) {
     }
 }
 
-machine Main::memory_add(main: @mutable Main) {
+machine memory_add(main: @mutable Main) {
     main.last_key = 20;
     main.cooldown = 6;
     transition main.typing > 0 { true -> add_current(main), _ -> add_accumulator(main) }
@@ -1238,7 +1136,7 @@ machine Main::memory_add(main: @mutable Main) {
     machine add_accumulator(main: @mutable Main) { main.memory = main.memory + main.accumulator; }
 }
 
-machine Main::memory_recall(main: @mutable Main) {
+machine memory_recall(main: @mutable Main) {
     main.last_key = 21;
     main.cooldown = 6;
     main.current = main.memory;
@@ -1255,5 +1153,5 @@ machine entry_start() reaches
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
     |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    run_calculator(@mutable entry_storage);
 }
