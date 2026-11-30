@@ -12,7 +12,7 @@ pub(crate) const GPR64: RegisterClassId = RegisterClassId(0);
 
 const GPR32: RegisterClassId = RegisterClassId(1);
 
-const VECTOR128: RegisterClassId = RegisterClassId(2);
+pub(crate) const VECTOR128: RegisterClassId = RegisterClassId(2);
 
 pub(crate) const FLOAT64: RegisterClassId = RegisterClassId(3);
 

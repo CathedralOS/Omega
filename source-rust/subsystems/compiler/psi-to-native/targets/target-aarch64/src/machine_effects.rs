@@ -225,6 +225,8 @@ fn declaration(
             semantic,
             MachineSemanticKind::PackedAddI16x8
                 | MachineSemanticKind::PackedSubI16x8
+                | MachineSemanticKind::PackedShuffleI16x8
+                | MachineSemanticKind::PackedShuffleGeneralI16x8
                 | MachineSemanticKind::PackedAddU8x16
                 | MachineSemanticKind::PackedMinI16x8
                 | MachineSemanticKind::PackedCmpGtI16x8
@@ -232,6 +234,20 @@ fn declaration(
                 | MachineSemanticKind::PackedBitAndNotI16x8
         ) {
             MachineMemoryEffect::PackedBinary16BytesV1
+        } else if matches!(
+            semantic,
+            MachineSemanticKind::PackedLoad128
+                | MachineSemanticKind::PackedLoad64ZeroExtend
+                | MachineSemanticKind::PackedLoad32ZeroExtend
+        ) {
+            MachineMemoryEffect::PackedVectorLoadBytesV1
+        } else if matches!(
+            semantic,
+            MachineSemanticKind::PackedStore128
+                | MachineSemanticKind::PackedStore64
+                | MachineSemanticKind::PackedStore32
+        ) {
+            MachineMemoryEffect::PackedVectorStoreBytesV1
         } else if matches!(
             semantic,
             MachineSemanticKind::PackedAbsI16x8
@@ -284,6 +300,8 @@ fn declaration(
                 | MachineSemanticKind::CompareByteSequences
                 | MachineSemanticKind::PackedAddI16x8
                 | MachineSemanticKind::PackedSubI16x8
+                | MachineSemanticKind::PackedShuffleI16x8
+                | MachineSemanticKind::PackedShuffleGeneralI16x8
                 | MachineSemanticKind::PackedAddU8x16
                 | MachineSemanticKind::PackedMinI16x8
                 | MachineSemanticKind::PackedCmpGtI16x8
@@ -296,6 +314,12 @@ fn declaration(
                 | MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating
                 | MachineSemanticKind::PackedWidenU8x4ToI16x8
                 | MachineSemanticKind::PackedNarrowI16x8ToU8x4Saturating
+                | MachineSemanticKind::PackedLoad128
+                | MachineSemanticKind::PackedStore128
+                | MachineSemanticKind::PackedLoad64ZeroExtend
+                | MachineSemanticKind::PackedStore64
+                | MachineSemanticKind::PackedLoad32ZeroExtend
+                | MachineSemanticKind::PackedStore32
         ) {
             MachineTrapBehavior::MayArchitecturalFaultV1
         } else {
@@ -608,6 +632,7 @@ fn encoded_effects(
         // x86-only semantics have no AArch64 realization.
         S::PackedAddI16x8
         | S::PackedSubI16x8
+        | S::PackedShuffleI16x8
         | S::PackedAddU8x16
         | S::PackedMinI16x8
         | S::PackedCmpGtI16x8
@@ -629,6 +654,69 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
+        S::PackedShuffleGeneralI16x8 => {
+            let mut effects = memory(
+                vec![0, 1, 2],
+                vec![3],
+                MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
+                    left_pointer_operand: 0,
+                    right_pointer_operand: 1,
+                    destination_pointer_operand: 2,
+                },
+            );
+            let mut clobbers = units("q0")?;
+            clobbers.extend(units("q1")?);
+            clobbers.extend(units("q2")?);
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
+        S::PackedLoad128 | S::PackedLoad64ZeroExtend | S::PackedLoad32ZeroExtend => {
+            let byte_count = match semantic {
+                S::PackedLoad128 => 16,
+                S::PackedLoad64ZeroExtend => 8,
+                _ => 4,
+            };
+            memory(
+                vec![0],
+                vec![1],
+                MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                    pointer_operand: 0,
+                    byte_count,
+                },
+            )
+        }
+        S::PackedStore128 | S::PackedStore64 | S::PackedStore32 => {
+            let byte_count = match semantic {
+                S::PackedStore128 => 16,
+                S::PackedStore64 => 8,
+                _ => 4,
+            };
+            memory(
+                vec![0, 1],
+                vec![],
+                MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                    pointer_operand: 0,
+                    byte_count,
+                },
+            )
+        }
+        S::PackedMaterializeZero => plain(vec![], vec![0]),
+        S::PackedFromGpr64ZeroExtend
+        | S::PackedShiftRightArithmeticI16x8Reg
+        | S::PackedWidenU8x8ToI16x8Reg
+        | S::PackedNarrowI16x8ToU8x8SaturatingReg
+        | S::PackedAbsI16x8Reg => plain(vec![0], vec![1]),
+        S::PackedFromGpr64Pair
+        | S::PackedAddI16x8Reg
+        | S::PackedSubI16x8Reg
+        | S::PackedShuffleI16x8Reg
+        | S::PackedAddU8x16Reg
+        | S::PackedMinI16x8Reg
+        | S::PackedCmpGtI16x8Reg
+        | S::PackedBitAndI16x8Reg
+        | S::PackedBitAndNotI16x8Reg => plain(vec![0, 1], vec![2]),
         S::PackedAbsI16x8 | S::PackedShiftRightArithmeticI16x8 => {
             let mut effects = memory(
                 vec![0, 1],
@@ -700,29 +788,6 @@ fn encoded_effects(
         | S::CallAggregate
         | S::NormalizedForeignCall
         | S::TrappingInteger(_)
-        | S::PackedShuffleI16x8
-        | S::PackedShuffleGeneralI16x8
-        | S::PackedLoad128
-        | S::PackedStore128
-        | S::PackedLoad64ZeroExtend
-        | S::PackedStore64
-        | S::PackedLoad32ZeroExtend
-        | S::PackedStore32
-        | S::PackedMaterializeZero
-        | S::PackedFromGpr64ZeroExtend
-        | S::PackedFromGpr64Pair
-        | S::PackedAddI16x8Reg
-        | S::PackedSubI16x8Reg
-        | S::PackedShiftRightArithmeticI16x8Reg
-        | S::PackedShuffleI16x8Reg
-        | S::PackedWidenU8x8ToI16x8Reg
-        | S::PackedNarrowI16x8ToU8x8SaturatingReg
-        | S::PackedAddU8x16Reg
-        | S::PackedMinI16x8Reg
-        | S::PackedCmpGtI16x8Reg
-        | S::PackedBitAndI16x8Reg
-        | S::PackedBitAndNotI16x8Reg
-        | S::PackedAbsI16x8Reg
         | S::PrivilegedCrash
         | S::PortRegisterRead
         | S::PortRegisterWrite
@@ -775,6 +840,16 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedCmpGtI16x8
         | MachineSemanticKind::PackedBitAndI16x8
         | MachineSemanticKind::PackedBitAndNotI16x8 => MachineSizeKnowledge::ExactBytes(16),
+        MachineSemanticKind::PackedShuffleI16x8 => MachineSizeKnowledge::EncoderResolved {
+            minimum_bytes: 16,
+            maximum_bytes: Some(20),
+        },
+        MachineSemanticKind::PackedShuffleGeneralI16x8 => MachineSizeKnowledge::ExactBytes(44),
+        MachineSemanticKind::PackedFromGpr64Pair => MachineSizeKnowledge::ExactBytes(8),
+        MachineSemanticKind::PackedShuffleI16x8Reg => MachineSizeKnowledge::EncoderResolved {
+            minimum_bytes: 4,
+            maximum_bytes: Some(8),
+        },
         MachineSemanticKind::PackedAbsI16x8
         | MachineSemanticKind::PackedShiftRightArithmeticI16x8
         | MachineSemanticKind::PackedWidenU8x8ToI16x8

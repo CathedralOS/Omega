@@ -1,7 +1,7 @@
 use super::movn_materialization::append_canonical_materialization;
 use super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
-    ValidatedAarch64SelectedFormEncoding as Encoded, byte_sequences, enc, float_bits,
+    ValidatedAarch64SelectedFormEncoding as Encoded, byte_sequences, enc, float_bits, packed_neon,
 };
 use crate::aarch64_physical_register_model_ref;
 use crate::saturating_forms::SaturatingRealization;
@@ -38,6 +38,9 @@ pub fn encode_aarch64_selected_form(
     operands: &[RegisterViewId],
 ) -> Result<Encoded, Error> {
     if let Some(res) = byte_sequences::try_encode(physical, kind, alternative, operands) {
+        return res;
+    }
+    if let Some(res) = packed_neon::try_encode(physical, kind, alternative, operands) {
         return res;
     }
     if is_float_bit_transfer(kind) {
@@ -206,44 +209,7 @@ fn family_and_operand_count(kind: Kind) -> Result<(Fam, usize), Error> {
         return Ok((family, form.operands()));
     }
     Ok(match kind {
-        Kind::PackedAddI16x8 => (Fam::PackedAddI16x8, 3),
-        Kind::PackedSubI16x8 => (Fam::PackedSubI16x8, 3),
-        Kind::PackedAddU8x16 => (Fam::PackedAddU8x16, 3),
-        Kind::PackedMinI16x8 => (Fam::PackedMinI16x8, 3),
-        Kind::PackedCmpGtI16x8 => (Fam::PackedCmpGtI16x8, 3),
-        Kind::PackedBitAndI16x8 => (Fam::PackedBitAndI16x8, 3),
-        Kind::PackedBitAndNotI16x8 => (Fam::PackedBitAndNotI16x8, 3),
-        Kind::PackedAbsI16x8 => (Fam::PackedAbsI16x8, 2),
-        Kind::PackedShiftRightArithmeticI16x8 { .. } => (Fam::PackedShiftRightArithmeticI16x8, 2),
-        Kind::PackedLoadI16x4ZeroExtend => (Fam::PackedLoadI16x4ZeroExtend, 2),
-        Kind::PackedWidenU8x8ToI16x8 => (Fam::PackedWidenU8x8ToI16x8, 2),
-        Kind::PackedNarrowI16x8ToU8x8Saturating => (Fam::PackedNarrowI16x8ToU8x8Saturating, 2),
-        Kind::PackedWidenU8x4ToI16x8 => (Fam::PackedWidenU8x4ToI16x8, 2),
-        Kind::PackedNarrowI16x8ToU8x4Saturating => (Fam::PackedNarrowI16x8ToU8x4Saturating, 2),
-        Kind::PackedShuffleI16x8 { .. }
-        | Kind::PackedShuffleGeneralI16x8 { .. }
-        | Kind::PackedLoad128 { .. }
-        | Kind::PackedStore128 { .. }
-        | Kind::PackedLoad64ZeroExtend { .. }
-        | Kind::PackedStore64 { .. }
-        | Kind::PackedLoad32ZeroExtend { .. }
-        | Kind::PackedStore32 { .. }
-        | Kind::PackedMaterializeZero
-        | Kind::PackedFromGpr64ZeroExtend
-        | Kind::PackedFromGpr64Pair
-        | Kind::PackedAddI16x8Reg
-        | Kind::PackedSubI16x8Reg
-        | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
-        | Kind::PackedShuffleI16x8Reg { .. }
-        | Kind::PackedWidenU8x8ToI16x8Reg
-        | Kind::PackedNarrowI16x8ToU8x8SaturatingReg
-        | Kind::PackedAddU8x16Reg
-        | Kind::PackedMinI16x8Reg
-        | Kind::PackedCmpGtI16x8Reg
-        | Kind::PackedBitAndI16x8Reg
-        | Kind::PackedBitAndNotI16x8Reg
-        | Kind::PackedAbsI16x8Reg
-        | Kind::PrivilegedCrash
+        Kind::PrivilegedCrash
         | Kind::InstalledInterruptCpuCheck { .. }
         | Kind::InstalledInterruptTaskCommit { .. }
         | Kind::InstalledInterruptTablePublication { .. }
@@ -442,86 +408,6 @@ fn encode_words(kind: Kind, r: &[u8]) -> Result<Vec<u8>, Error> {
         | Kind::SaturatingDivide { .. }
         | Kind::SaturatingRemainder { .. }
         | Kind::SaturatingMultiply { .. } => append_saturating(&mut w, kind, r)?,
-        Kind::PackedAddU8x16
-        | Kind::PackedAddI16x8
-        | Kind::PackedSubI16x8
-        | Kind::PackedMinI16x8
-        | Kind::PackedCmpGtI16x8
-        | Kind::PackedBitAndI16x8
-        | Kind::PackedBitAndNotI16x8 => {
-            let op = match kind {
-                Kind::PackedAddU8x16 => 0x4e21_8400_u32,
-                Kind::PackedAddI16x8 => 0x4e61_8400_u32,
-                Kind::PackedSubI16x8 => 0x6e61_8400_u32,
-                Kind::PackedMinI16x8 => 0x4e61_6c00_u32,
-                Kind::PackedCmpGtI16x8 => 0x4e61_3400_u32,
-                Kind::PackedBitAndI16x8 => 0x4e21_1c00_u32,
-                Kind::PackedBitAndNotI16x8 => 0x4e60_1c20_u32,
-                _ => unreachable!(),
-            };
-            w.extend([
-                0x3dc0_0000 | (u32::from(r[0]) << 5),
-                0x3dc0_0001 | (u32::from(r[1]) << 5),
-                op,
-                0x3d80_0000 | (u32::from(r[2]) << 5),
-            ]);
-        }
-        Kind::PackedAbsI16x8 => {
-            w.extend([
-                0x3dc0_0000 | (u32::from(r[0]) << 5),
-                0x4e60_b800,
-                0x3d80_0000 | (u32::from(r[1]) << 5),
-            ]);
-        }
-        Kind::PackedWidenU8x8ToI16x8 => {
-            w.extend([
-                0xfd40_0000 | (u32::from(r[0]) << 5),
-                0x2f08_a400,
-                0x3d80_0000 | (u32::from(r[1]) << 5),
-            ]);
-        }
-        Kind::PackedNarrowI16x8ToU8x8Saturating => {
-            w.extend([
-                0x3dc0_0000 | (u32::from(r[0]) << 5),
-                0x2e21_2800,
-                0xfd00_0000 | (u32::from(r[1]) << 5),
-            ]);
-        }
-        Kind::PackedShiftRightArithmeticI16x8 { count } => {
-            if count >= 16 {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let shift_op = if count == 0 {
-                0xd503_201f_u32 // nop
-            } else {
-                0x4f10_0400 | ((u32::from(16 - count)) << 16) // sshr v0.8h, v0.8h, #count
-            };
-            w.extend([
-                0x3dc0_0000 | (u32::from(r[0]) << 5),
-                shift_op,
-                0x3d80_0000 | (u32::from(r[1]) << 5),
-            ]);
-        }
-        Kind::PackedLoadI16x4ZeroExtend => {
-            w.extend([
-                0xfd40_0000 | (u32::from(r[0]) << 5), // ldr d0, [r0] (zero-extends upper 64 bits)
-                0x3d80_0000 | (u32::from(r[1]) << 5), // str q0, [r1]
-            ]);
-        }
-        Kind::PackedWidenU8x4ToI16x8 => {
-            w.extend([
-                0xbd40_0000 | (u32::from(r[0]) << 5), // ldr s0, [r0] (zero-extends upper 96 bits)
-                0x2f08_a400,                          // ushll v0.8h, v0.8b, #0
-                0x3d80_0000 | (u32::from(r[1]) << 5), // str q0, [r1]
-            ]);
-        }
-        Kind::PackedNarrowI16x8ToU8x4Saturating => {
-            w.extend([
-                0x3dc0_0000 | (u32::from(r[0]) << 5), // ldr q0, [r0]
-                0x2e21_2800,                          // sqxtun v0.8b, v0.8h
-                0xbd00_0000 | (u32::from(r[1]) << 5), // str s0, [r1]
-            ]);
-        }
         Kind::ReturnScalar | Kind::ReturnAggregate { .. } | Kind::ReturnUnit => {
             w.push(u32::from_le_bytes(crate::ORDINARY_RETURN_BYTES));
         }
@@ -689,20 +575,6 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
                     .collect(),
                 true,
             ),
-            Kind::PackedAddI16x8
-            | Kind::PackedSubI16x8
-            | Kind::PackedAddU8x16
-            | Kind::PackedMinI16x8
-            | Kind::PackedCmpGtI16x8
-            | Kind::PackedBitAndI16x8
-            | Kind::PackedBitAndNotI16x8 => (vec![0, 1, 2], vec![], false),
-            Kind::PackedAbsI16x8
-            | Kind::PackedShiftRightArithmeticI16x8 { .. }
-            | Kind::PackedLoadI16x4ZeroExtend
-            | Kind::PackedWidenU8x8ToI16x8
-            | Kind::PackedNarrowI16x8ToU8x8Saturating
-            | Kind::PackedWidenU8x4ToI16x8
-            | Kind::PackedNarrowI16x8ToU8x4Saturating => (vec![0, 1], vec![], false),
             Kind::MaterializeI64 { .. } | Kind::ImageAddress { .. } => (vec![], vec![0], false),
             selected_instructions::saturating_add_or_subtract_pattern!()
             | Kind::SaturatingDivide { .. }
@@ -770,105 +642,6 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
                 control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
             }
         }
-        Kind::PackedAddI16x8
-        | Kind::PackedSubI16x8
-        | Kind::PackedAddU8x16
-        | Kind::PackedMinI16x8
-        | Kind::PackedCmpGtI16x8
-        | Kind::PackedBitAndI16x8
-        | Kind::PackedBitAndNotI16x8 => {
-            let mut clobbers = units("q0");
-            clobbers.extend(units("q1"));
-            clobbers.sort_unstable();
-            clobbers.dedup();
-            MachineEncodedEffects {
-                external_operand_reads: read_idx,
-                external_operand_writes: write_idx,
-                implicit_unit_uses: vec![],
-                implicit_unit_defs: vec![],
-                implicit_unit_clobbers: clobbers,
-                memory: MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
-                    left_pointer_operand: 0,
-                    right_pointer_operand: 1,
-                    destination_pointer_operand: 2,
-                },
-                stack: MachineEncodedStackEffect::UnchangedV1,
-                trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-                control: MachineEncodedControlEffect::FallThroughV1,
-            }
-        }
-        Kind::PackedAbsI16x8 | Kind::PackedShiftRightArithmeticI16x8 { .. } => {
-            MachineEncodedEffects {
-                external_operand_reads: read_idx,
-                external_operand_writes: write_idx,
-                implicit_unit_uses: vec![],
-                implicit_unit_defs: vec![],
-                implicit_unit_clobbers: units("q0"),
-                memory: MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 {
-                    source_pointer_operand: 0,
-                    destination_pointer_operand: 1,
-                },
-                stack: MachineEncodedStackEffect::UnchangedV1,
-                trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-                control: MachineEncodedControlEffect::FallThroughV1,
-            }
-        }
-        Kind::PackedWidenU8x8ToI16x8 | Kind::PackedLoadI16x4ZeroExtend => MachineEncodedEffects {
-            external_operand_reads: read_idx,
-            external_operand_writes: write_idx,
-            implicit_unit_uses: vec![],
-            implicit_unit_defs: vec![],
-            implicit_unit_clobbers: units("q0"),
-            memory: MachineEncodedMemoryEffect::PackedUnary8To16BytesV1 {
-                source_pointer_operand: 0,
-                destination_pointer_operand: 1,
-            },
-            stack: MachineEncodedStackEffect::UnchangedV1,
-            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            control: MachineEncodedControlEffect::FallThroughV1,
-        },
-        Kind::PackedNarrowI16x8ToU8x8Saturating => MachineEncodedEffects {
-            external_operand_reads: read_idx,
-            external_operand_writes: write_idx,
-            implicit_unit_uses: vec![],
-            implicit_unit_defs: vec![],
-            implicit_unit_clobbers: units("q0"),
-            memory: MachineEncodedMemoryEffect::PackedUnary16To8BytesV1 {
-                source_pointer_operand: 0,
-                destination_pointer_operand: 1,
-            },
-            stack: MachineEncodedStackEffect::UnchangedV1,
-            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            control: MachineEncodedControlEffect::FallThroughV1,
-        },
-        Kind::PackedWidenU8x4ToI16x8 => MachineEncodedEffects {
-            external_operand_reads: read_idx,
-            external_operand_writes: write_idx,
-            implicit_unit_uses: vec![],
-            implicit_unit_defs: vec![],
-            implicit_unit_clobbers: units("q0"),
-            memory: MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 {
-                source_pointer_operand: 0,
-                destination_pointer_operand: 1,
-            },
-            stack: MachineEncodedStackEffect::UnchangedV1,
-            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            control: MachineEncodedControlEffect::FallThroughV1,
-        },
-        Kind::PackedNarrowI16x8ToU8x4Saturating => MachineEncodedEffects {
-            external_operand_reads: read_idx,
-            external_operand_writes: write_idx,
-            implicit_unit_uses: vec![],
-            implicit_unit_defs: vec![],
-            implicit_unit_clobbers: units("q0"),
-            memory: MachineEncodedMemoryEffect::PackedUnary16To4BytesV1 {
-                source_pointer_operand: 0,
-                destination_pointer_operand: 1,
-            },
-            stack: MachineEncodedStackEffect::UnchangedV1,
-            trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-            control: MachineEncodedControlEffect::FallThroughV1,
-        },
         _ => {
             let mut eff = MachineEncodedEffects::fallthrough_v1(read_idx, write_idx);
             if writes_nzcv {

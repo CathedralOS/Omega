@@ -17,6 +17,8 @@ mod plan_words;
 
 mod byte_sequences;
 
+mod packed_neon;
+
 mod float_bits;
 
 pub(crate) mod atomic;

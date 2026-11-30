@@ -191,6 +191,48 @@ pub const AARCH64_PACKED_WIDEN_U8X4_TO_I16X8: RegisterConstraintKey =
     RegisterConstraintKey::instruction(973);
 pub const AARCH64_PACKED_NARROW_I16X8_TO_U8X4_SATURATING: RegisterConstraintKey =
     RegisterConstraintKey::instruction(974);
+pub const AARCH64_PACKED_SHUFFLE_I16X8: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(975);
+pub const AARCH64_PACKED_SHUFFLE_GENERAL_I16X8: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(976);
+pub const AARCH64_PACKED_LOAD_128: RegisterConstraintKey = RegisterConstraintKey::instruction(977);
+pub const AARCH64_PACKED_STORE_128: RegisterConstraintKey = RegisterConstraintKey::instruction(978);
+pub const AARCH64_PACKED_LOAD_64_ZERO_EXTEND: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(979);
+pub const AARCH64_PACKED_STORE_64: RegisterConstraintKey = RegisterConstraintKey::instruction(980);
+pub const AARCH64_PACKED_LOAD_32_ZERO_EXTEND: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(981);
+pub const AARCH64_PACKED_STORE_32: RegisterConstraintKey = RegisterConstraintKey::instruction(982);
+pub const AARCH64_PACKED_MATERIALIZE_ZERO: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(983);
+pub const AARCH64_PACKED_FROM_GPR64_ZERO_EXTEND: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(984);
+pub const AARCH64_PACKED_FROM_GPR64_PAIR: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(985);
+pub const AARCH64_PACKED_ADD_I16X8_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(986);
+pub const AARCH64_PACKED_SUB_I16X8_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(987);
+pub const AARCH64_PACKED_SHIFT_RIGHT_I16X8_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(988);
+pub const AARCH64_PACKED_SHUFFLE_I16X8_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(989);
+pub const AARCH64_PACKED_WIDEN_U8X8_TO_I16X8_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(990);
+pub const AARCH64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(991);
+pub const AARCH64_PACKED_ADD_U8X16_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(992);
+pub const AARCH64_PACKED_MIN_I16X8_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(993);
+pub const AARCH64_PACKED_CMPGT_I16X8_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(994);
+pub const AARCH64_PACKED_BIT_AND_I16X8_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(995);
+pub const AARCH64_PACKED_BIT_ANDNOT_I16X8_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(996);
+pub const AARCH64_PACKED_ABS_I16X8_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(997);
 
 pub const AARCH64_STORE: RegisterConstraintKey = RegisterConstraintKey::instruction(15);
 
@@ -203,7 +245,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 136] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 159] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -340,6 +382,29 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 136] = 
     AARCH64_PACKED_LOAD_I16X4_ZERO_EXTEND,
     AARCH64_PACKED_WIDEN_U8X4_TO_I16X8,
     AARCH64_PACKED_NARROW_I16X8_TO_U8X4_SATURATING,
+    AARCH64_PACKED_SHUFFLE_I16X8,
+    AARCH64_PACKED_SHUFFLE_GENERAL_I16X8,
+    AARCH64_PACKED_LOAD_128,
+    AARCH64_PACKED_STORE_128,
+    AARCH64_PACKED_LOAD_64_ZERO_EXTEND,
+    AARCH64_PACKED_STORE_64,
+    AARCH64_PACKED_LOAD_32_ZERO_EXTEND,
+    AARCH64_PACKED_STORE_32,
+    AARCH64_PACKED_MATERIALIZE_ZERO,
+    AARCH64_PACKED_FROM_GPR64_ZERO_EXTEND,
+    AARCH64_PACKED_FROM_GPR64_PAIR,
+    AARCH64_PACKED_ADD_I16X8_REG,
+    AARCH64_PACKED_SUB_I16X8_REG,
+    AARCH64_PACKED_SHIFT_RIGHT_I16X8_REG,
+    AARCH64_PACKED_SHUFFLE_I16X8_REG,
+    AARCH64_PACKED_WIDEN_U8X8_TO_I16X8_REG,
+    AARCH64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING_REG,
+    AARCH64_PACKED_ADD_U8X16_REG,
+    AARCH64_PACKED_MIN_I16X8_REG,
+    AARCH64_PACKED_CMPGT_I16X8_REG,
+    AARCH64_PACKED_BIT_AND_I16X8_REG,
+    AARCH64_PACKED_BIT_ANDNOT_I16X8_REG,
+    AARCH64_PACKED_ABS_I16X8_REG,
 ];
 
 pub const AARCH64_SYSTEM_REGISTER_READ: RegisterConstraintKey =

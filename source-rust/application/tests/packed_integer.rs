@@ -7,18 +7,14 @@ use std::fs;
 
 /// Packed register promotion and call inlining are opt-in Stage 06 rewrites.
 /// Every packed program must agree on both engines without them, and with
-/// them where the host's native target implements them (x86-64 only).
-const SELECTIONS: &[&[&str]] = if cfg!(target_arch = "x86_64") {
+/// them on every hosted native target (x86-64 and AArch64).
+const SELECTIONS: &[&[&str]] = &[
+    &[],
     &[
-        &[],
-        &[
-            "SelectedAcyclicCallInliningV1",
-            "SelectedPackedVectorPromotionV1",
-        ],
-    ]
-} else {
-    &[&[], &["SelectedAcyclicCallInliningV1"]]
-};
+        "SelectedAcyclicCallInliningV1",
+        "SelectedPackedVectorPromotionV1",
+    ],
+];
 
 fn assert_silent_return_under_each_selection(source: &str) {
     for selected in SELECTIONS {
@@ -469,15 +465,13 @@ public machine main() crashes Trap {{
     }
 }
 
-// A Build check and a native build both use the assembly catalog target of
-// the SIMD library machine reached by main.
+// A Build check and a native build both accept the SIMD library machine
+// reached by main across x86-64 and AArch64 targets.
 #[test]
 fn packed_instruction_catalog_target_applies_to_checks_and_native_builds() {
     let scratch = project(false);
     let build = scratch.path().join("build.omg");
     let source = fs::read_to_string(&build).unwrap();
-    // Each invocation checks all the rows the Build binds. Select one entry
-    // row at a time so the successful x86 check exercises the same program.
     for target in ["linux_x86_64", "linux_arm64"] {
         let build_source = source
             .lines()
@@ -487,24 +481,10 @@ fn packed_instruction_catalog_target_applies_to_checks_and_native_builds() {
         fs::write(&build, build_source).unwrap();
         let (output, report) =
             observations::run(&scratch, &["--check", "--target", target], &["build.omg"]);
-        if target == "linux_x86_64" {
-            assert!(output.status.success(), "{report}");
-            continue;
-        }
-        assert_catalog_refusal(&output, &report);
+        assert!(output.status.success(), "{target} --check: {report}");
         let (output, report) = observations::run(&scratch, &["--target", target], &["build.omg"]);
-        assert_catalog_refusal(&output, &report);
+        assert!(output.status.success(), "{target} build: {report}");
     }
-}
-
-fn assert_catalog_refusal(output: &std::process::Output, report: &str) {
-    assert_eq!(output.status.code(), Some(1), "{report}");
-    assert!(
-        report.contains("wrapping_add")
-            && report.contains("requires x86_64")
-            && report.contains("target is `linux_arm64`"),
-        "{report}"
-    );
 }
 
 // The instruction contracts are reached only through `asm`; importing the
