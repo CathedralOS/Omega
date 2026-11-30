@@ -1,0 +1,423 @@
+//! Typed slot-and-generation arena handles, contiguous handle spans, and span iterators.
+
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::marker::PhantomData;
+
+pub struct Handle<T> {
+    arena_index: u32,
+    generation: u32,
+    marker: PhantomData<fn() -> T>,
+}
+
+impl<T> Handle<T> {
+    #[inline]
+    pub const fn invalid() -> Self {
+        Self {
+            arena_index: 0,
+            generation: 0,
+            marker: PhantomData,
+        }
+    }
+
+    #[inline]
+    pub const fn from_arena_index(arena_index: u32) -> Self {
+        Self {
+            arena_index,
+            generation: 1,
+            marker: PhantomData,
+        }
+    }
+
+    #[inline]
+    pub const fn from_parts(arena_index: u32, generation: u32) -> Self {
+        Self {
+            arena_index,
+            generation,
+            marker: PhantomData,
+        }
+    }
+
+    #[inline]
+    pub const fn arena_index(self) -> u32 {
+        self.arena_index
+    }
+
+    #[inline]
+    pub const fn generation(self) -> u32 {
+        self.generation
+    }
+
+    #[inline]
+    pub const fn is_valid(self) -> bool {
+        self.arena_index != 0
+    }
+}
+
+impl<T> Clone for Handle<T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Handle<T> {}
+
+impl<T> Default for Handle<T> {
+    #[inline]
+    fn default() -> Self {
+        Self::invalid()
+    }
+}
+
+impl<T> PartialEq for Handle<T> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.arena_index == other.arena_index && self.generation == other.generation
+    }
+}
+
+impl<T> Eq for Handle<T> {}
+
+impl<T> Hash for Handle<T> {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.arena_index.hash(state);
+        self.generation.hash(state);
+    }
+}
+
+impl<T> fmt::Debug for Handle<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Handle")
+            .field("arena_index", &self.arena_index)
+            .field("generation", &self.generation)
+            .finish()
+    }
+}
+
+pub fn unique_handles_in_order<T>(handles: impl IntoIterator<Item = Handle<T>>) -> Vec<Handle<T>> {
+    let mut ordered: Vec<_> = handles
+        .into_iter()
+        .enumerate()
+        .map(|(order, handle)| (handle, order))
+        .collect();
+    ordered.sort_by_key(|(handle, _)| (handle.arena_index(), handle.generation()));
+    ordered.dedup_by_key(|(handle, _)| (handle.arena_index(), handle.generation()));
+    ordered.sort_by_key(|(_, order)| *order);
+    ordered.into_iter().map(|(handle, _)| handle).collect()
+}
+
+impl<T: 'static> record_storage::Record for Handle<T> {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        self.arena_index.write(output)?;
+        self.generation.write(output)
+    }
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let arena_index = u32::read(input)?;
+        let generation = u32::read(input)?;
+        let generation = if arena_index == 0 {
+            generation
+        } else {
+            input.generation::<T>(generation)?
+        };
+        Ok(Self::from_parts(arena_index, generation))
+    }
+}
+
+/*
+The infallible lookups (`get`, `get_mut`, `span_or_empty`, `span_mut_or_empty`)
+keep handle zero and the empty span as the deliberate names of absence, which
+answer with the arena's shared default or with no rows. Any other handle that
+does not resolve is stale (its slot was retired or rewound, or its page was
+dropped) or was minted for a different arena generation. Answering it with the
+default would let a consumer read a dangling reference as a missing
+declaration, and a write would change the default every absent lookup shares,
+so these lookups refuse it as a broken invariant. A consumer that can meet such
+a handle legitimately validates it first with `try_get`, `span` or `is_valid`.
+Generation checks still cannot tell apart two arenas minted with the same
+generation; that ownership stays with the arena's owning context.
+*/
+#[cold]
+#[inline(never)]
+#[track_caller]
+pub(crate) fn refuse_unresolved(operation: &str, arena_index: u32, generation: u32) -> ! {
+    panic!(
+        "arena {operation} received an unresolved handle (arena index {arena_index}, \
+         generation {generation}): a stale or foreign handle is not the zero sentinel"
+    )
+}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+pub(crate) fn refuse_unresolved_span<T>(operation: &str, span: HandleSpan<T>) -> ! {
+    panic!(
+        "arena {operation} received an unresolved span (arena index {}, generation {}, \
+         count {}): a stale or foreign span is not the empty span",
+        span.start().arena_index(),
+        span.start().generation(),
+        span.count()
+    )
+}
+
+pub struct HandleSpan<T> {
+    start: Handle<T>,
+    count: u32,
+    marker: PhantomData<fn() -> T>,
+}
+
+impl<T> HandleSpan<T> {
+    pub const fn empty() -> Self {
+        Self {
+            start: Handle::invalid(),
+            count: 0,
+            marker: PhantomData,
+        }
+    }
+
+    pub const fn from_parts(start: Handle<T>, count: u32) -> Self {
+        Self {
+            start,
+            count,
+            marker: PhantomData,
+        }
+    }
+
+    pub const fn from_parts_or_empty(start: Handle<T>, count: u32) -> Self {
+        if count == 0 {
+            Self::empty()
+        } else {
+            Self::from_parts(start, count)
+        }
+    }
+
+    pub const fn start(self) -> Handle<T> {
+        self.start
+    }
+
+    pub const fn count(self) -> u32 {
+        self.count
+    }
+
+    pub const fn len(self) -> usize {
+        self.count as usize
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.count == 0
+    }
+
+    /// Returns the handle at a zero-based offset within this span.
+    ///
+    /// # Panics
+    /// Panics if the offset is outside the span or the index overflows.
+    pub fn handle_at(self, offset: u32) -> Handle<T> {
+        assert!(
+            offset < self.count,
+            "handle span offset {offset} out of bounds for {} rows",
+            self.count
+        );
+        Handle::from_parts(
+            self.start
+                .arena_index()
+                .checked_add(offset)
+                .expect("handle span index overflow"),
+            self.start.generation(),
+        )
+    }
+
+    /// Drops the first `offset` rows. Dropping the entire span returns an empty span.
+    pub fn suffix(self, offset: u32) -> Self {
+        let remaining = self
+            .count
+            .checked_sub(offset)
+            .expect("span suffix starts past the end");
+        if remaining == 0 {
+            Self::empty()
+        } else {
+            Self::from_parts(self.handle_at(offset), remaining)
+        }
+    }
+
+    pub fn handles(self) -> SpanHandles<T> {
+        SpanHandles {
+            span: self,
+            offset: 0,
+        }
+    }
+
+    /// Appends the next handle in the same generation, preserving a contiguous span.
+    pub fn push_contiguous(&mut self, handle: Handle<T>) {
+        self.extend_contiguous(Self::from_parts(handle, 1));
+    }
+
+    /// Appends adjacent coordinates without iterating or copying the referenced rows.
+    /// Empty spans are ignored. Nonempty spans must share a generation and touch.
+    pub fn extend_contiguous(&mut self, span: Self) {
+        if span.is_empty() {
+            return;
+        }
+        if self.is_empty() {
+            *self = span;
+            return;
+        }
+        let expected_index = self
+            .start
+            .arena_index()
+            .checked_add(self.count)
+            .expect("handle span index overflow");
+        assert_eq!(
+            span.start.arena_index(),
+            expected_index,
+            "handle span push must be contiguous"
+        );
+        assert_eq!(
+            span.start.generation(),
+            self.start.generation(),
+            "handle span push must keep one generation"
+        );
+        self.count = self
+            .count
+            .checked_add(span.count)
+            .expect("handle span count overflow");
+    }
+}
+
+#[derive(Debug)]
+pub struct SpanHandles<T> {
+    span: HandleSpan<T>,
+    offset: u32,
+}
+
+impl<T> SpanHandles<T> {
+    pub const fn empty() -> Self {
+        Self {
+            span: HandleSpan::empty(),
+            offset: 0,
+        }
+    }
+
+    #[inline]
+    fn remaining(&self) -> u32 {
+        self.span.count() - self.offset
+    }
+}
+
+impl<T> Clone for SpanHandles<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for SpanHandles<T> {}
+
+impl<T> Iterator for SpanHandles<T> {
+    type Item = Handle<T>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.offset >= self.span.count() {
+            return None;
+        }
+
+        let handle = self.span.handle_at(self.offset);
+        self.offset += 1;
+
+        Some(handle)
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.remaining() as usize;
+        (remaining, Some(remaining))
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        match u32::try_from(n) {
+            Ok(skip) if skip < self.remaining() => {
+                self.offset += skip;
+                self.next()
+            }
+            _ => {
+                self.offset = self.span.count();
+                None
+            }
+        }
+    }
+}
+
+impl<T> ExactSizeIterator for SpanHandles<T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.remaining() as usize
+    }
+}
+
+impl<T> std::iter::FusedIterator for SpanHandles<T> {}
+
+impl<T> Clone for HandleSpan<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for HandleSpan<T> {}
+
+impl<T> Default for HandleSpan<T> {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl<T> PartialEq for HandleSpan<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.start == other.start && self.count == other.count
+    }
+}
+
+impl<T> Eq for HandleSpan<T> {}
+
+impl<T> std::hash::Hash for HandleSpan<T> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.start.hash(state);
+        self.count.hash(state);
+    }
+}
+
+impl<T> fmt::Debug for HandleSpan<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HandleSpan")
+            .field("start", &self.start)
+            .field("count", &self.count)
+            .finish()
+    }
+}
+
+impl<T: 'static> record_storage::Record for HandleSpan<T> {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        self.start.write(output)?;
+        self.count.write(output)
+    }
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let start = Handle::read(input)?;
+        let count = u32::read(input)?;
+        if count != 0 && (!start.is_valid() || start.arena_index().checked_add(count - 1).is_none())
+        {
+            return Err(input.error("arena span has an invalid start or overflowing range"));
+        }
+        Ok(Self::from_parts(start, count))
+    }
+}

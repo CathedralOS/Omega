@@ -1,0 +1,242 @@
+//! Parent-child hierarchy wrapper over contiguous arena handle spans.
+
+use std::marker::PhantomData;
+
+use super::{Arena, Handle, HandleSpan, SpanHandles};
+
+pub trait HierarchyNode: Clone + Default + Sized {
+    fn parent(&self) -> Handle<Self>;
+    fn set_parent(&mut self, parent: Handle<Self>);
+    fn children(&self) -> HandleSpan<Self>;
+    fn set_children(&mut self, children: HandleSpan<Self>);
+}
+
+/// Row storage for a hierarchy. Storage owns handle validation; the hierarchy
+/// owns parent relationships, child publication and decoded graph validation.
+/// Every iterated handle must resolve within `storage_len` physical slots.
+/// A contained span must enumerate only live rows without overflowing its slots.
+pub trait HierarchyStorage<T: HierarchyNode>: Default {
+    fn get(&self, handle: Handle<T>) -> &T;
+    fn get_mut(&mut self, handle: Handle<T>) -> &mut T;
+    fn is_valid(&self, handle: Handle<T>) -> bool;
+    fn append(&mut self, value: T) -> Handle<T>;
+    fn insert_many(&mut self, values: impl IntoIterator<Item = T>) -> HandleSpan<T>;
+    fn contains_span(&self, span: HandleSpan<T>) -> bool;
+    fn iter<'rows>(&'rows self) -> impl Iterator<Item = (Handle<T>, &'rows T)>
+    where
+        T: 'rows;
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn storage_len(&self) -> usize;
+}
+
+impl<T: HierarchyNode> HierarchyStorage<T> for Arena<T> {
+    fn get(&self, handle: Handle<T>) -> &T {
+        self.get(handle)
+    }
+    fn get_mut(&mut self, handle: Handle<T>) -> &mut T {
+        self.get_mut(handle)
+    }
+    fn is_valid(&self, handle: Handle<T>) -> bool {
+        self.is_valid(handle)
+    }
+    fn append(&mut self, value: T) -> Handle<T> {
+        self.append(value)
+    }
+    fn insert_many(&mut self, values: impl IntoIterator<Item = T>) -> HandleSpan<T> {
+        self.insert_many(values)
+    }
+    fn contains_span(&self, span: HandleSpan<T>) -> bool {
+        self.span(span).is_some()
+    }
+    fn iter<'rows>(&'rows self) -> impl Iterator<Item = (Handle<T>, &'rows T)>
+    where
+        T: 'rows,
+    {
+        self.iter()
+    }
+    fn len(&self) -> usize {
+        self.len()
+    }
+    fn storage_len(&self) -> usize {
+        self.storage_slice().len()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HierarchyArena<T: HierarchyNode, Storage = Arena<T>> {
+    nodes: Storage,
+    marker: PhantomData<fn() -> T>,
+}
+
+impl<T: HierarchyNode, Storage: HierarchyStorage<T>> HierarchyArena<T, Storage> {
+    #[inline]
+    pub fn get(&self, node: Handle<T>) -> &T {
+        self.nodes.get(node)
+    }
+
+    pub fn get_mut(&mut self, node: Handle<T>) -> &mut T {
+        self.nodes.get_mut(node)
+    }
+
+    pub fn insert_root(&mut self, mut node: T) -> Handle<T> {
+        node.set_parent(Handle::invalid());
+        node.set_children(HandleSpan::empty());
+
+        self.nodes.append(node)
+    }
+
+    pub fn insert_children(
+        &mut self,
+        parent: Handle<T>,
+        children: impl IntoIterator<Item = T>,
+    ) -> HandleSpan<T> {
+        assert!(
+            self.nodes.is_valid(parent),
+            "hierarchy arena parent handle must be valid"
+        );
+        assert!(
+            self.get(parent).children().is_empty(),
+            "hierarchy arena parent already has a child range"
+        );
+
+        let children = self
+            .nodes
+            .insert_many(children.into_iter().map(|mut child| {
+                child.set_parent(parent);
+                child.set_children(HandleSpan::empty());
+                child
+            }));
+
+        self.nodes.get_mut(parent).set_children(children);
+
+        children
+    }
+
+    pub fn insert_supplemental_child(&mut self, parent: Handle<T>, mut node: T) -> Handle<T> {
+        node.set_parent(parent);
+        node.set_children(HandleSpan::empty());
+
+        self.nodes.append(node)
+    }
+
+    pub fn child_handles(&self, parent: Handle<T>) -> Option<SpanHandles<T>> {
+        let children = self.get(parent).children();
+
+        if children.is_empty() {
+            return Some(SpanHandles::empty());
+        }
+
+        if !self.nodes.contains_span(children) {
+            return None;
+        }
+
+        Some(children.handles())
+    }
+
+    pub fn find_child(
+        &self,
+        parent: Handle<T>,
+        mut matches: impl FnMut(Handle<T>, &T) -> bool,
+    ) -> Option<Handle<T>> {
+        self.child_handles(parent)?
+            .find(|&child| matches(child, self.get(child)))
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    pub fn nodes(&self) -> &Storage {
+        &self.nodes
+    }
+}
+
+impl<T: HierarchyNode> HierarchyArena<T> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn children(&self, parent: Handle<T>) -> Option<&[T]> {
+        self.nodes.span(self.get(parent).children())
+    }
+}
+
+impl<T: HierarchyNode, Storage: HierarchyStorage<T>> Default for HierarchyArena<T, Storage> {
+    fn default() -> Self {
+        Self {
+            nodes: Storage::default(),
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<T: HierarchyNode, Storage: HierarchyStorage<T> + record_storage::Record> record_storage::Record
+    for HierarchyArena<T, Storage>
+{
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        self.nodes.write(output)
+    }
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let nodes = Storage::read(input)?;
+        for (handle, node) in nodes.iter() {
+            if node.parent().is_valid() && !nodes.is_valid(node.parent()) {
+                return Err(input.error("hierarchy parent does not name live storage"));
+            }
+            if !nodes.contains_span(node.children()) {
+                return Err(input.error("hierarchy child range does not name live storage"));
+            }
+            if node
+                .children()
+                .handles()
+                .any(|child| nodes.get(child).parent() != handle)
+            {
+                return Err(input.error("hierarchy child range disagrees with its parent"));
+            }
+        }
+        input.allocate(
+            nodes
+                .storage_len()
+                .checked_mul(2 + std::mem::size_of::<usize>())
+                .ok_or_else(|| input.error("hierarchy validation allocation overflow"))?,
+        )?;
+        let mut completed = vec![false; nodes.storage_len()];
+        let mut visiting = vec![false; completed.len()];
+        let mut chain = Vec::with_capacity(completed.len());
+        for (handle, _) in nodes.iter() {
+            chain.clear();
+            let mut current = handle;
+            while current.is_valid() {
+                let position = current.arena_index() as usize - 1;
+                if completed[position] {
+                    break;
+                }
+                if visiting[position] {
+                    return Err(input.error("hierarchy parent chain is cyclic"));
+                }
+                visiting[position] = true;
+                chain.push(position);
+                current = nodes.get(current).parent();
+            }
+            for &position in &chain {
+                visiting[position] = false;
+                completed[position] = true;
+            }
+        }
+        Ok(Self {
+            nodes,
+            marker: PhantomData,
+        })
+    }
+}
