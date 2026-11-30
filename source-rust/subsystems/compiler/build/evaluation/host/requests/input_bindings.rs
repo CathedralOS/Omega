@@ -22,21 +22,30 @@ impl FrozenBuildBinding {
     }
 }
 
+impl PartialEq for FrozenBuildBinding {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.libraries, &other.libraries) && self.ordinal == other.ordinal
+    }
+}
+
+impl Eq for FrozenBuildBinding {}
+
 struct IssuedBinding {
     marker: TerminalStructuralValue,
     binding: FrozenBuildBinding,
-    validate: bool,
     _storage: Option<EvaluationStorageLease>,
 }
 
 pub(super) struct InputBindings {
+    handles: super::ActivationHandles,
     libraries: Arc<[SuppliedBuildLibrary]>,
     issued: Mutex<Vec<IssuedBinding>>,
 }
 
 impl InputBindings {
-    pub fn new(libraries: Arc<[SuppliedBuildLibrary]>) -> Self {
+    pub fn new(handles: super::ActivationHandles, libraries: Arc<[SuppliedBuildLibrary]>) -> Self {
         Self {
+            handles,
             libraries,
             issued: Mutex::default(),
         }
@@ -64,11 +73,11 @@ impl InputBindings {
         if let Some(row) = issued.iter().find(|row| row.binding.ordinal == ordinal) {
             return Ok(row.marker.clone());
         }
-        let identity = u64::try_from(issued.len())
-            .ok()
-            .and_then(|index| (super::FIRST_REGISTRATION_IDENTITY + 1).checked_add(index))
-            .ok_or_else(|| TerminalEffectRejection::new("Build input binding markers exhausted"))?;
-        let marker = TerminalStructuralValue::minted(identity, result, Vec::new());
+        let marker = self.handles.mint(
+            super::ActivationHandleKind::InputBinding,
+            issued.len(),
+            result,
+        )?;
         let storage = account
             .map(|account| account.reserve_site(0, 1, 0))
             .transpose()
@@ -81,7 +90,6 @@ impl InputBindings {
         issued.push(IssuedBinding {
             marker: marker.clone(),
             binding: FrozenBuildBinding::new(Arc::clone(&self.libraries), ordinal),
-            validate: false,
             _storage: storage,
         });
         Ok(marker)
@@ -91,48 +99,67 @@ impl InputBindings {
         &self,
         marker: &TerminalStructuralValue,
     ) -> Result<FrozenBuildBinding, TerminalEffectRejection> {
-        self.with_issued(marker, |row| row.binding.clone())
-    }
-
-    pub fn validate(
-        &self,
-        marker: &TerminalStructuralValue,
-    ) -> Result<(), TerminalEffectRejection> {
-        self.with_issued(marker, |row| row.validate = true)
-    }
-
-    pub fn validation_requests(&self) -> Result<Vec<super::BuildValidationRequest>, String> {
         let issued = self
             .issued
             .lock()
-            .map_err(|_| "Build input bindings lock was poisoned")?;
-        Ok(issued
-            .iter()
-            .filter(|row| row.validate)
-            .map(|row| super::BuildValidationRequest::Incoming(row.binding.clone()))
-            .collect())
-    }
-
-    fn with_issued<T>(
-        &self,
-        marker: &TerminalStructuralValue,
-        use_binding: impl FnOnce(&mut IssuedBinding) -> T,
-    ) -> Result<T, TerminalEffectRejection> {
-        let mut issued = self
-            .issued
-            .lock()
             .map_err(|_| TerminalEffectRejection::new("Build input bindings lock was poisoned"))?;
-        marker
-            .opaque_identity
-            .checked_sub(super::FIRST_REGISTRATION_IDENTITY + 1)
-            .and_then(|index| usize::try_from(index).ok())
-            .and_then(|index| issued.get_mut(index))
+        self.handles
+            .slot(super::ActivationHandleKind::InputBinding, marker)
+            .and_then(|index| issued.get(index))
             .filter(|row| &row.marker == marker)
-            .map(use_binding)
+            .map(|row| row.binding.clone())
             .ok_or_else(|| {
                 TerminalEffectRejection::new(
                     "Build requires a PackageBinding this activation issued",
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FrozenBuildBinding, InputBindings, IssuedBinding};
+    use crate::host::requests::{ActivationHandleKind, ActivationHandles};
+    use semantic_vocabulary::StructuralTypeId;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn input_bindings_reject_a_package_binding_from_another_activation() {
+        let ty = StructuralTypeId::new(13).unwrap();
+        let first = ActivationHandles::allocate().unwrap();
+        let second = ActivationHandles::allocate().unwrap();
+
+        let first_marker = first
+            .mint(ActivationHandleKind::InputBinding, 0, ty)
+            .unwrap();
+        let second_marker = second
+            .mint(ActivationHandleKind::InputBinding, 0, ty)
+            .unwrap();
+        let wrong_kind = second
+            .mint(ActivationHandleKind::Registration, 0, ty)
+            .unwrap();
+
+        let libraries: Arc<[_]> = Arc::from([]);
+        let inputs = InputBindings {
+            handles: second,
+            libraries: Arc::clone(&libraries),
+            issued: Mutex::new(vec![IssuedBinding {
+                marker: second_marker.clone(),
+                binding: FrozenBuildBinding::new(libraries, 0),
+                _storage: None,
+            }]),
+        };
+
+        assert!(inputs.require(&second_marker).is_ok());
+        assert!(inputs.require(&first_marker).err().is_some_and(|error| {
+            error
+                .reason
+                .contains("requires a PackageBinding this activation issued")
+        }));
+        assert!(inputs.require(&wrong_kind).err().is_some_and(|error| {
+            error
+                .reason
+                .contains("requires a PackageBinding this activation issued")
+        }));
     }
 }

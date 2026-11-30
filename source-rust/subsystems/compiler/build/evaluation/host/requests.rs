@@ -33,8 +33,83 @@ use terminal_interpreter::{
     TerminalImportAdapter, TerminalImportSignature, TerminalScalarValue, TerminalStructuralValue,
 };
 
-const FIRST_REGISTRATION_IDENTITY: u64 = u64::MAX / 2;
+// Dedicated opaque-identity band `[1 << 62, 1 << 63)`: disjoint from guest
+// allocations (`0..`), workspace snapshots (`1 << 59`), reflected services
+// (`1 << 60`), dependency options (`1 << 61`), and descending filesystem/query
+// markers (`u64::MAX` down).
+const ACTIVATION_HANDLE_TAG: u64 = 1 << 62;
+const ACTIVATION_ID_SHIFT: u32 = 22;
+const ACTIVATION_ID_LIMIT: u64 = 1 << 40;
+const HANDLE_KIND_BIT: u64 = 1 << 21;
+const HANDLE_SLOT_MASK: u64 = HANDLE_KIND_BIT - 1;
 const REGISTRATIONS_POISONED: &str = "Build registration lock was poisoned";
+const VALIDATIONS_POISONED: &str = "Build validation lock was poisoned";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ActivationHandleKind {
+    Registration,
+    InputBinding,
+}
+
+/// Mints and authenticates opaque handles bound to one Build activation.
+/// Handles from another live or expired activation carry a different
+/// activation identity and never resolve in this host.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ActivationHandles {
+    activation_id: u64,
+}
+
+impl ActivationHandles {
+    pub(super) fn allocate() -> Result<Self, String> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let activation_id = NEXT
+            .try_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |current| (current + 1 < ACTIVATION_ID_LIMIT).then_some(current + 1),
+            )
+            .map_err(|_| "Build activation handle space is exhausted".to_owned())?;
+        Ok(Self { activation_id })
+    }
+
+    fn prefix(self, kind: ActivationHandleKind) -> u64 {
+        let kind_bits = match kind {
+            ActivationHandleKind::Registration => 0,
+            ActivationHandleKind::InputBinding => HANDLE_KIND_BIT,
+        };
+        ACTIVATION_HANDLE_TAG | (self.activation_id << ACTIVATION_ID_SHIFT) | kind_bits
+    }
+
+    pub(super) fn mint(
+        self,
+        kind: ActivationHandleKind,
+        slot: usize,
+        structural_type: semantic_vocabulary::StructuralTypeId,
+    ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
+        let slot = u64::try_from(slot)
+            .ok()
+            .filter(|slot| *slot <= HANDLE_SLOT_MASK)
+            .ok_or_else(|| {
+                TerminalEffectRejection::new("Build activation handle space is exhausted")
+            })?;
+        Ok(TerminalStructuralValue::minted(
+            self.prefix(kind) | slot,
+            structural_type,
+            Vec::new(),
+        ))
+    }
+
+    pub(super) fn slot(
+        self,
+        kind: ActivationHandleKind,
+        marker: &TerminalStructuralValue,
+    ) -> Option<usize> {
+        if (marker.opaque_identity & !HANDLE_SLOT_MASK) != self.prefix(kind) {
+            return None;
+        }
+        usize::try_from(marker.opaque_identity & HANDLE_SLOT_MASK).ok()
+    }
+}
 
 pub struct IssuedBuildRequest {
     request: BuildRequest,
@@ -57,6 +132,7 @@ impl IssuedBuildRequest {
 }
 
 /// The package occurrence the executing Build explicitly selected for a full check.
+#[derive(Clone, PartialEq, Eq)]
 pub enum BuildValidationRequest {
     Registered {
         purpose: DependencyPurpose,
@@ -79,6 +155,7 @@ pub struct TerminalBuildRequestHost {
     datagrams: Option<super::network::Datagrams>,
     programs: Arc<super::programs::ProgramInstallation>,
     filesystem: Arc<super::filesystem::TerminalBuildFilesystemHost>,
+    handles: ActivationHandles,
     inputs: InputBindings,
     options: dependency_options::IssuedDependencyOptions,
     workspace: workspace::WorkspaceCatalogs,
@@ -88,6 +165,7 @@ pub struct TerminalBuildRequestHost {
     account: Option<EvaluationInvocationAccount>,
     requests: Mutex<Vec<IssuedBuildRequest>>,
     registrations: Mutex<Registrations>,
+    validations: Mutex<Vec<BuildValidationRequest>>,
     output: Mutex<BuildRequestOutput>,
     original_log: Option<TerminalStructuralValue>,
     diagnostic_output_bytes: Option<u64>,
@@ -103,7 +181,6 @@ struct Registration {
     /// coordinate the coordinator acquires an issued request by.
     request_ordinal: usize,
     prepared: bool,
-    validate: bool,
     _storage: Option<EvaluationStorageLease>,
 }
 
@@ -115,9 +192,12 @@ struct Registrations {
 }
 
 impl Registrations {
-    fn position(&self, marker: &TerminalStructuralValue) -> Option<usize> {
-        let ordinal = FIRST_REGISTRATION_IDENTITY.checked_sub(marker.opaque_identity)?;
-        let index = usize::try_from(ordinal).ok()?;
+    fn position(
+        &self,
+        handles: ActivationHandles,
+        marker: &TerminalStructuralValue,
+    ) -> Option<usize> {
+        let index = handles.slot(ActivationHandleKind::Registration, marker)?;
         (&self.issued.get(index)?.marker == marker).then_some(index)
     }
 }
@@ -151,6 +231,7 @@ impl TerminalBuildRequestHost {
         } else {
             None
         };
+        let handles = ActivationHandles::allocate()?;
         Ok(Arc::new(Self {
             network,
             datagrams,
@@ -158,7 +239,8 @@ impl TerminalBuildRequestHost {
             filesystem,
             artifact: artifact.custody_identity(),
             calls: Arc::clone(calls),
-            inputs: InputBindings::new(libraries),
+            handles,
+            inputs: InputBindings::new(handles, libraries),
             workspace: Default::default(),
             options: dependency_options::IssuedDependencyOptions::from_module(
                 artifact.module(),
@@ -170,6 +252,7 @@ impl TerminalBuildRequestHost {
             account: account.cloned(),
             requests: Mutex::new(Vec::new()),
             registrations: Mutex::new(Registrations::default()),
+            validations: Mutex::new(Vec::new()),
             output: Mutex::default(),
             original_log,
             diagnostic_output_bytes,
@@ -244,19 +327,26 @@ impl TerminalBuildRequestHost {
             .map_err(|_| "Build request output lock was poisoned")
     }
 
-    pub(crate) fn validation_requests(&self) -> Result<Vec<BuildValidationRequest>, String> {
-        let registrations = self
-            .registrations
+    fn record_validation(
+        &self,
+        request: BuildValidationRequest,
+    ) -> Result<(), TerminalEffectRejection> {
+        let mut validations = self
+            .validations
             .lock()
-            .map_err(|_| REGISTRATIONS_POISONED)?;
-        let mut selected = self.inputs.validation_requests()?;
-        selected.extend(registrations.issued.iter().filter(|r| r.validate).map(|r| {
-            BuildValidationRequest::Registered {
-                purpose: r.purpose,
-                ordinal: r.request_ordinal,
-            }
-        }));
-        Ok(selected)
+            .map_err(|_| TerminalEffectRejection::new(VALIDATIONS_POISONED))?;
+        if !validations.contains(&request) {
+            validations.try_reserve(1).map_err(|_| {
+                TerminalEffectRejection::new("cannot retain Build validation request")
+            })?;
+            validations.push(request);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validation_requests(&self) -> Result<Vec<BuildValidationRequest>, String> {
+        let validations = self.validations.lock().map_err(|_| VALIDATIONS_POISONED)?;
+        Ok(validations.clone())
     }
 
     pub(crate) fn take_output(&self) -> Result<BuildRequestOutput, String> {
@@ -312,13 +402,12 @@ impl TerminalImportAdapter for TerminalBuildRequestAdapter {
 }
 
 impl TerminalBuildRequestAdapter {
-    /// Authenticate the receiver and the registration named by a Build operation.
-    fn registration(
+    /// Authenticate the receiver and extract the single opaque handle operand
+    /// passed to a unit-returning Build handle operation.
+    fn single_handle_operand<'a>(
         &self,
-        effect: &TerminalEffect,
-        registrations: &Registrations,
-        action: Operation,
-    ) -> Result<usize, TerminalEffectRejection> {
+        effect: &'a TerminalEffect,
+    ) -> Result<&'a TerminalStructuralValue, TerminalEffectRejection> {
         let refuse = TerminalEffectRejection::new;
         let TerminalEffect::BoundaryCall {
             arguments,
@@ -348,8 +437,17 @@ impl TerminalBuildRequestAdapter {
                 "project requests require the original compiler-issued Build receiver",
             ));
         }
-        let position = registrations
-            .position(marker)
+        Ok(marker)
+    }
+
+    fn authenticate_registration(
+        &self,
+        marker: &TerminalStructuralValue,
+        registrations: &Registrations,
+        action: Operation,
+    ) -> Result<usize, TerminalEffectRejection> {
+        registrations
+            .position(self.host.handles, marker)
             .ok_or_else(|| {
                 let operation = if action == Operation::ValidateDependency {
                     "Build::validate"
@@ -357,8 +455,50 @@ impl TerminalBuildRequestAdapter {
                     "Build::prepare_dependency"
                 };
                 TerminalEffectRejection::new(format!("{operation} requires a registration this activation issued; an authored `DependencyRegistration {{}}` names none"))
-            })?;
-        Ok(position)
+            })
+    }
+
+    /// Authenticate the receiver and the registration named by a Build operation.
+    fn registration(
+        &self,
+        effect: &TerminalEffect,
+        registrations: &Registrations,
+        action: Operation,
+    ) -> Result<usize, TerminalEffectRejection> {
+        let marker = self.single_handle_operand(effect)?;
+        self.authenticate_registration(marker, registrations, action)
+    }
+
+    /// Authenticate a `Build::validate` operand (registered dependency or
+    /// incoming `PackageBinding`) against this activation's issued handles.
+    fn validate_operand(
+        &self,
+        effect: &TerminalEffect,
+        action: Operation,
+    ) -> Result<BuildValidationRequest, TerminalEffectRejection> {
+        let operand = self.single_handle_operand(effect)?;
+        match action {
+            Operation::ValidateDependency => {
+                let registrations = self
+                    .host
+                    .registrations
+                    .lock()
+                    .map_err(|_| TerminalEffectRejection::new(REGISTRATIONS_POISONED))?;
+                let position = self.authenticate_registration(operand, &registrations, action)?;
+                let registration = &registrations.issued[position];
+                Ok(BuildValidationRequest::Registered {
+                    purpose: registration.purpose,
+                    ordinal: registration.request_ordinal,
+                })
+            }
+            Operation::ValidateBinding => {
+                let binding = self.host.inputs.require(operand)?;
+                Ok(BuildValidationRequest::Incoming(binding))
+            }
+            _ => Err(TerminalEffectRejection::new(
+                "Build validation received an unsupported operation",
+            )),
+        }
     }
 }
 
@@ -556,18 +696,19 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         }
         if matches!(
             call.action,
-            Operation::PrepareDependency | Operation::ValidateDependency
+            Operation::ValidateDependency | Operation::ValidateBinding
         ) {
-            let mut registrations = self
+            let request = self.validate_operand(effect, call.action)?;
+            self.host.record_validation(request)?;
+            return Ok(TerminalEffectResult::Unit);
+        }
+        if call.action == Operation::PrepareDependency {
+            let registrations = self
                 .host
                 .registrations
                 .lock()
                 .map_err(|_| refuse(REGISTRATIONS_POISONED))?;
             let position = self.registration(effect, &registrations, call.action)?;
-            if call.action == Operation::ValidateDependency {
-                registrations.issued[position].validate = true;
-                return Ok(TerminalEffectResult::Unit);
-            }
             if !registrations.issued[position].prepared {
                 return Err(refuse(
                     "Build dependency preparation requires its completed preparation",
@@ -642,7 +783,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 return Err(refuse("program call lost its borrowed argument list"));
             }
             Operation::ArtifactOnly => (0, 1),
-            Operation::InputBinding | Operation::ValidateBinding | Operation::CopyBytes => (0, 2),
+            Operation::InputBinding | Operation::CopyBytes => (0, 2),
             Operation::AddBinding => (0, 3),
             Operation::ExtendReach | Operation::ExtendWorkspace => (0, 3),
             Operation::PathDependency | Operation::BundledDependency => (1, 4),
@@ -656,6 +797,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             | Operation::SandboxWrite
             | Operation::LogLine
             | Operation::PrepareDependency
+            | Operation::ValidateBinding
             | Operation::ValidateDependency => {
                 return Err(refuse("Build request did not complete its host request"));
             }
@@ -675,13 +817,6 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             )
             .map(TerminalEffectResult::ByteSequence)
             .map_err(|error| TerminalEffectRejection::new(format!("Build byte storage: {error}")));
-        }
-        if call.action == Operation::ValidateBinding {
-            if byte_sequence_arguments[1].is_some() {
-                return Err(refuse("Build validation requires a PackageBinding"));
-            }
-            self.host.inputs.validate(&structural_arguments[1])?;
-            return Ok(TerminalEffectResult::Unit);
         }
         if call.action == Operation::InputBinding {
             let terminal_psi::BoundaryMachineResult::Structural(binding) = result else {
@@ -865,12 +1000,12 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             | Operation::SandboxWrite
             | Operation::LogLine
             | Operation::PrepareDependency
+            | Operation::ValidateBinding
             | Operation::ValidateDependency => {
                 return Err(refuse("Build request did not complete its host request"));
             }
             Operation::ArtifactOnly => BuildRequest::ArtifactOnly,
             Operation::InputBinding
-            | Operation::ValidateBinding
             | Operation::CopyBytes
             | Operation::ExtendWorkspace
             | Operation::ExtendReach
@@ -967,14 +1102,11 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             .map_err(|error| {
                 TerminalEffectRejection::new(format!("Build registration storage: {error:?}"))
             })?;
-        // Marker identities count down from the middle of the space: the
-        // receiver is 1 and filesystem markers count down from the top.
-        let identity = u64::try_from(registrations.issued.len())
-            .ok()
-            .and_then(|issued| FIRST_REGISTRATION_IDENTITY.checked_sub(issued))
-            .filter(|identity| *identity > 1)
-            .ok_or_else(|| refuse("Build registration marker space is exhausted"))?;
-        let marker = TerminalStructuralValue::minted(identity, structural_type, Vec::new());
+        let marker = self.host.handles.mint(
+            ActivationHandleKind::Registration,
+            registrations.issued.len(),
+            structural_type,
+        )?;
         let request_ordinal = registrations
             .issued
             .iter()
@@ -985,9 +1117,145 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             purpose,
             request_ordinal,
             prepared: false,
-            validate: false,
             _storage: storage,
         });
         Ok(TerminalEffectResult::Structural(marker))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ACTIVATION_HANDLE_TAG, ActivationHandleKind, ActivationHandles, Registration, Registrations,
+    };
+    use build_declarations::DependencyPurpose;
+    use semantic_vocabulary::StructuralTypeId;
+    use terminal_interpreter::TerminalStructuralValue;
+
+    #[test]
+    fn activation_handles_reject_foreign_expired_kind_confused_and_fabricated_markers() {
+        let binding_type = StructuralTypeId::new(7).unwrap();
+        let registration_type = StructuralTypeId::new(8).unwrap();
+
+        let (expired_binding, expired_registration) = {
+            let expired = ActivationHandles::allocate().unwrap();
+            let binding = expired
+                .mint(ActivationHandleKind::InputBinding, 0, binding_type)
+                .unwrap();
+            let registration = expired
+                .mint(ActivationHandleKind::Registration, 0, registration_type)
+                .unwrap();
+            assert_eq!(
+                expired.slot(ActivationHandleKind::InputBinding, &binding),
+                Some(0)
+            );
+            assert_eq!(
+                expired.slot(ActivationHandleKind::Registration, &registration),
+                Some(0)
+            );
+            (binding, registration)
+        };
+
+        let current = ActivationHandles::allocate().unwrap();
+        let own_binding = current
+            .mint(ActivationHandleKind::InputBinding, 0, binding_type)
+            .unwrap();
+        let own_registration = current
+            .mint(ActivationHandleKind::Registration, 0, registration_type)
+            .unwrap();
+
+        // Both activations minted slot 0 with the exact same structural type,
+        // yet their opaque identities remain disjoint and inside the dedicated band.
+        assert_ne!(expired_binding.opaque_identity, own_binding.opaque_identity);
+        assert_ne!(
+            expired_registration.opaque_identity,
+            own_registration.opaque_identity
+        );
+        for marker in [
+            &expired_binding,
+            &expired_registration,
+            &own_binding,
+            &own_registration,
+        ] {
+            assert!(
+                (ACTIVATION_HANDLE_TAG..(1u64 << 63)).contains(&marker.opaque_identity),
+                "handle {:#x} escaped its reserved band",
+                marker.opaque_identity
+            );
+        }
+
+        // Foreign / expired activation handles never resolve in the current activation.
+        assert_eq!(
+            current.slot(ActivationHandleKind::InputBinding, &expired_binding),
+            None
+        );
+        assert_eq!(
+            current.slot(ActivationHandleKind::Registration, &expired_registration),
+            None
+        );
+
+        // Kind confusion is rejected even within the same activation.
+        assert_eq!(
+            current.slot(ActivationHandleKind::InputBinding, &own_registration),
+            None
+        );
+        assert_eq!(
+            current.slot(ActivationHandleKind::Registration, &own_binding),
+            None
+        );
+
+        // Guest-constructed empty records and other host marker bands are rejected.
+        for forged in [
+            0u64,
+            1,
+            42,
+            1 << 59,
+            1 << 60,
+            1 << 61,
+            u64::MAX - 1,
+            u64::MAX,
+        ] {
+            let marker = TerminalStructuralValue::minted(forged, binding_type, Vec::new());
+            assert_eq!(
+                current.slot(ActivationHandleKind::InputBinding, &marker),
+                None
+            );
+            assert_eq!(
+                current.slot(ActivationHandleKind::Registration, &marker),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn registrations_reject_a_marker_from_another_activation_with_the_same_slot_and_type() {
+        let ty = StructuralTypeId::new(11).unwrap();
+        let first = ActivationHandles::allocate().unwrap();
+        let second = ActivationHandles::allocate().unwrap();
+
+        let first_marker = first
+            .mint(ActivationHandleKind::Registration, 0, ty)
+            .unwrap();
+        let second_marker = second
+            .mint(ActivationHandleKind::Registration, 0, ty)
+            .unwrap();
+
+        let table = Registrations {
+            issued: vec![Registration {
+                marker: second_marker.clone(),
+                purpose: DependencyPurpose::Product,
+                request_ordinal: 0,
+                prepared: false,
+                _storage: None,
+            }],
+            awaiting: None,
+        };
+
+        assert_eq!(table.position(second, &second_marker), Some(0));
+        assert_eq!(table.position(second, &first_marker), None);
+        let binding_marker = second
+            .mint(ActivationHandleKind::InputBinding, 0, ty)
+            .unwrap();
+        assert_eq!(table.position(second, &binding_marker), None);
     }
 }
